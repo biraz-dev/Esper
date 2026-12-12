@@ -1,0 +1,8 @@
+The environments in environments/ are made from HDRIs by Poly Haven
+(https://polyhaven.com), released into the public domain under CC0 1.0
+Universal (https://creativecommons.org/publicdomain/zero/1.0/). Each is the
+1k original brought down to 512 by 256 (scripts/prepare-environments.mjs).
+
+studio.hdr    Studio Small 09, by Sergej Majboroda   https://polyhaven.com/a/studio_small_09
+gallery.hdr   Ballroom, by Sergej Majboroda          https://polyhaven.com/a/ballroom
+overcast.hdr  Cannon, by Greg Zaal                   https://polyhaven.com/a/cannon

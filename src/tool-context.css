@@ -1,0 +1,19 @@
+#tool-context { position: absolute; top: 8px; left: 12px; right: 144px; z-index: 10; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; pointer-events: none; font-size: var(--sj-font-body); }
+#tool-context > * { pointer-events: auto; }
+#tool-context .tool-target { color: var(--sj-text); padding: 4px 8px; background: var(--sj-overlay); border-radius: var(--sj-radius); pointer-events: none; }
+#tool-context button, #tool-context select { min-height: var(--sj-button-height); padding: 2px 8px; font-size: var(--sj-font-body); }
+#tool-context label { font-size: var(--sj-font-body); }
+#tool-context #transform-orientation { display: flex; align-items: center; gap: 5px; padding-left: 4px; }
+#tool-context #transform-space { max-width: 115px; }
+#tool-context .snap-controls, #tool-context .selection-mode-controls, #tool-context #workplane-context { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+#tool-context [aria-label="Selection brush"] { max-width: 100%; flex-wrap: wrap; gap: 8px !important; padding: 4px 8px; background: var(--sj-overlay); border-radius: var(--sj-radius); }
+#tool-context [aria-label="Selection brush"] label { display: flex; align-items: center; gap: 5px; font-size: var(--sj-font-secondary); }
+#tool-context [aria-label="Selection brush"] input { min-width: 45px; max-width: 70px; }
+#tool-context #matrix-bar { order: 10; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--sj-control-line); }
+#tool-context #matrix-bar[hidden], #tool-context #matrix-bar [hidden] { display: none !important; }
+#tool-done { border-color: var(--sj-control-line); }
+@media (max-width: 1100px) {
+  #tool-context { right: 124px; gap: 4px; }
+  #tool-context button, #tool-context select { padding: 2px 6px; }
+  #tool-context .tool-target { flex-basis: 100%; width: fit-content; max-width: max-content; }
+}

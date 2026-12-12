@@ -1,0 +1,42 @@
+# Annotated research index
+
+Transferable project research, not private conversation links or a chat dump. “Inspected” below refers to documentation/source material as stated, **not an executed performance or browser/device test**. No third-party implementation was copied for the new query experiments. Exact dependency versions and licenses must be reviewed again before any proposed adoption. “Absorb but respect.”
+
+## CPU distance, meshing and numerical design
+
+| Source | Transferable idea | Inspection/evidence and CPU relevance | License or use caution |
+| --- | --- | --- | --- |
+| [mesh_to_sdf](https://github.com/Azkellas/mesh_to_sdf) | R-tree nearest-distance plus BVH sign alternatives | Repository documentation inspected in prior research and this task. Native/Rayon performance claims are not Esper Wasm measurements. Keep our sign/grid when comparing. | Repository identifies MIT/Apache licensing; check exact files/version and dependency terms before reuse. No integration approved. |
+| [CGAL AABB tree manual](https://doc.cgal.org/latest/AABB_tree/index.html) | Closest primitive queries and initial hints | Manual inspected. Inspired independently derived diagnostic seeded traversal, not a copied kernel. Mathematical exactness does not settle parity with Esper's rounded program. | CGAL package code has GPL/commercial licensing considerations. No implementation was copied; a reference citation is not copying permission. |
+| [FCPW](https://github.com/rohan-sawhney/fcpw) | Wide/SIMD spatial queries and layout | Prior research inspected the repository as a query reference; no local execution. Potential CPU comparator, not established Wasm benefit. | Prior research identified MIT. Verify file/version and platform paths before adaptation. |
+| [Mantis](https://github.com/Janos95/mantis) | Point-to-mesh modeling example including bunny plus sphere | Prior source research found native NEON/AVX paths, not a Wasm drop-in. Example appearance is not a benchmark of our pipeline. | Check exact repository/file licenses and SIMD dependencies; no imported code. |
+| [Lipschitz pruning](https://wbrbr.org/publications/LipschitzPruning/) | Certified regional expression pruning | Prior research distinguishes exact pruning from optional far-field replacement that changes the field. Bounds for Esper's blends/deformers remain a design obligation. | Prior research identified MIT code; confirm exact version. Do not transfer an optional approximation silently. |
+| [Angle-weighted pseudonormal paper](https://orbit.dtu.dk/en/publications/signed-distance-computation-using-the-angle-weighted-pseudonormal/) and [libigl](https://github.com/libigl/libigl) | Mesh sign classification under validated assumptions | Prior paper/source research only; no local replacement. Suzanne's required topology/orientation/self-intersection properties are not certified. Current interactive extension preserves stored grid sign. | Paper access and implementation rights are separate; inspect libigl's file-level licensing before reuse. |
+| [fogleman/sdf](https://github.com/fogleman/sdf) | Simple Python SDF mesh-generation API and constructive examples | Repository documentation inspected during handoff. Useful CPU/offline workflow comparator, not evidence of interactive browser throughput. | Inspect its license and dependencies before copying; none installed here. |
+| [libfive examples](https://libfive.com/examples/) | Functional geometry, CSG and coordinate transforms through multiple API layers | Examples page inspected during handoff. Potential meshing/API comparator; examples are not measured Esper performance. | Verify kernel versus application/component licenses; no kernel swap approved. |
+| [Fidget](https://github.com/mkeeter/fidget) | Alternative implicit evaluation/meshing design | Prior research notes native/JIT versus Wasm differences and mesher maturity caveats. Do not transfer native claims to browser delivery. | Check exact package/version license and dependencies; no adoption. |
+
+## Viewers, shader resources and quality fixtures
+
+| Source | Transferable idea | What was and was not inspected | Caution |
+| --- | --- | --- | --- |
+| [sdf-viewer](https://github.com/Yeicor/sdf-viewer) | Cross-platform viewer integration as an architecture comparator | Repository documentation inspected during handoff; no viewer execution or device profiling. | A viewer is not a drop-in CPU mesher or proof of export equivalence. Verify license and rendering backend. |
+| [SDF Explorer](https://tovacinni.github.io/sdf-explorer/) | Diverse SDF/gradient samples and distributions for future quality fixtures | Project page inspected: it describes uniform, near-surface and on-surface samples. Dataset/code were not downloaded or executed. | Underlying functions originate from multiple sources; inspect dataset and per-source rights before redistribution. |
+| [Shader Park](https://shaderpark.com/) | Potential interactive shader/workflow inspiration | Direct fetch returned only a JavaScript-required shell. No shader implementation or runtime was inspected in this handoff. | License and technical transferability unverified. Do not infer CPU edit speed from GPU visuals. |
+| [hg_sdf](https://mercury.sexy/hg_sdf/) | GLSL distance bounds, composition and domain operations | Documentation page inspected; it explicitly discusses distance bounds. No operators copied or executed. | Verify the actual source license and attribution requirements. Different field semantics are not automatically compatible with canonical Esper values. |
+| Direct Shadertoy and Inigo Quilez resources | SDF formula and rendering references | Earlier direct fetches were blocked. **Do not claim code inspection.** No bypass attempted. | Public shader visibility is not blanket reuse permission; author/file licensing matters. |
+
+## Modeler workflows and discussion threads
+
+| Source | Useful lesson | Evidence limit and caution |
+| --- | --- | --- |
+| [Xiamo creator thread](https://discourse.threejs.org/t/xiamo-sdf-modeling-editor-with-threejs/60253) | Clean object-based SDF workflow and distinction between display and mesh export | Original author describes Three.js, marching-cubes export and an additional raytracing mode. That does not establish current/default viewport architecture, local-only computation or performance. Treat as proprietary unless permission says otherwise; no engine code copied. |
+| [GraphicsProgramming discussion](https://www.reddit.com/r/GraphicsProgramming/comments/1h6eows/replacing_sdfcompactlbvh_with_sdfcwbvh_code_and/) | Discussion of GPU hierarchy/voxel approaches | Prior research characterized it as GPU voxel/JFA raytracing, not exact CPU edit-speed evidence. A discussion claim is not a primary benchmark for this app. Follow linked original sources before adopting anything. |
+| [FieldForge](https://github.com/AonoZan/FieldForge) | Background CPU meshing and interactive/final quality scheduling | Prior documentation research, no benchmark. Borrow scheduling principles only; no GPL-derived implementation imported. |
+| [Claydash performance notes](https://github.com/antoineMoPa/claydash/blob/main/docs/rendering-performance.md) | Bounded in-flight work and avoiding needless refinement restarts | Prior documentation research. Relevant scheduling ideas do not make its rendering architecture a fit for CPU/iGPU constraints. Check current license before code reuse. |
+| [Womp FAQ](https://womp.com/faq) | Fluid interaction expectations | Prior research identified cloud streaming. Visual smoothness does not establish a local CPU hardware budget. |
+| [SDF Modeler](https://sascha-rode.itch.io/sdf-modeler) | Objects/modifiers and resolution-dependent subtraction quality | Prior documentation research; no local performance test. Different resolution controls are ideas, not permission to weaken thin-feature preservation. |
+
+## How to use these references
+
+Start with the [development history](history/DEVELOPMENT_HISTORY.md), [current/future recommendations](CURRENT_AND_FUTURE.md) and local evidence before selecting a reference. Separate field definition, mesh extraction, shader rendering, export and scheduling; these solve different costs. Preserve exact source attribution, distinguish measured results from author claims, and never report a demo as verified on our target device. No reference here authorizes new shape operators, dependency installation, engine migration or publication.

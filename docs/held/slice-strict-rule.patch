@@ -1,0 +1,904 @@
+diff --git a/scripts/screen-slice.test.mjs b/scripts/screen-slice.test.mjs
+index 608a9b2..920f916 100644
+--- a/scripts/screen-slice.test.mjs
++++ b/scripts/screen-slice.test.mjs
+@@ -10,7 +10,7 @@ import { load } from './load-typescript.mjs';
+ // switch), the actual code run without WebGL, as relief.test.mjs runs Emboss:
+ // with the helpers it calls (registerObject, cuttingSDFs, clipboardEntries,
+ // placeCopies, worldBounds, groupUnder) cut out of main.ts with it.
+-const { isSDF, sdfSeed, normalizeSDF, sdfJobObjects } = await load('sdf');
++const { isSDF, sdfSeed, normalizeSDF, sdfJobObjects, sdfFieldAt } = await load('sdf');
+ const { sdfAssemblies } = await load('sdf-scope');
+ const { isObjectHidden, applyObjectVisibility } = await load('object-visibility');
+ const { withDescendants, parentOf, reparent } = await load('hierarchy');
+@@ -26,6 +26,8 @@ const { defaultVolumeSettings } = await load('volume-types');
+ const { volumeFieldAt } = await load('volume');
+ const { instantiateVolumeKernel } = await load('volume-wasi');
+ const { createVolumeKernel } = await load('volume-kernel');
++const { resolveInstanceSources } = await load('instances');
++const { scatterSurface } = await load('scatter');
+ const sliceModule = await load('sdf-slice');
+ const wasm = (await WebAssembly.instantiate(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).instance.exports;
+ 
+@@ -474,6 +476,531 @@ test('a Slice of two small shapes beside a large coarse converted mesh that Smoo
+     'the copy holds the converted mesh, for its sliver past the line within the cutters\' reach');
+ });
+ 
++// What a line Slice's copy leaves out of the group its cutter goes into (sdf-slice.ts sliceLeavesOut): a direct child of
++// the group, with all beneath it, only where that is certainly safe, every condition there (a to g) held; in every other
++// case the copy holds all of the group, as the live site's does. The fields of the shapes that take part in a branch,
++// each piece on its own, as when W has moved the copy away: lost, inside the form before and in neither piece after;
++// added, inside a piece and outside the form before; each by more than `DEPTH`. (The copy's shapes fold in another order
++// than the form's, by their new ids, as on the live site. In a plain scene with one blend that moves the surface only
++// where three shapes meet: by a point or two, at most 0.0022 deep as measured, which `DEPTH` clears. Where copied shapes
++// of different blends meet it can move the surface more, a shape folding with the largest blend of those folded before
++// it: up to about 0.03 deep was seen, on the live site too. So the tests below whose shapes differ in blend take their
++// points where the order changes nothing: where no more than two shapes blend, one of them with the form's largest blend.)
++const DEPTH = .005;
++const fieldIn = (root, objects, points) => sdfFieldAt(wasm, withDescendants([root], objects).filter(object => isSDF(object) && !isObjectHidden(object, objects)), objects)(points);
++/** Points filling the box from `min` to `max`, `n` to a side. */
++function samples(min, max, n = 40) {
++  const points = new Float32Array(n * n * n * 3);
++  let at = 0;
++  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++)
++    for (const [axis, step] of [i, j, k].entries()) points[at++] = min[axis] + (step + .5) / n * (max[axis] - min[axis]);
++  return points;
++}
++/** The Slice that `make` draws in a page of `objects`, `chosen` selected, of the form `scope` holds (`set`, the group the cutter
++ * goes into, or one above it): `set`'s copy, the cutters' reach (the cutter's size), the points of `points` lost and added, of
++ * those added how many lie beyond the reach along `along` (an axis: 0 x, 1 y) from `centre`, and how many inside both pieces.
++ * `fieldOf`: where the fields come from (fieldIn, the page's own, unless given). */
++function sliceField(objects, { set, scope = set, chosen, make, points, along = 1, centre = 0, fieldOf = fieldIn }) {
++  const before = fieldOf(scope, objects, points), { reports, selection, ...tools } = page(objects);
++  selection.select(chosen);
++  make(tools);
++  assert.match(reports.at(-1), new RegExp(`^Slice · ${set.name} is two pieces now`));
++  const piece = named(objects, `${set.name} · other side`), reach = named(objects, 'Line cut 1').scale.x;
++  const first = fieldOf(set, objects, points), copy = fieldOf(piece, objects, points);
++  let lost = 0, added = 0, addedBeyond = 0, doubled = 0;
++  for (let i = 0; i < before.length; i++) {
++    if (before[i] < -DEPTH && first[i] > DEPTH && copy[i] > DEPTH) lost++;
++    if (before[i] > DEPTH && (copy[i] < -DEPTH || first[i] < -DEPTH)) { added++; if (Math.abs(points[i * 3 + along] - centre) > reach) addedBeyond++; }
++    if (first[i] < -DEPTH && copy[i] < -DEPTH) doubled++;
++  }
++  return { piece, reach, lost, added, addedBeyond, doubled };
++}
++/** The cup of a tea set, a body and a handle, which the Slice cuts across at y = .6 (`acrossCup`, left to right: the red side
++ * above). Both selected, its cutters reach about 4.1 from the cup's middle: twice the diagonal of the cup's box. */
++const cup = () => [raised(sphere(0, 'Body', .5), .5), raised(sphere(.7, 'Handle', .3), .5)];
++const acrossCup = ({ cut, pixel }) => cut(pixel(-2, .6), pixel(2, .6));
++/** The tea set: the cup and `others` in one group, and what `extra` adds (given the set), the Slice across the cup made. */
++function teaSet(others, extra = () => []) {
++  const [body, handle] = cup(), set = group('Tea set', [body, handle, ...others]), objects = [set, body, handle, ...others, ...extra(set)];
++  const { reports, selection, ...tools } = page(objects);
++  selection.select([body, handle]);
++  acrossCup(tools);
++  assert.match(reports.at(-1), /^Slice · Tea set is two pieces now/);
++  return { objects, set, body, handle, piece: named(objects, 'Tea set · other side') };
++}
++const saucer = () => raised(sphere(0, 'Saucer'), -10);
++/** Whether the copy (`piece`) holds a copy of the shape at (`x`, `y`). */
++const holds = (piece, objects, [x, y]) => solidsIn(piece, objects).some(([px, py]) => px === x && py === y);
++
++// The fault: the copy held all of the group, so its other shapes came back whole beside it, past the reach of the copy's cutter.
++for (const [label, place] of [
++  ['a saucer far below', saucer],
++  ['a hidden spare far below', () => { const spare = raised(sphere(5, 'Spare', .5), -10); spare.userData.hidden = true; spare.visible = false; return spare; }],
++  ['a teapot beside the cup and lower', () => raised(sphere(-6, 'Teapot'), -1)],
++]) {
++  test(`a Slice of the cup in a tea set leaves out of the copy ${label}, which came back whole beside it as a second one: nothing lost or added`, () => {
++    const far = place(), [body, handle] = cup(), set = group('Tea set', [body, handle, far]), objects = [set, body, handle, far];
++    const { piece, lost, added, doubled } = sliceField(objects, { set, chosen: [body, handle], make: acrossCup,
++      points: samples([-7.5, -11.2, -1.2], [5.8, 1.2, 1.2], 48), along: 0, centre: .25 });
++    assert.deepEqual(solidsIn(piece, objects), [[0, .5, 0], [.7, .5, 0]], `${label}: the copy holds the cup alone, no second ${far.name}`);
++    assert.equal(far.userData.parentId, set.uuid, `${label}: the first piece keeps it`);
++    assert.equal(lost + added, 0, `${label}: nothing lost or added (lost ${lost}, added ${added})`);
++    assert.equal(doubled, 0, `${label}: nothing in both pieces`);
++  });
++}
++test('a Slice of two shapes in a group they share copies them, and what cuts or bends them, but not the group\'s shapes the line passed by', () => {
++  const set = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
++  set.userData = { kind: 'null', shading: 'white', parentId: null }; set.name = 'Tea set';
++  const inSet = mesh => { mesh.userData.parentId = set.uuid; return mesh; };
++  // A cup of two shapes the line crosses; a saucer far below it, on the side kept; one more shape hidden there; a hole cut in the cup and a Field bending the set.
++  const body = inSet(sphere(0, 'Body', .5)), handle = inSet(sphere(.7, 'Handle', .3)), saucer = inSet(sphere(0, 'Saucer')), hidden = inSet(sphere(5, 'Spare', .5));
++  body.position.y = handle.position.y = .5; saucer.position.y = -10; hidden.position.y = -10;
++  hidden.userData.hidden = true; hidden.visible = false;
++  // One more just below the line, out of its reach but not of a blend's: it may swell the cup past the line, so it goes too.
++  const rim = inSet(sphere(-1.2, 'Rim', .3)); rim.position.y = .2;
++  const hole = inSet(sphere(0, 'Hole', .2)); hole.userData.sdf.operation = 'subtract'; hole.position.y = .9;
++  const bend = field(null, set);
++  for (const mesh of [body, handle, saucer, hidden, rim, hole]) mesh.updateMatrixWorld();
++  const objects = [set, body, handle, saucer, hidden, rim, hole, bend], { cut, selection, reports, pixel } = page(objects);
++  selection.select([body, handle]);
++  // Left to right across the cup: the red side above.
++  cut(pixel(-2, .6), pixel(2, .6));
++  assert.match(reports.at(-1), /Tea set is two pieces now/);
++  const piece = named(objects, 'Tea set · other side'), copied = withDescendants([piece], objects).filter(object => object !== piece);
++  const shapes = copied.filter(object => isSDF(object) && object.userData.sdf.operation === 'union');
++  assert.equal(shapes.length, 3, `the cup's two shapes and the one beside it are copied, and nothing else that adds (${shapes.map(shape => `${shape.name} at ${shape.position.y}`).join(', ')})`);
++  assert.ok(shapes.every(shape => shape.position.y > 0), 'nothing far below the line');
++  assert.equal(copied.filter(object => isSDF(object) && object.userData.sdf.operation === 'subtract' && !object.userData.sdf.hardCut).length, 1, 'the hole is cut in the copy too');
++  const copiedField = copied.find(object => object.userData.kind === 'field');
++  assert.ok(copiedField, 'the Field comes too');
++  assert.deepEqual(deformers(shapes[0], objects), [copiedField], 'and bends the copy as the first bends the cup');
++  for (const mesh of [body, handle, saucer, hidden, rim, hole, bend]) assert.equal(mesh.userData.parentId, set.uuid, `${mesh.name} stays in the set`);
++});
++
++// Where the copy's cutter would cut a shape away whole, the copy brought nothing of it back: nothing was wrong, and the copy
++// holds it as it always did.
++test('a Slice copies a shape of the group on the side kept that the copy\'s cutter cuts away whole, as before', () => {
++  // A saucer just below the cup, within the reach of the copy's cutter (about 8 below the line).
++  const near = raised(sphere(0, 'Saucer'), -3), { objects, piece } = teaSet([near]);
++  assert.ok(holds(piece, objects, [0, -3]), 'the copy holds the saucer, cut away whole by its cutter');
++});
++
++// a. The group a plain one, in no Shell, nor beneath a shape with a wall of its own.
++/** `mesh` (a group) set to Shell. */
++const shelled = (mesh, wall = .1) => { mesh.userData.sdf = { blend: 0, operation: 'shell', wall }; return mesh; };
++for (const depth of [0, 1, 2]) {
++  const where = ['set to Shell', 'beneath a Shell', 'two groups beneath a Shell'][depth];
++  test(`a Slice of the cup in a tea set ${where} copies all of the set, the saucer far below too: each piece is hollowed on its own (a)`, () => {
++    const far = saucer(), [body, handle] = cup(), set = group('Tea set', [body, handle, far]);
++    const outer = depth ? shelled(group('Outer', [])) : shelled(set), middle = depth > 1 ? group('Middle', []) : null;
++    if (middle) middle.userData.parentId = outer.uuid;
++    if (depth) set.userData.parentId = (middle ?? outer).uuid;
++    const objects = [...(depth ? [outer] : []), ...(middle ? [middle] : []), set, body, handle, far];
++    const { piece, lost } = sliceField(objects, { set, scope: depth ? outer : set, chosen: [body, handle], make: acrossCup,
++      points: samples([-1.5, -11.2, -1.2], [1.5, 1.2, 1.2], 44) });
++    assert.ok(holds(piece, objects, [0, -10]), `${where}: the copy holds the saucer, as the live site's does`);
++    assert.equal(lost, 0, `${where}: nothing of the form in neither piece`);
++  });
++}
++
++test('a Slice of the cup in a tea set beneath a shape with a wall of its own copies all of the set: that wall hollows all beneath it, as a Shell does (a)', () => {
++  // (A bowl far below, with a wall of its own as the Hollower's Bake SDF gives one, holding the set in the Scene list.)
++  const far = saucer(), [body, handle] = cup(), set = group('Tea set', [body, handle, far]), bowl = raised(sphere(0, 'Bowl', 2), -30);
++  bowl.userData.sdf.wall = .2; set.userData.parentId = bowl.uuid;
++  const objects = [bowl, set, body, handle, far];
++  const { piece, lost } = sliceField(objects, { set, chosen: [body, handle], make: acrossCup, points: samples([-1.5, -11.2, -1.2], [1.5, 1.2, 1.2], 44) });
++  assert.ok(holds(piece, objects, [0, -10]), 'the copy holds the saucer, as the live site\'s does');
++  assert.equal(lost, 0, `nothing of the form in neither piece (lost ${lost})`);
++});
++
++// b. Its whole branch plain shapes and plain groups. Beads A and B (radius .5, .45 either side of the middle), which the line
++// x = 0 crosses (straight up: the red side to the left), both selected: their cutters reach 4.74 along the line, so that a
++// shape at y = 6 lies past them, on the side kept.
++const beads = () => [raised(sphere(0, 'A', .5), .45), raised(sphere(0, 'B', .5), -.45)];
++const farOff = () => raised(sphere(2.2, 'Far', .3), 6);
++for (const operation of ['subtract', 'intersect']) {
++  test(`a Slice copies a shape set to ${operation === 'subtract' ? 'Subtract' : 'Intersect'} in the group with a shape beneath it far off: the copy is cut as the form is (b)`, () => {
++    // A hole biting both beads on the copy's side, or a ball set to Intersect clipping them there, with Far beneath it in the
++    // Scene list. Left out with Far, the cutter cut nothing of the copy: it held material the form never had.
++    const [a, b] = beads(), far = farOff(), cutter = operation === 'subtract' ? sphere(-.45, 'Hole', .35) : sphere(.75, 'Keep', 1.05);
++    cutter.userData.sdf.operation = operation;
++    const set = group('Set', [a, b, cutter, far]);
++    far.userData.parentId = cutter.uuid;
++    const objects = [set, a, b, cutter, far];
++    const { piece, lost, added } = sliceField(objects, { set, chosen: [a, b], make: upAt(0), points: samples([-1.2, -1.2, -.8], [3, 6.5, .8], 44) });
++    assert.equal(added, 0, `nothing in either piece that was not in the form (added ${added})`);
++    assert.equal(lost, 0, `nothing of the form in neither piece (lost ${lost})`);
++    assert.ok(withDescendants([piece], objects).some(object => object.userData.sdf?.operation === operation && !object.userData.sdf.hardCut), 'the copy holds the cutter');
++  });
++}
++test('a Slice copies a bore in a large body with a spout or a knob beneath it in the Scene list, past the cutters\' reach: the copy\'s body keeps its bore (b)', () => {
++  // Two beads (radius .1 at y = ±.2) that the line x = 0 crosses, selected: their cutters reach 1.33 along the line. Beside them
++  // a large body (radius 1.9 at x = 2), its blend across the line, so that it is copied; a bore in its top past that reach, and
++  // beneath the bore in the Scene list a spout on the body, or a knob apart above it. Left out with the knob, the bore took
++  // nothing from the copy's body past the reach, where it is in both pieces: it was solid where the form was bored.
++  for (const [label, place] of [['a spout', () => raised(sphere(2.5, 'Spout', .3), 2.05)], ['a knob apart', () => raised(sphere(2, 'Knob', .3), 3.4)]]) {
++    const top = raised(sphere(0, 'Top', .1), .2), bottom = raised(sphere(0, 'Bottom', .1), -.2), body = sphere(2, 'Body', 1.9);
++    const bore = raised(sphere(2, 'Bore', .4), 1.75), beneath = place();
++    bore.userData.sdf.operation = 'subtract';
++    const set = group('Set', [top, bottom, body, bore, beneath]);
++    beneath.userData.parentId = bore.uuid;
++    const objects = [set, top, bottom, body, bore, beneath];
++    const { piece, lost, addedBeyond } = sliceField(objects, { set, chosen: [top, bottom], make: upAt(0), points: samples([-.2, -2.4, -2.2], [4.2, 3.8, 2.2], 44) });
++    assert.equal(addedBeyond, 0, `${label}: nothing in the copy past the reach that was not in the form (added ${addedBeyond})`);
++    assert.equal(lost, 0, `${label}: nothing of the form in neither piece (lost ${lost})`);
++    assert.ok(withDescendants([piece], objects).some(object => object.userData.sdf?.operation === 'subtract' && !object.userData.sdf.hardCut), `${label}: the copy holds the bore`);
++  }
++});
++for (const kind of ['a Field', 'a Field naming the beads', 'a Lattice']) {
++  test(`a Slice copies ${kind} in the group with a shape beneath it far off: the copy's beads are bent as the form's are (b)`, () => {
++    // Left out with the shape beneath it, the copy's beads were no longer bent: the form lost where they had been bent to, and
++    // the copy held where they had been bent from.
++    const [a, b] = beads(), far = farOff(), set = group('Set', [a, b, far]);
++    const bend = kind === 'a Lattice' ? lattice(null, set, [0, .25, 0]) : field(kind === 'a Field' ? null : [a, b], set);
++    if (kind === 'a Lattice') { bend.position.set(.8, 0, 0); bend.scale.set(5, 4, 3); bend.updateMatrixWorld(); } else bend.userData.field.translation = [0, .25, 0];
++    far.userData.parentId = bend.uuid;
++    const objects = [set, a, b, far, bend], { cut, selection, reports, pixel } = page(objects);
++    selection.select([a, b]);
++    cut(pixel(0, -2.8), pixel(0, 2.8));
++    assert.match(reports.at(-1), /^Slice · Set is two pieces now/);
++    const piece = named(objects, 'Set · other side'), copied = withDescendants([piece], objects);
++    const bent = copied.find(object => object.userData.kind === bend.userData.kind), copyOfA = copied.find(object => isSDF(object) && object.position.y === .45);
++    assert.ok(bent && holds(piece, objects, [2.2, 6]), `${kind}: the copy holds it, and the shape beneath it`);
++    assert.deepEqual(deformers(copyOfA, objects), [bent], `${kind}: it bends the copy's beads as the form's are bent`);
++  });
++}
++/** A helper of `kind` (an instance, a Scatter, a Symmetry...) beneath `parent`. */
++function helperOf(kind, name, parent, data = {}) {
++  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
++  mesh.userData = { kind, shading: 'white', parentId: parent?.uuid ?? null, ...data }; mesh.name = name; mesh.updateMatrixWorld(); return mesh;
++}
++/** A plain mesh model beneath `parent`: no SDF. */
++function meshModel(name, parent) {
++  const mesh = new THREE.Mesh(new THREE.SphereGeometry(.05, 8, 4), new THREE.MeshBasicMaterial());
++  mesh.userData = { kind: 'sphere', shading: 'white', parentId: parent?.uuid ?? null }; mesh.name = name; mesh.updateMatrixWorld(); return mesh;
++}
++/** A coarse converted mesh (coarse(), Smooth on) far below the cup. */
++const farPot = () => { const pot = raised(coarse('Pot', true), -10); return pot; };
++test('a Slice copies a saucer far below whose branch holds anything but plain shapes and plain groups, or which is not a plain shape itself (b)', () => {
++  for (const [label, make, at = [0, -10]] of [
++    ['a saucer with a wall of its own', far => { far.userData.sdf.wall = .1; return []; }],
++    ['a saucer in a group set to Shell', (far, set) => { const inner = shelled(group('Inner', [far])); inner.userData.parentId = set.uuid; return [inner]; }],
++    ['a saucer in a Panel cut', (far, set) => {
++      const panel = group('Panel', [far]); panel.userData.parentId = set.uuid;
++      panel.userData.sdf = { blend: 0, operation: 'panel', joint: 'keys', key: .06, spacing: .5, clearance: .004 }; return [panel];
++    }],
++    ['a saucer under a Symmetry', (far, set) => { const mirror = helperOf('symmetry', 'Symmetry', set); far.userData.parentId = mirror.uuid; return [mirror]; }],
++    ['a saucer in a Radial array', (far, set) => { const radial = helperOf('radial', 'Radial', set, { radial: { count: 3 } }); far.userData.parentId = radial.uuid; return [radial]; }],
++    ['a saucer laid along a path', far => [helperOf('curve', 'Path', far)]],
++    ['a saucer with an instance beneath it', far => [helperOf('instance', 'Instance', far)]],
++    ['a saucer with a Scatter beneath it', far => { const scatter = helperOf('scatter', 'Scatter', far, { scatter: { count: 5, seed: 1 } }); return [scatter, meshModel('Piece', scatter)]; }],
++    ['a saucer with a mesh model beneath it', far => [meshModel('Ring', far)]],
++    ['a saucer with a hole beneath it', far => { const hole = raised(sphere(0, 'Hole', .3), -10); hole.userData.sdf.operation = 'subtract'; hole.userData.parentId = far.uuid; return [hole]; }],
++    // (All that a child of the set holds counts, however deep: the hole three levels down.)
++    ['a saucer in a plain group in a plain group, with a hole beneath the saucer', (far, set) => {
++      const inner = group('Inner', [far]), outer = group('Outer', [inner]), hole = raised(sphere(0, 'Hole', .3), -10);
++      outer.userData.parentId = set.uuid; hole.userData.sdf.operation = 'subtract'; hole.userData.parentId = far.uuid; return [outer, inner, hole];
++    }],
++    // (The bent saucers of batch 8, bent a little by their own Field or Lattice beneath them, are copied now, under b.)
++    ['a saucer bent a little by a Field of its own beneath it', far => { const bend = field(null, far); bend.userData.field = { ...bend.userData.field, radius: 2, translation: [0, .1, 0] }; return [bend]; }],
++    ['a saucer bent a little by a Lattice of its own beneath it', far => [lattice(null, far, [0, .1, 0])]],
++    ['a converted mesh far below that a Lattice bending the set bends too (a converted mesh takes Fields alone)', (far, set) => [lattice(null, set, [0, .01, 0])], [0, -10]],
++  ]) {
++    const far = label.startsWith('a converted') ? farPot() : saucer(), { objects, piece } = teaSet([far], set => make(far, set));
++    assert.ok(holds(piece, objects, at), `${label}: the copy holds it`);
++  }
++});
++test('a Slice still leaves out of the copy a plain group of plain shapes far below, and a converted mesh far below (b)', () => {
++  const plate = raised(sphere(0, 'Plate', .5), -11), [body, handle] = cup(), far = saucer();
++  const pair = group('Saucer and plate', [far, plate]), set = group('Tea set', [body, handle, pair]);
++  pair.userData.parentId = set.uuid;
++  const objects = [set, body, handle, pair, far, plate], { reports, selection, ...tools } = page(objects);
++  selection.select([body, handle]);
++  acrossCup(tools);
++  assert.deepEqual(solidsIn(named(objects, 'Tea set · other side'), objects), [[0, .5, 0], [.7, .5, 0]], 'the copy holds the cup alone, not the saucer and plate');
++  assert.ok(!withDescendants([named(objects, 'Tea set · other side')], objects).some(object => object.name.startsWith('Saucer and plate')), 'nor their group');
++  const pot = farPot(), { objects: withPot, piece } = teaSet([pot]);
++  assert.ok(!withDescendants([piece], withPot).some(object => object.userData.kind === 'sdf-volume'), 'a converted mesh far below stays out of the copy too');
++  assert.equal(pot.userData.parentId, named(withPot, 'Tea set').uuid, 'the first piece keeps it');
++  // However deep the plain groups go, and with a shape beneath a shape: a shelf holding the saucer and plate, a crumb beneath the plate.
++  const deep = teaSet([], set => {
++    const crumb = raised(sphere(.4, 'Crumb', .1), -11), plate = raised(sphere(0, 'Plate', .5), -11), far = saucer();
++    const pair = group('Saucer and plate', [far, plate]), shelf = group('Shelf', [pair]);
++    crumb.userData.parentId = plate.uuid; shelf.userData.parentId = set.uuid; return [shelf, pair, far, plate, crumb];
++  });
++  assert.deepEqual(solidsIn(deep.piece, deep.objects), [[0, .5, 0], [.7, .5, 0]], 'three groups deep, the copy holds the cup alone: none of what the shelf holds');
++  assert.ok(!withDescendants([deep.piece], deep.objects).some(object => object !== deep.piece && object.userData.kind === 'null'), 'nor the shelf, nor the group in it');
++});
++
++// c. Nothing outside it naming it, showing it or covering it.
++const linking = object => object.userData.kind === 'instance' || object.userData.kind === 'scatter';
++test('a Slice copies a saucer far below that something outside it names, shows or covers: each copy shows or covers the copy\'s own (c)', () => {
++  for (const [label, make, first = false] of [
++    ['a Field in the set naming it', (far, set) => [field([far], set)]],
++    ['a Lattice in the set naming it', (far, set) => [lattice([far], set, [0, .1, 0])]],
++    ['an instance in the set picking it', (far, set) => [helperOf('instance', 'Instance', set, { instanceSourceId: far.uuid })]],
++    ['an instance in the set showing it by the outliner, its first model sibling', (far, set) => [helperOf('instance', 'Instance', set)], true],
++    ['an instance elsewhere picking it', far => [helperOf('instance', 'Instance', null, { instanceSourceId: far.uuid })]],
++    ['an instance elsewhere picking the whole set', (far, set) => [helperOf('instance', 'Instance', null, { instanceSourceId: set.uuid })]],
++    ['a Scatter in the set covering it', (far, set) => { const scatter = helperOf('scatter', 'Scatter', set, { scatter: { count: 5, seed: 1, targetId: far.uuid } }); return [scatter, meshModel('Piece', scatter)]; }],
++    ['a Scatter elsewhere covering it', far => { const scatter = helperOf('scatter', 'Scatter', null, { scatter: { count: 5, seed: 1, targetId: far.uuid } }); return [scatter, meshModel('Piece', scatter)]; }],
++    ['something else holding its id in its settings', far => [helperOf('null', 'Note', null, { note: { about: [far.uuid] } })]],
++  ]) {
++    const far = saucer(), [body, handle] = cup(), set = group('Tea set', [body, handle, far]), extra = make(far, set);
++    // (The saucer first among the set's models, for the outliner's link.)
++    const objects = first ? [set, far, body, handle, ...extra] : [set, body, handle, far, ...extra], { reports, selection, ...tools } = page(objects);
++    selection.select([body, handle]);
++    acrossCup(tools);
++    assert.match(reports.at(-1), /^Slice · Tea set is two pieces now/, label);
++    const piece = named(objects, 'Tea set · other side'), copied = withDescendants([piece], objects), sources = resolveInstanceSources(objects);
++    assert.ok(holds(piece, objects, [0, -10]), `${label}: the copy holds the saucer`);
++    for (const link of copied.filter(linking)) {
++      const shown = link.userData.kind === 'instance' ? sources.get(link) : scatterSurface(link, objects);
++      assert.ok(shown && copied.includes(shown), `${label}: ${link.name} in the copy shows or covers the copy's own, not ${shown?.name ?? 'nothing'}`);
++    }
++  }
++});
++
++// d. Joined with nothing that is copied. Two beads (radius .1 at y = ±.2) that the line x = 0 crosses, selected: their cutters
++// reach 1.33 along the line. Beside them a large ball (radius 1.9 at x = 2), its blend across the line, so that it is copied.
++const ballBeside = () => [raised(sphere(0, 'Top', .1), .2), raised(sphere(0, 'Bottom', .1), -.2), sphere(2, 'Ball', 1.9)];
++test('a Slice copies a shape past the cutters\' reach that is joined with a copied one, as the mesher joins shapes, hidden ones too (d)', () => {
++  for (const [label, make] of [
++    ['Q on the ball\'s top', () => [raised(sphere(2, 'Q', .6), 1.9)]],
++    ['Q a blend above the ball', () => [raised(sphere(2, 'Q', .6), 2.6)]],
++    ['Q joined with the ball by a hidden shape between them', () => {
++      const bridge = raised(sphere(2, 'Bridge', .5), 2.35); bridge.userData.hidden = true; bridge.visible = false;
++      return [raised(sphere(2, 'Q', .6), 3.4), bridge];
++    }],
++  ]) {
++    const shapes = [...ballBeside(), ...make()], set = group('Set', shapes), objects = [set, ...shapes];
++    const { reports, selection, ...tools } = page(objects);
++    selection.select(shapes.slice(0, 2));
++    upAt(0)(tools);
++    assert.match(reports.at(-1), /^Slice · Set is two pieces now/, label);
++    const q = named(objects, 'Q');
++    assert.ok(holds(named(objects, 'Set · other side'), objects, [2, q.position.y]), `${label}: the copy holds Q`);
++  }
++  // Apart from the ball by more than any blend reaches, it stays out of the copy.
++  const apart = [...ballBeside(), raised(sphere(2, 'Q', .6), 4)], set = group('Set', apart), objects = [set, ...apart];
++  const { reports, selection, ...tools } = page(objects);
++  selection.select(apart.slice(0, 2));
++  upAt(0)(tools);
++  assert.ok(!holds(named(objects, 'Set · other side'), objects, [2, 4]), 'Q apart: the copy leaves it out');
++});
++test('a Slice copies a shape past the cutters\' reach that bridges two copied shapes of different blends: the copy\'s hole is rounded as the form\'s (d)', () => {
++  // The large ball (blend .25) and above it another (radius 1.5 at (2, 5.2), blend 1), both copied, both reaching past the
++  // cutters along the line, where they are in both pieces; S between them (radius .7 at (2.2, 2.8)) joins both, so that the
++  // form's one connected shape rounds its cuts by its largest blend, 1, and a plain hole in the large ball's lower shoulder, past
++  // the reach, has a rounded rim. Left out of the copy, S parted the two: the copy's ball, a form of blend .25, cut the hole
++  // sharper, keeping material at its rim the form never had.
++  const s = raised(sphere(2.2, 'S', .7), 2.8), upper = raised(sphere(2, 'Upper', 1.5), 5.2), hole = raised(sphere(3.5, 'Hole', .4), -1.3);
++  upper.userData.sdf.blend = 1; hole.userData.sdf.operation = 'subtract'; hole.userData.sdf.blend = 0;
++  const shapes = [...ballBeside(), s, upper, hole], set = group('Set', shapes), objects = [set, ...shapes];
++  const { piece, lost, addedBeyond } = sliceField(objects, { set, chosen: shapes.slice(0, 2), make: upAt(0), points: samples([2.9, -2.1, -.8], [4.1, -1.34, .8], 44) });
++  assert.equal(addedBeyond, 0, `nothing at the copy's hole that was not in the form (added ${addedBeyond})`);
++  assert.equal(lost, 0, `nothing of the form in neither piece (lost ${lost})`);
++  assert.ok(holds(piece, objects, [2.2, 2.8]), 'the copy holds S');
++});
++// d's test for a join is wider than a box grown by a blend, as the meshers' own is: a blend reaches farther along the longer
++// axes of a stretched shape (sdf.ts expandedBounds), a box turned in the world's axes grows wider there than along its own,
++// and a bend may carry two shapes together. In each scene below X lies past the cutters' reach, farther from a copied
++// shape than a blend grows a plain box, and yet the mesher joins the two, so that X's larger blend rounds the rim of a plain
++// hole in the copied shape, past the reach too, where both pieces hold it. Left out of the copy, X rounded the copy's hole
++// no longer: it cut sharper, keeping material at its rim that the form never had. (The points are taken about that rim
++// alone, where no more than two shapes blend and X's is the larger blend: the order in which the copies fold changes
++// nothing there.)
++/** A shape of another kind (a ring, a box) with the settings `sdf`. */
++const shaped = (kind, name, sdf) => { const mesh = sphere(0, name); mesh.userData.kind = kind; mesh.userData.sdf = { operation: 'union', ...sdf }; return mesh; };
++/** `mesh` stood at (`x`, `y`). */
++const stood = (mesh, x, y) => { mesh.position.set(x, y, 0); mesh.updateMatrixWorld(); return mesh; };
++/** A plain hole (no blend) of radius `radius` at (`x`, `y`). */
++const plainHole = (x, y, radius) => { const hole = stood(sphere(0, 'Hole', radius), x, y); hole.userData.sdf.operation = 'subtract'; hole.userData.sdf.blend = 0; return hole; };
++/** The beads of the d layout, cut by the line x = 0 and selected, in a set with `others`, `x` and what `extra` adds (given
++ * the set): whether the copy holds `x`, and with `points` (about a hole's rim, past the cutters) how many of them are lost
++ * and added, by the fields `fieldOf` gives. */
++function besideBeads(x, others, { extra = () => [], points, fieldOf } = {}) {
++  const beads = ballBeside().slice(0, 2), shapes = [...beads, ...others, x], set = group('Set', shapes), objects = [set, ...shapes, ...extra(set)];
++  if (points) {
++    const { piece, lost, added } = sliceField(objects, { set, chosen: beads, make: upAt(0), points, fieldOf });
++    return { held: holds(piece, objects, [x.position.x, x.position.y]), lost, added };
++  }
++  const { reports, selection, ...tools } = page(objects);
++  selection.select(beads);
++  upAt(0)(tools);
++  assert.match(reports.at(-1), /^Slice · Set is two pieces now/);
++  return { held: holds(named(objects, 'Set · other side'), objects, [x.position.x, x.position.y]) };
++}
++/** The large ball of the d layout (radius 1.9 at (2, 0), blend .25: its box ends at x = 3.9) with a plain hole in its lower
++ * shoulder, and the points about that hole's rim, past the cutters' reach along the line. */
++const holedBall = () => [ballBeside()[2], plainHole(3.5, -1.3, .4)];
++const aboutBallHole = () => samples([2.9, -2.1, -.8], [4.1, -1.34, .8], 44);
++/** A ring of blend .5 (reaching .4 from its middle in its own plane, and .1 above and below it), scaled by `scale`: a torus
++ * keeps its own space however it is scaled, so its blend reaches as many times farther along an axis as that axis is
++ * stretched. */
++const ring = scale => { const mesh = shaped('sdf-torus', 'X', { blend: .5, majorRadius: .3, tubeRadius: .1 }); mesh.scale.set(...scale); return mesh; };
++test('a Slice copies a shape past the cutters\' reach that the mesher joins with a copied one by its stretch or its turn, where a plain box grown by their blend would not reach: the copy\'s hole is rounded as the form\'s (d)', () => {
++  for (const [label, make] of [
++    // Its box from x = 6.5, 2.6 from the ball's; its blend reaches 4 along its length. (Without the stretches in the join
++    // test, a scratch copy left it out: 1,064 points added at the copy's hole, 0.031 deep.)
++    ['a ring stretched eight times towards the ball', () => ({ x: stood(ring([8, 1, 1]), 9.7, -.6), others: holedBall(), points: aboutBallHole() })],
++    // An edge towards the ball, its box 1.23 from the ball's: grown by its blend of 1 along its own axes, it reaches 1.41
++    // along x. (Without the square root of three and one of the two stretches: 3,756 points added, 0.094 deep.)
++    ['a cube turned 45 degrees about z', () => {
++      const x = shaped('sdf-cube', 'X', { blend: 1, width: .6, height: .6, depth: .6 });
++      x.rotation.z = Math.PI / 4; return { x: stood(x, 5.55, -.6), others: holedBall(), points: aboutBallHole() };
++    }],
++    // Its long diagonal (4, 1, 4) along x: its box, 2.25 either way there, lies 2.7 from the ball's and grows by the square
++    // root of 33 times its blend, 2.87, which is more than both shapes' stretches together times the blend, 2.5. (Without
++    // the square root of three alone: 1,064 points added, 0.031 deep.)
++    ['a ring stretched four times in its plane and turned with its long diagonal towards the ball', () => {
++      const x = ring([4, 1, 4]);
++      x.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), new THREE.Vector3(4, 1, 4).normalize()).invert();
++      return { x: stood(x, 8.85, -.6), others: holedBall(), points: aboutBallHole() };
++    }],
++    // The stretched shape first along x, where the join test's sweep meets it before the other: its box from x = 8 to 14.4,
++    // the spout's from 15.5 (a spout with a mesh model beneath it, so that it is copied whatever it joins), a plain hole in the
++    // spout's far shoulder. Each shape's own stretch counts, whichever comes first. (With only that of the one met second:
++    // 1,890 points added, 0.031 deep.)
++    ['a ring stretched eight times towards a spout farther from the line', () => {
++      const spout = stood(sphere(0, 'Spout'), 16.5, -.6);
++      return { x: stood(ring([8, 1, 1]), 11.2, -.6), others: [spout, plainHole(17.25, -1.28, .3)], extra: () => [meshModel('Lid', spout)],
++        points: samples([16.8, -1.88, -.6], [17.7, -1.3, .6], 44) };
++    }],
++  ]) {
++    const { x, others, extra, points } = make(), { held, lost, added } = besideBeads(x, others, { extra, points });
++    assert.equal(added, 0, `${label}: nothing at the copy's hole that was not in the form (added ${added})`);
++    assert.equal(lost, 0, `${label}: nothing of the form in neither piece (lost ${lost})`);
++    assert.ok(held, `${label}: the copy holds it`);
++  }
++  // Unstretched, as far from the ball's box (its own from x = 6.5), the ring joins nothing: the copy leaves it out.
++  assert.ok(!besideBeads(stood(ring([1, 1, 1]), 6.9, -.6), holedBall()).held, 'the ring unstretched: the copy leaves it out');
++});
++/** fieldIn as the worker has it (volume.ts volumeFieldAt), which bends shapes and reads converted meshes: for a form whose
++ * field cannot be had on the page. */
++const workerFieldIn = nano => (root, objects, points) => volumeFieldAt(wasm, nano, { objects: sdfJobObjects(withDescendants([root], objects)
++  .filter(object => isSDF(object) && !isObjectHidden(object, objects)), objects), settings: { resolution: 2, decimation: 0 }, indexed: false, quality: 'export' }, points, 0);
++const workerKernel = async () => createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
++test('a Slice copies a shape past the cutters\' reach that a Field of the set bends towards a copied one, where the worker joins them: the copy\'s hole is rounded as the form\'s (d)', async () => {
++  // A ball of blend 1, 3.7 above the large one (a box grown by their blend reaches 3.46 at the most), and a Field of the
++  // set about it alone (the ball on its middle, all of the large ball outside its sphere) that carries it 3.5 down, to .2
++  // above the large ball: the worker, which joins shapes where they are bent to, joins the two. (Without the bends in the
++  // join test, a scratch copy left the ball out: 3,756 points added at the copy's hole, 0.094 deep.)
++  const above = () => { const x = stood(sphere(0, 'X', .4), 2, 6); x.userData.sdf.blend = 1; return x; };
++  const fieldAbout = (x, move) => set => {
++    const bend = field(null, set);
++    bend.position.copy(x.position); bend.updateMatrixWorld();
++    bend.userData.field = { ...bend.userData.field, radius: .9, translation: move };
++    return [bend];
++  };
++  const x = above(), { held, lost, added } = besideBeads(x, holedBall(), { extra: fieldAbout(x, [0, -5.8, 0]), points: aboutBallHole(), fieldOf: workerFieldIn(await workerKernel()) });
++  assert.equal(added, 0, `nothing at the copy's hole that was not in the form (added ${added})`);
++  assert.equal(lost, 0, `nothing of the form in neither piece (lost ${lost})`);
++  assert.ok(held, 'the copy holds the ball that the Field carries down');
++  // With a Field that moves nothing, the ball above joins nothing: the copy leaves it out.
++  const still = above();
++  assert.ok(!besideBeads(still, holedBall(), { extra: fieldAbout(still, [0, 0, 0]) }).held, 'with a Field that moves nothing, the copy leaves it out');
++});
++
++// e. Wholly on the side kept, as far as its blends, bends and rounding reach.
++test('a Slice copies a shape past the cutters\' reach whose blend, rounding or stretched blend reaches across the line, a hidden one too (e, f)', () => {
++  const along = y => mesh => raised(mesh, y);
++  for (const [label, make, kind = 'sdf-sphere'] of [
++    ['a bead .05 from the line, its blend across it', () => along(3)(sphere(.15, 'Bead', .1))],
++    ['a coarse converted mesh that Smooth rounds across the line', () => { const pot = along(3)(coarse('Pot', true)); pot.position.x = .886; pot.updateMatrixWorld(); return pot; }, 'sdf-volume'],
++    ['a bevelled box stretched four times along the line\'s normal, its blend across it', () => {
++      const box = along(6)(sphere(0, 'Box')); box.userData.kind = 'sdf-cube';
++      box.userData.sdf = { blend: .5, operation: 'union', width: .6, height: .2, depth: .6, bevel: .05 };
++      box.scale.set(4, 1, 1); box.position.x = .51 + 1.2; box.updateMatrixWorld(); return box;
++    }, 'sdf-cube'],
++    ['a hidden shape across the line', () => { const spare = along(3)(sphere(-.2, 'Spare', .5)); spare.userData.hidden = true; spare.visible = false; return spare; }],
++  ]) {
++    const [top, bottom] = ballBeside(), far = make(), set = group('Set', [top, bottom, far]), objects = [set, top, bottom, far];
++    const { reports, selection, ...tools } = page(objects);
++    selection.select([top, bottom]);
++    upAt(0)(tools);
++    assert.match(reports.at(-1), /^Slice · Set is two pieces now/, label);
++    const piece = named(objects, 'Set · other side');
++    assert.ok(withDescendants([piece], objects).some(object => object.userData.kind === kind && object.position.y === far.position.y), `${label}: the copy holds it`);
++  }
++  // (The boxes far along the line, at y = 6: stretched, a box's blend reaches farther, as far as it is joined with others too.)
++  // A box the mesher takes the stretch into (no bevel) keeps the world's distances: its blend stops short of the line, and it
++  // stays out of the copy.
++  const [top, bottom] = ballBeside(), box = raised(sphere(0, 'Box'), 6);
++  box.userData.kind = 'sdf-cube'; box.userData.sdf = { blend: .5, operation: 'union', width: .6, height: .2, depth: .6 };
++  box.scale.set(4, 1, 1); box.position.x = .51 + 1.2; box.updateMatrixWorld();
++  const set = group('Set', [top, bottom, box]), objects = [set, top, bottom, box], { reports, selection, ...tools } = page(objects);
++  selection.select([top, bottom]);
++  upAt(0)(tools);
++  assert.ok(!withDescendants([named(objects, 'Set · other side')], objects).some(object => object.userData.kind === 'sdf-cube' && object.userData.sdf.operation === 'union'),
++    'the plain stretched box stays out of the copy');
++});
++
++test('a Slice copies two shapes far along the line that blend, bent with all of the group, as far as the bend can bring their blend nearer the line (e)', () => {
++  // Beside the beads A and B, past their cutters' reach (4.74 along the line), a pair of small shapes .4 from the line, their blend
++  // .25, and a Field bending all of the group, the cutter too, as far as .17. Bent alike, the shapes alone would stay where they
++  // were beside the cut; but their blend is worked out where the Field has bent them, which may be nearer the cut by as far as
++  // both can move: .25 and twice .17 reach past the line.
++  const [a, b] = beads(), u = raised(sphere(.6, 'U', .2), 6), v = raised(sphere(.6, 'V', .2), 6.35), pair = group('Pair', [u, v]);
++  const set = group('Set', [a, b, pair]), bend = field(null, set);
++  bend.userData.field.translation = [0, .1, 0];
++  const objects = [set, a, b, pair, u, v, bend], { cut, selection, reports, pixel } = page(objects);
++  selection.select([a, b]);
++  cut(pixel(0, -2.8), pixel(0, 2.8));
++  assert.match(reports.at(-1), /^Slice · Set is two pieces now/);
++  assert.ok(holds(named(objects, 'Set · other side'), objects, [.6, 6]), 'the copy holds the pair');
++  // Unbent, their blend stops short of the line: the copy leaves them out.
++  bend.userData.field.translation = [0, 0, 0];
++  const plain = [...beads(), group('Pair', [])], [pa, pb, ppair] = plain, pu = raised(sphere(.6, 'U', .2), 6), pv = raised(sphere(.6, 'V', .2), 6.35);
++  pu.userData.parentId = pv.userData.parentId = ppair.uuid;
++  const pset = group('Set', plain), pobjects = [pset, pa, pb, ppair, pu, pv], tools = page(pobjects);
++  tools.selection.select([pa, pb]);
++  tools.cut(tools.pixel(0, -2.8), tools.pixel(0, 2.8));
++  assert.ok(!holds(named(pobjects, 'Set · other side'), pobjects, [.6, 6]), 'unbent, the copy leaves the pair out');
++});
++
++// e's two rooms about a converted mesh, each on its own. Beside the beads (no blend), on the side kept, the coarse ball of 36
++// triangles, set back along the view so that its box clears the beads' and e alone judges it: the middle of its side lies
++// within the cutters' reach, and the rest of it past them, where both pieces hold it.
++// - With Smooth, its source's box .05 short of the line, which is more than its two voxels (.042): what is drawn of it
++//   reaches .024 past the line. Left out of the copy, that sliver was in neither piece, the first piece's cutter having
++//   taken it (a scratch copy that judged it by its source's box alone left it out: 29 of the points below lost; of a
++//   finer count 122, 0.011 deep).
++// - Without Smooth, its box .02 short of the line, within two voxels of it: copied, in case what is drawn of it comes so
++//   far past its triangles' box. (Nothing is known to: see the test of that box above. The room is the rule's caution.)
++// - Without Smooth, its box .06 short: past both rooms, it stays out of the copy, and nothing of it is lost.
++test('a Slice copies a converted mesh that Smooth rounds across the line though its source\'s box lies more than two voxels short, and one whose box comes within two voxels of the line; farther off it stays out (e)', async () => {
++  const fieldOf = workerFieldIn(await workerKernel());
++  for (const [label, smooth, gap, copied] of [
++    ['with Smooth, its source\'s box .05 short of the line', true, .05, true],
++    ['without Smooth, its box .02 short of the line', false, .02, true],
++    ['without Smooth, its box .06 short of the line', false, .06, false],
++  ]) {
++    const [top, bottom] = ballBeside(), pot = coarse('Pot', smooth);
++    top.userData.sdf.blend = bottom.userData.sdf.blend = 0;
++    pot.position.set(.866 + gap, 0, 1.15); pot.updateMatrixWorld();
++    const set = group('Set', [top, bottom, pot]), objects = [set, top, bottom, pot];
++    const { piece, lost, added } = sliceField(objects, { set, chosen: [top, bottom], make: upAt(0), points: samples([-.12, -.5, .55], [.12, .5, 1.32], 40), fieldOf });
++    assert.equal(lost + added, 0, `${label}: nothing lost or added about the line (lost ${lost}, added ${added})`);
++    assert.equal(withDescendants([piece], objects).some(object => object.userData.kind === 'sdf-volume'), copied, `${label}: the copy ${copied ? 'holds it' : 'leaves it out'}`);
++  }
++});
++
++// g. Wherever anything cannot be told, all of the group.
++test('a Slice copies all of the group where anything cannot be told: a shape scaled to nothing, settings too deep to read (g)', () => {
++  for (const [label, make] of [
++    ['a shape scaled to nothing beside the saucer', (far, set) => { const flat = raised(sphere(1, 'Flat', .2), -10); flat.scale.set(0, 1, 1); flat.updateMatrixWorld(); flat.userData.parentId = set.uuid; return [flat]; }],
++    ['settings too deep to read', () => {
++      let deep = { end: true };
++      for (let i = 0; i < 40; i++) deep = { deeper: deep };
++      return [helperOf('null', 'Deep', null, { deep })];
++    }],
++  ]) {
++    const far = saucer(), { objects, piece } = teaSet([far], set => make(far, set));
++    assert.ok(holds(piece, objects, [0, -10]), `${label}: the copy holds the saucer`);
++  }
++});
++
+ // Many shapes, each bent by a Field of its own: a Slice asks what bends each of them (cutParts, whether it parts
+ // them), and the stack of Fields is built from every Field's binding. Worked out afresh for each shape, every
+ // Field's binding was read again for each one.
+@@ -500,6 +1027,32 @@ test('a Slice through many shapes, each bent by a Field of its own, works out wh
+   assert.ok(reads <= 4 * count, `each Field's binding read a few times, not once for every bead: ${reads} reads for ${count} Fields`);
+ });
+ 
++// A large set: the rule looks at each child of the group with all it holds, and what every object of the scene holds was
++// listed afresh for each child, the whole Scene list read once for every one of them. With many children that grew as
++// their square: for a set of 800 shapes it took nearly twice as long as all the rest of the rule. (Sixty shapes here: 69
++// reads of each one's place as it was, 10 now.)
++test('a Slice of shapes in a large group they share reads the Scene list a few times, not once for every child of the group', () => {
++  // Beside the beads, on the side kept, sixty small shapes past the cutters' reach, each apart from every other.
++  const count = 60, [a, b] = beads(), far = Array.from({ length: count }, (_, i) => raised(sphere(3 + (i % 10) * 2, `Far ${i}`, .3), 8 + Math.floor(i / 10) * 2));
++  const set = group('Set', [a, b, ...far]), objects = [set, a, b, ...far];
++  // (Each far shape's place in the Scene list, its parent, counted as it is read.)
++  let reads = 0;
++  for (const mesh of far) {
++    const parent = mesh.userData.parentId;
++    Object.defineProperty(mesh.userData, 'parentId', { enumerable: true, configurable: true, get: () => { reads++; return parent; } });
++  }
++  // The rule asked as main.ts asks it: of the line x = 0 through the beads, with its cutter in the set.
++  const { line, pixel, selection } = page(objects);
++  selection.select([a, b]);
++  const cut = line(pixel(0, -2.8), pixel(0, 2.8)), cutter = sphere(0, 'Line cut 1');
++  cutter.userData = { kind: 'sdf-cube', shading: 'white', parentId: set.uuid, sdf: { blend: 0, operation: 'subtract', hardCut: true, width: 2, height: 2, depth: 2 } };
++  cutter.position.copy(cut.position); cutter.quaternion.copy(cut.orientation); cutter.scale.setScalar(cut.size); cutter.updateMatrixWorld();
++  reads = 0;
++  const left = sliceModule.sliceLeavesOut(set, [a, b], cutter, cut.plane, [...objects, cutter]);
++  assert.deepEqual([...left].sort(), far.map(mesh => mesh.uuid).sort(), 'the copy leaves out every one of them, and nothing else');
++  assert.ok(reads <= 20 * count, `each shape's place in the Scene list read a few times, not once for every child: ${reads} reads for ${count} shapes`);
++});
++
+ test('Slice switched with a cut tool out has the tool say at once what becomes of what is red', () => {
+   const { tool, toggle, reports } = page([sphere(0, 'SDF Sphere 1')], { slice: false });
+   tool.active = true;
+diff --git a/src/main.ts b/src/main.ts
+index a3a6f83..325c547 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -100,7 +100,7 @@ import { prepareVolumeConversion } from './volume-conversion';
+ import { VOLUME_DETAIL_PRESETS, volumeDetailId } from './volume-quality';
+ import { gridCountedAt, gridCounts, heldVolumeGrid, sourceShadedSmooth, sourceSmoothPieces, volumeDescriptor, volumeSourcePositions } from './volume-source';
+ import { createVolumeTextures } from './volume-textures';
+-import { bakeSDFPiece, cutParts, sliceSDFAsync, sliceTargets } from './sdf-slice';
++import { bakeSDFPiece, cutParts, sliceLeavesOut, sliceSDFAsync, sliceTargets } from './sdf-slice';
+ import { setupSDFGuide, updateSDFGuide, colorSDFGuide, disposeSDFGuide, syncSDFGuidesShown } from './sdf-guide';
+ import { scaleMagnitude } from './scale-math';
+ import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
+@@ -2841,8 +2841,14 @@ async function main() {
+       // which follows the form's blend: square on a converted mesh, whose
+       // blend is none, rounded on a blended primitive).
+       if (sliceMode) {
+-        const entries = clipboardEntries([parent]), copies = placeCopies(entries);
+-        for (const entry of entries) entry.material.dispose();
++        // A line's copy of the group the cutter goes into leaves out of it what it can certainly do without: shapes there
++        // that lie wholly on the side kept, apart from all it holds and named by nothing else, that its cutter would not cut
++        // away whole, as a saucer far below the cup, which came back whole beside the copy as a second one (sdf-slice.ts
++        // sliceLeavesOut says when that is certain). The first piece keeps them, as it always did.
++        const left = cut.shape === 'line' && reuse ? sliceLeavesOut(parent, roots, mesh, cut.plane, objects) : new Set<string>();
++        const taken = clipboardEntries([parent]), entries = left.size ? taken.filter(entry => !left.has(entry.userData.sourceId)) : taken;
++        const copies = placeCopies(entries);
++        for (const entry of taken) entry.material.dispose();
+         const piece = copies.find(copy => copy.userData.sourceId === parent.uuid)!, twin = copies.find(copy => copy.userData.sourceId === mesh.uuid)!;
+         if (cut.shape === 'line') {
+           twin.position.copy(mesh.position).addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion), -2 * cut.size);
+diff --git a/src/sdf-slice.ts b/src/sdf-slice.ts
+index f162d12..645033e 100644
+--- a/src/sdf-slice.ts
++++ b/src/sdf-slice.ts
+@@ -8,6 +8,13 @@ import { isObjectHidden } from './object-visibility';
+ import { inUpdatePass } from './update-pass';
+ import { volumeSourcePositions } from './volume-source';
+ import { DEFAULT_VOLUME_MEMORY_MB, normalizeVolumeSettings, volumeMemoryLimit } from './volume-types';
++import { parentOf } from './hierarchy';
++import { instanceModels, isInstance, resolveInstanceSources } from './instances';
++import { scatterSurface } from './scatter';
++import { isCuttingNull, isShellNull, ownWall, sdfAssemblies } from './sdf-scope';
++import { sdfDistanceScale } from './sdf-distance';
++import { deformationDescriptor, scopedModifiers } from './sdf-deformation';
++import { deformationReach } from './sdf-warp';
+ 
+ // A cut is an explicit bake: evaluate both complementary fields, then preserve
+ // the current mesh modifiers in two independent world-space triangle buffers.
+@@ -143,6 +150,268 @@ function partsOf(wasm: SDFWasm, models: THREE.Mesh[], hierarchy: THREE.Mesh[], c
+   try { return holds(1) && holds(-1); } catch { return true; }
+ }
+ 
++/** How far, at the most, the Fields and Lattices bending `mesh` and the cut
++ * by `cutter` (which goes into the same group) can carry the shape across
++ * the cut, in world units (`hierarchy`: every scene object). None where the
++ * same ones bend both, in the same order, and the shape blends with no other
++ * (`alone`): they move together, and the shape stays on the side of the cut
++ * it was. Else as far as the shape's bends can move any point of it and the
++ * cutter's the cut (deformationReach), the two added, whatever order they
++ * bend in: a blend between shapes is worked out where they are bent to,
++ * where a bend may have brought them nearer the cut than they were. */
++export function bendAcross(mesh: THREE.Mesh, cutter: THREE.Mesh, hierarchy: THREE.Mesh[], alone = true): number {
++  const own = deformationDescriptor(mesh, hierarchy) ?? [], theirs = deformationDescriptor(cutter, hierarchy) ?? [];
++  if (alone && own.length === theirs.length && own.every((deformation, i) => deformation.id === theirs[i].id)) return 0;
++  return [...own, ...theirs].reduce((sum, deformation) => sum + deformationReach(deformation), 0);
++}
++
++/** Its largest scale over its least: how many times farther, in the world's
++ * units, a distance in its own units times its least scale reaches along its
++ * longest axis (one that cannot be inverted, or is not a number: as far as
++ * can be). A blend reaches that many times farther along the longer axes of
++ * a shape stretched in a way the mesher cannot take into it (sdf.ts
++ * expandedBounds grows its box in its own units): a bevelled box, a torus or
++ * a cone stretched across its axis four times reaches four times its blend
++ * along its length. */
++function stretchOf(matrix: THREE.Matrix4): number {
++  const ratio = 1 / (sdfDistanceScale(matrix) * sdfDistanceScale(matrix.clone().invert()));
++  return ratio < Infinity ? Math.max(1, ratio) : Infinity;
++}
++
++/** A group set to nothing (no Shell, Subtract, Intersect or Panel cut), that
++ * shows no mood board's pictures (image-boards.ts draws them on its null). */
++function plainGroup(object: THREE.Mesh): boolean {
++  const operation = object.userData.sdf?.operation;
++  return object.userData.kind === 'null' && (operation === undefined || operation === null || operation === 'union')
++    && !object.children.some(child => child.userData?.boardDisplay);
++}
++/** An SDF shape set to Add, with no wall of its own; a converted mesh only
++ * where nothing but Fields bends it, as the mesher takes it, and it has a
++ * source to be measured by (`hierarchy`: every scene object). */
++function plainShape(mesh: THREE.Mesh, hierarchy: THREE.Mesh[]): boolean {
++  const operation = mesh.userData.sdf?.operation;
++  if (!isSDF(mesh) || !(operation === undefined || operation === 'union') || ownWall(mesh) || normalizeSDF(mesh.userData.sdf).wall) return false;
++  if (mesh.userData.kind !== 'sdf-volume') return true;
++  return !!sourceGeometry(mesh).getAttribute('position')?.count && scopedModifiers(mesh, hierarchy).every(modifier => modifier.userData.kind === 'field');
++}
++/** How far past its triangles' box a converted mesh's surface may be drawn,
++ * in world units: two of its largest voxels, preview's or export's (the
++ * display's half floats move it by a few thousandths of one, roundedBounds).
++ * None for any other shape. */
++function voxelRoom(mesh: THREE.Mesh): number {
++  if (mesh.userData.kind !== 'sdf-volume') return 0;
++  const settings = normalizeVolumeSettings(mesh.userData.volume);
++  mesh.updateWorldMatrix(true, false);
++  return 2 * Math.max(settings.voxelSize, settings.previewVoxelSize, settings.exportVoxelSize) / sdfDistanceScale(mesh.matrixWorld);
++}
++/** Each id among `value`'s strings, arrays and records (an object's settings),
++ * however deep; a typed array holds none. Too deep to be told, it throws. */
++function idsIn(value: unknown, found: (id: string) => void, depth = 0, seen = new Set<object>()) {
++  if (typeof value === 'string') { found(value); return; }
++  if (!value || typeof value !== 'object' || ArrayBuffer.isView(value) || seen.has(value)) return;
++  if (depth > 16) throw new Error('Settings too deep to be read for ids.');
++  seen.add(value);
++  for (const item of Array.isArray(value) ? value : Object.values(value)) idsIn(item, found, depth + 1, seen);
++}
++// (A cube grown by d along its own axes, turned any way and stretched up to s times, grows by no more than d s times this along the world's.)
++const SQRT3 = Math.sqrt(3);
++/** A box's eight corners. */
++const cornersOf = (box: THREE.Box3) => Array.from({ length: 8 }, (_, i) =>
++  new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
++
++/** The ids of what a line Slice's copy may leave out of `group`, the group
++ * its cutter `cutter` goes into with the cut solids `cut` (main.ts; `plane`
++ * the line's, its red side the one it faces; `hierarchy` every scene object):
++ * direct children of the group with all beneath them, each certainly safe
++ * to leave out. The copy holds the group's every other object, as on the
++ * live site, which copies all of the group: a saucer far below the cup came
++ * back whole there, a second saucer that W carried away. A direct child X is
++ * left out only where every one of these holds, and else copied as it always
++ * was:
++ * a. The group is a plain group (plainGroup), and nothing above it is set
++ *    to Shell, Subtract or Intersect, or is a shape with a wall of its own
++ *    (whose wall hollows all beneath it too, as a Shell does): each piece of
++ *    a Shell is hollowed on its own, its wall following its own surface, and
++ *    a cutting group's shapes cut rather than add.
++ * b. X's whole branch holds only SDF shapes set to Add with no wall of their
++ *    own and plain groups (plainShape, plainGroup), one shape at least:
++ *    nothing in it is a cutter (a Subtract or Intersect shape, a Line,
++ *    Circle or Poly cut, a Panel cut), a Field, a Lattice, an instance, a
++ *    Scatter, a Symmetry, a Radial, a path or any other modifier, a mood
++ *    board, a mesh model. A converted mesh only where nothing but Fields
++ *    bends it, measured by all that is drawn of it: its source's box with its
++ *    rounded triangles' (roundedBounds), and two voxels more (voxelRoom).
++ * c. Nothing outside X's branch refers to X or to anything in it: no id of
++ *    theirs anywhere in its settings (a Field's or a Lattice's targets, an
++ *    instance's or a Scatter's pick), no instance shows it (by the outliner's
++ *    rule too: resolveInstanceSources, instanceModels) and no Scatter covers
++ *    it (scatterSurface).
++ * d. X's shapes are joined with no shape outside X's branch: each lies in a
++ *    connected form of X's own, as the mesher joins shapes (sdf.ts connected,
++ *    and the worker's partition, volume.ts components), counted more widely
++ *    than either counts them: every SDF shape of the scene, hidden or not,
++ *    by its box with a converted mesh's rounding, grown by the larger blend
++ *    of the two and by their bends as far as either mesher can grow them
++ *    along any axis, however turned or stretched (SQRT3, stretchOf). Each
++ *    connected form is made on its own, so leaving X out changes no copied
++ *    shape's fold, blend, cuts or bends.
++ * e. X's forms lie wholly on the side kept, out of the reach of what the
++ *    first piece's cutter removes: each of its shapes' own boxes, carried
++ *    into the world corner by corner, lies on that side of the line farther
++ *    than the largest blend in X's branch reaches (times the shape's
++ *    stretch, stretchOf), than what bends it but not the cutter in the same
++ *    order can carry it (bendAcross), and than a converted mesh's voxels.
++ *    The first piece then keeps X whole, as it always has; the copy without
++ *    it loses nothing.
++ * f. Hidden shapes take no part, but a hidden X is held to all of these as a
++ *    shown one is.
++ * g. Wherever anything cannot be told (a shape the mesher cannot place, a
++ *    reach or a size that is not a number) or throws, nothing is left out:
++ *    the copy holds all of the group.
++ * And only where the copy's cutter would not cut X away whole: there the
++ * copy's X brought nothing back, nothing was wrong, and the copy holds it as
++ * it always did. */
++export function sliceLeavesOut(group: THREE.Mesh, cut: readonly THREE.Mesh[], cutter: THREE.Mesh, plane: THREE.Plane, hierarchy: THREE.Mesh[]): Set<string> {
++  // g. (All in one update pass, update-pass.ts: nothing is edited meanwhile, so what each Field and Lattice bends is worked
++  // out once.)
++  try { return inUpdatePass(() => leftOut(group, cut, cutter, plane, hierarchy)); } catch { return new Set(); }
++}
++function leftOut(group: THREE.Mesh, cut: readonly THREE.Mesh[], cutter: THREE.Mesh, plane: THREE.Plane, hierarchy: THREE.Mesh[]): Set<string> {
++  const none = new Set<string>();
++  // (Room for single precision about a box, which the mesher works in.)
++  const room = (box: THREE.Box3) => 1e-5 * Math.max(1, ...box.min.toArray().map(Math.abs), ...box.max.toArray().map(Math.abs));
++  // a. A plain group, in no Shell (nor beneath a shape with a wall of its own) and no cutting group (a loop of parents cannot be
++  // told). (The cutting group is the rule's caution, which no scene reaches: every shape beneath one only cuts, and the cut
++  // tools leave those alone (main.ts cuttingSDFs, lineCutModels), so the cut solids never share a group beneath one. Asked
++  // about such a group all the same, the rule would place none of its shapes below, the shapes of an assembly being no
++  // solids, and so leave nothing out.)
++  if (!plainGroup(group)) return none;
++  for (let node = parentOf(group, hierarchy), seen = new Set<THREE.Mesh>([group]); node; node = parentOf(node, hierarchy)) {
++    if (seen.has(node) || isShellNull(node) || isCuttingNull(node) || ownWall(node)) return none;
++    seen.add(node);
++  }
++  // b. Direct children, not cut, whose whole branch is plain (and holds neither the group, the cutter nor a cut solid).
++  // (A child's branch as withDescendants gathers it, hierarchy.ts: the child, then what each of them holds in turn, in the
++  // Scene list's order. What every object holds is listed once here, for all the children: listed again for each child,
++  // it took a set of 800 shapes nearly twice as long as all the rest of the rule.)
++  const known = new Set(hierarchy.map(object => object.uuid)), beneath = new Map<string, THREE.Mesh[]>();
++  for (const object of hierarchy) {
++    const parent = object.userData.parentId;
++    if (!parent || !known.has(parent)) continue;
++    const siblings = beneath.get(parent) ?? [];
++    siblings.push(object); beneath.set(parent, siblings);
++  }
++  const branchOf = (child: THREE.Mesh) => {
++    const branch = [child], included = new Set(branch);
++    for (let index = 0; index < branch.length; index++) for (const below of beneath.get(branch[index].uuid) ?? []) {
++      if (included.has(below)) continue;
++      included.add(below); branch.push(below);
++    }
++    return branch;
++  };
++  const candidates: { child: THREE.Mesh; branch: THREE.Mesh[] }[] = [];
++  for (const child of hierarchy) {
++    if (child === cutter || cut.includes(child) || parentOf(child, hierarchy) !== group) continue;
++    const branch = branchOf(child);
++    if (branch.some(member => member === group || member === cutter || cut.includes(member))) continue;
++    if (branch.some(isSDF) && branch.every(member => plainGroup(member) || plainShape(member, hierarchy))) candidates.push({ child, branch });
++  }
++  if (!candidates.length) return none;
++  // Every SDF shape of the scene that adds, hidden or not (f), as the mesher places it: its box (a converted mesh's with its
++  // rounded triangles'), its stretch, how far its bends move it (sdfGroups with bends apart), and its blend.
++  const models = hierarchy.filter(isSDF), held = sdfAssemblies(models, hierarchy);
++  const solids = models.filter(mesh => normalizeSDF(mesh.userData.sdf).operation === 'union' && !held.has(mesh));
++  // (`corners`: its own box's, carried into the world by its frame; `box`, the world's box about them.)
++  type Placed = { mesh: THREE.Mesh; corners: THREE.Vector3[]; box: THREE.Box3; stretch: number; reach: number; blend: number };
++  const placed = new Map<THREE.Mesh, Placed>();
++  for (const entry of sdfGroups(models, hierarchy, hierarchy, true, true).flat()) {
++    if (entry.operation !== 0 || entry.assemblies?.length || placed.has(entry.mesh)) continue;
++    entry.mesh.updateWorldMatrix(true, false);
++    const local = entry.localBounds.clone().union(roundedBounds(entry.mesh)), corners = cornersOf(local).map(point => point.applyMatrix4(entry.frame));
++    const box = new THREE.Box3().setFromPoints(corners);
++    // (Its stretch as the mesher has it: one where it takes the stretch into an unbent shape (sdf-primitives.ts
++    // absorbedPrimitive), whose rigid frame both meshers grow its box in, and whose distances are the world's; else its
++    // frame's, which a bent one's grid keeps in the worker.)
++    const stretch = entry.absorbed && !deformationDescriptor(entry.mesh, hierarchy)?.length ? 1 : stretchOf(entry.mesh.matrixWorld);
++    const shape = { mesh: entry.mesh, corners, box, stretch, reach: entry.reach ?? 0, blend: entry.blend };
++    // g. (A box, a stretch, a reach or a blend that is not a number.)
++    if (local.isEmpty() || ![...box.min.toArray(), ...box.max.toArray(), shape.stretch, shape.reach, shape.blend].every(Number.isFinite)) return none;
++    placed.set(entry.mesh, shape);
++  }
++  // g. (A shape the mesher cannot place, its matrix singular, say: what it joins cannot be told.)
++  if (solids.some(mesh => !placed.has(mesh))) return none;
++  // e. Wholly on the side kept: the farthest corner of each shape's own box, carried into the world (a box turned with the
++  // line is not judged by the world's box about it), as far from the line as its blends, bends and voxels can carry any of it.
++  // And not cut away whole by the copy's cutter, whose cube lies beside the cutter's, in the cutter's own frame from -3 to -1
++  // along x and from -1 to 1 across (main.ts): judged by its box alone, so that one the copy's cutter may cut away whole is
++  // copied, as before.
++  cutter.updateWorldMatrix(true, false);
++  const inverse = cutter.matrixWorld.clone().invert(), corner = new THREE.Vector3();
++  const kept = candidates.filter(({ branch }) => {
++    const shapes = branch.flatMap(member => placed.get(member) ?? []);
++    const blend = Math.max(0, ...shapes.map(shape => shape.blend));
++    let cutAway = true;
++    for (const shape of shapes) {
++      const margin = blend * shape.stretch + bendAcross(shape.mesh, cutter, hierarchy, shapes.length === 1 || blend === 0) + voxelRoom(shape.mesh);
++      if (!Number.isFinite(margin) || !(Math.max(...shape.corners.map(point => plane.distanceToPoint(point))) + margin < -room(shape.box))) return false;
++      for (const point of shape.corners) {
++        corner.copy(point).applyMatrix4(inverse);
++        if (!(corner.x >= -3 && corner.x <= -1 && Math.abs(corner.y) <= 1 && Math.abs(corner.z) <= 1)) cutAway = false;
++      }
++    }
++    return !cutAway;
++  });
++  if (!kept.length) return none;
++  // c. What refers to them from outside their branch: any id of theirs in its settings (but `sourceId`, which a copy keeps of
++  // the object it was made from, and which nothing reads once it is placed: main.ts placeCopies), an instance showing them,
++  // a Scatter covering them.
++  const owner = new Map<THREE.Mesh, THREE.Mesh>(), ids = new Map<string, THREE.Mesh>();
++  for (const { child, branch } of kept) for (const member of branch) { owner.set(member, child); ids.set(member.uuid, child); }
++  const referred = new Set<THREE.Mesh>();
++  const refers = (from: THREE.Mesh, child: THREE.Mesh | undefined) => { if (child && owner.get(from) !== child) referred.add(child); };
++  for (const object of hierarchy) for (const [key, value] of Object.entries(object.userData)) if (key !== 'sourceId') idsIn(value, id => refers(object, ids.get(id)));
++  const links = resolveInstanceSources(hierarchy);
++  for (const object of hierarchy) {
++    if (isInstance(object)) {
++      const source = links.get(object);
++      if (source) refers(object, owner.get(source));
++      for (const model of instanceModels(object, hierarchy, links)) refers(object, owner.get(model));
++    }
++    // (The rule's caution, which no scene reaches on its own: a surface that a Scatter has picked is an id in its settings,
++    // which the scan above has found already; its only other surface is its own parent, and a branch that holds a Scatter
++    // is not plain, b.)
++    if (object.userData.kind === 'scatter') { const surface = scatterSurface(object, hierarchy); if (surface) refers(object, owner.get(surface)); }
++  }
++  const free = kept.filter(({ child }) => !referred.has(child));
++  if (!free.length) return none;
++  // d. Connected forms, as the mesher joins shapes but more widely: two shapes join where the one's box, grown by the larger
++  // of their blends and both their bends times their stretches (and the square root of three, for a box turned in the
++  // world's axes), meets the other's. Pairs are found by a sweep along x over each box grown as far as it could reach any.
++  const shapes = [...placed.values()], widest = Math.max(0, ...shapes.map(shape => shape.blend)), most = Math.max(1, ...shapes.map(shape => shape.stretch));
++  const reach = shapes.map(shape => shape.box.clone().expandByScalar(SQRT3 * (most * widest + shape.stretch * shape.reach) + room(shape.box)));
++  if (!reach.every(box => [...box.min.toArray(), ...box.max.toArray()].every(Number.isFinite))) return none;
++  const root = shapes.map((_, i) => i);
++  const find = (i: number): number => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
++  const touch = (a: Placed, b: Placed) => {
++    const blend = Math.max(a.blend, b.blend), grown = SQRT3 * ((a.stretch + b.stretch) * blend + a.stretch * a.reach + b.stretch * b.reach);
++    return a.box.clone().expandByScalar(grown + room(a.box) + room(b.box)).intersectsBox(b.box);
++  };
++  const active: number[] = [];
++  for (const i of shapes.map((_, i) => i).sort((a, b) => reach[a].min.x - reach[b].min.x)) {
++    for (let j = active.length - 1; j >= 0; j--) if (reach[active[j]].max.x < reach[i].min.x) active.splice(j, 1);
++    for (const j of active) if (find(i) !== find(j) && reach[i].intersectsBox(reach[j]) && touch(shapes[i], shapes[j])) root[find(i)] = find(j);
++    active.push(i);
++  }
++  // (Whose each connected form is: the one child whose branch holds all its shapes, or none.)
++  const forms = new Map<number, THREE.Mesh | null>(), index = new Map(shapes.map((shape, i) => [shape.mesh, i]));
++  shapes.forEach((shape, i) => {
++    const key = find(i), child = owner.get(shape.mesh) ?? null;
++    forms.set(key, forms.has(key) && forms.get(key) !== child ? null : child);
++  });
++  const own = free.filter(({ child, branch }) => branch.every(member => !index.has(member) || forms.get(find(index.get(member)!)) === child));
++  return new Set(own.flatMap(({ branch }) => branch.map(member => member.uuid)));
++}
++
+ // The boxes of converted meshes' rounded triangles, each worked out once (volume-source.ts keeps the triangles, which never change).
+ const roundedBoxes = new WeakMap<Float32Array, THREE.Box3>();
+ /** Where a converted mesh with Smooth on (VolumeSettings.smooth) is drawn,

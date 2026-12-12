@@ -1,0 +1,277 @@
+import * as THREE from 'three';
+import { createModifiers, sourceGeometry } from './modifiers';
+import { isSDF, MAX_SDF_SHAPES, meshSDF, meshSDFAsync, normalizeSDF, sdfFieldAt, sdfGroups, sdfSeed, type SDFMeshing, type SDFWasm } from './sdf';
+import { cutSolidReaches, type ScreenCut } from './screen-cut';
+import type { SDFRunner } from './sdf-job';
+import { stitchTriangleSeams } from './mesh-seams';
+import { isObjectHidden } from './object-visibility';
+import { inUpdatePass } from './update-pass';
+import { volumeSourcePositions } from './volume-source';
+import { DEFAULT_VOLUME_MEMORY_MB, normalizeVolumeSettings, volumeMemoryLimit } from './volume-types';
+
+// A cut is an explicit bake: evaluate both complementary fields, then preserve
+// the current mesh modifiers in two independent world-space triangle buffers.
+// All source objects, transforms, parameters and materials remain untouched here.
+export function sliceSDF(wasm: SDFWasm, targets: THREE.Mesh[], cutter: THREE.Mesh,
+  context: THREE.Mesh[], meshing: SDFMeshing): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  validate(targets, cutter);
+  const memoryLimitMB = sliceMemoryLimit([...targets, cutter]);
+  const pieces: THREE.BufferGeometry[] = [];
+  try {
+    for (const inside of [false, true]) {
+      const piece = bakePart(meshSDF(wasm, targets, meshing, { cutter, inside }, 1, false, context), targets, context, memoryLimitMB);
+      if (!piece) throw new Error('The cutter must cross the target surface to create two pieces.');
+      pieces.push(piece);
+    }
+    return pieces as [THREE.BufferGeometry, THREE.BufferGeometry];
+  } catch (error) { pieces.forEach(geometry => geometry.dispose()); throw error; }
+}
+
+export async function sliceSDFAsync(targets: THREE.Mesh[], cutter: THREE.Mesh, context: THREE.Mesh[],
+  meshing: SDFMeshing, runner: SDFRunner, key = `slice-${THREE.MathUtils.generateUUID()}`): Promise<[THREE.BufferGeometry, THREE.BufferGeometry]> {
+  validate(targets, cutter);
+  const memoryLimitMB = sliceMemoryLimit([...targets, cutter]);
+  const pieces: THREE.BufferGeometry[] = [];
+  try {
+    for (const inside of [false, true]) {
+      const surfaces = await meshSDFAsync(targets, meshing, { cutter, inside }, runner, false, key, 'export', context);
+      const piece = bakePart(surfaces, targets, context, memoryLimitMB);
+      if (!piece) throw new Error('The cutter must cross the target surface to create two pieces.');
+      pieces.push(piece);
+    }
+    return pieces as [THREE.BufferGeometry, THREE.BufferGeometry];
+  } catch (error) { pieces.forEach(geometry => geometry.dispose()); throw error; }
+}
+
+/** What a Slice cuts in two: the selected SDFs but the last (the cutter),
+ * or with only the cutter selected every other SDF in the scene. Hidden
+ * ones take no part (as Export STL leaves them out): a hidden shape is not
+ * baked into the pieces, nor a hidden cutter's cut, and both stay in the
+ * scene as they were. */
+export function sliceTargets<T extends THREE.Mesh>(selected: readonly T[], objects: T[]): T[] {
+  const cutter = selected[selected.length - 1];
+  return (selected.length > 1 ? selected.slice(0, -1) : objects.filter(mesh => isSDF(mesh) && mesh !== cutter))
+    .filter(mesh => !isObjectHidden(mesh, objects));
+}
+
+/** Whether a cut drawn on the screen (screen-cut.ts) parts `models`, the
+ * additive SDFs its cutter would cut (main.ts: the cut solids with all they
+ * hold, or the whole group they share; `hierarchy`: every scene object):
+ * some of them lie on each side of it, either side of a line, or inside and
+ * outside a circle's or a polygon's solid. Each side is judged by the shapes
+ * near it alone, so that shapes far off neither prove nor hide anything
+ * there: a shape wholly on a side (by its box, a bent one's grown as far as
+ * its Fields and Lattices can carry it) holds it; a side that no shape comes
+ * near, as far as a blend can swell one, holds none; else the field
+ * (sdfFieldAt) of the shapes near it, with all they blend with, is asked
+ * there, and a side it proves empty holds none, as when a line passes them
+ * by across no more than a corner of their box. True where it cannot tell
+ * (a converted mesh or a bent shape near that side or blending with one
+ * there, a side within a sliver of them, a form the mesher cannot take).
+ * A converted mesh comes near a side by the box of what is drawn of it
+ * (roundedBounds). All in one update pass (update-pass.ts): nothing is
+ * edited meanwhile, so what each Field and Lattice bends, and each shape's
+ * pose and box, are worked out once rather than again for every shape
+ * asked about (with a Field of its own on each of many shapes, that grew
+ * as their square). */
+export function cutParts(wasm: SDFWasm, models: THREE.Mesh[], hierarchy: THREE.Mesh[], cut: ScreenCut): boolean {
+  return inUpdatePass(() => partsOf(wasm, models, hierarchy, cut));
+}
+function partsOf(wasm: SDFWasm, models: THREE.Mesh[], hierarchy: THREE.Mesh[], cut: ScreenCut): boolean {
+  if (!wasm.sdf_evaluate_points) return true;
+  let side: ((points: Float32Array) => Float32Array) | null, groups: ReturnType<typeof sdfGroups>;
+  // Whether a box reaches, or lies wholly within, where `sign` times `side` is
+  // negative: the side kept of a line (1) or its red side (-1); inside a
+  // circle's or a polygon's solid (1) or outside it (-1).
+  let meets: (box: THREE.Box3, sign: 1 | -1) => boolean, within: (box: THREE.Box3, sign: 1 | -1) => boolean;
+  try {
+    if (cut.shape === 'line') {
+      // (How far a point is to the red side of the line: negative on the side kept.)
+      const { normal, constant } = cut.plane;
+      side = points => {
+        const values = new Float32Array(points.length / 3);
+        for (let i = 0; i < values.length; i++) values[i] = normal.x * points[i * 3] + normal.y * points[i * 3 + 1] + normal.z * points[i * 3 + 2] + constant;
+        return values;
+      };
+      // (Over a box, sign times that from least to most: at two of its corners.)
+      const span = (box: THREE.Box3, sign: 1 | -1) => {
+        let least = constant, most = constant;
+        for (const axis of ['x', 'y', 'z'] as const) {
+          const a = normal[axis] * box.min[axis], b = normal[axis] * box.max[axis];
+          least += Math.min(a, b); most += Math.max(a, b);
+        }
+        return sign > 0 ? [least, most] : [-most, -least];
+      };
+      meets = (box, sign) => span(box, sign)[0] <= 0;
+      within = (box, sign) => span(box, sign)[1] < 0;
+    } else {
+      const solid = new THREE.Mesh(sdfSeed());
+      solid.userData = { kind: cut.kind, sdf: { ...cut.sdf, operation: 'union', blend: 0 } };
+      solid.position.copy(cut.position); solid.quaternion.copy(cut.orientation); solid.scale.setScalar(cut.scale); solid.updateMatrixWorld();
+      side = sdfFieldAt(wasm, [solid], [solid]);
+      // (A box the solid does not reach lies wholly outside it, by the box about its outline; of the rest, which reach outside it is not told.)
+      meets = (box, sign) => sign < 0 || cutSolidReaches(cut, box);
+      within = (box, sign) => sign < 0 && !cutSolidReaches(cut, box);
+    }
+    // The shapes as the mesher joins them (connected, in sdf.ts), a bent one by its box grown as far as its bends can move it.
+    groups = sdfGroups(models, hierarchy, hierarchy, true, true);
+  } catch { return true; }
+  // (A form the mesher cannot take, more shapes meeting than it takes, say: as before, and the mesher says why.)
+  if (!side || !groups.length || groups.some(group => group.length > MAX_SDF_SHAPES)) return true;
+  // Where each shape can hold any of the form: its box grown by the most a blend can swell it (sdf.ts expandedBounds),
+  // a converted mesh's with all that is drawn of it (roundedBounds).
+  const blend = Math.max(0, ...models.map(mesh => normalizeSDF(mesh.userData.sdf).blend));
+  const reach = new Map(groups.flat().map(entry => [entry, entry.localBounds.clone().union(roundedBounds(entry.mesh)).expandByScalar(blend / entry.scale)
+    .applyMatrix4(entry.frame).expandByScalar(entry.reach ?? 0)]));
+  const holds = (sign: 1 | -1) => {
+    // A shape wholly on that side holds it.
+    if (groups.some(group => group.some(entry => within(entry.bounds, sign)))) return true;
+    // Else the shapes that come near it, with all they blend with: none, it holds none.
+    const near = groups.filter(group => group.some(entry => meets(reach.get(entry)!, sign)));
+    if (!near.length) return false;
+    const form = sdfFieldAt(wasm, near.flat().map(entry => entry.mesh), hierarchy);
+    if (!form) return true;
+    const bounds = new THREE.Box3();
+    for (const entry of near.flat()) if (meets(reach.get(entry)!, sign)) bounds.union(reach.get(entry)!);
+    return fieldReaches(points => {
+      const values = form(points), sides = side!(points);
+      for (let i = 0; i < values.length; i++) values[i] = Math.max(values[i], sign * sides[i]);
+      return values;
+    }, bounds);
+  };
+  // (A form its field cannot be had of: as before, and the mesher says why.)
+  try { return holds(1) && holds(-1); } catch { return true; }
+}
+
+// The boxes of converted meshes' rounded triangles, each worked out once (volume-source.ts keeps the triangles, which never change).
+const roundedBoxes = new WeakMap<Float32Array, THREE.Box3>();
+/** Where a converted mesh with Smooth on (VolumeSettings.smooth) is drawn,
+ * in its own units, past its source mesh's box (the box the mesher and the
+ * cut tools take for it): the box of its triangles as Smooth rounds them
+ * (smooth-source.ts), which are what is converted. A very coarse mesh
+ * shaded smooth bulges past its source's box by a few per cent of its
+ * largest side (a ball of 36 triangles: 0.07 of 2; one of 10: 0.14), a
+ * dense one not at all. Empty for any other shape, and for a converted mesh
+ * without Smooth.
+ * Its distance grid's surface needs no room beyond the box of the triangles
+ * it is converted from: near the box, a node's value (rust/src/volume.rs:
+ * its exact signed distance to them, in a band at least two voxels wide) is
+ * never less than its signed distance to the plane of any side of the box;
+ * blending nodes' values (the display, the mesher) keeps that bound, so
+ * nothing past the box is inside. (The display's half floats and blending
+ * weights move it by a few thousandths of a voxel at most.) */
+export function roundedBounds(mesh: THREE.Mesh): THREE.Box3 {
+  if (mesh.userData.kind !== 'sdf-volume' || normalizeVolumeSettings(mesh.userData.volume).smooth !== true) return new THREE.Box3();
+  const positions = volumeSourcePositions(mesh, true);
+  let box = roundedBoxes.get(positions);
+  if (!box) roundedBoxes.set(positions, box = new THREE.Box3().setFromArray(positions));
+  return box.clone();
+}
+
+// Whether `field` (at world points, xyz each, changing no faster than the
+// square root of two per unit length, as a form's field with rounded cuts
+// may: rust/src/sdf.rs round_max) is negative anywhere in `box`: false once
+// every part of the box lies within a ball about its middle that the field
+// there proves wholly positive; true at a negative value, or where parts
+// halved `depth` times (or too many) cannot be told.
+function fieldReaches(field: (points: Float32Array) => Float32Array, box: THREE.Box3, depth = 6, most = 32768): boolean {
+  const half = new THREE.Vector3(), middle = new THREE.Vector3();
+  let parts = [box];
+  for (let level = 0; parts.length; level++) {
+    if (parts.length > most) return true;
+    const points = new Float32Array(parts.length * 3);
+    parts.forEach((part, i) => part.getCenter(middle).toArray(points, i * 3));
+    const values = field(points), next: THREE.Box3[] = [];
+    for (const [i, part] of parts.entries()) {
+      if (!(values[i] >= 0)) return true;
+      part.getSize(half).multiplyScalar(.5); part.getCenter(middle);
+      // (With room for the points' and the values' single precision.)
+      if (values[i] > half.length() * Math.SQRT2 * 1.001 + (middle.length() + 1) * 1e-5) continue;
+      if (level === depth) return true;
+      for (let corner = 0; corner < 8; corner++) {
+        const min = new THREE.Vector3(corner & 1 ? middle.x : part.min.x, corner & 2 ? middle.y : part.min.y, corner & 4 ? middle.z : part.min.z);
+        next.push(new THREE.Box3(min, min.clone().add(half)));
+      }
+    }
+    parts = next;
+  }
+  return false;
+}
+
+function validate(targets: THREE.Mesh[], cutter: THREE.Mesh) {
+  if (!isSDF(cutter) || !targets.some(mesh => isSDF(mesh) && (mesh.userData.sdf?.operation ?? 'union') === 'union')) {
+    throw new Error('Select additive SDF targets, then select the cutting SDF last.');
+  }
+}
+
+// The RAM a bake may use: a converted mesh's allowance, or for primitives the
+// default one (a shell's two surfaces at a thin wall's detail run to some
+// hundreds of thousands of triangles).
+function sliceMemoryLimit(objects: THREE.Mesh[]) {
+  const settings = objects.filter(object => object.userData.kind === 'sdf-volume').map(object => object.userData.volume);
+  return settings.length ? volumeMemoryLimit(settings) / 1048576 : DEFAULT_VOLUME_MEMORY_MB;
+}
+
+/** One piece of `targets`, from their surfaces as meshSDFAsync made them
+ * (which it disposes), with the modifiers in `context` applied: a single
+ * mesh in world space, as Split into Two and Make Panels bake it. Null when
+ * it has no triangles. */
+export function bakeSDFPiece(surfaces: Map<THREE.Mesh, THREE.BufferGeometry>, targets: THREE.Mesh[], context: THREE.Mesh[]): THREE.BufferGeometry | null {
+  return bakePart(surfaces, targets, context, sliceMemoryLimit(targets));
+}
+
+function bakePart(surfaces: Map<THREE.Mesh, THREE.BufferGeometry>, targets: THREE.Mesh[], context: THREE.Mesh[], memoryLimitMB: number): THREE.BufferGeometry | null {
+      const proxies = context.map(object => {
+        const proxy = object.clone(false); proxy.uuid = object.uuid;
+        proxy.geometry = sourceGeometry(object);
+        proxy.material = Array.isArray(object.material) ? object.material.map(material => material.clone()) : object.material.clone();
+        return proxy;
+      });
+      const evaluator = createModifiers(proxies, undefined, proxy => {
+        const original = context.find(mesh => mesh.uuid === proxy.uuid)!;
+        return surfaces.get(original);
+      });
+      try {
+        evaluator.update();
+        const models = proxies.filter(proxy => targets.some(target => target.uuid === proxy.uuid) && isSDF(proxy));
+        const count = models.reduce((sum, mesh) => sum + (mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position').count), 0);
+        if (!count) return null;
+        // At least the packed positions/normals and standalone position input
+        // coexist. Refuse that lower bound before allocating their buffers.
+        if (!Number.isSafeInteger(count) || count * 36 > memoryLimitMB * 1048576)
+          throw new Error('Slice exceeds its RAM allowance. Increase the allowance or reduce export detail.');
+        const data = new Float32Array(count * 6);
+        const point = new THREE.Vector3(), normal = new THREE.Vector3();
+        let offset = 0;
+        for (const mesh of models) {
+          mesh.updateWorldMatrix(true, false);
+          const positions = mesh.geometry.getAttribute('position'), normals = mesh.geometry.getAttribute('normal');
+          const normalMatrix = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+          const mirror = mesh.matrixWorld.determinant() < 0;
+          const count = mesh.geometry.index?.count ?? positions.count;
+          for (let triangle = 0; triangle < count; triangle += 3) for (let vertex = 0; vertex < 3; vertex++) {
+            const element = triangle + (mirror && vertex < 2 ? 1 - vertex : vertex);
+            const index = mesh.geometry.index?.getX(element) ?? element;
+            point.fromBufferAttribute(positions, index).applyMatrix4(mesh.matrixWorld).toArray(data, offset);
+            normal.fromBufferAttribute(normals, index).applyNormalMatrix(normalMatrix).toArray(data, offset + 3);
+            offset += 6;
+          }
+        }
+        // Per-owner Float32 coordinates can differ by an ULP after the world
+        // transform. Close those matched seams before storing an ordinary mesh;
+        // retain every corner's smooth normal and the original triangle order.
+        const positions = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) positions.set(data.subarray(i * 6, i * 6 + 3), i * 3);
+        const stitched = stitchTriangleSeams(positions, undefined, memoryLimitMB);
+        if (stitched.warning) throw new Error(`Unable to close SDF slice: ${stitched.warning}`);
+        if (stitched.weldedVertices) for (let i = 0; i < count; i++) data.set(stitched.positions.subarray(i * 3, i * 3 + 3), i * 6);
+        const buffer = new THREE.InterleavedBuffer(data, 6);
+        const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.InterleavedBufferAttribute(buffer, 3, 0))
+          .setAttribute('normal', new THREE.InterleavedBufferAttribute(buffer, 3, 3));
+        geometry.userData.sdfSmoothNormals = true;
+        geometry.computeBoundingBox(); geometry.computeBoundingSphere(); return geometry;
+      } finally {
+        for (const proxy of proxies) for (const material of Array.isArray(proxy.material) ? proxy.material : [proxy.material]) material.dispose();
+        proxies.length = 0; evaluator.update(); surfaces.forEach(geometry => geometry.dispose());
+      }
+}

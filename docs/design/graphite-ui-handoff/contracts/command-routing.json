@@ -1,0 +1,1028 @@
+{
+  "sourceCommit": "",
+  "notes": [
+    "All 113 audited command/keyboard entries are accounted for. Not all are returned by buttonCommands().",
+    "Registry membership is not availability. Use runtime enabled/reason/active and current configured shortcuts.",
+    "Four old launcher IDs are preserved for saved configuration compatibility, not duplicated as submenus.",
+    "Context IDs are documentation keys; see context-actions.csv."
+  ],
+  "commands": [
+    {
+      "id": "tool-select",
+      "label": "Select Tool",
+      "icon": "select",
+      "kind": "current-command",
+      "menuPath": "Tools/Transform",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L14"
+    },
+    {
+      "id": "tool-move",
+      "label": "Move Tool",
+      "icon": "move",
+      "kind": "current-command",
+      "menuPath": "Tools/Transform",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L15"
+    },
+    {
+      "id": "tool-scale",
+      "label": "Scale Tool",
+      "icon": "scale",
+      "kind": "current-command",
+      "menuPath": "Tools/Transform",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L16"
+    },
+    {
+      "id": "tool-rotate",
+      "label": "Rotate Tool",
+      "icon": "rotate",
+      "kind": "current-command",
+      "menuPath": "Tools/Transform",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L17"
+    },
+    {
+      "id": "add-suzanne",
+      "label": "Add Suzanne",
+      "icon": "suzanne",
+      "kind": "current-command",
+      "menuPath": "Tools/Create",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L18"
+    },
+    {
+      "id": "add-null",
+      "label": "Add Null",
+      "icon": "locator",
+      "kind": "current-command",
+      "menuPath": "Tools/Create",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L19"
+    },
+    {
+      "id": "add-lattice",
+      "label": "Add Lattice",
+      "icon": "lattice",
+      "kind": "current-command",
+      "menuPath": "Tools/Deform & Repeat",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L20"
+    },
+    {
+      "id": "add-symmetry",
+      "label": "Add Symmetry",
+      "icon": "symmetry",
+      "kind": "current-command",
+      "menuPath": "Tools/Deform & Repeat",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L21"
+    },
+    {
+      "id": "add-radial",
+      "label": "Add Radial",
+      "icon": "radial",
+      "kind": "current-command",
+      "menuPath": "Tools/Deform & Repeat",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L22"
+    },
+    {
+      "id": "add-instance",
+      "label": "Add Instance",
+      "icon": "instance",
+      "kind": "current-command",
+      "menuPath": "Tools/Create",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L23"
+    },
+    {
+      "id": "add-scatter",
+      "label": "Add Scatter",
+      "icon": "scatter",
+      "kind": "current-command",
+      "menuPath": "Tools/Deform & Repeat",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L24"
+    },
+    {
+      "id": "add-field",
+      "label": "Add Field",
+      "icon": "field",
+      "kind": "current-command",
+      "menuPath": "Tools/Deform & Repeat",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L25"
+    },
+    {
+      "id": "add-curve",
+      "label": "Draw Bézier Curve",
+      "icon": "bezier",
+      "kind": "current-command",
+      "menuPath": "Tools/Deform & Repeat",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L26"
+    },
+    {
+      "id": "add-circle",
+      "label": "Add Circle",
+      "icon": "circle",
+      "kind": "current-command",
+      "menuPath": "Tools/Deform & Repeat",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L27"
+    },
+    {
+      "id": "wireframe",
+      "label": "Toggle Wireframe",
+      "icon": "wireframe",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L28"
+    },
+    {
+      "id": "lens",
+      "label": "Toggle Perspective / Isometric",
+      "icon": "perspective",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L29"
+    },
+    {
+      "id": "ao",
+      "label": "Toggle Ambient Occlusion",
+      "icon": "ao",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L30"
+    },
+    {
+      "id": "grid",
+      "label": "Toggle Grid",
+      "icon": "grid",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L31"
+    },
+    {
+      "id": "hud",
+      "label": "Toggle Stats Display",
+      "icon": "stats",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L32"
+    },
+    {
+      "id": "set-workplane",
+      "label": "Set Workplane",
+      "icon": "workplane",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L33"
+    },
+    {
+      "id": "reset-workplane",
+      "label": "Reset Workplane",
+      "icon": "workplane-reset",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L34"
+    },
+    {
+      "id": "drop-to-floor",
+      "label": "Drop to Floor",
+      "icon": "drop",
+      "kind": "current-command",
+      "menuPath": "Tools/Transform",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L35"
+    },
+    {
+      "id": "edit-pivot",
+      "label": "Edit Pivot",
+      "icon": "pivot",
+      "kind": "current-command",
+      "menuPath": "Tools/Transform",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L36"
+    },
+    {
+      "id": "center-pivot",
+      "label": "Center Pivot",
+      "icon": "pivot-center",
+      "kind": "current-command",
+      "menuPath": "Tools/Transform",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L37"
+    },
+    {
+      "id": "snap-grid",
+      "label": "Toggle Grid Snapping",
+      "icon": "snap-grid",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L38"
+    },
+    {
+      "id": "snap-point",
+      "label": "Toggle Point Snapping",
+      "icon": "snap-point",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L39"
+    },
+    {
+      "id": "snap-surface",
+      "label": "Toggle Surface Snapping",
+      "icon": "snap-surface",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L40"
+    },
+    {
+      "id": "snap-align",
+      "label": "Toggle Align to Surface Normal",
+      "icon": "snap-normal",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L41"
+    },
+    {
+      "id": "hide-selection",
+      "label": "Hide Selection",
+      "icon": "hide",
+      "kind": "current-command",
+      "menuPath": "Tools/Selection",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L42"
+    },
+    {
+      "id": "show-selection",
+      "label": "Show Selection",
+      "icon": "show",
+      "kind": "current-command",
+      "menuPath": "Tools/Selection",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L43"
+    },
+    {
+      "id": "isolate-selection",
+      "label": "Isolate Selection",
+      "icon": "isolate",
+      "kind": "current-command",
+      "menuPath": "Tools/Selection",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L44"
+    },
+    {
+      "id": "show-all",
+      "label": "Show All",
+      "icon": "show-all",
+      "kind": "current-command",
+      "menuPath": "Tools/Selection",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L45"
+    },
+    {
+      "id": "screen-cut",
+      "label": "Line Cut",
+      "icon": "line-cut",
+      "kind": "current-command",
+      "menuPath": "Tools/Combine & Cut",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L46"
+    },
+    {
+      "id": "sdf-union",
+      "label": "SDF Add / Union",
+      "icon": "union",
+      "kind": "current-command",
+      "menuPath": "Tools/Combine & Cut",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L47"
+    },
+    {
+      "id": "sdf-subtract",
+      "label": "SDF Subtract",
+      "icon": "subtract",
+      "kind": "current-command",
+      "menuPath": "Tools/Combine & Cut",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L48"
+    },
+    {
+      "id": "sdf-intersect",
+      "label": "SDF Intersect",
+      "icon": "intersect",
+      "kind": "current-command",
+      "menuPath": "Tools/Combine & Cut",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L49"
+    },
+    {
+      "id": "sdf-slice",
+      "label": "Split into Two",
+      "icon": "split",
+      "kind": "current-command",
+      "menuPath": "Tools/Combine & Cut",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L50"
+    },
+    {
+      "id": "sdf-resolution-up",
+      "label": "Increase SDF Resolution",
+      "icon": "resolution-up",
+      "kind": "current-command",
+      "menuPath": "View/Quality",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L51"
+    },
+    {
+      "id": "sdf-resolution-down",
+      "label": "Decrease SDF Resolution",
+      "icon": "resolution-down",
+      "kind": "current-command",
+      "menuPath": "View/Quality",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L52"
+    },
+    {
+      "id": "import-stl",
+      "label": "Import STL",
+      "icon": "import",
+      "kind": "current-command",
+      "menuPath": "File",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L53"
+    },
+    {
+      "id": "repair-mesh",
+      "label": "Repair Mesh",
+      "icon": "repair",
+      "kind": "current-command",
+      "menuPath": "Tools/Make",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L54"
+    },
+    {
+      "id": "convert-volume",
+      "label": "Convert to SDF",
+      "icon": "convert-sdf",
+      "kind": "current-command",
+      "menuPath": "Tools/Make",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L55"
+    },
+    {
+      "id": "export-stl",
+      "label": "Export STL",
+      "icon": "export",
+      "kind": "current-command",
+      "menuPath": "File",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L56"
+    },
+    {
+      "id": "save-project",
+      "label": "Save Project",
+      "icon": "save",
+      "kind": "current-command",
+      "menuPath": "File",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L57"
+    },
+    {
+      "id": "open-project",
+      "label": "Open Project",
+      "icon": "open",
+      "kind": "current-command",
+      "menuPath": "File",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L58"
+    },
+    {
+      "id": "restore-project-recovery",
+      "label": "Restore Recovery",
+      "icon": "recovery",
+      "kind": "current-command",
+      "menuPath": "File",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L59"
+    },
+    {
+      "id": "reset-view",
+      "label": "Reset View",
+      "icon": "frame-all",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L61"
+    },
+    {
+      "id": "analysis-toggle",
+      "label": "Toggle Draft Analysis",
+      "icon": "draft-analysis",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L62"
+    },
+    {
+      "id": "analysis-reverse",
+      "label": "Reverse Analysis Direction",
+      "icon": "reverse",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L63"
+    },
+    {
+      "id": "reset-settings",
+      "label": "Reset Settings",
+      "icon": "settings-reset",
+      "kind": "current-command",
+      "menuPath": "Settings/Preferences",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L64"
+    },
+    {
+      "id": "create-menu",
+      "label": "Create Objects",
+      "icon": "create",
+      "kind": "current-command",
+      "menuPath": "compatibility-only",
+      "integration": "Preserve alias; replace visible launcher with new menu",
+      "source": "src/commands.ts#L65"
+    },
+    {
+      "id": "project-menu",
+      "label": "Project Actions",
+      "icon": "file",
+      "kind": "current-command",
+      "menuPath": "compatibility-only",
+      "integration": "Preserve alias; replace visible launcher with new menu",
+      "source": "src/commands.ts#L66"
+    },
+    {
+      "id": "view-menu",
+      "label": "View Settings",
+      "icon": "perspective",
+      "kind": "current-command",
+      "menuPath": "compatibility-only",
+      "integration": "Preserve alias; replace visible launcher with new menu",
+      "source": "src/commands.ts#L67"
+    },
+    {
+      "id": "panels-menu",
+      "label": "Panels",
+      "icon": "panels",
+      "kind": "current-command",
+      "menuPath": "compatibility-only",
+      "integration": "Preserve alias; replace visible launcher with new menu",
+      "source": "src/commands.ts#L68"
+    },
+    {
+      "id": "add-sdf-sphere",
+      "label": "Add SDF Sphere",
+      "icon": "sphere",
+      "kind": "current-command",
+      "menuPath": "Tools/Create",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L75"
+    },
+    {
+      "id": "add-sdf-cube",
+      "label": "Add SDF Cube",
+      "icon": "cube",
+      "kind": "current-command",
+      "menuPath": "Tools/Create",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L75"
+    },
+    {
+      "id": "add-sdf-cone",
+      "label": "Add SDF Cone",
+      "icon": "cone",
+      "kind": "current-command",
+      "menuPath": "Tools/Create",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L75"
+    },
+    {
+      "id": "add-sdf-cylinder",
+      "label": "Add SDF Cylinder",
+      "icon": "cylinder",
+      "kind": "current-command",
+      "menuPath": "Tools/Create",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L75"
+    },
+    {
+      "id": "add-sdf-torus",
+      "label": "Add SDF Torus",
+      "icon": "torus",
+      "kind": "current-command",
+      "menuPath": "Tools/Create",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L75"
+    },
+    {
+      "id": "add-sdf-polygon",
+      "label": "Draw SDF Polygon",
+      "icon": "polygon",
+      "kind": "current-command",
+      "menuPath": "Tools/Create",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L75"
+    },
+    {
+      "id": "material-white",
+      "label": "Material: White",
+      "icon": "material-white",
+      "kind": "current-command",
+      "menuPath": "View/Surface",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-chrome",
+      "label": "Material: Studio Silver",
+      "icon": "material-chrome",
+      "kind": "current-command",
+      "menuPath": "View/Surface",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-gold",
+      "label": "Material: Satin Gold",
+      "icon": "material-gold",
+      "kind": "current-command",
+      "menuPath": "View/Surface",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-redClay",
+      "label": "Material: Red Clay",
+      "icon": "material-red-clay",
+      "kind": "current-command",
+      "menuPath": "View/Surface",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-greenClay",
+      "label": "Material: Green Clay",
+      "icon": "material-green-clay",
+      "kind": "current-command",
+      "menuPath": "View/Surface",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-normals",
+      "label": "Material: Normals",
+      "icon": "material-normals",
+      "kind": "current-command",
+      "menuPath": "View/Surface",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-silhouette",
+      "label": "Material: Silhouette",
+      "icon": "material-silhouette",
+      "kind": "current-command",
+      "menuPath": "View/Surface",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L83"
+    },
+    {
+      "id": "view-front",
+      "label": "Front View",
+      "icon": "view-front",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L85"
+    },
+    {
+      "id": "view-back",
+      "label": "Back View",
+      "icon": "view-back",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L85"
+    },
+    {
+      "id": "view-left",
+      "label": "Left View",
+      "icon": "view-left",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L85"
+    },
+    {
+      "id": "view-right",
+      "label": "Right View",
+      "icon": "view-right",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L85"
+    },
+    {
+      "id": "view-top",
+      "label": "Top View",
+      "icon": "view-top",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L85"
+    },
+    {
+      "id": "view-bottom",
+      "label": "Bottom View",
+      "icon": "view-bottom",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L85"
+    },
+    {
+      "id": "align-x-min",
+      "label": "Align Minimum X",
+      "icon": "align-x-min",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-x-center",
+      "label": "Align Center X",
+      "icon": "align-x-center",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-x-max",
+      "label": "Align Maximum X",
+      "icon": "align-x-max",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-y-min",
+      "label": "Align Minimum Y",
+      "icon": "align-y-min",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-y-center",
+      "label": "Align Center Y",
+      "icon": "align-y-center",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-y-max",
+      "label": "Align Maximum Y",
+      "icon": "align-y-max",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-z-min",
+      "label": "Align Minimum Z",
+      "icon": "align-z-min",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-z-center",
+      "label": "Align Center Z",
+      "icon": "align-z-center",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-z-max",
+      "label": "Align Maximum Z",
+      "icon": "align-z-max",
+      "kind": "current-command",
+      "menuPath": "Tools/Snap & Align",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/commands.ts#L88"
+    },
+    {
+      "id": "undo",
+      "label": "Undo",
+      "icon": "undo",
+      "kind": "current-command",
+      "menuPath": "Tools/Edit",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2139"
+    },
+    {
+      "id": "redo",
+      "label": "Redo",
+      "icon": "redo",
+      "kind": "current-command",
+      "menuPath": "Tools/Edit",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2140"
+    },
+    {
+      "id": "select-all",
+      "label": "Select All",
+      "icon": "select-all",
+      "kind": "current-command",
+      "menuPath": "Tools/Selection",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2141"
+    },
+    {
+      "id": "deselect-all",
+      "label": "Deselect All",
+      "icon": "deselect",
+      "kind": "current-command",
+      "menuPath": "Tools/Selection",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2142"
+    },
+    {
+      "id": "rename-selection",
+      "label": "Rename Selection",
+      "icon": "rename",
+      "kind": "current-command",
+      "menuPath": "Tools/Edit",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2143"
+    },
+    {
+      "id": "frame-selection",
+      "label": "Frame Selection",
+      "icon": "frame",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2144"
+    },
+    {
+      "id": "frame-all",
+      "label": "Frame All",
+      "icon": "frame-all",
+      "kind": "current-command",
+      "menuPath": "View",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2146"
+    },
+    {
+      "id": "copy-selection",
+      "label": "Copy Selection",
+      "icon": "copy",
+      "kind": "current-command",
+      "menuPath": "Tools/Edit",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2147"
+    },
+    {
+      "id": "paste",
+      "label": "Paste",
+      "icon": "paste",
+      "kind": "current-command",
+      "menuPath": "Tools/Edit",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2148"
+    },
+    {
+      "id": "delete-selection",
+      "label": "Delete Selection",
+      "icon": "delete",
+      "kind": "current-command",
+      "menuPath": "Tools/Edit",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2149"
+    },
+    {
+      "id": "emboss",
+      "label": "Emboss / Relief",
+      "icon": "emboss",
+      "kind": "current-command",
+      "menuPath": "Tools/Make",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2150"
+    },
+    {
+      "id": "mesh-master",
+      "label": "Mesh Master",
+      "icon": "mesh-master",
+      "kind": "current-command",
+      "menuPath": "Tools/Make",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2152"
+    },
+    {
+      "id": "hollower",
+      "label": "Hollower",
+      "icon": "hollower",
+      "kind": "current-command",
+      "menuPath": "Tools/Make",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2154"
+    },
+    {
+      "id": "contour",
+      "label": "Contour / Cookie Cutter",
+      "icon": "contour",
+      "kind": "current-command",
+      "menuPath": "Tools/Make",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2156"
+    },
+    {
+      "id": "parent-selection",
+      "label": "Parent Selection",
+      "icon": "parent",
+      "kind": "current-command",
+      "menuPath": "Tools/Edit",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2158"
+    },
+    {
+      "id": "unparent-selection",
+      "label": "Unparent Selection",
+      "icon": "unparent",
+      "kind": "current-command",
+      "menuPath": "Tools/Edit",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2160"
+    },
+    {
+      "id": "group-selection",
+      "label": "Group Selection",
+      "icon": "group",
+      "kind": "current-command",
+      "menuPath": "Tools/Edit",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2162"
+    },
+    {
+      "id": "ungroup-selection",
+      "label": "Ungroup",
+      "icon": "ungroup",
+      "kind": "current-command",
+      "menuPath": "Tools/Edit",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2164"
+    },
+    {
+      "id": "shell-selection",
+      "label": "Shell Selection",
+      "icon": "shell",
+      "kind": "current-command",
+      "menuPath": "Tools/Combine & Cut",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2166"
+    },
+    {
+      "id": "add-panel-cut",
+      "label": "Add Panel Cut",
+      "icon": "panel-cut",
+      "kind": "current-command",
+      "menuPath": "Tools/Combine & Cut",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2168"
+    },
+    {
+      "id": "make-panels",
+      "label": "Make Panels",
+      "icon": "make-panels",
+      "kind": "current-command",
+      "menuPath": "Tools/Make",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2170"
+    },
+    {
+      "id": "reset-workspace",
+      "label": "Reset Workspace",
+      "icon": "workspace-reset",
+      "kind": "current-command",
+      "menuPath": "View/Workspace",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2179"
+    },
+    {
+      "id": "show-outliner",
+      "label": "Show Outliner",
+      "icon": "outliner",
+      "kind": "current-command",
+      "menuPath": "View/Workspace",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2172"
+    },
+    {
+      "id": "hide-outliner",
+      "label": "Hide Outliner",
+      "icon": "panel-hide",
+      "kind": "current-command",
+      "menuPath": "View/Workspace",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2172"
+    },
+    {
+      "id": "show-inspector",
+      "label": "Show Inspector",
+      "icon": "inspector",
+      "kind": "current-command",
+      "menuPath": "View/Workspace",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2172"
+    },
+    {
+      "id": "hide-inspector",
+      "label": "Hide Inspector",
+      "icon": "panel-hide",
+      "kind": "current-command",
+      "menuPath": "View/Workspace",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2172"
+    },
+    {
+      "id": "show-settings",
+      "label": "Show Settings",
+      "icon": "settings",
+      "kind": "current-command",
+      "menuPath": "Settings/Preferences",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2172"
+    },
+    {
+      "id": "hide-settings",
+      "label": "Hide Settings",
+      "icon": "panel-hide",
+      "kind": "current-command",
+      "menuPath": "Settings/Preferences",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2172"
+    },
+    {
+      "id": "command-search",
+      "label": "Search commands",
+      "icon": "search",
+      "kind": "current-command",
+      "menuPath": "Tools/Find command",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2242"
+    },
+    {
+      "id": "cheatsheet",
+      "label": "Hotkey cheatsheet",
+      "icon": "keyboard",
+      "kind": "current-command",
+      "menuPath": "Help/Keyboard shortcuts",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/main.ts#L2243"
+    },
+    {
+      "id": "marking-menu",
+      "label": "Marking menu",
+      "icon": "marking-menu",
+      "kind": "current-command",
+      "menuPath": "Palettes/Marking menu",
+      "integration": "Bind existing registry entry; adapt keyboard-only entry if needed",
+      "source": "src/hotkeys.ts#L17"
+    }
+  ]
+}

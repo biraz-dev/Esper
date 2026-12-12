@@ -1,0 +1,5 @@
+Esper Graphite Icons — original artwork created for this project.
+
+Permission is granted to use, copy, modify, distribute and sublicense these icon assets and the supplied integration code, including in commercial applications, without attribution requirements. No third-party icon library, font glyph artwork or proprietary application asset is embedded in the SVGs. The reference applications informed the design direction; their original assets are not included.
+
+The materials are provided as-is, without warranty. This permission covers this kit, not the separately licensed Esper application or reference software.

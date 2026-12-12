@@ -1,0 +1,22 @@
+/* The Hollower: a floating panel over the viewport, which shows its form. */
+#hollower-panel { position: fixed; top: 64px; right: 16px; left: auto; margin: 0; z-index: 2200; width: 312px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 96px); overflow-y: auto; padding: 0 0 12px; border: 1px solid var(--sj-control-line); border-radius: 4px; box-shadow: 0 10px 34px #0008; }
+#hollower-panel .panel-heading h2 { margin: 0; font-size: 13px; }
+#hollower-panel .panel-heading button { padding: 2px 8px; }
+#hollower-panel .option-fields { padding: 6px 10px 0; }
+#hollower-panel .hw-source, #hollower-panel .hw-size { color: var(--sj-muted); font-size: var(--sj-font-secondary); margin: 0; line-height: 1.45; }
+#hollower-panel .hw-controls { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; font-size: var(--sj-font-body); }
+#hollower-panel .hw-controls input[type="range"] { grid-column: 1 / -1; width: 100%; padding: 0; }
+#hollower-panel .hw-field { display: inline-flex; align-items: center; gap: 4px; }
+#hollower-panel .hw-field input { width: 5.5rem; }
+#hollower-panel .hw-field span { color: var(--sj-muted); }
+#hollower-panel .hw-controls small { grid-column: 1 / -1; color: var(--sj-muted); font-size: var(--sj-font-secondary); line-height: 1.4; }
+#hollower-panel .hw-report { margin: 0; padding: 8px 10px; border-radius: 5px; background: var(--sj-raised); font-size: var(--sj-font-body); line-height: 1.5; }
+#hollower-panel .hw-report[data-state="pass"] { background: #24372b; color: #bfe3c8; }
+#hollower-panel .hw-report[data-state="fail"] { background: #3d2a28; color: #f0c4be; }
+#hollower-panel .hw-report[data-state="busy"] { color: var(--sj-muted); }
+#hollower-panel .hw-report small { display: block; color: inherit; opacity: .8; margin: 2px 0 0; }
+#hollower-panel .hw-checks { display: flex; gap: 12px; flex-wrap: wrap; }
+#hollower-panel label.check { justify-content: flex-start; }
+#hollower-panel label.check input { width: auto; margin: 0; padding: 0; }
+#hollower-panel .tools { display: flex; gap: 6px; flex-wrap: wrap; }
+#hollower-panel .tools button:disabled { opacity: .5; }

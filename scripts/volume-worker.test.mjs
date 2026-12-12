@@ -1,0 +1,341 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import { load } from './load-typescript.mjs';
+
+const { compatibleSDFRunner } = await load('sdf-compatible-runner');
+const { needsVolumeCPU } = await load('sdf-job');
+const { createSourceKeeper } = await load('kept-sources');
+const minimalWasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+let moduleSerial = 0;
+
+// Vite's ?worker and ?url imports need its bundler. Replace only module imports
+// here to exercise the real client/worker control flow with controllable I/O.
+async function moduleWithImports(name, imports) {
+  const key = `esper-volume-worker-test-${++moduleSerial}`;
+  globalThis[key] = imports;
+  const source = readFileSync(new URL(`../src/${name}.ts`, import.meta.url), 'utf8');
+  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+    .replace(/^import .*?;\n/gm, '');
+  const prefix = `const { ${Object.keys(imports).join(', ')} } = globalThis[${JSON.stringify(key)}];\n`;
+  try { return await import(`data:text/javascript;base64,${Buffer.from(prefix + code).toString('base64')}`); }
+  finally { delete globalThis[key]; }
+}
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+const job = volume => ({ objects: [{ id: 'model', ...(volume ? { volume: {} } : {}) }], settings: {}, indexed: false });
+
+async function clientHarness(unavailable = false, overrides = {}) {
+  const calls = [], warnings = [], completions = [], primary = {
+    async run(data, key) {
+      if (unavailable) throw Object.assign(new Error('Worker blocked'), { workerUnavailable: true });
+      calls.push({ data, key }); return [];
+    },
+    cancel() {}, dispose() {},
+  };
+  const module = await moduleWithImports('sdf-worker-client', {
+    SDFWorker: class {},
+    createSDFWorkerQueue: () => primary, compatibleSDFRunner, needsVolumeCPU,
+    executeSDFJob: () => [], instantiateVolumeKernel: async () => ({}), createVolumeKernel: x => x, setGeometryCore: () => {}, executeVolumeJob: () => [],
+    ...overrides,
+  });
+  return { runner: module.createSDFWorker(minimalWasm, () => completions.push(true), message => warnings.push(message)), calls, warnings, completions };
+}
+
+test('volume and analytic jobs dispatch unchanged without downloading a separate kernel', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = () => { throw new Error('The distance kernel ships inside the geometry module'); };
+  const { runner, calls } = await clientHarness();
+  try {
+    for (const volume of [false, true]) {
+      const data = job(volume), before = structuredClone(data);
+      await runner.run(data, 'shape'); assert.deepEqual(data, before);
+    }
+    for (const kind of ['field', 'lattice']) {
+      const data = job(false); data.objects[0].deformation = [{ id: kind, kind }];
+      await runner.run(data, 'shape');
+    }
+    const cut = { ...job(false), cut: { cutter: { id: 'cutter', deformation: [{ id: 'cut-field', kind: 'field' }] }, inside: false } };
+    await runner.run(cut, 'shape');
+    assert.equal(calls.length, 5);
+    assert(calls.every(call => !('volumeWasm' in call.data)));
+  } finally { runner.dispose(); globalThis.fetch = original; }
+});
+
+test('worker initializes the distance kernel from its own module bytes and transfers shared source bytes once', async () => {
+  const original = globalThis.self, messages = [];
+  const scope = { onmessage: null, postMessage: (message, transfer) => messages.push({ message, transfer }) };
+  globalThis.self = scope;
+  let nanoInitializations = 0, analyticCalls = 0, volumeCalls = 0, kernelBytes;
+  const vertices = new Float32Array(18), grid = new Uint8Array(32);
+  const outputs = [0, 1].map(id => ({ id: String(id), vertices, index: null, limited: false, volume: { source: { key: 'same', grid } } }));
+  try {
+    await moduleWithImports('sdf-worker', {
+      createSourceKeeper,
+      needsVolumeCPU,
+      executeSDFJob: () => { analyticCalls++; return []; },
+      instantiateVolumeKernel: async bytes => { nanoInitializations++; kernelBytes = bytes; return {}; },
+      createVolumeKernel: x => x, setGeometryCore: () => {}, executeVolumeJob: () => { volumeCalls++; return outputs; },
+      // No helper workers in Node: volume jobs mesh in the worker itself.
+      createChunkHelpers: () => null, executeVolumeJobAsync: async () => { throw new Error('No helpers were created.'); },
+    });
+    const moduleBytes = minimalWasm.slice().buffer;
+    await scope.onmessage({ data: { type: 'init', bytes: moduleBytes } });
+    await scope.onmessage({ data: { type: 'mesh', id: 1, job: job(false) } });
+    assert.equal(analyticCalls, 1); assert.equal(nanoInitializations, 0);
+    const volumeJob = job(true);
+    await scope.onmessage({ data: { type: 'mesh', id: 2, job: volumeJob } });
+    await scope.onmessage({ data: { type: 'mesh', id: 3, job: volumeJob } });
+    const deformed = job(false); deformed.objects[0].deformation = [{ id: 'field', kind: 'field' }];
+    await scope.onmessage({ data: { type: 'mesh', id: 4, job: deformed } });
+    assert.equal(nanoInitializations, 1); assert.equal(volumeCalls, 3); assert.equal(kernelBytes, moduleBytes);
+    const result = messages.find(item => item.message.id === 2);
+    assert.equal(result.message.type, 'result');
+    assert.deepEqual(result.transfer, [vertices.buffer, grid.buffer]);
+  } finally { globalThis.self = original; }
+});
+
+test('a job naming sources the page sent before finds the same arrays, and a grid the page sent is not sent back', async () => {
+  const original = globalThis.self, messages = [];
+  const scope = { onmessage: null, postMessage: (message, transfer) => messages.push({ message, transfer }) };
+  globalThis.self = scope;
+  const received = [];
+  try {
+    await moduleWithImports('sdf-worker', {
+      createSourceKeeper,
+      needsVolumeCPU,
+      executeSDFJob: () => [], instantiateVolumeKernel: async () => ({}), createVolumeKernel: x => x, setGeometryCore: () => {},
+      executeVolumeJob: (wasm, kernel, data) => {
+        const source = data.objects[0].volume.source;
+        received.push(source);
+        return [{ id: 'model', vertices: new Float32Array(6), index: null, limited: false, volume: { source: { key: source.key, grid: source.grid }, metrics: {}, appliedModifiers: [] } }];
+      },
+      createChunkHelpers: () => null, executeVolumeJobAsync: async () => { throw new Error('No helpers were created.'); },
+    });
+    await scope.onmessage({ data: { type: 'init', bytes: minimalWasm.slice().buffer } });
+    const positions = new Float32Array(9).fill(1), grid = new Uint8Array(16).fill(2);
+    const volume = source => ({ objects: [{ id: 'model', volume: { settings: {}, fields: [], source } }], settings: {}, indexed: true });
+    // The page sends the source once, with its tokens; then names it.
+    await scope.onmessage({ data: { type: 'mesh', id: 1, job: volume({ key: 'k', positions, grid, tokens: { positions: 'p', grid: 'g' } }) } });
+    await scope.onmessage({ data: { type: 'mesh', id: 2, job: volume({ key: 'k', tokens: { positions: 'p', grid: 'g' } }) } });
+    assert.equal(received[1].positions, received[0].positions, 'the same triangles');
+    assert.equal(received[1].grid, received[0].grid, 'the same grid');
+    for (const id of [1, 2]) {
+      const { message, transfer } = messages.find(item => item.message.id === id);
+      assert.equal(message.type, 'result');
+      assert.equal(message.buffers[0].volume.source.grid, undefined, 'the page has the grid already');
+      assert(!transfer.includes(grid.buffer), 'and it is not transferred away');
+    }
+    // Told to drop it, the worker no longer has it: a job naming it fails rather than guessing.
+    await scope.onmessage({ data: { type: 'mesh', id: 3, job: volume({ key: 'k', tokens: { positions: 'p', grid: 'g' } }), drop: ['p', 'g'] } });
+    assert.match(messages.find(item => item.message.id === 3).message.error, /no longer holds/);
+  } finally { globalThis.self = original; }
+});
+
+test('a trapped job leaves the worker on fresh module instances with empty caches', async () => {
+  const original = globalThis.self, messages = [];
+  const scope = { onmessage: null, postMessage: message => messages.push(message) };
+  globalThis.self = scope;
+  const seen = [], cores = [];
+  let nanoInitializations = 0, cleared = 0, failure = null;
+  try {
+    await moduleWithImports('sdf-worker', {
+      createSourceKeeper,
+      needsVolumeCPU,
+      executeSDFJob: wasm => { seen.push(wasm); if (failure) { const error = failure; failure = null; throw error; } return []; },
+      instantiateVolumeKernel: async () => { nanoInitializations++; return {}; },
+      createVolumeKernel: x => x, setGeometryCore: wasm => cores.push(wasm), executeVolumeJob: () => [],
+      createChunkHelpers: () => null, executeVolumeJobAsync: async () => [], clearVolumeCaches: () => { cleared++; },
+    });
+    await scope.onmessage({ data: { type: 'init', bytes: readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)).buffer } });
+    await scope.onmessage({ data: { type: 'mesh', id: 1, job: job(true) } });
+    // An ordinary refusal keeps the instance and its warm caches.
+    failure = new Error('Lower SDF detail');
+    await scope.onmessage({ data: { type: 'mesh', id: 2, job: job(false) } });
+    await scope.onmessage({ data: { type: 'mesh', id: 3, job: job(false) } });
+    assert.equal(seen.length, 2); assert.equal(seen[1], seen[0]); assert.equal(cleared, 0);
+    // A trap (a Rust panic) replaces it, and the next job runs normally.
+    failure = new WebAssembly.RuntimeError('unreachable');
+    await scope.onmessage({ data: { type: 'mesh', id: 4, job: job(false) } });
+    await scope.onmessage({ data: { type: 'mesh', id: 5, job: job(false) } });
+    assert.equal(seen[2], seen[0]); assert.notEqual(seen[3], seen[2]); assert.equal(cores.at(-1), seen[3]); assert.equal(cleared, 1);
+    assert(seen[3].memory instanceof WebAssembly.Memory);
+    await scope.onmessage({ data: { type: 'mesh', id: 6, job: job(true) } });
+    assert.equal(nanoInitializations, 2, 'the volume kernel is rebuilt too');
+    assert.deepEqual(messages.filter(m => m.type !== 'ready').map(m => [m.id, m.type]),
+      [[1, 'result'], [2, 'error'], [3, 'result'], [4, 'error'], [5, 'result'], [6, 'result']]);
+  } finally { globalThis.self = original; }
+});
+
+test('unsupported workers report the volume compatibility fallback once', async () => {
+  const { runner, warnings } = await clientHarness(true);
+  try {
+    await runner.run(job(true), 'shape');
+    await runner.run(job(true), 'shape');
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /workers are unavailable.*may pause the interface/i);
+  } finally { runner.dispose(); }
+});
+
+test('cancellation during compatibility reactor initialization skips CPU evaluation', async () => {
+  const initializing = deferred(), initialized = deferred();
+  let evaluations = 0;
+  const { runner } = await clientHarness(true, {
+    instantiateVolumeKernel: async () => { initializing.resolve(); return initialized.promise; },
+    executeVolumeJob: () => { evaluations++; return []; },
+  });
+  try {
+    const pending = runner.run(job(true), 'shape');
+    await initializing.promise; runner.cancel('shape'); initialized.resolve({});
+    await assert.rejects(pending, { name: 'AbortError' });
+    assert.equal(evaluations, 0);
+  } finally { initialized.resolve({}); runner.dispose(); }
+});
+
+test('client replacement reuses the queue while explicit cancellation still stops it', async () => {
+  let cancellations = 0;
+  const requests = [];
+  const primary = {
+    run() { const request = deferred(); requests.push(request); return request.promise; },
+    cancel() { cancellations++; }, dispose() {},
+  };
+  const { runner } = await clientHarness(false, { createSDFWorkerQueue: () => primary });
+  try {
+    const first = runner.run(job(false), 'shape');
+    const stale = assert.rejects(first, { name: 'AbortError' });
+    const second = runner.run(job(false), 'shape');
+    assert.equal(cancellations, 0, 'replacement must reach the warm queue without cancelling it');
+    requests[0].resolve([{ id: 'stale' }]); await stale;
+    requests[1].resolve([{ id: 'latest' }]);
+    assert.deepEqual(await second, [{ id: 'latest' }]);
+    runner.cancel('shape'); assert.equal(cancellations, 1);
+  } finally { runner.dispose(); }
+});
+
+test('completed and cancelled group identities do not accumulate client bookkeeping', async () => {
+  const maps = [];
+  class TrackedMap extends Map { constructor(...args) { super(...args); maps.push(this); } }
+  const { runner } = await clientHarness(false, { Map: TrackedMap });
+  try {
+    for (let i = 0; i < 500; i++) { await runner.run(job(false), `revision:${i}:group`); runner.cancel(`deleted:${i}`); }
+    assert.equal(maps.reduce((n, map) => n + map.size, 0), 0, 'settled/cancelled keys must be released before disposal');
+  } finally { runner.dispose(); }
+});
+
+test('compatible runner releases settled identities and rejects late cancelled fallback results after key reuse', async () => {
+  const maps = [];
+  class TrackedMap extends Map { constructor(...args) { super(...args); maps.push(this); } }
+  const { compatibleSDFRunner: create } = await moduleWithImports('sdf-compatible-runner', { Map: TrackedMap });
+  const primary = { async run() { return []; }, cancel() {} };
+  const runner = create(primary, async () => [], () => {});
+  for (let i = 0; i < 500; i++) { await runner.run(job(false), `group:${i}`); runner.cancel(`gone:${i}`); }
+  assert.equal(maps.reduce((n, map) => n + map.size, 0), 0); runner.dispose();
+  const old = deferred(); let started;
+  const began = new Promise(resolve => { started = resolve; });
+  const fallback = create({ async run() { throw Object.assign(Error('blocked'), { workerUnavailable: true }); } }, async data => {
+    if (data.old) { started(); return old.promise; } return [];
+  }, () => {});
+  const pending = fallback.run({ ...job(false), old: true }, 'same');
+  const rejected = assert.rejects(pending, { name: 'AbortError' });
+  await began; fallback.cancel('same'); await fallback.run(job(false), 'same');
+  old.resolve([]); await rejected; fallback.dispose();
+});
+
+test('worker request decoding failure reports a fatal transport error instead of hanging', async () => {
+  const replies = [], scope = { postMessage: value => replies.push(value) };
+  await moduleWithImports('sdf-worker', { self: scope, createSourceKeeper });
+  scope.onmessageerror?.();
+  assert.deepEqual(replies, [{ type: 'error', id: null, error: 'Unable to decode SDF worker request' }]);
+});
+
+test('obsolete startup failure cannot disable a healthy replacement worker', async () => {
+  const old = deferred(); let primaryCalls = 0, fallbackCalls = 0;
+  const runner = compatibleSDFRunner({ run() { return ++primaryCalls === 1 ? old.promise : Promise.resolve([]); }, cancel() {} }, async () => { fallbackCalls++; return []; }, () => {});
+  const pending = runner.run(job(false), 'same'); const rejected = assert.rejects(pending, { name: 'AbortError' });
+  runner.cancel('same'); await runner.run(job(false), 'same');
+  old.reject(Object.assign(Error('obsolete blocked startup'), { workerUnavailable: true })); await rejected;
+  await runner.run(job(false), 'same');
+  assert.equal(primaryCalls, 3); assert.equal(fallbackCalls, 0); runner.dispose();
+});
+
+const fallbackNotice = 'Background workers are unavailable. CPU geometry processing may pause the interface in this viewer.';
+test('analytic fallback reports the shared notice once across retries and mixed geometry jobs', async () => {
+  let attempts = 0;
+  const { runner, warnings } = await clientHarness(true, { executeSDFJob: () => {
+    if (++attempts === 1) throw Error('analytic failure'); return [];
+  } });
+  try {
+    await assert.rejects(runner.run(job(false), 'shape'), /analytic failure/);
+    await runner.run(job(false), 'shape');
+    await runner.run(job(true), 'volume');
+    await runner.run(job(false), 'shape');
+    assert.deepEqual(warnings, [fallbackNotice]);
+  } finally { runner.dispose(); }
+});
+
+test('successful worker jobs never emit the fallback notice', async () => {
+  const { runner, warnings } = await clientHarness();
+  try {
+    await runner.run(job(false), 'shape');
+    await runner.run(job(true), 'volume');
+    assert.deepEqual(warnings, []);
+  } finally { runner.dispose(); }
+});
+
+for (const action of ['cancel', 'dispose']) test(`${action} before fallback starts emits no notice or CPU work`, async () => {
+  let builds = 0; const { runner, warnings } = await clientHarness(true, { executeSDFJob: () => { builds++; return []; } });
+  const waiting = runner.run(job(false), 'shape'); const rejected = assert.rejects(waiting, { name: 'AbortError' });
+  if (action === 'cancel') runner.cancel('shape'); else runner.dispose();
+  await rejected; assert.deepEqual(warnings, []); assert.equal(builds, 0); runner.dispose();
+});
+
+test('a crashed ready worker is replaced successfully without a fallback notice', async () => {
+  const { createSDFWorkerQueue } = await load('sdf-worker-queue'); let created = 0, terminated = 0;
+  class Worker {
+    constructor() { this.id = ++created; }
+    postMessage(message) {
+      queueMicrotask(() => {
+        if (message.type === 'init') this.onmessage({ data: { type: 'ready' } });
+        else if (this.id === 1) this.onerror({ message: 'ready worker crashed', preventDefault() {} });
+        else this.onmessage({ data: { type: 'result', id: message.id, buffers: [] } });
+      });
+    }
+    terminate() { terminated++; }
+  }
+  const { runner, warnings } = await clientHarness(false, { createSDFWorkerQueue: (bytes, _factory, done) => createSDFWorkerQueue(bytes, () => new Worker(), done) });
+  try {
+    await assert.rejects(runner.run(job(false), 'shape'), /ready worker crashed/);
+    await runner.run(job(false), 'shape'); assert.equal(created, 2); assert.deepEqual(warnings, []);
+  } finally { runner.dispose(); }
+  assert.equal(terminated, 2);
+});
+
+test('a mesh job asking for another helper count replaces the helpers before it runs; the same count keeps them', async () => {
+  const original = globalThis.self, messages = [];
+  const scope = { onmessage: null, postMessage: message => messages.push(message) };
+  globalThis.self = scope;
+  const started = [], closed = [], used = [];
+  try {
+    await moduleWithImports('sdf-worker', {
+      createSourceKeeper,
+      needsVolumeCPU, executeSDFJob: () => [], instantiateVolumeKernel: async () => ({}), createVolumeKernel: x => x,
+      setGeometryCore: () => {}, executeVolumeJob: () => [], executeVolumeJobAsync: async () => [], clearVolumeCaches: () => {},
+      createChunkHelpers: (module, nano, allowance, choice) => {
+        const pool = { choice, count: (choice ?? 2) + 1, close: () => closed.push(pool) };
+        started.push(pool); return pool;
+      },
+      executeSDFJobSpread: async (wasm, job, helpers) => { used.push(helpers); return []; },
+    });
+    await scope.onmessage({ data: { type: 'init', bytes: readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)).buffer } });
+    // Auto (no count, or null), then 5 twice, then Auto again.
+    for (const [id, helpers] of [[1, undefined], [2, null], [3, 5], [4, 5], [5, null]]) await scope.onmessage({ data: { type: 'mesh', id, job: job(false), helpers } });
+    assert.deepEqual(started.map(pool => pool.choice), [null, 5, null]);
+    assert.deepEqual(closed, started.slice(0, 2), 'each replaced pool is closed');
+    assert.deepEqual(used, [started[0], started[0], started[1], started[1], started[2]]);
+    assert(messages.every(message => message.type !== 'error'), JSON.stringify(messages.filter(message => message.type === 'error')));
+  } finally { globalThis.self = original; }
+});

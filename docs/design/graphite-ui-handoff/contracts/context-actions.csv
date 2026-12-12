@@ -1,0 +1,50 @@
+id,label,icon,selector,source,integration
+context.selection-click,Click selection,select,"[data-selection-mode=""click""]",src/selection-modes.ts#L37,Attach to existing control; not a globally registered command; retain text for native select options
+context.selection-marquee,Box selection,marquee,"[data-selection-mode=""marquee""]",src/selection-modes.ts#L37,Attach to existing control; not a globally registered command; retain text for native select options
+context.selection-lasso,Lasso selection,lasso,"[data-selection-mode=""lasso""]",src/selection-modes.ts#L37,Attach to existing control; not a globally registered command; retain text for native select options
+context.selection-paint,Paint selection,paint-select,"[data-selection-mode=""paint""]",src/selection-modes.ts#L37,Attach to existing control; not a globally registered command; retain text for native select options
+context.pick-source,Pick instance / scatter source,pick-source,#instance-source-pick,src/options.ts#L50,Attach to existing control; not a globally registered command; retain text for native select options
+context.clear-source,Clear picked source,unlink,#instance-source-clear,src/options.ts#L51,Attach to existing control; not a globally registered command; retain text for native select options
+context.shell,Shell combine mode,shell,#sdf-shell,src/options.ts#L119,Attach to existing control; not a globally registered command; retain text for native select options
+context.panel,Panel combine mode,panel-cut,#sdf-panel,src/options.ts#L120,Attach to existing control; not a globally registered command; retain text for native select options
+context.joint-keys,Registration keys,joint-keys,#panel-joint-keys,src/options.ts#L125,Attach to existing control; not a globally registered command; retain text for native select options
+context.joint-butt,Butt joint,joint-butt,#panel-joint-butt,src/options.ts#L126,Attach to existing control; not a globally registered command; retain text for native select options
+context.bake-mesh-master,Bake mesh,bake,#mm-bake,src/mesh-master-panel.ts#L46,Attach to existing control; not a globally registered command; retain text for native select options
+context.export-mesh-master,Export Mesh Master STL,export,#mm-export,src/mesh-master-panel.ts#L46,Attach to existing control; not a globally registered command; retain text for native select options
+context.wire-mesh-master,Mesh preview edges,wireframe,#mm-wire,src/mesh-master-panel.ts#L45,Attach to existing control; not a globally registered command; retain text for native select options
+context.bake-hollower,Bake hollow mesh,bake,#hw-bake,src/hollower-panel.ts#L67,Attach to existing control; not a globally registered command; retain text for native select options
+context.shell-hollower,Create live SDF shell,shell,#hw-bake-sdf,src/hollower-panel.ts#L67,Attach to existing control; not a globally registered command; retain text for native select options
+context.export-hollower,Export hollow STL,export,#hw-export,src/hollower-panel.ts#L67,Attach to existing control; not a globally registered command; retain text for native select options
+context.section-hollower,Cut in half,section,#hw-cut,src/hollower-panel.ts#L64,Attach to existing control; not a globally registered command; retain text for native select options
+context.thickness-hollower,Thickness colors,thickness,#hw-colours,src/hollower-panel.ts#L65,Attach to existing control; not a globally registered command; retain text for native select options
+context.cookie-cutter,Cookie cutter result,cookie-cutter,#contour-mode,src/contour-dialog.ts#L12,Attach to existing control; not a globally registered command; retain text for native select options
+context.contour-create,Create contour,confirm,#contour-create,src/contour-dialog.ts#L20,Attach to existing control; not a globally registered command; retain text for native select options
+context.relief-create,Create relief,confirm,#relief-create,src/relief-dialog.ts#L23,Attach to existing control; not a globally registered command; retain text for native select options
+context.deboss,Press in / deboss,deboss,#relief-invert,src/relief-dialog.ts#L20,Attach to existing control; not a globally registered command; retain text for native select options
+context.mirror-relief,Mirror stamp,symmetry,#relief-mirror,src/relief-dialog.ts#L19,Attach to existing control; not a globally registered command; retain text for native select options
+context.proportional,Proportional size,proportional,#channel-proportional,src/channels.ts#L53,Attach to existing control; not a globally registered command; retain text for native select options
+context.apply-channels,Apply selected channel value,confirm,"#channels button[type=""submit""]",src/channels.ts#L32,Attach to existing control; not a globally registered command; retain text for native select options
+context.finish-tool,Finish / done,confirm,#tool-done,src/tool-context.ts#L22,Attach to existing control; not a globally registered command; retain text for native select options
+context.cancel-tool,Cancel drawing,close,#tool-cancel,src/tool-context.ts#L23,Attach to existing control; not a globally registered command; retain text for native select options
+context.edit-menu,Customize marking menu,marking-menu,#customize-menu,src/customize.ts#L250,Attach to existing control; not a globally registered command; retain text for native select options
+context.edit-keys,Customize hotkeys,keyboard,#customize-keys,src/customize.ts#L250,Attach to existing control; not a globally registered command; retain text for native select options
+context.save-interface,Save interface config,interface-save,#save-interface,src/customize.ts#L252,Attach to existing control; not a globally registered command; retain text for native select options
+context.load-interface,Load interface config,interface-open,#load-interface,src/customize.ts#L252,Attach to existing control; not a globally registered command; retain text for native select options
+context.restore-interface,Restore default interface,workspace-reset,#restore-interface,src/customize.ts#L254,Attach to existing control; not a globally registered command; retain text for native select options
+context.layout-edit,Edit layout,layout-edit,#layout-edit,src/customize.ts#L18,Attach to existing control; not a globally registered command; retain text for native select options
+context.align-objects,Align objects,align-x-center,#align-objects,src/alignment-controls.ts#L14,Attach to existing control; not a globally registered command; retain text for native select options
+context.category-up,Move category earlier,up,"data-action=""up""",src/customize.ts#L115,Attach to existing control; not a globally registered command; retain text for native select options
+context.category-down,Move category later,down,"data-action=""down""",src/customize.ts#L116,Attach to existing control; not a globally registered command; retain text for native select options
+context.category-remove,Remove category,remove,"data-action=""remove""",src/customize.ts#L117,Attach to existing control; not a globally registered command; retain text for native select options
+context.category-add,Add category,add,"data-action=""category-add""",src/customize.ts#L126,Attach to existing control; not a globally registered command; retain text for native select options
+context.item-up,Move item earlier,up,"data-action=""item-up""",src/customize.ts#L122,Attach to existing control; not a globally registered command; retain text for native select options
+context.item-down,Move item later,down,"data-action=""item-down""",src/customize.ts#L123,Attach to existing control; not a globally registered command; retain text for native select options
+context.item-remove,Remove item,remove,"data-action=""item-remove""",src/customize.ts#L124,Attach to existing control; not a globally registered command; retain text for native select options
+context.item-add,Add item,add,"data-action=""item-add""",src/customize.ts#L125,Attach to existing control; not a globally registered command; retain text for native select options
+context.menu-default,Restore default marking menu,recovery,"data-action=""menu-default""",src/customize.ts#L127,Attach to existing control; not a globally registered command; retain text for native select options
+context.keys-default,Restore default hotkeys,recovery,"data-action=""keys-default""",src/customize.ts#L184,Attach to existing control; not a globally registered command; retain text for native select options
+context.layout-pin,Pin shortcut,pin,#layout-pin,src/layout-editor.ts#L38,Attach to existing control; not a globally registered command; retain text for native select options
+context.layout-done,Finish layout edit,confirm,#layout-done,src/layout-editor.ts#L38,Attach to existing control; not a globally registered command; retain text for native select options
+context.close-panel,Close dialog / panel,close,data-close,src/customize.ts#L67,Attach to existing control; not a globally registered command; retain text for native select options
+context.overhang,Print overhang mode,overhang,"value=""overhang""",src/index.html.in#L118,Attach to existing control; not a globally registered command; retain text for native select options
+context.draft,Mold draft mode,draft-analysis,"value=""draft""",src/index.html.in#L117,Attach to existing control; not a globally registered command; retain text for native select options

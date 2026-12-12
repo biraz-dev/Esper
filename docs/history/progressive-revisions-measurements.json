@@ -1,0 +1,90 @@
+{
+  "environment": "Node v24.19.0, Xeon Platinum 8573C",
+  "timing": "separate sequential processes; 2 warmups, 7 samples; analytic Rust/Wasm; no browser rendering",
+  "results": [
+    {
+      "mode": "published-baseline",
+      "fixture": "blended-spheres-1-copies",
+      "warmup": 2,
+      "samples": 7,
+      "captureMs": {
+        "median": 0.15212399999995796,
+        "max": 0.31747199999995246
+      },
+      "meshMs": {
+        "median": 145.1338850000002,
+        "max": 175.18266700000004
+      },
+      "publicationAndLiveModifiersMs": {
+        "median": 1.6574499999999261,
+        "max": 2.222780000000057
+      },
+      "peakCurrentRawLiveAndDisplayBytes": 1051368,
+      "disposedOutputs": 18,
+      "remainingOutputs": 0
+    },
+    {
+      "mode": "published-baseline",
+      "fixture": "blended-spheres-8-copies",
+      "warmup": 2,
+      "samples": 7,
+      "captureMs": {
+        "median": 0.2669029999997292,
+        "max": 0.5767100000002756
+      },
+      "meshMs": {
+        "median": 149.18031800000063,
+        "max": 175.01975400000038
+      },
+      "publicationAndLiveModifiersMs": {
+        "median": 90.52074300000004,
+        "max": 106.36566100000027
+      },
+      "peakCurrentRawLiveAndDisplayBytes": 12246312,
+      "disposedOutputs": 36,
+      "remainingOutputs": 0
+    },
+    {
+      "mode": "progressive",
+      "fixture": "blended-spheres-1-copies",
+      "warmup": 2,
+      "samples": 7,
+      "captureMs": {
+        "median": 0.29675799999995434,
+        "max": 0.5626660000000356
+      },
+      "meshMs": {
+        "median": 149.36671400000023,
+        "max": 184.03658799999994
+      },
+      "publicationAndLiveModifiersMs": {
+        "median": 2.1523379999998724,
+        "max": 3.5089060000000245
+      },
+      "peakCurrentRawLiveAndDisplayBytes": 1051368,
+      "disposedOutputs": 18,
+      "remainingOutputs": 0
+    },
+    {
+      "mode": "progressive",
+      "fixture": "blended-spheres-8-copies",
+      "warmup": 2,
+      "samples": 7,
+      "captureMs": {
+        "median": 0.5530799999996816,
+        "max": 0.7213689999998678
+      },
+      "meshMs": {
+        "median": 150.28125900000032,
+        "max": 195.831549
+      },
+      "publicationAndLiveModifiersMs": {
+        "median": 192.1314459999994,
+        "max": 219.18030199999976
+      },
+      "peakCurrentRawLiveAndDisplayBytes": 23441256,
+      "disposedOutputs": 54,
+      "remainingOutputs": 0
+    }
+  ]
+}

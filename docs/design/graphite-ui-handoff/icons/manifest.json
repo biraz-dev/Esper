@@ -1,0 +1,2994 @@
+{
+  "name": "Esper Graphite Icons",
+  "version": "1.0.0",
+  "sourceCommit": "",
+  "sourceDate": "2026-11-05",
+  "repository": "https://github.com/biraz-dev/Esper",
+  "viewBox": "0 0 24 24",
+  "defaultSize": 20,
+  "statusDefinitions": {
+    "current-command": "Registered command or keyboard/shortcut entry in audited source",
+    "current-context": "Existing contextual control; inventory ID is an integration key, not a registered command",
+    "concept": "Requested design direction only; not confirmed implemented"
+  },
+  "commands": [
+    {
+      "id": "tool-select",
+      "label": "Select Tool",
+      "selector": "[data-tool=\"select\"]",
+      "shortcut": "Q",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 14,
+      "icon": "select",
+      "group": "Transform",
+      "sourceUrl": "src/commands.ts#L14"
+    },
+    {
+      "id": "tool-move",
+      "label": "Move Tool",
+      "selector": "[data-tool=\"translate\"]",
+      "shortcut": "W",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 15,
+      "icon": "move",
+      "group": "Transform",
+      "sourceUrl": "src/commands.ts#L15"
+    },
+    {
+      "id": "tool-scale",
+      "label": "Scale Tool",
+      "selector": "[data-tool=\"scale\"]",
+      "shortcut": "E",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 16,
+      "icon": "scale",
+      "group": "Transform",
+      "sourceUrl": "src/commands.ts#L16"
+    },
+    {
+      "id": "tool-rotate",
+      "label": "Rotate Tool",
+      "selector": "[data-tool=\"rotate\"]",
+      "shortcut": "R",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 17,
+      "icon": "rotate",
+      "group": "Transform",
+      "sourceUrl": "src/commands.ts#L17"
+    },
+    {
+      "id": "add-suzanne",
+      "label": "Add Suzanne",
+      "selector": "[data-add=\"suzanne\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 18,
+      "icon": "suzanne",
+      "group": "Forms",
+      "sourceUrl": "src/commands.ts#L18"
+    },
+    {
+      "id": "add-null",
+      "label": "Add Null",
+      "selector": "[data-add=\"null\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 19,
+      "icon": "locator",
+      "group": "Forms",
+      "sourceUrl": "src/commands.ts#L19"
+    },
+    {
+      "id": "add-lattice",
+      "label": "Add Lattice",
+      "selector": "#add-lattice",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 20,
+      "icon": "lattice",
+      "group": "Deform",
+      "sourceUrl": "src/commands.ts#L20"
+    },
+    {
+      "id": "add-symmetry",
+      "label": "Add Symmetry",
+      "selector": "#add-symmetry",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 21,
+      "icon": "symmetry",
+      "group": "Deform",
+      "sourceUrl": "src/commands.ts#L21"
+    },
+    {
+      "id": "add-radial",
+      "label": "Add Radial",
+      "selector": "#add-radial",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 22,
+      "icon": "radial",
+      "group": "Deform",
+      "sourceUrl": "src/commands.ts#L22"
+    },
+    {
+      "id": "add-instance",
+      "label": "Add Instance",
+      "selector": "#add-instance",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 23,
+      "icon": "instance",
+      "group": "Forms",
+      "sourceUrl": "src/commands.ts#L23"
+    },
+    {
+      "id": "add-scatter",
+      "label": "Add Scatter",
+      "selector": "#add-scatter",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 24,
+      "icon": "scatter",
+      "group": "Deform",
+      "sourceUrl": "src/commands.ts#L24"
+    },
+    {
+      "id": "add-field",
+      "label": "Add Field",
+      "selector": "#add-field",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 25,
+      "icon": "field",
+      "group": "Deform",
+      "sourceUrl": "src/commands.ts#L25"
+    },
+    {
+      "id": "add-curve",
+      "label": "Draw Bézier Curve",
+      "selector": "#add-curve",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 26,
+      "icon": "bezier",
+      "group": "Deform",
+      "sourceUrl": "src/commands.ts#L26"
+    },
+    {
+      "id": "add-circle",
+      "label": "Add Circle",
+      "selector": "#add-circle",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 27,
+      "icon": "circle",
+      "group": "Deform",
+      "sourceUrl": "src/commands.ts#L27"
+    },
+    {
+      "id": "wireframe",
+      "label": "Toggle Wireframe",
+      "selector": "#wireframe",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 28,
+      "icon": "wireframe",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L28"
+    },
+    {
+      "id": "lens",
+      "label": "Toggle Perspective / Isometric",
+      "selector": "#lens",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 29,
+      "icon": "perspective",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L29"
+    },
+    {
+      "id": "ao",
+      "label": "Toggle Ambient Occlusion",
+      "selector": "#ao",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 30,
+      "icon": "ao",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L30"
+    },
+    {
+      "id": "grid",
+      "label": "Toggle Grid",
+      "selector": "#grid",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 31,
+      "icon": "grid",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L31"
+    },
+    {
+      "id": "hud",
+      "label": "Toggle Stats Display",
+      "selector": "#hud-toggle",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 32,
+      "icon": "stats",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L32"
+    },
+    {
+      "id": "set-workplane",
+      "label": "Set Workplane",
+      "selector": "#set-workplane",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 33,
+      "icon": "workplane",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L33"
+    },
+    {
+      "id": "reset-workplane",
+      "label": "Reset Workplane",
+      "selector": "#reset-workplane",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 34,
+      "icon": "workplane-reset",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L34"
+    },
+    {
+      "id": "drop-to-floor",
+      "label": "Drop to Floor",
+      "selector": "#drop-to-floor",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 35,
+      "icon": "drop",
+      "group": "Transform",
+      "sourceUrl": "src/commands.ts#L35"
+    },
+    {
+      "id": "edit-pivot",
+      "label": "Edit Pivot",
+      "selector": "#edit-pivot",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 36,
+      "icon": "pivot",
+      "group": "Transform",
+      "sourceUrl": "src/commands.ts#L36"
+    },
+    {
+      "id": "center-pivot",
+      "label": "Center Pivot",
+      "selector": "#center-pivot",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 37,
+      "icon": "pivot-center",
+      "group": "Transform",
+      "sourceUrl": "src/commands.ts#L37"
+    },
+    {
+      "id": "snap-grid",
+      "label": "Toggle Grid Snapping",
+      "selector": "#snap-grid",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 38,
+      "icon": "snap-grid",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L38"
+    },
+    {
+      "id": "snap-point",
+      "label": "Toggle Point Snapping",
+      "selector": "#snap-point",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 39,
+      "icon": "snap-point",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L39"
+    },
+    {
+      "id": "snap-surface",
+      "label": "Toggle Surface Snapping",
+      "selector": "#snap-surface",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 40,
+      "icon": "snap-surface",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L40"
+    },
+    {
+      "id": "snap-align",
+      "label": "Toggle Align to Surface Normal",
+      "selector": "#snap-align",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 41,
+      "icon": "snap-normal",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L41"
+    },
+    {
+      "id": "hide-selection",
+      "label": "Hide Selection",
+      "selector": "#hide-selection",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 42,
+      "icon": "hide",
+      "group": "Selection",
+      "sourceUrl": "src/commands.ts#L42"
+    },
+    {
+      "id": "show-selection",
+      "label": "Show Selection",
+      "selector": "#show-selection",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 43,
+      "icon": "show",
+      "group": "Selection",
+      "sourceUrl": "src/commands.ts#L43"
+    },
+    {
+      "id": "isolate-selection",
+      "label": "Isolate Selection",
+      "selector": "#isolate-selection",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 44,
+      "icon": "isolate",
+      "group": "Selection",
+      "sourceUrl": "src/commands.ts#L44"
+    },
+    {
+      "id": "show-all",
+      "label": "Show All",
+      "selector": "#show-all",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 45,
+      "icon": "show-all",
+      "group": "Selection",
+      "sourceUrl": "src/commands.ts#L45"
+    },
+    {
+      "id": "screen-cut",
+      "label": "Line Cut",
+      "selector": "#screen-cut",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 46,
+      "icon": "line-cut",
+      "group": "Combine",
+      "sourceUrl": "src/commands.ts#L46"
+    },
+    {
+      "id": "sdf-union",
+      "label": "SDF Add / Union",
+      "selector": "#sdf-union",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 47,
+      "icon": "union",
+      "group": "Combine",
+      "sourceUrl": "src/commands.ts#L47"
+    },
+    {
+      "id": "sdf-subtract",
+      "label": "SDF Subtract",
+      "selector": "#sdf-subtract",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 48,
+      "icon": "subtract",
+      "group": "Combine",
+      "sourceUrl": "src/commands.ts#L48"
+    },
+    {
+      "id": "sdf-intersect",
+      "label": "SDF Intersect",
+      "selector": "#sdf-intersect",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 49,
+      "icon": "intersect",
+      "group": "Combine",
+      "sourceUrl": "src/commands.ts#L49"
+    },
+    {
+      "id": "sdf-slice",
+      "label": "Split into Two",
+      "selector": "#sdf-slice",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 50,
+      "icon": "split",
+      "group": "Combine",
+      "sourceUrl": "src/commands.ts#L50"
+    },
+    {
+      "id": "sdf-resolution-up",
+      "label": "Increase SDF Resolution",
+      "selector": "#sdf-resolution-up",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 51,
+      "icon": "resolution-up",
+      "group": "Quality",
+      "sourceUrl": "src/commands.ts#L51"
+    },
+    {
+      "id": "sdf-resolution-down",
+      "label": "Decrease SDF Resolution",
+      "selector": "#sdf-resolution-down",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 52,
+      "icon": "resolution-down",
+      "group": "Quality",
+      "sourceUrl": "src/commands.ts#L52"
+    },
+    {
+      "id": "import-stl",
+      "label": "Import STL",
+      "selector": "#import-stl",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 53,
+      "icon": "import",
+      "group": "File",
+      "sourceUrl": "src/commands.ts#L53"
+    },
+    {
+      "id": "repair-mesh",
+      "label": "Repair Mesh",
+      "selector": "#repair-mesh",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 54,
+      "icon": "repair",
+      "group": "Make",
+      "sourceUrl": "src/commands.ts#L54"
+    },
+    {
+      "id": "convert-volume",
+      "label": "Convert to SDF",
+      "selector": "#convert-volume",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 55,
+      "icon": "convert-sdf",
+      "group": "Make",
+      "sourceUrl": "src/commands.ts#L55"
+    },
+    {
+      "id": "export-stl",
+      "label": "Export STL",
+      "selector": "#export-stl",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 56,
+      "icon": "export",
+      "group": "File",
+      "sourceUrl": "src/commands.ts#L56"
+    },
+    {
+      "id": "save-project",
+      "label": "Save Project",
+      "selector": "#save-project",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 57,
+      "icon": "save",
+      "group": "File",
+      "sourceUrl": "src/commands.ts#L57"
+    },
+    {
+      "id": "open-project",
+      "label": "Open Project",
+      "selector": "#open-project",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 58,
+      "icon": "open",
+      "group": "File",
+      "sourceUrl": "src/commands.ts#L58"
+    },
+    {
+      "id": "restore-project-recovery",
+      "label": "Restore Recovery",
+      "selector": "#restore-project-recovery",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 59,
+      "icon": "recovery",
+      "group": "File",
+      "sourceUrl": "src/commands.ts#L59"
+    },
+    {
+      "id": "reset-view",
+      "label": "Reset View",
+      "selector": "#reset",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 61,
+      "icon": "frame-all",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L61"
+    },
+    {
+      "id": "analysis-toggle",
+      "label": "Toggle Draft Analysis",
+      "selector": "#analysis-toggle",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 62,
+      "icon": "draft-analysis",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L62"
+    },
+    {
+      "id": "analysis-reverse",
+      "label": "Reverse Analysis Direction",
+      "selector": "#analysis-reverse",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 63,
+      "icon": "reverse",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L63"
+    },
+    {
+      "id": "reset-settings",
+      "label": "Reset Settings",
+      "selector": "#reset-settings",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 64,
+      "icon": "settings-reset",
+      "group": "Workspace",
+      "sourceUrl": "src/commands.ts#L64"
+    },
+    {
+      "id": "create-menu",
+      "label": "Create Objects",
+      "selector": "#create-menu",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 65,
+      "icon": "create",
+      "group": "Forms",
+      "sourceUrl": "src/commands.ts#L65"
+    },
+    {
+      "id": "project-menu",
+      "label": "Project Actions",
+      "selector": "#project-menu",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 66,
+      "icon": "file",
+      "group": "File",
+      "sourceUrl": "src/commands.ts#L66"
+    },
+    {
+      "id": "view-menu",
+      "label": "View Settings",
+      "selector": "#view-menu",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 67,
+      "icon": "perspective",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L67"
+    },
+    {
+      "id": "panels-menu",
+      "label": "Panels",
+      "selector": "#panels-menu",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 68,
+      "icon": "panels",
+      "group": "Workspace",
+      "sourceUrl": "src/commands.ts#L68"
+    },
+    {
+      "id": "add-sdf-sphere",
+      "label": "Add SDF Sphere",
+      "selector": "[data-add-sdf=\"sphere\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 75,
+      "icon": "sphere",
+      "group": "Forms",
+      "sourceUrl": "src/commands.ts#L75"
+    },
+    {
+      "id": "add-sdf-cube",
+      "label": "Add SDF Cube",
+      "selector": "[data-add-sdf=\"cube\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 75,
+      "icon": "cube",
+      "group": "Forms",
+      "sourceUrl": "src/commands.ts#L75"
+    },
+    {
+      "id": "add-sdf-cone",
+      "label": "Add SDF Cone",
+      "selector": "[data-add-sdf=\"cone\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 75,
+      "icon": "cone",
+      "group": "Forms",
+      "sourceUrl": "src/commands.ts#L75"
+    },
+    {
+      "id": "add-sdf-cylinder",
+      "label": "Add SDF Cylinder",
+      "selector": "[data-add-sdf=\"cylinder\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 75,
+      "icon": "cylinder",
+      "group": "Forms",
+      "sourceUrl": "src/commands.ts#L75"
+    },
+    {
+      "id": "add-sdf-torus",
+      "label": "Add SDF Torus",
+      "selector": "[data-add-sdf=\"torus\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 75,
+      "icon": "torus",
+      "group": "Forms",
+      "sourceUrl": "src/commands.ts#L75"
+    },
+    {
+      "id": "add-sdf-polygon",
+      "label": "Draw SDF Polygon",
+      "selector": "[data-add-sdf=\"polygon\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 75,
+      "icon": "polygon",
+      "group": "Forms",
+      "sourceUrl": "src/commands.ts#L75"
+    },
+    {
+      "id": "material-white",
+      "label": "Material: White",
+      "selector": "[data-shading=\"white\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 83,
+      "icon": "material-white",
+      "group": "Materials",
+      "sourceUrl": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-chrome",
+      "label": "Material: Studio Silver",
+      "selector": "[data-shading=\"chrome\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 83,
+      "icon": "material-chrome",
+      "group": "Materials",
+      "sourceUrl": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-gold",
+      "label": "Material: Satin Gold",
+      "selector": "[data-shading=\"gold\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 83,
+      "icon": "material-gold",
+      "group": "Materials",
+      "sourceUrl": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-redClay",
+      "label": "Material: Red Clay",
+      "selector": "[data-shading=\"redClay\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 83,
+      "icon": "material-red-clay",
+      "group": "Materials",
+      "sourceUrl": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-greenClay",
+      "label": "Material: Green Clay",
+      "selector": "[data-shading=\"greenClay\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 83,
+      "icon": "material-green-clay",
+      "group": "Materials",
+      "sourceUrl": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-normals",
+      "label": "Material: Normals",
+      "selector": "[data-shading=\"normals\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 83,
+      "icon": "material-normals",
+      "group": "Materials",
+      "sourceUrl": "src/commands.ts#L83"
+    },
+    {
+      "id": "material-silhouette",
+      "label": "Material: Silhouette",
+      "selector": "[data-shading=\"silhouette\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 83,
+      "icon": "material-silhouette",
+      "group": "Materials",
+      "sourceUrl": "src/commands.ts#L83"
+    },
+    {
+      "id": "view-front",
+      "label": "Front View",
+      "selector": ".view-gizmo button[aria-label=\"Front view\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 85,
+      "icon": "view-front",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L85"
+    },
+    {
+      "id": "view-back",
+      "label": "Back View",
+      "selector": ".view-gizmo button[aria-label=\"Back view\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 85,
+      "icon": "view-back",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L85"
+    },
+    {
+      "id": "view-left",
+      "label": "Left View",
+      "selector": ".view-gizmo button[aria-label=\"Left view\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 85,
+      "icon": "view-left",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L85"
+    },
+    {
+      "id": "view-right",
+      "label": "Right View",
+      "selector": ".view-gizmo button[aria-label=\"Right view\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 85,
+      "icon": "view-right",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L85"
+    },
+    {
+      "id": "view-top",
+      "label": "Top View",
+      "selector": ".view-gizmo button[aria-label=\"Top view\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 85,
+      "icon": "view-top",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L85"
+    },
+    {
+      "id": "view-bottom",
+      "label": "Bottom View",
+      "selector": ".view-gizmo button[aria-label=\"Bottom view\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 85,
+      "icon": "view-bottom",
+      "group": "View",
+      "sourceUrl": "src/commands.ts#L85"
+    },
+    {
+      "id": "align-x-min",
+      "label": "Align Minimum X",
+      "selector": "[data-align-axis=\"x\"][data-align-mode=\"min\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 88,
+      "icon": "align-x-min",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-x-center",
+      "label": "Align Center X",
+      "selector": "[data-align-axis=\"x\"][data-align-mode=\"center\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 88,
+      "icon": "align-x-center",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-x-max",
+      "label": "Align Maximum X",
+      "selector": "[data-align-axis=\"x\"][data-align-mode=\"max\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 88,
+      "icon": "align-x-max",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-y-min",
+      "label": "Align Minimum Y",
+      "selector": "[data-align-axis=\"y\"][data-align-mode=\"min\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 88,
+      "icon": "align-y-min",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-y-center",
+      "label": "Align Center Y",
+      "selector": "[data-align-axis=\"y\"][data-align-mode=\"center\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 88,
+      "icon": "align-y-center",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-y-max",
+      "label": "Align Maximum Y",
+      "selector": "[data-align-axis=\"y\"][data-align-mode=\"max\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 88,
+      "icon": "align-y-max",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-z-min",
+      "label": "Align Minimum Z",
+      "selector": "[data-align-axis=\"z\"][data-align-mode=\"min\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 88,
+      "icon": "align-z-min",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-z-center",
+      "label": "Align Center Z",
+      "selector": "[data-align-axis=\"z\"][data-align-mode=\"center\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 88,
+      "icon": "align-z-center",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L88"
+    },
+    {
+      "id": "align-z-max",
+      "label": "Align Maximum Z",
+      "selector": "[data-align-axis=\"z\"][data-align-mode=\"max\"]",
+      "source": "src/commands.ts",
+      "status": "current-command",
+      "line": 88,
+      "icon": "align-z-max",
+      "group": "Snap & align",
+      "sourceUrl": "src/commands.ts#L88"
+    },
+    {
+      "id": "undo",
+      "label": "Undo",
+      "source": "src/main.ts",
+      "line": 2139,
+      "status": "current-command",
+      "icon": "undo",
+      "group": "Edit",
+      "sourceUrl": "src/main.ts#L2139"
+    },
+    {
+      "id": "redo",
+      "label": "Redo",
+      "source": "src/main.ts",
+      "line": 2140,
+      "status": "current-command",
+      "icon": "redo",
+      "group": "Edit",
+      "sourceUrl": "src/main.ts#L2140"
+    },
+    {
+      "id": "select-all",
+      "label": "Select All",
+      "source": "src/main.ts",
+      "line": 2141,
+      "status": "current-command",
+      "icon": "select-all",
+      "group": "Selection",
+      "sourceUrl": "src/main.ts#L2141"
+    },
+    {
+      "id": "deselect-all",
+      "label": "Deselect All",
+      "source": "src/main.ts",
+      "line": 2142,
+      "status": "current-command",
+      "icon": "deselect",
+      "group": "Selection",
+      "sourceUrl": "src/main.ts#L2142"
+    },
+    {
+      "id": "rename-selection",
+      "label": "Rename Selection",
+      "source": "src/main.ts",
+      "line": 2143,
+      "status": "current-command",
+      "icon": "rename",
+      "group": "Edit",
+      "sourceUrl": "src/main.ts#L2143"
+    },
+    {
+      "id": "frame-selection",
+      "label": "Frame Selection",
+      "source": "src/main.ts",
+      "line": 2144,
+      "status": "current-command",
+      "icon": "frame",
+      "group": "View",
+      "sourceUrl": "src/main.ts#L2144"
+    },
+    {
+      "id": "frame-all",
+      "label": "Frame All",
+      "source": "src/main.ts",
+      "line": 2146,
+      "status": "current-command",
+      "icon": "frame-all",
+      "group": "View",
+      "sourceUrl": "src/main.ts#L2146"
+    },
+    {
+      "id": "copy-selection",
+      "label": "Copy Selection",
+      "source": "src/main.ts",
+      "line": 2147,
+      "status": "current-command",
+      "icon": "copy",
+      "group": "Edit",
+      "sourceUrl": "src/main.ts#L2147"
+    },
+    {
+      "id": "paste",
+      "label": "Paste",
+      "source": "src/main.ts",
+      "line": 2148,
+      "status": "current-command",
+      "icon": "paste",
+      "group": "Edit",
+      "sourceUrl": "src/main.ts#L2148"
+    },
+    {
+      "id": "delete-selection",
+      "label": "Delete Selection",
+      "source": "src/main.ts",
+      "line": 2149,
+      "status": "current-command",
+      "icon": "delete",
+      "group": "Edit",
+      "sourceUrl": "src/main.ts#L2149"
+    },
+    {
+      "id": "emboss",
+      "label": "Emboss / Relief",
+      "source": "src/main.ts",
+      "line": 2150,
+      "status": "current-command",
+      "icon": "emboss",
+      "group": "Make",
+      "sourceUrl": "src/main.ts#L2150"
+    },
+    {
+      "id": "mesh-master",
+      "label": "Mesh Master",
+      "source": "src/main.ts",
+      "line": 2152,
+      "status": "current-command",
+      "icon": "mesh-master",
+      "group": "Make",
+      "sourceUrl": "src/main.ts#L2152"
+    },
+    {
+      "id": "hollower",
+      "label": "Hollower",
+      "source": "src/main.ts",
+      "line": 2154,
+      "status": "current-command",
+      "icon": "hollower",
+      "group": "Make",
+      "sourceUrl": "src/main.ts#L2154"
+    },
+    {
+      "id": "contour",
+      "label": "Contour / Cookie Cutter",
+      "source": "src/main.ts",
+      "line": 2156,
+      "status": "current-command",
+      "icon": "contour",
+      "group": "Make",
+      "sourceUrl": "src/main.ts#L2156"
+    },
+    {
+      "id": "parent-selection",
+      "label": "Parent Selection",
+      "source": "src/main.ts",
+      "line": 2158,
+      "status": "current-command",
+      "icon": "parent",
+      "group": "Edit",
+      "sourceUrl": "src/main.ts#L2158"
+    },
+    {
+      "id": "unparent-selection",
+      "label": "Unparent Selection",
+      "source": "src/main.ts",
+      "line": 2160,
+      "status": "current-command",
+      "icon": "unparent",
+      "group": "Edit",
+      "sourceUrl": "src/main.ts#L2160"
+    },
+    {
+      "id": "group-selection",
+      "label": "Group Selection",
+      "source": "src/main.ts",
+      "line": 2162,
+      "status": "current-command",
+      "icon": "group",
+      "group": "Edit",
+      "sourceUrl": "src/main.ts#L2162"
+    },
+    {
+      "id": "ungroup-selection",
+      "label": "Ungroup",
+      "source": "src/main.ts",
+      "line": 2164,
+      "status": "current-command",
+      "icon": "ungroup",
+      "group": "Edit",
+      "sourceUrl": "src/main.ts#L2164"
+    },
+    {
+      "id": "shell-selection",
+      "label": "Shell Selection",
+      "source": "src/main.ts",
+      "line": 2166,
+      "status": "current-command",
+      "icon": "shell",
+      "group": "Combine",
+      "sourceUrl": "src/main.ts#L2166"
+    },
+    {
+      "id": "add-panel-cut",
+      "label": "Add Panel Cut",
+      "source": "src/main.ts",
+      "line": 2168,
+      "status": "current-command",
+      "icon": "panel-cut",
+      "group": "Combine",
+      "sourceUrl": "src/main.ts#L2168"
+    },
+    {
+      "id": "make-panels",
+      "label": "Make Panels",
+      "source": "src/main.ts",
+      "line": 2170,
+      "status": "current-command",
+      "icon": "make-panels",
+      "group": "Make",
+      "sourceUrl": "src/main.ts#L2170"
+    },
+    {
+      "id": "reset-workspace",
+      "label": "Reset Workspace",
+      "source": "src/main.ts",
+      "line": 2179,
+      "status": "current-command",
+      "icon": "workspace-reset",
+      "group": "Workspace",
+      "sourceUrl": "src/main.ts#L2179"
+    },
+    {
+      "id": "show-outliner",
+      "label": "Show Outliner",
+      "source": "src/main.ts",
+      "line": 2172,
+      "status": "current-command",
+      "icon": "outliner",
+      "group": "Workspace",
+      "sourceUrl": "src/main.ts#L2172"
+    },
+    {
+      "id": "hide-outliner",
+      "label": "Hide Outliner",
+      "source": "src/main.ts",
+      "line": 2172,
+      "status": "current-command",
+      "icon": "panel-hide",
+      "group": "Workspace",
+      "sourceUrl": "src/main.ts#L2172"
+    },
+    {
+      "id": "show-inspector",
+      "label": "Show Inspector",
+      "source": "src/main.ts",
+      "line": 2172,
+      "status": "current-command",
+      "icon": "inspector",
+      "group": "Workspace",
+      "sourceUrl": "src/main.ts#L2172"
+    },
+    {
+      "id": "hide-inspector",
+      "label": "Hide Inspector",
+      "source": "src/main.ts",
+      "line": 2172,
+      "status": "current-command",
+      "icon": "panel-hide",
+      "group": "Workspace",
+      "sourceUrl": "src/main.ts#L2172"
+    },
+    {
+      "id": "show-settings",
+      "label": "Show Settings",
+      "source": "src/main.ts",
+      "line": 2172,
+      "status": "current-command",
+      "icon": "settings",
+      "group": "Workspace",
+      "sourceUrl": "src/main.ts#L2172"
+    },
+    {
+      "id": "hide-settings",
+      "label": "Hide Settings",
+      "source": "src/main.ts",
+      "line": 2172,
+      "status": "current-command",
+      "icon": "panel-hide",
+      "group": "Workspace",
+      "sourceUrl": "src/main.ts#L2172"
+    },
+    {
+      "id": "command-search",
+      "label": "Search commands",
+      "source": "src/main.ts",
+      "status": "current-command",
+      "line": 2242,
+      "icon": "search",
+      "group": "Workspace",
+      "sourceUrl": "src/main.ts#L2242"
+    },
+    {
+      "id": "cheatsheet",
+      "label": "Hotkey cheatsheet",
+      "source": "src/main.ts",
+      "status": "current-command",
+      "line": 2243,
+      "icon": "keyboard",
+      "group": "Workspace",
+      "sourceUrl": "src/main.ts#L2243"
+    },
+    {
+      "id": "marking-menu",
+      "label": "Marking menu",
+      "source": "src/hotkeys.ts",
+      "status": "current-command",
+      "line": 17,
+      "icon": "marking-menu",
+      "group": "Workspace",
+      "sourceUrl": "src/hotkeys.ts#L17"
+    }
+  ],
+  "contextActions": [
+    {
+      "id": "context.selection-click",
+      "label": "Click selection",
+      "icon": "select",
+      "group": "Transform",
+      "status": "current-context",
+      "source": "src/selection-modes.ts",
+      "line": 37,
+      "selector": "[data-selection-mode=\"click\"]",
+      "sourceUrl": "src/selection-modes.ts#L37"
+    },
+    {
+      "id": "context.selection-marquee",
+      "label": "Box selection",
+      "icon": "marquee",
+      "group": "Selection",
+      "status": "current-context",
+      "source": "src/selection-modes.ts",
+      "line": 37,
+      "selector": "[data-selection-mode=\"marquee\"]",
+      "sourceUrl": "src/selection-modes.ts#L37"
+    },
+    {
+      "id": "context.selection-lasso",
+      "label": "Lasso selection",
+      "icon": "lasso",
+      "group": "Selection",
+      "status": "current-context",
+      "source": "src/selection-modes.ts",
+      "line": 37,
+      "selector": "[data-selection-mode=\"lasso\"]",
+      "sourceUrl": "src/selection-modes.ts#L37"
+    },
+    {
+      "id": "context.selection-paint",
+      "label": "Paint selection",
+      "icon": "paint-select",
+      "group": "Selection",
+      "status": "current-context",
+      "source": "src/selection-modes.ts",
+      "line": 37,
+      "selector": "[data-selection-mode=\"paint\"]",
+      "sourceUrl": "src/selection-modes.ts#L37"
+    },
+    {
+      "id": "context.pick-source",
+      "label": "Pick instance / scatter source",
+      "icon": "pick-source",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/options.ts",
+      "line": 50,
+      "selector": "#instance-source-pick",
+      "sourceUrl": "src/options.ts#L50"
+    },
+    {
+      "id": "context.clear-source",
+      "label": "Clear picked source",
+      "icon": "unlink",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/options.ts",
+      "line": 51,
+      "selector": "#instance-source-clear",
+      "sourceUrl": "src/options.ts#L51"
+    },
+    {
+      "id": "context.shell",
+      "label": "Shell combine mode",
+      "icon": "shell",
+      "group": "Combine",
+      "status": "current-context",
+      "source": "src/options.ts",
+      "line": 119,
+      "selector": "#sdf-shell",
+      "sourceUrl": "src/options.ts#L119"
+    },
+    {
+      "id": "context.panel",
+      "label": "Panel combine mode",
+      "icon": "panel-cut",
+      "group": "Combine",
+      "status": "current-context",
+      "source": "src/options.ts",
+      "line": 120,
+      "selector": "#sdf-panel",
+      "sourceUrl": "src/options.ts#L120"
+    },
+    {
+      "id": "context.joint-keys",
+      "label": "Registration keys",
+      "icon": "joint-keys",
+      "group": "Make",
+      "status": "current-context",
+      "source": "src/options.ts",
+      "line": 125,
+      "selector": "#panel-joint-keys",
+      "sourceUrl": "src/options.ts#L125"
+    },
+    {
+      "id": "context.joint-butt",
+      "label": "Butt joint",
+      "icon": "joint-butt",
+      "group": "Make",
+      "status": "current-context",
+      "source": "src/options.ts",
+      "line": 126,
+      "selector": "#panel-joint-butt",
+      "sourceUrl": "src/options.ts#L126"
+    },
+    {
+      "id": "context.bake-mesh-master",
+      "label": "Bake mesh",
+      "icon": "bake",
+      "group": "Make",
+      "status": "current-context",
+      "source": "src/mesh-master-panel.ts",
+      "line": 46,
+      "selector": "#mm-bake",
+      "sourceUrl": "src/mesh-master-panel.ts#L46"
+    },
+    {
+      "id": "context.export-mesh-master",
+      "label": "Export Mesh Master STL",
+      "icon": "export",
+      "group": "File",
+      "status": "current-context",
+      "source": "src/mesh-master-panel.ts",
+      "line": 46,
+      "selector": "#mm-export",
+      "sourceUrl": "src/mesh-master-panel.ts#L46"
+    },
+    {
+      "id": "context.wire-mesh-master",
+      "label": "Mesh preview edges",
+      "icon": "wireframe",
+      "group": "View",
+      "status": "current-context",
+      "source": "src/mesh-master-panel.ts",
+      "line": 45,
+      "selector": "#mm-wire",
+      "sourceUrl": "src/mesh-master-panel.ts#L45"
+    },
+    {
+      "id": "context.bake-hollower",
+      "label": "Bake hollow mesh",
+      "icon": "bake",
+      "group": "Make",
+      "status": "current-context",
+      "source": "src/hollower-panel.ts",
+      "line": 67,
+      "selector": "#hw-bake",
+      "sourceUrl": "src/hollower-panel.ts#L67"
+    },
+    {
+      "id": "context.shell-hollower",
+      "label": "Create live SDF shell",
+      "icon": "shell",
+      "group": "Combine",
+      "status": "current-context",
+      "source": "src/hollower-panel.ts",
+      "line": 67,
+      "selector": "#hw-bake-sdf",
+      "sourceUrl": "src/hollower-panel.ts#L67"
+    },
+    {
+      "id": "context.export-hollower",
+      "label": "Export hollow STL",
+      "icon": "export",
+      "group": "File",
+      "status": "current-context",
+      "source": "src/hollower-panel.ts",
+      "line": 67,
+      "selector": "#hw-export",
+      "sourceUrl": "src/hollower-panel.ts#L67"
+    },
+    {
+      "id": "context.section-hollower",
+      "label": "Cut in half",
+      "icon": "section",
+      "group": "Make",
+      "status": "current-context",
+      "source": "src/hollower-panel.ts",
+      "line": 64,
+      "selector": "#hw-cut",
+      "sourceUrl": "src/hollower-panel.ts#L64"
+    },
+    {
+      "id": "context.thickness-hollower",
+      "label": "Thickness colors",
+      "icon": "thickness",
+      "group": "Make",
+      "status": "current-context",
+      "source": "src/hollower-panel.ts",
+      "line": 65,
+      "selector": "#hw-colours",
+      "sourceUrl": "src/hollower-panel.ts#L65"
+    },
+    {
+      "id": "context.cookie-cutter",
+      "label": "Cookie cutter result",
+      "icon": "cookie-cutter",
+      "group": "Make",
+      "status": "current-context",
+      "source": "src/contour-dialog.ts",
+      "line": 12,
+      "selector": "#contour-mode",
+      "sourceUrl": "src/contour-dialog.ts#L12",
+      "controlKind": "select-option"
+    },
+    {
+      "id": "context.contour-create",
+      "label": "Create contour",
+      "icon": "confirm",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/contour-dialog.ts",
+      "line": 20,
+      "selector": "#contour-create",
+      "sourceUrl": "src/contour-dialog.ts#L20"
+    },
+    {
+      "id": "context.relief-create",
+      "label": "Create relief",
+      "icon": "confirm",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/relief-dialog.ts",
+      "line": 23,
+      "selector": "#relief-create",
+      "sourceUrl": "src/relief-dialog.ts#L23"
+    },
+    {
+      "id": "context.deboss",
+      "label": "Press in / deboss",
+      "icon": "deboss",
+      "group": "Make",
+      "status": "current-context",
+      "source": "src/relief-dialog.ts",
+      "line": 20,
+      "selector": "#relief-invert",
+      "sourceUrl": "src/relief-dialog.ts#L20"
+    },
+    {
+      "id": "context.mirror-relief",
+      "label": "Mirror stamp",
+      "icon": "symmetry",
+      "group": "Deform",
+      "status": "current-context",
+      "source": "src/relief-dialog.ts",
+      "line": 19,
+      "selector": "#relief-mirror",
+      "sourceUrl": "src/relief-dialog.ts#L19"
+    },
+    {
+      "id": "context.proportional",
+      "label": "Proportional size",
+      "icon": "proportional",
+      "group": "Transform",
+      "status": "current-context",
+      "source": "src/channels.ts",
+      "line": 53,
+      "selector": "#channel-proportional",
+      "sourceUrl": "src/channels.ts#L53"
+    },
+    {
+      "id": "context.apply-channels",
+      "label": "Apply selected channel value",
+      "icon": "confirm",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/channels.ts",
+      "line": 32,
+      "selector": "#channels button[type=\"submit\"]",
+      "sourceUrl": "src/channels.ts#L32"
+    },
+    {
+      "id": "context.finish-tool",
+      "label": "Finish / done",
+      "icon": "confirm",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/tool-context.ts",
+      "line": 22,
+      "selector": "#tool-done",
+      "sourceUrl": "src/tool-context.ts#L22"
+    },
+    {
+      "id": "context.cancel-tool",
+      "label": "Cancel drawing",
+      "icon": "close",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/tool-context.ts",
+      "line": 23,
+      "selector": "#tool-cancel",
+      "sourceUrl": "src/tool-context.ts#L23"
+    },
+    {
+      "id": "context.edit-menu",
+      "label": "Customize marking menu",
+      "icon": "marking-menu",
+      "group": "Workspace",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 250,
+      "selector": "#customize-menu",
+      "sourceUrl": "src/customize.ts#L250"
+    },
+    {
+      "id": "context.edit-keys",
+      "label": "Customize hotkeys",
+      "icon": "keyboard",
+      "group": "Workspace",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 250,
+      "selector": "#customize-keys",
+      "sourceUrl": "src/customize.ts#L250"
+    },
+    {
+      "id": "context.save-interface",
+      "label": "Save interface config",
+      "icon": "interface-save",
+      "group": "Workspace",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 252,
+      "selector": "#save-interface",
+      "sourceUrl": "src/customize.ts#L252"
+    },
+    {
+      "id": "context.load-interface",
+      "label": "Load interface config",
+      "icon": "interface-open",
+      "group": "Workspace",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 252,
+      "selector": "#load-interface",
+      "sourceUrl": "src/customize.ts#L252"
+    },
+    {
+      "id": "context.restore-interface",
+      "label": "Restore default interface",
+      "icon": "workspace-reset",
+      "group": "Workspace",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 254,
+      "selector": "#restore-interface",
+      "sourceUrl": "src/customize.ts#L254"
+    },
+    {
+      "id": "context.layout-edit",
+      "label": "Edit layout",
+      "icon": "layout-edit",
+      "group": "Workspace",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 18,
+      "selector": "#layout-edit",
+      "sourceUrl": "src/customize.ts#L18"
+    },
+    {
+      "id": "context.align-objects",
+      "label": "Align objects",
+      "icon": "align-x-center",
+      "group": "Snap & align",
+      "status": "current-context",
+      "source": "src/alignment-controls.ts",
+      "line": 14,
+      "selector": "#align-objects",
+      "sourceUrl": "src/alignment-controls.ts#L14"
+    },
+    {
+      "id": "context.category-up",
+      "label": "Move category earlier",
+      "icon": "up",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 115,
+      "selector": "data-action=\"up\"",
+      "sourceUrl": "src/customize.ts#L115"
+    },
+    {
+      "id": "context.category-down",
+      "label": "Move category later",
+      "icon": "down",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 116,
+      "selector": "data-action=\"down\"",
+      "sourceUrl": "src/customize.ts#L116"
+    },
+    {
+      "id": "context.category-remove",
+      "label": "Remove category",
+      "icon": "remove",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 117,
+      "selector": "data-action=\"remove\"",
+      "sourceUrl": "src/customize.ts#L117"
+    },
+    {
+      "id": "context.category-add",
+      "label": "Add category",
+      "icon": "add",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 126,
+      "selector": "data-action=\"category-add\"",
+      "sourceUrl": "src/customize.ts#L126"
+    },
+    {
+      "id": "context.item-up",
+      "label": "Move item earlier",
+      "icon": "up",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 122,
+      "selector": "data-action=\"item-up\"",
+      "sourceUrl": "src/customize.ts#L122"
+    },
+    {
+      "id": "context.item-down",
+      "label": "Move item later",
+      "icon": "down",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 123,
+      "selector": "data-action=\"item-down\"",
+      "sourceUrl": "src/customize.ts#L123"
+    },
+    {
+      "id": "context.item-remove",
+      "label": "Remove item",
+      "icon": "remove",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 124,
+      "selector": "data-action=\"item-remove\"",
+      "sourceUrl": "src/customize.ts#L124"
+    },
+    {
+      "id": "context.item-add",
+      "label": "Add item",
+      "icon": "add",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 125,
+      "selector": "data-action=\"item-add\"",
+      "sourceUrl": "src/customize.ts#L125"
+    },
+    {
+      "id": "context.menu-default",
+      "label": "Restore default marking menu",
+      "icon": "recovery",
+      "group": "File",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 127,
+      "selector": "data-action=\"menu-default\"",
+      "sourceUrl": "src/customize.ts#L127"
+    },
+    {
+      "id": "context.keys-default",
+      "label": "Restore default hotkeys",
+      "icon": "recovery",
+      "group": "File",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 184,
+      "selector": "data-action=\"keys-default\"",
+      "sourceUrl": "src/customize.ts#L184"
+    },
+    {
+      "id": "context.layout-pin",
+      "label": "Pin shortcut",
+      "icon": "pin",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/layout-editor.ts",
+      "line": 38,
+      "selector": "#layout-pin",
+      "sourceUrl": "src/layout-editor.ts#L38"
+    },
+    {
+      "id": "context.layout-done",
+      "label": "Finish layout edit",
+      "icon": "confirm",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/layout-editor.ts",
+      "line": 38,
+      "selector": "#layout-done",
+      "sourceUrl": "src/layout-editor.ts#L38"
+    },
+    {
+      "id": "context.close-panel",
+      "label": "Close dialog / panel",
+      "icon": "close",
+      "group": "Interface",
+      "status": "current-context",
+      "source": "src/customize.ts",
+      "line": 67,
+      "selector": "data-close",
+      "sourceUrl": "src/customize.ts#L67"
+    },
+    {
+      "id": "context.overhang",
+      "label": "Print overhang mode",
+      "icon": "overhang",
+      "group": "View",
+      "status": "current-context",
+      "source": "src/index.html.in",
+      "line": 118,
+      "selector": "value=\"overhang\"",
+      "sourceUrl": "src/index.html.in#L118",
+      "controlKind": "select-option"
+    },
+    {
+      "id": "context.draft",
+      "label": "Mold draft mode",
+      "icon": "draft-analysis",
+      "group": "View",
+      "status": "current-context",
+      "source": "src/index.html.in",
+      "line": 117,
+      "selector": "value=\"draft\"",
+      "sourceUrl": "src/index.html.in#L117",
+      "controlKind": "select-option"
+    }
+  ],
+  "concepts": [
+    {
+      "id": "concept.new-project",
+      "label": "New project",
+      "icon": "new-project",
+      "group": "File",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.save-as",
+      "label": "Save project as",
+      "icon": "save-as",
+      "group": "File",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.file-menu",
+      "label": "File menu",
+      "icon": "file",
+      "group": "File",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.tools-menu",
+      "label": "Tools menu",
+      "icon": "move",
+      "group": "Transform",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.palettes-menu",
+      "label": "Palettes menu",
+      "icon": "palette",
+      "group": "Workspace",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.help-menu",
+      "label": "Help",
+      "icon": "help",
+      "group": "Workspace",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.palette-editor",
+      "label": "Palette editor",
+      "icon": "palette-editor",
+      "group": "Workspace",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.channels-palette",
+      "label": "Channels palette",
+      "icon": "inspector",
+      "group": "Workspace",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.focus-mode",
+      "label": "Pure viewport",
+      "icon": "focus-mode",
+      "group": "Workspace",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.palette-pin",
+      "label": "Pin palette",
+      "icon": "pin",
+      "group": "Interface",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.palette-unpin",
+      "label": "Unpin palette",
+      "icon": "unpin",
+      "group": "Interface",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.palette-dock",
+      "label": "Dock palette",
+      "icon": "dock",
+      "group": "Interface",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.palette-float",
+      "label": "Float palette",
+      "icon": "float",
+      "group": "Interface",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.dock-more",
+      "label": "Dock overflow",
+      "icon": "more",
+      "group": "Interface",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.deformer-copy",
+      "label": "Copy deformer",
+      "icon": "copy",
+      "group": "Edit",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.deformer-lock",
+      "label": "Lock deformer rest pose",
+      "icon": "lock",
+      "group": "Interface",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.deformer-unlock",
+      "label": "Unlock rest pose",
+      "icon": "unlock",
+      "group": "Interface",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.bend",
+      "label": "Bend",
+      "icon": "bend",
+      "group": "Future deformers",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.twist",
+      "label": "Twist",
+      "icon": "twist",
+      "group": "Future deformers",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.taper",
+      "label": "Taper",
+      "icon": "taper",
+      "group": "Future deformers",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.spherify",
+      "label": "Spherify",
+      "icon": "spherify",
+      "group": "Future deformers",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.shear",
+      "label": "Shear",
+      "icon": "shear",
+      "group": "Future deformers",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.stretch",
+      "label": "Stretch",
+      "icon": "stretch",
+      "group": "Future deformers",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.inflate",
+      "label": "Inflate",
+      "icon": "inflate",
+      "group": "Future deformers",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.along-curve",
+      "label": "Deform along curve",
+      "icon": "along-curve",
+      "group": "Future deformers",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.field-curve",
+      "label": "Field profile",
+      "icon": "field-curve",
+      "group": "Future deformers",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.reveal-lattice",
+      "label": "Reveal lattice",
+      "icon": "reveal-lattice",
+      "group": "Future deformers",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    },
+    {
+      "id": "concept.constrain-length",
+      "label": "Constrain length",
+      "icon": "constrain-length",
+      "group": "Future deformers",
+      "status": "concept",
+      "source": "Conversation design direction; not a registered command"
+    }
+  ],
+  "icons": [
+    {
+      "name": "sphere",
+      "label": "Sphere",
+      "group": "Forms",
+      "meaning": "A sphere with one meridian; differs from the flat Circle path."
+    },
+    {
+      "name": "cube",
+      "label": "Cube",
+      "group": "Forms",
+      "meaning": "Cube"
+    },
+    {
+      "name": "cylinder",
+      "label": "Cylinder",
+      "group": "Forms",
+      "meaning": "Cylinder"
+    },
+    {
+      "name": "cone",
+      "label": "Cone",
+      "group": "Forms",
+      "meaning": "Cone"
+    },
+    {
+      "name": "torus",
+      "label": "Torus",
+      "group": "Forms",
+      "meaning": "The hole is the primary recognition feature at small sizes."
+    },
+    {
+      "name": "polygon",
+      "label": "Polygon",
+      "group": "Forms",
+      "meaning": "Polygon"
+    },
+    {
+      "name": "suzanne",
+      "label": "Suzanne",
+      "group": "Forms",
+      "meaning": "Suzanne"
+    },
+    {
+      "name": "locator",
+      "label": "Locator",
+      "group": "Forms",
+      "meaning": "Locator"
+    },
+    {
+      "name": "instance",
+      "label": "Linked instance",
+      "group": "Forms",
+      "meaning": "Two objects connected by a continuous link, unlike Copy."
+    },
+    {
+      "name": "create",
+      "label": "Create objects",
+      "group": "Forms",
+      "meaning": "Create objects"
+    },
+    {
+      "name": "select",
+      "label": "Select",
+      "group": "Transform",
+      "meaning": "Select"
+    },
+    {
+      "name": "move",
+      "label": "Move",
+      "group": "Transform",
+      "meaning": "Move"
+    },
+    {
+      "name": "scale",
+      "label": "Scale",
+      "group": "Transform",
+      "meaning": "Scale"
+    },
+    {
+      "name": "rotate",
+      "label": "Rotate",
+      "group": "Transform",
+      "meaning": "Rotate"
+    },
+    {
+      "name": "pivot",
+      "label": "Edit pivot",
+      "group": "Transform",
+      "meaning": "Edit pivot"
+    },
+    {
+      "name": "pivot-center",
+      "label": "Center pivot",
+      "group": "Transform",
+      "meaning": "Center pivot"
+    },
+    {
+      "name": "drop",
+      "label": "Drop to floor",
+      "group": "Transform",
+      "meaning": "Drop to floor"
+    },
+    {
+      "name": "copy",
+      "label": "Copy",
+      "group": "Edit",
+      "meaning": "Copy"
+    },
+    {
+      "name": "paste",
+      "label": "Paste",
+      "group": "Edit",
+      "meaning": "Paste"
+    },
+    {
+      "name": "delete",
+      "label": "Delete",
+      "group": "Edit",
+      "meaning": "Delete"
+    },
+    {
+      "name": "rename",
+      "label": "Rename",
+      "group": "Edit",
+      "meaning": "Rename"
+    },
+    {
+      "name": "undo",
+      "label": "Undo",
+      "group": "Edit",
+      "meaning": "Undo"
+    },
+    {
+      "name": "redo",
+      "label": "Redo",
+      "group": "Edit",
+      "meaning": "Redo"
+    },
+    {
+      "name": "parent",
+      "label": "Parent",
+      "group": "Edit",
+      "meaning": "Parent"
+    },
+    {
+      "name": "unparent",
+      "label": "Unparent",
+      "group": "Edit",
+      "meaning": "Unparent"
+    },
+    {
+      "name": "group",
+      "label": "Group",
+      "group": "Edit",
+      "meaning": "Group"
+    },
+    {
+      "name": "ungroup",
+      "label": "Ungroup",
+      "group": "Edit",
+      "meaning": "Ungroup"
+    },
+    {
+      "name": "select-all",
+      "label": "Select all",
+      "group": "Selection",
+      "meaning": "Select all"
+    },
+    {
+      "name": "deselect",
+      "label": "Deselect",
+      "group": "Selection",
+      "meaning": "Deselect"
+    },
+    {
+      "name": "show",
+      "label": "Show selection",
+      "group": "Selection",
+      "meaning": "Show selection"
+    },
+    {
+      "name": "hide",
+      "label": "Hide selection",
+      "group": "Selection",
+      "meaning": "Hide selection"
+    },
+    {
+      "name": "isolate",
+      "label": "Isolate selection",
+      "group": "Selection",
+      "meaning": "One object between inward brackets; Frame uses four corner brackets."
+    },
+    {
+      "name": "show-all",
+      "label": "Show all",
+      "group": "Selection",
+      "meaning": "Show all"
+    },
+    {
+      "name": "marquee",
+      "label": "Box selection",
+      "group": "Selection",
+      "meaning": "Box selection"
+    },
+    {
+      "name": "lasso",
+      "label": "Lasso selection",
+      "group": "Selection",
+      "meaning": "Lasso selection"
+    },
+    {
+      "name": "paint-select",
+      "label": "Paint selection",
+      "group": "Selection",
+      "meaning": "Paint selection"
+    },
+    {
+      "name": "union",
+      "label": "Union",
+      "group": "Combine",
+      "meaning": "One continuous outer silhouette describes the combined volume."
+    },
+    {
+      "name": "subtract",
+      "label": "Subtract",
+      "group": "Combine",
+      "meaning": "A crescent remains; a dim cutter edge sits outside it."
+    },
+    {
+      "name": "intersect",
+      "label": "Intersect",
+      "group": "Combine",
+      "meaning": "Intersect"
+    },
+    {
+      "name": "split",
+      "label": "Split into two",
+      "group": "Combine",
+      "meaning": "Split into two"
+    },
+    {
+      "name": "line-cut",
+      "label": "Line cut",
+      "group": "Combine",
+      "meaning": "Line cut"
+    },
+    {
+      "name": "shell",
+      "label": "Shell",
+      "group": "Combine",
+      "meaning": "A continuous wall with an empty interior. Distinct from the Hollower vessel."
+    },
+    {
+      "name": "panel-cut",
+      "label": "Panel cut",
+      "group": "Combine",
+      "meaning": "Panel cut"
+    },
+    {
+      "name": "make-panels",
+      "label": "Make panels",
+      "group": "Make",
+      "meaning": "Make panels"
+    },
+    {
+      "name": "joint-keys",
+      "label": "Registration keys",
+      "group": "Make",
+      "meaning": "Registration keys"
+    },
+    {
+      "name": "joint-butt",
+      "label": "Butt joint",
+      "group": "Make",
+      "meaning": "Butt joint"
+    },
+    {
+      "name": "contour",
+      "label": "Contour",
+      "group": "Make",
+      "meaning": "Contour"
+    },
+    {
+      "name": "cookie-cutter",
+      "label": "Cookie cutter",
+      "group": "Make",
+      "meaning": "Cookie cutter"
+    },
+    {
+      "name": "emboss",
+      "label": "Emboss / relief",
+      "group": "Make",
+      "meaning": "Emboss / relief"
+    },
+    {
+      "name": "deboss",
+      "label": "Deboss",
+      "group": "Make",
+      "meaning": "Deboss"
+    },
+    {
+      "name": "mesh-master",
+      "label": "Mesh Master",
+      "group": "Make",
+      "meaning": "Mesh Master"
+    },
+    {
+      "name": "repair",
+      "label": "Repair mesh",
+      "group": "Make",
+      "meaning": "Stitches bridge a mesh seam, without a generic wrench."
+    },
+    {
+      "name": "convert-sdf",
+      "label": "Convert to SDF",
+      "group": "Make",
+      "meaning": "Convert to SDF"
+    },
+    {
+      "name": "hollower",
+      "label": "Hollower",
+      "group": "Make",
+      "meaning": "Hollower"
+    },
+    {
+      "name": "bake",
+      "label": "Bake mesh",
+      "group": "Make",
+      "meaning": "Bake mesh"
+    },
+    {
+      "name": "section",
+      "label": "Cutaway preview",
+      "group": "Make",
+      "meaning": "Cutaway preview"
+    },
+    {
+      "name": "thickness",
+      "label": "Wall thickness",
+      "group": "Make",
+      "meaning": "Wall thickness"
+    },
+    {
+      "name": "lattice",
+      "label": "Lattice",
+      "group": "Deform",
+      "meaning": "Lattice"
+    },
+    {
+      "name": "field",
+      "label": "Spherical field",
+      "group": "Deform",
+      "meaning": "Concentric influence bands; visually separate from a solid sphere."
+    },
+    {
+      "name": "bezier",
+      "label": "Bézier curve",
+      "group": "Deform",
+      "meaning": "Bézier curve"
+    },
+    {
+      "name": "circle",
+      "label": "Circle path",
+      "group": "Deform",
+      "meaning": "Circle path"
+    },
+    {
+      "name": "symmetry",
+      "label": "Symmetry",
+      "group": "Deform",
+      "meaning": "Symmetry"
+    },
+    {
+      "name": "radial",
+      "label": "Radial repeat",
+      "group": "Deform",
+      "meaning": "Radial repeat"
+    },
+    {
+      "name": "scatter",
+      "label": "Scatter",
+      "group": "Deform",
+      "meaning": "Scatter"
+    },
+    {
+      "name": "frame",
+      "label": "Frame selection",
+      "group": "View",
+      "meaning": "Frame selection"
+    },
+    {
+      "name": "frame-all",
+      "label": "Frame all",
+      "group": "View",
+      "meaning": "Frame all"
+    },
+    {
+      "name": "perspective",
+      "label": "Perspective / isometric",
+      "group": "View",
+      "meaning": "Perspective / isometric"
+    },
+    {
+      "name": "wireframe",
+      "label": "Wireframe",
+      "group": "View",
+      "meaning": "Wireframe"
+    },
+    {
+      "name": "grid",
+      "label": "Grid",
+      "group": "View",
+      "meaning": "Grid"
+    },
+    {
+      "name": "ao",
+      "label": "Ambient occlusion",
+      "group": "View",
+      "meaning": "Ambient occlusion"
+    },
+    {
+      "name": "stats",
+      "label": "Scene statistics",
+      "group": "View",
+      "meaning": "Scene statistics"
+    },
+    {
+      "name": "draft-analysis",
+      "label": "Draft analysis",
+      "group": "View",
+      "meaning": "Draft analysis"
+    },
+    {
+      "name": "overhang",
+      "label": "Print overhang",
+      "group": "View",
+      "meaning": "Print overhang"
+    },
+    {
+      "name": "reverse",
+      "label": "Reverse direction",
+      "group": "View",
+      "meaning": "Reverse direction"
+    },
+    {
+      "name": "view-front",
+      "label": "Front view",
+      "group": "View",
+      "meaning": "Axis face plus a vector-drawn direction initial; keep the accessible label."
+    },
+    {
+      "name": "view-back",
+      "label": "Back view",
+      "group": "View",
+      "meaning": "Axis face plus a vector-drawn direction initial; keep the accessible label."
+    },
+    {
+      "name": "view-left",
+      "label": "Left view",
+      "group": "View",
+      "meaning": "Axis face plus a vector-drawn direction initial; keep the accessible label."
+    },
+    {
+      "name": "view-right",
+      "label": "Right view",
+      "group": "View",
+      "meaning": "Axis face plus a vector-drawn direction initial; keep the accessible label."
+    },
+    {
+      "name": "view-top",
+      "label": "Top view",
+      "group": "View",
+      "meaning": "Axis face plus a vector-drawn direction initial; keep the accessible label."
+    },
+    {
+      "name": "view-bottom",
+      "label": "Bottom view",
+      "group": "View",
+      "meaning": "Axis face plus a vector-drawn direction initial; keep the accessible label."
+    },
+    {
+      "name": "workplane",
+      "label": "Set workplane",
+      "group": "Snap & align",
+      "meaning": "Set workplane"
+    },
+    {
+      "name": "workplane-reset",
+      "label": "Reset workplane",
+      "group": "Snap & align",
+      "meaning": "Reset workplane"
+    },
+    {
+      "name": "snap-grid",
+      "label": "Grid snapping",
+      "group": "Snap & align",
+      "meaning": "Grid snapping"
+    },
+    {
+      "name": "snap-point",
+      "label": "Point snapping",
+      "group": "Snap & align",
+      "meaning": "Point snapping"
+    },
+    {
+      "name": "snap-surface",
+      "label": "Surface snapping",
+      "group": "Snap & align",
+      "meaning": "Surface snapping"
+    },
+    {
+      "name": "snap-normal",
+      "label": "Align to normal",
+      "group": "Snap & align",
+      "meaning": "Align to normal"
+    },
+    {
+      "name": "align-x-min",
+      "label": "Align min X",
+      "group": "Snap & align",
+      "meaning": "Align min X"
+    },
+    {
+      "name": "align-x-center",
+      "label": "Align center X",
+      "group": "Snap & align",
+      "meaning": "Align center X"
+    },
+    {
+      "name": "align-x-max",
+      "label": "Align max X",
+      "group": "Snap & align",
+      "meaning": "Align max X"
+    },
+    {
+      "name": "align-y-min",
+      "label": "Align min Y",
+      "group": "Snap & align",
+      "meaning": "Align min Y"
+    },
+    {
+      "name": "align-y-center",
+      "label": "Align center Y",
+      "group": "Snap & align",
+      "meaning": "Align center Y"
+    },
+    {
+      "name": "align-y-max",
+      "label": "Align max Y",
+      "group": "Snap & align",
+      "meaning": "Align max Y"
+    },
+    {
+      "name": "align-z-min",
+      "label": "Align min Z",
+      "group": "Snap & align",
+      "meaning": "Align min Z"
+    },
+    {
+      "name": "align-z-center",
+      "label": "Align center Z",
+      "group": "Snap & align",
+      "meaning": "Align center Z"
+    },
+    {
+      "name": "align-z-max",
+      "label": "Align max Z",
+      "group": "Snap & align",
+      "meaning": "Align max Z"
+    },
+    {
+      "name": "space-world",
+      "label": "World space",
+      "group": "Snap & align",
+      "meaning": "World space"
+    },
+    {
+      "name": "space-object",
+      "label": "Object space",
+      "group": "Snap & align",
+      "meaning": "Object space"
+    },
+    {
+      "name": "proportional",
+      "label": "Proportional size",
+      "group": "Transform",
+      "meaning": "Proportional size"
+    },
+    {
+      "name": "file",
+      "label": "Project actions",
+      "group": "File",
+      "meaning": "Project actions"
+    },
+    {
+      "name": "open",
+      "label": "Open project",
+      "group": "File",
+      "meaning": "Open project"
+    },
+    {
+      "name": "save",
+      "label": "Save project",
+      "group": "File",
+      "meaning": "Save project"
+    },
+    {
+      "name": "import",
+      "label": "Import mesh",
+      "group": "File",
+      "meaning": "Import mesh"
+    },
+    {
+      "name": "export",
+      "label": "Export mesh",
+      "group": "File",
+      "meaning": "Export mesh"
+    },
+    {
+      "name": "recovery",
+      "label": "Restore recovery",
+      "group": "File",
+      "meaning": "Restore recovery"
+    },
+    {
+      "name": "new-project",
+      "label": "New project",
+      "group": "File",
+      "meaning": "New project"
+    },
+    {
+      "name": "save-as",
+      "label": "Save as",
+      "group": "File",
+      "meaning": "Save as"
+    },
+    {
+      "name": "resolution-up",
+      "label": "Increase resolution",
+      "group": "Quality",
+      "meaning": "Increase resolution"
+    },
+    {
+      "name": "resolution-down",
+      "label": "Decrease resolution",
+      "group": "Quality",
+      "meaning": "Decrease resolution"
+    },
+    {
+      "name": "settings",
+      "label": "Settings",
+      "group": "Workspace",
+      "meaning": "Settings"
+    },
+    {
+      "name": "settings-reset",
+      "label": "Reset settings",
+      "group": "Workspace",
+      "meaning": "Reset settings"
+    },
+    {
+      "name": "panels",
+      "label": "Panels",
+      "group": "Workspace",
+      "meaning": "Panels"
+    },
+    {
+      "name": "outliner",
+      "label": "Outliner",
+      "group": "Workspace",
+      "meaning": "Outliner"
+    },
+    {
+      "name": "inspector",
+      "label": "Inspector",
+      "group": "Workspace",
+      "meaning": "Inspector"
+    },
+    {
+      "name": "panel-hide",
+      "label": "Hide panel",
+      "group": "Workspace",
+      "meaning": "Hide panel"
+    },
+    {
+      "name": "panel-show",
+      "label": "Show panel",
+      "group": "Workspace",
+      "meaning": "Show panel"
+    },
+    {
+      "name": "workspace-reset",
+      "label": "Reset workspace",
+      "group": "Workspace",
+      "meaning": "Reset workspace"
+    },
+    {
+      "name": "search",
+      "label": "Search commands",
+      "group": "Workspace",
+      "meaning": "Search commands"
+    },
+    {
+      "name": "keyboard",
+      "label": "Hotkeys",
+      "group": "Workspace",
+      "meaning": "Hotkeys"
+    },
+    {
+      "name": "marking-menu",
+      "label": "Marking menu",
+      "group": "Workspace",
+      "meaning": "Marking menu"
+    },
+    {
+      "name": "layout-edit",
+      "label": "Edit layout",
+      "group": "Workspace",
+      "meaning": "Edit layout"
+    },
+    {
+      "name": "interface-save",
+      "label": "Save interface",
+      "group": "Workspace",
+      "meaning": "Save interface"
+    },
+    {
+      "name": "interface-open",
+      "label": "Load interface",
+      "group": "Workspace",
+      "meaning": "Load interface"
+    },
+    {
+      "name": "palette",
+      "label": "Palette",
+      "group": "Workspace",
+      "meaning": "Palette"
+    },
+    {
+      "name": "palette-editor",
+      "label": "Palette editor",
+      "group": "Workspace",
+      "meaning": "Palette editor"
+    },
+    {
+      "name": "focus-mode",
+      "label": "Focus mode",
+      "group": "Workspace",
+      "meaning": "Focus mode"
+    },
+    {
+      "name": "help",
+      "label": "Help",
+      "group": "Workspace",
+      "meaning": "Help"
+    },
+    {
+      "name": "material-white",
+      "label": "White",
+      "group": "Materials",
+      "meaning": "Use the label or a real material swatch to distinguish material presets; UI chrome stays monochrome."
+    },
+    {
+      "name": "material-chrome",
+      "label": "Studio silver",
+      "group": "Materials",
+      "meaning": "Use the label or a real material swatch to distinguish material presets; UI chrome stays monochrome."
+    },
+    {
+      "name": "material-gold",
+      "label": "Satin gold",
+      "group": "Materials",
+      "meaning": "Use the label or a real material swatch to distinguish material presets; UI chrome stays monochrome."
+    },
+    {
+      "name": "material-red-clay",
+      "label": "Red clay",
+      "group": "Materials",
+      "meaning": "Use the label or a real material swatch to distinguish material presets; UI chrome stays monochrome."
+    },
+    {
+      "name": "material-green-clay",
+      "label": "Green clay",
+      "group": "Materials",
+      "meaning": "Use the label or a real material swatch to distinguish material presets; UI chrome stays monochrome."
+    },
+    {
+      "name": "material-normals",
+      "label": "Normals",
+      "group": "Materials",
+      "meaning": "Use the label or a real material swatch to distinguish material presets; UI chrome stays monochrome."
+    },
+    {
+      "name": "material-silhouette",
+      "label": "Silhouette",
+      "group": "Materials",
+      "meaning": "Use the label or a real material swatch to distinguish material presets; UI chrome stays monochrome."
+    },
+    {
+      "name": "close",
+      "label": "Close / cancel",
+      "group": "Interface",
+      "meaning": "Close / cancel"
+    },
+    {
+      "name": "confirm",
+      "label": "Apply / finish",
+      "group": "Interface",
+      "meaning": "Apply / finish"
+    },
+    {
+      "name": "add",
+      "label": "Add item",
+      "group": "Interface",
+      "meaning": "Add item"
+    },
+    {
+      "name": "remove",
+      "label": "Remove item",
+      "group": "Interface",
+      "meaning": "Remove item"
+    },
+    {
+      "name": "up",
+      "label": "Move earlier",
+      "group": "Interface",
+      "meaning": "Move earlier"
+    },
+    {
+      "name": "down",
+      "label": "Move later",
+      "group": "Interface",
+      "meaning": "Move later"
+    },
+    {
+      "name": "chevron-left",
+      "label": "Reveal left",
+      "group": "Interface",
+      "meaning": "Reveal left"
+    },
+    {
+      "name": "chevron-right",
+      "label": "Reveal right",
+      "group": "Interface",
+      "meaning": "Reveal right"
+    },
+    {
+      "name": "chevron-up",
+      "label": "Reveal above",
+      "group": "Interface",
+      "meaning": "Reveal above"
+    },
+    {
+      "name": "chevron-down",
+      "label": "Reveal below",
+      "group": "Interface",
+      "meaning": "Reveal below"
+    },
+    {
+      "name": "pin",
+      "label": "Pin",
+      "group": "Interface",
+      "meaning": "Pin"
+    },
+    {
+      "name": "unpin",
+      "label": "Unpin",
+      "group": "Interface",
+      "meaning": "Unpin"
+    },
+    {
+      "name": "dock",
+      "label": "Dock palette",
+      "group": "Interface",
+      "meaning": "Dock palette"
+    },
+    {
+      "name": "float",
+      "label": "Float palette",
+      "group": "Interface",
+      "meaning": "Float palette"
+    },
+    {
+      "name": "more",
+      "label": "More tools",
+      "group": "Interface",
+      "meaning": "More tools"
+    },
+    {
+      "name": "pick-source",
+      "label": "Pick source",
+      "group": "Interface",
+      "meaning": "Pick source"
+    },
+    {
+      "name": "unlink",
+      "label": "Clear linked source",
+      "group": "Interface",
+      "meaning": "Clear linked source"
+    },
+    {
+      "name": "warning",
+      "label": "Warning",
+      "group": "Interface",
+      "meaning": "Warning"
+    },
+    {
+      "name": "lock",
+      "label": "Lock setup",
+      "group": "Interface",
+      "meaning": "Lock setup"
+    },
+    {
+      "name": "unlock",
+      "label": "Unlock setup",
+      "group": "Interface",
+      "meaning": "Unlock setup"
+    },
+    {
+      "name": "generic-command",
+      "label": "Unknown command",
+      "group": "Interface",
+      "meaning": "Unknown command"
+    },
+    {
+      "name": "bend",
+      "label": "Bend",
+      "group": "Future deformers",
+      "meaning": "Bend"
+    },
+    {
+      "name": "twist",
+      "label": "Twist",
+      "group": "Future deformers",
+      "meaning": "Twist"
+    },
+    {
+      "name": "taper",
+      "label": "Taper",
+      "group": "Future deformers",
+      "meaning": "Taper"
+    },
+    {
+      "name": "spherify",
+      "label": "Spherify",
+      "group": "Future deformers",
+      "meaning": "Spherify"
+    },
+    {
+      "name": "shear",
+      "label": "Shear",
+      "group": "Future deformers",
+      "meaning": "Shear"
+    },
+    {
+      "name": "stretch",
+      "label": "Stretch",
+      "group": "Future deformers",
+      "meaning": "Stretch"
+    },
+    {
+      "name": "inflate",
+      "label": "Inflate",
+      "group": "Future deformers",
+      "meaning": "Inflate"
+    },
+    {
+      "name": "along-curve",
+      "label": "Deform along curve",
+      "group": "Future deformers",
+      "meaning": "Deform along curve"
+    },
+    {
+      "name": "field-curve",
+      "label": "Field profile",
+      "group": "Future deformers",
+      "meaning": "Field profile"
+    },
+    {
+      "name": "reveal-lattice",
+      "label": "Reveal lattice",
+      "group": "Future deformers",
+      "meaning": "Reveal lattice"
+    },
+    {
+      "name": "constrain-length",
+      "label": "Constrain length",
+      "group": "Future deformers",
+      "meaning": "Constrain length"
+    }
+  ]
+}

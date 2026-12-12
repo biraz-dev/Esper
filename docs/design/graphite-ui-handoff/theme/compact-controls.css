@@ -1,0 +1,58 @@
+/* Opt-in components. Bind existing command handlers; these classes carry no modeling behavior. */
+.sj-graphite .sj-button, .sj-graphite .sj-icon-button {
+  position:relative; display:inline-flex; align-items:center; justify-content:center; gap:4px;
+  min-height:var(--sj-button-height); min-width:24px; padding:2px 6px;
+  border:1px solid transparent; border-radius:var(--sj-radius); background:transparent;
+  color:var(--sj-icon); cursor:pointer; flex:none;
+}
+.sj-graphite .sj-icon-button { width:var(--sj-shelf-target); height:var(--sj-shelf-target); padding:3px; }
+.sj-graphite .sj-dock .sj-icon-button { width:var(--sj-dock-target); height:var(--sj-dock-target); }
+.sj-graphite :is(.sj-button,.sj-icon-button):hover { background:var(--sj-raised); color:var(--sj-text); }
+.sj-graphite :is(.sj-button,.sj-icon-button)[aria-pressed=true],
+.sj-graphite :is(.sj-button,.sj-icon-button)[data-active=true] {
+  color:var(--sj-accent); background:var(--sj-accent-soft); border-color:var(--sj-accent-border);
+}
+.sj-graphite :is(.sj-button,.sj-icon-button)[aria-pressed=true]::after {
+  content:''; position:absolute; bottom:1px; left:calc(50% - 4px); width:8px; height:2px; background:currentColor;
+}
+.sj-graphite :is(.sj-button,.sj-icon-button):disabled,
+.sj-graphite :is(.sj-button,.sj-icon-button)[aria-disabled=true] {
+  color:var(--sj-disabled); background:transparent; border-color:transparent; cursor:default;
+}
+.sj-graphite :is(.sj-button,.sj-icon-button):disabled::after { display:none; }
+.sj-graphite .sj-field {
+  width:100%; min-width:0; min-height:var(--sj-field-height); height:var(--sj-field-height);
+  padding:var(--sj-field-padding-y) var(--sj-field-padding-x); line-height:16px;
+  border:1px solid var(--sj-control-line); border-radius:var(--sj-radius);
+  background:var(--sj-field); font-variant-numeric:tabular-nums;
+}
+.sj-graphite input.sj-field[inputmode=decimal] { text-align:right; }
+.sj-graphite .sj-channel-row { display:grid; grid-template-columns:42px repeat(3,minmax(0,1fr)); gap:4px; align-items:center; margin-block:2px; }
+.sj-graphite .sj-panel { background:var(--sj-panel); border:1px solid var(--sj-line); min-width:0; }
+.sj-graphite .sj-panel-header { display:flex; align-items:center; gap:4px; min-height:var(--sj-panel-header); padding:1px 6px; border-bottom:1px solid var(--sj-line); }
+.sj-graphite .sj-panel-header h2 { margin:0; font-size:var(--sj-font-body); font-weight:500; flex:1; }
+.sj-graphite .sj-panel-body { padding:var(--sj-panel-padding); }
+.sj-graphite .sj-target { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:24px; color:var(--sj-muted); }
+.sj-graphite .sj-row { display:flex; align-items:center; gap:5px; min-height:var(--sj-row); padding:2px 6px; }
+.sj-graphite .sj-row[aria-selected=true] { background:var(--sj-accent-soft); box-shadow:inset 2px 0 var(--sj-accent); }
+.sj-graphite .sj-separator { width:1px; height:16px; margin-inline:6px; background:var(--sj-line); flex:none; }
+.sj-graphite .sj-shelf, .sj-graphite .sj-dock { display:flex; align-items:center; justify-content:center; gap:var(--sj-item-gap); width:max-content; max-width:100%; margin-inline:auto; }
+.sj-graphite .sj-shelf { min-height:var(--sj-shelf-height); }
+.sj-graphite .sj-dock { min-height:var(--sj-dock-height); }
+.sj-graphite .sj-reveal { width:24px; min-height:32px; padding:0; }
+.sj-graphite .sj-popup { position:absolute; z-index:20; width:272px; max-width:calc(100% - 16px); max-height:calc(100% - 16px); overflow:auto; border-color:var(--sj-control-line); box-shadow:0 8px 24px #0006; border-radius:var(--sj-radius); }
+.sj-graphite .sj-menu-row { display:flex; align-items:center; gap:8px; width:100%; min-height:var(--sj-row); padding:2px 8px; text-align:left; }
+/* Only theme the existing marking geometry. No radial offsets, sizes, or thresholds here. */
+.sj-graphite .mm-item { color:var(--sj-icon); background:var(--sj-panel); border-color:var(--sj-line); }
+.sj-graphite .mm-label { color:var(--sj-text); }
+.sj-graphite .mm-hint { color:var(--sj-muted); }
+.sj-graphite .mm-item[data-active=true] { color:var(--sj-accent); background:var(--sj-accent-soft); border-color:var(--sj-accent); }
+.sj-graphite .mm-item[aria-disabled=true] { color:var(--sj-disabled); }
+.sj-graphite .mm-item[data-expanded=true] { border-color:var(--sj-accent); }
+.sj-graphite .mm-dot { background:var(--sj-accent); }
+.sj-graphite .mm-spokes line { stroke:var(--sj-muted); }
+.sj-graphite .mm-spokes line.mm-active, .sj-graphite .mm-trail { stroke:var(--sj-accent); }
+@media (pointer:coarse) {
+  .sj-graphite { --sj-row:44px; --sj-field-height:44px; --sj-button-height:44px; --sj-shelf-target:44px; --sj-dock-target:44px; }
+  .sj-graphite .sj-reveal { min-width:44px; min-height:44px; }
+}

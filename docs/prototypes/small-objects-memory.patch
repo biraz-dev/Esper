@@ -1,0 +1,29 @@
+From 54e9f40c1877a271a3830589e675c6c5bd88586d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 28 Oct 2026 03:21:57 +0000
+Subject: [PATCH] Prototype: size the sampling memory estimate from measured
+ peaks
+
+---
+ src/volume.ts | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/volume.ts b/src/volume.ts
+index a82542e..6f32d1f 100644
+--- a/src/volume.ts
++++ b/src/volume.ts
+@@ -116,7 +116,10 @@ function memoryGuard(rust: VolumeMesherWasm, nano: VolumeCPU, grid: Grid, retain
+   // Includes both real Wasm heaps, JS inputs/copies, Rust edge slots and a
+   // conservative surface/output allowance. This is a working-set estimate;
+   // browser process overhead is reported separately by the browser benchmark.
+-  const estimate = workingBytes(rust, nano, retained) + outputBytes + grid.count * 512;
++  // Measured peaks are about 100 bytes per sample (values, owners, flags,
++  // operand points and samples, kernel copies, Rust edge slots); 192 keeps
++  // roughly twice that in reserve. The Wasm heaps never shrink once grown.
++  const estimate = workingBytes(rust, nano, retained) + outputBytes + grid.count * 192;
+   const cells = (grid.dims[0] - 1) * (grid.dims[1] - 1) * (grid.dims[2] - 1);
+   // Quality chooses spacing; available RAM determines how much sampling fits.
+   // The absolute ceiling matches Rust's sampled-field mesher.
+-- 
+2.43.0
+

@@ -1,0 +1,189 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      gpu_preview:
+        description: Also run the experimental GPU drag preview's comparisons (about 25 minutes more)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Queue a new release rather than interrupting a deployment already in flight.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  # Whether these very files have passed the tests already. A pull request
+  # merged while its branch held main makes a commit with the same files as
+  # the branch's head, and that head's Test run (test.yml, for the pull
+  # request: every check and every browser shard) has passed: running it all
+  # again here only delays the release by three quarters of an hour. Anything
+  # else (a branch that was behind main, a change to documentation alone,
+  # which test.yml does not run for, a push straight to main, a release asked
+  # for by hand) is tested here as before.
+  tested:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      already: ${{ steps.find.outputs.already }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          already=false
+          if [ "$EVENT" = push ]; then
+            tree=$(git rev-parse 'HEAD^{tree}')
+            for parent in $(git rev-list --parents -n 1 HEAD | cut -d' ' -f2-); do
+              if [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then
+                passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?head_sha=$parent&event=pull_request&status=success&per_page=1" --jq '.total_count' || echo 0)
+                echo "The same files as $parent, whose pull request's tests passed in $passed run(s)."
+                if [ "${passed:-0}" -gt 0 ]; then already=true; fi
+              fi
+            done
+          fi
+          echo "already=$already" >> "$GITHUB_OUTPUT"
+          echo "Already tested: $already"
+
+  # Formatting, lints and the unit tests, alongside the browser tests.
+  checks:
+    needs: tested
+    if: needs.tested.outputs.already != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install Rust and the WebAssembly target
+        run: |
+          # (The version, components and target that rust-toolchain.toml names.)
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - run: npm ci
+      # Formatting, lints, the Rust and the Node tests: the one command a
+      # checkout runs before it pushes (package.json).
+      - run: npm run ci:checks
+
+  # The compiled site and geometry module, shared by the browser shards.
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install Rust and the WebAssembly target
+        run: |
+          # (The version, components and target that rust-toolchain.toml names.)
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - run: npm ci
+      - name: Build Rust WebAssembly
+        run: npm run wasm
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: |
+            dist
+            src/generated/sphere.wasm
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload the compiled site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  # The browser tests, in three parallel shards: every test still runs once.
+  browser:
+    needs: [tested, site]
+    if: needs.tested.outputs.already != 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+      # The browser, with the system packages Playwright asks for. The runners'
+      # package mirrors are sometimes unreachable ("Temporary failure
+      # resolving 'archive.ubuntu.com'"), which failed the job before a test
+      # ran, however often it was tried. The runner's image already has the
+      # browser's libraries: what the mirrors would add is extra fonts (CJK,
+      # Thai, X11), which nothing here draws. So the packages are tried once,
+      # giving up on a mirror after a few seconds, and without them the
+      # browser alone is installed.
+      - run: |
+          echo 'Acquire::Retries "0"; Acquire::http::Timeout "5"; Acquire::https::Timeout "5";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts > /dev/null
+          if npx playwright install --with-deps chromium; then exit 0; fi
+          echo "::warning::The package mirrors could not be reached: installing the browser without Playwright's extra system packages"
+          npx playwright install chromium
+      - run: npx playwright test --shard=${{ matrix.shard }}/3
+        env:
+          # The GPU drag preview's long comparisons, only when asked for (test.yml).
+          ESPER_GPU_PREVIEW_TESTS: ${{ inputs.gpu_preview && 'run' || 'skip' }}
+
+      - name: Retain browser failure details
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-failure-details-${{ matrix.shard }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Publish only when every check and every browser shard passed: here, or
+  # (the same files) for the pull request that was merged.
+  deploy:
+    needs: [tested, checks, site, browser]
+    if: ${{ !cancelled() && needs.site.result == 'success' && (needs.tested.outputs.already == 'true' || (needs.checks.result == 'success' && needs.browser.result == 'success')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v6
+      - name: Deploy the compiled site
+        id: deployment
+        uses: actions/deploy-pages@v5

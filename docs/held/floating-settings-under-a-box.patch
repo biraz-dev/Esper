@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 06:11:25 +0000
+Subject: [PATCH] Floating Settings: a press in a box opened over it leaves
+ Settings shown, as Escape does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Floating Settings hides on a press outside it, and a press in a box that
+holds the page counted as one. A click in Hotkeys' filter, in the Marking
+menu editor or the cheatsheet opened from Settings, or on the box's backdrop,
+hid Settings beneath the box. Hotkeys closed by its Close then left Settings
+gone and the focus on the view, where Escape leaves Settings shown and the
+focus back on Hotkeys…: the mouse and the keyboard ended in different places.
+Nothing was gained by it, since the page beneath a box takes no press.
+
+Now that press leaves floating Settings alone while a box that holds the page
+is open (a dialog opened with showModal: the test the key listeners, and
+Settings' own Escape, already use). Settings stays where it was, and a box
+closed with the mouse leaves the page as Escape does. The same goes for the
+rename box, Contour and Emboss opened over floating Settings by their keys.
+
+Unchanged: with no box open a press outside Settings hides it; docked
+Settings; and a press on a docked control with Settings floated aside, which
+closes Settings and goes through to the control.
+
+Tests: scripts/panels.test.mjs, three new. A press in the box and on its
+Close (Hotkeys, the Marking menu editor, the cheatsheet), set against the
+keyboard's way; a press on each box's backdrop, which lands on the box itself
+(no box closes on one today); and docked Settings, which passes before and
+after.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ scripts/panels.test.mjs | 93 +++++++++++++++++++++++++++++++++++++++++
+ src/panels.ts           |  7 +++-
+ 2 files changed, 99 insertions(+), 1 deletion(-)
+
+diff --git a/scripts/panels.test.mjs b/scripts/panels.test.mjs
+index c181df8..a74cc14 100644
+--- a/scripts/panels.test.mjs
++++ b/scripts/panels.test.mjs
+@@ -168,6 +168,99 @@ test('Escape held down in Hotkeys or the cheatsheet, opened from floating Settin
+   assert.equal(view.panels.settings.hidden, true, 'a repeat of a press begun with no box open is Settings\', as before');
+ });
+ 
++// Floating Settings hides on a press outside it. A press in a box opened over it hid it too (a click in Hotkeys'
++// filter, on its Close), though the page beneath a box takes no press and the box's own Escape leaves Settings alone:
++// Hotkeys closed by its Close left Settings gone and the focus on the view, where Escape leaves Settings shown and the
++// focus back on Hotkeys….
++
++/** Floating Settings, opened and moved by its title to over the view. `seen()`: whether it shows, and where. `open(id)`:
++ * a box that holds the page, open over it, with a field and its Close in it. `pressOn(target)`: a press and its letting
++ * go, as the window hears them. */
++function settingsAside() {
++  const view = page({ settings: true }), settings = view.panels.settings, body = globalThis.document.body;
++  view.layout.show('settings'); view.down('settings', 1, 900, 60); view.move(1, 500, 300); view.up('settings', 1, 500, 300);
++  return Object.assign(view, {
++    body, pageView: globalThis.document.querySelector('#viewport'),
++    seen: () => ({ shown: !settings.hidden, floating: view.layout.isFloating('settings'), left: settings.style.left, top: settings.style.top, inPage: settings.parentElement === body }),
++    open(id) {
++      const box = Object.assign(element(), { id }), field = element(), close = element();
++      body.append(box); box.append(field, close); view.holding = box;
++      return { box, field, close };
++    },
++    pressOn(target) { view.send('pointerdown', { target, pointerId: 1 }); view.send('pointerup', { target, pointerId: 1 }); },
++  });
++}
++// (Where it is dropped: as far from the pointer as when its title was taken, and kept inside the window.)
++const aside = { shown: true, floating: true, left: '484px', top: '212px', inPage: true };
++
++test('a press inside a box that holds the page, opened from floating Settings (Hotkeys, the Marking menu editor, the cheatsheet), leaves Settings shown where it was, as the box\'s Escape does; with no box open, a press outside Settings hides it as before', () => {
++  for (const [name, id] of [['Hotkeys', 'customize'], ['the Marking menu editor', 'customize'], ['the cheatsheet', 'cheatsheet']]) {
++    // By the mouse: its button in Settings pressed (a press inside Settings, which leaves it open, as before), then a
++    // press on a field in the box, and one on its Close, which closes it.
++    const view = settingsAside(), docked = [view.panels.outliner, view.panels.inspector], removals = docked.map(panel => panel.removals);
++    assert.deepEqual(view.seen(), aside, 'Settings floats where it was dropped');
++    view.pressOn(view.areas['settings-content']);
++    const { field, close } = view.open(id);
++    view.pressOn(field);
++    assert.deepEqual(view.seen(), aside, `${name}: a press on a field in it leaves Settings shown where it was`);
++    view.pressOn(close); view.holding = null;
++    const byMouse = view.seen();
++    assert.deepEqual(byMouse, aside, `${name}: closed by a press on its Close, Settings is still shown where it was`);
++    // The box closed, a press outside Settings hides it, as before: on the view, or (shown again) on the Scene list,
++    // which takes no docked panel out of the page, so that the press goes on to the row beneath it.
++    view.pressOn(view.pageView);
++    assert.equal(view.seen().shown, false, 'with no box open, a press on the view hides Settings, as before');
++    view.layout.show('settings');
++    assert.deepEqual(view.seen(), aside, 'shown again, it is where it was');
++    view.pressOn(view.areas['object-list']);
++    assert.equal(view.seen().shown, false, 'a press on the Scene list hides it, as before');
++    assert.deepEqual(docked.map(panel => panel.removals), removals, 'no docked panel was taken out of the page');
++    // By the keyboard (Enter on its button, then Escape in the box, which is the box's): the same end.
++    const keyed = settingsAside(), inBox = keyed.open(id);
++    assert.deepEqual(keyed.key('Escape', inBox.field), { prevented: 0, stopped: 0 });
++    keyed.holding = null;
++    assert.deepEqual(byMouse, keyed.seen(), `${name}: the mouse leaves Settings as the keyboard does`);
++  }
++});
++
++test('a press on the backdrop of a box that holds the page (outside the box\'s own rectangle, where the box still receives it) leaves floating Settings shown too, and so does a press in the rename box, Contour or Emboss, opened over it by their keys: each box stays open, as it does today, and were such a press to close it, Settings would be as Escape leaves it', () => {
++  for (const [name, id] of [['Hotkeys or the Marking menu editor', 'customize'], ['the cheatsheet', 'cheatsheet'], ['the rename box', 'rename-dialog'], ['Contour', 'contour-dialog'], ['Emboss', 'relief-dialog']]) {
++    const view = settingsAside(), { box, field } = view.open(id);
++    // The page beneath the box takes no press: one anywhere outside the box lands on the box itself, over the view as
++    // over Settings where it shows beside the box.
++    for (const [what, target] of [['on its backdrop', box], ['in it', field]]) {
++      view.pressOn(target);
++      assert.deepEqual(view.seen(), aside, `${name}, still open: a press ${what} leaves Settings shown where it was`);
++    }
++    // (No box closes on a press on its backdrop today. Were one to, the press is judged as it begins, at the window,
++    // before the box hears it: Settings stays, as it does when Escape closes the box.)
++    view.send('pointerdown', { target: box, pointerId: 1 }); view.holding = null; view.send('pointerup', { target: view.body, pointerId: 1 });
++    assert.deepEqual(view.seen(), aside, `${name}, closed by that press: Settings is as Escape leaves it`);
++    // The box closed, the next press outside Settings hides it, as before.
++    view.pressOn(view.pageView);
++    assert.equal(view.seen().shown, false, `${name} closed: a press on the view hides Settings, as before`);
++  }
++});
++
++test('docked Settings stays through a press in a box opened from it, on the box\'s backdrop and, the box closed, on the view, as before', () => {
++  const view = page({ settings: true }), settings = view.panels.settings, body = globalThis.document.body;
++  // Settings docked at the left edge (dragged there by its title).
++  view.layout.show('settings'); view.down('settings', 1, 900, 60); view.move(1, 30, 400); view.up('settings', 1, 30, 400);
++  assert.equal(view.layout.isFloating('settings'), false, 'Settings docked');
++  const column = settings.parentElement;
++  assert.equal(column.className, 'panel-column');
++  const box = Object.assign(element(), { id: 'customize' }), field = element();
++  body.append(box); box.append(field); view.holding = box;
++  for (const [what, target] of [['in the box', field], ['on its backdrop', box]]) {
++    view.send('pointerdown', { target, pointerId: 1 });
++    assert.equal(settings.hidden, false, `a press ${what} leaves docked Settings shown`);
++  }
++  view.holding = null;
++  view.send('pointerdown', { target: globalThis.document.querySelector('#viewport'), pointerId: 1 });
++  assert.equal(settings.hidden, false, 'the box closed, so does a press on the view');
++  assert.equal(settings.parentElement, column, 'in its dock');
++});
++
+ // A panel taken out of the page goes back to the top of its list, and a press
+ // under way on it brings no click. Each render took every docked panel out and
+ // put it back: with Settings moved aside, a press on the Scene list closes it,
+diff --git a/src/panels.ts b/src/panels.ts
+index 332f9d7..8e5aece 100644
+--- a/src/panels.ts
++++ b/src/panels.ts
+@@ -273,10 +273,15 @@ export function createPanels() {
+       event.preventDefault(); event.stopImmediatePropagation(); hide('settings'); focusViewport();
+     }
+   }, true);
++  // A press outside floating Settings hides it. (Not one made while a box that holds the page is open over it: Hotkeys,
++  // the Marking menu editor or the cheatsheet opened from Settings, or the rename box, Contour or Emboss opened by
++  // their keys. The page beneath a box takes no press, so that one is in the box or on its backdrop, and is the box's,
++  // as its Escape is. Settings stays, so that a box closed with the mouse leaves the page as Escape leaves it: for one
++  // opened from Settings, the focus back on its button there.)
+   window.addEventListener('pointerdown', event => {
+     const settings = panels.get('settings');
+     if (!settings || settings.hidden || !layout.settings.floating || press ||
+-      (event.target as Element).closest('#settings, #show-settings, #panels-sheet')) return;
++      (event.target as Element).closest('#settings, #show-settings, #panels-sheet') || document.querySelector('dialog:modal')) return;
+     hide('settings');
+   }, true);
+   window.addEventListener('resize', () => { if ([...panels.keys()].some(id => layout[id].floating && !layout[id].hidden)) render(); });
+-- 
+2.43.0
+

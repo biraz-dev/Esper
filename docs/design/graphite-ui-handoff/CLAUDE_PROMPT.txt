@@ -1,0 +1,21 @@
+Please review and implement the attached Esper-Graphite-UI-Handoff package in the existing Esper repository.
+
+FIRST PRIORITY: PRESERVE ESPER'S FUNCTIONALITY. Integrate this work into the functioning application without disrupting tools, modeling behavior or ongoing development. The design package is guidance for refinement, not permission to replace, simplify away, stub out or rewrite working features. Your implementation AND any additional suggestions must fit the existing application safely. If a design proposal conflicts with working functionality, preserve the functionality, adapt the UI proposal, and explain the tradeoff.
+
+Start with START_HERE.md, then docs/01-scope-and-decisions.md and docs/04-integration-plan.md. Preserve your ongoing functionality/engine work. The icon audit was made against the main line of early November, and rechecked after the next merge. Commands, hotkeys and the icon module are unchanged. Keep the merged grid-engine changes and recheck anything newer before applying this handoff.
+
+The goal is the compact Graphite workspace we have been designing: neutral dark surfaces, rich red-orange amber accents, the supplied icon system, efficient control padding, File / View / Tools / Palettes / Settings / Help, centered single-row shelf and dock, Outliner left, Channels/Inspector right, tiny reveal chevrons, top-right gnomon, Focus mode and configurable cursor palettes.
+
+The refined multi-deformer is NOT part of this work. Keep existing deformers available; do not expand the engine, SDF repetition, renderer or fabrication feature set in this UI pass.
+
+Use the included SVGs, TypeScript icon adapter, CSS tokens, explicit command routing and interaction contracts. Do not copy the reference HTML's demonstration state into production. Reuse Esper's existing commands, availability, selection, channel editing, hotkeys, undo, project recovery and preferences. Preserve existing saved layouts and bindings; apply the new default layout only to new profiles or an explicit reset.
+
+Before editing, establish the current branch's baseline and identify the shared integration points. Keep existing tool capabilities, geometry results, Boolean/modifier order, transforms, units, numeric expressions, save/load compatibility, recovery and import/export behavior intact. A cleaner screen must not remove access to a working tool. Do not alter engine/worker/rendering code to make the new UI easier to implement. Preserve the ongoing functionality work and reconcile conflicts deliberately; never overwrite newer source with the handoff snapshot.
+
+Make small, reversible, reviewable changes and verify each affected workflow. Keep icon/theme/layout changes separate from intentional interaction fixes such as Cancel/Finish and Exit Isolate. Those narrowly scoped fixes need an explicit before/after behavior and regression checks; they are not permission for wider behavioral changes. If a migration or integration is not yet safe, keep the working path and isolate the unfinished change rather than breaking or disabling the feature.
+
+Implement in the small increments in the plan. First deliver a coherent icon/theme/density/workspace and interaction-stability slice; add the palette editor through shared controllers rather than duplicate tool logic. If palettes require a larger refactor, make that a separate reviewable increment and clearly state it is not yet complete. No fake or dead controls.
+
+Run the package checks and the application's appropriate typecheck/build/regressions. Compare representative existing scenes before and after: selection/transform, Boolean and modifier output, numeric edits/undo, save/reopen, recovery and export. Test actual Studio/Focus/palette use, keyboard/pen/mouse input and saved preferences. Record pre-existing failures separately. Do not present untested integration as stable or merge changes with known regressions from this work.
+
+Summarize changes, tests, any adaptation and the remaining scope. Then produce a stable studio-trial version and pause feature growth so I can use it for a few days. Success means the same capable Esper, clearer and more comfortable to use.

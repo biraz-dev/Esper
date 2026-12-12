@@ -1,0 +1,34 @@
+// A single-file preview for viewers that cannot serve Vite's separate assets.
+import { build } from 'vite';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+
+const result = await build({
+  build: {
+    write: false,
+    assetsInlineLimit: Infinity,
+    rollupOptions: { output: { inlineDynamicImports: true } },
+  },
+});
+const files = result.output;
+let html = files.find(file => file.fileName === 'index.html').source;
+for (const file of files) {
+  if (file.type === 'chunk') {
+    html = html.replace(/<script[^>]*src="[^"]*"[^>]*><\/script>/, () =>
+      `<script type="module">${file.code.replaceAll('</script', '<\\/script')}</script>`);
+  } else if (file.fileName.endsWith('.css')) {
+    html = html.replace(/<link[^>]*rel="stylesheet"[^>]*>/, () => `<style>${file.source}</style>`);
+  }
+}
+// A single file has no licenses/ directory beside it, so it carries the same
+// third-party notices (Three.js, NanoVDB, WASI runtime, Rust std) as inert text.
+const licenses = new URL('../src/public/licenses/', import.meta.url);
+const notices = readdirSync(licenses).sort().map(name => `===== licenses/${name} =====\n${readFileSync(new URL(name, licenses), 'utf8')}`).join('\n\n');
+html = html.replace('</body>', () => `<script type="text/plain" id="third-party-notices">\n${notices.replace(/<\/script/gi, '<\\/script')}\n</script>\n</body>`);
+mkdirSync('dist', { recursive: true });
+html = html.replace('<title>Esper 0.1</title>', '<title>Esper 0.1 — standalone preview</title>');
+writeFileSync('dist/esper-preview.html', html);
+// The chat HTML viewer may choose the root index.html. Give it the compiled app,
+// while keeping the readable Vite source template in src/index.html.in.
+writeFileSync('index.html', html);
+writeFileSync('esper-wireframe.html', html);
+console.log('Created standalone HTML previews; the normal dist/index.html keeps its cacheable assets.');

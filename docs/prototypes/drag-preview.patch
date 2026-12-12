@@ -1,0 +1,97 @@
+diff --git a/src/sdf-job.ts b/src/sdf-job.ts
+index 2014343..6760a8a 100644
+--- a/src/sdf-job.ts
++++ b/src/sdf-job.ts
+@@ -9,6 +9,8 @@ export type SDFDescriptor = { id: string; kind: string; matrix: number[]; parame
+ export type SDFJob = {
+   objects: SDFDescriptor[]; settings: SDFMeshing; indexed: boolean;
+   quality?: 'preview' | 'export';
++  // A preview while an object is being dragged; volumes may sample more coarsely.
++  interactive?: boolean;
+   cut?: { cutter: SDFDescriptor; inside: boolean };
+ };
+ export function needsVolumeCPU(job: SDFJob): boolean {
+diff --git a/src/sdf.ts b/src/sdf.ts
+index d2a2cdf..628f0f7 100644
+--- a/src/sdf.ts
++++ b/src/sdf.ts
+@@ -17,6 +17,7 @@ export const SDF_OPERATIONS = ['union', 'subtract', 'intersect'] as const;
+ export type SDFParameters = { blend: number; operation: typeof SDF_OPERATIONS[number]; hardCut?: boolean } & SDFPrimitiveParameters;
+ export const DEFAULT_SDF: SDFParameters = { blend: .25, operation: 'union' };
+ export type SDFMeshing = { resolution: number; decimation: number };
++type LiveQuality = SDFMeshing & { interactive?: true };
+ export const DEFAULT_SDF_MESHING: SDFMeshing = { resolution: 2, decimation: 0 };
+ export function normalizeSDFMeshing(value: Partial<SDFMeshing> = {}): SDFMeshing {
+   return {
+@@ -240,9 +241,10 @@ function descriptor(mesh: THREE.Mesh, objects: THREE.Mesh[]): SDFDescriptor {
+ export async function meshSDFAsync(objects: THREE.Mesh[], settings: Partial<SDFMeshing>,
+   cut: { cutter: THREE.Mesh; inside: boolean } | undefined, runner: SDFRunner,
+   indexed = false, key = `command-${THREE.MathUtils.generateUUID()}`, quality: 'preview' | 'export' = 'preview',
+-  context: THREE.Mesh[] = objects): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
++  context: THREE.Mesh[] = objects, interactive = false): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
+   const models = objects.filter(isSDF);
+   const job: SDFJob = { objects: models.map(mesh => descriptor(mesh, context)), settings: normalizeSDFMeshing(settings), indexed, quality,
++    ...(interactive ? { interactive } : {}),
+     cut: cut ? { cutter: descriptor(cut.cutter, context), inside: cut.inside } : undefined };
+   const buffers = await runner.run(job, key), result = new Map<THREE.Mesh, THREE.BufferGeometry>();
+   const identities = new Map(models.map(mesh => [mesh.uuid, mesh]));
+@@ -277,7 +279,7 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
+   type Cache = { definition: string; quality: string; data: Map<THREE.Mesh, THREE.BufferGeometry> };
+   type Group = {
+     definition: string; models: THREE.Mesh[]; data: Map<THREE.Mesh, THREE.BufferGeometry>;
+-    full?: Cache; preview?: Cache; quality?: SDFMeshing; requested?: string; version: number;
++    full?: Cache; preview?: Cache; quality?: LiveQuality; requested?: string; version: number;
+     ready?: Cache; failureFeedback?: boolean; failed?: { key: string; message: string; reported: boolean };
+   };
+   let previous = '', identities: THREE.Mesh[] = [], disposed = false;
+@@ -370,7 +372,8 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
+         const changed = state.definition !== definition || meshes.some((mesh, i) => state!.models[i] !== mesh);
+         // Only a changing SDF group needs a preview. Starting an ordinary cube
+         // drag or a camera gesture leaves every unchanged SDF buffer intact.
+-        const quality = interacting ? changed ? { resolution: 1, decimation: 0 } : state.quality ?? meshing : meshing;
++        // The drag preview is marked so it never stands in for the settled result.
++        const quality: LiveQuality = interacting ? changed ? { resolution: 1, decimation: 0, interactive: true } : state.quality ?? meshing : meshing;
+         const qualityKey = JSON.stringify(quality), requested = JSON.stringify([definition, qualityKey]);
+         state.definition = definition; state.models = meshes; state.quality = { ...quality };
+         if (state.ready) {
+@@ -403,7 +406,7 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
+             current.failed = { key: requested, message: error instanceof Error ? error.message : String(error), reported: false };
+           };
+           if (runner) {
+-            const promise = meshSDFAsync(meshes, quality, undefined, runner, true, `live:${id}`, 'preview', objects)
++            const promise = meshSDFAsync(meshes, quality, undefined, runner, true, `live:${id}`, 'preview', objects, !!quality.interactive)
+               .then(finish, fail).finally(() => pending.delete(promise));
+             pending.add(promise);
+           } else {
+diff --git a/src/volume.ts b/src/volume.ts
+index 5b3e852..b8a9021 100644
+--- a/src/volume.ts
++++ b/src/volume.ts
+@@ -25,7 +25,7 @@ export interface VolumeMesherWasm {
+ }
+ type Descriptor = SDFDescriptor & { volume?: VolumeDescriptor };
+ export type VolumeJob = Omit<SDFJob, 'objects' | 'cut'> & {
+-  objects: Descriptor[]; quality?: 'preview' | 'export'; cut?: { cutter: Descriptor; inside: boolean };
++  objects: Descriptor[]; quality?: 'preview' | 'export'; interactive?: boolean; cut?: { cutter: Descriptor; inside: boolean };
+   // Diagnostics and tests only: answer every far-field query exactly, or set
+   // the certified cap's world-unit slack above its proven sign margin.
+   exactExtension?: boolean; extensionSlack?: number;
+@@ -144,6 +144,7 @@ function memoryGuard(rust: VolumeMesherWasm, nano: VolumeCPU, grid: Grid, retain
+ // meshes depend only on those samples, so a chunk whose samples are unchanged
+ // reuses its triangles; corners and normals come from global lattice indices,
+ // so vertices on chunk borders match bit for bit from either side.
++const DRAG_COARSENING = 1.5;
+ let CHUNK = 16;
+ // Tests only: a chunk larger than any grid meshes it in one call, as before chunking.
+ export function setMeshChunkCells(cells: number) { CHUNK = cells; chunkCache.clear(); chunkCacheBytes = 0; }
+@@ -640,7 +641,9 @@ export function executeVolumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: V
+     // Refuse an impossible dense grid instead of silently omitting their shape.
+     const analyticStep = Math.min(...[...current, ...(currentCutter ? [currentCutter] : [])]
+       .filter(shape => !shape.grid).map(shape => featureStep(shape, quality)));
+-    const grid = samplingGrid(bounds, Math.min(volumeStep, analyticStep));
++    // While dragging, sample 1.5 times more coarsely; release refines the result.
++    // A rigidly moved lone volume reuses its mesh instead and stays at full preview.
++    const grid = samplingGrid(bounds, Math.min(volumeStep, analyticStep) * (job.interactive && quality === 'preview' && !rigid ? DRAG_COARSENING : 1));
+     estimatedPeak = Math.max(estimatedPeak, memoryGuard(rust, nano, grid, retained, budget, outputBytes));
+     const samplingStart = now();
+     const plan: FieldPlan = { component, applicable, cutter: job.cut && currentCutter ? currentCutter : undefined, inside: job.cut?.inside };

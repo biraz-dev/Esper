@@ -1,0 +1,59 @@
+{
+  "format": "esper-graphite-design-tokens",
+  "version": 1,
+  "colors": {
+    "canvas": "#191a1b",
+    "panel": "#222426",
+    "raised": "#2c2f31",
+    "field": "#141617",
+    "line": "#3b3f41",
+    "control-line": "#747c78",
+    "text": "#e4e5df",
+    "muted": "#a6aca8",
+    "icon": "#c5cbc6",
+    "disabled": "#676d69",
+    "accent": "#f0783e",
+    "accent-soft": "#382820",
+    "accent-border": "#855038",
+    "focus": "#ffa36a"
+  },
+  "dimensionsPx": {
+    "font-body": 12,
+    "font-secondary": 11,
+    "line-height": 16,
+    "row": 24,
+    "field-height": 24,
+    "button-height": 24,
+    "menu-height": 28,
+    "panel-header": 26,
+    "shelf-height": 34,
+    "shelf-target": 28,
+    "shelf-glyph": 20,
+    "dock-height": 40,
+    "dock-target": 32,
+    "dock-glyph": 24,
+    "touch-target": 44,
+    "panel-padding": 8,
+    "field-padding-x": 6,
+    "field-padding-y": 2,
+    "group-gap": 8,
+    "item-gap": 2,
+    "radius": 3,
+    "border": 1,
+    "outliner-width": 208,
+    "inspector-width": 248,
+    "gnomon-size": 64,
+    "status-height": 20
+  },
+  "fontFamily": "system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif",
+  "fontVariantNumeric": "tabular-nums",
+  "motionMs": {
+    "feedback": 0,
+    "surface": 100
+  },
+  "notes": [
+    "Design values, not a replacement renderer theme. Preserve scene material colors.",
+    "Meaningful form-control boundaries use control-line; line is a quiet separator only.",
+    "Scale CSS dimensions through a tested UI-scale preference; do not use transform:scale on the workspace."
+  ]
+}

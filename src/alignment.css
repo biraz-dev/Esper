@@ -1,0 +1,6 @@
+.alignment-controls { position: relative; }
+#alignment-menu { position: static; width: 100%; box-sizing: border-box; padding: 8px 0; border: 0; background: transparent; }
+#alignment-menu small { display: block; font-size: var(--sj-font-secondary); color: var(--sj-muted); }
+.alignment-grid { display: grid; grid-template-columns: 16px repeat(3, 1fr); gap: 5px; align-items: center; margin: 10px 0; }
+.alignment-grid span { font-size: var(--sj-font-body); color: var(--sj-muted); }
+.alignment-grid button { font-size: var(--sj-font-secondary); padding: 2px 4px; }

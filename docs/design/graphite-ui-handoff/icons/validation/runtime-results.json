@@ -1,0 +1,14 @@
+{
+  "result": "PASS",
+  "assertions": 502,
+  "sourceCommit": "",
+  "glyphs": 165,
+  "currentCommandEntries": 113,
+  "contextActions": 49,
+  "conceptMappings": 28,
+  "legacyAliases": 63,
+  "limits": [
+    "Module behavior checked in Node; app build and runtime integration not performed.",
+    "Catalog script syntax and embedded data checked; browser interaction not exercised."
+  ]
+}

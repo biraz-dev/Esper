@@ -1,0 +1,1877 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 22:12:32 +0000
+Subject: [PATCH 1/4] Resolution while moving: learn the display's pace slower
+ again when it slows mid-session
+
+The display's pace was only ever learned faster. When the browser or the
+screen slowed during a session (Chrome's Energy Saver holding the page to
+30 a second on battery, the handheld's 165 Hz screen set to 60 Hz), every
+frame from then on was taken as late: Matrix and Analysis dropped to half
+while turning, with Stats saying the frames came late, and Sharper while
+moving fell back to Auto's resolution and barred the steps above it for
+the rest of the session. A page opened at the slower pace kept full.
+
+Now the pace is learned slower again, only where the card is timed and
+only on sustained evidence: late moving frames one after another at one
+steady interval, drawn at full (flat colours) or with about twice the
+floor's pixels (Sharper while moving), then for 24 frames at the floor,
+coming no sooner for half the pixels or fewer, while the card's own time
+there left room. The step then goes back to where the frames were drawn
+before. A hitch is too short to count; a card too slow for its scene shows
+it in its own time; a scene that fewer pixels bring sooner breaks the run;
+a timer that reads too little cannot do it alone; a changed scene keeps
+the pace. While a slower pace holds, a frame half a refresh (of the
+display as it was before) past it is late too, so a timer that reads too
+little cannot hold up a step whose frames come a whole refresh later.
+Without the card's time the rules are as they were.
+
+In the searcher's sessions, 3582 of 3600 moving frames below full after
+the change fell to 33 (the first second at the new pace). At one refresh
+rate, 2772 sessions through the old and new code gave the same numbers,
+except 7 with a timer reading 1 ms whatever is drawn and a card whose
+frames come at the same interval at full as at half: those are now drawn
+at full, at the same frame rate. Of 2800 more with a change of scene
+mid-session, the 76 that differ all have that timer, and none has frames
+coming slower.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ scripts/moving-resolution.test.mjs | 137 +++++++++++++++++++++++++++++
+ src/moving-resolution.ts           |  75 ++++++++++++++--
+ 2 files changed, 205 insertions(+), 7 deletions(-)
+
+diff --git a/scripts/moving-resolution.test.mjs b/scripts/moving-resolution.test.mjs
+index edbcb41..6c3416a 100644
+--- a/scripts/moving-resolution.test.mjs
++++ b/scripts/moving-resolution.test.mjs
+@@ -694,6 +694,143 @@ test('frames paced at 30 a second (a power saver, a 30 Hz display) are not late
+   assert.equal(scales.at(-1), 1); assert.equal(changes(scales), MOVING_STEPS.length - 1);
+ });
+ 
++// The display's pace slowing mid-session: a power saver holding the page to 30 a second on battery (Chrome's Energy
++// Saver), a 165 Hz screen set to 60 Hz. The frame loop as main.ts drives it: every frame is told; every other moving
++// frame is timed whole (where the card is timed), tagged only after a moving frame at the same step, its time back
++// two frames later; each frame is shown at the next refresh it is ready for.
++const HZ30 = 1000 / 30;
++function pacedPage({ flat, climbs = true, timed = true, base = 0.5 }) {
++  const resolution = createMovingResolution(), page = { resolution, time: 0, turn: 0, waiting: [], drawn: 1, movedLast: false, moving: [], took: [] };
++  page.frame = (moving, pace, cost, script = 0.4) => {
++    page.waiting = page.waiting.filter(due => { if (due.turn > page.turn) return true; resolution.sample(due.ms, due.scale, flat); return false; });
++    const step = resolution.frame(page.time, moving, base, flat ? { climbs: climbs && timed, script } : null), scale = moving ? step : 1;
++    const ms = cost(scale), shown = pace * Math.max(1, Math.ceil((script + ms) / pace - 1e-9));
++    if (timed && moving && page.turn % 2 === 0 && page.movedLast && scale === page.drawn) page.waiting.push({ turn: page.turn + 2, ms, scale });
++    if (moving) { page.moving.push(scale); page.took.push(shown); }
++    page.drawn = scale; page.movedLast = moving; page.turn++;
++    page.time += shown;
++  };
++  // A turn of the view, then its frame at rest and a pause; the page as it opens, a few frames at rest.
++  page.gesture = (pace, frames, cost) => { for (let i = 0; i < frames; i++) page.frame(true, pace, cost); page.time += 120; page.frame(false, pace, cost); page.time += 1500; };
++  page.load = pace => { for (let i = 0; i < 6; i++) page.frame(false, pace, () => 1); };
++  return page;
++}
++const belowFull = scales => scales.filter(scale => scale < 1).length;
++
++test('a power saver slowing the page to 30 a second mid-session is taken for the display\'s pace once the frames show it steadily: Matrix is in full again within its first turn there, as on a page loaded at 30 a second', () => {
++  // The owner's everyday scene under Matrix (9.5 to 10.9 ms at full): room to spare at 30 a second.
++  const random = noise(3), everyday = scale => (9.5 + 1.4 * random()) * scale * scale;
++  // Loaded at 30 a second: full throughout, as before.
++  const started = pacedPage({ flat: true });
++  started.load(HZ30);
++  for (let g = 0; g < 40; g++) started.gesture(HZ30, 90, everyday);
++  assert.equal(belowFull(started.moving), 0);
++  // Loaded at 60 a second (or on the 165 Hz handheld), then the power saver: Sharper while moving on or off, the card timed.
++  for (const [from, climbs] of [[HZ60, true], [HZ60, false], [HZ165, true]]) {
++    const label = `${Math.round(1000 / from)} a second, Sharper while moving ${climbs ? 'on' : 'off'}`;
++    const slowed = pacedPage({ flat: true, climbs });
++    slowed.load(from);
++    for (let g = 0; g < 10; g++) slowed.gesture(from, 120, everyday);
++    assert.equal(belowFull(slowed.moving), 0, `${label}: full before`);
++    const before = slowed.moving.length;
++    slowed.gesture(HZ30, 90, everyday);
++    const first = slowed.moving.slice(before);
++    // (Late, against the pace shown before, the frames step down to half; there they come no sooner, for a while: that is the pace.)
++    assert.ok(belowFull(first) > 0 && belowFull(first) <= 40, `${label}: the first turn at 30 a second, ${belowFull(first)} frames below full`);
++    assert.equal(first.at(-1), 1, `${label}: full again within it`);
++    for (let g = 0; g < 39; g++) slowed.gesture(HZ30, 90, everyday);
++    assert.equal(belowFull(slowed.moving.slice(before + 90)), 0, `${label}: every later turn in full`);
++    assert.equal(slowed.resolution.lowered, null, `${label}: nothing for Stats to explain`);
++    assert.ok(Math.abs(slowed.resolution.pace - HZ30) < 1e-6, `${label}: the pace learned, ${slowed.resolution.pace}`);
++    // Back on mains: the pace is seen faster at once, as ever (here by frames at rest, at the display's pace).
++    for (let i = 0; i < 6; i++) slowed.frame(false, from, () => 1);
++    assert.ok(Math.abs(slowed.resolution.pace - from) < 1e-6);
++  }
++});
++
++test('Sharper while moving, after the display\'s pace slows mid-session (60 then 30 a second; 165 Hz then 60 Hz), climbs as on a page loaded at that pace', () => {
++  // Ordinary frames under Auto at half, a light scene: 2 ms at half resolution.
++  const light = scale => 2 * (scale / 0.5) ** 2;
++  for (const [from, to] of [[HZ60, HZ30], [HZ165, HZ60]]) {
++    const label = `${Math.round(1000 / from)} then ${Math.round(1000 / to)} a second`;
++    const frames = pace => Math.round(3000 / pace);
++    const fresh = pacedPage({ flat: false });
++    fresh.load(to);
++    for (let g = 0; g < 20; g++) fresh.gesture(to, frames(to), light);
++    const moved = pacedPage({ flat: false });
++    moved.load(from);
++    for (let g = 0; g < 10; g++) moved.gesture(from, frames(from), light);
++    const before = moved.moving.length;
++    for (let g = 0; g < 20; g++) moved.gesture(to, frames(to), light);
++    assert.equal(moved.moving.at(-1), fresh.moving.at(-1), `${label}: ends where a page loaded at that pace does`);
++    assert.equal(moved.resolution.highest, fresh.resolution.highest, `${label}: no step barred`);
++    assert.ok(Math.abs(moved.resolution.budget - fresh.resolution.budget) < 1e-6, `${label}: the same budget, ${moved.resolution.budget}`);
++    // (Most of the turns at the new pace are as a fresh page's.)
++    const later = moved.moving.slice(before), share = later.filter(scale => scale === fresh.moving.at(-1)).length / later.length;
++    assert.ok(share > 0.8, `${label}: ${Math.round(100 * share)}% of moving frames at ${fresh.moving.at(-1)}`);
++  }
++});
++
++test('the display\'s pace is learned slower only on sustained evidence: not from a hitch, nor where fewer pixels bring the frames sooner, nor where the card\'s time explains them, nor without the card\'s time', () => {
++  // (A timer that reads 1 ms whatever is drawn.)
++  const readsOne = page => { const sample = page.resolution.sample.bind(page.resolution); page.resolution.sample = (ms, scale, kind) => sample(1, scale, kind); return page; };
++  // A hitch: twenty frames of a turn held to 30 a second, then on time again. The pace stays.
++  const hitch = pacedPage({ flat: true });
++  hitch.load(HZ60);
++  for (let g = 0; g < 4; g++) hitch.gesture(HZ60, 120, scene(10));
++  for (let i = 0; i < 20; i++) hitch.frame(true, HZ30, scene(10));
++  for (let i = 0; i < 100; i++) hitch.frame(true, HZ60, scene(10));
++  assert.ok(Math.abs(hitch.resolution.pace - HZ60) < 1e-6, `after a hitch: ${hitch.resolution.pace}`);
++  // Without the card's time the rules are as they were: frames at 30 a second after 60 are late, however long they go on.
++  const untimed = pacedPage({ flat: true, timed: false });
++  untimed.load(HZ60);
++  for (let g = 0; g < 4; g++) untimed.gesture(HZ60, 120, scene(10));
++  for (let g = 0; g < 10; g++) untimed.gesture(HZ30, 90, scene(10));
++  assert.ok(Math.abs(untimed.resolution.pace - HZ60) < 1e-6); assert.deepEqual(untimed.resolution.lowered, { by: 'late' });
++  // A scene that takes 25 ms on the card at every step: its own time explains its frames. Lowered, as before; the pace stays.
++  const fixed = pacedPage({ flat: true });
++  fixed.load(HZ60);
++  for (let g = 0; g < 10; g++) fixed.gesture(HZ60, 120, () => 25);
++  assert.ok(Math.abs(fixed.resolution.pace - HZ60) < 1e-6); assert.ok(fixed.moving.at(-1) < 1);
++  // A timer that reads too little, and a heavy scene (30 ms at full): at 70% its frames come in time. Fewer pixels
++  // brought them sooner, so they were the card's: the pace stays, and the scene is lowered to where it keeps up.
++  const heavy = readsOne(pacedPage({ flat: true, climbs: false }));
++  heavy.load(HZ60);
++  for (let g = 0; g < 10; g++) heavy.gesture(HZ60, 120, scene(30));
++  assert.ok(Math.abs(heavy.resolution.pace - HZ60) < 1e-6, `${heavy.resolution.pace}`); assert.equal(heavy.moving.at(-1), 0.7);
++  // The same timer, Sharper while moving on ordinary frames, a scene of 20 ms at half: frames at half and at 60% come
++  // two refreshes apart, at 70% three. Half against 60% is too few pixels fewer to tell a slower display by (69% of
++  // them), and taking these frames for one would let the timer hold 70% up at 20 a second. The pace stays.
++  const near = readsOne(pacedPage({ flat: false }));
++  near.load(HZ60);
++  for (let g = 0; g < 20; g++) near.gesture(HZ60, 180, scale => 20 * (scale / 0.5) ** 2);
++  assert.ok(Math.abs(near.resolution.pace - HZ60) < 1e-6, `${near.resolution.pace}`);
++  // The same timer on a 120 Hz screen, then a scene slow at any resolution (15 ms, and 15 ms more at full): frames at
++  // half and at 70% come three refreshes apart, and that may be taken for the pace; but a step whose frames come a
++  // refresh later still (85% and full, four) is late against it, as before, and the timer cannot hold it up.
++  const HZ120 = 1000 / 120, slowEverywhere = readsOne(pacedPage({ flat: false }));
++  slowEverywhere.load(HZ120);
++  for (let g = 0; g < 5; g++) slowEverywhere.gesture(HZ120, 240, scale => 2 * (scale / 0.5) ** 2);
++  const changed = slowEverywhere.took.length;
++  for (let g = 0; g < 10; g++) slowEverywhere.gesture(HZ120, 240, scale => 15 + 15 * scale * scale);
++  const after = slowEverywhere.took.slice(changed), later = after.filter(ms => ms > 3.5 * HZ120).length;
++  assert.ok(later < 0.02 * after.length, `${later} of ${after.length} moving frames four refreshes apart or more`);
++  // A changed scene keeps the pace learned (only another display, or the option switched, learns it afresh).
++  const kept = pacedPage({ flat: true });
++  kept.load(HZ60);
++  kept.resolution.scene(1, 1);
++  for (let g = 0; g < 4; g++) kept.gesture(HZ60, 120, scene(10));
++  for (let g = 0; g < 4; g++) kept.gesture(HZ30, 90, scene(10));
++  assert.ok(Math.abs(kept.resolution.pace - HZ30) < 1e-6);
++  kept.resolution.scene(1, 2);
++  assert.ok(Math.abs(kept.resolution.pace - HZ30) < 1e-6);
++  const from = kept.moving.length;
++  kept.gesture(HZ30, 90, scene(10));
++  assert.equal(belowFull(kept.moving.slice(from)), 0, 'its frames at 30 a second are not late');
++  kept.resolution.reset();
++  assert.equal(kept.resolution.pace, null);
++});
++
+ test('a timer that reads nothing, or too little, cannot hold the resolution up', () => {
+   // Zero is no reading: Auto's resolution, as with no timer.
+   const zero = paced();
+diff --git a/src/moving-resolution.ts b/src/moving-resolution.ts
+index 2b28652..65b6bac 100644
+--- a/src/moving-resolution.ts
++++ b/src/moving-resolution.ts
+@@ -32,6 +32,13 @@
+ // The step is kept from one drag to the next; a changed scene starts from the
+ // floor again (`scene`).
+ //
++// The display's pace is the shortest steady interval between frames seen. A
++// display or a browser that slows its pace mid-session (a power saver holding
++// the page to 30 a second on battery, a 165 Hz screen set to 60 Hz) would
++// otherwise have every frame taken as late from then on: it is learned slower
++// again, only where the card is timed and only on sustained evidence (see
++// PACE_FRAMES): never from a hitch, a change of scene, or the card's time alone.
++//
+ // Frames of flat colours (Matrix's pieces, Analysis's zones) go the other way
+ // about, by the owner's choice of 21 November 2026: a scene of them starts at
+ // FULL resolution while moving, as such frames were always drawn, and steps
+@@ -147,6 +154,19 @@ export const TRY_TIMED_FIRST_MS = 3000;
+  * wait that came before it (about three seconds of turning for the first; twice that after a try that failed): a
+  * hitch long afterwards is then a new matter, with the first wait again, not a failed try that doubles it. */
+ export const TRY_HELD_FRAMES = 90;
++/** The display's pace learned slower again (a power saver holding the page to 30 a second on battery, a 165 Hz screen
++ * set to 60 Hz), where the card is timed: moving frames one after another, each late against the pace learned and all
++ * at one steady interval (each within PACE_STEADY of the first), drawn at a step with about twice the floor's pixels
++ * or more (PACE_PIXELS; flat frames: at full) and then, once late frames had lowered it, at the floor for this many,
++ * came no sooner for half the pixels or fewer, while the card's own time at the floor left room (under PACE_ROOM of
++ * the interval). That interval is the display's pace: the step goes back to the highest the frames were drawn at.
++ * A hitch is too short to count, a scene the card is too slow for shows it in the card's time, and one that fewer
++ * pixels do bring sooner breaks the run; and a timer that reads too little cannot pass a frame for a slow display
++ * by itself, since the intervals must say so too. */
++export const PACE_FRAMES = 24;
++export const PACE_STEADY = 0.1;
++export const PACE_PIXELS = 0.52;
++export const PACE_ROOM = 0.5;
+ 
+ /** How flat frames are followed: whether their level may climb back (Sharper while moving is on, and the card is
+  * timed), and the page's own script time in the frame before this one, in ms. */
+@@ -206,6 +226,17 @@ export function createMovingResolution() {
+   // (Timed frames a try has held for.)
+   let triedKept = 0;
+   const waitNow = () => tryWait ?? (climbs ? TRY_TIMED_FIRST_MS : TRY_FIRST_MS);
++  // The display's pace learned slower (PACE_FRAMES): a run of late moving frames at one interval (`runAt`, its
++  // first), the highest step drawn in it, how many of them were drawn far above the floor and how many at it, and
++  // the card's times heard for frames at the floor meanwhile; the step the last frame was drawn at; and whether the
++  // card has been timed at all.
++  let runAt = NaN, runTop = -1, runFar = 0, runFloor = 0, drawnAt = -1, heard = false;
++  const runCards: number[] = [];
++  const endRun = () => { runAt = NaN; runTop = -1; runFar = 0; runFloor = 0; runCards.length = 0; };
++  // And once it has been: the pace learned so, and the display's beat as the frames showed it before (a frame that
++  // misses the slower pace by a refresh of that beat is late, though under SLOW_FACTOR of it: otherwise a timer that
++  // reads too little could hold up a step whose frames come a whole refresh later). Forgotten once frames come sooner.
++  let slower: number | null = null, beat: number | null = null;
+   let sceneA = NaN, sceneB = NaN;
+   // (A flat scene starts at full, and slow frames must not leave it there by passing for a slow display: until
+   // the display's pace has been seen it is taken for 60 a second, and never for slower than 30 a second. An
+@@ -218,11 +249,22 @@ export function createMovingResolution() {
+   // the refresh a frame of 16.7 ms is ready for. The same on a 60 Hz screen and slower; on a faster one, a frame
+   // that takes no longer than a 60 Hz frame is not late (on a 144 Hz screen it is shown at the third refresh).
+   const lateAfter = (paced: number) => flat ? Math.max(SLOW_FACTOR * paced, (Math.ceil(SLOWEST_PACE_MS / paced - 1e-6) + 0.5) * paced) : SLOW_FACTOR * paced;
++  // (With the pace learned slower, also half a beat of the display as it was before past that pace.)
++  const lateAt = (paced: number) => beat === null ? lateAfter(paced) : Math.min(lateAfter(paced), paced + beat / 2);
+   const top = () => steps.length - 1;
+   const move = (to: number) => { risen = flat && to > at; kept = 0; at = to; run = 0; unsampled = 0; slow = 0; over.length = 0; if (at === top()) why = null; };
+   const forgive = () => { patience = RAISE_RUN; tries = steps.map(() => 0); ceiling = steps.length - 1; gaveUp = null; lighter = 0; };
+   // (An ordinary scene starts from the floor; a flat one from full.)
+-  const settle = () => { move(flat ? top() : 0); forgive(); lastUnit = null; held = -Infinity; why = null; risen = false; passes.length = 0; since = -Infinity; tried = null; tryWait = null; };
++  const settle = () => { move(flat ? top() : 0); forgive(); lastUnit = null; held = -Infinity; why = null; risen = false; passes.length = 0; since = -Infinity; tried = null; tryWait = null; endRun(); drawnAt = -1; };
++  // (Far above the floor, for telling a slower display: about twice its pixels or more. A flat scene: at full.)
++  const far = (index: number) => flat ? index === top() : steps[0] * steps[0] <= PACE_PIXELS * steps[index] * steps[index];
++  // The display's pace is the run's: the step the frames were drawn at before late frames lowered it, and nothing held
++  // against the steps they gave up, or against the tries' waits.
++  const adopt = (interval: number) => {
++    const highest = runTop;
++    beat = pace ?? SLOWEST_PACE_MS; slower = interval; pace = interval; endRun();
++    move(highest); forgive(); held = -Infinity; risen = false; since = -Infinity; tried = null; tryWait = null;
++  };
+   const lower = (to: number, reason: Lowered) => {
+     // (A flat frame's step is never barred: its run only grows.)
+     if (flat) patience = Math.min(FLAT_LONGEST_RUN, patience * 2);
+@@ -269,6 +311,8 @@ export function createMovingResolution() {
+     get scale() { return steps[at]; },
+     /** The time a frame has, in ms: the display's own frame; null until its pace has been seen. A flat scene's: a 60 Hz frame, whatever the screen. */
+     get budget() { return budget(); },
++    /** The display's pace as the frames have shown it, in ms between frames; null until seen. */
++    get pace() { return pace; },
+     /** Timed frames in a row asked for before the next step up. */
+     get patience() { return patience; },
+     /** The highest resolution still tried (full, until a step has been given up TRIES times; always full for flat frames). */
+@@ -293,13 +337,16 @@ export function createMovingResolution() {
+         settle();
+       }
+       climbs = flatFrames?.climbs ?? false;
+-      const interval = last === null ? NaN : time - last, afterMoving = wasMoving;
++      const interval = last === null ? NaN : time - last, afterMoving = wasMoving, drawn = drawnAt;
+       last = time; wasMoving = moving;
++      let typical = 0;
+       if (interval > 0 && interval < 100) {
+         recent.push(interval);
+         if (recent.length > 3) recent.shift();
+-        const typical = recent.length === 3 ? [...recent].sort((a, b) => a - b)[1] : 0;
++        typical = recent.length === 3 ? [...recent].sort((a, b) => a - b)[1] : 0;
+         if (typical >= 2) pace = Math.min(pace ?? Infinity, typical);
++        // (Frames sooner than a pace learned slower: that pace is over.)
++        if (slower !== null && pace !== null && pace < (1 - PACE_STEADY) * slower) slower = beat = null;
+       } else recent.length = 0;
+       const paced = shown();
+       if (flat && moving && !afterMoving) {
+@@ -320,19 +367,33 @@ export function createMovingResolution() {
+         // another: the first of a drag, after a rest, has no interval to judge.)
+         // (A flat frame: one moving frame after another, however slow, short of a page that was hidden; and not
+         // where the page's own script before it accounts for the lateness.)
+-        else if (paced !== null && interval > lateAfter(paced) && (flat ? afterMoving && interval < LATE_MOST_MS : interval < 100)) {
+-          if (flat && interval - flatFrames!.script <= lateAfter(paced)) { /* The page's own work: nothing is counted. */ }
++        else if (paced !== null && interval > lateAt(paced) && (flat ? afterMoving && interval < LATE_MOST_MS : interval < 100)) {
++          if (flat && interval - flatFrames!.script <= lateAt(paced)) { /* The page's own work: nothing is counted. */ }
+           else if (++slow >= SLOW_FRAMES) lower(at - 1, { by: 'late' });
+         }
+         else slow = Math.max(0, slow - 0.5);
+       }
++      // (The display's pace learned slower: late moving frames one after another, at one steady interval, where the
++      // card is timed and the page's own work does not account for them, through a step far above the floor and
++      // then at the floor: PACE_FRAMES.)
++      if (heard && moving && afterMoving && drawn >= 0 && paced !== null && interval > lateAt(paced) && interval < 100 && !(flat && interval - flatFrames!.script <= lateAt(paced))) {
++        if (!(Math.abs(interval - runAt) <= PACE_STEADY * runAt)) { endRun(); runAt = interval; }
++        runTop = Math.max(runTop, drawn);
++        if (drawn === 0) runFloor++; else if (far(drawn)) runFar++;
++        const room = runCards.length > 0 && [...runCards].sort((a, b) => a - b)[runCards.length >> 1] < PACE_ROOM * runAt;
++        if (runFar >= SLOW_FRAMES && runFloor >= PACE_FRAMES && room && typical >= 2) adopt(typical);
++      } else endRun();
++      drawnAt = at;
+       return steps[at];
+     },
+     /** A moving frame the card timed: its time in ms, the resolution it was drawn at, and whether it was a flat
+      * frame (one of the other kind, asked for before the kind changed, says nothing). */
+     sample(ms: number, scale: number, flatFrame = false) {
+       if (!(ms >= NO_READING_MS) || flatFrame !== flat) return;
+-      unsampled = 0;
++      unsampled = 0; heard = true;
++      // (A frame at the floor while a run of late frames goes on: what the card took there, the latest PASSES_KEPT of
++      // them, for PACE_ROOM.)
++      if (runTop >= 0 && scale === steps[0]) { runCards.push(ms); if (runCards.length > PASSES_KEPT) runCards.shift(); }
+       const allowed = budget();
+       // (One drawn at another step, asked for before the step changed, says nothing about this one.)
+       if (allowed === null || scale !== steps[at]) return;
+@@ -363,6 +424,6 @@ export function createMovingResolution() {
+       sceneA = a; sceneB = b; settle();
+     },
+     /** Forget everything (the option switched, the display changed): the floor (a flat scene: full), and the pace learned again. */
+-    reset() { settle(); pace = null; last = null; wasMoving = false; recent.length = 0; },
++    reset() { settle(); pace = null; slower = beat = null; last = null; wasMoving = false; recent.length = 0; },
+   };
+ }
+-- 
+2.43.0
+
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 22:12:32 +0000
+Subject: [PATCH 2/4] Auto: frames the browser holds to 30 a second are not a
+ slow card, and are not stored for good
+
+Under Auto, every moving frame slower than 22 ms counted as slow, whatever
+held it. When Chrome's Energy Saver held the page to 30 a second on
+battery, Auto stepped down to 75%, then half, within a second of turning,
+and stored half for good, though the card had time to spare: back on
+mains the next day, turning stayed at half until Full and then Auto were
+chosen again. The traced occlusion kept while moving was given up for the
+session in the same way.
+
+Now, where the browser times the card, slow frames that come steadily
+while the card's own time leaves room are tried as before, a dozen frames
+a level, but for this session only. Where a lower level brings the frames
+sooner they were the card's after all (a timer can read too little), and
+that level is stored as it would have been. Where even half resolution
+brings them no sooner, Auto goes back to where it was, stores nothing,
+and takes their interval for the browser's pace until frames come sooner
+again. The traced occlusion while moving takes that pace too: frames that
+keep to it are not too slow, and when it is found or lost each resolution
+is judged afresh. A card whose own time explains its frames steps down and
+is stored exactly as before; without the timer, and under Full and
+Smoothest, nothing changes.
+
+Simulated: at 30 a second from the start, or after 60, a light card now
+stays in full and stores nothing (it stored half); a card with no room at
+full stores one level, not two. At 60, 120, 144, 165 and 240 Hz, 672
+sessions through the old and new code, timer or not, gave the same
+numbers; the only ones that differ are at 30 a second with a timed card.
+In 700 more at one refresh rate with a change of scene mid-session, the
+resolution of every moving frame and the level stored are the same; where
+the card's latest timed frames were the lighter scene's, the level is
+written a dozen frames later.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ scripts/motion-quality.test.mjs | 85 ++++++++++++++++++++++++++++++
+ scripts/occlusion-pass.test.mjs | 29 +++++++++++
+ src/ambient-occlusion.ts        |  5 +-
+ src/main.ts                     | 10 +++-
+ src/motion-quality.ts           | 92 +++++++++++++++++++++++++++++----
+ src/occlusion-pass.ts           | 21 +++++---
+ 6 files changed, 223 insertions(+), 19 deletions(-)
+
+diff --git a/scripts/motion-quality.test.mjs b/scripts/motion-quality.test.mjs
+index f744cfc..9df052a 100644
+--- a/scripts/motion-quality.test.mjs
++++ b/scripts/motion-quality.test.mjs
+@@ -103,3 +103,88 @@ test('keeping ambient occlusion while moving draws moving frames like still ones
+   const smooth = createMotionQuality({ mode: () => 'smooth', aoWhileMoving: () => true });
+   assert.deepEqual(move(smooth, 0, 5, 16.7).frame, { scale: MOTION_SCALES.at(-1), ao: true });
+ });
++
++// Where the card is timed (the browser's own timer: both of the owner's machines), Auto hears the card's time for
++// moving frames, as the frame loop in main.ts hands it over: every ninth frame is timed whole, its time back two
++// frames later. Each frame is shown at the next refresh it is ready for. `card(scale)`: what a frame takes on the
++// card; `reads`: what the timer says it took.
++const HZ30 = 1000 / 30, HZ60 = 1000 / 60, HZ165 = 1000 / 165;
++function timedPage({ timer = true, reads = ms => ms, level = 0 } = {}) {
++  const stored = [], told = [];
++  const motion = createMotionQuality({ mode: () => 'auto', level, onLevel: (to, keep) => { told.push(to); if (keep !== false) stored.push(to); } });
++  const page = { motion, stored, told, time: 0, turn: 0, waiting: [], moving: [] };
++  page.frame = (moving, pace, card, script = 0.4) => {
++    page.waiting = page.waiting.filter(due => { if (due.turn > page.turn) return true; motion.sample?.(due.ms); return false; });
++    const { scale } = motion.frame(page.time, moving, script);
++    const ms = card(moving ? scale : 1);
++    if (timer && moving && page.turn % 9 === 0) page.waiting.push({ turn: page.turn + 2, ms: reads(ms) });
++    if (moving) page.moving.push(scale);
++    page.turn++;
++    page.time += pace * Math.max(1, Math.ceil((script + ms) / pace - 1e-9));
++  };
++  // The page opens and refines at rest; then turns of two seconds, each with its settled frame and a moment at rest.
++  page.open = pace => { for (let i = 0; i < 30; i++) page.frame(false, pace, () => 1); };
++  page.turns = (pace, count, card) => {
++    for (let g = 0; g < count; g++) {
++      for (let i = 0; i < Math.round(2000 / pace); i++) page.frame(true, pace, card);
++      page.time += 120; for (let i = 0; i < 13; i++) page.frame(false, pace, card);
++      page.time += 1500;
++    }
++  };
++  return page;
++}
++// A light card (5 ms at full), as the owner's everyday scenes are; one whose cost is its pixels.
++const light = scale => 5 * scale * scale, pixels = full => scale => full * scale * scale;
++
++test('frames the browser holds to 30 a second, while the card has room, are not slow: Auto finds that lower resolutions bring them no sooner, goes back to full, and stores nothing', () => {
++  // Chrome's Energy Saver on battery: from the start, or after a spell at 60 a second.
++  for (const [label, before] of [['30 a second from the start', 0], ['60 a second, then 30', 10]]) {
++    const page = timedPage();
++    page.open(before ? HZ60 : HZ30);
++    page.turns(HZ60, before, light);
++    page.turns(HZ30, 20, light);
++    assert.equal(page.motion.level, 0, label); assert.equal(page.motion.movingScale, 1, label);
++    assert.deepEqual(page.stored, [], `${label}: nothing stored`);
++    // (The steps below were tried in the first turn at 30 a second, a dozen frames each, and given back.)
++    assert.deepEqual(page.told, [1, 2, 0], label);
++    const below = page.moving.filter(scale => scale < 1).length;
++    assert.ok(below > 0 && below <= 3 * 12 + 2, `${label}: ${below} moving frames below full`);
++    assert.ok(Math.abs(page.motion.pace - HZ30) < 1e-6, `${label}: the browser's pace found`);
++  }
++  // The next day at 60 a second, from what was stored: full. (Before, half was stored and kept for good.)
++  const next = timedPage({ level: 0 });
++  next.open(HZ60); next.turns(HZ60, 5, light);
++  assert.equal(next.motion.movingScale, 1);
++  // Back at 60 a second in the same session: the pace found is forgotten once frames come sooner.
++  const back = timedPage();
++  back.open(HZ30); back.turns(HZ30, 3, light); back.turns(HZ60, 2, light);
++  assert.equal(back.motion.pace, null);
++  // A card with no room even at 30 a second (25 ms at full) is still the card's: a level down, stored, as before;
++  // and from there the browser's pace, found the same way, is kept for this session only.
++  const heavy = timedPage();
++  heavy.open(HZ30); heavy.turns(HZ30, 10, pixels(25));
++  assert.deepEqual(heavy.stored, [1]); assert.equal(heavy.motion.level, 1);
++});
++
++test('a card too slow for its frames steps Auto down within the same dozen frames and stores the level, timer or not, as before', () => {
++  for (const [label, pace, card] of [['60 Hz, 25 ms at full', HZ60, pixels(25)], ['60 Hz, 25 ms at any resolution', HZ60, () => 25], ['165 Hz, 30 ms at full', HZ165, pixels(30)], ['60 Hz, 120 ms at full', HZ60, pixels(120)]]) {
++    const untimed = timedPage({ timer: false }), timed = timedPage();
++    for (const page of [untimed, timed]) { page.open(pace); page.turns(pace, 10, card); }
++    assert.ok(untimed.stored.length > 0, `${label}: it steps down`);
++    assert.deepEqual(timed.moving, untimed.moving, `${label}: the same resolution at every moving frame`);
++    assert.deepEqual(timed.stored, untimed.stored, `${label}: the same levels stored`);
++    assert.equal(timed.motion.pace, null, label);
++  }
++});
++
++test('a timer that reads too little cannot hold Auto up: where a lower resolution brings frames sooner they were the card\'s, and Auto steps down and stores the level as before', () => {
++  // The card takes 30 ms at full (pixels), or 20; the timer says 1 ms. Down at the same frames as before, tried for
++  // this session at first; once a level brings the frames sooner, it is stored, as it was.
++  for (const [label, card] of [['30 ms at full', pixels(30)], ['20 ms at full', pixels(20)]]) {
++    const untimed = timedPage({ timer: false }), misread = timedPage({ reads: () => 1 });
++    for (const page of [untimed, misread]) { page.open(HZ60); page.turns(HZ60, 10, card); }
++    assert.deepEqual(misread.moving, untimed.moving, `${label}: the same resolution at every moving frame`);
++    assert.ok(untimed.stored.length > 0); assert.equal(misread.stored.at(-1), untimed.stored.at(-1), `${label}: the same level stored`);
++    assert.equal(misread.motion.pace, null, label);
++  }
++});
+diff --git a/scripts/occlusion-pass.test.mjs b/scripts/occlusion-pass.test.mjs
+index 8f4cf67..f15d5fe 100644
+--- a/scripts/occlusion-pass.test.mjs
++++ b/scripts/occlusion-pass.test.mjs
+@@ -609,6 +609,35 @@ test('moving views trace where they keep up: a probation at each resolution whil
+   assert.equal(switched.allowed(.25), true);
+ });
+ 
++// The browser holding frames to a slower pace (Chrome's Energy Saver: 30 a second on battery), as Auto's resolution
++// while moving finds it where the card is timed (motion-quality.ts `pace`): traced frames at that pace are not too
++// slow, since the field's would come no sooner. Without that pace, as before.
++test('moving views\' traced occlusion is not given up for frames held to the browser\'s own pace, once Auto has found it; without it, as before', () => {
++  const HZ30 = 1000 / 30, HZ60 = 1000 / 60;
++  const gesture = (trace, interval, frames, from, scale, pace) => { for (let i = 0; i < frames; i++) trace.frame(from + i * interval, true, scale, pace); };
++  // No pace found (no timer, or Full or Smoothest): 30 a second is too slow, as before.
++  const plain = createMovingTrace();
++  gesture(plain, HZ30, 40, 0, .5);
++  assert.equal(plain.allowed(.5), false);
++  // At the browser's pace: traced on.
++  const held = createMovingTrace();
++  gesture(held, HZ30, 40, 0, .5, HZ30);
++  assert.equal(held.allowed(.5), true); assert.equal(held.probing(.5), false);
++  // Slower than that pace (tracing itself makes the frames miss it): given up, as before.
++  const slower = createMovingTrace();
++  gesture(slower, 2 * HZ30, 40, 0, .5, HZ30);
++  assert.equal(slower.allowed(.5), false);
++  // Given up before the pace was found (the first turns at 30 a second): tried again once it is, and kept.
++  const later = createMovingTrace();
++  gesture(later, HZ30, 10, 0, 1);
++  assert.equal(later.allowed(1), false);
++  gesture(later, HZ30, 10, 1e5, 1, HZ30);
++  assert.equal(later.allowed(1), true); assert.equal(later.probing(1), false);
++  // Back on mains, the pace forgotten: judged afresh against the usual mark. Tracing too slow for it is given up again.
++  gesture(later, 2 * HZ60, 10, 2e5, 1, null);
++  assert.equal(later.allowed(1), false);
++});
++
+ // Stats → GPU work by pass: a frame times one stage on the graphics card
+ // (OcclusionPass.timing), the card timing one stretch at a time; each stage
+ // brackets its own draws and no others, and a stage the frame does not draw
+diff --git a/src/ambient-occlusion.ts b/src/ambient-occlusion.ts
+index a6540b6..72536d3 100644
+--- a/src/ambient-occlusion.ts
++++ b/src/ambient-occlusion.ts
+@@ -30,6 +30,9 @@ export function createAmbientOcclusion(
+     worldSpace?: (strength: number, radius: number, power: number) => void;
+     /** The setting for resolution while moving, which also sets the traced occlusion's (createTracedResolution). */
+     motionMode?: () => 'auto' | 'full' | 'smooth';
++    /** The browser's own pace, where Auto's resolution while moving has found that it holds frames slower than the
++     * card needs (motion-quality.ts `pace`): traced moving frames at it are not too slow (createMovingTrace). */
++    movingPace?: () => number | null;
+     /** Cast shadows for this frame (drawn by depthExtra.shadow), or none: read each frame, as the light may turn with the view.
+      * `always`: whether or not shadows are on (a render's shadow pass). */
+     shadow?: (always?: boolean) => ShadowSettings | null;
+@@ -246,7 +249,7 @@ export function createAmbientOcclusion(
+       const tracedMoving = traced && !still && enabled;
+       if (!still) movingScale = scale;
+       probing = tracedMoving && movingTrace.probing(scale);
+-      movingTrace.frame(performance.now(), tracedMoving && moving, scale);
++      movingTrace.frame(performance.now(), tracedMoving && moving, scale, options.movingPace?.() ?? null);
+       mode = !enabled || !ao ? 'none' : traced ? 'traced' : worldSpace ? 'field' : 'screen'; stillLast = still;
+       const fieldStrength = worldSpace && !traced && enabled && ao ? strength * fade : 0, fieldRadius = spread * RADIUS_MULTIPLIER, fieldPower = full.ao.power;
+       options.worldSpace?.(fieldStrength, fieldRadius, fieldPower);
+diff --git a/src/main.ts b/src/main.ts
+index 7c71bd7..8455361 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -203,7 +203,11 @@ async function main() {
+     window.addEventListener(type, pageWork.begin, { capture: true, passive: true });
+     window.addEventListener(type, pageWork.end, { passive: true });
+   }
++  // (Auto's resolution while moving hears the moving frames timed whole as well, motion-quality.ts: the card's own time
++  // says whether frames that come slowly are the card's. Set once Auto is made, below.)
++  let autoHears: ((ms: number, scale?: number) => void) | null = null;
+   const gpuTimer = createGPUTimer(renderer.getContext(), (label, ms, scale) => {
++    if (label === 'moving') autoHears?.(ms, scale);
+     if (label === 'moving' && scale !== undefined) sharper.sample(ms, Math.abs(scale), scale < 0);
+     else if (label === 'moving composite') sharper.composite(ms);
+   });
+@@ -3187,7 +3191,7 @@ async function main() {
+       occlude: (target, camera, stage, o) => raymarch.drawOcclusion(target, camera, stage, o),
+       shadow: (target, camera, o) => raymarch.drawShadow(target, camera, o) },
+     worldSpace: (strength, radius, power) => raymarch.setOcclusion(strength, radius, power),
+-    motionMode: () => motionMode,
++    motionMode: () => motionMode, movingPace: () => motion.pace,
+     shadow: always => light && sdfDisplayOn() && raymarch.shown ? light.shadow(view.camera, always) : null });
+   // ?ao=only shows the occlusion alone: a look at what it adds.
+   if (new URLSearchParams(location.search).get('ao') === 'only') ambientOcclusion.setOutput('occlusion');
+@@ -3496,9 +3500,11 @@ async function main() {
+   gpuPreview.checked = stored('esper-gpu-preview-v1') === 'on';
+   gpuPreview.onchange = () => { store('esper-gpu-preview-v1', gpuPreview.checked ? 'on' : 'off'); invalidate(); };
+   let previewing = false;
++  // (A level learned while the card's own time showed room is for this session only: not stored.)
+   const motion = createMotionQuality({ mode: () => motionMode, level: Number(stored('esper-motion-level-v1')) || 0,
+     aoWhileMoving: () => motionAO.checked,
+-    onLevel: level => { store('esper-motion-level-v1', String(level)); syncMotion(); } });
++    onLevel: (level, keep) => { if (keep) store('esper-motion-level-v1', String(level)); syncMotion(); } });
++  autoHears = (ms, scale) => motion.sample(ms, scale);
+   // Sharper while moving (Settings → Performance, moving-resolution.ts): where Auto has settled below full
+   // resolution and the browser times the graphics card, moving frames are drawn at the step that time
+   // allows, never below Auto's. Full and Smoothest stay as chosen.
+diff --git a/src/motion-quality.ts b/src/motion-quality.ts
+index 0734c4d..29223c8 100644
+--- a/src/motion-quality.ts
++++ b/src/motion-quality.ts
+@@ -10,6 +10,20 @@
+ // interval over FRAME_BUDGET_MS) and the page's own script is not the reason,
+ // the next level down is used. It never goes up again by itself, since a
+ // display's refresh rate hides spare time; Full resets it.
++//
++// Where the browser times the graphics card (`sample`), slow frames that come
++// steadily while the card's own time shows room (ROOM) are held by something
++// else, most often the browser itself (Chrome's Energy Saver holds a page to
++// 30 frames a second on battery), and fewer pixels cannot bring them sooner.
++// The levels below are still tried at once, a dozen frames each as before, but
++// for this session only: where one brings the frames sooner, they were the
++// card's after all (a timer can read too little), and that level is stored as
++// it would have been. Should even half resolution bring them no sooner, Auto
++// goes back to where it was, stores nothing, and takes the frames' interval
++// for the browser's pace (`pace`): frames at it are not slow until frames come
++// sooner again. A card too slow for its frames shows it in its own time, and
++// steps down and is stored exactly as before; without the timer, all is as it
++// was.
+ 
+ export type MotionMode = 'auto' | 'full' | 'smooth';
+ /** Render scale while moving, by level: full, three quarters, half. */
+@@ -19,6 +33,18 @@ export const SETTLE_MS = 120;
+ const FRAME_BUDGET_MS = 22;
+ const SCRIPT_BUDGET_MS = 12;
+ const WINDOW = 12;
++/** Where the card is timed: slow frames are the card's when its time and the page's script for a frame come to at
++ * least this share of the interval between frames (of the browser's pace, once found). A wide margin: a timer can
++ * read too little, and the owner's Adreno reads nearly as much at half resolution as at full. */
++const ROOM = 0.5;
++/** Frames at a lower resolution came no sooner, or at the browser's pace: within this share of the interval. */
++const STEADY = 0.1;
++/** A card's reading under this is no reading. */
++const NO_READING_MS = 0.05;
++/** The card's latest times kept at a level (the middle one is used). */
++const CARDS_KEPT = 3;
++/** Slow frames came steadily: the latest this many (the fewest that make a window's middle slow). */
++const STEADY_LATEST = WINDOW / 2;
+ 
+ export type MotionFrame = {
+   /** Render scale for this frame (1 = full quality). */
+@@ -30,7 +56,9 @@ export type MotionFrame = {
+ };
+ 
+ export function createMotionQuality(options: {
+-  mode: () => MotionMode; level?: number; onLevel?: (level: number) => void;
++  mode: () => MotionMode; level?: number;
++  /** A new level: `keep` false where it is for this session only (learned while the card's own time showed room). */
++  onLevel?: (level: number, keep: boolean) => void;
+   /** Keep ambient occlusion while moving (off by default). */
+   aoWhileMoving?: () => boolean;
+ }) {
+@@ -38,13 +66,33 @@ export function createMotionQuality(options: {
+   let lastMoving = -Infinity, lastFrame: number | null = null, intervals: number[] = [];
+   const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1];
+   const effective = (mode: MotionMode) => mode === 'full' ? 0 : mode === 'smooth' ? MOTION_SCALES.length - 1 : level;
++  const bottom = MOTION_SCALES.length - 1;
++  // Where the card is timed: the page's script for each frame of the window, and the card's latest times heard at
++  // this level. A try of the levels below (`probe`: the level it began from, and the interval there); the browser's
++  // pace, once found.
++  let scripts: number[] = [];
++  const cards: number[] = [];
++  let probe: { from: number; interval: number } | null = null, paced: number | null = null;
++  const step = (to: number, keep: boolean) => { level = to; intervals = []; scripts = []; cards.length = 0; options.onLevel?.(level, keep); };
++  // (Whether the card's latest times at this level, with the page's script, left room in frames this far apart.)
++  const roomIn = (interval: number) => cards.length > 0 && median(cards) + median(scripts) < ROOM * interval;
+   return {
+     /** The level Auto has learned (0 = full resolution while moving). */
+     get level() { return level; },
+     /** The scale used while moving under the current mode. */
+     get movingScale() { return MOTION_SCALES[effective(options.mode())]; },
++    /** The browser's pace, in ms between frames, where Auto has found that it holds frames slower than the card needs
++     * (frames at it are not slow); null where not found, and under Full and Smoothest. */
++    get pace() { return options.mode() === 'auto' ? paced : null; },
+     /** Forget what Auto learned. */
+-    reset() { level = 0; intervals = []; options.onLevel?.(level); },
++    reset() { probe = null; paced = null; step(0, true); },
++    /** A moving frame the graphics card timed whole, where the browser times it: its time in ms, and the resolution it
++     * was drawn at where the page says (one drawn at another, sharper or of flat colours, below zero, is not Auto's). */
++    sample(ms: number, scale?: number) {
++      if (!(ms >= NO_READING_MS) || scale !== undefined && scale !== MOTION_SCALES[level]) return;
++      cards.push(ms);
++      if (cards.length > CARDS_KEPT) cards.shift();
++    },
+     /**
+      * Called for each frame drawn: its time, whether the view is moving (a
+      * camera change or a gesture), the script time the previous frame took,
+@@ -53,16 +101,40 @@ export function createMotionQuality(options: {
+      */
+     frame(time: number, moving: boolean, scriptMs = 0, measured = true): MotionFrame {
+       const mode = options.mode();
++      // (Under Full and Smoothest nothing is learned, and frames are drawn at another resolution than Auto's level.)
++      if (mode !== 'auto') { probe = null; cards.length = 0; }
+       if (moving) {
+-        // Consecutive moving frames measure the level in use.
+-        if (lastFrame !== null && mode === 'auto' && level < MOTION_SCALES.length - 1) {
+-          if (scriptMs < SCRIPT_BUDGET_MS && measured) intervals.push(time - lastFrame);
+-          if (intervals.length > WINDOW) intervals.shift();
++        // Consecutive moving frames measure the level in use (and, while the levels below are tried, the lowest too).
++        if (lastFrame !== null && mode === 'auto' && (level < bottom || probe !== null)) {
++          if (scriptMs < SCRIPT_BUDGET_MS && measured) { intervals.push(time - lastFrame); scripts.push(scriptMs); }
++          if (intervals.length > WINDOW) { intervals.shift(); scripts.shift(); }
+           // A dozen frames decide; four decide when they are far too slow.
+-          const slow = intervals.length >= WINDOW && median(intervals) > FRAME_BUDGET_MS
+-            || intervals.length >= 4 && median(intervals) > 3 * FRAME_BUDGET_MS;
+-          if (slow) {
+-            level++; intervals = []; options.onLevel?.(level);
++          const typical = intervals.length ? median(intervals) : 0, full = intervals.length >= WINDOW;
++          const farTooSlow = intervals.length >= 4 && typical > 3 * FRAME_BUDGET_MS, decided = full || farTooSlow;
++          const slow = full && typical > FRAME_BUDGET_MS || farTooSlow;
++          // (The browser's pace found: forgotten once frames come sooner. A try of the levels below: frames that came
++          // sooner there, or are no longer slow, or whose card's time there leaves no room, were the card's after all
++          // (its time read too little, or the frames timed before were another scene's); the level is stored, as it
++          // would have been, and Auto goes on as before.)
++          if (paced !== null && full && typical < (1 - STEADY) * paced) paced = null;
++          if (probe && decided && (typical < (1 - STEADY) * probe.interval || !slow || cards.length > 0 && !roomIn(probe.interval))) { probe = null; options.onLevel?.(level, true); }
++          if (probe) {
++            // No sooner: the next level down, for this session. At half, where the card's time there still leaves room,
++            // back to where the try began, the browser's pace found; with no time heard there, as before.
++            if (decided) {
++              if (level < bottom) step(level + 1, false);
++              else if (roomIn(probe.interval)) { const from = probe.from; paced = probe.interval; probe = null; step(from, false); }
++              else { probe = null; options.onLevel?.(level, true); }
++            }
++          } else if (slow) {
++            // Slow frames: the card's, unless its own time (where the browser times it) showed room, and the latest of
++            // them came steadily, as a pace does (a card's frames that only now and then miss a refresh come at mixed
++            // intervals, and the one frame in several that is timed may be a quick one). The latest: those that made
++            // the window slow, not the quicker ones before a pace that has just slowed.
++            const steady = intervals.slice(-STEADY_LATEST).every(ms => Math.abs(ms - typical) <= STEADY * typical);
++            const room = steady && roomIn(paced ?? typical);
++            if (!room) step(level + 1, true);
++            else if (paced === null || typical > (1 + STEADY) * paced) { probe = { from: level, interval: typical }; step(level + 1, false); }
+           }
+         }
+         lastMoving = time; lastFrame = time;
+diff --git a/src/occlusion-pass.ts b/src/occlusion-pass.ts
+index 35e8ca3..ed1da73 100644
+--- a/src/occlusion-pass.ts
++++ b/src/occlusion-pass.ts
+@@ -161,13 +161,18 @@ export function createTracedResolution() {
+  * count toward Auto's resolution while moving (motion-quality.ts), so tracing
+  * found too slow leaves it as it was; should the field's frames be slow too,
+  * the lower resolution Auto then picks has a probation of its own
+- * (createMovingTrace). */
++ * (createMovingTrace). Where Auto has found that the browser holds frames to
++ * a slower pace of its own (motion-quality.ts `pace`: Chrome's Energy Saver,
++ * 30 a second on battery), traced frames that keep to that pace are not too
++ * slow, the field's coming no sooner; and when that pace is found, or lost,
++ * every resolution is judged afresh. */
+ export const TRACED_MOVING_BUDGET_MS = 22;
+ export const TRACED_PROBATION = 8;
+ export function createMovingTrace() {
+   // The resolutions while moving at which tracing came too slowly (it is
+-  // allowed below the lowest of them) and kept up (no probation there or below).
+-  let slowAt = Infinity, keptUpAt = 0, measuring = 0, last = -1;
++  // allowed below the lowest of them) and kept up (no probation there or below);
++  // and the browser's pace they were judged by.
++  let slowAt = Infinity, keptUpAt = 0, measuring = 0, last = -1, judgedBy: number | null = null;
+   let intervals: number[] = [];
+   const probing = (scale: number) => scale < slowAt && scale > keptUpAt;
+   return {
+@@ -180,16 +185,20 @@ export function createMovingTrace() {
+      * traced (moving as Auto measures it: a camera change or a gesture, not a
+      * frame settling after one), and the resolution while moving. The time
+      * between consecutive such frames is measured; a change of resolution
+-     * starts the probation over.
++     * starts the probation over. `pace`: the browser's own pace, where Auto
++     * has found it (null: none).
+      */
+-    frame(time: number, tracedMoving: boolean, scale: number) {
++    frame(time: number, tracedMoving: boolean, scale: number, pace: number | null = null) {
++      if (pace !== judgedBy) { judgedBy = pace; slowAt = Infinity; keptUpAt = 0; measuring = 0; intervals = []; last = -1; }
+       if (!tracedMoving || !probing(scale)) { last = -1; return; }
+       if (scale !== measuring) { measuring = scale; intervals = []; last = -1; }
+       if (last >= 0) intervals.push(time - last);
+       last = time;
+       if (intervals.length < 4) return;
+       const typical = [...intervals].sort((a, b) => a - b)[intervals.length >> 1];
+-      if (intervals.length >= TRACED_PROBATION && typical > TRACED_MOVING_BUDGET_MS || typical > 3 * TRACED_MOVING_BUDGET_MS) slowAt = scale;
++      // (Frames that keep to the browser's pace, within a tenth of it, are not too slow.)
++      const budget = pace === null ? TRACED_MOVING_BUDGET_MS : Math.max(TRACED_MOVING_BUDGET_MS, 1.1 * pace);
++      if (intervals.length >= TRACED_PROBATION && typical > budget || typical > 3 * TRACED_MOVING_BUDGET_MS) slowAt = scale;
+       else if (intervals.length >= TRACED_PROBATION) keptUpAt = scale;
+       else return;
+       intervals = []; last = -1;
+-- 
+2.43.0
+
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 03:08:09 +0000
+Subject: [PATCH 3/4] Auto: frames the browser holds back step down as before,
+ but are not stored
+
+Round 1 had Auto try the levels below at once and, where even half
+resolution brought frames no sooner, go back to full and store nothing. Its
+checker found that unsound. With a heavy scene and a timer that reads too
+little, the try could end at half and step on to a level that does not
+exist: it was stored, and Settings read "NaN% resolution while moving". One
+frame that missed its slot undid it and stored half for good. Frames on five
+refreshes and six in turn (Energy Saver on the 165 Hz handheld) defeated it.
+And going back to full under a battery saver draws four times the pixels on
+battery, which is the owner's choice to make, not ours.
+
+Now Auto steps down at exactly the frames it always did, whatever the pace,
+and stays where it stepped to for the session. Only what is stored changes.
+Where the card's own time left room, the level is held for this session
+only, and the first dozen frames at the level below tell: where they come
+sooner, the frames were the card's after all (a timer can read too little)
+and the level is stored as before; where they come no sooner, nothing is
+stored. The frames' typical interval leaves the odd one or two at either
+end out, so a frame that missed its slot does not count, and frames on five
+refreshes and six in turn are taken at their mean. Auto never steps below
+half. Without the card's time, and wherever its time shows no room, it
+stores exactly as before. Settings says such a level is for now and not
+remembered, and why, instead of "learned on this computer".
+
+The traced occlusion kept while moving no longer takes a pace from Auto
+(round 1's movingPace is gone): under a battery saver it is given up for
+the session, as before, and that was never stored.
+
+Round 1's three tests of Auto are changed where this changes the outcome:
+under the saver Auto now ends at half, held, not back at full; the browser's
+pace is no longer kept, so those checks are gone; and a heavy card at 30 a
+second keeps half rather than going back to 75%. Its test of the traced
+occlusion is removed with the pace it tested.
+
+Simulated, Auto alone against batch 8 (the checker's page model, 1408
+sessions at one refresh rate): every moving frame is drawn at the same
+resolution in all of them, and no level passes half. What is stored differs
+in 88, all with a timer that reads a third of the card's time or 1 ms: in
+16 the same level ends up stored, without the step on the way; in 72, a
+card about as slow at every resolution as at full, nothing is stored, as it
+cannot be told from the browser's pace when the timer reads so little, and
+the next session learns it again within a second. In round 1's own 672
+sessions no frame differs; at one refresh rate, stored levels differ only in
+3, which end at the same level. Under Energy Saver, at 60 Hz and on the
+165 Hz screen both ways, with one frame in thirty missing its slot and
+timestamps 0.3 ms off, nothing is stored in any session.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ scripts/motion-quality.test.mjs | 186 +++++++++++++++++++++++---------
+ scripts/occlusion-pass.test.mjs |  29 -----
+ src/ambient-occlusion.ts        |   5 +-
+ src/main.ts                     |   6 +-
+ src/motion-quality.ts           | 118 ++++++++++----------
+ src/occlusion-pass.ts           |  21 ++--
+ 6 files changed, 201 insertions(+), 164 deletions(-)
+
+diff --git a/scripts/motion-quality.test.mjs b/scripts/motion-quality.test.mjs
+index 9df052a..ae8ca65 100644
+--- a/scripts/motion-quality.test.mjs
++++ b/scripts/motion-quality.test.mjs
+@@ -104,31 +104,47 @@ test('keeping ambient occlusion while moving draws moving frames like still ones
+   assert.deepEqual(move(smooth, 0, 5, 16.7).frame, { scale: MOTION_SCALES.at(-1), ao: true });
+ });
+ 
++// (A fixed sequence, the same every run.)
++function noise(seed = 1) { let state = seed; return () => { state = (state * 1664525 + 1013904223) >>> 0; return state / 2 ** 32; }; }
+ // Where the card is timed (the browser's own timer: both of the owner's machines), Auto hears the card's time for
+ // moving frames, as the frame loop in main.ts hands it over: every ninth frame is timed whole, its time back two
+-// frames later. Each frame is shown at the next refresh it is ready for. `card(scale)`: what a frame takes on the
+-// card; `reads`: what the timer says it took.
+-const HZ30 = 1000 / 30, HZ60 = 1000 / 60, HZ165 = 1000 / 165;
+-function timedPage({ timer = true, reads = ms => ms, level = 0 } = {}) {
++// frames later. Each frame is shown at the next refresh it is ready for; under a power saver (Chrome's Energy Saver
++// holds a page to 30 a second on battery), at the next of the saver's slots it is ready for: `every`, a slot at the
++// first refresh 33.3 ms or more after the frame before (on a 165 Hz screen, every sixth refresh), or `schedule`, a
++// slot every 33.3 ms at the refresh nearest it (on a 165 Hz screen, five refreshes and six in turn). `card(scale)`:
++// what a frame takes on the card; `reads`: what the timer says it took; `wobble`: the most the time the page is told
++// is off by; `held(turn)`: what holds a frame up besides (a frame that misses its slot).
++const HZ30 = 1000 / 30, HZ60 = 1000 / 60, HZ120 = 1000 / 120, HZ165 = 1000 / 165;
++function timedPage({ timer = true, reads = ms => ms, level = 0, refresh = HZ60, saver = null, wobble = 0, held = () => 0, seed = 1 } = {}) {
+   const stored = [], told = [];
+   const motion = createMotionQuality({ mode: () => 'auto', level, onLevel: (to, keep) => { told.push(to); if (keep !== false) stored.push(to); } });
+-  const page = { motion, stored, told, time: 0, turn: 0, waiting: [], moving: [] };
+-  page.frame = (moving, pace, card, script = 0.4) => {
++  const random = noise(seed);
++  // (Time in refreshes since the page opened: frames are shown on them.)
++  let at = 0;
++  const page = { motion, stored, told, turn: 0, waiting: [], moving: [], refresh, saver };
++  const slot = k => Math.round(k * HZ30 / page.refresh);
++  page.frame = (moving, card, script = 0.4) => {
+     page.waiting = page.waiting.filter(due => { if (due.turn > page.turn) return true; motion.sample?.(due.ms); return false; });
+-    const { scale } = motion.frame(page.time, moving, script);
++    const { scale } = motion.frame(at * page.refresh + (wobble ? (2 * random() - 1) * wobble : 0), moving, script);
+     const ms = card(moving ? scale : 1);
+     if (timer && moving && page.turn % 9 === 0) page.waiting.push({ turn: page.turn + 2, ms: reads(ms) });
+     if (moving) page.moving.push(scale);
++    // (Ready after its script, the card's time and what held it up; shown at the next refresh, or saver's slot, it is ready for.)
++    const ready = at + Math.max(1, Math.ceil((script + ms + held(page.turn)) / page.refresh - 1e-9));
++    if (page.saver === 'every') at = Math.max(ready, at + Math.ceil(HZ30 / page.refresh - 1e-6));
++    else if (page.saver === 'schedule') { let k = Math.floor(at * page.refresh / HZ30); while (slot(k) <= at || slot(k) < ready) k++; at = slot(k); }
++    else at = ready;
+     page.turn++;
+-    page.time += pace * Math.max(1, Math.ceil((script + ms) / pace - 1e-9));
+   };
+-  // The page opens and refines at rest; then turns of two seconds, each with its settled frame and a moment at rest.
+-  page.open = pace => { for (let i = 0; i < 30; i++) page.frame(false, pace, () => 1); };
+-  page.turns = (pace, count, card) => {
++  // The page opens and refines at rest; then turns of `frames` moving frames (two seconds at 30 a second), each with
++  // its settled frame and a moment at rest.
++  page.open = () => { for (let i = 0; i < 30; i++) page.frame(false, () => 1); };
++  page.rest = ms => { at += Math.ceil(ms / page.refresh); };
++  page.turns = (count, card, frames = Math.round(2000 / Math.max(page.refresh, page.saver ? HZ30 : 0))) => {
+     for (let g = 0; g < count; g++) {
+-      for (let i = 0; i < Math.round(2000 / pace); i++) page.frame(true, pace, card);
+-      page.time += 120; for (let i = 0; i < 13; i++) page.frame(false, pace, card);
+-      page.time += 1500;
++      for (let i = 0; i < frames; i++) page.frame(true, card);
++      page.rest(120); for (let i = 0; i < 13; i++) page.frame(false, card);
++      page.rest(1500);
+     }
+   };
+   return page;
+@@ -136,55 +152,121 @@ function timedPage({ timer = true, reads = ms => ms, level = 0 } = {}) {
+ // A light card (5 ms at full), as the owner's everyday scenes are; one whose cost is its pixels.
+ const light = scale => 5 * scale * scale, pixels = full => scale => full * scale * scale;
+ 
+-test('frames the browser holds to 30 a second, while the card has room, are not slow: Auto finds that lower resolutions bring them no sooner, goes back to full, and stores nothing', () => {
+-  // Chrome's Energy Saver on battery: from the start, or after a spell at 60 a second.
+-  for (const [label, before] of [['30 a second from the start', 0], ['60 a second, then 30', 10]]) {
+-    const page = timedPage();
+-    page.open(before ? HZ60 : HZ30);
+-    page.turns(HZ60, before, light);
+-    page.turns(HZ30, 20, light);
+-    assert.equal(page.motion.level, 0, label); assert.equal(page.motion.movingScale, 1, label);
+-    assert.deepEqual(page.stored, [], `${label}: nothing stored`);
+-    // (The steps below were tried in the first turn at 30 a second, a dozen frames each, and given back.)
+-    assert.deepEqual(page.told, [1, 2, 0], label);
+-    const below = page.moving.filter(scale => scale < 1).length;
+-    assert.ok(below > 0 && below <= 3 * 12 + 2, `${label}: ${below} moving frames below full`);
+-    assert.ok(Math.abs(page.motion.pace - HZ30) < 1e-6, `${label}: the browser's pace found`);
++test('frames the browser holds to 30 a second, while the card has room, step Auto down at the same frames as before, but nothing is stored: the level is for this session only', () => {
++  // Chrome's Energy Saver on battery: from the start, or after a spell at 60 a second; a 60 Hz screen and the 165 Hz handheld's.
++  for (const [label, refresh, saver, before] of [['60 Hz, 30 a second from the start', HZ60, 'every', 0], ['60 Hz, 60 a second, then 30', HZ60, 'every', 10],
++    ['165 Hz, every sixth refresh', HZ165, 'every', 10], ['165 Hz, five refreshes and six in turn', HZ165, 'schedule', 10]]) {
++    const timed = timedPage({ refresh }), untimed = timedPage({ refresh, timer: false });
++    for (const page of [timed, untimed]) {
++      page.saver = before ? null : saver;
++      page.open(); page.turns(before, light);
++      page.saver = saver; page.turns(20, light);
++    }
++    assert.deepEqual(timed.moving, untimed.moving, `${label}: the same resolution at every moving frame as without the card's time (as before)`);
++    assert.deepEqual(untimed.stored, [1, 2], `${label}: without the card's time, stored as before`);
++    assert.deepEqual(timed.told, [1, 2], label); assert.deepEqual(timed.stored, [], `${label}: nothing stored`);
++    assert.equal(timed.motion.level, 2, label); assert.equal(timed.motion.held, true, `${label}: held for this session`);
++    assert.equal(untimed.motion.held, false, label);
+   }
+-  // The next day at 60 a second, from what was stored: full. (Before, half was stored and kept for good.)
+-  const next = timedPage({ level: 0 });
+-  next.open(HZ60); next.turns(HZ60, 5, light);
+-  assert.equal(next.motion.movingScale, 1);
+-  // Back at 60 a second in the same session: the pace found is forgotten once frames come sooner.
+-  const back = timedPage();
+-  back.open(HZ30); back.turns(HZ30, 3, light); back.turns(HZ60, 2, light);
+-  assert.equal(back.motion.pace, null);
+-  // A card with no room even at 30 a second (25 ms at full) is still the card's: a level down, stored, as before;
+-  // and from there the browser's pace, found the same way, is kept for this session only.
+-  const heavy = timedPage();
+-  heavy.open(HZ30); heavy.turns(HZ30, 10, pixels(25));
+-  assert.deepEqual(heavy.stored, [1]); assert.equal(heavy.motion.level, 1);
++  // The next day at 60 a second, from what was stored (nothing): full. (Before, half was stored and kept for good.)
++  const next = timedPage();
++  next.open(); next.turns(5, light);
++  assert.equal(next.motion.movingScale, 1); assert.deepEqual(next.told, []);
++  // A card with no room at full even at 30 a second (25 ms of a 33 ms frame): that step is the card's, and stored, as
++  // before; the step below it, where the card had room, is held for the session.
++  const heavy = timedPage({ saver: 'every' });
++  heavy.open(); heavy.turns(10, pixels(25));
++  assert.deepEqual(heavy.told, [1, 2]); assert.deepEqual(heavy.stored, [1]); assert.equal(heavy.motion.held, true);
+ });
+ 
+ test('a card too slow for its frames steps Auto down within the same dozen frames and stores the level, timer or not, as before', () => {
+-  for (const [label, pace, card] of [['60 Hz, 25 ms at full', HZ60, pixels(25)], ['60 Hz, 25 ms at any resolution', HZ60, () => 25], ['165 Hz, 30 ms at full', HZ165, pixels(30)], ['60 Hz, 120 ms at full', HZ60, pixels(120)]]) {
+-    const untimed = timedPage({ timer: false }), timed = timedPage();
+-    for (const page of [untimed, timed]) { page.open(pace); page.turns(pace, 10, card); }
++  for (const [label, refresh, card] of [['60 Hz, 25 ms at full', HZ60, pixels(25)], ['60 Hz, 25 ms at any resolution', HZ60, () => 25], ['165 Hz, 30 ms at full', HZ165, pixels(30)], ['60 Hz, 120 ms at full', HZ60, pixels(120)], ['120 Hz, 80 ms at full', HZ120, pixels(80)]]) {
++    const untimed = timedPage({ refresh, timer: false }), timed = timedPage({ refresh });
++    for (const page of [untimed, timed]) { page.open(); page.turns(10, card); }
+     assert.ok(untimed.stored.length > 0, `${label}: it steps down`);
+     assert.deepEqual(timed.moving, untimed.moving, `${label}: the same resolution at every moving frame`);
++    assert.deepEqual(timed.told, untimed.told, `${label}: the same levels, at the same frames`);
+     assert.deepEqual(timed.stored, untimed.stored, `${label}: the same levels stored`);
+-    assert.equal(timed.motion.pace, null, label);
++    assert.equal(timed.motion.held, false, label);
+   }
+ });
+ 
+-test('a timer that reads too little cannot hold Auto up: where a lower resolution brings frames sooner they were the card\'s, and Auto steps down and stores the level as before', () => {
+-  // The card takes 30 ms at full (pixels), or 20; the timer says 1 ms. Down at the same frames as before, tried for
+-  // this session at first; once a level brings the frames sooner, it is stored, as it was.
+-  for (const [label, card] of [['30 ms at full', pixels(30)], ['20 ms at full', pixels(20)]]) {
+-    const untimed = timedPage({ timer: false }), misread = timedPage({ reads: () => 1 });
+-    for (const page of [untimed, misread]) { page.open(HZ60); page.turns(HZ60, 10, card); }
++test('a timer that reads too little cannot hold Auto up: it steps down at the same frames as before, and where a lower resolution brings frames sooner they were the card\'s, and the level is stored as before', () => {
++  // The card takes 30 ms at full (pixels), or 20, or 80; the timer says 1 ms, or a third. Down at the same frames as
++  // before, held at first; once a level brings the frames sooner, the level is stored, as it was.
++  for (const [label, card] of [['30 ms at full', pixels(30)], ['20 ms at full', pixels(20)], ['80 ms at full', pixels(80)]]) for (const reads of [() => 1, ms => ms / 3]) {
++    const untimed = timedPage({ timer: false }), misread = timedPage({ reads });
++    for (const page of [untimed, misread]) { page.open(); page.turns(10, card); }
+     assert.deepEqual(misread.moving, untimed.moving, `${label}: the same resolution at every moving frame`);
+     assert.ok(untimed.stored.length > 0); assert.equal(misread.stored.at(-1), untimed.stored.at(-1), `${label}: the same level stored`);
+-    assert.equal(misread.motion.pace, null, label);
++    assert.equal(misread.motion.held, false, label);
++  }
++});
++
++test('Auto never goes below half resolution, whatever the timer reads', () => {
++  // A heavy scene (80 ms on the card at full: frames at half still slower than 45 a second), at one refresh rate,
++  // and a timer that reads too little (a third, or 1 ms), or none.
++  for (const refresh of [HZ60, HZ120, HZ165]) for (const [label, options] of [['a timer reading a third', { reads: ms => ms / 3 }], ['a timer reading 1 ms', { reads: () => 1 }], ['no timer', { timer: false }]]) {
++    const page = timedPage({ refresh, ...options });
++    page.open(); page.turns(10, pixels(80));
++    const where = `${Math.round(1000 / refresh)} Hz, ${label}`;
++    assert.equal(page.motion.level, MOTION_SCALES.length - 1, where);
++    assert.ok(page.told.every(level => level < MOTION_SCALES.length), `${where}: told ${JSON.stringify(page.told)}`);
++    assert.deepEqual(page.stored, [1, 2], `${where}: stored ${JSON.stringify(page.stored)}`);
++    assert.equal(page.motion.movingScale, MOTION_SCALES.at(-1), where);
++    assert.ok(page.moving.every(scale => MOTION_SCALES.includes(scale)), where);
++  }
++});
++
++test('one frame held up now and then, or timestamps a little off, do not undo it: frames the browser holds to 30 a second store nothing', () => {
++  // Energy Saver, a light card: one frame in thirty held up 30 ms (it misses its slot), at random; or the one frame in
++  // each of the windows Auto judges by; timestamps up to 0.3 ms off; on a 60 Hz screen and the 165 Hz handheld's.
++  for (const [label, refresh, saver] of [['60 Hz', HZ60, 'every'], ['165 Hz, every sixth refresh', HZ165, 'every'], ['165 Hz, five refreshes and six in turn', HZ165, 'schedule']]) {
++    for (let seed = 1; seed <= 5; seed++) {
++      const random = noise(seed + 50);
++      const page = timedPage({ refresh, saver, wobble: 0.3, seed, held: () => random() < 1 / 30 ? 30 : 0 });
++      page.open(); page.turns(20, light);
++      assert.deepEqual(page.stored, [], `${label}, seed ${seed}: nothing stored`);
++      assert.equal(page.motion.held, true, `${label}, seed ${seed}`);
++    }
++    // In the first turn, one frame held up in each dozen.
++    const each = timedPage({ refresh, saver, held: turn => turn > 30 && turn % 12 === 5 ? 30 : 0 });
++    each.open(); each.turns(5, light);
++    assert.deepEqual(each.told, [1, 2], label); assert.deepEqual(each.stored, [], `${label}: one held up in each dozen, nothing stored`);
++  }
++});
++
++// Settings → Performance, While moving: what main.ts says of Auto's level (its syncMotion, cut out and run with
++// stand-ins). A level held for this session only is not "learned on this computer": it says so, and why.
++test('Settings says a level held for this session only is for now and not remembered, and why; a stored one is learned on this computer', async () => {
++  const { default: ts } = await import('typescript');
++  const { readFileSync } = await import('node:fs');
++  const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
++  const from = source.indexOf('  const syncMotion = () => {'), to = source.indexOf('  motionSelect.onchange = () => {');
++  assert.ok(from > 0 && to > from, 'main.ts holds the passage');
++  const passage = ts.transpileModule(`${source.slice(from, to)}\nreturn syncMotion;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
++  const say = (motion, { mode = 'auto', sharper = false } = {}) => {
++    const motionStatus = { textContent: '' }, motionSelect = { value: '' };
++    new Function('motionSelect', 'motionStatus', 'motionMode', 'motion', 'motionAO', 'sharperActive', passage)(motionSelect, motionStatus, mode, motion, { checked: false }, () => sharper)();
++    return motionStatus.textContent;
++  };
++  // Held: Energy Saver, a light card. Stored: a card too slow for its frames.
++  const saver = timedPage({ saver: 'every' }), slow = timedPage();
++  saver.open(); saver.turns(5, light); slow.open(); slow.turns(5, pixels(80));
++  assert.equal(saver.motion.held, true); assert.equal(slow.motion.held, false);
++  for (const sharper of [false, true]) {
++    const held = say(saver.motion, { sharper });
++    assert.ok(held.startsWith('50% resolution while moving for now, not remembered: frames came slowly though the graphics card had time to spare, as when the browser saves battery'), held);
++    assert.ok(!/learned/.test(held), held);
++    assert.equal(/sharper where the graphics card has time/.test(held), sharper, held);
++    assert.ok(held.endsWith('full when still · Matrix and Analysis: full until frames come late · AO off while moving'), held);
+   }
++  assert.equal(say(slow.motion), '50% resolution while moving, learned on this computer · full when still · Matrix and Analysis: full until frames come late · AO off while moving');
++  assert.equal(say(slow.motion, { sharper: true }), '50% resolution while moving, learned on this computer, sharper where the graphics card has time · full when still · Matrix and Analysis: full until frames come late · AO off while moving');
++  // Smoothest and Full say what they always said; Full forgets what Auto held, and says so.
++  assert.equal(say(saver.motion, { mode: 'smooth' }), '50% resolution while moving · full when still · Matrix and Analysis: full until frames come late · AO off while moving');
++  saver.motion.reset();
++  assert.equal(saver.motion.held, false);
++  assert.equal(say(saver.motion, { mode: 'full' }), 'Always full resolution · AO off while moving');
++  assert.equal(say(saver.motion), 'Full resolution · lowers itself if frames come slowly · AO off while moving');
+ });
+diff --git a/scripts/occlusion-pass.test.mjs b/scripts/occlusion-pass.test.mjs
+index f15d5fe..8f4cf67 100644
+--- a/scripts/occlusion-pass.test.mjs
++++ b/scripts/occlusion-pass.test.mjs
+@@ -609,35 +609,6 @@ test('moving views trace where they keep up: a probation at each resolution whil
+   assert.equal(switched.allowed(.25), true);
+ });
+ 
+-// The browser holding frames to a slower pace (Chrome's Energy Saver: 30 a second on battery), as Auto's resolution
+-// while moving finds it where the card is timed (motion-quality.ts `pace`): traced frames at that pace are not too
+-// slow, since the field's would come no sooner. Without that pace, as before.
+-test('moving views\' traced occlusion is not given up for frames held to the browser\'s own pace, once Auto has found it; without it, as before', () => {
+-  const HZ30 = 1000 / 30, HZ60 = 1000 / 60;
+-  const gesture = (trace, interval, frames, from, scale, pace) => { for (let i = 0; i < frames; i++) trace.frame(from + i * interval, true, scale, pace); };
+-  // No pace found (no timer, or Full or Smoothest): 30 a second is too slow, as before.
+-  const plain = createMovingTrace();
+-  gesture(plain, HZ30, 40, 0, .5);
+-  assert.equal(plain.allowed(.5), false);
+-  // At the browser's pace: traced on.
+-  const held = createMovingTrace();
+-  gesture(held, HZ30, 40, 0, .5, HZ30);
+-  assert.equal(held.allowed(.5), true); assert.equal(held.probing(.5), false);
+-  // Slower than that pace (tracing itself makes the frames miss it): given up, as before.
+-  const slower = createMovingTrace();
+-  gesture(slower, 2 * HZ30, 40, 0, .5, HZ30);
+-  assert.equal(slower.allowed(.5), false);
+-  // Given up before the pace was found (the first turns at 30 a second): tried again once it is, and kept.
+-  const later = createMovingTrace();
+-  gesture(later, HZ30, 10, 0, 1);
+-  assert.equal(later.allowed(1), false);
+-  gesture(later, HZ30, 10, 1e5, 1, HZ30);
+-  assert.equal(later.allowed(1), true); assert.equal(later.probing(1), false);
+-  // Back on mains, the pace forgotten: judged afresh against the usual mark. Tracing too slow for it is given up again.
+-  gesture(later, 2 * HZ60, 10, 2e5, 1, null);
+-  assert.equal(later.allowed(1), false);
+-});
+-
+ // Stats → GPU work by pass: a frame times one stage on the graphics card
+ // (OcclusionPass.timing), the card timing one stretch at a time; each stage
+ // brackets its own draws and no others, and a stage the frame does not draw
+diff --git a/src/ambient-occlusion.ts b/src/ambient-occlusion.ts
+index 72536d3..a6540b6 100644
+--- a/src/ambient-occlusion.ts
++++ b/src/ambient-occlusion.ts
+@@ -30,9 +30,6 @@ export function createAmbientOcclusion(
+     worldSpace?: (strength: number, radius: number, power: number) => void;
+     /** The setting for resolution while moving, which also sets the traced occlusion's (createTracedResolution). */
+     motionMode?: () => 'auto' | 'full' | 'smooth';
+-    /** The browser's own pace, where Auto's resolution while moving has found that it holds frames slower than the
+-     * card needs (motion-quality.ts `pace`): traced moving frames at it are not too slow (createMovingTrace). */
+-    movingPace?: () => number | null;
+     /** Cast shadows for this frame (drawn by depthExtra.shadow), or none: read each frame, as the light may turn with the view.
+      * `always`: whether or not shadows are on (a render's shadow pass). */
+     shadow?: (always?: boolean) => ShadowSettings | null;
+@@ -249,7 +246,7 @@ export function createAmbientOcclusion(
+       const tracedMoving = traced && !still && enabled;
+       if (!still) movingScale = scale;
+       probing = tracedMoving && movingTrace.probing(scale);
+-      movingTrace.frame(performance.now(), tracedMoving && moving, scale, options.movingPace?.() ?? null);
++      movingTrace.frame(performance.now(), tracedMoving && moving, scale);
+       mode = !enabled || !ao ? 'none' : traced ? 'traced' : worldSpace ? 'field' : 'screen'; stillLast = still;
+       const fieldStrength = worldSpace && !traced && enabled && ao ? strength * fade : 0, fieldRadius = spread * RADIUS_MULTIPLIER, fieldPower = full.ao.power;
+       options.worldSpace?.(fieldStrength, fieldRadius, fieldPower);
+diff --git a/src/main.ts b/src/main.ts
+index 8455361..dd57dee 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -3191,7 +3191,7 @@ async function main() {
+       occlude: (target, camera, stage, o) => raymarch.drawOcclusion(target, camera, stage, o),
+       shadow: (target, camera, o) => raymarch.drawShadow(target, camera, o) },
+     worldSpace: (strength, radius, power) => raymarch.setOcclusion(strength, radius, power),
+-    motionMode: () => motionMode, movingPace: () => motion.pace,
++    motionMode: () => motionMode,
+     shadow: always => light && sdfDisplayOn() && raymarch.shown ? light.shadow(view.camera, always) : null });
+   // ?ao=only shows the occlusion alone: a look at what it adds.
+   if (new URLSearchParams(location.search).get('ao') === 'only') ambientOcclusion.setOutput('occlusion');
+@@ -3500,7 +3500,7 @@ async function main() {
+   gpuPreview.checked = stored('esper-gpu-preview-v1') === 'on';
+   gpuPreview.onchange = () => { store('esper-gpu-preview-v1', gpuPreview.checked ? 'on' : 'off'); invalidate(); };
+   let previewing = false;
+-  // (A level learned while the card's own time showed room is for this session only: not stored.)
++  // (A level stepped to while the card's own time showed room is held for this session only: not stored.)
+   const motion = createMotionQuality({ mode: () => motionMode, level: Number(stored('esper-motion-level-v1')) || 0,
+     aoWhileMoving: () => motionAO.checked,
+     onLevel: (level, keep) => { if (keep) store('esper-motion-level-v1', String(level)); syncMotion(); } });
+@@ -3515,6 +3515,8 @@ async function main() {
+     motionStatus.textContent = (motionMode === 'full' ? 'Always full resolution'
+       : motionMode === 'smooth' ? `${percent}% resolution while moving · full when still · Matrix and Analysis: full until frames come late`
+       : percent === 100 ? 'Full resolution · lowers itself if frames come slowly'
++      // (Held for this session only, not stored: motion-quality.ts `held`.)
++      : motion.held ? `${percent}% resolution while moving for now, not remembered: frames came slowly though the graphics card had time to spare, as when the browser saves battery${sharperActive() ? ' · sharper where the graphics card has time' : ''} · full when still · Matrix and Analysis: full until frames come late`
+       : `${percent}% resolution while moving, learned on this computer${sharperActive() ? ', sharper where the graphics card has time' : ''} · full when still · Matrix and Analysis: full until frames come late`) + ao;
+   };
+   motionSelect.onchange = () => {
+diff --git a/src/motion-quality.ts b/src/motion-quality.ts
+index 29223c8..f0f1c91 100644
+--- a/src/motion-quality.ts
++++ b/src/motion-quality.ts
+@@ -11,19 +11,20 @@
+ // the next level down is used. It never goes up again by itself, since a
+ // display's refresh rate hides spare time; Full resets it.
+ //
+-// Where the browser times the graphics card (`sample`), slow frames that come
+-// steadily while the card's own time shows room (ROOM) are held by something
+-// else, most often the browser itself (Chrome's Energy Saver holds a page to
+-// 30 frames a second on battery), and fewer pixels cannot bring them sooner.
+-// The levels below are still tried at once, a dozen frames each as before, but
+-// for this session only: where one brings the frames sooner, they were the
+-// card's after all (a timer can read too little), and that level is stored as
+-// it would have been. Should even half resolution bring them no sooner, Auto
+-// goes back to where it was, stores nothing, and takes the frames' interval
+-// for the browser's pace (`pace`): frames at it are not slow until frames come
+-// sooner again. A card too slow for its frames shows it in its own time, and
+-// steps down and is stored exactly as before; without the timer, all is as it
+-// was.
++// Where the browser times the graphics card (`sample`), what Auto steps down
++// to is stored only where the card may be the reason. Frames held back by
++// something else, most often the browser itself (Chrome's Energy Saver holds a
++// page to 30 frames a second on battery), come slowly while the card's own
++// time leaves room, and fewer pixels bring them no sooner. Auto still steps
++// down at the same frames as ever, and stays where it stepped to, but such a
++// level is held for this session only (`held`), not stored: the first dozen
++// frames at the level below tell. Where they come sooner, the frames were the
++// card's after all (a timer can read too little), and the level is stored as
++// it always was; where they come no sooner, nothing is stored. One or two odd
++// frames among them (a frame that missed its slot) do not count, and nor does
++// a pace that falls on five refreshes and six in turn (30 a second on a 165 Hz
++// screen). A card whose own time leaves no room steps down and is stored
++// exactly as before; without the card's time, all is as it was.
+ 
+ export type MotionMode = 'auto' | 'full' | 'smooth';
+ /** Render scale while moving, by level: full, three quarters, half. */
+@@ -33,18 +34,16 @@ export const SETTLE_MS = 120;
+ const FRAME_BUDGET_MS = 22;
+ const SCRIPT_BUDGET_MS = 12;
+ const WINDOW = 12;
+-/** Where the card is timed: slow frames are the card's when its time and the page's script for a frame come to at
+- * least this share of the interval between frames (of the browser's pace, once found). A wide margin: a timer can
+- * read too little, and the owner's Adreno reads nearly as much at half resolution as at full. */
++/** Where the card is timed: slow frames may be the card's unless its time and the page's script for a frame come
++ * to under this share of the interval between frames. A wide margin: a timer can read too little, and the owner's
++ * Adreno reads nearly as much at half resolution as at full. */
+ const ROOM = 0.5;
+-/** Frames at a lower resolution came no sooner, or at the browser's pace: within this share of the interval. */
+-const STEADY = 0.1;
++/** Frames at the level below came sooner: their typical interval at least this share shorter. */
++const SOONER = 0.1;
+ /** A card's reading under this is no reading. */
+ const NO_READING_MS = 0.05;
+ /** The card's latest times kept at a level (the middle one is used). */
+ const CARDS_KEPT = 3;
+-/** Slow frames came steadily: the latest this many (the fewest that make a window's middle slow). */
+-const STEADY_LATEST = WINDOW / 2;
+ 
+ export type MotionFrame = {
+   /** Render scale for this frame (1 = full quality). */
+@@ -57,7 +56,8 @@ export type MotionFrame = {
+ 
+ export function createMotionQuality(options: {
+   mode: () => MotionMode; level?: number;
+-  /** A new level: `keep` false where it is for this session only (learned while the card's own time showed room). */
++  /** A new level: `keep` false where it is held for this session only (frames came slowly while the card's own
++   * time showed room), not to be stored. A held level later found to be the card's is told again, kept. */
+   onLevel?: (level: number, keep: boolean) => void;
+   /** Keep ambient occlusion while moving (off by default). */
+   aoWhileMoving?: () => boolean;
+@@ -68,28 +68,31 @@ export function createMotionQuality(options: {
+   const effective = (mode: MotionMode) => mode === 'full' ? 0 : mode === 'smooth' ? MOTION_SCALES.length - 1 : level;
+   const bottom = MOTION_SCALES.length - 1;
+   // Where the card is timed: the page's script for each frame of the window, and the card's latest times heard at
+-  // this level. A try of the levels below (`probe`: the level it began from, and the interval there); the browser's
+-  // pace, once found.
+-  let scripts: number[] = [];
++  // this level. While a level is held in doubt, how far apart the frames came where the doubt began (`doubt`); and
++  // whether the level is held for this session only.
++  let scripts: number[] = [], doubt: number | null = null, held = false;
+   const cards: number[] = [];
+-  let probe: { from: number; interval: number } | null = null, paced: number | null = null;
+-  const step = (to: number, keep: boolean) => { level = to; intervals = []; scripts = []; cards.length = 0; options.onLevel?.(level, keep); };
++  // (How far apart frames typically come: the mean of the middle ones, the odd one or two at either end left out.
++  // Frames on five refreshes and six in turn come at their mean.)
++  const typical = (values: number[]) => {
++    const sorted = [...values].sort((a, b) => a - b), odd = Math.min(2, Math.floor(sorted.length / 5)), middle = sorted.slice(odd, sorted.length - odd);
++    return middle.reduce((sum, ms) => sum + ms, 0) / middle.length;
++  };
+   // (Whether the card's latest times at this level, with the page's script, left room in frames this far apart.)
+-  const roomIn = (interval: number) => cards.length > 0 && median(cards) + median(scripts) < ROOM * interval;
++  const roomIn = (interval: number) => cards.length > 0 && scripts.length > 0 && median(cards) + median(scripts) < ROOM * interval;
+   return {
+     /** The level Auto has learned (0 = full resolution while moving). */
+     get level() { return level; },
+     /** The scale used while moving under the current mode. */
+     get movingScale() { return MOTION_SCALES[effective(options.mode())]; },
+-    /** The browser's pace, in ms between frames, where Auto has found that it holds frames slower than the card needs
+-     * (frames at it are not slow); null where not found, and under Full and Smoothest. */
+-    get pace() { return options.mode() === 'auto' ? paced : null; },
++    /** Whether Auto's level is held for this session only, not stored: frames came slowly while the card had room. */
++    get held() { return held; },
+     /** Forget what Auto learned. */
+-    reset() { probe = null; paced = null; step(0, true); },
++    reset() { level = 0; intervals = []; scripts = []; cards.length = 0; doubt = null; held = false; options.onLevel?.(level, true); },
+     /** A moving frame the graphics card timed whole, where the browser times it: its time in ms, and the resolution it
+      * was drawn at where the page says (one drawn at another, sharper or of flat colours, below zero, is not Auto's). */
+     sample(ms: number, scale?: number) {
+-      if (!(ms >= NO_READING_MS) || scale !== undefined && scale !== MOTION_SCALES[level]) return;
++      if (!(ms >= NO_READING_MS) || options.mode() !== 'auto' || scale !== undefined && scale !== MOTION_SCALES[level]) return;
+       cards.push(ms);
+       if (cards.length > CARDS_KEPT) cards.shift();
+     },
+@@ -101,40 +104,31 @@ export function createMotionQuality(options: {
+      */
+     frame(time: number, moving: boolean, scriptMs = 0, measured = true): MotionFrame {
+       const mode = options.mode();
+-      // (Under Full and Smoothest nothing is learned, and frames are drawn at another resolution than Auto's level.)
+-      if (mode !== 'auto') { probe = null; cards.length = 0; }
++      // (Under Full and Smoothest frames are drawn at another resolution than Auto's level.)
++      if (mode !== 'auto') cards.length = 0;
+       if (moving) {
+-        // Consecutive moving frames measure the level in use (and, while the levels below are tried, the lowest too).
+-        if (lastFrame !== null && mode === 'auto' && (level < bottom || probe !== null)) {
++        // Consecutive moving frames measure the level in use (and, while it is held in doubt, the lowest too).
++        if (lastFrame !== null && mode === 'auto' && (level < bottom || doubt !== null)) {
+           if (scriptMs < SCRIPT_BUDGET_MS && measured) { intervals.push(time - lastFrame); scripts.push(scriptMs); }
+           if (intervals.length > WINDOW) { intervals.shift(); scripts.shift(); }
+           // A dozen frames decide; four decide when they are far too slow.
+-          const typical = intervals.length ? median(intervals) : 0, full = intervals.length >= WINDOW;
+-          const farTooSlow = intervals.length >= 4 && typical > 3 * FRAME_BUDGET_MS, decided = full || farTooSlow;
+-          const slow = full && typical > FRAME_BUDGET_MS || farTooSlow;
+-          // (The browser's pace found: forgotten once frames come sooner. A try of the levels below: frames that came
+-          // sooner there, or are no longer slow, or whose card's time there leaves no room, were the card's after all
+-          // (its time read too little, or the frames timed before were another scene's); the level is stored, as it
+-          // would have been, and Auto goes on as before.)
+-          if (paced !== null && full && typical < (1 - STEADY) * paced) paced = null;
+-          if (probe && decided && (typical < (1 - STEADY) * probe.interval || !slow || cards.length > 0 && !roomIn(probe.interval))) { probe = null; options.onLevel?.(level, true); }
+-          if (probe) {
+-            // No sooner: the next level down, for this session. At half, where the card's time there still leaves room,
+-            // back to where the try began, the browser's pace found; with no time heard there, as before.
+-            if (decided) {
+-              if (level < bottom) step(level + 1, false);
+-              else if (roomIn(probe.interval)) { const from = probe.from; paced = probe.interval; probe = null; step(from, false); }
+-              else { probe = null; options.onLevel?.(level, true); }
+-            }
+-          } else if (slow) {
+-            // Slow frames: the card's, unless its own time (where the browser times it) showed room, and the latest of
+-            // them came steadily, as a pace does (a card's frames that only now and then miss a refresh come at mixed
+-            // intervals, and the one frame in several that is timed may be a quick one). The latest: those that made
+-            // the window slow, not the quicker ones before a pace that has just slowed.
+-            const steady = intervals.slice(-STEADY_LATEST).every(ms => Math.abs(ms - typical) <= STEADY * typical);
+-            const room = steady && roomIn(paced ?? typical);
+-            if (!room) step(level + 1, true);
+-            else if (paced === null || typical > (1 + STEADY) * paced) { probe = { from: level, interval: typical }; step(level + 1, false); }
++          const slow = level < bottom && (intervals.length >= WINDOW && median(intervals) > FRAME_BUDGET_MS
++            || intervals.length >= 4 && median(intervals) > 3 * FRAME_BUDGET_MS);
++          if (slow) {
++            // Down a level, as ever. Stored, unless the card's own time here left room and these frames came no
++            // sooner than where a doubt began: then held, for this session only, and the doubt goes on below.
++            const now = typical(intervals), sooner = doubt !== null && now < (1 - SOONER) * doubt;
++            const keep = sooner || !roomIn(now);
++            doubt = keep ? null : doubt ?? now;
++            level++; intervals = []; scripts = []; cards.length = 0; held = !keep;
++            options.onLevel?.(level, keep);
++          } else if (doubt !== null && intervals.length >= WINDOW) {
++            // A level held in doubt, judged once, by its first dozen frames. Sooner: the frames were the card's after
++            // all, and the level is stored, as it would have been. No sooner: held for this session. (At the lowest,
++            // where the card's own time leaves no room, they were the card's too: stored.)
++            const now = typical(intervals), cause = now < (1 - SOONER) * doubt || level === bottom && !roomIn(now);
++            doubt = null;
++            if (cause) { held = false; options.onLevel?.(level, true); }
+           }
+         }
+         lastMoving = time; lastFrame = time;
+diff --git a/src/occlusion-pass.ts b/src/occlusion-pass.ts
+index ed1da73..35e8ca3 100644
+--- a/src/occlusion-pass.ts
++++ b/src/occlusion-pass.ts
+@@ -161,18 +161,13 @@ export function createTracedResolution() {
+  * count toward Auto's resolution while moving (motion-quality.ts), so tracing
+  * found too slow leaves it as it was; should the field's frames be slow too,
+  * the lower resolution Auto then picks has a probation of its own
+- * (createMovingTrace). Where Auto has found that the browser holds frames to
+- * a slower pace of its own (motion-quality.ts `pace`: Chrome's Energy Saver,
+- * 30 a second on battery), traced frames that keep to that pace are not too
+- * slow, the field's coming no sooner; and when that pace is found, or lost,
+- * every resolution is judged afresh. */
++ * (createMovingTrace). */
+ export const TRACED_MOVING_BUDGET_MS = 22;
+ export const TRACED_PROBATION = 8;
+ export function createMovingTrace() {
+   // The resolutions while moving at which tracing came too slowly (it is
+-  // allowed below the lowest of them) and kept up (no probation there or below);
+-  // and the browser's pace they were judged by.
+-  let slowAt = Infinity, keptUpAt = 0, measuring = 0, last = -1, judgedBy: number | null = null;
++  // allowed below the lowest of them) and kept up (no probation there or below).
++  let slowAt = Infinity, keptUpAt = 0, measuring = 0, last = -1;
+   let intervals: number[] = [];
+   const probing = (scale: number) => scale < slowAt && scale > keptUpAt;
+   return {
+@@ -185,20 +180,16 @@ export function createMovingTrace() {
+      * traced (moving as Auto measures it: a camera change or a gesture, not a
+      * frame settling after one), and the resolution while moving. The time
+      * between consecutive such frames is measured; a change of resolution
+-     * starts the probation over. `pace`: the browser's own pace, where Auto
+-     * has found it (null: none).
++     * starts the probation over.
+      */
+-    frame(time: number, tracedMoving: boolean, scale: number, pace: number | null = null) {
+-      if (pace !== judgedBy) { judgedBy = pace; slowAt = Infinity; keptUpAt = 0; measuring = 0; intervals = []; last = -1; }
++    frame(time: number, tracedMoving: boolean, scale: number) {
+       if (!tracedMoving || !probing(scale)) { last = -1; return; }
+       if (scale !== measuring) { measuring = scale; intervals = []; last = -1; }
+       if (last >= 0) intervals.push(time - last);
+       last = time;
+       if (intervals.length < 4) return;
+       const typical = [...intervals].sort((a, b) => a - b)[intervals.length >> 1];
+-      // (Frames that keep to the browser's pace, within a tenth of it, are not too slow.)
+-      const budget = pace === null ? TRACED_MOVING_BUDGET_MS : Math.max(TRACED_MOVING_BUDGET_MS, 1.1 * pace);
+-      if (intervals.length >= TRACED_PROBATION && typical > budget || typical > 3 * TRACED_MOVING_BUDGET_MS) slowAt = scale;
++      if (intervals.length >= TRACED_PROBATION && typical > TRACED_MOVING_BUDGET_MS || typical > 3 * TRACED_MOVING_BUDGET_MS) slowAt = scale;
+       else if (intervals.length >= TRACED_PROBATION) keptUpAt = scale;
+       else return;
+       intervals = []; last = -1;
+-- 
+2.43.0
+
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 04:28:55 +0000
+Subject: [PATCH 4/4] Resolution while moving: learn the slower pace on
+ evidence that holds at 165 Hz and with Auto at 75%
+
+Round 1 learned the display's pace slower again from late frames each
+within a tenth of the first, drawn far above the floor and then at it. Its
+checker found that unsound. On the 165 Hz handheld, Energy Saver's 30 a
+second falls on five refreshes and six in turn, which broke the run, so
+Matrix stayed at half with "frames came late"; on every sixth refresh the
+new lateness mark sat exactly on the frames, so with timestamps a third of
+a millisecond off, later turns dropped to half again. With Auto at 75% no
+step had twice the floor's pixels, so Sharper while moving stayed barred at
+75%. A second slower pace took the first for the screen's refresh and
+doubled the margin. And at one refresh rate, a scene about as slow at every
+resolution, with a timer that reads too little, passed for a slower display.
+
+Now a run of late frames begins only at a resolution no higher than the
+latest whose frame came in time since the scene last changed: a scene slow
+from the first, a step too slow for its frames, and a changed scene have
+none, at any refresh rate. Its frames keep one pace while they lie within a
+refresh of the display as it was of one another, and within a quarter of
+the shortest, with a millisecond and a half for timestamps a little off:
+five refreshes and six in turn are one pace, two and three at 60 Hz are not.
+Now and then a frame that missed its slot is let by (two, and one more for
+each dozen in the run, never two running). The run is whole after two dozen
+frames at the floor and a second of late frames in all, where the card's own
+time at the floor leaves room, and either those at the floor came no sooner
+than two or more drawn far above it (full is now far enough above a 75%
+floor), or all fall between the refreshes the display had: a new refresh
+rate, as from 165 Hz to 60, which one refresh rate never gives, judged
+against the middle of recent frames at the display's refresh rather than
+the shortest, which wobbling timestamps drag low. The pace taken is what a
+page opened at it would learn from those frames. A frame half a refresh of
+the display (as it was when the run began) past the slowest of them is
+late, so a timer that reads too little still cannot hold up a step a
+refresh later, and a second slower pace keeps the screen's refresh. When
+frames come sooner, all that was in force before comes back, not the
+shortest interval seen since. Without the card's time, nothing changes.
+
+Simulated through the checker's page model (main.ts's frame loop, Auto and
+the timer with it): at one refresh rate, its 1408 sessions and round 1's
+3528 draw every moving frame as batch 8 does (round 1's code differed in 18
+and 7). On the 165 Hz screen under Energy Saver, both ways, with timestamps
+0.3 ms off and a frame in thirty missing its slot, Matrix is at full from
+the end of its first turn and stays so; Sharper with Auto at 75% after 60
+then 30 a second, and 165 then 60 Hz, ends at full as a page opened at that
+pace does. Of 576 slowdowns of eight kinds, 488 end as a page opened at the
+slower pace, 8 end sharper at the same frame rate, and 80 stay exactly as
+batch 8 has them: a scene whose card time fills over half a 60 Hz frame, or
+one whose frames never reached a step far above the floor before the
+slowdown (a medium scene at 165 Hz; Auto at 75% on a 120 Hz screen set to
+60 Hz). In 3240 more sessions at one refresh rate, with scenes that grow
+heavier mid-session, changes of scene and hitches, no change of scene and
+no hitch under a second teaches a pace; the 371 that differ all have a
+timer reading a third of the card's time or 1 ms, or a hitch holding every
+frame at one steady slow pace for over a second, and in all but one of them
+the frames come no slower on average (that one 1% slower, at twice the
+pixels). Round 1's tests pass unchanged; four new tests fail on its code.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ scripts/moving-resolution.test.mjs | 132 ++++++++++++++++++++
+ src/moving-resolution.ts           | 191 +++++++++++++++++++++--------
+ 2 files changed, 270 insertions(+), 53 deletions(-)
+
+diff --git a/scripts/moving-resolution.test.mjs b/scripts/moving-resolution.test.mjs
+index 6c3416a..2b5afee 100644
+--- a/scripts/moving-resolution.test.mjs
++++ b/scripts/moving-resolution.test.mjs
+@@ -831,6 +831,138 @@ test('the display\'s pace is learned slower only on sustained evidence: not from
+   assert.equal(kept.resolution.pace, null);
+ });
+ 
++// The same, on a display that a power saver can hold back: each frame is shown at the next refresh it is ready for,
++// or, with Energy Saver on (`saver`, 30 a second: `page.interval`), at the next of its slots: `every`, the first
++// refresh that long or more after the frame before (on a 165 Hz screen, every sixth refresh), or `schedule`, a slot
++// each interval at the refresh nearest it (on a 165 Hz screen, five refreshes and six in turn); the time the page is
++// told is off by up to `wobble` ms; `reads`: what the timer says a frame took. Time is counted in refreshes;
++// `page.refresh`, `page.saver` and `page.interval` may change mid-session.
++function throttledPage({ flat, base = 0.5, climbs = true, reads = ms => ms, refresh = HZ60, saver = null, wobble = 0, seed = 5 }) {
++  const resolution = createMovingResolution(), random = noise(seed);
++  const page = { resolution, refresh, saver, interval: HZ30, at: 0, turn: 0, waiting: [], drawn: 1, movedLast: false, moving: [], took: [] };
++  const slot = k => Math.round(k * page.interval / page.refresh);
++  page.frame = (moving, cost, script = 0.4) => {
++    page.waiting = page.waiting.filter(due => { if (due.turn > page.turn) return true; resolution.sample(due.ms, due.scale, flat); return false; });
++    const time = page.at * page.refresh + (wobble ? (2 * random() - 1) * wobble : 0);
++    const step = resolution.frame(time, moving, base, flat ? { climbs, script } : null), scale = moving ? step : 1;
++    const ms = cost(scale), ready = page.at + Math.max(1, Math.ceil((script + ms) / page.refresh - 1e-9)), was = page.at;
++    if (page.saver === 'every') page.at = Math.max(ready, page.at + Math.ceil(page.interval / page.refresh - 1e-6));
++    else if (page.saver === 'schedule') { let k = Math.floor(page.at * page.refresh / page.interval); while (slot(k) <= page.at || slot(k) < ready) k++; page.at = slot(k); }
++    else page.at = ready;
++    if (moving && page.turn % 2 === 0 && page.movedLast && scale === page.drawn) page.waiting.push({ turn: page.turn + 2, ms: reads(ms), scale });
++    if (moving) { page.moving.push(scale); page.took.push((page.at - was) * page.refresh); }
++    page.drawn = scale; page.movedLast = moving; page.turn++;
++  };
++  page.rest = ms => { page.at += Math.ceil(ms / page.refresh); };
++  page.gesture = (frames, cost) => { for (let i = 0; i < frames; i++) page.frame(true, cost); page.rest(120); page.frame(false, cost); page.rest(1500); };
++  page.load = () => { for (let i = 0; i < 6; i++) page.frame(false, () => 1); };
++  return page;
++}
++
++test('on the 165 Hz handheld, Energy Saver\'s 30 a second (every sixth refresh, or five refreshes and six in turn, the time a little off) is taken for the display\'s pace: Matrix is in full again within its first turn there, and stays so', () => {
++  // The owner's everyday Matrix scene (about 10 ms at full), Sharper while moving on and off.
++  for (const saver of ['every', 'schedule']) for (const wobble of [0, 0.3]) for (const climbs of [true, false]) {
++    const label = `${saver === 'every' ? 'every sixth refresh' : 'five and six in turn'}, ${wobble} ms off, Sharper while moving ${climbs ? 'on' : 'off'}`;
++    const everyday = scale => 10.2 * scale * scale;
++    const slowed = throttledPage({ flat: true, climbs, refresh: HZ165, wobble });
++    slowed.load();
++    for (let g = 0; g < 8; g++) slowed.gesture(330, everyday);
++    assert.equal(belowFull(slowed.moving), 0, `${label}: full before`);
++    slowed.saver = saver;
++    const before = slowed.moving.length;
++    slowed.gesture(60, everyday);
++    const first = slowed.moving.slice(before);
++    assert.ok(belowFull(first) > 0 && belowFull(first) <= 40, `${label}: the first turn there, ${belowFull(first)} frames below full`);
++    assert.equal(first.at(-1), 1, `${label}: full again within it`);
++    for (let g = 0; g < 29; g++) slowed.gesture(60, everyday);
++    assert.equal(belowFull(slowed.moving.slice(before + 60)), 0, `${label}: every later turn in full`);
++    assert.equal(slowed.resolution.lowered, null, `${label}: nothing for Stats to explain`);
++  }
++  // Ordinary frames, Sharper while moving on, a light scene: as on a page loaded under Energy Saver.
++  for (const saver of ['every', 'schedule']) {
++    const light = scale => 2 * (scale / 0.5) ** 2, frames = 60;
++    const fresh = throttledPage({ flat: false, refresh: HZ165, saver });
++    fresh.load();
++    for (let g = 0; g < 20; g++) fresh.gesture(frames, light);
++    const slowed = throttledPage({ flat: false, refresh: HZ165 });
++    slowed.load();
++    for (let g = 0; g < 10; g++) slowed.gesture(330, light);
++    slowed.saver = saver;
++    for (let g = 0; g < 20; g++) slowed.gesture(frames, light);
++    assert.equal(slowed.moving.at(-1), fresh.moving.at(-1), saver); assert.equal(slowed.resolution.highest, fresh.resolution.highest, saver);
++  }
++});
++
++test('Sharper while moving with Auto at 75%, after the display\'s pace slows mid-session (60 then 30 a second; 165 Hz then 60 Hz), climbs as on a page loaded at that pace', () => {
++  // (No step above a 75% floor has twice its pixels: full has 1.78 times.)
++  const light = scale => 2 * (scale / 0.5) ** 2;
++  for (const [from, to] of [[HZ60, HZ30], [HZ165, HZ60]]) {
++    const label = `${Math.round(1000 / from)} then ${Math.round(1000 / to)} a second`;
++    const frames = pace => Math.round(3000 / pace);
++    const fresh = pacedPage({ flat: false, base: 0.75 });
++    fresh.load(to);
++    for (let g = 0; g < 20; g++) fresh.gesture(to, frames(to), light);
++    const moved = pacedPage({ flat: false, base: 0.75 });
++    moved.load(from);
++    for (let g = 0; g < 10; g++) moved.gesture(from, frames(from), light);
++    for (let g = 0; g < 20; g++) moved.gesture(to, frames(to), light);
++    assert.equal(moved.moving.at(-1), fresh.moving.at(-1), `${label}: ends where a page loaded at that pace does`);
++    assert.equal(moved.resolution.highest, fresh.resolution.highest, `${label}: no step barred`);
++    assert.ok(Math.abs(moved.resolution.budget - fresh.resolution.budget) < 1e-6, `${label}: the same budget, ${moved.resolution.budget}`);
++  }
++});
++
++test('after a second slower pace, a step whose frames come a refresh of the display later than it is still late, whatever the timer reads', () => {
++  // A 60 Hz screen held to 30 a second, then to 20 (three refreshes): a timer that reads 1 ms, ordinary frames, a scene
++  // whose frames at half come within the 20 a second slot and at 85% or more a refresh later (four). Once both paces
++  // are learned, those steps are late against the second, and the timer cannot hold them up: frames come at 20 a
++  // second, not 15. (Learning the first pace must not widen the margin of the second: half a refresh of the screen.)
++  const scene = scale => scale >= 0.85 ? 55 : 2 * (scale / 0.5) ** 2;
++  const page = throttledPage({ flat: false, reads: () => 1 });
++  page.load();
++  for (let g = 0; g < 10; g++) page.gesture(180, scale => 2 * (scale / 0.5) ** 2);
++  page.saver = 'every';
++  for (let g = 0; g < 10; g++) page.gesture(90, scale => 2 * (scale / 0.5) ** 2);
++  assert.ok(Math.abs(page.resolution.pace - HZ30) < 1e-6, `the first pace, ${page.resolution.pace}`);
++  page.interval = 3 * HZ60;
++  for (let g = 0; g < 10; g++) page.gesture(60, scale => 2 * (scale / 0.5) ** 2);
++  assert.ok(Math.abs(page.resolution.pace - 3 * HZ60) < 1e-6, `the second pace, ${page.resolution.pace}`);
++  const from = page.took.length;
++  for (let g = 0; g < 20; g++) page.gesture(60, scene);
++  const after = page.took.slice(from), later = after.filter(ms => ms > 3.5 * HZ60).length;
++  assert.ok(later < 0.05 * after.length, `${later} of ${after.length} moving frames four refreshes apart or more`);
++});
++
++test('at one refresh rate, a scene slow at every resolution with a timer that reads too little never teaches a slower pace; nor does a changed scene, nor a hitch under a second', () => {
++  // Matrix's frames of a scene that takes about as long at every resolution (25 ms; 16 ms and 3 more at full), the
++  // timer reading 1 ms or a third: at 60, 120 and 165 Hz the pace stays the display's, and the frames are lowered,
++  // and Stats says they came late, as before.
++  const readsOne = page => { const sample = page.resolution.sample.bind(page.resolution); page.resolution.sample = (ms, scale, kind) => sample(1, scale, kind); return page; };
++  const readsThird = page => { const sample = page.resolution.sample.bind(page.resolution); page.resolution.sample = (ms, scale, kind) => sample(ms / 3, scale, kind); return page; };
++  for (const refresh of [HZ60, 1000 / 120, HZ165]) for (const misread of [readsOne, readsThird]) for (const cost of [() => 25, scale => 16 + 3 * scale * scale]) {
++    const page = misread(pacedPage({ flat: true }));
++    page.load(refresh);
++    for (let g = 0; g < 12; g++) page.gesture(refresh, Math.round(1500 / refresh), cost);
++    assert.ok(Math.abs(page.resolution.pace - refresh) < 1e-6, `${Math.round(1000 / refresh)} Hz: ${page.resolution.pace}`);
++    assert.deepEqual(page.resolution.lowered, { by: 'late' });
++  }
++  // A light scene that came in time, then a changed scene (a shape added) as slow at every resolution, the timer
++  // reading 1 ms: what came in time before says nothing of the new scene. The pace stays.
++  const changed = readsOne(pacedPage({ flat: true }));
++  changed.load(HZ60);
++  for (let g = 0; g < 4; g++) changed.gesture(HZ60, 120, scene(10));
++  changed.resolution.scene(1, 2);
++  for (let g = 0; g < 12; g++) changed.gesture(HZ60, 90, () => 25);
++  assert.ok(Math.abs(changed.resolution.pace - HZ60) < 1e-6, `after a changed scene: ${changed.resolution.pace}`);
++  // A hitch under a second: 25 frames held to 30 a second (0.8 s), then on time again; the card light. The pace stays.
++  const hitch = pacedPage({ flat: true });
++  hitch.load(HZ60);
++  for (let g = 0; g < 4; g++) hitch.gesture(HZ60, 120, scene(10));
++  for (let i = 0; i < 25; i++) hitch.frame(true, HZ30, scene(10));
++  for (let i = 0; i < 100; i++) hitch.frame(true, HZ60, scene(10));
++  assert.ok(Math.abs(hitch.resolution.pace - HZ60) < 1e-6, `after a hitch: ${hitch.resolution.pace}`);
++});
++
+ test('a timer that reads nothing, or too little, cannot hold the resolution up', () => {
+   // Zero is no reading: Auto's resolution, as with no timer.
+   const zero = paced();
+diff --git a/src/moving-resolution.ts b/src/moving-resolution.ts
+index 65b6bac..053a078 100644
+--- a/src/moving-resolution.ts
++++ b/src/moving-resolution.ts
+@@ -35,9 +35,14 @@
+ // The display's pace is the shortest steady interval between frames seen. A
+ // display or a browser that slows its pace mid-session (a power saver holding
+ // the page to 30 a second on battery, a 165 Hz screen set to 60 Hz) would
+-// otherwise have every frame taken as late from then on: it is learned slower
+-// again, only where the card is timed and only on sustained evidence (see
+-// PACE_FRAMES): never from a hitch, a change of scene, or the card's time alone.
++// otherwise have every frame taken as late from then on, where a page opened
++// at that pace keeps full. It is learned slower again, only where the card is
++// timed and only on sustained evidence (PACE_FRAMES): a second or more of late
++// frames at one steady pace, begun at a step that came in time before, through
++// two dozen at the floor, where fewer pixels brought them no sooner and the
++// card's own time left room. Never from a hitch, a change of scene, a scene
++// slow from the first, or the card's time alone; and once frames come sooner,
++// what was in force before is again.
+ //
+ // Frames of flat colours (Matrix's pieces, Analysis's zones) go the other way
+ // about, by the owner's choice of 21 November 2026: a scene of them starts at
+@@ -155,17 +160,28 @@ export const TRY_TIMED_FIRST_MS = 3000;
+  * hitch long afterwards is then a new matter, with the first wait again, not a failed try that doubles it. */
+ export const TRY_HELD_FRAMES = 90;
+ /** The display's pace learned slower again (a power saver holding the page to 30 a second on battery, a 165 Hz screen
+- * set to 60 Hz), where the card is timed: moving frames one after another, each late against the pace learned and all
+- * at one steady interval (each within PACE_STEADY of the first), drawn at a step with about twice the floor's pixels
+- * or more (PACE_PIXELS; flat frames: at full) and then, once late frames had lowered it, at the floor for this many,
+- * came no sooner for half the pixels or fewer, while the card's own time at the floor left room (under PACE_ROOM of
+- * the interval). That interval is the display's pace: the step goes back to the highest the frames were drawn at.
+- * A hitch is too short to count, a scene the card is too slow for shows it in the card's time, and one that fewer
+- * pixels do bring sooner breaks the run; and a timer that reads too little cannot pass a frame for a slow display
+- * by itself, since the intervals must say so too. */
++ * set to 60 Hz), where the card is timed: a run of moving frames, each late against the pace learned, all at one pace,
++ * begun at a step at or below the latest whose frame came in time, through this many at the floor and PACE_MS of late
++ * frames in all, while the card's own time at the floor left room (under PACE_ROOM of the interval). One pace: within a
++ * refresh of the display as it was of one another, and within PACE_SPREAD of the shortest (frames on five refreshes and
++ * six in turn, a power saver's 30 a second on a 165 Hz screen, are one pace; frames on two refreshes and three, at
++ * 60 Hz, are not), with PACE_WOBBLE_MS besides for timestamps a little off; now and then one later still (a frame that
++ * missed its slot) is let by. And either PACE_FAR of the run were drawn far above the floor (with PACE_PIXELS of their
++ * pixels or fewer at the floor; flat frames: at full) and those at the floor came no sooner (within PACE_SOONER), or the
++ * frames fall between the refreshes the display had (PACE_OFF_BEAT of one from a whole number of them: a refresh rate of
++ * its own, which one refresh rate never gives). That pace is the display's, as a page opened at it would learn it: the
++ * step goes back to the highest drawn in the run. A hitch is too short (under a second), a frame in time ends the run,
++ * a scene that fewer pixels bring sooner breaks it, a scene too slow for the card shows it in the card's time, and a
++ * step too slow for its frames from the first, a scene slow from the first, or a changed scene has no frame that came
++ * in time to begin one. */
+ export const PACE_FRAMES = 24;
+-export const PACE_STEADY = 0.1;
+-export const PACE_PIXELS = 0.52;
++export const PACE_MS = 1000;
++export const PACE_SPREAD = 0.25;
++export const PACE_WOBBLE_MS = 1.5;
++export const PACE_FAR = 2;
++export const PACE_PIXELS = 0.6;
++export const PACE_OFF_BEAT = 0.2;
++export const PACE_SOONER = 0.1;
+ export const PACE_ROOM = 0.5;
+ 
+ /** How flat frames are followed: whether their level may climb back (Sharper while moving is on, and the card is
+@@ -226,17 +242,25 @@ export function createMovingResolution() {
+   // (Timed frames a try has held for.)
+   let triedKept = 0;
+   const waitNow = () => tryWait ?? (climbs ? TRY_TIMED_FIRST_MS : TRY_FIRST_MS);
+-  // The display's pace learned slower (PACE_FRAMES): a run of late moving frames at one interval (`runAt`, its
+-  // first), the highest step drawn in it, how many of them were drawn far above the floor and how many at it, and
+-  // the card's times heard for frames at the floor meanwhile; the step the last frame was drawn at; and whether the
+-  // card has been timed at all.
+-  let runAt = NaN, runTop = -1, runFar = 0, runFloor = 0, drawnAt = -1, heard = false;
+-  const runCards: number[] = [];
+-  const endRun = () => { runAt = NaN; runTop = -1; runFar = 0; runFloor = 0; runCards.length = 0; };
+-  // And once it has been: the pace learned so, and the display's beat as the frames showed it before (a frame that
+-  // misses the slower pace by a refresh of that beat is late, though under SLOW_FACTOR of it: otherwise a timer that
+-  // reads too little could hold up a step whose frames come a whole refresh later). Forgotten once frames come sooner.
+-  let slower: number | null = null, beat: number | null = null;
++  // The display's pace learned slower (PACE_FRAMES). For each kind of frame (ordinary, flat), the resolution of the
++  // latest moving frame that came in time (null: none yet, or none since the scene changed). A run of late frames at
++  // one pace: the display's refresh as it was when the run began, its frames' intervals within the pace (and the
++  // shortest and longest of them), those of a moment off it, the resolution each was drawn at, the highest drawn, and
++  // the card's times at each resolution meanwhile. The step the last frame was drawn at.
++  const inTime: (number | null)[] = [null, null];
++  type PaceRun = { beat: number; refresh: number | null; intervals: number[]; scales: number[]; lo: number; hi: number; odd: number; oddLast: boolean; highest: number; cards: { ms: number; scale: number }[] };
++  // (The display's refresh as frames that keep up with it show it: the middle of the latest intervals near the pace
++  // learned, while no slower pace is in force. The shortest seen, the pace, lies a little low where timestamps wobble.)
++  const refreshes: number[] = [];
++  const refresh = () => refreshes.length >= 8 ? middle(refreshes) : null;
++  let paceRun: PaceRun | null = null, drawnAt = -1;
++  // And once it has been: the pace learned so, the longest interval of its run, and the display's refresh (a frame a
++  // refresh of it later than the run's pace is late, though under SLOW_FACTOR of the pace: otherwise a timer that
++  // reads too little could hold up a step whose frames come a whole refresh later); and what was in force before it.
++  // Once frames come sooner, that pace is over, and what was in force before it is again (not the shortest interval
++  // seen since: a step that pace let the frames climb to may never come in one refresh again).
++  let slower: number | null = null, slowest: number | null = null, beat: number | null = null;
++  const before: { pace: number | null; slower: number | null; slowest: number | null; beat: number | null }[] = [];
+   let sceneA = NaN, sceneB = NaN;
+   // (A flat scene starts at full, and slow frames must not leave it there by passing for a slow display: until
+   // the display's pace has been seen it is taken for 60 a second, and never for slower than 30 a second. An
+@@ -249,21 +273,77 @@ export function createMovingResolution() {
+   // the refresh a frame of 16.7 ms is ready for. The same on a 60 Hz screen and slower; on a faster one, a frame
+   // that takes no longer than a 60 Hz frame is not late (on a 144 Hz screen it is shown at the third refresh).
+   const lateAfter = (paced: number) => flat ? Math.max(SLOW_FACTOR * paced, (Math.ceil(SLOWEST_PACE_MS / paced - 1e-6) + 0.5) * paced) : SLOW_FACTOR * paced;
+-  // (With the pace learned slower, also half a beat of the display as it was before past that pace.)
+-  const lateAt = (paced: number) => beat === null ? lateAfter(paced) : Math.min(lateAfter(paced), paced + beat / 2);
++  // (With the pace learned slower, also half a refresh past the longest interval of the run it was learned from.)
++  const lateAt = (paced: number) => slowest === null || beat === null ? lateAfter(paced) : Math.min(lateAfter(paced), slowest + beat / 2);
+   const top = () => steps.length - 1;
+   const move = (to: number) => { risen = flat && to > at; kept = 0; at = to; run = 0; unsampled = 0; slow = 0; over.length = 0; if (at === top()) why = null; };
+   const forgive = () => { patience = RAISE_RUN; tries = steps.map(() => 0); ceiling = steps.length - 1; gaveUp = null; lighter = 0; };
+   // (An ordinary scene starts from the floor; a flat one from full.)
+-  const settle = () => { move(flat ? top() : 0); forgive(); lastUnit = null; held = -Infinity; why = null; risen = false; passes.length = 0; since = -Infinity; tried = null; tryWait = null; endRun(); drawnAt = -1; };
+-  // (Far above the floor, for telling a slower display: about twice its pixels or more. A flat scene: at full.)
+-  const far = (index: number) => flat ? index === top() : steps[0] * steps[0] <= PACE_PIXELS * steps[index] * steps[index];
+-  // The display's pace is the run's: the step the frames were drawn at before late frames lowered it, and nothing held
+-  // against the steps they gave up, or against the tries' waits.
+-  const adopt = (interval: number) => {
+-    const highest = runTop;
+-    beat = pace ?? SLOWEST_PACE_MS; slower = interval; pace = interval; endRun();
+-    move(highest); forgive(); held = -Infinity; risen = false; since = -Infinity; tried = null; tryWait = null;
++  const settle = () => { move(flat ? top() : 0); forgive(); lastUnit = null; held = -Infinity; why = null; risen = false; passes.length = 0; since = -Infinity; tried = null; tryWait = null; drawnAt = -1; };
++  const middle = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1];
++  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
++  // (Far above the floor, for telling a slower display: PACE_PIXELS of a frame's pixels or fewer at the floor. A flat
++  // scene: at full.)
++  const farAbove = (scale: number) => flat ? scale >= 1 : steps[0] * steps[0] <= PACE_PIXELS * scale * scale;
++  // The display's pace is the run's, as a page opened at it would learn it (its shortest typical interval): the step
++  // goes back to the highest drawn in the run, with nothing held against the steps late frames gave up, or against the
++  // tries' waits.
++  const adopt = (run: PaceRun, least: number) => {
++    before.push({ pace, slower, slowest, beat });
++    beat = run.beat; slower = pace = least; slowest = run.hi; paceRun = null;
++    let to = top();
++    while (to > 0 && steps[to] > run.highest + 1e-9) to--;
++    move(to); forgive(); held = -Infinity; risen = false; since = -Infinity; tried = null; tryWait = null;
++  };
++  // (Whether an interval keeps a run's pace: all of its intervals within a refresh of the display as it was of one
++  // another, and within PACE_SPREAD of the shortest, timestamps a little off besides.)
++  const keeps = (run: PaceRun, interval: number) => {
++    const lo = Math.min(run.lo, interval), hi = Math.max(run.hi, interval);
++    return hi - lo <= Math.min(run.beat, PACE_SPREAD * lo) + PACE_WOBBLE_MS;
++  };
++  // A late moving frame (its interval, and the step it was drawn at): a run of them begins at a resolution no higher
++  // than the latest one whose frame came in time, and goes on while they keep one pace; once it is whole, that pace is
++  // the display's (PACE_FRAMES).
++  const follow = (interval: number, drawn: number) => {
++    const scale = steps[drawn], latest = inTime[flat ? 1 : 0];
++    let run = paceRun;
++    // (A run of a frame or two keeps only those of them this one keeps the pace of: the first interval of a slower
++    // pace can fall between the two.)
++    if (run && run.intervals.length < SLOW_FRAMES) {
++      while (run.intervals.length && !keeps(run, interval)) {
++        run.intervals.shift(); run.scales.shift();
++        run.lo = Math.min(Infinity, ...run.intervals); run.hi = Math.max(-Infinity, ...run.intervals);
++      }
++      if (!run.intervals.length) run = null;
++    }
++    if (!run) {
++      if (latest === null || scale > latest + 1e-9 || pace === null) { paceRun = null; return; }
++      run = paceRun = { beat: beat ?? pace, refresh: slower === null ? refresh() : paceRun?.refresh ?? null, intervals: [], scales: [], lo: interval, hi: interval, odd: 0, oddLast: false, highest: Math.max(scale, paceRun?.highest ?? 0), cards: paceRun?.cards ?? [] };
++    }
++    if (!keeps(run, interval)) {
++      // Sooner than its pace: not a pace (fewer pixels, or a lighter moment, brought it sooner). Later: a frame that
++      // missed its slot, let by now and then (two, and one more for each dozen in the run), never twice running.
++      if (interval < run.lo || run.oddLast || ++run.odd > 2 + run.intervals.length / 12) paceRun = null;
++      else run.oddLast = true;
++      return;
++    }
++    run.oddLast = false; run.lo = Math.min(run.lo, interval); run.hi = Math.max(run.hi, interval);
++    run.intervals.push(interval); run.scales.push(scale); run.highest = Math.max(run.highest, scale);
++    // (A run that long and still not whole will not be: the card's own time, or fewer pixels, explain its frames.)
++    if (run.intervals.length > 16 * PACE_FRAMES) { paceRun = null; return; }
++    // Whole: two dozen at the floor, a second of late frames in all, the card's own time at the floor with room, ...
++    const floorAt = steps[0], atFloor = run.intervals.filter((_, i) => run.scales[i] === floorAt);
++    const cards = run.cards.filter(card => card.scale === floorAt).slice(-PASSES_KEPT).map(card => card.ms);
++    if (atFloor.length < PACE_FRAMES || !cards.length || middle(cards) >= PACE_ROOM * run.lo || run.intervals.reduce((sum, ms) => sum + ms, 0) < PACE_MS) return;
++    // ...and either those at the floor no sooner than those drawn far above it, or all of them between the refreshes
++    // the display had (where it had a refresh of 60 Hz or faster: not frames slow from the first).
++    const far = run.intervals.filter((_, i) => farAbove(run.scales[i])), seen = run.refresh;
++    const sooner = far.length < PACE_FAR || mean(atFloor) < (1 - PACE_SOONER) * mean(far);
++    if (sooner && !(seen !== null && seen < 1.05 * SLOWEST_PACE_MS && middle(run.intervals.map(ms => Math.abs(ms / seen - Math.round(ms / seen)))) >= PACE_OFF_BEAT)) return;
++    // (The pace as a page opened at it would learn it from these frames: the shortest middle of three in a row.)
++    let least = Infinity;
++    for (let i = 2; i < run.intervals.length; i++) least = Math.min(least, middle(run.intervals.slice(i - 2, i + 1)));
++    adopt(run, least);
+   };
+   const lower = (to: number, reason: Lowered) => {
+     // (A flat frame's step is never barred: its run only grows.)
+@@ -332,6 +412,8 @@ export function createMovingResolution() {
+     frame(time: number, moving: boolean, base: number, flatFrames: FlatFrames | null = null): number {
+       const flatNow = flatFrames !== null;
+       if (flatNow !== flat || !flat && base !== floor) {
++        // (A run of late frames is of one kind of frame; a new floor for ordinary frames, Auto's, leaves it be.)
++        if (flatNow !== flat) paceRun = null;
+         flat = flatNow;
+         floor = flat ? MOVING_STEPS[0] : base; steps = flat ? [...MOVING_STEPS] : [base, ...MOVING_STEPS.filter(step => step > base + 0.01)];
+         settle();
+@@ -339,14 +421,17 @@ export function createMovingResolution() {
+       climbs = flatFrames?.climbs ?? false;
+       const interval = last === null ? NaN : time - last, afterMoving = wasMoving, drawn = drawnAt;
+       last = time; wasMoving = moving;
+-      let typical = 0;
+       if (interval > 0 && interval < 100) {
+         recent.push(interval);
+         if (recent.length > 3) recent.shift();
+-        typical = recent.length === 3 ? [...recent].sort((a, b) => a - b)[1] : 0;
++        const typical = recent.length === 3 ? [...recent].sort((a, b) => a - b)[1] : 0;
+         if (typical >= 2) pace = Math.min(pace ?? Infinity, typical);
++        if (slower === null && pace !== null && Math.abs(interval - pace) <= 0.2 * pace) { refreshes.push(interval); if (refreshes.length > 32) refreshes.shift(); }
+         // (Frames sooner than a pace learned slower: that pace is over.)
+-        if (slower !== null && pace !== null && pace < (1 - PACE_STEADY) * slower) slower = beat = null;
++        while (slower !== null && pace !== null && pace < (1 - PACE_SOONER) * slower) {
++          const was = before.pop()!;
++          pace = Math.min(pace, was.pace ?? pace); slower = was.slower; slowest = was.slowest; beat = was.beat;
++        }
+       } else recent.length = 0;
+       const paced = shown();
+       if (flat && moving && !afterMoving) {
+@@ -373,16 +458,13 @@ export function createMovingResolution() {
+         }
+         else slow = Math.max(0, slow - 0.5);
+       }
+-      // (The display's pace learned slower: late moving frames one after another, at one steady interval, where the
+-      // card is timed and the page's own work does not account for them, through a step far above the floor and
+-      // then at the floor: PACE_FRAMES.)
+-      if (heard && moving && afterMoving && drawn >= 0 && paced !== null && interval > lateAt(paced) && interval < 100 && !(flat && interval - flatFrames!.script <= lateAt(paced))) {
+-        if (!(Math.abs(interval - runAt) <= PACE_STEADY * runAt)) { endRun(); runAt = interval; }
+-        runTop = Math.max(runTop, drawn);
+-        if (drawn === 0) runFloor++; else if (far(drawn)) runFar++;
+-        const room = runCards.length > 0 && [...runCards].sort((a, b) => a - b)[runCards.length >> 1] < PACE_ROOM * runAt;
+-        if (runFar >= SLOW_FRAMES && runFloor >= PACE_FRAMES && room && typical >= 2) adopt(typical);
+-      } else endRun();
++      // (The display's pace learned slower: PACE_FRAMES. A moving frame after another: in time, it ends any run, and a
++      // run may begin at its resolution or below; late, where the page's own work does not account for it, it may
++      // begin a run or go on with one.)
++      if (moving && afterMoving && drawn >= 0 && paced !== null && interval > 0 && interval < 100) {
++        if (interval <= lateAt(paced)) { inTime[flat ? 1 : 0] = steps[drawn]; paceRun = null; }
++        else if (!(flat && interval - flatFrames!.script <= lateAt(paced))) follow(interval, drawn);
++      }
+       drawnAt = at;
+       return steps[at];
+     },
+@@ -390,10 +472,9 @@ export function createMovingResolution() {
+      * frame (one of the other kind, asked for before the kind changed, says nothing). */
+     sample(ms: number, scale: number, flatFrame = false) {
+       if (!(ms >= NO_READING_MS) || flatFrame !== flat) return;
+-      unsampled = 0; heard = true;
+-      // (A frame at the floor while a run of late frames goes on: what the card took there, the latest PASSES_KEPT of
+-      // them, for PACE_ROOM.)
+-      if (runTop >= 0 && scale === steps[0]) { runCards.push(ms); if (runCards.length > PASSES_KEPT) runCards.shift(); }
++      unsampled = 0;
++      // (While a run of late frames goes on: what the card took for each, at the resolution it was drawn at, for PACE_ROOM.)
++      if (paceRun) { paceRun.cards.push({ ms, scale }); if (paceRun.cards.length > 4 * PASSES_KEPT) paceRun.cards.shift(); }
+       const allowed = budget();
+       // (One drawn at another step, asked for before the step changed, says nothing about this one.)
+       if (allowed === null || scale !== steps[at]) return;
+@@ -422,8 +503,12 @@ export function createMovingResolution() {
+     scene(a: number, b: number) {
+       if (a === sceneA && b === sceneB) return;
+       sceneA = a; sceneB = b; settle();
++      // (A changed scene may cost more: what came in time before says nothing of it, so no run of late frames begins
++      // until one of its own has. One under way goes on, the card's time in the new scene judged afresh.)
++      inTime.fill(null);
++      if (paceRun) paceRun.cards.length = 0;
+     },
+     /** Forget everything (the option switched, the display changed): the floor (a flat scene: full), and the pace learned again. */
+-    reset() { settle(); pace = null; slower = beat = null; last = null; wasMoving = false; recent.length = 0; },
++    reset() { settle(); pace = null; last = null; wasMoving = false; recent.length = 0; paceRun = null; inTime.fill(null); slower = slowest = beat = null; before.length = 0; refreshes.length = 0; },
+   };
+ }
+-- 
+2.43.0
+

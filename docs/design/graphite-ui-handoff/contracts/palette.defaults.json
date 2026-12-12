@@ -1,0 +1,174 @@
+{
+  "format": "esper-palettes-proposal",
+  "version": 1,
+  "status": "design-contract-not-an-import-file",
+  "palettes": [
+    {
+      "id": "channels",
+      "name": "Channels",
+      "columns": 1,
+      "dismissAfterCommand": false,
+      "shortcut": null,
+      "items": [
+        {
+          "kind": "control",
+          "id": "transform.position"
+        },
+        {
+          "kind": "control",
+          "id": "transform.rotation"
+        },
+        {
+          "kind": "control",
+          "id": "transform.scale"
+        },
+        {
+          "kind": "control",
+          "id": "shape.size"
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "name": "Tools",
+      "columns": 3,
+      "dismissAfterCommand": true,
+      "shortcut": null,
+      "items": [
+        {
+          "kind": "command",
+          "id": "tool-select"
+        },
+        {
+          "kind": "command",
+          "id": "tool-move"
+        },
+        {
+          "kind": "command",
+          "id": "tool-scale"
+        },
+        {
+          "kind": "command",
+          "id": "tool-rotate"
+        },
+        {
+          "kind": "command",
+          "id": "screen-cut"
+        },
+        {
+          "kind": "command",
+          "id": "set-workplane"
+        }
+      ]
+    },
+    {
+      "id": "inspector",
+      "name": "Inspector",
+      "columns": 1,
+      "dismissAfterCommand": false,
+      "shortcut": null,
+      "items": [
+        {
+          "kind": "control",
+          "id": "selection.properties"
+        }
+      ]
+    },
+    {
+      "id": "settings",
+      "name": "Settings",
+      "columns": 1,
+      "dismissAfterCommand": false,
+      "shortcut": null,
+      "items": [
+        {
+          "kind": "control",
+          "id": "viewport.material"
+        },
+        {
+          "kind": "command",
+          "id": "grid"
+        },
+        {
+          "kind": "command",
+          "id": "ao"
+        },
+        {
+          "kind": "command",
+          "id": "snap-grid"
+        }
+      ]
+    },
+    {
+      "id": "form-study",
+      "name": "Form study",
+      "columns": 3,
+      "dismissAfterCommand": true,
+      "shortcut": null,
+      "items": [
+        {
+          "kind": "command",
+          "id": "add-sdf-sphere"
+        },
+        {
+          "kind": "command",
+          "id": "add-sdf-torus"
+        },
+        {
+          "kind": "command",
+          "id": "add-lattice"
+        },
+        {
+          "kind": "command",
+          "id": "add-field"
+        },
+        {
+          "kind": "command",
+          "id": "add-curve"
+        },
+        {
+          "kind": "command",
+          "id": "copy-selection"
+        }
+      ]
+    }
+  ],
+  "controlDefinitions": [
+    {
+      "id": "transform.position",
+      "source": "src/channels.ts",
+      "label": "Position",
+      "note": "Preserve current world-position semantics; show coordinate space truthfully."
+    },
+    {
+      "id": "transform.rotation",
+      "source": "src/channels.ts",
+      "label": "Rotation",
+      "note": "Use existing channel semantics, units and mixed-value behavior."
+    },
+    {
+      "id": "transform.scale",
+      "source": "src/channels.ts",
+      "label": "Scale",
+      "note": "Do not invent arbitrary clamps."
+    },
+    {
+      "id": "shape.size",
+      "source": "src/channels.ts",
+      "label": "Size",
+      "note": "Bounds size with existing proportional toggle; not object scale."
+    },
+    {
+      "id": "selection.properties",
+      "source": "src/inspector.ts + src/options.ts",
+      "label": "Inspector",
+      "note": "Selection-aware shared controller; child fields span palette width."
+    },
+    {
+      "id": "viewport.material",
+      "source": "src/settings.ts + existing material commands",
+      "label": "Surface",
+      "note": "Use labelled actual material swatches; monochrome UI does not remove material colors."
+    }
+  ]
+}

@@ -1,0 +1,204 @@
+import * as THREE from 'three';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import { cleanSDFSTL, type STLFaceRange } from './stl-cleanup';
+import { tooManyTriangles, VOLUME_TRIANGLE_LIMIT } from './volume-types';
+
+/** A binary STL of the most triangles taken is 96 MiB of this. */
+export const STL_FILE_LIMIT = 128 * 1024 * 1024;
+export const STL_TRIANGLE_LIMIT = VOLUME_TRIANGLE_LIMIT;
+/** A number as three's STLLoader reads one after `vertex` (its patternFloat). */
+const ASCII_NUMBER = /[\s]+([+-]?(?:\d*)(?:\.\d*)?(?:[eE][+-]?\d+)?)/.source;
+const megabytes = (bytes: number) => Math.ceil(bytes / 1024 ** 2).toLocaleString('en-GB');
+/** A binary STL's triangle count, from its size and its first 84 bytes; null for any other file. */
+function binaryTriangles(size: number, head: ArrayBuffer): number | null {
+  if (head.byteLength < 84) return null;
+  const count = new DataView(head).getUint32(80, true);
+  return 84 + count * 50 === size ? count : null;
+}
+/** Why an STL of `size` bytes is not imported, or null: told from its size
+ * and its first 84 bytes (`head`), before the rest of it is read. */
+export function stlRefusal(size: number, head: ArrayBuffer): string | null {
+  const count = binaryTriangles(size, head);
+  if (count !== null && count > STL_TRIANGLE_LIMIT) return tooManyTriangles('This STL', count, 'Esper');
+  if (size > STL_FILE_LIMIT) return `This STL is ${megabytes(size)} MB; Esper takes STL files up to ${megabytes(STL_FILE_LIMIT)} MB. ` +
+    'Save it as a binary STL if it is a text one, and decimate it to about two million triangles (in ZBrush: Decimation Master).';
+  return null;
+}
+
+export function importSTL(bytes: ArrayBuffer): THREE.BufferGeometry {
+  // The size and the binary face count, before the loader allocates vertex buffers.
+  const refusal = stlRefusal(bytes.byteLength, bytes);
+  if (refusal) throw new Error(refusal);
+  const binary = binaryTriangles(bytes.byteLength, bytes) !== null;
+  const prefix = new TextDecoder().decode(bytes.slice(0, 80));
+  if (!binary && !/^\s*solid\b/.test(prefix)) throw new Error('Choose a valid binary or ASCII STL file.');
+  let text: string | undefined;
+  if (!binary) {
+    // Counting stops at the limit: how many more a text file has is not worth reading it all for.
+    const tooMany = () => new Error(tooManyTriangles('This STL', STL_TRIANGLE_LIMIT, 'Esper', true));
+    text = new TextDecoder().decode(bytes).trimStart();
+    // Match the loader's facet blocks before it allocates JS/typed vertex arrays.
+    const facets = /facet[\s\S]*?endfacet/g;
+    let faces = 0;
+    while (facets.exec(text)) if (++faces > STL_TRIANGLE_LIMIT) throw tooMany();
+    // A malformed facet can contain arbitrarily many vertices. Bound those too
+    // rather than relying on the loader's diagnostic after allocating them.
+    const vertices = /\bvertex\b/g;
+    let corners = 0;
+    while (vertices.exec(text)) if (++corners > STL_TRIANGLE_LIMIT * 3) throw tooMany();
+    // The loader reads a facet's corners in a row (its own pattern, below),
+    // so one of other than three shifts every corner after it into wrong
+    // triangles; it would only tell the console. Each facet is counted here.
+    const corner = new RegExp(`vertex${ASCII_NUMBER}${ASCII_NUMBER}${ASCII_NUMBER}`, 'g');
+    let next = corner.exec(text);
+    facets.lastIndex = 0; faces = 0;
+    for (let facet; (facet = facets.exec(text));) {
+      const end = facet.index + facet[0].length;
+      let count = 0;
+      ++faces;
+      for (; next && next.index < end; next = corner.exec(text)) if (next.index >= facet.index) count++;
+      if (count !== 3) throw new Error(`This STL's triangle ${faces.toLocaleString('en-GB')} has ${count.toLocaleString('en-GB')} readable corner${count === 1 ? '' : 's'}; a triangle has three. ` +
+        'The file may be damaged: export it again from the program that made it.');
+    }
+  }
+  const geometry = new STLLoader().parse(binary ? bytes : text!);
+  const positions = geometry.getAttribute('position');
+  if (!positions || !positions.count || positions.count % 3 !== 0 ||
+    positions.array.some(value => !Number.isFinite(value))) {
+    geometry.dispose();
+    throw new Error('The STL contains no valid triangles or has invalid coordinates.');
+  }
+  // STL is triangle geometry. Keep its original size, placement, and flat normals.
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/** One surface as Export STL writes it: its positions (three floats a
+ * vertex) and triangle corners, in its world placement, and whether it is a
+ * generated SDF surface (cleaned after). Copies: the scene may change while
+ * a worker writes them. */
+export type STLSurface = { positions: Float32Array; index: Uint32Array | Uint16Array | null; matrix: number[]; generated: boolean };
+
+/** A binary STL of `objects` in their world placement (stlSurfaces, then
+ * writeSTL), on this thread. */
+export function exportSTL(objects: THREE.Mesh[], memoryLimitMB = 128): DataView<ArrayBuffer> {
+  return writeSTL(stlSurfaces(objects, memoryLimitMB), memoryLimitMB);
+}
+
+/** What Export STL writes of `objects`, checked: refused before copying
+ * anything when there is nothing to export or it cannot fit its allowance. */
+export function stlSurfaces(objects: THREE.Mesh[], memoryLimitMB = 128): STLSurface[] {
+  if (!objects.length) throw new Error('There are no objects to export.');
+  const surfaces = objects.filter(object => object.userData.kind !== 'null' && object.geometry.getAttribute('position')?.count);
+  if (!surfaces.length) throw new Error('The selection contains no mesh surfaces to export.');
+  // A generated export needs at least its packed input and cleaned output.
+  // Refuse that lower bound before STLExporter allocates its binary buffer.
+  const memoryBytes = Math.max(32, Math.min(4096, Number.isFinite(memoryLimitMB) ? memoryLimitMB : 128)) * 1048576;
+  const totalFaces = surfaces.reduce((sum, object) => sum + (object.geometry.index?.count ?? object.geometry.getAttribute('position').count) / 3, 0);
+  if (surfaces.some(object => object.geometry.userData.sdfSmoothNormals) && (84 + totalFaces * 50) * 2 > memoryBytes)
+    throw new Error('STL export exceeds its RAM allowance. Increase the allowance, reduce export detail, or decimate the mesh.');
+  return surfaces.map(object => {
+    object.updateWorldMatrix(true, false);
+    const position = object.geometry.getAttribute('position'), positions = new Float32Array(position.count * 3);
+    for (let i = 0; i < position.count; i++) { positions[i * 3] = position.getX(i); positions[i * 3 + 1] = position.getY(i); positions[i * 3 + 2] = position.getZ(i); }
+    const index = object.geometry.index;
+    return { positions, index: index ? (index.array instanceof Uint16Array ? Uint16Array.from(index.array) : Uint32Array.from(index.array)) : null,
+      matrix: object.matrixWorld.toArray(), generated: !!object.geometry.userData.sdfSmoothNormals };
+  });
+}
+
+/** A binary STL of `surfaces` (stlSurfaces): STLExporter's, generated
+ * surfaces then cleaned (stl-cleanup.ts). On any thread with the geometry
+ * module: a worker writes a large export without holding up the page. */
+export function writeSTL(surfaces: STLSurface[], memoryLimitMB = 128): DataView<ArrayBuffer> {
+  const group = new THREE.Group();
+  const temporary: THREE.BufferGeometry[] = [];
+  const generated: STLFaceRange[] = [];
+  let faceCount = 0;
+  for (const surface of surfaces) {
+    const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(surface.positions, 3));
+    if (surface.index) geometry.setIndex(new THREE.BufferAttribute(surface.index, 1));
+    temporary.push(geometry);
+    const matrix = new THREE.Matrix4().fromArray(surface.matrix);
+    const count = (geometry.index?.count ?? geometry.getAttribute('position').count) / 3;
+    if (surface.generated) generated.push({ start: faceCount, count });
+    faceCount += count;
+    // Export only model triangles, excluding outline shells, masks, and handles.
+    // Lightweight proxies also leave the live scene and its selection untouched.
+    const proxy = new THREE.Mesh(geometry);
+    if (matrix.determinant() < 0) {
+      // STL has no mirrored-front-face state. Reverse triangle indices so
+      // reflected primitives still export an outward-facing solid. Positions
+      // stay shared and immutable; STL computes normals from the final faces.
+      const positions = geometry.getAttribute('position'), source = geometry.index;
+      const corners = source?.count ?? positions.count;
+      let wide = !source && positions.count > 65_536;
+      if (source) for (let i = 0; i < source.count && !wide; i++) wide = source.getX(i) > 65_535;
+      const indices = wide ? new Uint32Array(corners) : new Uint16Array(corners);
+      for (let i = 0; i < corners; i += 3) {
+        indices[i] = source?.getX(i + 1) ?? i + 1;
+        indices[i + 1] = source?.getX(i) ?? i;
+        indices[i + 2] = source?.getX(i + 2) ?? i + 2;
+      }
+      const reversed = new THREE.BufferGeometry().setAttribute('position', positions).setIndex(new THREE.BufferAttribute(indices, 1));
+      proxy.geometry = reversed; temporary.push(reversed);
+    }
+    proxy.matrixAutoUpdate = false;
+    proxy.matrix.copy(matrix);
+    group.add(proxy);
+  }
+  group.updateMatrixWorld(true);
+  try {
+    const data = new STLExporter().parse(group, { binary: true });
+    const output = generated.length ? cleanSDFSTL(data, generated, memoryLimitMB) : data;
+    if (!output.getUint32(80, true)) throw new Error('The generated mesh collapses at STL Float32 precision.');
+    return output;
+  }
+  finally { temporary.forEach(geometry => geometry.dispose()); }
+}
+
+export function downloadSTL(data: DataView<ArrayBuffer>) {
+  const url = URL.createObjectURL(new Blob([data], { type: 'model/stl' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'esper.stl';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Give the browser time to start consuming the file before releasing it.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** A binary STL's triangles as positions, nine floats each (its normals
+ * and attribute words dropped), as Mesh Master takes what export writes. */
+export function stlTriangles(data: DataView<ArrayBuffer>): Float32Array {
+  if (data.byteLength < 84) throw new Error('The STL is too short to read.');
+  const count = data.getUint32(80, true);
+  if (84 + count * 50 > data.byteLength) throw new Error('The STL ends before its last triangle.');
+  const positions = new Float32Array(count * 9);
+  for (let t = 0; t < count; t++) {
+    const at = 84 + t * 50 + 12;
+    for (let k = 0; k < 9; k++) positions[t * 9 + k] = data.getFloat32(at + k * 4, true);
+  }
+  return positions;
+}
+
+/** A binary STL of triangles given by positions and corners (normals from
+ * each triangle's winding), as Export STL writes. */
+export function trianglesSTL(positions: Float32Array, index: Uint32Array): DataView<ArrayBuffer> {
+  const count = index.length / 3, data = new DataView(new ArrayBuffer(84 + count * 50));
+  data.setUint32(80, count, true);
+  const p = (i: number, k: number) => positions[index[i] * 3 + k];
+  for (let t = 0; t < count; t++) {
+    const at = 84 + t * 50, c = t * 3;
+    const u = [0, 1, 2].map(k => p(c + 1, k) - p(c, k)), v = [0, 1, 2].map(k => p(c + 2, k) - p(c, k));
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const l = Math.hypot(n[0], n[1], n[2]) || 1;
+    for (let k = 0; k < 3; k++) data.setFloat32(at + k * 4, n[k] / l, true);
+    for (let corner = 0; corner < 3; corner++)
+      for (let k = 0; k < 3; k++) data.setFloat32(at + 12 + corner * 12 + k * 4, p(c + corner, k), true);
+  }
+  return data;
+}

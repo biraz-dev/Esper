@@ -1,0 +1,191 @@
+id,label,icon,status,source,line,selector,sourceUrl
+tool-select,Select Tool,select,current-command,src/commands.ts,14,"[data-tool=""select""]",src/commands.ts#L14
+tool-move,Move Tool,move,current-command,src/commands.ts,15,"[data-tool=""translate""]",src/commands.ts#L15
+tool-scale,Scale Tool,scale,current-command,src/commands.ts,16,"[data-tool=""scale""]",src/commands.ts#L16
+tool-rotate,Rotate Tool,rotate,current-command,src/commands.ts,17,"[data-tool=""rotate""]",src/commands.ts#L17
+add-suzanne,Add Suzanne,suzanne,current-command,src/commands.ts,18,"[data-add=""suzanne""]",src/commands.ts#L18
+add-null,Add Null,locator,current-command,src/commands.ts,19,"[data-add=""null""]",src/commands.ts#L19
+add-lattice,Add Lattice,lattice,current-command,src/commands.ts,20,#add-lattice,src/commands.ts#L20
+add-symmetry,Add Symmetry,symmetry,current-command,src/commands.ts,21,#add-symmetry,src/commands.ts#L21
+add-radial,Add Radial,radial,current-command,src/commands.ts,22,#add-radial,src/commands.ts#L22
+add-instance,Add Instance,instance,current-command,src/commands.ts,23,#add-instance,src/commands.ts#L23
+add-scatter,Add Scatter,scatter,current-command,src/commands.ts,24,#add-scatter,src/commands.ts#L24
+add-field,Add Field,field,current-command,src/commands.ts,25,#add-field,src/commands.ts#L25
+add-curve,Draw Bézier Curve,bezier,current-command,src/commands.ts,26,#add-curve,src/commands.ts#L26
+add-circle,Add Circle,circle,current-command,src/commands.ts,27,#add-circle,src/commands.ts#L27
+wireframe,Toggle Wireframe,wireframe,current-command,src/commands.ts,28,#wireframe,src/commands.ts#L28
+lens,Toggle Perspective / Isometric,perspective,current-command,src/commands.ts,29,#lens,src/commands.ts#L29
+ao,Toggle Ambient Occlusion,ao,current-command,src/commands.ts,30,#ao,src/commands.ts#L30
+grid,Toggle Grid,grid,current-command,src/commands.ts,31,#grid,src/commands.ts#L31
+hud,Toggle Stats Display,stats,current-command,src/commands.ts,32,#hud-toggle,src/commands.ts#L32
+set-workplane,Set Workplane,workplane,current-command,src/commands.ts,33,#set-workplane,src/commands.ts#L33
+reset-workplane,Reset Workplane,workplane-reset,current-command,src/commands.ts,34,#reset-workplane,src/commands.ts#L34
+drop-to-floor,Drop to Floor,drop,current-command,src/commands.ts,35,#drop-to-floor,src/commands.ts#L35
+edit-pivot,Edit Pivot,pivot,current-command,src/commands.ts,36,#edit-pivot,src/commands.ts#L36
+center-pivot,Center Pivot,pivot-center,current-command,src/commands.ts,37,#center-pivot,src/commands.ts#L37
+snap-grid,Toggle Grid Snapping,snap-grid,current-command,src/commands.ts,38,#snap-grid,src/commands.ts#L38
+snap-point,Toggle Point Snapping,snap-point,current-command,src/commands.ts,39,#snap-point,src/commands.ts#L39
+snap-surface,Toggle Surface Snapping,snap-surface,current-command,src/commands.ts,40,#snap-surface,src/commands.ts#L40
+snap-align,Toggle Align to Surface Normal,snap-normal,current-command,src/commands.ts,41,#snap-align,src/commands.ts#L41
+hide-selection,Hide Selection,hide,current-command,src/commands.ts,42,#hide-selection,src/commands.ts#L42
+show-selection,Show Selection,show,current-command,src/commands.ts,43,#show-selection,src/commands.ts#L43
+isolate-selection,Isolate Selection,isolate,current-command,src/commands.ts,44,#isolate-selection,src/commands.ts#L44
+show-all,Show All,show-all,current-command,src/commands.ts,45,#show-all,src/commands.ts#L45
+screen-cut,Line Cut,line-cut,current-command,src/commands.ts,46,#screen-cut,src/commands.ts#L46
+sdf-union,SDF Add / Union,union,current-command,src/commands.ts,47,#sdf-union,src/commands.ts#L47
+sdf-subtract,SDF Subtract,subtract,current-command,src/commands.ts,48,#sdf-subtract,src/commands.ts#L48
+sdf-intersect,SDF Intersect,intersect,current-command,src/commands.ts,49,#sdf-intersect,src/commands.ts#L49
+sdf-slice,Split into Two,split,current-command,src/commands.ts,50,#sdf-slice,src/commands.ts#L50
+sdf-resolution-up,Increase SDF Resolution,resolution-up,current-command,src/commands.ts,51,#sdf-resolution-up,src/commands.ts#L51
+sdf-resolution-down,Decrease SDF Resolution,resolution-down,current-command,src/commands.ts,52,#sdf-resolution-down,src/commands.ts#L52
+import-stl,Import STL,import,current-command,src/commands.ts,53,#import-stl,src/commands.ts#L53
+repair-mesh,Repair Mesh,repair,current-command,src/commands.ts,54,#repair-mesh,src/commands.ts#L54
+convert-volume,Convert to SDF,convert-sdf,current-command,src/commands.ts,55,#convert-volume,src/commands.ts#L55
+export-stl,Export STL,export,current-command,src/commands.ts,56,#export-stl,src/commands.ts#L56
+save-project,Save Project,save,current-command,src/commands.ts,57,#save-project,src/commands.ts#L57
+open-project,Open Project,open,current-command,src/commands.ts,58,#open-project,src/commands.ts#L58
+restore-project-recovery,Restore Recovery,recovery,current-command,src/commands.ts,59,#restore-project-recovery,src/commands.ts#L59
+reset-view,Reset View,frame-all,current-command,src/commands.ts,61,#reset,src/commands.ts#L61
+analysis-toggle,Toggle Draft Analysis,draft-analysis,current-command,src/commands.ts,62,#analysis-toggle,src/commands.ts#L62
+analysis-reverse,Reverse Analysis Direction,reverse,current-command,src/commands.ts,63,#analysis-reverse,src/commands.ts#L63
+reset-settings,Reset Settings,settings-reset,current-command,src/commands.ts,64,#reset-settings,src/commands.ts#L64
+create-menu,Create Objects,create,current-command,src/commands.ts,65,#create-menu,src/commands.ts#L65
+project-menu,Project Actions,file,current-command,src/commands.ts,66,#project-menu,src/commands.ts#L66
+view-menu,View Settings,perspective,current-command,src/commands.ts,67,#view-menu,src/commands.ts#L67
+panels-menu,Panels,panels,current-command,src/commands.ts,68,#panels-menu,src/commands.ts#L68
+add-sdf-sphere,Add SDF Sphere,sphere,current-command,src/commands.ts,75,"[data-add-sdf=""sphere""]",src/commands.ts#L75
+add-sdf-cube,Add SDF Cube,cube,current-command,src/commands.ts,75,"[data-add-sdf=""cube""]",src/commands.ts#L75
+add-sdf-cone,Add SDF Cone,cone,current-command,src/commands.ts,75,"[data-add-sdf=""cone""]",src/commands.ts#L75
+add-sdf-cylinder,Add SDF Cylinder,cylinder,current-command,src/commands.ts,75,"[data-add-sdf=""cylinder""]",src/commands.ts#L75
+add-sdf-torus,Add SDF Torus,torus,current-command,src/commands.ts,75,"[data-add-sdf=""torus""]",src/commands.ts#L75
+add-sdf-polygon,Draw SDF Polygon,polygon,current-command,src/commands.ts,75,"[data-add-sdf=""polygon""]",src/commands.ts#L75
+material-white,Material: White,material-white,current-command,src/commands.ts,83,"[data-shading=""white""]",src/commands.ts#L83
+material-chrome,Material: Studio Silver,material-chrome,current-command,src/commands.ts,83,"[data-shading=""chrome""]",src/commands.ts#L83
+material-gold,Material: Satin Gold,material-gold,current-command,src/commands.ts,83,"[data-shading=""gold""]",src/commands.ts#L83
+material-redClay,Material: Red Clay,material-red-clay,current-command,src/commands.ts,83,"[data-shading=""redClay""]",src/commands.ts#L83
+material-greenClay,Material: Green Clay,material-green-clay,current-command,src/commands.ts,83,"[data-shading=""greenClay""]",src/commands.ts#L83
+material-normals,Material: Normals,material-normals,current-command,src/commands.ts,83,"[data-shading=""normals""]",src/commands.ts#L83
+material-silhouette,Material: Silhouette,material-silhouette,current-command,src/commands.ts,83,"[data-shading=""silhouette""]",src/commands.ts#L83
+view-front,Front View,view-front,current-command,src/commands.ts,85,".view-gizmo button[aria-label=""Front view""]",src/commands.ts#L85
+view-back,Back View,view-back,current-command,src/commands.ts,85,".view-gizmo button[aria-label=""Back view""]",src/commands.ts#L85
+view-left,Left View,view-left,current-command,src/commands.ts,85,".view-gizmo button[aria-label=""Left view""]",src/commands.ts#L85
+view-right,Right View,view-right,current-command,src/commands.ts,85,".view-gizmo button[aria-label=""Right view""]",src/commands.ts#L85
+view-top,Top View,view-top,current-command,src/commands.ts,85,".view-gizmo button[aria-label=""Top view""]",src/commands.ts#L85
+view-bottom,Bottom View,view-bottom,current-command,src/commands.ts,85,".view-gizmo button[aria-label=""Bottom view""]",src/commands.ts#L85
+align-x-min,Align Minimum X,align-x-min,current-command,src/commands.ts,88,"[data-align-axis=""x""][data-align-mode=""min""]",src/commands.ts#L88
+align-x-center,Align Center X,align-x-center,current-command,src/commands.ts,88,"[data-align-axis=""x""][data-align-mode=""center""]",src/commands.ts#L88
+align-x-max,Align Maximum X,align-x-max,current-command,src/commands.ts,88,"[data-align-axis=""x""][data-align-mode=""max""]",src/commands.ts#L88
+align-y-min,Align Minimum Y,align-y-min,current-command,src/commands.ts,88,"[data-align-axis=""y""][data-align-mode=""min""]",src/commands.ts#L88
+align-y-center,Align Center Y,align-y-center,current-command,src/commands.ts,88,"[data-align-axis=""y""][data-align-mode=""center""]",src/commands.ts#L88
+align-y-max,Align Maximum Y,align-y-max,current-command,src/commands.ts,88,"[data-align-axis=""y""][data-align-mode=""max""]",src/commands.ts#L88
+align-z-min,Align Minimum Z,align-z-min,current-command,src/commands.ts,88,"[data-align-axis=""z""][data-align-mode=""min""]",src/commands.ts#L88
+align-z-center,Align Center Z,align-z-center,current-command,src/commands.ts,88,"[data-align-axis=""z""][data-align-mode=""center""]",src/commands.ts#L88
+align-z-max,Align Maximum Z,align-z-max,current-command,src/commands.ts,88,"[data-align-axis=""z""][data-align-mode=""max""]",src/commands.ts#L88
+undo,Undo,undo,current-command,src/main.ts,2139,,src/main.ts#L2139
+redo,Redo,redo,current-command,src/main.ts,2140,,src/main.ts#L2140
+select-all,Select All,select-all,current-command,src/main.ts,2141,,src/main.ts#L2141
+deselect-all,Deselect All,deselect,current-command,src/main.ts,2142,,src/main.ts#L2142
+rename-selection,Rename Selection,rename,current-command,src/main.ts,2143,,src/main.ts#L2143
+frame-selection,Frame Selection,frame,current-command,src/main.ts,2144,,src/main.ts#L2144
+frame-all,Frame All,frame-all,current-command,src/main.ts,2146,,src/main.ts#L2146
+copy-selection,Copy Selection,copy,current-command,src/main.ts,2147,,src/main.ts#L2147
+paste,Paste,paste,current-command,src/main.ts,2148,,src/main.ts#L2148
+delete-selection,Delete Selection,delete,current-command,src/main.ts,2149,,src/main.ts#L2149
+emboss,Emboss / Relief,emboss,current-command,src/main.ts,2150,,src/main.ts#L2150
+mesh-master,Mesh Master,mesh-master,current-command,src/main.ts,2152,,src/main.ts#L2152
+hollower,Hollower,hollower,current-command,src/main.ts,2154,,src/main.ts#L2154
+contour,Contour / Cookie Cutter,contour,current-command,src/main.ts,2156,,src/main.ts#L2156
+parent-selection,Parent Selection,parent,current-command,src/main.ts,2158,,src/main.ts#L2158
+unparent-selection,Unparent Selection,unparent,current-command,src/main.ts,2160,,src/main.ts#L2160
+group-selection,Group Selection,group,current-command,src/main.ts,2162,,src/main.ts#L2162
+ungroup-selection,Ungroup,ungroup,current-command,src/main.ts,2164,,src/main.ts#L2164
+shell-selection,Shell Selection,shell,current-command,src/main.ts,2166,,src/main.ts#L2166
+add-panel-cut,Add Panel Cut,panel-cut,current-command,src/main.ts,2168,,src/main.ts#L2168
+make-panels,Make Panels,make-panels,current-command,src/main.ts,2170,,src/main.ts#L2170
+reset-workspace,Reset Workspace,workspace-reset,current-command,src/main.ts,2179,,src/main.ts#L2179
+show-outliner,Show Outliner,outliner,current-command,src/main.ts,2172,,src/main.ts#L2172
+hide-outliner,Hide Outliner,panel-hide,current-command,src/main.ts,2172,,src/main.ts#L2172
+show-inspector,Show Inspector,inspector,current-command,src/main.ts,2172,,src/main.ts#L2172
+hide-inspector,Hide Inspector,panel-hide,current-command,src/main.ts,2172,,src/main.ts#L2172
+show-settings,Show Settings,settings,current-command,src/main.ts,2172,,src/main.ts#L2172
+hide-settings,Hide Settings,panel-hide,current-command,src/main.ts,2172,,src/main.ts#L2172
+command-search,Search commands,search,current-command,src/main.ts,2242,,src/main.ts#L2242
+cheatsheet,Hotkey cheatsheet,keyboard,current-command,src/main.ts,2243,,src/main.ts#L2243
+marking-menu,Marking menu,marking-menu,current-command,src/hotkeys.ts,17,,src/hotkeys.ts#L17
+context.selection-click,Click selection,select,current-context,src/selection-modes.ts,37,"[data-selection-mode=""click""]",src/selection-modes.ts#L37
+context.selection-marquee,Box selection,marquee,current-context,src/selection-modes.ts,37,"[data-selection-mode=""marquee""]",src/selection-modes.ts#L37
+context.selection-lasso,Lasso selection,lasso,current-context,src/selection-modes.ts,37,"[data-selection-mode=""lasso""]",src/selection-modes.ts#L37
+context.selection-paint,Paint selection,paint-select,current-context,src/selection-modes.ts,37,"[data-selection-mode=""paint""]",src/selection-modes.ts#L37
+context.pick-source,Pick instance / scatter source,pick-source,current-context,src/options.ts,50,#instance-source-pick,src/options.ts#L50
+context.clear-source,Clear picked source,unlink,current-context,src/options.ts,51,#instance-source-clear,src/options.ts#L51
+context.shell,Shell combine mode,shell,current-context,src/options.ts,119,#sdf-shell,src/options.ts#L119
+context.panel,Panel combine mode,panel-cut,current-context,src/options.ts,120,#sdf-panel,src/options.ts#L120
+context.joint-keys,Registration keys,joint-keys,current-context,src/options.ts,125,#panel-joint-keys,src/options.ts#L125
+context.joint-butt,Butt joint,joint-butt,current-context,src/options.ts,126,#panel-joint-butt,src/options.ts#L126
+context.bake-mesh-master,Bake mesh,bake,current-context,src/mesh-master-panel.ts,46,#mm-bake,src/mesh-master-panel.ts#L46
+context.export-mesh-master,Export Mesh Master STL,export,current-context,src/mesh-master-panel.ts,46,#mm-export,src/mesh-master-panel.ts#L46
+context.wire-mesh-master,Mesh preview edges,wireframe,current-context,src/mesh-master-panel.ts,45,#mm-wire,src/mesh-master-panel.ts#L45
+context.bake-hollower,Bake hollow mesh,bake,current-context,src/hollower-panel.ts,67,#hw-bake,src/hollower-panel.ts#L67
+context.shell-hollower,Create live SDF shell,shell,current-context,src/hollower-panel.ts,67,#hw-bake-sdf,src/hollower-panel.ts#L67
+context.export-hollower,Export hollow STL,export,current-context,src/hollower-panel.ts,67,#hw-export,src/hollower-panel.ts#L67
+context.section-hollower,Cut in half,section,current-context,src/hollower-panel.ts,64,#hw-cut,src/hollower-panel.ts#L64
+context.thickness-hollower,Thickness colors,thickness,current-context,src/hollower-panel.ts,65,#hw-colours,src/hollower-panel.ts#L65
+context.cookie-cutter,Cookie cutter result,cookie-cutter,current-context,src/contour-dialog.ts,12,#contour-mode,src/contour-dialog.ts#L12
+context.contour-create,Create contour,confirm,current-context,src/contour-dialog.ts,20,#contour-create,src/contour-dialog.ts#L20
+context.relief-create,Create relief,confirm,current-context,src/relief-dialog.ts,23,#relief-create,src/relief-dialog.ts#L23
+context.deboss,Press in / deboss,deboss,current-context,src/relief-dialog.ts,20,#relief-invert,src/relief-dialog.ts#L20
+context.mirror-relief,Mirror stamp,symmetry,current-context,src/relief-dialog.ts,19,#relief-mirror,src/relief-dialog.ts#L19
+context.proportional,Proportional size,proportional,current-context,src/channels.ts,53,#channel-proportional,src/channels.ts#L53
+context.apply-channels,Apply selected channel value,confirm,current-context,src/channels.ts,32,"#channels button[type=""submit""]",src/channels.ts#L32
+context.finish-tool,Finish / done,confirm,current-context,src/tool-context.ts,22,#tool-done,src/tool-context.ts#L22
+context.cancel-tool,Cancel drawing,close,current-context,src/tool-context.ts,23,#tool-cancel,src/tool-context.ts#L23
+context.edit-menu,Customize marking menu,marking-menu,current-context,src/customize.ts,250,#customize-menu,src/customize.ts#L250
+context.edit-keys,Customize hotkeys,keyboard,current-context,src/customize.ts,250,#customize-keys,src/customize.ts#L250
+context.save-interface,Save interface config,interface-save,current-context,src/customize.ts,252,#save-interface,src/customize.ts#L252
+context.load-interface,Load interface config,interface-open,current-context,src/customize.ts,252,#load-interface,src/customize.ts#L252
+context.restore-interface,Restore default interface,workspace-reset,current-context,src/customize.ts,254,#restore-interface,src/customize.ts#L254
+context.layout-edit,Edit layout,layout-edit,current-context,src/customize.ts,18,#layout-edit,src/customize.ts#L18
+context.align-objects,Align objects,align-x-center,current-context,src/alignment-controls.ts,14,#align-objects,src/alignment-controls.ts#L14
+context.category-up,Move category earlier,up,current-context,src/customize.ts,115,"data-action=""up""",src/customize.ts#L115
+context.category-down,Move category later,down,current-context,src/customize.ts,116,"data-action=""down""",src/customize.ts#L116
+context.category-remove,Remove category,remove,current-context,src/customize.ts,117,"data-action=""remove""",src/customize.ts#L117
+context.category-add,Add category,add,current-context,src/customize.ts,126,"data-action=""category-add""",src/customize.ts#L126
+context.item-up,Move item earlier,up,current-context,src/customize.ts,122,"data-action=""item-up""",src/customize.ts#L122
+context.item-down,Move item later,down,current-context,src/customize.ts,123,"data-action=""item-down""",src/customize.ts#L123
+context.item-remove,Remove item,remove,current-context,src/customize.ts,124,"data-action=""item-remove""",src/customize.ts#L124
+context.item-add,Add item,add,current-context,src/customize.ts,125,"data-action=""item-add""",src/customize.ts#L125
+context.menu-default,Restore default marking menu,recovery,current-context,src/customize.ts,127,"data-action=""menu-default""",src/customize.ts#L127
+context.keys-default,Restore default hotkeys,recovery,current-context,src/customize.ts,184,"data-action=""keys-default""",src/customize.ts#L184
+context.layout-pin,Pin shortcut,pin,current-context,src/layout-editor.ts,38,#layout-pin,src/layout-editor.ts#L38
+context.layout-done,Finish layout edit,confirm,current-context,src/layout-editor.ts,38,#layout-done,src/layout-editor.ts#L38
+context.close-panel,Close dialog / panel,close,current-context,src/customize.ts,67,data-close,src/customize.ts#L67
+context.overhang,Print overhang mode,overhang,current-context,src/index.html.in,118,"value=""overhang""",src/index.html.in#L118
+context.draft,Mold draft mode,draft-analysis,current-context,src/index.html.in,117,"value=""draft""",src/index.html.in#L117
+concept.new-project,New project,new-project,concept,Conversation design direction; not a registered command,,,
+concept.save-as,Save project as,save-as,concept,Conversation design direction; not a registered command,,,
+concept.file-menu,File menu,file,concept,Conversation design direction; not a registered command,,,
+concept.tools-menu,Tools menu,move,concept,Conversation design direction; not a registered command,,,
+concept.palettes-menu,Palettes menu,palette,concept,Conversation design direction; not a registered command,,,
+concept.help-menu,Help,help,concept,Conversation design direction; not a registered command,,,
+concept.palette-editor,Palette editor,palette-editor,concept,Conversation design direction; not a registered command,,,
+concept.channels-palette,Channels palette,inspector,concept,Conversation design direction; not a registered command,,,
+concept.focus-mode,Pure viewport,focus-mode,concept,Conversation design direction; not a registered command,,,
+concept.palette-pin,Pin palette,pin,concept,Conversation design direction; not a registered command,,,
+concept.palette-unpin,Unpin palette,unpin,concept,Conversation design direction; not a registered command,,,
+concept.palette-dock,Dock palette,dock,concept,Conversation design direction; not a registered command,,,
+concept.palette-float,Float palette,float,concept,Conversation design direction; not a registered command,,,
+concept.dock-more,Dock overflow,more,concept,Conversation design direction; not a registered command,,,
+concept.deformer-copy,Copy deformer,copy,concept,Conversation design direction; not a registered command,,,
+concept.deformer-lock,Lock deformer rest pose,lock,concept,Conversation design direction; not a registered command,,,
+concept.deformer-unlock,Unlock rest pose,unlock,concept,Conversation design direction; not a registered command,,,
+concept.bend,Bend,bend,concept,Conversation design direction; not a registered command,,,
+concept.twist,Twist,twist,concept,Conversation design direction; not a registered command,,,
+concept.taper,Taper,taper,concept,Conversation design direction; not a registered command,,,
+concept.spherify,Spherify,spherify,concept,Conversation design direction; not a registered command,,,
+concept.shear,Shear,shear,concept,Conversation design direction; not a registered command,,,
+concept.stretch,Stretch,stretch,concept,Conversation design direction; not a registered command,,,
+concept.inflate,Inflate,inflate,concept,Conversation design direction; not a registered command,,,
+concept.along-curve,Deform along curve,along-curve,concept,Conversation design direction; not a registered command,,,
+concept.field-curve,Field profile,field-curve,concept,Conversation design direction; not a registered command,,,
+concept.reveal-lattice,Reveal lattice,reveal-lattice,concept,Conversation design direction; not a registered command,,,
+concept.constrain-length,Constrain length,constrain-length,concept,Conversation design direction; not a registered command,,,

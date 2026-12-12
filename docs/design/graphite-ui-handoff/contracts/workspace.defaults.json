@@ -1,0 +1,115 @@
+{
+  "format": "esper-workspace-proposal",
+  "version": 1,
+  "status": "design-contract-not-an-import-file",
+  "menuOrder": [
+    "File",
+    "View",
+    "Tools",
+    "Palettes",
+    "Settings",
+    "Help"
+  ],
+  "studio": {
+    "outliner": {
+      "side": "left",
+      "width": 208
+    },
+    "inspector": {
+      "side": "right",
+      "width": 248,
+      "sections": [
+        "Channels",
+        "Inspector"
+      ]
+    },
+    "gnomon": {
+      "anchor": "viewport-top-right",
+      "size": 64
+    },
+    "shelfGroups": [
+      [
+        "tool-select",
+        "tool-move",
+        "tool-scale",
+        "tool-rotate"
+      ],
+      [
+        "sdf-union",
+        "sdf-subtract",
+        "sdf-intersect"
+      ],
+      [
+        "frame-selection",
+        "isolate-selection"
+      ]
+    ],
+    "dockGroups": [
+      [
+        "add-sdf-sphere",
+        "add-sdf-cube",
+        "add-sdf-cylinder",
+        "add-sdf-cone",
+        "add-sdf-torus",
+        "add-sdf-polygon"
+      ],
+      [
+        "add-lattice",
+        "add-field"
+      ],
+      [
+        "set-workplane",
+        "add-panel-cut",
+        "screen-cut"
+      ],
+      [
+        "add-symmetry",
+        "add-radial"
+      ]
+    ],
+    "showGroupLabels": false
+  },
+  "focus": {
+    "hide": [
+      "outliner",
+      "inspector",
+      "shelf",
+      "dock",
+      "floatingPins"
+    ],
+    "retain": [
+      "menuBar",
+      "gnomon",
+      "dockRevealArrows"
+    ],
+    "allowIndependentPreferences": true
+  },
+  "pure": {
+    "hide": [
+      "outliner",
+      "inspector",
+      "shelf",
+      "dock",
+      "floatingPins",
+      "menuBar",
+      "gnomon",
+      "dockRevealArrows",
+      "status"
+    ],
+    "requiresWorkingRestoreBinding": true
+  },
+  "restore": {
+    "snapshotLayout": true,
+    "restoreScrollAndWidths": true,
+    "affectSceneHistory": false
+  },
+  "hotkeys": {
+    "preserveExisting": true,
+    "newBindings": null
+  },
+  "overflow": {
+    "wrapShelf": false,
+    "wrapDock": false,
+    "policy": "Move trailing whole groups to labelled More menu, preserving order; if one group exceeds space, move its trailing commands. Never shrink targets or wrap."
+  }
+}

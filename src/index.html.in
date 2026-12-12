@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en" class="sj-graphite">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Esper 0.1</title>
+    <!-- The tab's icon: a path that winds away to a star (public/favicon.svg). -->
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  </head>
+  <body>
+    <header id="project-bar">
+      <h1>Esper <small>0.1</small></h1>
+      <button id="project-menu" type="button" data-sheet="project-sheet" aria-controls="project-sheet" aria-expanded="false">Project</button>
+      <div class="history-actions" role="group" aria-label="History">
+        <button id="undo" type="button" data-scene-command="undo" aria-label="Undo" title="Undo · Ctrl+Z" disabled>↶</button>
+        <button id="redo" type="button" data-scene-command="redo" aria-label="Redo" title="Redo · Ctrl+Shift+Z" disabled>↷</button>
+      </div>
+      <button id="create-menu" type="button" data-sheet="create-sheet" aria-controls="create-sheet" aria-expanded="false">＋ Create</button>
+      <span class="project-bar-spacer"></span>
+      <button id="open-command-search" type="button" title="Search commands · Space">Search <kbd>Space</kbd></button>
+      <button id="view-menu" type="button" data-sheet="view-sheet" aria-controls="view-sheet" aria-expanded="false">View</button>
+      <button id="panels-menu" type="button" data-sheet="panels-sheet" aria-controls="panels-sheet" aria-expanded="false">Panels</button>
+      <button id="show-settings" type="button" aria-controls="settings" aria-expanded="false">Settings</button>
+      <button id="render-mode" type="button" aria-pressed="false" title="Render · The viewport as a render: antialiased at rest, its passes (AO, shadow, lines, depth, normals…) shown one by one · [ and ] step through them, Escape leaves">Render</button>
+      <button id="mesh-master" type="button" title="Mesh Master · Fewer triangles, print legal at every count: cleans and decimates what Export STL would write (the selection, or the scene), checks it for 3D printing, then bakes or exports it" disabled>Mesh Master</button>
+      <button id="hollower" type="button" title="Hollower · Walls of a chosen thickness inside what Export STL would write (the selection, or the scene): set the wall and how simple the inside is, see it through the form, then bake or export it, checked for 3D printing" disabled>Hollower</button>
+      <button id="export-stl" type="button" disabled>Export STL</button>
+    </header>
+    <div class="workspace">
+      <nav id="tool-rail" aria-label="Modeling tools">
+        <div role="group" aria-label="Transform tools" class="tools"><button type="button" data-tool="select" aria-pressed="true" aria-keyshortcuts="Q" disabled>Q Select</button>
+<button type="button" data-tool="translate" aria-pressed="false" aria-keyshortcuts="W" disabled>W Move</button>
+<button type="button" data-tool="scale" aria-pressed="false" aria-keyshortcuts="E" disabled>E Scale</button>
+<button type="button" data-tool="rotate" aria-pressed="false" aria-keyshortcuts="R" disabled>R Rotate</button></div>
+        <hr />
+        <button id="screen-cut" type="button" aria-pressed="false" title="Drag a screen line to cut an SDF or NanoVDB solid with an editable negative box · Hold Ctrl+Shift for the cut tool last used" disabled>Line cut</button>
+        <button id="screen-cut-circle" type="button" aria-pressed="false" title="Drag a circle on the screen to cut a round hole along the line of sight, with an editable negative cylinder" disabled>Circle cut</button>
+        <button id="screen-cut-polygon" type="button" aria-pressed="false" title="Click the corners of an outline on the screen to cut along the line of sight, with an editable negative polygon" disabled>Poly cut</button>
+        <button id="screen-cut-slice" type="button" aria-pressed="false" title="Slice · While this is on, a cut separates instead of removing: both sides stay, as two pieces, and the new piece is selected to be moved away. The cut goes right through the form, so a slice is always complete." disabled>Slice</button>
+        <button id="set-workplane" type="button" aria-label="Set Workplane" aria-pressed="false" title="Set Workplane · Click a mesh surface to place and orient the workplane" disabled>Plane</button>
+        <button id="draw-on-surface" type="button" aria-label="Draw on Surface" aria-pressed="false" title="Draw on surface · Press on a surface to put a shape there, turned to the surface; drag for its size · A shape picked in Create while this is on is the one drawn" disabled>On surface</button>
+      </nav>
+      <main id="viewport" aria-label="Interactive 3D modeling viewport">
+        <div id="matrix-line" class="matrix-line" role="status" aria-live="polite" hidden></div>
+        <div id="tool-context" aria-label="Current tool controls"></div>
+        <div id="viewport-view"><button id="lens" type="button" aria-pressed="false" disabled>Perspective · 35 mm</button>
+          <div id="viewport-show" role="group" aria-label="Shown in the view besides the form"><button id="show-grid" type="button" aria-pressed="false" title="The grid, shown or hidden">Grid</button><button id="show-guides" type="button" aria-pressed="true" title="Guides: the frames of nulls, cutters, lattices, symmetry planes, Fields and paths, shown or hidden. With the grid off too, only the form shows">Guides</button></div></div>
+        <div id="viewport-appearance" class="shading" role="group" aria-label="Shading" hidden><button type="button" data-shading="white" aria-label="White" title="White" aria-pressed="true" disabled></button>
+<button type="button" data-shading="chrome" aria-label="Studio Silver" title="Studio Silver · curvature matcap" aria-pressed="false" disabled></button>
+<button type="button" data-shading="gold" aria-label="Satin Gold" title="Satin Gold" aria-pressed="false" disabled></button>
+<button type="button" data-shading="redClay" aria-label="Red Clay" title="Red Clay" aria-pressed="false" disabled></button>
+<button type="button" data-shading="greenClay" aria-label="Green Clay" title="Green Clay" aria-pressed="false" disabled></button>
+<button type="button" data-shading="normals" aria-label="Normals" title="Normals matcap" aria-pressed="false" disabled></button>
+<button type="button" data-shading="silhouette" aria-label="Silhouette" title="Silhouette · flat contour matte" aria-pressed="false" disabled></button>
+<button id="light-sheet-open" type="button" aria-label="Light &amp; environment" title="Light &amp; environment · the studio's lights, shadows and environment"></button>
+<button id="ceramic-shading" type="button" aria-label="Clay &amp; glaze" title="Clay &amp; glaze · ceramic surfaces: clay bodies, glazes, oxides, wax, metal" aria-pressed="false"></button></div>
+        <div id="isolation-indicator" hidden><span>Isolated selection</span><button id="exit-isolation" type="button" title="Back to the scene as it was · Show All reveals everything">Exit Isolate</button></div>
+        <button id="show-outliner" type="button" class="legacy-panel-toggle" aria-controls="outliner" aria-expanded="true" hidden>Show outliner</button>
+      </main>
+      <aside id="outliner" aria-label="Outliner">
+        <div class="outliner-heading"><h2>Scene</h2><button id="hide-outliner" type="button" aria-label="Hide outliner" title="Hide scene list">Hide</button></div>
+        <p class="outliner-hint">Gold = active object · Shift-click adds · P parents · Enter renames</p>
+        <div id="scene-root" title="Drop objects here to unparent">Scene root <span>drop to unparent</span></div>
+        <div id="object-list" role="group" aria-label="Scene objects"></div>
+      </aside>
+    </div>
+    <dialog id="project-sheet" class="workspace-sheet" aria-labelledby="project-sheet-title" hidden>
+      <div class="sheet-heading"><h2 id="project-sheet-title">Project</h2><button type="button" data-close-sheet aria-label="Close Project">✕</button></div>
+      <div class="sheet-actions"><button id="open-project" type="button" title="Open an editable .esper project" disabled>Open project</button><button id="save-project" type="button" title="Save the editable scene, hierarchy, and SDF parameters" disabled>Save project</button><button id="import-stl" type="button" disabled>Import STL</button><button type="button" data-action-proxy="#export-stl" data-sheet-action>Export STL</button><button id="restore-project-recovery" type="button" title="Restore the last scene saved in this browser" hidden>Restore recovery</button><select id="project-versions" aria-label="Restore an earlier version saved in this browser" title="Earlier versions saved in this browser, a few minutes apart" hidden></select></div>
+      <input id="stl-file" type="file" accept=".stl,model/stl,application/sla" hidden />
+      <input id="project-file" type="file" accept=".esper,application/json" hidden />
+    </dialog>
+    <dialog id="create-sheet" class="workspace-sheet create-sheet" aria-labelledby="create-sheet-title" hidden>
+      <div class="sheet-heading"><h2 id="create-sheet-title">Create</h2><button type="button" data-close-sheet aria-label="Close Create">✕</button></div>
+      <h3>Solids</h3><div role="group" aria-label="Add SDF objects" class="add-objects creation-tiles"><button type="button" data-add-sdf="sphere" aria-label="Add SDF Sphere" title="Add SDF Sphere · Blends with other SDF objects" disabled><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="12"/><ellipse cx="18" cy="18" rx="5" ry="12"/><path d="M6 18h24"/></svg><span>Sphere</span></button>
+<button type="button" data-add-sdf="cube" aria-label="Add SDF Cube" title="Add SDF Cube · Blends with other SDF objects" disabled><svg viewBox="0 0 36 36" aria-hidden="true"><path d="m18 4 13 7v14l-13 7-13-7V11Zm0 14 13-7M18 18 5 11m13 7v14"/></svg><span>Cube</span></button>
+<button type="button" data-add-sdf="cone" aria-label="Add SDF Cone" title="Add SDF Cone · Blends with other SDF objects" disabled><svg viewBox="0 0 36 36" aria-hidden="true"><ellipse cx="18" cy="27" rx="12" ry="5"/><path d="M6 27 18 4l12 23"/></svg><span>Cone</span></button>
+<button type="button" data-add-sdf="cylinder" aria-label="Add SDF Cylinder" title="Add SDF Cylinder · Cap radii, height, bevel and sweep in Options" disabled><svg viewBox="0 0 36 36" aria-hidden="true"><ellipse cx="18" cy="9" rx="11" ry="5"/><path d="M7 9v18c0 7 22 7 22 0V9M7 27c0-7 22-7 22 0"/></svg><span>Cylinder</span></button>
+<button type="button" data-add-sdf="torus" aria-label="Add SDF Torus" title="Add SDF Torus · Ring radius, tube radius and sweep in Options" disabled><svg viewBox="0 0 36 36" aria-hidden="true"><ellipse cx="18" cy="18" rx="14" ry="10"/><ellipse cx="18" cy="16" rx="6" ry="4"/><path d="M4 18c3-10 25-10 28 0"/></svg><span>Torus</span></button>
+<button type="button" data-add-sdf="polygon" aria-label="Draw SDF Polygon" aria-pressed="false" title="Draw an extruded contour · Click points · Enter closes · Right-click an existing point for Bézier handles" disabled><svg viewBox="0 0 36 36" aria-hidden="true"><path d="m6 13 12-8 12 9-5 12-17 1Zm0 0v10l2 9 17-1 5-10V14M8 27v5m17-6v5"/></svg><span>Polygon</span></button></div>
+      <h3>Objects</h3><div role="group" aria-label="Add objects" class="add-objects creation-tiles"><button type="button" data-add="suzanne" aria-label="Add Suzanne" title="Add Suzanne (CC0)" disabled><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M10 12C8 6 1 9 4 17l5 3m17-8c2-6 9-3 6 5l-5 3M10 10q8-8 16 0l1 10-6 5v6h-6v-6l-6-5Z"/><circle cx="13" cy="16" r="2"/><circle cx="23" cy="16" r="2"/><path d="M15 26h6"/></svg><span>Suzanne</span></button>
+<button type="button" data-add="null" aria-label="Add Null" title="Add Null / Locator · Move and rotate; scaling resizes its plus display only" disabled><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M5 18h26M18 5v26m-8 21L26 5"/></svg><span>Locator</span></button>
+<button id="add-panel-cut" type="button" aria-label="Add Panel Cut" title="Add a Panel cut · A plane the form parts along: place and angle it, then Make Panels in the Inspector cuts the form into pieces to print" disabled><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M3 22 18 15l15 7-15 7Z"/><path d="M18 4v11m0 14v3"/><circle cx="12" cy="22" r="1.6"/><circle cx="24" cy="22" r="1.6"/></svg><span>Panel cut</span></button></div>
+      <h3>Deformers and repeats</h3><div class="modifier-buttons creation-tiles" role="group" aria-label="Add modifiers"><button id="add-lattice" type="button" title="Fit a 3×3×3 lattice to the selection · its points per side are set in the Inspector" disabled>Lattice</button>
+<button id="add-field" type="button" title="Spherical transform falloff · Assign the deformation in Options">Field</button>
+<button id="add-symmetry" type="button" title="Create a symmetry parent · Mirror local +X across YZ" disabled>Symmetry</button>
+<button id="add-radial" type="button" title="Repeat children in a circle around local Y">Radial</button>
+<button id="add-scatter" type="button" title="Scatter copies of its children over a surface (selected objects become the pieces)">Scatter</button>
+<button id="add-contour" type="button" title="Flatten the selection onto the workplane and extrude its outline, solid or as a cookie cutter">Contour</button>
+<button id="add-relief" type="button" title="Turn the selection's heights, seen from the workplane, into a relief on a plate">Emboss</button>
+<button id="add-instance" type="button" title="Linked copy of a model parent or first model sibling">Instance</button>
+<button id="add-curve" type="button" title="Draw a Bézier curve · Click knots, drag handles · Enter finishes">Bézier</button>
+<button id="add-circle" type="button" title="Add a closed circle path · Child curves duplicate their parent along the path">Circle</button></div>
+      <label class="keep-create-open"><input id="create-keep-open" type="checkbox" /> Keep open for repeated additions</label>
+      <p class="sheet-hint" id="create-availability">New objects use the active workplane.</p>
+    </dialog>
+    <dialog id="view-sheet" class="workspace-sheet view-sheet" aria-labelledby="view-sheet-title" hidden>
+      <div class="sheet-heading"><h2 id="view-sheet-title">View</h2><button type="button" data-close-sheet aria-label="Close View">✕</button></div>
+      <label class="keep-create-open" title="With this ticked, the View panel stays open while you work in the view: for Matrix, where its controls are needed again and again. Escape, the ✕ or the View button still closes it"><input id="view-keep-open" type="checkbox" /> Keep open while working</label>
+      <div class="view-switches"><button id="grid" type="button" aria-pressed="false">Grid: off</button><button id="guides" type="button" aria-pressed="true" title="Guides: the frames of nulls, cutters, lattices, symmetry planes, Fields and paths. Off, with the grid off too, only the form shows">Guides: on</button><button id="wireframe" type="button" aria-pressed="false" title="Step the selected meshes' edges: on the shaded surface, on the flat surface, alone, off" disabled>Wireframe: off</button><button id="reset" type="button">Reset view</button><button id="hud-toggle" type="button" aria-pressed="false" title="Size, volume, surface area and fired clay weight of the visible scene" disabled>Stats: off</button></div>
+      <h3>Ambient occlusion</h3>      <div class="ao-controls" role="group" aria-label="Ambient occlusion">
+        <button id="ao" type="button" aria-pressed="true" title="Screen-space ambient occlusion">AO: on</button>
+        <label for="ao-strength">Strength <output id="ao-strength-value" for="ao-strength">50%</output>
+          <input id="ao-strength" type="range" min="0" max="100" step="1" value="50" title="Ambient occlusion darkness" />
+        </label>
+        <label for="ao-spread">Spread <output id="ao-spread-value" for="ao-spread">0.30</output>
+          <input id="ao-spread" type="range" min="0.05" max="2" step="0.01" value="0.3" title="Ambient occlusion radius in scene units" />
+        </label>
+        <label for="ao-bounce">Bounce <output id="ao-bounce-value" for="ao-bounce">0%</output>
+          <input id="ao-bounce" type="range" min="0" max="100" step="1" value="0" title="Light bounced once off the surfaces about a crease, in their colour: lighter creases, tinted like the surface" />
+        </label>
+      </div>
+
+      <h3>Light &amp; environment</h3>      <div class="view-switches"><button id="open-light-sheet" type="button" data-sheet="light-sheet" title="The studio's lights, shadows and environment: their own sheet (also its pin, bottom left)">Light &amp; environment…</button></div>
+
+      <h3>Images</h3>      <div class="image-controls" role="group" aria-label="Mood board and reference images">
+        <div class="image-row">
+          <button id="board-add" type="button" title="Add pictures to the mood board, behind the scene (or drop them into the view). Rows of five, each as tall as the first">Add to board…</button>
+          <button id="board-toggle" type="button" aria-pressed="true" title="Show or hide the mood board · B">Board: shown</button>
+          <button id="board-remove" type="button" title="Take the board's last picture away">Remove last</button>
+        </div>
+        <div class="image-row">
+          <label for="reference-view">Reference <select id="reference-view" title="The orthographic view whose reference image this is: shown only while the view is snapped to it">
+            <option value="front">Front</option><option value="back">Back</option><option value="left">Left</option>
+            <option value="right">Right</option><option value="top">Top</option><option value="bottom">Bottom</option>
+          </select></label>
+          <button id="reference-load" type="button" title="Load this view's reference image (or drop one into the view while it is snapped to the view)">Load…</button>
+          <button id="reference-clear" type="button">Clear</button>
+        </div>
+        <label for="reference-opacity">Opacity <output id="reference-opacity-value" for="reference-opacity">60%</output>
+          <input id="reference-opacity" type="range" min="0" max="100" step="1" value="60" title="The reference image's opacity" />
+        </label>
+        <div class="image-row">
+          <label for="reference-size">Height <input id="reference-size" type="number" min="0.01" step="0.1" value="4" title="The reference image's height in scene units" /></label>
+          <label for="reference-x">Offset <input id="reference-x" type="number" step="0.05" value="0" title="Right of the origin, in scene units" /></label>
+          <input id="reference-y" type="number" step="0.05" value="0" aria-label="Offset up" title="Above the origin, in scene units" />
+        </div>
+        <small class="image-hint">Drop pictures into the view: onto the board in perspective, or as the reference image of the view snapped to.</small>
+        <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif" hidden />
+      </div>
+
+      <h3>Motion</h3>      <div class="motion-controls" role="group" aria-label="Resolution while moving">
+        <label for="motion-quality">While moving
+          <select id="motion-quality" title="Resolution while you orbit or drag. Lower keeps integrated graphics smooth; a still view is always drawn at full quality.">
+            <option value="auto">Auto (adapts to this computer)</option>
+            <option value="full">Full resolution</option>
+            <option value="smooth">Smoothest (half resolution)</option>
+          </select>
+        </label>
+        <label class="motion-ao"><input id="motion-ao" type="checkbox" /> Keep ambient occlusion while moving</label>
+        <label class="motion-ao" title="Experimental: while you drag primitives, draw them on the graphics card straight from their shapes instead of a coarse preview mesh. The finished mesh replaces it when you let go."><input id="gpu-preview" type="checkbox" /> Draw dragged primitives on the GPU (experimental)</label>
+        <small id="motion-quality-status" aria-live="polite"></small>
+      </div>
+
+      <div id="view-quality"></div>
+      <h3>Surface analysis</h3>      <div class="analysis-controls" role="group" aria-label="Draft Analysis">
+        <button id="analysis-toggle" type="button" aria-pressed="false" aria-controls="analysis-settings" disabled>Draft Analysis: off</button>
+        <div id="analysis-settings" class="analysis-settings" hidden>
+          <select id="analysis-mode" aria-label="Analysis mode">
+            <option value="draft">Mold Draft</option>
+            <option value="overhang">Print Overhang</option>
+          </select>
+          <label for="analysis-direction">Direction
+            <select id="analysis-direction" title="Fixed world-space pull/build direction, independent of the camera and workplane">
+              <option value="z">World +Z</option>
+              <option value="y">World +Y</option>
+              <option value="x">World +X</option>
+              <option value="custom">Custom world vector</option>
+            </select>
+          </label>
+          <button id="analysis-reverse" type="button" aria-pressed="false" title="Reverse the world-space pull/build direction">Reverse</button>
+          <div id="analysis-custom" role="group" aria-label="Custom world direction" hidden>
+            <label for="analysis-x">X <input id="analysis-x" type="number" step="any" value="0" aria-label="Direction X" /></label>
+            <label for="analysis-y">Y <input id="analysis-y" type="number" step="any" value="0" aria-label="Direction Y" /></label>
+            <label for="analysis-z">Z <input id="analysis-z" type="number" step="any" value="1" aria-label="Direction Z" /></label>
+          </div>
+          <label for="analysis-angle"><span id="analysis-angle-label">Min draft</span>
+            <input id="analysis-angle" type="number" min="0" max="90" step="0.5" value="3" aria-label="Analysis angle threshold" /> °
+          </label>
+          <div id="analysis-legend" class="analysis-legend" aria-label="Analysis color legend"></div>
+          <small id="analysis-hint" title="Surface-orientation visualization only. Colors do not guarantee mold release or successful printing. Analysis uses solid surfaces with AO paused; saved materials, wireframe, and AO settings are preserved.">Reference angles · Surface orientation only · AO paused</small>
+        </div>
+      </div>
+      <div class="matrix-controls" role="group" aria-label="Matrix">
+        <button id="matrix-toggle" type="button" aria-pressed="false" disabled title="Matrix: colours the form by which piece lifts each part of its surface straight off (a surface check; the solid pieces come later)">Matrix: off</button>
+        <label id="matrix-pieces-row" class="matrix-pieces" for="matrix-pieces" hidden><span>Pieces</span>
+          <input id="matrix-pieces" type="range" min="2" max="12" step="1" value="12" title="The most pieces allowed: fewer leaves more of the surface trapped" />
+          <output id="matrix-pieces-value" for="matrix-pieces">fewest</output>
+          <button id="matrix-fewest" type="button" hidden title="Back to the fewest pieces found that leave nothing trapped">Fewest</button>
+        </label>
+        <div id="matrix-chips" class="matrix-chips" role="group" aria-label="Single out a piece" hidden>
+          <span>Piece</span>
+          <button class="matrix-chip" type="button" data-piece="0" aria-pressed="false" hidden title="Show piece 1 alone; press again for them all (or Escape in the view)">1</button>
+          <button class="matrix-chip" type="button" data-piece="1" aria-pressed="false" hidden title="Show piece 2 alone; press again for them all (or Escape in the view)">2</button>
+          <button class="matrix-chip" type="button" data-piece="2" aria-pressed="false" hidden title="Show piece 3 alone; press again for them all (or Escape in the view)">3</button>
+          <button class="matrix-chip" type="button" data-piece="3" aria-pressed="false" hidden title="Show piece 4 alone; press again for them all (or Escape in the view)">4</button>
+          <button class="matrix-chip" type="button" data-piece="4" aria-pressed="false" hidden title="Show piece 5 alone; press again for them all (or Escape in the view)">5</button>
+          <button class="matrix-chip" type="button" data-piece="5" aria-pressed="false" hidden title="Show piece 6 alone; press again for them all (or Escape in the view)">6</button>
+          <button class="matrix-chip" type="button" data-piece="6" aria-pressed="false" hidden title="Show piece 7 alone; press again for them all (or Escape in the view)">7</button>
+          <button class="matrix-chip" type="button" data-piece="7" aria-pressed="false" hidden title="Show piece 8 alone; press again for them all (or Escape in the view)">8</button>
+          <button class="matrix-chip" type="button" data-piece="8" aria-pressed="false" hidden title="Show piece 9 alone; press again for them all (or Escape in the view)">9</button>
+          <button class="matrix-chip" type="button" data-piece="9" aria-pressed="false" hidden title="Show piece 10 alone; press again for them all (or Escape in the view)">10</button>
+          <button class="matrix-chip" type="button" data-piece="10" aria-pressed="false" hidden title="Show piece 11 alone; press again for them all (or Escape in the view)">11</button>
+          <button class="matrix-chip" type="button" data-piece="11" aria-pressed="false" hidden title="Show piece 12 alone; press again for them all (or Escape in the view)">12</button>
+          <button id="matrix-seam" type="button" aria-pressed="false" hidden title="With this on, drag over the form to draw a seam: no piece runs across it, so a piece it divides becomes two · Shift and drag over a seam removes it · each seam is one Undo step">Seam</button>
+          <button id="matrix-paint" type="button" aria-pressed="false" hidden title="With this on, drag over the form to give that surface to this piece · Shift and a stroke begins a new pull · Ctrl and a click on another piece paints for that one · each stroke is one Undo step">Paint</button>
+          <label id="matrix-brush-row" class="matrix-brush" for="matrix-brush" hidden><span>Brush</span><input id="matrix-brush" type="range" min="1" max="12" step="1" value="4" title="The brush's size" /></label>
+          <button id="matrix-merge" type="button" aria-pressed="false" hidden title="Join another piece to this one: press Merge, then click the other piece's chip or arrow (or hold Shift and click its arrow). All its surface goes to this piece · one Undo step">Merge</button>
+          <button id="matrix-lock" type="button" aria-pressed="false" hidden title="Keep this piece as it is: its pull and its surface stay when you press Propose again · press again to unlock">Lock</button>
+          <button id="matrix-best" type="button" hidden title="Ask Matrix for the pull that best releases what this piece now holds; the pull then stays where it is put · one Undo">Best pull</button>
+          <button id="matrix-look" type="button" hidden title="Turn the view to look straight down this piece's pull, with no perspective: the piece as it comes away">Look along pull</button>
+        </div>
+        <label id="matrix-blocked-row" class="matrix-blocked" title="For the piece that is out, each pixel looks along the piece's pull for itself: surface the form holds further along is striped at once as the pull is turned, as fine as the picture, without waiting for the check. Where a pixel cannot be sure, and with this unticked, the check's answer is drawn, in its cells. A wall or fin thinner than about 0.6 mm can be missed · costs some graphics work on that piece's surface, and a moment to get ready when first ticked: Stats tells"><input id="matrix-blocked" type="checkbox" /> Blocked surface per pixel (the piece that is out)</label>
+        <button id="matrix-strays" type="button" hidden title="Remove the paint and the seams that no longer lie on the form, as after an edit that moved it from under them (they show as orange dots) · one Undo step">Clear stray marks</button>
+        <button id="matrix-propose" type="button" hidden title="Forget the pulls you have turned, the surface you have painted and the seams you have drawn, except for locked pieces, and let Matrix choose afresh">Propose again</button>
+        <small id="matrix-hint">A colour for each piece, its arrow its pull · drag an arrow's head to turn its pull (Shift snaps), click it to see its piece alone · amber low draft · dots tolerated · stripes trapped</small>
+      </div>
+
+    </dialog>
+    <dialog id="light-sheet" class="workspace-sheet light-sheet" aria-labelledby="light-sheet-title" hidden>
+      <div class="sheet-heading"><h2 id="light-sheet-title">Light &amp; environment</h2><button type="button" data-close-sheet aria-label="Close Light and environment">✕</button></div>
+      <div class="light-controls" role="group" aria-label="Lights">
+        <canvas id="light-ball" width="160" height="160" tabindex="0" role="slider" aria-label="The studio's lights: drag one to move it; on the ring around the ball a light is behind the work; diamonds mark the environment's own lights; scroll to scale the matcaps; double-click to put the chosen light back" aria-describedby="environment-lights" title="Drag a light to move it (on the ring around the ball: behind the work, a rim light) · Diamonds: the environment's own lights · Scroll to scale the matcaps · Double-click to put the chosen light back"></canvas>
+        <div class="light-settings">
+          <button id="light-toggle" type="button" aria-pressed="true" title="The light: off, no shadows, the matcaps show as they are drawn and ceramics take the simple studio (its settings are kept)">Light: on</button>
+          <div class="studio-lights" role="radiogroup" aria-label="The light to set">
+            <button type="button" role="radio" data-studio-light="key" aria-checked="true" title="The key light: the main light, which casts shadows and turns the matcaps">Key</button>
+            <button type="button" role="radio" data-studio-light="fill" aria-checked="false" title="The fill light: a broad, dim light that softens the shadow side">Fill</button>
+            <button type="button" role="radio" data-studio-light="rim" aria-checked="false" title="The rim light: from behind, it outlines the form">Rim</button>
+          </div>
+          <label class="light-pin" for="studio-light-on"><input id="studio-light-on" type="checkbox" checked /> On</label>
+          <label for="light-intensity">Brightness <output id="light-intensity-value" for="light-intensity">100%</output>
+            <input id="light-intensity" type="range" min="0" max="200" step="1" value="100" /></label>
+          <label for="light-warmth" title="Cool (blue-white) to warm (golden): the light's colour temperature">Warmth <output id="light-warmth-value" for="light-warmth">6500 K</output>
+            <input id="light-warmth" type="range" min="-100" max="100" step="1" value="0" /></label>
+          <label for="light-size">Size <output id="light-size-value" for="light-size">8°</output>
+            <input id="light-size" type="range" min="0" max="30" step="0.5" value="8" /></label>
+        </div>
+      </div>
+      <h3>Shadows</h3>      <div class="shadow-controls" role="group" aria-label="Shadows">
+        <button id="shadow-toggle" type="button" aria-pressed="true" title="Shadows cast by the shapes the GPU draws, on each other and on the floor: from the key light and, in an environment, from its own lights">Shadows: on</button>
+        <label for="shadow-strength">Strength <output id="shadow-strength-value" for="shadow-strength">100%</output>
+          <input id="shadow-strength" type="range" min="0" max="100" step="1" value="100" title="How much of a light's share a shadow takes away: at 100% a true shadow, as dark as the rest of the studio's light leaves it" /></label>
+        <label class="light-pin" title="Keep the key light where it is in the world as the view turns (else it turns with the view, as the matcaps do)"><input id="light-pin" type="checkbox" /> Pin the key to the world</label>
+      </div>
+      <h3>Environment</h3>      <div class="environment-controls" role="group" aria-label="Environment">
+        <div class="environment-row"><select id="environment" aria-label="Environment" title="What ceramic surfaces reflect and are lit by"></select>
+          <button id="environment-load" type="button" title="An environment of your own: a panorama twice as wide as high, or a square light probe (Radiance .hdr, JPEG or PNG). It is kept on this computer">Load…</button>
+          <input id="environment-file" type="file" accept=".hdr,.rgbe,.pic,image/jpeg,image/png" hidden /></div>
+        <label for="environment-strength">Strength <output id="environment-strength-value" for="environment-strength">100%</output>
+          <input id="environment-strength" type="range" min="0" max="200" step="1" value="100" title="How strongly the environment lights and is reflected" /></label>
+        <label for="environment-turn">Turn <output id="environment-turn-value" for="environment-turn">0°</output>
+          <input id="environment-turn" type="range" min="0" max="359" step="1" value="0" title="Turn the environment about its vertical" /></label>
+        <label class="light-pin" title="The environment stays where it is in the world as the view turns, its vertical the world's: its reflections and its light move over the forms as the camera does, and its shadows keep their place on the floor. Unticked, it follows the view, as a matcap does"><input id="environment-fixed" type="checkbox" /> It stays put as the view turns</label>
+        <p class="sheet-hint" id="environment-lights" hidden></p>
+        <label class="light-pin" id="room-shadows-row" title="The environment's own lights (its windows, its lamps, its sky) cast shadows too, each as soft as the light is wide" hidden><input id="room-shadows" type="checkbox" aria-describedby="environment-lights" checked /> Its lights cast shadows</label>
+        <label class="light-pin" id="matcaps-in-room-row" title="In an environment the matcaps are lit by it too, as ceramics are: White is then the grey ball beside a light probe, Studio Silver its mirror ball. Unticked, they keep their drawn pictures, turned by the key" hidden><input id="matcaps-in-room" type="checkbox" checked /> It lights the matcaps too</label>
+        <p class="sheet-hint" id="environment-status" aria-live="polite"></p>
+      </div>
+      <p class="sheet-hint" id="light-hint">The lights and environment light ceramic surfaces (Clay &amp; glaze) and follow the camera. Matcaps turn with the key.</p>
+    </dialog>
+    <dialog id="ceramic-sheet" class="workspace-sheet ceramic-sheet" aria-labelledby="ceramic-sheet-title" hidden>
+      <div class="sheet-heading"><h2 id="ceramic-sheet-title">Clay &amp; glaze</h2><button type="button" data-close-sheet aria-label="Close Clay and glaze">✕</button></div>
+      <div class="ceramic-body">
+        <canvas id="ceramic-ball" width="120" height="120" aria-hidden="true" title="The surface as the selection shows it, turned with the light (View → Light &amp; shadow)"></canvas>
+        <div class="ceramic-settings" role="group" aria-label="Ceramic surface">
+          <label for="ceramic-color" title="The body's colour: the clay, slip, underglaze, oxide or metal">Colour <input id="ceramic-color" type="color" value="#d9cfc0" /></label>
+          <label for="ceramic-finish" title="Raw and dry (bisque, oxide washes) to burnished, waxed and glossy">Finish <output id="ceramic-finish-value" for="ceramic-finish">raw</output>
+            <input id="ceramic-finish" type="range" min="0" max="100" step="1" value="0" /></label>
+          <label for="ceramic-glaze" title="A clear glossy glaze over the body: its sharp highlight and the reflection at grazing angles">Glaze <output id="ceramic-glaze-value" for="ceramic-glaze">0%</output>
+            <input id="ceramic-glaze" type="range" min="0" max="100" step="1" value="0" /></label>
+          <label for="ceramic-metal" title="Metal: gilding wax, plating, overglaze gold. The colour tints the reflections">Metal <output id="ceramic-metal-value" for="ceramic-metal">0%</output>
+            <input id="ceramic-metal" type="range" min="0" max="100" step="1" value="0" /></label>
+          <label for="ceramic-lustre" title="A lustre's thin film fired over the surface: its reflections turn through a rainbow with the angle (mother-of-pearl); with Metal, a gold, platinum or copper lustre">Lustre <output id="ceramic-lustre-value" for="ceramic-lustre">0%</output>
+            <input id="ceramic-lustre" type="range" min="0" max="100" step="1" value="0" /></label>
+        </div>
+      </div>
+      <div id="ceramic-presets" class="ceramic-presets" aria-label="Starting points"></div>
+      <p class="sheet-hint" id="ceramic-target">New objects take this surface.</p>
+    </dialog>
+    <dialog id="panels-sheet" class="workspace-sheet panels-sheet" aria-labelledby="panels-sheet-title" hidden>
+      <div class="sheet-heading"><h2 id="panels-sheet-title">Workspace</h2><button type="button" data-close-sheet aria-label="Close Panels">✕</button></div>
+      <label><input type="checkbox" data-panel-toggle="outliner" checked /> Scene / Outliner</label>
+      <label><input type="checkbox" data-panel-toggle="inspector" checked /> Inspector</label>
+      <label><input type="checkbox" data-panel-toggle="settings" /> Settings</label>
+      <button id="reset-workspace" type="button">Reset Workspace</button>
+      <p class="sheet-hint">Drag panel headings to either side to arrange your workspace.</p>
+    </dialog>
+    <dialog id="selection-actions-sheet" class="workspace-sheet" aria-labelledby="selection-actions-title" hidden>
+      <div class="sheet-heading"><h2 id="selection-actions-title">Selection actions</h2><button type="button" data-close-sheet aria-label="Close Selection actions">✕</button></div>
+      <div class="sheet-actions"><button type="button" data-scene-command="undo">Undo</button><button type="button" data-scene-command="redo">Redo</button><button type="button" data-scene-command="select-all">Select All</button>
+<button type="button" data-scene-command="deselect-all">Deselect All</button>
+<button type="button" data-scene-command="frame-selection">Frame Selection</button>
+<button type="button" data-scene-command="frame-all">Frame All</button>
+<button type="button" data-scene-command="rename-selection">Rename Selection</button>
+<button type="button" data-scene-command="copy-selection">Copy Selection</button>
+<button type="button" data-scene-command="paste">Paste</button>
+<button type="button" data-scene-command="delete-selection">Delete Selection</button>
+<button type="button" data-scene-command="parent-selection">Parent Selection</button>
+<button type="button" data-scene-command="unparent-selection">Unparent Selection</button><button type="button" data-action-proxy="#drop-to-floor">Drop to floor</button><button type="button" data-action-proxy="#show-all">Show All</button></div>
+    </dialog>
+    <div id="ui-staging" hidden>
+      <div id="uniform-scale-controls"><label for="scale"><span id="scale-label">Scale</span> <output id="scale-value" for="scale">1.00×</output></label><input id="scale" type="range" min="0.25" max="2" step="0.01" value="1" disabled /></div>
+      <div id="selection-utilities"><button id="repair-mesh" type="button" title="Repair seams, duplicate faces, winding and simple planar holes · Original retained · Escape cancels" disabled>Repair Mesh</button>
+<button id="convert-volume" type="button" title="Experimental CPU conversion of a selected closed mesh to NanoVDB · Original mesh retained" disabled>Convert to SDF</button>
+<button id="drop-to-floor" type="button" title="Place selected branches, or all branches if none are selected, on the active workplane" disabled>Drop to floor</button>
+<button id="edit-pivot" type="button" aria-pressed="false" title="Edit the selected object's pivot without moving its geometry">Edit pivot</button>
+<button id="center-pivot" type="button" title="Center the pivot on the object's geometry and reset its axes">Center pivot</button>
+<button id="hide-selection" type="button" title="Hide selected objects and their children in the viewport" disabled>Hide Selection</button>
+<button id="show-selection" type="button" title="Show selected Outliner objects and reveal their parent path" disabled>Show Selection</button>
+<button id="isolate-selection" type="button" title="Show only selected objects and their children" disabled>Isolate Selection</button>
+<button id="show-all" type="button" title="Show every object and clear isolation" disabled>Show All</button></div>
+      <div id="workplane-context"><button id="reset-workplane" type="button" title="Restore the workplane to world XZ at the origin" disabled>Reset Workplane</button></div>
+            <div id="cylinder-controls" class="cylinder-controls" role="group" aria-label="Cylinder parameters" hidden>
+        <span class="cylinder-heading">Cylinder</span>
+        <label for="cylinder-top-radius">Top radius <input id="cylinder-top-radius" type="number" min="0" max="100" step="0.01" aria-label="Cylinder top radius" /></label>
+        <label for="cylinder-bottom-radius">Bottom radius <input id="cylinder-bottom-radius" type="number" min="0" max="100" step="0.01" aria-label="Cylinder bottom radius" /></label>
+        <label for="cylinder-height">Height <input id="cylinder-height" type="number" min="0.01" max="100" step="0.01" aria-label="Cylinder height" /></label>
+        <label for="cylinder-facets">Side facets <input id="cylinder-facets" type="number" min="3" max="128" step="1" aria-label="Cylinder side facets" title="Number of faces around the curved side of the tube" /></label>
+        <label for="cylinder-top-bevel">Top bevel <input id="cylinder-top-bevel" type="number" min="0" max="100" step="0.01" aria-label="Cylinder top bevel" title="Straight chamfer, limited to fit the cylinder" /></label>
+        <label for="cylinder-bottom-bevel">Bottom bevel <input id="cylinder-bottom-bevel" type="number" min="0" max="100" step="0.01" aria-label="Cylinder bottom bevel" title="Straight chamfer, limited to fit the cylinder" /></label>
+        <label for="cylinder-sweep">Sweep <input id="cylinder-sweep" type="number" min="1" max="360" step="1" aria-label="Cylinder sweep" /> °</label>
+        <small id="cylinder-hint">Drag dots on the cylinder; purple adjusts side facets. Zero radius makes a cone.</small>
+      </div>
+
+      <small id="lattice-hint" hidden>Lattice <span id="lattice-size">3×3×3</span> · <span id="lattice-selection">Whole cage</span> · Click / Shift-click points · W/E/R transforms selection · Escape returns to cage</small>
+      <small id="curve-hint" hidden>Bézier · Click / Shift-click knots or handles · W/E/R edits selection · Copy count is in Inspector · Escape returns to the curve</small>
+    </div>
+    <dialog id="rename-dialog" aria-labelledby="rename-title">
+      <div class="rename-fields">
+        <h2 id="rename-title">Rename object</h2>
+        <label for="object-name">Name</label>
+        <input id="object-name" type="text" maxlength="120" required autocomplete="off" />
+        <div class="dialog-actions"><button id="cancel-rename" type="button">Cancel</button><button id="confirm-rename" type="button">Rename</button></div>
+      </div>
+    </dialog>
+    <footer><span id="status" role="status">Loading Rust geometry…</span><span class="scene-summary"><output id="object-count" aria-label="Object count">Scene loading…</output><span id="scene-units" title="Coordinate labels; changing units does not resize geometry">Units: scene</span></span><output id="transform-info">Q Select · W Move · E Scale · R Rotate</output></footer>
+    <noscript>Enable JavaScript to run the 3D viewport.</noscript>
+    <script>
+      // Settings saved under the project's earlier name carry over once, before the application reads any.
+      try {
+        for (const key of Object.keys(localStorage)) {
+          const renamed = key.startsWith('sojourn-') ? `esper-${key.slice(8)}` : null;
+          if (renamed && localStorage.getItem(renamed) === null) localStorage.setItem(renamed, localStorage.getItem(key));
+        }
+      } catch { /* No storage: defaults. */ }
+      // This also runs if the application module itself cannot be downloaded.
+      const startupTimer = setTimeout(() => {
+        const status = document.querySelector('#status');
+        if (status.textContent === 'Loading Rust geometry…') {
+          status.textContent = 'Startup timed out. Serve the app with npm run dev or npm run preview, then reload. Check the browser console for details.';
+        }
+      }, 20000);
+      window.addEventListener('error', (event) => {
+        document.querySelector('#status').textContent = `Unable to start: ${event.message || 'An application file could not load. Check the browser console.'}`;
+        clearTimeout(startupTimer);
+      }, true);
+    </script>
+    <script type="module">
+      import('/main.ts').catch((error) => {
+        console.error(error);
+        document.querySelector('#status').textContent = `Unable to load the application: ${error.message}. Use npm run dev or npm run preview to serve it.`;
+      });
+    </script>
+  </body>
+</html>

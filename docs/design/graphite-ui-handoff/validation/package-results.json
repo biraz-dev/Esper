@@ -1,0 +1,76 @@
+{
+  "result": "PASS",
+  "checks": 815,
+  "sourceCommit": "",
+  "commands": 113,
+  "contextActions": 49,
+  "glyphs": 165,
+  "proposedUiActions": 12,
+  "paletteDefinitions": 5,
+  "contrast": [
+    {
+      "foreground": "text",
+      "background": "canvas",
+      "ratio": 13.75
+    },
+    {
+      "foreground": "text",
+      "background": "panel",
+      "ratio": 12.29
+    },
+    {
+      "foreground": "text",
+      "background": "raised",
+      "ratio": 10.64
+    },
+    {
+      "foreground": "muted",
+      "background": "canvas",
+      "ratio": 7.54
+    },
+    {
+      "foreground": "muted",
+      "background": "panel",
+      "ratio": 6.74
+    },
+    {
+      "foreground": "muted",
+      "background": "raised",
+      "ratio": 5.83
+    },
+    {
+      "foreground": "accent",
+      "background": "canvas",
+      "ratio": 6.19
+    },
+    {
+      "foreground": "accent",
+      "background": "panel",
+      "ratio": 5.53
+    },
+    {
+      "foreground": "accent",
+      "background": "raised",
+      "ratio": 4.79
+    },
+    {
+      "foreground": "control-line",
+      "background": "field",
+      "ratio": 4.23
+    },
+    {
+      "foreground": "control-line",
+      "background": "panel",
+      "ratio": 3.63
+    },
+    {
+      "foreground": "control-line",
+      "background": "raised",
+      "ratio": 3.14
+    }
+  ],
+  "limits": [
+    "Package content/contracts only. Application not modified or tested.",
+    "HTML behavior and screenshots have a separate reference-browser-results.json when exercised."
+  ]
+}

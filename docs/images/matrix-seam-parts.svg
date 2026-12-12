@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 260" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="760" height="260" fill="#ffffff"/>
+  <text x="20" y="24" font-size="15" font-weight="bold" fill="#222">A seam face, seen flat, from the cavity out to the back</text>
+  <!-- the cavity edge at the left; the seam face running to the right -->
+  <rect x="40" y="50" width="660" height="150" fill="#f3efe8" stroke="#8a7f70" stroke-width="1.5"/>
+  <!-- bearing land -->
+  <rect x="40" y="50" width="70" height="150" fill="#c9d9ea" stroke="#2f6da8" stroke-width="1.5"/>
+  <text x="75" y="225" text-anchor="middle" fill="#2f6da8">bearing land</text>
+  <text x="75" y="242" text-anchor="middle" fill="#2f6da8">no gap: stops slip</text>
+  <!-- the joggle: broad low waves, ridges running outward -->
+  <g fill="#d8cdb8" fill-opacity="0.9" stroke="#7a6a50" stroke-width="1">
+    <rect x="130" y="62" width="550" height="36" rx="18"/>
+    <rect x="130" y="152" width="550" height="36" rx="18"/>
+  </g>
+  <text x="405" y="85" text-anchor="middle" fill="#4d4333">ridge</text>
+  <text x="405" y="130" text-anchor="middle" fill="#4d4333">hollow</text>
+  <text x="405" y="175" text-anchor="middle" fill="#4d4333">ridge</text>
+  <text x="405" y="225" text-anchor="middle" fill="#4d4333">the joggle: broad, low, rounded waves that stop the pieces sliding</text>
+  <text x="405" y="242" text-anchor="middle" fill="#4d4333">(relieved by a hair beyond the land, so the pieces bear on the land)</text>
+  <!-- labels -->
+  <text x="34" y="44" fill="#444">cavity edge</text>
+  <line x1="40" y1="50" x2="40" y2="200" stroke="#111" stroke-width="3"/>
+  <text x="700" y="44" text-anchor="end" fill="#444">back of the plaster</text>
+  <line x1="700" y1="50" x2="700" y2="200" stroke="#111" stroke-width="3"/>
+</svg>

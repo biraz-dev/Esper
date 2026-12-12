@@ -1,0 +1,67 @@
+# Claude writes code when the repository's owner asks for it in a comment:
+# "@claude ..." on an issue or a pull request, or in a new issue. It runs on
+# Fable 5.2, paid from the ANTHROPIC_API_KEY repository secret (the monthly
+# cap is set in the Claude Console).
+#
+# What it does and does not do:
+# - On an issue it works on a new branch (claude/...) and answers with a
+#   link to open a pull request. On an open pull request it pushes to that
+#   pull request's branch. It never merges, and cannot approve.
+# - It starts from the repository alone: CLAUDE.md, docs/STATUS.md and
+#   docs/matrix-progress.md are what it knows of the work so far.
+# - Only the owner's own words start it (the `if:` below); the action also
+#   refuses anyone without write access.
+# - Like the review, it stands down on a pull request that changes this file.
+#
+# Anything posted as the owner counts, so an assistant working here must
+# never write the trigger phrase in a comment, a review or an issue unless
+# the owner asked for the coder to be started.
+name: Claude
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  issues:
+    types: [opened]
+  pull_request_review:
+    types: [submitted]
+concurrency:
+  group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  claude:
+    if: |
+      github.actor == github.repository_owner && (
+        (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+        (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+        (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
+        (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      # The tools the project's own checks need, so the work can be built and
+      # tested before it is pushed (as the checks job in test.yml).
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install Rust and the WebAssembly target
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+      - run: npm ci
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_args: '--model claude-fable-5-2 --max-turns 150 --allowedTools "Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(cargo:*),Bash(rustup:*)"'

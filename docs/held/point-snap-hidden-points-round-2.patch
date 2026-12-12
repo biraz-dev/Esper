@@ -1,0 +1,1461 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 01:23:21 +0000
+Subject: [PATCH 1/2] Point snap: pass over points hidden behind the form
+
+With Point snap on, a shape dragged over a form snapped to the nearest
+vertex on the screen, whether it faced the eye or lay on the far side,
+hidden behind the form: depth only broke exact ties. Meshes are dense,
+so front and back vertices mix within the 12 pixels, and over an SDF
+sphere 266 of 437 snaps landed on its hidden side. The marker sat under
+the pointer, but the shape went behind or into the form, which showed
+only once the view was turned.
+
+Now, when the nearest vertex is in view it is taken exactly as before
+(the same search, in the same order). When a surface drawn in front of
+it hides it, by more than a thousandth of its distance from the eye, it
+is passed over for the next nearest, until one in view is found; with
+none in view within 12 pixels, Surface or Grid snap applies, as ever.
+The tie-break, the marker, Align normal from the point's own normal,
+the moving branch left out, and a shape's own points while its pivot
+is edited, all stay as they were.
+
+The test is exact, not a guess from depths: a vertex is hidden when a
+triangle drawn over its place on the screen is nearer the eye there.
+The triangles are filed by 4-pixel screen cells from the projections
+Point snap already keeps, made when first needed and kept while the
+view and the meshes stay. Only what is drawn hides: a material's own
+side (front, back or both, a mirrored shape the other way round), and
+nothing from a shape drawn as edges alone or see-through. A point on
+an edge shared by two triangles counts as covered, so the back corners
+of a box seen square on, as from a view cube face, cannot slip between
+the triangles of its front.
+
+To pay for it, the screen cells of the vertices are kept in typed
+arrays rather than a map, filled in the same order, so the search meets
+the vertices exactly as before. Judged by an exact ray cast from the
+eye, old and new side by side over 23,250 pointer positions in ten
+scenes (an SDF sphere, four blended shapes, a box before a sphere,
+mirrored shapes, an open plane seen from behind, a two-sided plane, a
+box drawn as edges alone, loose triangles with no index, a low-poly
+sphere, a torus knot), each in three views (two perspective, one
+orthographic): every answer was unchanged where the old point was in
+view (4,205) or no point was within reach (13,860), and each hidden
+point (5,185) gave way to the nearest in view, or to Surface or Grid
+when none was within reach (629). A second, thinner pass over 13,110
+positions with the final settings agreed as well. In the page, a small
+sphere dragged over a larger one from the front landed on its far side
+in 4 of 8 drags before, and in none after.
+
+A hidden vertex is passed over by taking the next nearest, a look
+through the vertices within reach, at most eight times (fewer when
+many are within reach); then one look through the rest asks only of
+each that would be taken. Models are asked nearest the eye first, none
+once the rest lie wholly behind the vertex, and the triangle that last
+hid a vertex is asked before any other.
+
+Measured here (a shared, busy machine; middle of three runs), before
+and after, a pointer move with the view still: SDF sphere of 88,360
+triangles 18 and 23 us; four blended shapes, 158,740 triangles, 38 and
+51 us; the same at Detail 4, 349,856 triangles, 64 and 88 us; a dense
+sphere wholly behind a flat face, so every point in reach is hidden,
+38 and 53 us (Detail 2) and 134 and 185 us (Detail 4). The first snap
+after the view moves, the two taken in turn: 3.2 and 4.4 ms on the
+sphere, 5.6 and 6.0 ms on four shapes, 13.2 and 12.7 ms at Detail 4.
+After a blended neighbour is meshed again mid-drag, about 2 ms both.
+So a move costs at most about 0.06 ms more, within the 0.2 ms set for
+it; the first snap of a drag over one dense shape costs about 1 ms more.
+
+Test: scripts/point-snap.test.mjs, from the search's repro, over an SDF
+sphere meshed by the real mesher: no point on the far side is taken,
+and wherever the nearest point is in view it is taken as before, with
+its own normal; a sphere behind a box, the eye on the box's middle,
+gives only points in view; a box drawn as edges alone hides nothing,
+and a mirrored box hides what the box hides. All three failed first
+(266 snaps on the far side; a hidden point behind the box; edges alone
+made no difference, as nothing hid anything). The README's Point line
+says "in view".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ README.md                   |   6 +-
+ scripts/point-snap.test.mjs | 131 ++++++++++++++++++++
+ src/snapping.ts             | 230 +++++++++++++++++++++++++++++++++---
+ 3 files changed, 347 insertions(+), 20 deletions(-)
+ create mode 100644 scripts/point-snap.test.mjs
+
+diff --git a/README.md b/README.md
+index 34f95a8..567f1bc 100644
+--- a/README.md
++++ b/README.md
+@@ -1779,8 +1779,10 @@ The snap toggles in the Move tool's context row affect **Move gizmo drags**
+ 
+ - **Grid:** round the pivot in the active workplane's XYZ frame to the configured
+   grid spacing (half-unit cells by default).
+-- **Point:** snap to the nearest projected model vertex within 12 CSS pixels;
+-  the frontmost candidate wins equal-distance ties.
++- **Point:** snap to the nearest projected model vertex in view within 12 CSS
++  pixels (one hidden behind a surface drawn in front of it, such as the far
++  side of the form, is passed over); the frontmost candidate wins
++  equal-distance ties.
+ - **Surface:** follow the nearest model surface under the pointer. The moving
+   object's branch is excluded. Snapping places the pivot on the hit point, not
+   the object's lowest bound, and does not perform collision/contact simulation.
+diff --git a/scripts/point-snap.test.mjs b/scripts/point-snap.test.mjs
+new file mode 100644
+index 0000000..249e4eb
+--- /dev/null
++++ b/scripts/point-snap.test.mjs
+@@ -0,0 +1,131 @@
++// Point snap takes the nearest vertex in view within 12 pixels: one hidden
++// behind the form (its far side, or another shape in front) is passed over,
++// and where the nearest is in view it is taken exactly as before.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import * as THREE from 'three';
++import { load } from './load-typescript.mjs';
++
++// Enough of a page for the snapping row and its marker: an 800 by 600 view.
++class Element {
++  constructor(tag = 'div') { this.tagName = tag.toUpperCase(); this.children = []; this.parentElement = null; this.dataset = {}; this.attributes = {}; this.hidden = false; this.disabled = false; this.style = {}; }
++  setAttribute(name, value) { this.attributes[name] = String(value); }
++  getAttribute(name) { return this.attributes[name] ?? null; }
++  append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
++  after() {}
++  getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; }
++}
++globalThis.document ??= { createElement: tag => new Element(tag), querySelector: () => null };
++
++const wasm = (await WebAssembly.instantiate(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).instance.exports;
++const { createSnapping } = await load('snapping');
++const { createSDF, sdfSeed } = await load('sdf');
++const { createModifiers } = await load('modifiers');
++
++const reach = 12;
++/** Shapes meshed as the page meshes them (at `detail`), a camera on them, and snapping on the view. */
++function scene(shapes, { detail = 2, toggles = ['point'] } = {}) {
++  const moving = new THREE.Mesh(new THREE.BoxGeometry(.2, .2, .2)); moving.userData = { kind: 'stl', parentId: null }; moving.position.set(3, 3, 0);
++  const objects = [...shapes, moving];
++  const system = createSDF(wasm, objects); system.setMeshing({ resolution: detail }); system.update();
++  const modifiers = createModifiers(objects, () => {}, system.geometry); modifiers.update();
++  for (const object of objects) object.updateMatrixWorld();
++  const view = new THREE.PerspectiveCamera(50, 800 / 600, .1, 100); view.position.set(0, 1, 5); view.lookAt(0, 0, 0); view.updateMatrixWorld();
++  const viewport = new Element(), canvas = new Element('canvas'); viewport.append(canvas);
++  const snapping = createSnapping({ canvas, getCamera: () => view, getObjects: () => objects, getMoving: () => [moving],
++    getWorkplane: () => ({ position: new THREE.Vector3(), orientation: new THREE.Quaternion() }) });
++  for (const toggle of toggles) snapping.setEnabled(toggle, true);
++  // Every vertex of the shapes: where it is, its normal, and where it falls on the view.
++  const vertices = shapes.flatMap(mesh => {
++    const position = mesh.geometry.getAttribute('position'), normal = mesh.geometry.getAttribute('normal');
++    return Array.from({ length: position.count }, (_, i) => {
++      const world = new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld), screen = world.clone().project(view);
++      return { world, normal: normal && new THREE.Vector3().fromBufferAttribute(normal, i).applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld)),
++        x: (screen.x + 1) * 400, y: (1 - screen.y) * 300, depth: screen.z };
++    });
++  });
++  return { snapping, moving, view, vertices,
++    /** The vertices within reach of a pointer, nearest first. */
++    near: (sx, sy) => vertices.filter(v => Math.abs(v.x - sx) <= reach && Math.abs(v.y - sy) <= reach && v.depth >= -1 && v.depth <= 1)
++      .map(v => ({ ...v, d: Math.hypot(v.x - sx, v.y - sy) })).filter(v => v.d <= reach).sort((a, b) => a.d - b.d),
++    /** The vertex a snap took, if it took one. */
++    taken: result => vertices.find(v => v.world.equals(result.position)),
++    dispose() { system.dispose(); modifiers.dispose(); } };
++}
++const sdfSphere = position => {
++  const mesh = new THREE.Mesh(sdfSeed(), new THREE.MeshBasicMaterial());
++  mesh.userData = { kind: 'sdf-sphere', parentId: null, sdf: { blend: 0, operation: 'union' } }; mesh.position.set(...position);
++  return mesh;
++};
++const box = (position, material = new THREE.MeshBasicMaterial()) => {
++  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, .3, 3, 3, 1), material);
++  mesh.userData = { kind: 'stl', parentId: null }; mesh.position.set(...position);
++  return mesh;
++};
++// Whether a surface drawn stands between the eye and a point, nearer by more than a hair: a ray from the eye.
++const hiddenFrom = (view, meshes, point) => {
++  const direction = point.clone().sub(view.position), length = direction.length();
++  return new THREE.Raycaster(view.position, direction.normalize(), 0, length).intersectObjects(meshes.filter(mesh => mesh.material.visible), false)
++    .some(hit => hit.distance < length * .999);
++};
++
++test('Point snap over an SDF sphere takes a point on its near side, and the nearest one wherever that is in view', () => {
++  const { snapping, moving, view, near, taken, dispose } = scene([sdfSphere([0, 0, 0])], { toggles: ['point', 'surface', 'align'] });
++  // On a sphere about the origin a point is in view when its outward normal faces the eye (near the rim, either may hold).
++  const facing = v => v.world.clone().normalize().dot(view.position.clone().sub(v.world).normalize());
++  let points = 0, behind = 0, same = 0, passedOver = 0;
++  for (let sx = 300; sx <= 500; sx += 10) for (let sy = 200; sy <= 400; sy += 10) {
++    const result = snapping.snap(moving.position, { x: sx, y: sy }), within = near(sx, sy), point = taken(result);
++    if (point) { points++; if (facing(point) < -.05) behind++; }
++    if (!within.length) continue;
++    const [nearest, second] = within;
++    if (facing(nearest) > .05 && !(second && second.d - nearest.d < 1e-3)) {
++      // The nearest is in view: taken as ever, with Align normal from its own normal.
++      assert(result.position.equals(nearest.world), `at ${sx},${sy} the nearest point, in view, is taken`);
++      assert(result.normal.equals(nearest.normal), 'with its own normal');
++      same++;
++    } else if (facing(nearest) < -.05) {
++      // The nearest is behind: the nearest one in view instead, or the surface when none in view is within reach.
++      const inView = within.filter(v => facing(v) > .05);
++      if (point) assert(!inView.some(v => v.d < Math.hypot(point.x - sx, point.y - sy) - 1e-3), `at ${sx},${sy} no point in view is nearer than the one taken`);
++      else assert(!inView.length, `at ${sx},${sy} a point in view within reach is taken`);
++      passedOver++;
++    }
++  }
++  assert(points > 100 && same > 50 && passedOver > 50, `the pointer positions lie over the sphere (${points} points taken, ${same} as before, ${passedOver} passed over)`);
++  assert.equal(behind, 0, 'no point on the far side, hidden behind the form, is taken');
++  dispose();
++});
++
++test('Point snap passes over points hidden behind another shape, and the back of a box seen square on', () => {
++  // The eye stands on the box's own middle, as a front view would: its back corners fall exactly on the edges of its front.
++  const sphere = sdfSphere([0, 0, -1.5]), front = box([0, .1, .8]);
++  const { snapping, moving, view, near, taken, dispose } = scene([sphere, front], { detail: 1 });
++  let points = 0, passedOver = 0;
++  for (let sx = 330; sx <= 470; sx += 10) for (let sy = 230; sy <= 380; sy += 10) {
++    const result = snapping.snap(moving.position, { x: sx, y: sy }), within = near(sx, sy), point = taken(result);
++    if (within.length && hiddenFrom(view, [sphere, front], within[0].world)) passedOver++;
++    if (!point) { assert(result.position.equals(moving.position), `at ${sx},${sy}, with no point taken, the pointer goes on as with no snap`); continue; }
++    points++;
++    assert(!hiddenFrom(view, [sphere, front], point.world), `at ${sx},${sy} the point taken, ${point.world.toArray()}, is in view`);
++  }
++  assert(points > 20 && passedOver > 50, `${points} points taken, ${passedOver} times the nearest passed over`);
++  dispose();
++});
++
++test('A box drawn as edges alone hides nothing behind it, and a mirrored box hides what the box hides', () => {
++  const answers = ({ edgesAlone = false, mirrored = false } = {}) => {
++    const material = new THREE.MeshBasicMaterial(); material.visible = !edgesAlone;
++    // (Off the middle of the view: a mirrored box meets its vertices in the opposite order, which only an exact tie would show.)
++    const before = box([.2, .1, .8], material); if (mirrored) before.scale.x = -1;
++    const { snapping, moving, dispose } = scene([sdfSphere([0, 0, -1.5]), before], { detail: 1 });
++    const found = [];
++    for (let sx = 330; sx <= 470; sx += 10) for (let sy = 230; sy <= 380; sy += 10) found.push(snapping.snap(moving.position, { x: sx, y: sy }).position.toArray().join());
++    dispose();
++    return found;
++  };
++  const drawn = answers(), seeThrough = answers({ edgesAlone: true }), mirrored = answers({ mirrored: true });
++  assert.deepEqual(mirrored, drawn, 'a mirrored box hides just what the box hides');
++  assert(seeThrough.filter((answer, i) => answer !== drawn[i]).length > 20, 'drawn as edges alone, the box hides nothing behind it');
++});
+diff --git a/src/snapping.ts b/src/snapping.ts
+index 983ccc1..22795d0 100644
+--- a/src/snapping.ts
++++ b/src/snapping.ts
+@@ -51,11 +51,39 @@ export function createSnapping(options: Options) {
+     marker.hidden = true;
+   }
+   sync();
+-  type Projection = { key: string; screen: Float32Array; cells: Map<number, number[]>; columns: number };
++  // Each vertex on the screen, four numbers apiece: x, y, depth, and how
++  // near the eye it is in a measure that varies evenly across a flat
++  // triangle on the screen (one over its distance in perspective), larger
++  // nearer. By screen cell, the vertices within reach of the screen: `start`
++  // holds where each cell's run of `vertices` begins, in order. `place`: each
++  // vertex's column and row among the triangles' cells (-2 for one out of
++  // view); `span`: the least and greatest of them; `nearest`: how near the
++  // nearest vertex in view is; `cover`: coverOf.
++  type Cover = { material: THREE.Material; side: THREE.Side; index: THREE.BufferAttribute | null; version: number; from: number; length: number; mirrored: boolean;
++    left: number; top: number; wide: number; small: Int32Array; next: Int32Array; triangles: Int32Array; large: Int32Array; largeNext: number[]; largeTriangles: number[] };
++  type Projection = { key: string; screen: Float32Array; start: Int32Array; vertices: Int32Array; columns: number;
++    place: Int16Array; coverColumns: number; coverRows: number; span: [number, number, number, number]; nearest: number; cover?: Cover };
+   const cache = new WeakMap<THREE.Mesh, Projection>();
+   const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
+   const point = new THREE.Vector3();
+   const cellSize = tolerance * 2;
++  // The triangles' cells, finer than the vertices': few to read under a point.
++  const coverSize = 4;
++  // The column (or row) among the triangles' cells of a place `x` pixels
++  // across (or down); one beyond the edge stands just outside the cells.
++  const coverCell = (x: number, cells: number) => { const u = (x + tolerance) / coverSize; return u < 0 ? -1 : u < cells ? u | 0 : cells; };
++  // A vertex is hidden only behind a surface nearer the eye than it by more
++  // than this share of its distance: one on the surface, or a hair behind an
++  // edge, is still in view.
++  const hiddenMargin = 1e-3;
++  // The vertices within reach of the pointer, in the order the search met
++  // them: which model, which vertex, how far on the screen, how deep.
++  let found = { model: new Int32Array(256), vertex: new Int32Array(256), distance: new Float64Array(256), depth: new Float64Array(256) };
++  function grow() {
++    const size = found.model.length * 2, larger = { model: new Int32Array(size), vertex: new Int32Array(size), distance: new Float64Array(size), depth: new Float64Array(size) };
++    larger.model.set(found.model); larger.vertex.set(found.vertex); larger.distance.set(found.distance); larger.depth.set(found.depth);
++    found = larger;
++  }
+ 
+   function surfaces() {
+     const objects = options.getObjects();
+@@ -72,17 +100,152 @@ export function createSnapping(options: Options) {
+     const key = `${object.geometry.uuid}:${version}:${width},${height}:${object.matrixWorld.elements}:${camera.matrixWorld.elements}:${camera.projectionMatrix.elements}`;
+     const previous = cache.get(object);
+     if (previous?.key === key) return previous;
+-    const screen = new Float32Array(positions.count * 3), cells = new Map<number, number[]>();
+-    const columns = Math.ceil(width / cellSize) + 3;
+-    for (let i = 0; i < positions.count; i++) {
+-      point.fromBufferAttribute(positions, i).applyMatrix4(object.matrixWorld).project(camera);
++    const count = positions.count, screen = new Float32Array(count * 4), place = new Int16Array(count * 2);
++    const columns = Math.ceil(width / cellSize) + 3, cells = columns * (Math.ceil(height / cellSize) + 3);
++    const coverColumns = Math.floor((width + 2 * tolerance) / coverSize) + 1, coverRows = Math.floor((height + 2 * tolerance) / coverSize) + 1;
++    const cellOf = new Int32Array(count).fill(-1), start = new Int32Array(cells + 1);
++    const view = camera.matrixWorldInverse.elements, perspective = camera.projectionMatrix.elements[11] !== 0;
++    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity, nearest = -Infinity;
++    for (let i = 0; i < count; i++) {
++      point.fromBufferAttribute(positions, i).applyMatrix4(object.matrixWorld);
++      const depth = view[2] * point.x + view[6] * point.y + view[10] * point.z + view[14];
++      screen[i * 4 + 3] = perspective ? -1 / depth : depth;
++      point.project(camera);
+       const x = (point.x + 1) / 2 * width, y = (1 - point.y) / 2 * height;
+-      screen[i * 3] = x; screen[i * 3 + 1] = y; screen[i * 3 + 2] = point.z;
+-      if (!Number.isFinite(x + y + point.z) || point.z < -1 || point.z > 1 || x < -tolerance || y < -tolerance || x > width + tolerance || y > height + tolerance) continue;
++      screen[i * 4] = x; screen[i * 4 + 1] = y; screen[i * 4 + 2] = point.z;
++      if (!Number.isFinite(x + y + point.z) || point.z < -1 || point.z > 1) { place[i * 2] = place[i * 2 + 1] = -2; continue; }
++      const column = coverCell(x, coverColumns), row = coverCell(y, coverRows);
++      place[i * 2] = column; place[i * 2 + 1] = row;
++      if (column < left) left = column; if (column > right) right = column; if (row < top) top = row; if (row > bottom) bottom = row;
++      if (screen[i * 4 + 3] > nearest) nearest = screen[i * 4 + 3];
++      if (x < -tolerance || y < -tolerance || x > width + tolerance || y > height + tolerance) continue;
+       const cell = (Math.floor(y / cellSize) + 1) * columns + Math.floor(x / cellSize) + 1;
+-      const entries = cells.get(cell) ?? []; entries.push(i); cells.set(cell, entries);
++      cellOf[i] = cell; start[cell + 1]++;
++    }
++    for (let cell = 0; cell < cells; cell++) start[cell + 1] += start[cell];
++    const vertices = new Int32Array(start[cells]), filled = start.slice(0, cells);
++    for (let i = 0; i < count; i++) if (cellOf[i] >= 0) vertices[filled[cellOf[i]]++] = i;
++    const result: Projection = { key, screen, start, vertices, columns, place, coverColumns, coverRows, span: [left, top, right, bottom], nearest };
++    cache.set(object, result); return result;
++  }
++  // The triangles of `object` by the cells they cross, over the part of the
++  // screen its vertices in view span: one within two cells each way (most,
++  // on a dense mesh) is filed once, at the cell of its lowest column and
++  // row; a larger one at every cell it crosses on the screen. Each cell's
++  // list starts in `small` (or `large`) and runs on through `next` (or
++  // `largeNext`); the cells are counted from (`left`, `top`), one before the
++  // first the vertices span, `wide` across. Made when first asked for, and
++  // again when the view, the mesh or its material changes. Only triangles
++  // wholly between the near and far planes: one reaching behind the eye has
++  // no place on the screen.
++  function coverOf(object: THREE.Mesh, projected: Projection): Cover | null {
++    const material = object.material, geometry = object.geometry, index = geometry.index, { start: from, count: length } = geometry.drawRange;
++    if (Array.isArray(material)) return null;
++    const known = projected.cover;
++    if (known && known.material === material && known.side === material.side && known.index === index && known.version === (index?.version ?? 0)
++      && known.from === from && known.length === length) return known;
++    const { place, coverColumns: columns, coverRows: rows, span } = projected;
++    const left = span[0] - 1, top = span[1] - 1, wide = span[2] - left + 1, tall = span[3] - top + 1;
++    const total = index ? index.count : geometry.getAttribute('position').count, corners = index?.array;
++    const first = Math.max(0, from), last = Math.min(total, from + length);
++    if (!(wide > 0 && tall > 0)) return null;
++    const small = new Int32Array(wide * tall).fill(-1), large = new Int32Array(wide * tall).fill(-1);
++    const count = Math.max(0, Math.floor((last - first) / 3)), next = new Int32Array(count), triangles = new Int32Array(count);
++    const largeNext: number[] = [], largeTriangles: number[] = [];
++    let filed = 0;
++    for (let k = first; k + 2 < last; k += 3) {
++      const a = (corners ? corners[k] : k) * 2, b = (corners ? corners[k + 1] : k + 1) * 2, c = (corners ? corners[k + 2] : k + 2) * 2;
++      const ax = place[a], bx = place[b], cx = place[c];
++      if (ax < -1 || bx < -1 || cx < -1) continue;
++      const ay = place[a + 1], by = place[b + 1], cy = place[c + 1];
++      // Its least and greatest column and row, worked out without branches: which corner is
++      // least changes from one triangle to the next, so the processor's guesses would often miss.
++      let d = ax - bx, low = bx + (d & d >> 31), high = ax - (d & d >> 31);
++      d = cx - low; let x0 = low + (d & d >> 31); d = high - cx; let x1 = high - (d & d >> 31);
++      d = ay - by; low = by + (d & d >> 31); high = ay - (d & d >> 31);
++      d = cy - low; let y0 = low + (d & d >> 31); d = high - cy; let y1 = high - (d & d >> 31);
++      if (x0 >= columns || y0 >= rows || x1 < 0 || y1 < 0) continue;
++      if (x1 - x0 <= 1 && y1 - y0 <= 1) {
++        const cell = (y0 - top) * wide + x0 - left;
++        triangles[filed] = k; next[filed] = small[cell]; small[cell] = filed++;
++        continue;
++      }
++      if (x0 < 0) x0 = 0; if (x1 >= columns) x1 = columns - 1; if (y0 < 0) y0 = 0; if (y1 >= rows) y1 = rows - 1;
++      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
++        const cell = (y - top) * wide + x - left;
++        largeTriangles.push(k); largeNext.push(large[cell]); large[cell] = largeNext.length - 1;
++      }
++    }
++    projected.cover = { material, side: material.side, index, version: index?.version ?? 0, from, length, mirrored: object.matrixWorld.determinant() < 0,
++      left, top, wide, small, next, triangles, large, largeNext, largeTriangles };
++    return projected.cover;
++  }
++  // Twice the area the point (x, y) makes with the edge from (px, py) to
++  // (qx, qy), worked out from the edge's lesser end (by x, then y): two
++  // triangles that share an edge get exactly opposite values, so a point on
++  // it lies in one or both of them, never in neither.
++  const edge = (px: number, py: number, qx: number, qy: number, x: number, y: number) => px < qx || px === qx && py < qy
++    ? (qx - px) * (y - py) - (qy - py) * (x - px) : -((px - qx) * (y - qy) - (py - qy) * (x - qx));
++  // Whether triangle `k` of a cover holds the point (x, y) (on an edge or a
++  // corner counts: a vertex's own triangles are only as near as it is, so the
++  // margin keeps them from hiding it), is drawn on the side it shows, and
++  // there is nearer the eye than `limit`.
++  function hides(k: number, cover: Cover, screen: Float32Array, x: number, y: number, limit: number) {
++    const corners = cover.index?.array, a = (corners ? corners[k] : k) * 4, b = (corners ? corners[k + 1] : k + 1) * 4, c = (corners ? corners[k + 2] : k + 2) * 4;
++    const na = screen[a + 3], nb = screen[b + 3], nc = screen[c + 3];
++    if (na <= limit && nb <= limit && nc <= limit) return false;
++    const ax = screen[a], ay = screen[a + 1], bx = screen[b], by = screen[b + 1], cx = screen[c], cy = screen[c + 1];
++    const wa = edge(bx, by, cx, cy, x, y), wb = edge(cx, cy, ax, ay, x, y), wc = edge(ax, ay, bx, by, x, y), area = wa + wb + wc;
++    if (!(wa >= 0 && wb >= 0 && wc >= 0 || wa <= 0 && wb <= 0 && wc <= 0) || area === 0) return false;
++    // (three.js draws the front of a triangle wound anticlockwise, y up:
++    // clockwise here, y down; of a mirrored mesh, the other way round.)
++    const front = (area < 0) !== cover.mirrored;
++    if (cover.side === THREE.FrontSide && !front || cover.side === THREE.BackSide && front) return false;
++    return (wa * na + wb * nb + wc * nc) / area > limit;
++  }
++  // The triangle that last hid a vertex in this snap, asked first (a face
++  // that hides one vertex often hides those beside it): its corners' shares
++  // of a point on the screen, and how near it is there, as sums of x and y.
++  type Hider = { a: [number, number, number]; b: [number, number, number]; near: [number, number, number] };
++  let hider: Hider | null = null;
++  function remember(k: number, cover: Cover, screen: Float32Array) {
++    const corners = cover.index?.array, a = (corners ? corners[k] : k) * 4, b = (corners ? corners[k + 1] : k + 1) * 4, c = (corners ? corners[k + 2] : k + 2) * 4;
++    const ax = screen[a], ay = screen[a + 1], bx = screen[b], by = screen[b + 1], cx = screen[c], cy = screen[c + 1];
++    const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), na = screen[a + 3], nb = screen[b + 3], nc = screen[c + 3];
++    const shareA: [number, number, number] = [(by - cy) / area, (cx - bx) / area, ((cy - by) * bx - (cx - bx) * by) / area];
++    const shareB: [number, number, number] = [(cy - ay) / area, (ax - cx) / area, ((ay - cy) * cx - (ax - cx) * cy) / area];
++    hider = { a: shareA, b: shareB, near: [shareA[0] * (na - nc) + shareB[0] * (nb - nc), shareA[1] * (na - nc) + shareB[1] * (nb - nc), nc + shareA[2] * (na - nc) + shareB[2] * (nb - nc)] };
++  }
++  // Whether vertex `index` of `projected` lies behind a surface the models
++  // draw (an opaque one: not edges alone, not see-through), nearer the eye by
++  // more than the margin. The models are asked nearest first (`order`), and
++  // none once the rest lie wholly behind the vertex.
++  function hidden(projected: Projection, index: number, models: THREE.Mesh[], projections: Projection[], order: number[]) {
++    const x = projected.screen[index * 4], y = projected.screen[index * 4 + 1], nearness = projected.screen[index * 4 + 3];
++    const limit = nearness + Math.abs(nearness) * hiddenMargin;
++    if (hider) {
++      // (Clearly inside it only: one on or near its edge is asked of every triangle there.)
++      const { a, b, near } = hider, shareA = a[0] * x + a[1] * y + a[2], shareB = b[0] * x + b[1] * y + b[2];
++      if (shareA > 1e-6 && shareB > 1e-6 && 1 - shareA - shareB > 1e-6 && near[0] * x + near[1] * y + near[2] > limit) return true;
+     }
+-    const result = { key, screen, cells, columns }; cache.set(object, result); return result;
++    const column = projected.place[index * 2], row = projected.place[index * 2 + 1];
++    for (const m of order) {
++      const object = models[m], material = object.material, other = projections[m], [left, top, right, bottom] = other.span;
++      if (other.nearest <= limit) break;
++      if (Array.isArray(material) || !material.visible || material.transparent && material.opacity < 1 || column < left || column > right || row < top || row > bottom) continue;
++      const cover = coverOf(object, other);
++      if (!cover) continue;
++      const { screen } = other, { wide, small, next, triangles } = cover;
++      // A triangle filed once that crosses the point's cell starts in it or the cell before, across or up.
++      const before = (row - 1 - cover.top) * wide + column - 1 - cover.left;
++      for (let j = 0; j < 4; j++) for (let e = small[before + (j & 1) + (j >> 1) * wide]; e >= 0; e = next[e]) {
++        if (hides(triangles[e], cover, screen, x, y, limit)) { remember(triangles[e], cover, screen); return true; }
++      }
++      for (let e = cover.large[before + wide + 1]; e >= 0; e = cover.largeNext[e]) {
++        if (hides(cover.largeTriangles[e], cover, screen, x, y, limit)) { remember(cover.largeTriangles[e], cover, screen); return true; }
++      }
++    }
++    return false;
+   }
+   function show(position: THREE.Vector3) {
+     const p = position.clone().project(options.getCamera()), rect = canvas.getBoundingClientRect(), viewport = canvas.parentElement!.getBoundingClientRect();
+@@ -103,20 +266,51 @@ export function createSnapping(options: Options) {
+       const rect = canvas.getBoundingClientRect(), x = client.x - rect.left, y = client.y - rect.top;
+       const models = state.point || state.surface ? surfaces() : [];
+       if (state.point) {
+-        let bestDistance = tolerance ** 2, bestDepth = Infinity;
+-        let nearest: { object: THREE.Mesh; index: number } | null = null;
+-        for (const object of models) {
+-          const { screen, cells, columns } = projection(object, camera, rect.width, rect.height);
++        const projections = models.map(object => projection(object, camera, rect.width, rect.height)), reach = tolerance ** 2;
++        hider = null;
++        // The nearest vertex on the screen, the frontmost of equals.
++        let bestDistance = reach, bestDepth = Infinity, best = -1, count = 0;
++        for (let m = 0; m < models.length; m++) {
++          const { screen, start, vertices, columns } = projections[m], cells = start.length - 1;
+           const cx = Math.floor(x / cellSize) + 1, cy = Math.floor(y / cellSize) + 1;
+           for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+-            for (const index of cells.get((cy + dy) * columns + cx + dx) ?? []) {
+-              const distance = (screen[index * 3] - x) ** 2 + (screen[index * 3 + 1] - y) ** 2;
+-              const depth = screen[index * 3 + 2];
+-              if (distance > bestDistance + 1e-6 || distance > tolerance ** 2 || Math.abs(distance - bestDistance) <= 1e-6 && depth >= bestDepth) continue;
+-              bestDistance = distance; bestDepth = depth; nearest = { object, index };
++            const cell = (cy + dy) * columns + cx + dx;
++            if (!(cell >= 0 && cell < cells)) continue;
++            for (let e = start[cell], end = start[cell + 1]; e < end; e++) {
++              const index = vertices[e];
++              const distance = (screen[index * 4] - x) ** 2 + (screen[index * 4 + 1] - y) ** 2;
++              if (distance > reach) continue;
++              const depth = screen[index * 4 + 2];
++              if (count === found.model.length) grow();
++              found.model[count] = m; found.vertex[count] = index; found.distance[count] = distance; found.depth[count] = depth;
++              if (!(distance > bestDistance + 1e-6 || Math.abs(distance - bestDistance) <= 1e-6 && depth >= bestDepth)) { bestDistance = distance; bestDepth = depth; best = count; }
++              count++;
+             }
+           }
+         }
++        // One behind the form (on its far side, say) is passed over for the
++        // next nearest, until one is in view; none within reach: Surface or
++        // Grid, as ever. (Each next nearest is a look through them all; after
++        // a few such looks, one look through the rest asks only of each that
++        // would be taken.)
++        const order = models.map((_, m) => m).sort((p, q) => projections[q].nearest - projections[p].nearest);
++        const isHidden = (n: number) => hidden(projections[found.model[n]], found.vertex[n], models, projections, order);
++        const next = (test: boolean) => {
++          let bestDistance = reach, bestDepth = Infinity, best = -1;
++          for (let n = 0; n < count; n++) {
++            const distance = found.distance[n], depth = found.depth[n];
++            if (distance > bestDistance + 1e-6 || distance > reach || Math.abs(distance - bestDistance) <= 1e-6 && depth >= bestDepth) continue;
++            if (test && isHidden(n)) { found.distance[n] = Infinity; continue; }
++            bestDistance = distance; bestDepth = depth; best = n;
++          }
++          return best;
++        };
++        for (let passed = 1; best >= 0 && isHidden(best); passed++) {
++          found.distance[best] = Infinity;
++          if (passed < 8 && passed * count <= 16384) best = next(false);
++          else { best = next(true); break; }
++        }
++        const nearest = best >= 0 ? { object: models[found.model[best]], index: found.vertex[best] } : null;
+         if (nearest) {
+           const result: Result = { position: new THREE.Vector3().fromBufferAttribute(nearest.object.geometry.getAttribute('position'), nearest.index).applyMatrix4(nearest.object.matrixWorld) };
+           const normals = nearest.object.geometry.getAttribute('normal');
+-- 
+2.43.0
+
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 05:30:02 +0000
+Subject: [PATCH 2/2] Point snap: tell hidden points without filing every
+ triangle for each view
+
+Round 1 made Point snap pass over points hidden behind the form, but paid
+for it twice over. Each time the view moved, the first snap filed every
+triangle by its place on the screen (on Esper's own fan-capped cylinder
+seen from above, 7.6 ms became 66 ms). And just inside a dense form's
+outline, where the far side's points crowd in among the near side's, a
+move looked through hundreds of triangles for each of hundreds of hidden
+points (along an SDF cube's outline, 2.2 ms a move against 0.04 ms).
+
+Now the rule is the same, and so is every answer, but the work is bounded:
+
+- Each mesh's triangles are filed once, in cells in the mesh's own frame,
+  so turning the view files nothing again; they are filed again only when
+  the mesh itself changes. The few large triangles go in coarser cells.
+- Whether a point is hidden is round 1's exact test, unchanged, asked only
+  of the triangles filed in the cells that the line from the eye to the
+  point passes (with a margin, and a wider look in a view from very far).
+- The points within reach are taken nearest first, a ring at a time,
+  stopping at the first in view. The triangles that last hid points are
+  asked first, and points they clearly hide are dropped at once.
+- The vertices' places on the screen are worked out with three.js's own
+  sums written out in the same order: the same numbers in about half the
+  time. A new view fills the last view's arrays again rather than making
+  new ones, and the search for the points within reach runs in a function
+  of its own, so the moves just after a view change stay quick (in round 1
+  the move after the first snap of a drag took 255 us against 81 us).
+- Once the nearest point is found hidden, the looking a move may do is
+  capped at about a tenth of a millisecond. If it runs out, no point is
+  taken on that move (Surface or Grid snap applies, as with none within
+  reach); a hidden point is never taken, and the nearest is always looked
+  at in full, so wherever it is in view the answer is as before.
+
+Answers: without the cap they are round 1's at every one of 111,860
+pointer places (14 scenes, 5 views each, the normal for Align included);
+with it, 9 differ, all over the fan-capped cylinder (a point in view 5 to
+10 px away was not taken). The skeptic's exact judges find no fault.
+
+Measured here (a shared 4-core machine; each move timed five times and
+the dearest thirty fifteen times more, least kept, batch 8 alongside):
+along an SDF cube's outline seen square on, a move now costs 1 us more
+than batch 8 at the median, 22 at the 95th and 67 at worst (Detail 2),
+-44, -4 and 12 (Detail 4); on every bench scene, and over the fan caps,
+the dearest move costs at most 0.11 ms more. The first snap after the
+view moves is cheaper than batch 8's everywhere: 3.2 to 1.9 ms (Detail 2
+sphere), 13.8 to 7.8 ms (Detail 4), 3.8 to 2.4 ms (the fan cylinder). The
+first snap after a shape is meshed again costs more, as its triangles are
+filed then: 3.0 to 7.0 ms (Detail 2 sphere), 12.2 to 24.4 ms (Detail 4).
+
+The Point snap button's title now says "in view", as the README does,
+and the README says a move may take none behind hundreds of hidden points.
+
+Tests (scripts/point-snap.test.mjs), counting work rather than timing it,
+each failing first on round 1: after the view turns, the first snap reads
+at most a twentieth of the triangle lists (round 1 read all 265,161 of an
+SDF sphere's and 270,102 of the fan cylinder with a sphere); a drag along
+an SDF cube's outline asks at most 4,000 triangles a move (round 1 passed
+that in the first move; now 192 at most); and the title.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ README.md                   |   4 +-
+ scripts/point-snap.test.mjs |  95 +++++-
+ src/snapping.ts             | 644 ++++++++++++++++++++++++++----------
+ 3 files changed, 558 insertions(+), 185 deletions(-)
+
+diff --git a/README.md b/README.md
+index 567f1bc..c0c899b 100644
+--- a/README.md
++++ b/README.md
+@@ -1782,7 +1782,9 @@ The snap toggles in the Move tool's context row affect **Move gizmo drags**
+ - **Point:** snap to the nearest projected model vertex in view within 12 CSS
+   pixels (one hidden behind a surface drawn in front of it, such as the far
+   side of the form, is passed over); the frontmost candidate wins
+-  equal-distance ties.
++  equal-distance ties. Where hundreds of hidden vertices lie nearer the
++  pointer than any in view, a move may take none (Surface or Grid then
++  applies), so that each move stays quick.
+ - **Surface:** follow the nearest model surface under the pointer. The moving
+   object's branch is excluded. Snapping places the pivot on the hit point, not
+   the object's lowest bound, and does not perform collision/contact simulation.
+diff --git a/scripts/point-snap.test.mjs b/scripts/point-snap.test.mjs
+index 249e4eb..37b0570 100644
+--- a/scripts/point-snap.test.mjs
++++ b/scripts/point-snap.test.mjs
+@@ -5,6 +5,7 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { readFileSync } from 'node:fs';
+ import * as THREE from 'three';
++import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+ import { load } from './load-typescript.mjs';
+ 
+ // Enough of a page for the snapping row and its marker: an 800 by 600 view.
+@@ -22,16 +23,17 @@ const wasm = (await WebAssembly.instantiate(readFileSync(new URL('../src/generat
+ const { createSnapping } = await load('snapping');
+ const { createSDF, sdfSeed } = await load('sdf');
+ const { createModifiers } = await load('modifiers');
++const { createCylinderGeometry, DEFAULT_CYLINDER } = await load('cylinder');
+ 
+ const reach = 12;
+ /** Shapes meshed as the page meshes them (at `detail`), a camera on them, and snapping on the view. */
+-function scene(shapes, { detail = 2, toggles = ['point'] } = {}) {
++function scene(shapes, { detail = 2, toggles = ['point'], eye = [0, 1, 5] } = {}) {
+   const moving = new THREE.Mesh(new THREE.BoxGeometry(.2, .2, .2)); moving.userData = { kind: 'stl', parentId: null }; moving.position.set(3, 3, 0);
+   const objects = [...shapes, moving];
+   const system = createSDF(wasm, objects); system.setMeshing({ resolution: detail }); system.update();
+   const modifiers = createModifiers(objects, () => {}, system.geometry); modifiers.update();
+   for (const object of objects) object.updateMatrixWorld();
+-  const view = new THREE.PerspectiveCamera(50, 800 / 600, .1, 100); view.position.set(0, 1, 5); view.lookAt(0, 0, 0); view.updateMatrixWorld();
++  const view = new THREE.PerspectiveCamera(50, 800 / 600, .1, 100); view.position.set(...eye); view.lookAt(0, 0, 0); view.updateMatrixWorld();
+   const viewport = new Element(), canvas = new Element('canvas'); viewport.append(canvas);
+   const snapping = createSnapping({ canvas, getCamera: () => view, getObjects: () => objects, getMoving: () => [moving],
+     getWorkplane: () => ({ position: new THREE.Vector3(), orientation: new THREE.Quaternion() }) });
+@@ -53,11 +55,12 @@ function scene(shapes, { detail = 2, toggles = ['point'] } = {}) {
+     taken: result => vertices.find(v => v.world.equals(result.position)),
+     dispose() { system.dispose(); modifiers.dispose(); } };
+ }
+-const sdfSphere = position => {
++const sdfShape = (kind, position) => {
+   const mesh = new THREE.Mesh(sdfSeed(), new THREE.MeshBasicMaterial());
+-  mesh.userData = { kind: 'sdf-sphere', parentId: null, sdf: { blend: 0, operation: 'union' } }; mesh.position.set(...position);
++  mesh.userData = { kind, parentId: null, sdf: { blend: 0, operation: 'union' } }; mesh.position.set(...position);
+   return mesh;
+ };
++const sdfSphere = position => sdfShape('sdf-sphere', position);
+ const box = (position, material = new THREE.MeshBasicMaterial()) => {
+   const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, .3, 3, 3, 1), material);
+   mesh.userData = { kind: 'stl', parentId: null }; mesh.position.set(...position);
+@@ -129,3 +132,87 @@ test('A box drawn as edges alone hides nothing behind it, and a mirrored box hid
+   assert.deepEqual(mirrored, drawn, 'a mirrored box hides just what the box hides');
+   assert(seeThrough.filter((answer, i) => answer !== drawn[i]).length > 20, 'drawn as edges alone, the box hides nothing behind it');
+ });
++
++// The work a snap does, counted rather than timed (this is a shared machine):
++// each triangle it asks about costs three reads of the mesh's triangle list,
++// and so does each it files away.
++function countReads(mesh) {
++  const index = mesh.geometry.index, counter = { reads: 0, limit: Infinity };
++  index.array = new Proxy(index.array, { get(target, key) {
++    if (typeof key === 'string' && Number.isInteger(Number(key))) {
++      if (++counter.reads > counter.limit) throw new Error(`more than ${counter.limit} reads of the triangle list`);
++      return target[key];
++    }
++    const value = Reflect.get(target, key, target);
++    return typeof value === 'function' ? value.bind(target) : value;
++  } });
++  return counter;
++}
++// Esper's own mesh cylinder: 128 facets and caps of long thin triangles fanned from the middle (indexed, to count).
++const fanCylinder = () => {
++  const interleaved = createCylinderGeometry(wasm, { ...DEFAULT_CYLINDER, topRadius: 1.4, bottomRadius: 1.4, height: .8, facets: 128 }), geometry = new THREE.BufferGeometry();
++  for (const name of ['position', 'normal']) {
++    const attribute = interleaved.getAttribute(name), numbers = new Float32Array(attribute.count * 3);
++    for (let i = 0; i < attribute.count; i++) numbers.set([attribute.getX(i), attribute.getY(i), attribute.getZ(i)], i * 3);
++    geometry.setAttribute(name, new THREE.BufferAttribute(numbers, 3));
++  }
++  const mesh = new THREE.Mesh(mergeVertices(geometry), new THREE.MeshBasicMaterial());
++  mesh.userData = { kind: 'stl', parentId: null };
++  return mesh;
++};
++
++test('Turning the view does not send Point snap through every triangle again: the first snap after it asks only those near the pointer', () => {
++  for (const [what, shapes, eye] of [
++    ['an SDF sphere', () => [sdfSphere([0, 0, 0])], [0, 1, 5]],
++    ['a fan-capped cylinder seen from above, an SDF sphere in it', () => [fanCylinder(), sdfSphere([0, -.5, 0])], [0, 2.2, 1.6]],
++  ]) {
++    const meshes = shapes(), { snapping, moving, view, dispose } = scene(meshes, { eye });
++    const counters = meshes.map(countReads), entries = meshes.reduce((sum, mesh) => sum + mesh.geometry.index.count, 0);
++    snapping.snap(moving.position, { x: 400, y: 300 });
++    for (const turn of [.02, -.05, .04]) {
++      view.position.x += turn; view.lookAt(0, 0, 0); view.updateMatrixWorld();
++      for (const counter of counters) counter.reads = 0;
++      const result = snapping.snap(moving.position, { x: 400, y: 300 }), reads = counters.reduce((sum, counter) => sum + counter.reads, 0);
++      assert(!result.position.equals(moving.position), `${what}: a point is taken`);
++      assert(reads < entries / 20, `${what}: after the view turned, the snap read ${reads} of the ${entries} entries of the triangle lists`);
++    }
++    dispose();
++  }
++});
++
++test('A drag along a dense form\'s outline asks few triangles a move', () => {
++  // An SDF cube seen square on: just inside its outline, its side faces, hidden behind the front, crowd in among the front's points.
++  const cube = sdfShape('sdf-cube', [0, 0, 0]);
++  const { snapping, moving, view, dispose } = scene([cube], { eye: [0, 0, 5] });
++  const position = cube.geometry.getAttribute('position'), centre = new THREE.Vector3().project(view), cx = (centre.x + 1) * 400, cy = (1 - centre.y) * 300;
++  const outline = new Array(360).fill(0);
++  for (let i = 0; i < position.count; i++) {
++    const s = new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(cube.matrixWorld).project(view), x = (s.x + 1) * 400 - cx, y = (1 - s.y) * 300 - cy;
++    const heading = Math.round((Math.atan2(y, x) * 180 / Math.PI + 360) % 360) % 360;
++    outline[heading] = Math.max(outline[heading], Math.hypot(x, y));
++  }
++  // Five pixels inside the outline, all the way round.
++  const path = [];
++  for (let heading = 0; heading < 360; heading += 3) { const r = outline[heading] - 5; path.push({ x: cx + r * Math.cos(heading * Math.PI / 180), y: cy + r * Math.sin(heading * Math.PI / 180) }); }
++  snapping.snap(moving.position, path[0]);
++  const counter = countReads(cube), most = 3 * 4000;
++  let taken = 0, dearest = 0;
++  for (const at of path) {
++    counter.reads = 0; counter.limit = most;
++    if (!snapping.snap(moving.position, at).position.equals(moving.position)) taken++;
++    dearest = Math.max(dearest, counter.reads);
++  }
++  assert(taken > path.length * .9, `a point is taken at ${taken} of ${path.length} places`);
++  assert(dearest <= most, `the dearest move read ${dearest} entries`);
++  dispose();
++});
++
++test('The Point snap button says it takes points in view', () => {
++  const made = [], make = document.createElement;
++  document.createElement = tag => { const element = make(tag); made.push(element); return element; };
++  try {
++    const viewport = new Element(), canvas = new Element('canvas'); viewport.append(canvas);
++    createSnapping({ canvas, getCamera: () => new THREE.PerspectiveCamera(), getObjects: () => [], getMoving: () => [], getWorkplane: () => ({ position: new THREE.Vector3(), orientation: new THREE.Quaternion() }) });
++  } finally { document.createElement = make; }
++  assert.equal(made.find(element => element.id === 'snap-point')?.title, 'Snap to mesh vertices in view within 12 screen pixels');
++});
+diff --git a/src/snapping.ts b/src/snapping.ts
+index 22795d0..4e792ac 100644
+--- a/src/snapping.ts
++++ b/src/snapping.ts
+@@ -14,8 +14,34 @@ type Options = {
+ };
+ type State = { grid: boolean; point: boolean; surface: boolean; align: boolean };
+ type Result = { position: THREE.Vector3; normal?: THREE.Vector3 };
++type Positions = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+ const helpers = new Set(['null', 'lattice', 'symmetry', 'curve', 'circle', 'radial']);
+ const tolerance = 12;
++// A vertex is hidden only behind a surface nearer the eye than it by more
++// than this share of its distance: one on the surface, or a hair behind an
++// edge, is still in view.
++const hiddenMargin = 1e-3;
++// After the nearest vertex is found hidden, how much more looking one pointer
++// move may do for the next nearest in view, counted in steps of about the same
++// cost (a cell walked, a triangle passed over, a vertex in reach put in its
++// ring: one; a triangle asked in full: four; a vertex looked at in full:
++// about twenty): a tenth of a millisecond or so.
++// Spent before one in view is found, Point snap takes none on that move
++// (Surface or Grid snap applies, as with none within reach); none hidden is
++// ever taken, and the nearest is always looked at in full.
++const lookingPerMove = 12000;
++
++// A position attribute's numbers as three.js reads them: straight from the
++// array where it holds plain numbers, else copied through getX and the rest.
++function numbers(positions: Positions): { array: ArrayLike<number>; stride: number; offset: number } {
++  const interleaved = positions instanceof THREE.InterleavedBufferAttribute;
++  if (!positions.normalized && !(positions as { isFloat16BufferAttribute?: boolean }).isFloat16BufferAttribute) {
++    return interleaved ? { array: positions.data.array, stride: positions.data.stride, offset: positions.offset } : { array: positions.array, stride: positions.itemSize, offset: 0 };
++  }
++  const copy = new Float64Array(positions.count * 3);
++  for (let i = 0; i < positions.count; i++) { copy[i * 3] = positions.getX(i); copy[i * 3 + 1] = positions.getY(i); copy[i * 3 + 2] = positions.getZ(i); }
++  return { array: copy, stride: 3, offset: 0 };
++}
+ 
+ // Vertex projections are cached for the stationary geometry and camera. A drag
+ // therefore searches a few screen cells rather than every vertex on each move.
+@@ -29,7 +55,7 @@ export function createSnapping(options: Options) {
+   const buttons = new Map<keyof State, HTMLButtonElement>();
+   for (const [key, label, title] of [
+     ['grid', 'Grid snap', 'Snap the transform pivot to workplane grid coordinates; spacing is set in Settings'],
+-    ['point', 'Point snap', 'Snap to mesh vertices within 12 screen pixels'],
++    ['point', 'Point snap', 'Snap to mesh vertices in view within 12 screen pixels'],
+     ['surface', 'Surface snap', 'Drag the transform pivot along mesh surfaces'],
+     ['align', 'Align normal', 'Align local +Y to the snapped surface normal'],
+   ] as const) {
+@@ -54,28 +80,20 @@ export function createSnapping(options: Options) {
+   // Each vertex on the screen, four numbers apiece: x, y, depth, and how
+   // near the eye it is in a measure that varies evenly across a flat
+   // triangle on the screen (one over its distance in perspective), larger
+-  // nearer. By screen cell, the vertices within reach of the screen: `start`
+-  // holds where each cell's run of `vertices` begins, in order. `place`: each
+-  // vertex's column and row among the triangles' cells (-2 for one out of
+-  // view); `span`: the least and greatest of them; `nearest`: how near the
+-  // nearest vertex in view is; `cover`: coverOf.
+-  type Cover = { material: THREE.Material; side: THREE.Side; index: THREE.BufferAttribute | null; version: number; from: number; length: number; mirrored: boolean;
+-    left: number; top: number; wide: number; small: Int32Array; next: Int32Array; triangles: Int32Array; large: Int32Array; largeNext: number[]; largeTriangles: number[] };
+-  type Projection = { key: string; screen: Float32Array; start: Int32Array; vertices: Int32Array; columns: number;
+-    place: Int16Array; coverColumns: number; coverRows: number; span: [number, number, number, number]; nearest: number; cover?: Cover };
++  // nearer; `valid`: 1 for one between the near and far planes. By screen
++  // cell, the vertices within reach of the screen: `start` holds where each
++  // cell's run of `vertices` begins, in order. `bounds`: the least and
++  // greatest x and y of those between the planes; `nearest`: how near the
++  // nearest of them is; `frame`: frameOf.
++  type Frame = { inverse: number[]; eye: [number, number, number]; along: boolean; stretch: number };
++  type Projection = { key: string; screen: Float32Array; valid: Uint8Array; start: Int32Array; vertices: Int32Array; columns: number;
++    bounds: [number, number, number, number]; nearest: number; mirrored: boolean; frame?: Frame };
+   const cache = new WeakMap<THREE.Mesh, Projection>();
++  // Working space for projecting: each vertex's cell, and where each cell's run fills to.
++  let cellOf = new Int32Array(0), filled = new Int32Array(0);
+   const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
+   const point = new THREE.Vector3();
+   const cellSize = tolerance * 2;
+-  // The triangles' cells, finer than the vertices': few to read under a point.
+-  const coverSize = 4;
+-  // The column (or row) among the triangles' cells of a place `x` pixels
+-  // across (or down); one beyond the edge stands just outside the cells.
+-  const coverCell = (x: number, cells: number) => { const u = (x + tolerance) / coverSize; return u < 0 ? -1 : u < cells ? u | 0 : cells; };
+-  // A vertex is hidden only behind a surface nearer the eye than it by more
+-  // than this share of its distance: one on the surface, or a hair behind an
+-  // edge, is still in view.
+-  const hiddenMargin = 1e-3;
+   // The vertices within reach of the pointer, in the order the search met
+   // them: which model, which vertex, how far on the screen, how deep.
+   let found = { model: new Int32Array(256), vertex: new Int32Array(256), distance: new Float64Array(256), depth: new Float64Array(256) };
+@@ -95,158 +113,455 @@ export function createSnapping(options: Options) {
+     }).map(object => options.displaySurface?.(object) ?? object).filter(object => Math.abs(object.matrixWorld.determinant()) > 1e-12);
+   }
+   function projection(object: THREE.Mesh, camera: THREE.Camera, width: number, height: number) {
+-    const positions = object.geometry.getAttribute('position');
++    const positions = object.geometry.getAttribute('position') as Positions;
+     const version = positions instanceof THREE.InterleavedBufferAttribute ? positions.data.version : positions.version;
+     const key = `${object.geometry.uuid}:${version}:${width},${height}:${object.matrixWorld.elements}:${camera.matrixWorld.elements}:${camera.projectionMatrix.elements}`;
+     const previous = cache.get(object);
+     if (previous?.key === key) return previous;
+-    const count = positions.count, screen = new Float32Array(count * 4), place = new Int16Array(count * 2);
+-    const columns = Math.ceil(width / cellSize) + 3, cells = columns * (Math.ceil(height / cellSize) + 3);
+-    const coverColumns = Math.floor((width + 2 * tolerance) / coverSize) + 1, coverRows = Math.floor((height + 2 * tolerance) / coverSize) + 1;
+-    const cellOf = new Int32Array(count).fill(-1), start = new Int32Array(cells + 1);
+-    const view = camera.matrixWorldInverse.elements, perspective = camera.projectionMatrix.elements[11] !== 0;
++    const count = positions.count, columns = Math.ceil(width / cellSize) + 3, cells = columns * (Math.ceil(height / cellSize) + 3);
++    // The last view's arrays are filled again where they fit: turning the view
++    // makes nothing new to be swept up later (which would slow the next moves).
++    const again = previous && previous.screen.length === count * 4 && previous.start.length === cells + 1;
++    const screen = again ? previous.screen : new Float32Array(count * 4), valid = again ? previous.valid.fill(0) : new Uint8Array(count);
++    const start = again ? previous.start.fill(0) : new Int32Array(cells + 1);
++    if (cellOf.length < count) cellOf = new Int32Array(count);
++    cellOf.fill(-1, 0, count);
++    const perspective = camera.projectionMatrix.elements[11] !== 0, { array, stride, offset } = numbers(positions);
++    // (three.js's applyMatrix4 and project, written out: the same sums in the same order, so the same numbers, without the calls.)
++    const [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15] = object.matrixWorld.elements;
++    const [v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15] = camera.matrixWorldInverse.elements;
++    const [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15] = camera.projectionMatrix.elements;
+     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity, nearest = -Infinity;
+-    for (let i = 0; i < count; i++) {
+-      point.fromBufferAttribute(positions, i).applyMatrix4(object.matrixWorld);
+-      const depth = view[2] * point.x + view[6] * point.y + view[10] * point.z + view[14];
+-      screen[i * 4 + 3] = perspective ? -1 / depth : depth;
+-      point.project(camera);
+-      const x = (point.x + 1) / 2 * width, y = (1 - point.y) / 2 * height;
+-      screen[i * 4] = x; screen[i * 4 + 1] = y; screen[i * 4 + 2] = point.z;
+-      if (!Number.isFinite(x + y + point.z) || point.z < -1 || point.z > 1) { place[i * 2] = place[i * 2 + 1] = -2; continue; }
+-      const column = coverCell(x, coverColumns), row = coverCell(y, coverRows);
+-      place[i * 2] = column; place[i * 2 + 1] = row;
+-      if (column < left) left = column; if (column > right) right = column; if (row < top) top = row; if (row > bottom) bottom = row;
+-      if (screen[i * 4 + 3] > nearest) nearest = screen[i * 4 + 3];
+-      if (x < -tolerance || y < -tolerance || x > width + tolerance || y > height + tolerance) continue;
+-      const cell = (Math.floor(y / cellSize) + 1) * columns + Math.floor(x / cellSize) + 1;
++    for (let i = 0, o = offset; i < count; i++, o += stride) {
++      const x = array[o], y = array[o + 1], z = array[o + 2];
++      let w = 1 / (m3 * x + m7 * y + m11 * z + m15);
++      const wx = (m0 * x + m4 * y + m8 * z + m12) * w, wy = (m1 * x + m5 * y + m9 * z + m13) * w, wz = (m2 * x + m6 * y + m10 * z + m14) * w;
++      const depth = v2 * wx + v6 * wy + v10 * wz + v14;
++      w = 1 / (v3 * wx + v7 * wy + v11 * wz + v15);
++      const ex = (v0 * wx + v4 * wy + v8 * wz + v12) * w, ey = (v1 * wx + v5 * wy + v9 * wz + v13) * w, ez = (v2 * wx + v6 * wy + v10 * wz + v14) * w;
++      w = 1 / (p3 * ex + p7 * ey + p11 * ez + p15);
++      const nx = (p0 * ex + p4 * ey + p8 * ez + p12) * w, ny = (p1 * ex + p5 * ey + p9 * ez + p13) * w, nz = (p2 * ex + p6 * ey + p10 * ez + p14) * w;
++      const sx = (nx + 1) / 2 * width, sy = (1 - ny) / 2 * height, s = i * 4;
++      screen[s] = sx; screen[s + 1] = sy; screen[s + 2] = nz; screen[s + 3] = perspective ? -1 / depth : depth;
++      if (!Number.isFinite(sx + sy + nz) || nz < -1 || nz > 1) continue;
++      valid[i] = 1;
++      const fx = screen[s], fy = screen[s + 1], near = screen[s + 3];
++      if (fx < left) left = fx; if (fx > right) right = fx; if (fy < top) top = fy; if (fy > bottom) bottom = fy;
++      if (near > nearest) nearest = near;
++      if (sx < -tolerance || sy < -tolerance || sx > width + tolerance || sy > height + tolerance) continue;
++      const cell = (Math.floor(sy / cellSize) + 1) * columns + Math.floor(sx / cellSize) + 1;
+       cellOf[i] = cell; start[cell + 1]++;
+     }
+     for (let cell = 0; cell < cells; cell++) start[cell + 1] += start[cell];
+-    const vertices = new Int32Array(start[cells]), filled = start.slice(0, cells);
++    const vertices = again && previous.vertices.length >= start[cells] ? previous.vertices : new Int32Array(start[cells]);
++    if (filled.length < cells) filled = new Int32Array(cells);
++    filled.set(start.subarray(0, cells));
+     for (let i = 0; i < count; i++) if (cellOf[i] >= 0) vertices[filled[cellOf[i]]++] = i;
+-    const result: Projection = { key, screen, start, vertices, columns, place, coverColumns, coverRows, span: [left, top, right, bottom], nearest };
++    // (`frame` made now, empty, so that every projection has one shape: a view change does not make the code that reads them start again.)
++    const result: Projection = { key, screen, valid, start, vertices, columns, bounds: [left, top, right, bottom], nearest, mirrored: object.matrixWorld.determinant() < 0, frame: undefined };
+     cache.set(object, result); return result;
+   }
+-  // The triangles of `object` by the cells they cross, over the part of the
+-  // screen its vertices in view span: one within two cells each way (most,
+-  // on a dense mesh) is filed once, at the cell of its lowest column and
+-  // row; a larger one at every cell it crosses on the screen. Each cell's
+-  // list starts in `small` (or `large`) and runs on through `next` (or
+-  // `largeNext`); the cells are counted from (`left`, `top`), one before the
+-  // first the vertices span, `wide` across. Made when first asked for, and
+-  // again when the view, the mesh or its material changes. Only triangles
+-  // wholly between the near and far planes: one reaching behind the eye has
+-  // no place on the screen.
+-  function coverOf(object: THREE.Mesh, projected: Projection): Cover | null {
+-    const material = object.material, geometry = object.geometry, index = geometry.index, { start: from, count: length } = geometry.drawRange;
+-    if (Array.isArray(material)) return null;
+-    const known = projected.cover;
+-    if (known && known.material === material && known.side === material.side && known.index === index && known.version === (index?.version ?? 0)
++  // The eye in a model's own frame (or, for a view seen square on, `along`:
++  // the way the view looks there), and how far a length in the world can
++  // stretch in that frame at most (`stretch`). Made when first needed in a view.
++  function frameOf(object: THREE.Mesh, projected: Projection, camera: THREE.Camera): Frame {
++    if (projected.frame) return projected.frame;
++    const inverse = new THREE.Matrix4().copy(object.matrixWorld).invert().elements, c = camera.matrixWorld.elements;
++    const along = camera.projectionMatrix.elements[11] === 0;
++    const [x, y, z] = along ? [-c[8], -c[9], -c[10]] : [c[12], c[13], c[14]], w = along ? 0 : 1;
++    const share = along ? 1 : 1 / (inverse[3] * x + inverse[7] * y + inverse[11] * z + inverse[15]);
++    const eye: [number, number, number] = [(inverse[0] * x + inverse[4] * y + inverse[8] * z + inverse[12] * w) * share,
++      (inverse[1] * x + inverse[5] * y + inverse[9] * z + inverse[13] * w) * share, (inverse[2] * x + inverse[6] * y + inverse[10] * z + inverse[14] * w) * share];
++    const stretch = Math.hypot(inverse[0], inverse[1], inverse[2], inverse[4], inverse[5], inverse[6], inverse[8], inverse[9], inverse[10]);
++    return projected.frame = { inverse, eye, along, stretch };
++  }
++
++  // A mesh's triangles filed in its own frame, so that turning the view files
++  // nothing again: made when first asked for, and again only when its
++  // positions, its triangles or the part of them drawn change. Cells of `size`
++  // from `origin`, each triangle in every cell its box, a `margin` wider each
++  // way, meets: in level 0 those that span at most two cells each way (all but
++  // a few, on a dense mesh), the rest each in the first coarser level (cells
++  // four times larger each level) where it spans at most two. In each level,
++  // `start` holds where each cell's run of `entries` begins: triangles,
++  // counted from `first` in the index (`count` of them). `box`: the cells'
++  // bounds, a margin wider (least x, y, z, then greatest).
++  type Level = { size: number; nx: number; ny: number; nz: number; start: Int32Array; entries: Int32Array };
++  type Grid = { positions: Positions; version: number; index: THREE.BufferAttribute | null; indexVersion: number; from: number; length: number;
++    first: number; count: number; origin: [number, number, number]; size: number; margin: number; box: Float64Array; levels: (Level | undefined)[] };
++  const grids = new WeakMap<THREE.BufferGeometry, Grid>();
++  // Working space for making a grid, kept for the next: each vertex's lowest
++  // and highest cell, each triangle's first cell and shape, where each cell's
++  // run fills to. And for each triangle, the last look that asked it (one
++  // look, one model: a look asks each but once).
++  let low = new Int32Array(0), high = new Int32Array(0), base = new Int32Array(0), shape = new Uint8Array(0), fill = new Int32Array(0), stamps = new Int32Array(0), look = 0;
++  function gridOf(geometry: THREE.BufferGeometry): Grid {
++    const positions = geometry.getAttribute('position') as Positions, index = geometry.index;
++    const version = positions instanceof THREE.InterleavedBufferAttribute ? positions.data.version : positions.version;
++    const { start: from, count: length } = geometry.drawRange, known = grids.get(geometry);
++    if (known && known.positions === positions && known.version === version && known.index === index && known.indexVersion === (index?.version ?? 0)
+       && known.from === from && known.length === length) return known;
+-    const { place, coverColumns: columns, coverRows: rows, span } = projected;
+-    const left = span[0] - 1, top = span[1] - 1, wide = span[2] - left + 1, tall = span[3] - top + 1;
+-    const total = index ? index.count : geometry.getAttribute('position').count, corners = index?.array;
+-    const first = Math.max(0, from), last = Math.min(total, from + length);
+-    if (!(wide > 0 && tall > 0)) return null;
+-    const small = new Int32Array(wide * tall).fill(-1), large = new Int32Array(wide * tall).fill(-1);
+-    const count = Math.max(0, Math.floor((last - first) / 3)), next = new Int32Array(count), triangles = new Int32Array(count);
+-    const largeNext: number[] = [], largeTriangles: number[] = [];
+-    let filed = 0;
+-    for (let k = first; k + 2 < last; k += 3) {
+-      const a = (corners ? corners[k] : k) * 2, b = (corners ? corners[k + 1] : k + 1) * 2, c = (corners ? corners[k + 2] : k + 2) * 2;
+-      const ax = place[a], bx = place[b], cx = place[c];
+-      if (ax < -1 || bx < -1 || cx < -1) continue;
+-      const ay = place[a + 1], by = place[b + 1], cy = place[c + 1];
+-      // Its least and greatest column and row, worked out without branches: which corner is
+-      // least changes from one triangle to the next, so the processor's guesses would often miss.
+-      let d = ax - bx, low = bx + (d & d >> 31), high = ax - (d & d >> 31);
+-      d = cx - low; let x0 = low + (d & d >> 31); d = high - cx; let x1 = high - (d & d >> 31);
+-      d = ay - by; low = by + (d & d >> 31); high = ay - (d & d >> 31);
+-      d = cy - low; let y0 = low + (d & d >> 31); d = high - cy; let y1 = high - (d & d >> 31);
+-      if (x0 >= columns || y0 >= rows || x1 < 0 || y1 < 0) continue;
+-      if (x1 - x0 <= 1 && y1 - y0 <= 1) {
+-        const cell = (y0 - top) * wide + x0 - left;
+-        triangles[filed] = k; next[filed] = small[cell]; small[cell] = filed++;
+-        continue;
+-      }
+-      if (x0 < 0) x0 = 0; if (x1 >= columns) x1 = columns - 1; if (y0 < 0) y0 = 0; if (y1 >= rows) y1 = rows - 1;
+-      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+-        const cell = (y - top) * wide + x - left;
+-        largeTriangles.push(k); largeNext.push(large[cell]); large[cell] = largeNext.length - 1;
+-      }
++    const total = index ? index.count : positions.count, corners = index?.array, vertexCount = positions.count;
++    const first = Math.max(0, from), last = Math.min(total, from + length), count = Math.max(0, Math.floor((last - first) / 3));
++    const grid: Grid = { positions, version, index, indexVersion: index?.version ?? 0, from, length, first, count, origin: [0, 0, 0], size: 1, margin: 0, box: new Float64Array(6), levels: [] };
++    grids.set(geometry, grid);
++    const { array, stride, offset } = numbers(positions);
++    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
++    for (let o = offset, end = offset + vertexCount * stride; o < end; o += stride) {
++      const x = array[o], y = array[o + 1], z = array[o + 2];
++      if (!(x - x === 0 && y - y === 0 && z - z === 0)) continue;
++      if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
++    }
++    if (!count || !(minX <= maxX)) return grid;
++    // The cell: twice the middle size of a sample of the triangles, and no
++    // more cells than triangles (nor more than 1024 a side).
++    const step = Math.max(1, Math.floor(count / 512)), sizes: number[] = [];
++    for (let t = 0; t < count; t += step) {
++      const k = first + 3 * t, a = (corners ? corners[k] : k) * stride + offset, b = (corners ? corners[k + 1] : k + 1) * stride + offset, c = (corners ? corners[k + 2] : k + 2) * stride + offset;
++      const extent = Math.max(Math.max(array[a], array[b], array[c]) - Math.min(array[a], array[b], array[c]),
++        Math.max(array[a + 1], array[b + 1], array[c + 1]) - Math.min(array[a + 1], array[b + 1], array[c + 1]),
++        Math.max(array[a + 2], array[b + 2], array[c + 2]) - Math.min(array[a + 2], array[b + 2], array[c + 2]));
++      if (extent - extent === 0) sizes.push(extent);
++    }
++    sizes.sort((p, q) => p - q);
++    const ex = maxX - minX, ey = maxY - minY, ez = maxZ - minZ;
++    let size = Math.max(2 * (sizes[sizes.length >> 1] ?? 0), Math.max(ex, ey, ez) / 1024, 1e-30);
++    const cellsFor = (s: number) => [Math.min(1024, Math.max(1, Math.ceil(ex / s))), Math.min(1024, Math.max(1, Math.ceil(ey / s))), Math.min(1024, Math.max(1, Math.ceil(ez / s)))];
++    let [nx, ny, nz] = cellsFor(size);
++    for (const most = Math.max(512, count); nx * ny * nz > most;) { size *= Math.cbrt(nx * ny * nz / most) * 1.01; [nx, ny, nz] = cellsFor(size); }
++    const margin = size / 128, inverse = 1 / size, mx = nx - 1, my = ny - 1, mz = nz - 1;
++    grid.origin = [minX, minY, minZ]; grid.size = size; grid.margin = margin;
++    grid.box.set([minX - margin, minY - margin, minZ - margin, minX + nx * size + margin, minY + ny * size + margin, minZ + nz * size + margin]);
++    // Each vertex's cell a margin lower and higher, ten bits an axis (-1 for one not a number).
++    if (low.length < vertexCount) { low = new Int32Array(vertexCount); high = new Int32Array(vertexCount); }
++    for (let i = 0, o = offset; i < vertexCount; i++, o += stride) {
++      const x = array[o] - minX, y = array[o + 1] - minY, z = array[o + 2] - minZ;
++      if (!(x - x === 0 && y - y === 0 && z - z === 0)) { low[i] = -1; continue; }
++      let ax = Math.floor((x - margin) * inverse), ay = Math.floor((y - margin) * inverse), az = Math.floor((z - margin) * inverse);
++      let bx = Math.floor((x + margin) * inverse), by = Math.floor((y + margin) * inverse), bz = Math.floor((z + margin) * inverse);
++      ax = ax < 0 ? 0 : ax > mx ? mx : ax; ay = ay < 0 ? 0 : ay > my ? my : ay; az = az < 0 ? 0 : az > mz ? mz : az;
++      bx = bx < 0 ? 0 : bx > mx ? mx : bx; by = by < 0 ? 0 : by > my ? my : by; bz = bz < 0 ? 0 : bz > mz ? mz : bz;
++      low[i] = ax | ay << 10 | az << 20; high[i] = bx | by << 10 | bz << 20;
++    }
++    // Each triangle's first cell and how far it spans (or -1 for one with a
++    // corner not a number, -2 for one larger than two cells), counted by cell.
++    const cells = nx * ny * nz, start = new Int32Array(cells + 1), across = nx, up = nx * ny, coarse: number[] = [];
++    if (base.length < count) { base = new Int32Array(count); shape = new Uint8Array(count); }
++    for (let t = 0, k = first; t < count; t++, k += 3) {
++      const a = corners ? corners[k] : k, b = corners ? corners[k + 1] : k + 1, c = corners ? corners[k + 2] : k + 2;
++      const la = a < vertexCount ? low[a] : -1, lb = b < vertexCount ? low[b] : -1, lc = c < vertexCount ? low[c] : -1;
++      if ((la | lb | lc) < 0) { base[t] = -1; continue; }
++      const ha = high[a], hb = high[b], hc = high[c];
++      let p = la & 1023, q = lb & 1023, r = lc & 1023;
++      const x0 = p < q ? (p < r ? p : r) : (q < r ? q : r);
++      p = ha & 1023; q = hb & 1023; r = hc & 1023;
++      const x1 = p > q ? (p > r ? p : r) : (q > r ? q : r);
++      p = la >> 10 & 1023; q = lb >> 10 & 1023; r = lc >> 10 & 1023;
++      const y0 = p < q ? (p < r ? p : r) : (q < r ? q : r);
++      p = ha >> 10 & 1023; q = hb >> 10 & 1023; r = hc >> 10 & 1023;
++      const y1 = p > q ? (p > r ? p : r) : (q > r ? q : r);
++      p = la >> 20; q = lb >> 20; r = lc >> 20;
++      const z0 = p < q ? (p < r ? p : r) : (q < r ? q : r);
++      p = ha >> 20; q = hb >> 20; r = hc >> 20;
++      const z1 = p > q ? (p > r ? p : r) : (q > r ? q : r);
++      const sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
++      if ((sx | sy | sz) > 1) { base[t] = -2; coarse.push(t, x0, y0, z0, x1, y1, z1); continue; }
++      const at = (z0 * ny + y0) * nx + x0;
++      base[t] = at; shape[t] = sx | sy << 1 | sz << 2;
++      start[at + 1]++;
++      if (sx) start[at + 2]++;
++      if (sy) { start[at + across + 1]++; if (sx) start[at + across + 2]++; }
++      if (sz) { start[at + up + 1]++; if (sx) start[at + up + 2]++; if (sy) { start[at + up + across + 1]++; if (sx) start[at + up + across + 2]++; } }
+     }
+-    projected.cover = { material, side: material.side, index, version: index?.version ?? 0, from, length, mirrored: object.matrixWorld.determinant() < 0,
+-      left, top, wide, small, next, triangles, large, largeNext, largeTriangles };
+-    return projected.cover;
++    for (let cell = 0; cell < cells; cell++) start[cell + 1] += start[cell];
++    const entries = new Int32Array(start[cells]);
++    if (fill.length < cells) fill = new Int32Array(cells);
++    fill.set(start.subarray(0, cells));
++    for (let t = 0; t < count; t++) {
++      const at = base[t];
++      if (at < 0) continue;
++      const s = shape[t];
++      entries[fill[at]++] = t;
++      if (s === 0) continue;
++      if (s & 1) entries[fill[at + 1]++] = t;
++      if (s & 2) { entries[fill[at + across]++] = t; if (s & 1) entries[fill[at + across + 1]++] = t; }
++      if (s & 4) { entries[fill[at + up]++] = t; if (s & 1) entries[fill[at + up + 1]++] = t; if (s & 2) { entries[fill[at + up + across]++] = t; if (s & 1) entries[fill[at + up + across + 1]++] = t; } }
++    }
++    grid.levels[0] = { size, nx, ny, nz, start, entries };
++    // The larger triangles, level by level.
++    const lists: number[][] = [];
++    for (let j = 0; j < coarse.length; j += 7) {
++      const x0 = coarse[j + 1], y0 = coarse[j + 2], z0 = coarse[j + 3], x1 = coarse[j + 4], y1 = coarse[j + 5], z1 = coarse[j + 6];
++      let shift = 2;
++      while ((x1 >> shift) - (x0 >> shift) > 1 || (y1 >> shift) - (y0 >> shift) > 1 || (z1 >> shift) - (z0 >> shift) > 1) shift += 2;
++      (lists[shift >> 1] ??= []).push(coarse[j], x0 >> shift, y0 >> shift, z0 >> shift, (x1 >> shift) - (x0 >> shift), (y1 >> shift) - (y0 >> shift), (z1 >> shift) - (z0 >> shift));
++    }
++    lists.forEach((list, l) => {
++      const shift = 2 * l, lx = ((nx - 1) >> shift) + 1, ly = ((ny - 1) >> shift) + 1, lz = ((nz - 1) >> shift) + 1, at = new Int32Array(lx * ly * lz + 1);
++      for (let j = 0; j < list.length; j += 7) for (let z = 0; z <= list[j + 6]; z++) for (let y = 0; y <= list[j + 5]; y++) for (let x = 0; x <= list[j + 4]; x++) at[((list[j + 3] + z) * ly + list[j + 2] + y) * lx + list[j + 1] + x + 1]++;
++      for (let cell = 0; cell + 1 < at.length; cell++) at[cell + 1] += at[cell];
++      const filed = new Int32Array(at[at.length - 1]), next = at.slice(0, at.length - 1);
++      for (let j = 0; j < list.length; j += 7) for (let z = 0; z <= list[j + 6]; z++) for (let y = 0; y <= list[j + 5]; y++) for (let x = 0; x <= list[j + 4]; x++) filed[next[((list[j + 3] + z) * ly + list[j + 2] + y) * lx + list[j + 1] + x]++] = list[j];
++      grid.levels[l] = { size: size * 4 ** l, nx: lx, ny: ly, nz: lz, start: at, entries: filed };
++    });
++    return grid;
+   }
++
++  // What the look under way asks of each triangle (set before each walk
++  // through a model's grid): the point on the screen, how near the eye a
++  // surface there must be to hide it, and the model's numbers.
++  let askX = 0, askY = 0, askLimit = 0, askScreen: Float32Array = new Float32Array(0), askValid: Uint8Array = new Uint8Array(0), askCorners: ArrayLike<number> | undefined;
++  let askFirst = 0, askSide: THREE.Side = THREE.FrontSide, askMirrored = false, askStamps: Int32Array = new Int32Array(0), hit = -1, looked = 0;
+   // Twice the area the point (x, y) makes with the edge from (px, py) to
+   // (qx, qy), worked out from the edge's lesser end (by x, then y): two
+   // triangles that share an edge get exactly opposite values, so a point on
+   // it lies in one or both of them, never in neither.
+   const edge = (px: number, py: number, qx: number, qy: number, x: number, y: number) => px < qx || px === qx && py < qy
+     ? (qx - px) * (y - py) - (qy - py) * (x - px) : -((px - qx) * (y - qy) - (py - qy) * (x - qx));
+-  // Whether triangle `k` of a cover holds the point (x, y) (on an edge or a
+-  // corner counts: a vertex's own triangles are only as near as it is, so the
+-  // margin keeps them from hiding it), is drawn on the side it shows, and
+-  // there is nearer the eye than `limit`.
+-  function hides(k: number, cover: Cover, screen: Float32Array, x: number, y: number, limit: number) {
+-    const corners = cover.index?.array, a = (corners ? corners[k] : k) * 4, b = (corners ? corners[k + 1] : k + 1) * 4, c = (corners ? corners[k + 2] : k + 2) * 4;
++  // Whether triangle `t` holds the point (on an edge or a corner counts: a
++  // vertex's own triangles are only as near as it is, so the margin keeps
++  // them from hiding it), is drawn on the side it shows, and there is nearer
++  // the eye than the limit. Only a triangle wholly between the near and far
++  // planes: one reaching behind the eye has no place on the screen.
++  function hides(t: number) {
++    const k = askFirst + 3 * t, ia = askCorners ? askCorners[k] : k, ib = askCorners ? askCorners[k + 1] : k + 1, ic = askCorners ? askCorners[k + 2] : k + 2;
++    const screen = askScreen, a = ia * 4, b = ib * 4, c = ic * 4, limit = askLimit;
+     const na = screen[a + 3], nb = screen[b + 3], nc = screen[c + 3];
+-    if (na <= limit && nb <= limit && nc <= limit) return false;
+-    const ax = screen[a], ay = screen[a + 1], bx = screen[b], by = screen[b + 1], cx = screen[c], cy = screen[c + 1];
++    if (na <= limit && nb <= limit && nc <= limit || !(askValid[ia] && askValid[ib] && askValid[ic])) return false;
++    looked += 3;
++    const x = askX, y = askY, ax = screen[a], ay = screen[a + 1], bx = screen[b], by = screen[b + 1], cx = screen[c], cy = screen[c + 1];
+     const wa = edge(bx, by, cx, cy, x, y), wb = edge(cx, cy, ax, ay, x, y), wc = edge(ax, ay, bx, by, x, y), area = wa + wb + wc;
+     if (!(wa >= 0 && wb >= 0 && wc >= 0 || wa <= 0 && wb <= 0 && wc <= 0) || area === 0) return false;
+     // (three.js draws the front of a triangle wound anticlockwise, y up:
+     // clockwise here, y down; of a mirrored mesh, the other way round.)
+-    const front = (area < 0) !== cover.mirrored;
+-    if (cover.side === THREE.FrontSide && !front || cover.side === THREE.BackSide && front) return false;
++    const front = (area < 0) !== askMirrored;
++    if (askSide === THREE.FrontSide && !front || askSide === THREE.BackSide && front) return false;
+     return (wa * na + wb * nb + wc * nc) / area > limit;
+   }
+-  // The triangle that last hid a vertex in this snap, asked first (a face
+-  // that hides one vertex often hides those beside it): its corners' shares
+-  // of a point on the screen, and how near it is there, as sums of x and y.
+-  type Hider = { a: [number, number, number]; b: [number, number, number]; near: [number, number, number] };
+-  let hider: Hider | null = null;
+-  function remember(k: number, cover: Cover, screen: Float32Array) {
+-    const corners = cover.index?.array, a = (corners ? corners[k] : k) * 4, b = (corners ? corners[k + 1] : k + 1) * 4, c = (corners ? corners[k + 2] : k + 2) * 4;
+-    const ax = screen[a], ay = screen[a + 1], bx = screen[b], by = screen[b + 1], cx = screen[c], cy = screen[c + 1];
++  // Asks of each triangle filed in the cells of one level the segment from
++  // (ox, oy, oz) + t (dx, dy, dz) passes for t from t0 to t1 (with those up
++  // to `reach` cells about them), not yet asked in this look, whether it
++  // hides the point; true (and `hit`) at the first that does. (A reach of
++  // four cells or more, from a view seen from very far, asks the whole level.)
++  function march(grid: Grid, level: Level, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, t0: number, t1: number, reach: number) {
++    const { size, nx, ny, nz, start, entries } = level, origin = grid.origin, gx = origin[0], gy = origin[1], gz = origin[2], stamps = askStamps, stamp = look;
++    if (reach >= 4) {
++      looked += entries.length;
++      for (let e = 0; e < entries.length; e++) {
++        const t = entries[e];
++        if (stamps[t] === stamp) continue;
++        stamps[t] = stamp;
++        if (hides(t)) { hit = t; return true; }
++      }
++      return false;
++    }
++    let ix = Math.floor((ox + dx * t0 - gx) / size), iy = Math.floor((oy + dy * t0 - gy) / size), iz = Math.floor((oz + dz * t0 - gz) / size);
++    ix = ix < 0 ? 0 : ix >= nx ? nx - 1 : ix; iy = iy < 0 ? 0 : iy >= ny ? ny - 1 : iy; iz = iz < 0 ? 0 : iz >= nz ? nz - 1 : iz;
++    const stepX = dx > 0 ? 1 : -1, stepY = dy > 0 ? 1 : -1, stepZ = dz > 0 ? 1 : -1;
++    const alongX = dx !== 0 ? size / Math.abs(dx) : Infinity, alongY = dy !== 0 ? size / Math.abs(dy) : Infinity, alongZ = dz !== 0 ? size / Math.abs(dz) : Infinity;
++    let tx = dx !== 0 ? (gx + (dx > 0 ? ix + 1 : ix) * size - ox) / dx : Infinity, ty = dy !== 0 ? (gy + (dy > 0 ? iy + 1 : iy) * size - oy) / dy : Infinity;
++    let tz = dz !== 0 ? (gz + (dz > 0 ? iz + 1 : iz) * size - oz) / dz : Infinity;
++    for (;;) {
++      if (reach === 0) {
++        const cell = (iz * ny + iy) * nx + ix, end = start[cell + 1];
++        looked += end - start[cell] + 1;
++        for (let e = start[cell]; e < end; e++) {
++          const t = entries[e];
++          if (stamps[t] === stamp) continue;
++          stamps[t] = stamp;
++          if (hides(t)) { hit = t; return true; }
++        }
++      } else {
++        for (let z = Math.max(0, iz - reach); z <= Math.min(nz - 1, iz + reach); z++) for (let y = Math.max(0, iy - reach); y <= Math.min(ny - 1, iy + reach); y++) {
++          for (let x = Math.max(0, ix - reach); x <= Math.min(nx - 1, ix + reach); x++) {
++            const cell = (z * ny + y) * nx + x, end = start[cell + 1];
++            looked += end - start[cell] + 1;
++            for (let e = start[cell]; e < end; e++) {
++              const t = entries[e];
++              if (stamps[t] === stamp) continue;
++              stamps[t] = stamp;
++              if (hides(t)) { hit = t; return true; }
++            }
++          }
++        }
++      }
++      if (tx <= ty && tx <= tz) { if (tx > t1) return false; ix += stepX; if (ix < 0 || ix >= nx) return false; tx += alongX; }
++      else if (ty <= tz) { if (ty > t1) return false; iy += stepY; if (iy < 0 || iy >= ny) return false; ty += alongY; }
++      else { if (tz > t1) return false; iz += stepZ; if (iz < 0 || iz >= nz) return false; tz += alongZ; }
++    }
++  }
++  // The triangles that last hid a vertex in this snap, asked first (a face
++  // that hides one vertex often hides those beside it): each one's corners'
++  // shares of a point on the screen, and how near it is there, as sums of x
++  // and y, nine numbers apiece, the newest first.
++  const hiders = new Float64Array(4 * 9);
++  let hiderCount = 0;
++  function remember(screen: Float32Array, ia: number, ib: number, ic: number) {
++    const a = ia * 4, b = ib * 4, c = ic * 4, ax = screen[a], ay = screen[a + 1], bx = screen[b], by = screen[b + 1], cx = screen[c], cy = screen[c + 1];
+     const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), na = screen[a + 3], nb = screen[b + 3], nc = screen[c + 3];
+-    const shareA: [number, number, number] = [(by - cy) / area, (cx - bx) / area, ((cy - by) * bx - (cx - bx) * by) / area];
+-    const shareB: [number, number, number] = [(cy - ay) / area, (ax - cx) / area, ((ay - cy) * cx - (ax - cx) * cy) / area];
+-    hider = { a: shareA, b: shareB, near: [shareA[0] * (na - nc) + shareB[0] * (nb - nc), shareA[1] * (na - nc) + shareB[1] * (nb - nc), nc + shareA[2] * (na - nc) + shareB[2] * (nb - nc)] };
++    const a0 = (by - cy) / area, a1 = (cx - bx) / area, a2 = ((cy - by) * bx - (cx - bx) * by) / area;
++    const b0 = (cy - ay) / area, b1 = (ax - cx) / area, b2 = ((ay - cy) * cx - (ax - cx) * cy) / area;
++    hiders.copyWithin(9, 0, 27);
++    hiders[0] = a0; hiders[1] = a1; hiders[2] = a2; hiders[3] = b0; hiders[4] = b1; hiders[5] = b2;
++    hiders[6] = a0 * (na - nc) + b0 * (nb - nc); hiders[7] = a1 * (na - nc) + b1 * (nb - nc); hiders[8] = nc + a2 * (na - nc) + b2 * (nb - nc);
++    hiderCount = Math.min(4, hiderCount + 1);
+   }
+-  // Whether vertex `index` of `projected` lies behind a surface the models
+-  // draw (an opaque one: not edges alone, not see-through), nearer the eye by
+-  // more than the margin. The models are asked nearest first (`order`), and
+-  // none once the rest lie wholly behind the vertex.
+-  function hidden(projected: Projection, index: number, models: THREE.Mesh[], projections: Projection[], order: number[]) {
+-    const x = projected.screen[index * 4], y = projected.screen[index * 4 + 1], nearness = projected.screen[index * 4 + 3];
+-    const limit = nearness + Math.abs(nearness) * hiddenMargin;
+-    if (hider) {
+-      // (Clearly inside it only: one on or near its edge is asked of every triangle there.)
+-      const { a, b, near } = hider, shareA = a[0] * x + a[1] * y + a[2], shareB = b[0] * x + b[1] * y + b[2];
+-      if (shareA > 1e-6 && shareB > 1e-6 && 1 - shareA - shareB > 1e-6 && near[0] * x + near[1] * y + near[2] > limit) return true;
++  // Whether one of them hides the point (x, y) from the limit. (Clearly
++  // inside it only: one on or near its edge is asked of every triangle there.)
++  function underHider(x: number, y: number, limit: number) {
++    looked += hiderCount;
++    for (let h = 0; h < hiderCount * 9; h += 9) {
++      const shareA = hiders[h] * x + hiders[h + 1] * y + hiders[h + 2], shareB = hiders[h + 3] * x + hiders[h + 4] * y + hiders[h + 5];
++      if (shareA > 1e-6 && shareB > 1e-6 && 1 - shareA - shareB > 1e-6 && hiders[h + 6] * x + hiders[h + 7] * y + hiders[h + 8] > limit) return true;
+     }
+-    const column = projected.place[index * 2], row = projected.place[index * 2 + 1];
+-    for (const m of order) {
+-      const object = models[m], material = object.material, other = projections[m], [left, top, right, bottom] = other.span;
++    return false;
++  }
++  // This snap's models, their projections, the camera and the models nearest
++  // the eye first.
++  let models: THREE.Mesh[] = [], projections: Projection[] = [], order: number[] = [], camera: THREE.Camera = new THREE.Camera();
++  // How far, in pixels, rounding the screen's numbers may move an edge; and
++  // the size of a pixel one unit from the eye (or anywhere, seen square on).
++  let rounding = 0, pixel = 0;
++  // Whether found vertex `n` lies behind a surface the models draw (an opaque
++  // one: not edges alone, not see-through), nearer the eye by more than the
++  // margin. The models are asked nearest first, and none once the rest lie
++  // wholly behind the vertex; of each, only the triangles in the cells the
++  // line from the eye to the vertex passes, in the model's own frame.
++  function hidden(n: number) {
++    const m = found.model[n], index = found.vertex[n], { screen: own } = projections[m];
++    const x = own[index * 4], y = own[index * 4 + 1], nearness = own[index * 4 + 3], limit = nearness + Math.abs(nearness) * hiddenMargin;
++    looked += 4;
++    if (underHider(x, y, limit)) return true;
++    looked += 12;
++    point.fromBufferAttribute(models[m].geometry.getAttribute('position') as Positions, index);
++    const localX = point.x, localY = point.y, localZ = point.z;
++    point.applyMatrix4(models[m].matrixWorld);
++    const worldX = point.x, worldY = point.y, worldZ = point.z;
++    // How far the line may miss a triangle the screen's numbers say holds the point, there.
++    const slip = rounding * pixel * (camera.projectionMatrix.elements[11] !== 0 ? 1 / Math.max(nearness, 1e-300) : 1);
++    for (const k of order) {
++      const other = projections[k];
+       if (other.nearest <= limit) break;
+-      if (Array.isArray(material) || !material.visible || material.transparent && material.opacity < 1 || column < left || column > right || row < top || row > bottom) continue;
+-      const cover = coverOf(object, other);
+-      if (!cover) continue;
+-      const { screen } = other, { wide, small, next, triangles } = cover;
+-      // A triangle filed once that crosses the point's cell starts in it or the cell before, across or up.
+-      const before = (row - 1 - cover.top) * wide + column - 1 - cover.left;
+-      for (let j = 0; j < 4; j++) for (let e = small[before + (j & 1) + (j >> 1) * wide]; e >= 0; e = next[e]) {
+-        if (hides(triangles[e], cover, screen, x, y, limit)) { remember(triangles[e], cover, screen); return true; }
++      const object = models[k], material = object.material;
++      if (Array.isArray(material) || !material.visible || material.transparent && material.opacity < 1) continue;
++      const bounds = other.bounds;
++      if (x < bounds[0] - 1e-3 || x > bounds[2] + 1e-3 || y < bounds[1] - 1e-3 || y > bounds[3] + 1e-3) continue;
++      const grid = gridOf(object.geometry);
++      if (!grid.levels.length) continue;
++      const frame = frameOf(object, other, camera), e = frame.inverse;
++      looked += 8;
++      let px = localX, py = localY, pz = localZ;
++      if (k !== m) {
++        const w = 1 / (e[3] * worldX + e[7] * worldY + e[11] * worldZ + e[15]);
++        px = (e[0] * worldX + e[4] * worldY + e[8] * worldZ + e[12]) * w; py = (e[1] * worldX + e[5] * worldY + e[9] * worldZ + e[13]) * w; pz = (e[2] * worldX + e[6] * worldY + e[10] * worldZ + e[14]) * w;
++      }
++      // The line from the eye (or from beyond the grid, back along the view) to the vertex, within the grid's box.
++      const { box } = grid, eye = frame.eye;
++      let ox = eye[0], oy = eye[1], oz = eye[2];
++      if (frame.along) {
++        const back = 2 * (Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) + Math.hypot(px - box[0], py - box[1], pz - box[2])) / Math.hypot(ox, oy, oz);
++        ox = px - ox * back; oy = py - oy * back; oz = pz - oz * back;
+       }
+-      for (let e = cover.large[before + wide + 1]; e >= 0; e = cover.largeNext[e]) {
+-        if (hides(cover.largeTriangles[e], cover, screen, x, y, limit)) { remember(cover.largeTriangles[e], cover, screen); return true; }
++      const dx = px - ox, dy = py - oy, dz = pz - oz;
++      let t0 = 0, t1 = 1;
++      if (dx !== 0) { const a = (box[0] - ox) / dx, b = (box[3] - ox) / dx; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); } else if (ox < box[0] || ox > box[3]) continue;
++      if (dy !== 0) { const a = (box[1] - oy) / dy, b = (box[4] - oy) / dy; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); } else if (oy < box[1] || oy > box[4]) continue;
++      if (dz !== 0) { const a = (box[2] - oz) / dz, b = (box[5] - oz) / dz; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); } else if (oz < box[2] || oz > box[5]) continue;
++      if (!(t0 <= t1)) continue;
++      // A line that may miss by more than the margin the triangles were filed with looks in the cells about it too.
++      const miss = slip * frame.stretch + grid.size / 8192, margin = grid.margin;
++      if (stamps.length < grid.count) stamps = new Int32Array(Math.max(grid.count, 2 * stamps.length));
++      if (++look > 0x3fffffff) { look = 1; stamps.fill(0); }
++      askX = x; askY = y; askLimit = limit; askScreen = other.screen; askValid = other.valid; askCorners = object.geometry.index?.array; askFirst = grid.first;
++      askSide = material.side; askMirrored = other.mirrored; askStamps = stamps;
++      for (const cells of grid.levels) {
++        if (!cells || !march(grid, cells, ox, oy, oz, dx, dy, dz, t0, t1, miss <= margin ? 0 : Math.ceil(miss / cells.size))) continue;
++        const k3 = grid.first + 3 * hit;
++        remember(other.screen, askCorners ? askCorners[k3] : k3, askCorners ? askCorners[k3 + 1] : k3 + 1, askCorners ? askCorners[k3 + 2] : k3 + 2);
++        return true;
+       }
+     }
+     return false;
+   }
++  // The nearest of the rest in view, the frontmost of equals: those within
++  // reach looked at nearest first, until one is in view, or the looking set
++  // for one move is spent (then none). They are taken in rings by squared
++  // distance, the first holding about the nearest 32, each next four times
++  // as wide: the nearest in view is nearly always among the first few, so
++  // the thousands within reach of a dense form's outline are not all put in
++  // order. Within a ring, in order through a heap; those the triangles that
++  // last hid others clearly hide too are left out at once.
++  let ring = new Int32Array(256);
++  const before = (p: number, q: number) => {
++    const { distance, depth } = found;
++    return distance[p] < distance[q] || distance[p] === distance[q] && (depth[p] < depth[q] || depth[p] === depth[q] && p < q);
++  };
++  function sink(size: number, at: number) {
++    for (const n = ring[at]; ;) {
++      let child = 2 * at + 1;
++      if (child >= size) { ring[at] = n; return; }
++      if (child + 1 < size && before(ring[child + 1], ring[child])) child++;
++      if (!before(ring[child], n)) { ring[at] = n; return; }
++      ring[at] = ring[child]; at = child;
++    }
++  }
++  function nextInView(count: number) {
++    const reach = tolerance ** 2, { distance, model, vertex } = found;
++    if (ring.length < count) ring = new Int32Array(count * 2);
++    for (let inner = -1, outer = Math.max(1, 32 * reach / count); inner < reach; inner = outer, outer = Math.min(reach, outer * 4)) {
++      let size = 0;
++      looked += count >> 2;
++      for (let n = 0; n < count; n++) {
++        const d = distance[n];
++        if (!(d > inner && d <= outer)) continue;
++        if (hiderCount) {
++          const screen = projections[model[n]].screen, s = vertex[n] * 4, nearness = screen[s + 3];
++          looked++;
++          if (underHider(screen[s], screen[s + 1], nearness + Math.abs(nearness) * hiddenMargin)) { if (looked > lookingPerMove) return -1; continue; }
++        }
++        ring[size++] = n;
++      }
++      if (looked > lookingPerMove) return -1;
++      for (let at = (size >> 1) - 1; at >= 0; at--) sink(size, at);
++      looked += 2 * size;
++      while (size > 0) {
++        const n = ring[0];
++        ring[0] = ring[--size]; sink(size, 0);
++        looked += 40 - Math.clz32(size);
++        if (!hidden(n)) return n;
++        if (looked > lookingPerMove) return -1;
++      }
++    }
++    return -1;
++  }
++  // The vertices within reach of (x, y), into `found` in the order met (their
++  // count), and the nearest of them, the frontmost of equals (`nearestFound`).
++  // In a function of its own, so that it stays quick whatever else a snap does.
++  let nearestFound = -1;
++  function search(x: number, y: number) {
++    const reach = tolerance ** 2;
++    let bestDistance = reach, bestDepth = Infinity, best = -1, count = 0;
++    for (let m = 0; m < projections.length; m++) {
++      const { screen, start, vertices, columns } = projections[m], cells = start.length - 1;
++      const cx = Math.floor(x / cellSize) + 1, cy = Math.floor(y / cellSize) + 1;
++      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
++        const cell = (cy + dy) * columns + cx + dx;
++        if (!(cell >= 0 && cell < cells)) continue;
++        for (let e = start[cell], end = start[cell + 1]; e < end; e++) {
++          const index = vertices[e];
++          const distance = (screen[index * 4] - x) ** 2 + (screen[index * 4 + 1] - y) ** 2;
++          if (distance > reach) continue;
++          const depth = screen[index * 4 + 2];
++          if (count === found.model.length) grow();
++          found.model[count] = m; found.vertex[count] = index; found.distance[count] = distance; found.depth[count] = depth;
++          if (!(distance > bestDistance + 1e-6 || Math.abs(distance - bestDistance) <= 1e-6 && depth >= bestDepth)) { bestDistance = distance; bestDepth = depth; best = count; }
++          count++;
++        }
++      }
++    }
++    nearestFound = best;
++    return count;
++  }
+   function show(position: THREE.Vector3) {
+     const p = position.clone().project(options.getCamera()), rect = canvas.getBoundingClientRect(), viewport = canvas.parentElement!.getBoundingClientRect();
+     marker.style.left = `${rect.left - viewport.left + (p.x + 1) / 2 * rect.width}px`;
+@@ -262,53 +577,22 @@ export function createSnapping(options: Options) {
+     snap(position: THREE.Vector3, client: { x: number; y: number }): Result {
+       marker.hidden = true;
+       if (!state.grid && !state.point && !state.surface) return { position: position.clone() };
+-      const camera = options.getCamera(); camera.updateMatrixWorld();
++      camera = options.getCamera(); camera.updateMatrixWorld();
+       const rect = canvas.getBoundingClientRect(), x = client.x - rect.left, y = client.y - rect.top;
+-      const models = state.point || state.surface ? surfaces() : [];
++      models = state.point || state.surface ? surfaces() : [];
+       if (state.point) {
+-        const projections = models.map(object => projection(object, camera, rect.width, rect.height)), reach = tolerance ** 2;
+-        hider = null;
+-        // The nearest vertex on the screen, the frontmost of equals.
+-        let bestDistance = reach, bestDepth = Infinity, best = -1, count = 0;
+-        for (let m = 0; m < models.length; m++) {
+-          const { screen, start, vertices, columns } = projections[m], cells = start.length - 1;
+-          const cx = Math.floor(x / cellSize) + 1, cy = Math.floor(y / cellSize) + 1;
+-          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+-            const cell = (cy + dy) * columns + cx + dx;
+-            if (!(cell >= 0 && cell < cells)) continue;
+-            for (let e = start[cell], end = start[cell + 1]; e < end; e++) {
+-              const index = vertices[e];
+-              const distance = (screen[index * 4] - x) ** 2 + (screen[index * 4 + 1] - y) ** 2;
+-              if (distance > reach) continue;
+-              const depth = screen[index * 4 + 2];
+-              if (count === found.model.length) grow();
+-              found.model[count] = m; found.vertex[count] = index; found.distance[count] = distance; found.depth[count] = depth;
+-              if (!(distance > bestDistance + 1e-6 || Math.abs(distance - bestDistance) <= 1e-6 && depth >= bestDepth)) { bestDistance = distance; bestDepth = depth; best = count; }
+-              count++;
+-            }
+-          }
+-        }
+-        // One behind the form (on its far side, say) is passed over for the
+-        // next nearest, until one is in view; none within reach: Surface or
+-        // Grid, as ever. (Each next nearest is a look through them all; after
+-        // a few such looks, one look through the rest asks only of each that
+-        // would be taken.)
+-        const order = models.map((_, m) => m).sort((p, q) => projections[q].nearest - projections[p].nearest);
+-        const isHidden = (n: number) => hidden(projections[found.model[n]], found.vertex[n], models, projections, order);
+-        const next = (test: boolean) => {
+-          let bestDistance = reach, bestDepth = Infinity, best = -1;
+-          for (let n = 0; n < count; n++) {
+-            const distance = found.distance[n], depth = found.depth[n];
+-            if (distance > bestDistance + 1e-6 || distance > reach || Math.abs(distance - bestDistance) <= 1e-6 && depth >= bestDepth) continue;
+-            if (test && isHidden(n)) { found.distance[n] = Infinity; continue; }
+-            bestDistance = distance; bestDepth = depth; best = n;
+-          }
+-          return best;
+-        };
+-        for (let passed = 1; best >= 0 && isHidden(best); passed++) {
+-          found.distance[best] = Infinity;
+-          if (passed < 8 && passed * count <= 16384) best = next(false);
+-          else { best = next(true); break; }
++        projections = models.map(object => projection(object, camera, rect.width, rect.height));
++        const count = search(x, y);
++        let best = nearestFound;
++        // The nearest is taken when in view, as ever. One behind the form (on
++        // its far side, say) is passed over for the nearest of the rest in
++        // view; none within reach in view: Surface or Grid, as ever.
++        if (best >= 0) {
++          order = models.map((_, m) => m).sort((p, q) => projections[q].nearest - projections[p].nearest);
++          hiderCount = 0; looked = 0;
++          rounding = 2 ** -22 * (Math.max(rect.width, rect.height) + 64);
++          pixel = 2 / (camera.projectionMatrix.elements[5] * rect.height);
++          if (hidden(best)) { found.distance[best] = Infinity; looked = 0; best = nextInView(count); }
+         }
+         const nearest = best >= 0 ? { object: models[found.model[best]], index: found.vertex[best] } : null;
+         if (nearest) {
+-- 
+2.43.0
+

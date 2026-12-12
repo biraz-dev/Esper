@@ -1,0 +1,38 @@
+#marking-menu { position: fixed; inset: 0; z-index: 2600; user-select: none; -webkit-user-select: none; cursor: default; touch-action: none; }
+#marking-menu[hidden] { display: none; }
+/* A soft pool of shade behind the menu, so it reads over any model. */
+#marking-menu::before { content: ''; position: absolute; left: var(--cx); top: var(--cy); width: 540px; height: 540px; margin: -270px 0 0 -270px; border-radius: 50%; background: #141516c4; opacity: 0; transition: opacity 160ms ease-out; pointer-events: none; }
+#marking-menu.mm-open::before { opacity: 1; }
+.mm-spokes { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.mm-spokes line { stroke: var(--sj-muted); stroke-opacity: .3; stroke-width: 1.5; stroke-linecap: round; stroke-dasharray: var(--length); stroke-dashoffset: var(--length); transition: stroke-dashoffset 220ms ease-out, stroke 120ms, stroke-opacity 120ms; }
+#marking-menu.mm-open .mm-spokes line.mm-shown { stroke-dashoffset: 0; }
+.mm-spokes line.mm-active { stroke: var(--sj-accent); stroke-opacity: .85; }
+.mm-trail { fill: none; stroke: var(--sj-accent); stroke-opacity: .6; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.mm-centre { position: absolute; width: 0; height: 0; }
+.mm-hub { position: absolute; left: 0; top: 0; width: 150px; margin-left: -75px; margin-top: -9px; display: flex; flex-direction: column; align-items: center; gap: 3px; pointer-events: none; text-align: center; }
+.mm-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--sj-accent); box-shadow: 0 0 0 5px #f0783e33; }
+.mm-title { margin-top: 5px; font: 700 10.5px/1.25 system-ui, sans-serif; letter-spacing: .09em; text-transform: uppercase; color: var(--sj-focus); text-shadow: 0 1px 3px #000; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-hint { font: 10px/1.25 system-ui, sans-serif; color: var(--sj-muted); text-shadow: 0 1px 3px #000; max-width: 150px; }
+.mm-item { position: absolute; left: 0; top: 0; box-sizing: border-box; width: 52px; height: 52px; margin: -26px 0 0 -26px; padding: 0; border-radius: 50%; border: 1.5px solid var(--sj-line); display: grid; place-items: center;
+  color: var(--sj-icon); background: var(--sj-panel); box-shadow: none;
+  transform: translate(var(--fx), var(--fy)) scale(.3); opacity: 0; pointer-events: none;
+  transition: transform 280ms cubic-bezier(.18, .9, .28, 1.22) calc(var(--i) * 24ms), opacity 150ms ease-out calc(var(--i) * 24ms), background-color 90ms, border-color 90ms, color 90ms; }
+.mm-item:hover { background: var(--sj-panel); }
+#marking-menu.mm-open .mm-item.mm-top, #marking-menu.mm-open .mm-item.mm-grown { transform: translate(var(--x), var(--y)); opacity: 1; pointer-events: auto; }
+.mm-item svg { width: 28px; height: 28px; overflow: visible; }
+.mm-item svg .t1 { fill: currentColor; }
+.mm-item svg .t2 { fill: currentColor; opacity: .62; }
+.mm-item svg .t3 { fill: currentColor; opacity: .34; }
+.mm-item svg .ln { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.mm-item svg .tx { fill: currentColor; font: 700 12px/1 system-ui, sans-serif; letter-spacing: .02em; }
+.mm-label { position: absolute; top: calc(100% + 5px); left: 50%; transform: translateX(-50%); font: 600 11px/1.2 system-ui, sans-serif; color: var(--sj-text); white-space: nowrap; max-width: 92px; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px #000c; pointer-events: none; }
+.mm-item[data-expanded="true"] { border-color: var(--sj-accent); }
+.mm-item[data-active="true"] { background: var(--sj-accent-soft); border-color: var(--sj-accent); color: var(--sj-accent); }
+.mm-item[data-active="true"] .mm-label { color: var(--sj-focus); }
+.mm-item[aria-disabled="true"] { color: var(--sj-disabled); border-color: var(--sj-line); }
+.mm-item[aria-disabled="true"] svg { opacity: .55; }
+.mm-item[aria-disabled="true"][data-active="true"] { background: var(--sj-raised); border-color: var(--sj-control-line); color: var(--sj-muted); }
+.mm-item[aria-disabled="true"][data-active="true"] .mm-label { color: var(--sj-muted); }
+@media (prefers-reduced-motion: reduce) {
+  .mm-item, .mm-spokes line, #marking-menu::before { transition: none; }
+}

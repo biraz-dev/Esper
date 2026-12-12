@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Esper · Cage study</title>
+<style>{{STYLE}}</style>
+</head>
+<body>
+<header><h1>Esper</h1><span class="slash">/</span><span class="project" id="document-name">Cage study</span>
+<details id="file-menu"><summary>File</summary><div class="file-actions">
+<button id="open-project">Open project… <kbd>⌘/Ctrl O</kbd></button>
+<button id="save-project">Save project <kbd>⌘/Ctrl S</kbd></button>
+<button id="recover-project" disabled>Recover last session</button>
+<p id="recovery-notice" hidden>Local recovery is unavailable. Use Save project to keep a copy.</p>
+<label class="file-density" for="mesh-density">Mesh density<select id="mesh-density"><option value="standard">Standard</option><option value="fine">Fine</option></select></label>
+<button type="button" id="preview-mesh" aria-haspopup="dialog" aria-controls="mesh-preview">Mesh Preview…</button>
+<button id="export-obj" title="Bake the current SDF surface as a Wavefront OBJ">Export mesh as OBJ</button>
+<button id="export-glb" title="Bake a binary glTF scene with indexed triangles and smooth normals">Export mesh as GLB</button>
+<button id="export-nrrd" title="Save the signed float32 lattice with its model-space origin and spacing">Export SDF as NRRD</button>
+<button id="cancel-export" hidden>Cancel export</button>
+<p id="export-result" hidden></p>
+</div></details><input id="project-input" type="file" accept=".esper,.json,application/json" hidden><select id="preset" aria-label="Starting form"><option value="curl">Curled tentacle</option><option value="box">Rounded box</option><option value="handle">Open handle</option><option value="horns">Twin horns</option></select></header>
+<main><div class="work"><nav class="toolbar" aria-label="Cage tools"><button data-mode="vertex">Vertex <kbd>1</kbd></button><button data-mode="edge">Edge <kbd>2</kbd></button><button data-mode="face">Face <kbd>3</kbd></button><span class="spacer"></span><button id="cage" title="Toggle cage (C)">Cage</button><button id="on-surface" aria-pressed="true" title="Draw and edit the cage on the SDF surface">On surface</button><button id="fit" title="Frame entire model (F or Home)">Fit</button><button id="grid" aria-pressed="true" title="Toggle world grid">Grid</button><span class="history-buttons"><button id="undo">Undo</button><button id="redo">Redo</button><button id="history-menu-button" type="button" aria-label="Edit history" aria-haspopup="dialog" aria-controls="history-menu" aria-expanded="false" title="Edit history">▾</button></span></nav>
+<div id="history-menu" role="dialog" aria-labelledby="history-title" hidden><h2 id="history-title">Edit history</h2><div role="list"></div></div>
+<div class="viewport-area"><nav id="component-tools" aria-label="Modeling tools">
+<button type="button" data-tool="select" aria-pressed="true" title="Select cage components"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2.5l11 7-5.3 1.2-2.5 5.9z"/></svg><span>Select</span></button>
+<button type="button" data-tool="g" aria-pressed="false" aria-keyshortcuts="W" title="Move selection (W)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v16M2 10h16M7.3 5L10 2l2.7 3M7.3 15l2.7 3 2.7-3M5 7.3L2 10l3 2.7M15 7.3l3 2.7-3 2.7"/></svg><span>Move</span></button>
+<button type="button" data-tool="r" aria-pressed="false" aria-keyshortcuts="R" title="Rotate selection (R)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.8 6.2A7 7 0 1 0 17 11M16 2v4.6h-4.6"/></svg><span>Rotate</span></button>
+<button type="button" data-tool="s" aria-pressed="false" aria-keyshortcuts="E" title="Scale selection (E)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 11h6v6H3zM12 2.7h5.3V8H12zM8.8 11.2l3.4-3.4"/></svg><span>Scale</span></button>
+<button type="button" id="loop-cut-tool" aria-pressed="false" aria-keyshortcuts="Control+R Meta+R" title="Preview a loop cut on the surface (Ctrl/⌘ R)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m2 6 8-3 8 3v8l-8 3-8-3zM2 6l8 3 8-3m-8 3v8"/><path class="cut-line" d="m6 4.5 8 3v8"/></svg><span>Loop cut</span></button>
+<button type="button" id="surface-grab" aria-pressed="false" aria-keyshortcuts="D" title="Grab the shaded surface · Hold D for temporary Grab"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 11V6a1.45 1.45 0 0 1 2.9 0v3-5.4a1.4 1.4 0 0 1 2.8 0V9 5a1.4 1.4 0 0 1 2.8 0v5-3a1.4 1.4 0 0 1 2.8 0v5c0 3.6-2.3 6-6 6-3 0-4.2-1.3-5.3-3l-2.5-4c-1-1.8.5-3 2.5 0z"/></svg><span>Grab</span></button>
+<button type="button" id="relax-brush" aria-label="Brushes" aria-pressed="false" aria-controls="relax-options" title="Paint with Relax or Inflate"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 11.5 14.8 3c1.2-1.5 3.2.1 2 1.7L10.5 13M8 11.5c-3-.5-4.5 1.5-4.3 3.4.1.9-.5 1.5-1.3 2 3.1.7 7.3.2 8.1-3.9z"/></svg><span>Brushes</span></button>
+</nav>
+<div id="viewport" tabindex="-1" aria-label="Interactive implicit solid and editable cage"><canvas id="workplane" aria-hidden="true"></canvas><canvas id="solid"></canvas><canvas id="overlay"></canvas><span id="relax-ring" aria-hidden="true" hidden></span><canvas id="drag-limit" aria-hidden="true"></canvas><div id="box-select-layer" aria-hidden="true" hidden><div id="selection-rectangle" hidden></div></div><details id="view-menu"><summary id="view-name"></summary><div id="view-options" aria-label="Orthographic views"></div></details><nav id="view-axis" aria-label="View orientation"><canvas id="view-stems" aria-hidden="true"></canvas></nav><button id="inset-handle" type="button" role="slider" aria-label="Adjust inset width" aria-valuemin="1" aria-valuemax="99" hidden><svg viewBox="0 0 30 16" aria-hidden="true"><rect x="1" y="1" width="28" height="14" rx="5"/><path d="m5 5 3 3-3 3m20-6-3 3 3 3M12 5v6m6-6v6"/></svg></button>
+<button id="loop-handle" type="button" role="slider" aria-label="Slide inserted loop" aria-valuemin="0" aria-valuemax="100" aria-describedby="loop-origin" hidden><svg viewBox="0 0 30 16" aria-hidden="true"><rect x="1" y="1" width="28" height="14" rx="7"/><path d="m9 5-3 3 3 3m12-6 3 3-3 3M12 8h6"/></svg></button>
+<svg id="stroke-guide" aria-hidden="true" hidden><polyline/><circle r="5"/></svg>
+<svg id="junction-overlay" aria-label="Local junction handles" hidden></svg>
+<output id="extrusion-contact" aria-live="polite" hidden></output>
+<div id="grab-hint" aria-hidden="true" hidden></div>
+<span id="bridge-contact" aria-hidden="true" hidden></span>
+<div id="rotation-pivot-mark" aria-hidden="true" hidden><svg viewBox="0 0 26 26"><circle class="pivot-keyline" cx="13" cy="13" r="5.1"/><circle class="picked-pivot-ring" cx="13" cy="13" r="5.1"/><path d="M13 2v4m0 14v4M2 13h4m14 0h4"/></svg></div>
+<svg id="component-gizmo" viewBox="-92 -92 184 184" aria-hidden="true"></svg><div id="transform-anchor" hidden></div><div id="transform-hud" role="group" aria-label="Precision transform" hidden><strong id="transform-kind"></strong><select id="transform-constraint" aria-label="Transform constraint" title="Choose an axis or plane"><option value="axis">Axis</option><option value="plane">Plane</option></select><button data-axis="X" aria-label="Constrain X">X</button><button data-axis="Y" aria-label="Constrain Y">Y</button><button data-axis="Z" aria-label="Constrain Z">Z</button><input id="transform-amount" type="text" inputmode="decimal" aria-label="Transform amount"><button id="transform-apply">Apply</button><button id="transform-cancel">Cancel</button></div><button id="extrude-handle" type="button" hidden aria-label="Adjust extrusion distance" title="Drag to adjust extrusion distance. Use arrow keys for fine steps."></button></div></div>
+<footer><span id="status" role="status">Starting geometry kernel…</span><span id="cells"></span></footer></div>
+<aside><div class="section">
+<div id="relax-options" role="group" aria-label="Sculpt brush settings" hidden>
+<select id="brush-kind" aria-label="Brush type"><option value="relax">Relax</option><option value="inflate">Inflate</option></select>
+<label for="relax-strength">Strength <output id="relax-strength-value" for="relax-strength">45%</output></label><input id="relax-strength" type="range" min="0" max="100" value="45">
+<div class="brush-size"><label for="relax-radius">Radius</label><input id="brush-radius-number" type="number" aria-label="Brush radius in pixels" min="8" max="180" step="1" value="54"><span>px</span></div><input id="relax-radius" type="range" min="8" max="180" value="54" title="Brush radius in pixels">
+<div class="global-brush"><label for="brush-global">Whole model <output id="brush-global-value" for="brush-global">0%</output></label>
+<input type="range" id="brush-global" min="0" max="100" value="0">
+<div id="brush-global-actions" hidden><button type="button" id="brush-global-apply" aria-keyshortcuts="Enter" title="Apply to the whole model (Enter)">Apply</button><button type="button" id="brush-global-cancel" aria-keyshortcuts="Escape" title="Restore the starting shape (Esc)">Cancel</button></div></div>
+<div class="actions"><button id="relax-done" type="button">Done</button></div></div>
+<div class="selection-heading"><h2>Selection</h2><button id="frame-selection" title="Frame selection (Numpad .)">Frame</button><details id="selection-menu"><summary aria-label="Selection actions" title="Selection actions">⋯</summary><div class="selection-actions">
+<button data-select="box" aria-label="Box select" aria-keyshortcuts="B" title="Drag a selection rectangle (B)">Box select <kbd>B</kbd></button><button data-select="grow" title="Grow one ring (Ctrl Numpad +)">Grow selection</button><button data-select="shrink" title="Shrink one ring (Ctrl Numpad −)">Shrink selection</button><button data-select="all" title="Select all (A)">Select all</button><button data-select="invert">Invert selection</button><button data-select="none" title="Deselect all (Esc)">Deselect all</button>
+<button type="button" id="clear-pins" disabled>Unpin all controls</button>
+</div></details></div><div id="element" class="selection"></div>
+<div class="selection-operation" role="radiogroup" aria-label="Selection operation">
+<label><input type="radio" name="selection-operation" value="replace" checked><span>Replace</span></label>
+<label><input type="radio" name="selection-operation" value="add"><span>Add</span></label>
+<label><input type="radio" name="selection-operation" value="subtract"><span>Subtract</span></label>
+</div>
+<div class="orientation-line"><label for="symmetry-axis">Symmetry</label><select id="symmetry-axis" title="Reflect edits across an axis plane through the center of the cage"><option value="">Off</option><option value="0">X plane</option><option value="1">Y plane</option><option value="2">Z plane</option></select></div>
+<div class="orientation-line" id="symmetry-position" hidden><label for="symmetry-offset">Plane position</label><output id="symmetry-offset"></output></div>
+<div class="orientation-line"><label for="orientation">Orientation</label><select id="orientation" title="Choose the axes for move, rotate and scale"><option value="world">World</option><option value="normal">Normal</option></select></div>
+<div id="rotation-pivot-tools" class="orientation-line" role="group" aria-label="Rotation pivot"><span>Rotation pivot</span><button type="button" id="pick-pivot" aria-pressed="false" title="Pick a surface point to rotate around">Pick on surface</button><button type="button" id="clear-pivot" title="Use the selection center for rotation" hidden>Reset</button></div>
+<div class="orientation-line" id="pin-tools" role="group" aria-label="Pinned cage controls"><span id="pin-count">Pins</span><button type="button" id="pin-selection" title="Hold the selected controls in place during deformation">Pin selection</button><button type="button" id="unpin-selection" title="Release the selected pinned controls" disabled>Unpin</button></div>
+<label class="proportional-line" for="drag-limits" title="Stop at folds and slide along the limit. Leave off to pinch or cross controls.">Drag Limits<input type="checkbox" id="drag-limits"></label>
+<div class="proportional-line"><label for="proportional">Proportional editing</label><input type="checkbox" id="proportional" aria-keyshortcuts="O" title="Influence nearby controls (O)"></div>
+<fieldset class="falloff-mode" id="falloff-mode" aria-label="Proportional influence" hidden><label title="Follow the connected exterior of the cage"><input type="radio" name="falloff-mode" value="surface" checked><span>Surface</span></label><label title="Reach controls within a sphere, including across gaps"><input type="radio" name="falloff-mode" value="volume"><span>Volume</span></label></fieldset>
+<div class="distance-line" id="falloff-line" hidden><label for="falloff-radius">Influence radius</label><input type="number" id="falloff-radius" min="0" step="any" inputmode="decimal" placeholder="Auto" title="Radius in model units. For a picked rotation pivot, Auto extends to the pivot. Turn the wheel during a drag to adjust."></div>
+<div class="proportional-line" id="preserve-volume-line" hidden><label for="preserve-volume">Preserve Volume</label><input type="checkbox" id="preserve-volume" title="Keep local cage volume during proportional moves, rotations and constrained scaling."></div>
+<div id="loop-options" hidden><div class="distance-line"><label for="loop-position">Loop position (%)</label><input id="loop-position" type="number" min="0" max="100" step="any" inputmode="decimal"></div>
+<input id="loop-range" type="range" min="1" max="99" step=".1" value="50" aria-label="Loop position in percent" aria-describedby="loop-origin">
+<p id="loop-origin"></p><button id="select-new-loop">Select inserted loop</button></div>
+<p id="vertex-help">Drag a selected vertex to move the group.</p><div id="face-tools">
+<div class="actions face-operations" role="group" aria-label="Face operations">
+<button id="extrude" aria-keyshortcuts="Shift+E" title="Extrude selected faces (Shift E)">Extrude</button>
+<button id="stroke-extrude" type="button" aria-pressed="false" aria-controls="stroke-options" title="Draw a curved extrusion from the selected faces">Stroke extrude</button>
+<button id="inset" title="Inset selected faces along the surface (I)">Inset</button>
+<button id="bridge" aria-pressed="false" aria-controls="bridge-options" title="Bridge matching patches or open a tunnel. Ctrl-drag a face patch onto a surface to bridge directly.">Bridge</button></div>
+<div id="stroke-options" role="group" aria-label="Stroke extrusion" hidden>
+<label for="stroke-tip">Tip size <output id="stroke-tip-value" for="stroke-tip">100%</output></label><input id="stroke-tip" type="range" min="10" max="180" step="1" value="100">
+<label for="stroke-twist">Twist <output id="stroke-twist-value" for="stroke-twist">0°</output></label><input id="stroke-twist" type="range" min="-180" max="180" step="1" value="0">
+<div class="actions"><button type="button" id="stroke-apply" disabled>Apply stroke</button><button type="button" id="stroke-cancel">Cancel</button></div></div>
+<div id="bridge-options" role="group" aria-label="Bridge preview" hidden><p id="bridge-prompt"></p><div class="actions"><button id="bridge-apply" disabled>Apply bridge</button><button id="bridge-cancel">Cancel</button></div></div>
+<label class="proportional-line" for="auto-bridge">Auto Bridge<input type="checkbox" id="auto-bridge" aria-describedby="auto-bridge-help"></label>
+<p id="auto-bridge-help">Drag a face near a facing patch. Release on gold to bridge or weld. Pull back to keep moving.</p>
+<button id="select-border" title="Select the outside edges of the selected faces">Select border</button>
+<div id="extrude-options" hidden><div class="distance-line"><label for="extrude-distance">Extrude distance</label><input id="extrude-distance" type="number" step="any" inputmode="decimal" title="Positive distances extend the face. Negative distances cut inward."></div><input id="extrude-range" type="range" aria-label="Extrude distance" min="-3" max="3" step=".001"></div>
+<div id="inset-options" hidden><div class="distance-line"><label for="inset-amount">Inset width</label><button type="button" id="inset-value" title="Enter an exact inset percentage">25%</button><input id="inset-width" type="number" min="1" max="99" step="0.1" inputmode="decimal" aria-label="Inset width in percent" hidden></div><input id="inset-amount" aria-label="Inset width" type="range" min="1" max="99" value="25" step="0.1"></div>
+<p>Slide moves a single face along its normal.</p>
+<label for="slide">Slide face <output id="sw">0.00</output></label><input id="slide" type="range" min="-1.8" max="1.8" value="0" step=".01">
+</div>
+<div id="edge-tools">
+<div class="actions"><button id="select-loop" title="Follow connected edges through regular vertices">Select loop</button><button id="select-ring" title="Follow opposite edges across quads">Select ring</button></div>
+<div class="actions"><button id="split" title="Insert a loop through the active edge (L)">Insert loop</button><button id="edge-slide" title="Slide selected edges along neighboring rails (G G)">Slide edges</button></div>
+<label for="edge-scale">Scale selection <output id="scale-value">100%</output></label><input id="edge-scale" type="range" min="40" max="180" value="100" step="1">
+<div class="distance-line"><label for="crease">Edge crease</label><button id="cw" type="button" title="Adjust edge crease (Shift E)" aria-label="Enter edge crease weight" aria-keyshortcuts="Shift+E">0.00</button></div><input id="crease" type="range" min="0" max="1" value="0" step=".01">
+<p>Double-click an edge for a loop.</p>
+</div>
+</div>
+<div class="section"><h2>Surface</h2><div class="material-line"><label for="material">Shading</label><select id="material"><option value="0">Studio gray</option><option value="1">Warm clay</option><option value="2">Satin metal</option><option value="3">Reflection lines</option></select></div>
+<details id="lighting-options"><summary>Lighting</summary><label for="light-angle">Light angle <output id="light-angle-value">0°</output></label><input id="light-angle" type="range" min="-180" max="180" step="1" value="0"><p id="reflection-help" hidden>Rotate the reflected stripes to inspect how the surface bends across an edge.</p></details>
+<label for="blend">Junction blend <output id="bw">0.24</output></label><input id="blend" type="range" min="0" max=".65" step=".01" value=".24"><button id="junction-tool" type="button" aria-pressed="false" aria-controls="junction-editor">Edit junctions</button><div id="junction-editor" hidden><label id="junction-label" for="junction-width">Choose a highlighted junction.</label><div id="junction-value" hidden><input id="junction-width" type="number" min="0" max=".65" step=".01" inputmode="decimal"><button id="junction-reset" type="button" hidden>Use global</button></div></div></div>
+<details class="section viewport-help"><summary>Viewport shortcuts</summary><div class="shortcuts"><span>Grab surface</span><span>Hold D + drag</span><span>Grab radius</span><span>Wheel or [ ]</span><span>Switch branch</span><span>Tab over blend</span><span>Move / scale / rotate</span><span>W / E / R</span><span>Extrude faces</span><span>Shift + E</span><span>Move selection</span><span>Drag handle</span><span>Bridge onto a surface</span><span>Ctrl + drag faces</span><span>Move / scale in plane</span><span>Shift + X / Y / Z</span><span>Box select</span><span>B, then drag</span><span>Slide selected edges</span><span>G G</span><span>Preview loop cut</span><span>Ctrl/⌘ R</span><span>Orbit</span><span>Drag empty space</span><span>Orbit over cage</span><span>Alt + drag</span><span>Pan</span><span>Shift + empty drag</span><span>Zoom</span><span>Scroll</span><span class="touch-help">Pan / pinch zoom</span><span class="touch-help">Two fingers</span><span>Frame selection</span><span>Numpad .</span><span>Front / right / top</span><span>Numpad 1 / 3 / 7</span></div></details></aside></main>
+<dialog id="mesh-preview" aria-labelledby="inspect-title">
+<div class="inspect-controls">
+  <strong id="inspect-title">Mesh Preview</strong>
+  <select id="inspect-density" aria-label="Preview mesh density"><option value="standard">Standard</option><option value="fine">Fine</option></select>
+  <button type="button" id="inspect-wire" aria-pressed="false">Wireframe</button>
+  <button type="button" id="inspect-risk" aria-pressed="true" title="Mark samples where material thickness approaches the field spacing" hidden>Thin detail</button>
+  <button type="button" id="inspect-reset" title="Reset preview camera">Reset view</button>
+  <button type="button" id="inspect-save" disabled>Save GLB</button>
+  <button type="button" id="inspect-close" autofocus>Done</button>
+</div>
+<div class="inspect-view"><canvas aria-label="Export mesh. Drag to orbit, Shift and drag to pan, wheel to zoom."></canvas><output id="inspect-info"></output></div>
+<div class="inspect-footer"><span id="inspect-stats" role="status"></span><span>Drag to orbit · Shift to pan · Wheel to zoom</span></div>
+</dialog>
+<script id="open-handle-example" type="application/json">{{OPEN_HANDLE}}</script>
+<script id="twin-horns-example" type="application/json">{{TWIN_HORNS}}</script>
+<script id="kernel" type="application/octet-stream">{{WASM}}</script>
+<script id="kernel-portable" type="application/octet-stream">{{PORTABLE}}</script>
+<script>{{CAGE}}</script>
+<script>{{EDITOR}}</script>
+</body></html>

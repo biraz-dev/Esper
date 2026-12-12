@@ -1,0 +1,7 @@
+{
+  "result": "PASS",
+  "renderedSvgFiles": 330,
+  "sprites": 2,
+  "clippedEdgeCandidates": [],
+  "notes": "Both optical sets parsed and rasterized. No painted alpha touches the export edge at 4\u00d7 resolution. Family proof sheets visually reviewed."
+}

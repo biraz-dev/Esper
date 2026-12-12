@@ -1,0 +1,437 @@
+{
+  "nefertiti": {
+    "rough": {
+      "triangles": 487354,
+      "classifiedTriangles": 487354,
+      "rough": false,
+      "lipschitz": 1.2,
+      "points": 810,
+      "pulls": 42,
+      "meshError": 0,
+      "tolerance": 0.05,
+      "doubtfulCells": 0,
+      "fieldPoints": 62455,
+      "states": {
+        "clear": 800,
+        "lowDraft": 6,
+        "tolerated": 0,
+        "trapped": 4,
+        "unresolved": 0
+      },
+      "twoBlocks": {
+        "pull": [
+          0.809,
+          0.5,
+          0.309
+        ],
+        "released": 774,
+        "lowDraft": 26,
+        "blocked": 36,
+        "unresolved": 0,
+        "where": [
+          [
+            "middle front middle",
+            19
+          ],
+          [
+            "left middle middle",
+            3
+          ],
+          [
+            "middle front high",
+            3
+          ],
+          [
+            "left back high",
+            3
+          ],
+          [
+            "right front middle",
+            2
+          ],
+          [
+            "left front middle",
+            2
+          ]
+        ]
+      },
+      "ms": {
+        "formBuild": 1391,
+        "mesh": 717,
+        "field": 480,
+        "meshError": 69,
+        "points": 38,
+        "doubt": 176,
+        "share": 158,
+        "load": 0,
+        "rays": 47,
+        "settle": 256,
+        "overlap": 28,
+        "prepare": 1158,
+        "classifyAll": 331,
+        "oneWorker": 1489,
+        "slowestShare": 445,
+        "fourWorkers": 1603
+      },
+      "sameBytesWithFourWorkers": true
+    },
+    "fine": {
+      "triangles": 487354,
+      "classifiedTriangles": 487354,
+      "rough": false,
+      "lipschitz": 1.2,
+      "points": 7286,
+      "pulls": 162,
+      "meshError": 0,
+      "tolerance": 0.05,
+      "doubtfulCells": 0,
+      "fieldPoints": 1369168,
+      "states": {
+        "clear": 7205,
+        "lowDraft": 46,
+        "tolerated": 0,
+        "trapped": 33,
+        "unresolved": 2
+      },
+      "twoBlocks": {
+        "pull": [
+          -0.863,
+          0.26,
+          0.434
+        ],
+        "released": 7010,
+        "lowDraft": 175,
+        "blocked": 272,
+        "unresolved": 4,
+        "where": [
+          [
+            "middle front middle",
+            151
+          ],
+          [
+            "left front middle",
+            27
+          ],
+          [
+            "middle front high",
+            25
+          ],
+          [
+            "left middle middle",
+            12
+          ],
+          [
+            "right middle middle",
+            11
+          ],
+          [
+            "middle middle high",
+            11
+          ]
+        ]
+      },
+      "ms": {
+        "formBuild": 1391,
+        "mesh": 654,
+        "field": 9572,
+        "meshError": 381,
+        "points": 240,
+        "doubt": 786,
+        "share": 175,
+        "load": 0,
+        "rays": 1520,
+        "settle": 8439,
+        "overlap": 299,
+        "prepare": 2236,
+        "classifyAll": 10259,
+        "oneWorker": 12495,
+        "slowestShare": 5621,
+        "fourWorkers": 7857
+      },
+      "sameBytesWithFourWorkers": true,
+      "reference": {
+        "pairs": 33385,
+        "falseClear": 0,
+        "falseBlocked": 0,
+        "unresolvedByClassifier": 0,
+        "unresolvedByReference": 28,
+        "agree": 33357,
+        "falseBlockedShare": 0,
+        "ms": 44875,
+        "examples": []
+      }
+    }
+  },
+  "bust": {
+    "rough": {
+      "triangles": 257294,
+      "classifiedTriangles": 54822,
+      "rough": true,
+      "lipschitz": 1.2,
+      "points": 1372,
+      "pulls": 42,
+      "meshError": 0.593,
+      "tolerance": 0.8896,
+      "doubtfulCells": 39,
+      "fieldPoints": 43779,
+      "states": {
+        "clear": 1372,
+        "lowDraft": 0,
+        "tolerated": 0,
+        "trapped": 0,
+        "unresolved": 0
+      },
+      "twoBlocks": {
+        "pull": [
+          -1,
+          0,
+          0
+        ],
+        "released": 1372,
+        "lowDraft": 117,
+        "blocked": 0,
+        "unresolved": 0,
+        "where": []
+      },
+      "ms": {
+        "formBuild": 2051,
+        "mesh": 72,
+        "field": 51,
+        "meshError": 21,
+        "points": 12,
+        "doubt": 37,
+        "share": 16,
+        "load": 0,
+        "rays": 35,
+        "settle": 21,
+        "prepare": 158,
+        "classifyAll": 65,
+        "oneWorker": 223,
+        "slowestShare": 35,
+        "fourWorkers": 193
+      },
+      "sameBytesWithFourWorkers": true
+    },
+    "fine": {
+      "triangles": 257294,
+      "classifiedTriangles": 257273,
+      "rough": false,
+      "lipschitz": 1.2,
+      "points": 12351,
+      "pulls": 162,
+      "meshError": 0.1018,
+      "tolerance": 0.1527,
+      "doubtfulCells": 350,
+      "fieldPoints": 496967,
+      "states": {
+        "clear": 12351,
+        "lowDraft": 0,
+        "tolerated": 0,
+        "trapped": 0,
+        "unresolved": 0
+      },
+      "twoBlocks": {
+        "pull": [
+          -1,
+          0,
+          0
+        ],
+        "released": 12351,
+        "lowDraft": 1050,
+        "blocked": 0,
+        "unresolved": 0,
+        "where": []
+      },
+      "ms": {
+        "formBuild": 2051,
+        "mesh": 358,
+        "field": 511,
+        "meshError": 60,
+        "points": 95,
+        "doubt": 177,
+        "share": 107,
+        "load": 0,
+        "rays": 1491,
+        "settle": 340,
+        "prepare": 797,
+        "classifyAll": 1875,
+        "oneWorker": 2672,
+        "slowestShare": 940,
+        "fourWorkers": 1737
+      },
+      "sameBytesWithFourWorkers": true,
+      "reference": {
+        "pairs": 33697,
+        "falseClear": 0,
+        "falseBlocked": 0,
+        "unresolvedByClassifier": 1,
+        "unresolvedByReference": 9,
+        "agree": 33687,
+        "falseBlockedShare": 0,
+        "ms": 1639,
+        "examples": []
+      }
+    }
+  },
+  "suzanne": {
+    "rough": {
+      "triangles": 287396,
+      "classifiedTriangles": 71130,
+      "rough": true,
+      "lipschitz": 1.259,
+      "points": 676,
+      "pulls": 42,
+      "meshError": 0.8596,
+      "tolerance": 1.2894,
+      "doubtfulCells": 0,
+      "fieldPoints": 36983,
+      "states": {
+        "clear": 676,
+        "lowDraft": 0,
+        "tolerated": 0,
+        "trapped": 0,
+        "unresolved": 0
+      },
+      "twoBlocks": {
+        "pull": [
+          0,
+          -0.526,
+          0.851
+        ],
+        "released": 659,
+        "lowDraft": 26,
+        "blocked": 16,
+        "unresolved": 1,
+        "where": [
+          [
+            "middle front middle",
+            4
+          ],
+          [
+            "middle front high",
+            4
+          ],
+          [
+            "right middle middle",
+            3
+          ],
+          [
+            "left middle middle",
+            2
+          ],
+          [
+            "left back high",
+            2
+          ],
+          [
+            "right back high",
+            1
+          ]
+        ]
+      },
+      "ms": {
+        "formBuild": 1296,
+        "mesh": 85,
+        "field": 49,
+        "meshError": 5,
+        "points": 3,
+        "doubt": 6,
+        "share": 37,
+        "load": 1,
+        "rays": 21,
+        "settle": 44,
+        "prepare": 136,
+        "classifyAll": 70,
+        "oneWorker": 206,
+        "slowestShare": 121,
+        "fourWorkers": 257
+      },
+      "sameBytesWithFourWorkers": true
+    },
+    "fine": {
+      "triangles": 287396,
+      "classifiedTriangles": 287396,
+      "rough": false,
+      "lipschitz": 1.259,
+      "points": 6120,
+      "pulls": 162,
+      "meshError": 0.3103,
+      "tolerance": 0.4655,
+      "doubtfulCells": 24,
+      "fieldPoints": 597459,
+      "states": {
+        "clear": 6120,
+        "lowDraft": 0,
+        "tolerated": 0,
+        "trapped": 0,
+        "unresolved": 0
+      },
+      "twoBlocks": {
+        "pull": [
+          0.161,
+          0.694,
+          -0.702
+        ],
+        "released": 5814,
+        "lowDraft": 197,
+        "blocked": 302,
+        "unresolved": 4,
+        "where": [
+          [
+            "right middle middle",
+            72
+          ],
+          [
+            "middle front high",
+            64
+          ],
+          [
+            "left middle middle",
+            41
+          ],
+          [
+            "middle front middle",
+            37
+          ],
+          [
+            "right middle high",
+            30
+          ],
+          [
+            "right back middle",
+            25
+          ]
+        ]
+      },
+      "ms": {
+        "formBuild": 1296,
+        "mesh": 422,
+        "field": 566,
+        "meshError": 22,
+        "points": 15,
+        "doubt": 44,
+        "share": 87,
+        "load": 0,
+        "rays": 820,
+        "settle": 570,
+        "prepare": 590,
+        "classifyAll": 1414,
+        "oneWorker": 2004,
+        "slowestShare": 567,
+        "fourWorkers": 1157
+      },
+      "sameBytesWithFourWorkers": true,
+      "reference": {
+        "pairs": 33316,
+        "falseClear": 0,
+        "falseBlocked": 0,
+        "unresolvedByClassifier": 1,
+        "unresolvedByReference": 43,
+        "agree": 33272,
+        "falseBlockedShare": 0,
+        "ms": 1740,
+        "examples": []
+      }
+    }
+  }
+}

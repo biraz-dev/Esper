@@ -1,0 +1,34 @@
+const path=require('path'),fs=require('fs'),assert=require('assert');
+const {chromium}=require(require.resolve('playwright',{paths:[process.cwd(),...(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES?[process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES]:[])]}));
+const root=path.resolve(__dirname,'..');
+(async()=>{
+const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+const page=await browser.newPage({viewport:{width:1440,height:960},deviceScaleFactor:1});
+const errors=[];page.on('pageerror',e=>errors.push(e.message));let count=0;
+const check=(v,msg)=>{assert(v,msg);count++};
+await page.goto('file://'+root+'/reference/graphite-reference.html');
+await page.screenshot({path:root+'/reference/studio-reference.png',fullPage:true});
+check(await page.locator('#menubar button').allTextContents().then(a=>a.join('|')==='File|View|Tools|Palettes|Settings|Help'),'Menu order');
+const dup=await page.evaluate(()=>{const ids=[...document.querySelectorAll('[id]')].map(x=>x.id);return ids.filter((x,i)=>ids.indexOf(x)!==i)});check(!dup.length,'Duplicate IDs');
+await page.click('#focusButton');check(await page.locator('#workspace').evaluate(n=>n.classList.contains('focus')),'Focus enters');
+await page.screenshot({path:root+'/reference/focus-reference.png',fullPage:true});
+await page.click('#focusButton');check(await page.locator('#workspace').evaluate(n=>!n.classList.contains('left-hidden')&&!n.classList.contains('right-hidden')),'Focus restores');
+await page.getByRole('button',{name:'Palettes',exact:true}).click();await page.getByRole('button',{name:'Channels',exact:true}).click();
+check(await page.locator('#popup').isVisible(),'Palette opens');
+const popupField=page.locator('#popup [data-field="position:0"]');await popupField.fill('12.25');
+check(await page.locator('#dockedChannels [data-field="position:0"]').inputValue()==='12.25','Shared value');
+await popupField.press('Escape');check(await page.locator('#dockedChannels [data-field="position:0"]').inputValue()==='0.00','Edit cancel restores');
+check(await page.locator('#popup').isVisible(),'First Escape retains palette');await page.keyboard.press('Escape');check(await page.locator('#popup').isHidden(),'Second Escape closes');
+await page.getByRole('button',{name:'Palettes',exact:true}).click();await page.getByRole('button',{name:'Edit palettes…',exact:true}).click();
+check(await page.locator('#editorCover').isVisible(),'Editor opens');await page.screenshot({path:root+'/reference/palette-editor-reference.png',fullPage:true});
+await page.locator('#paletteName').fill('Discard me');await page.click('#cancelEditor');
+await page.getByRole('button',{name:'Palettes',exact:true}).click();await page.getByRole('button',{name:'Edit palettes…',exact:true}).click();
+check(await page.locator('#paletteName').inputValue()==='Form study','Draft cancel is atomic');
+await page.locator('#paletteName').fill('At hand');await page.click('#tryPalette');check(await page.locator('#popupTitle').textContent()==='At hand','Try shows draft');await page.click('#backEditor');check(await page.locator('#paletteName').inputValue()==='At hand','Try preserves draft');
+await page.click('#applyEditor');await page.reload();await page.getByRole('button',{name:'Palettes',exact:true}).click();await page.getByRole('button',{name:'Form study',exact:true}).click();check(await page.locator('#popupTitle').textContent()==='At hand','Apply persists');
+const sizes=[];
+for(const [width,height] of [[1280,800],[1024,768],[736,900]]){await page.setViewportSize({width,height});await page.reload();sizes.push({width,height,documentWidth:await page.evaluate(()=>document.documentElement.scrollWidth)});check(sizes.at(-1).documentWidth<=width,'No horizontal document overflow');}
+check(!errors.length,'No browser exceptions: '+errors.join(';'));
+const result={result:'PASS',checks:count,browser:'Headless Chromium; local offline HTML reference only',sizes,errors,limitations:['Not an application/WebGL/engine test.','Real gesture feel, production migrations, numeric expressions and geometry behavior remain application acceptance work.']};
+fs.writeFileSync(root+'/validation/reference-browser-results.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result,null,2));await browser.close();
+})().catch(e=>{console.error(e);process.exit(1)});

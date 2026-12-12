@@ -1,0 +1,472 @@
+//! Grouped cutters. A subtract or intersect operand normally cuts every
+//! additive operand it meets. One placed in a group (an Outliner parent) cuts
+//! only inside that group. The scene names each such group with one bit: an
+//! operator's `scope` is its group's bit, and an additive operand's `scope`
+//! holds the bits of every group it sits in (see `src/sdf-scope.ts`). Groups
+//! nest or stay apart, so the bits describe a tree: a group's members blend
+//! first, then its own operators cut them, and the result blends into the
+//! group around it as a single member. Bits are numbered outermost first,
+//! which orders two groups whose members coincide in one evaluation.
+//!
+//! An assembly (a null set to Subtract or Intersect) is a group whose shape
+//! cuts instead: its members combine as any group's do, then the result cuts
+//! the group the assembly is scoped to (its parent's), after that group's own
+//! cutters of the same kind. Its members are never solids of the groups
+//! around it. An assembly without members does nothing.
+//!
+//! A shell (a null set to Shell, read like an assembly with operation 4 and
+//! its wall where an assembly has its blend) is a group like any other whose
+//! combined shape is hollowed before its own cutters cut it: its value v
+//! becomes max(v, -v - wall), the solid within `wall` inside its surface, so
+//! a cutter in the group opens the wall.
+//!
+//! A smooth cut there would blend across the middle of a thin wall, where
+//! max(v, -v - wall) folds, and leave a pointed lip. So a smooth cut of a
+//! shell, or of a group holding one, rounds its corner instead (sdf.rs
+//! `round_max`), at most half the wall: a full half-round rim at that limit.
+//! A group's `rim` is that limit.
+
+/// The most groups one evaluation tells apart: masks stay exact in an f32.
+pub const MAX_SCOPES: u32 = 24;
+
+/// The widest blend a scene sets, in scene units (as `src/sdf-scope.ts` keeps it).
+pub const MAX_SCENE_BLEND: f64 = 1000.;
+
+/// One member of a group.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Item {
+    /// An additive operand, by input index.
+    Operand(usize),
+    /// An inner group, by index into `Tree::groups`.
+    Group(usize),
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Group {
+    /// Additive operands and inner groups, ordered by their first operand.
+    pub items: Vec<Item>,
+    /// The operators cutting this group, by input index, in input order.
+    pub operators: Vec<usize>,
+    /// The assemblies cutting this group, by index into `Tree::groups`.
+    pub assemblies: Vec<usize>,
+    /// For an assembly: its operation (1 subtract, 2 intersect, 3 hard
+    /// subtract, as an operand's) and its blend.
+    pub cut: Option<(u32, f32)>,
+    /// For a shell: its wall.
+    pub shell: Option<f32>,
+    /// With a shell here or among its inner groups: the roundest a smooth
+    /// cut of this group may be, half the thinnest of those walls.
+    pub rim: Option<f32>,
+}
+
+/// A group of shapes that cuts as one, or a shell (see the module notes).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Assembly {
+    /// Its members' bit.
+    pub bit: u32,
+    /// The bit of the group it cuts, or 0 for everything (0 for a shell).
+    pub scope: u32,
+    /// 1 subtract, 2 intersect, 3 hard subtract, 4 shell.
+    pub operation: u32,
+    /// Its blend, or a shell's wall.
+    pub blend: f32,
+}
+
+/// An assembly's operation for a shell.
+pub const SHELL: u32 = 4;
+
+impl Assembly {
+    /// An assembly read from four numbers: bit, scope, operation, blend, its
+    /// blend a scene setting in scene units (at most MAX_SCENE_BLEND), as
+    /// fields evaluated in scene units take it.
+    pub fn read(values: &[f64]) -> Option<Self> {
+        Self::read_normalized(values)
+            .filter(|assembly| f64::from(assembly.blend) <= MAX_SCENE_BLEND)
+    }
+
+    /// The same with its blend divided by a group's unit (`sdf_set_assemblies`):
+    /// any finite width that is not negative, as a shape's blend in its record.
+    /// A setting in range can exceed MAX_SCENE_BLEND here, on a small group.
+    pub fn read_normalized(values: &[f64]) -> Option<Self> {
+        let [bit, scope, operation, blend] = values.try_into().ok()?;
+        let bit_ok = valid(bit) && (bit as u32).is_power_of_two();
+        (bit_ok
+            && valid(scope)
+            && [1., 2., 3., 4.].contains(&operation)
+            && blend >= 0.
+            && (blend as f32).is_finite())
+        .then_some(Self {
+            bit: bit as u32,
+            scope: scope as u32,
+            operation: operation as u32,
+            blend: blend as f32,
+        })
+    }
+}
+
+/// `groups[0]` is the whole evaluation: the operands in no group, the
+/// outermost groups, and the operators without a group.
+#[derive(Debug, PartialEq)]
+pub struct Tree {
+    pub groups: Vec<Group>,
+}
+
+/// A scope read from a record: a whole number with at most MAX_SCOPES bits.
+pub fn valid(scope: f64) -> bool {
+    scope >= 0. && scope.fract() == 0. && scope < (1u32 << MAX_SCOPES) as f64
+}
+
+/// The tree for operands given as (additive, scope) in input order and the
+/// assemblies among their groups, or None when no operator belongs to a group
+/// and there is no assembly, so the flat evaluation applies.
+pub fn build(operands: &[(bool, u32)], assemblies: &[Assembly]) -> Option<Tree> {
+    // An operator's group is its lowest bit: the scene gives it exactly one.
+    let key = |scope: u32| {
+        if scope == 0 {
+            0
+        } else {
+            1 << scope.trailing_zeros()
+        }
+    };
+    let mut bits: Vec<u32> = operands
+        .iter()
+        .filter(|(additive, scope)| !additive && *scope != 0)
+        .map(|&(_, scope)| key(scope))
+        .chain(assemblies.iter().flat_map(|a| [a.bit, a.scope]))
+        .filter(|&bit| bit != 0)
+        .collect();
+    if bits.is_empty() {
+        return None;
+    }
+    bits.sort_unstable();
+    bits.dedup();
+    // Each group's members, ascending; a group without any cuts nothing here.
+    let mut groups: Vec<(u32, Vec<usize>)> = bits
+        .into_iter()
+        .map(|bit| {
+            let members = operands
+                .iter()
+                .enumerate()
+                .filter(|(_, (additive, scope))| *additive && scope & bit != 0)
+                .map(|(i, _)| i)
+                .collect();
+            (bit, members)
+        })
+        .filter(|(_, members): &(u32, Vec<usize>)| !members.is_empty())
+        .collect();
+    // Outermost first: more members first, then the lower (outer) bit.
+    groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+    let holds =
+        |outer: &[usize], inner: &[usize]| inner.iter().all(|i| outer.binary_search(i).is_ok());
+    // Tree group j + 1 is groups[j]. Its parent: the innermost earlier group
+    // holding all its members, or the whole evaluation.
+    let parents: Vec<usize> = (0..groups.len())
+        .map(|j| {
+            (0..j)
+                .rev()
+                .find(|&h| holds(&groups[h].1, &groups[j].1))
+                .map_or(0, |h| h + 1)
+        })
+        .collect();
+    // An additive operand belongs to the innermost group holding it.
+    let mut home = vec![0usize; operands.len()];
+    for (j, (_, members)) in groups.iter().enumerate() {
+        for &i in members {
+            home[i] = j + 1;
+        }
+    }
+    let index_of = |bit: u32| groups.iter().position(|(b, _)| *b == bit).map(|j| j + 1);
+    // A shell is no assembly here: its group is a member like any other.
+    let assembly = |j: usize| {
+        assemblies
+            .iter()
+            .find(|a| a.bit == groups[j].0 && a.operation != SHELL)
+    };
+    let shell = |j: usize| {
+        assemblies
+            .iter()
+            .find(|a| a.bit == groups[j].0 && a.operation == SHELL)
+    };
+    // Members in input order: an operand at its index, a group at its first
+    // member's. An assembly is no member: it cuts the group it is scoped to.
+    let mut placed: Vec<(usize, usize, Item)> = operands
+        .iter()
+        .enumerate()
+        .filter(|(_, (additive, _))| *additive)
+        .map(|(i, _)| (home[i], i, Item::Operand(i)))
+        .chain(
+            groups
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| assembly(j).is_none())
+                .map(|(j, (_, members))| (parents[j], members[0], Item::Group(j + 1))),
+        )
+        .collect();
+    let rank = |item: Item| match item {
+        Item::Operand(i) => (0, i),
+        Item::Group(g) => (1, g),
+    };
+    placed.sort_by_key(|&(parent, first, item)| (parent, first, rank(item)));
+    let mut tree = Tree {
+        groups: (0..=groups.len()).map(|_| Group::default()).collect(),
+    };
+    for (parent, _, item) in placed {
+        tree.groups[parent].items.push(item);
+    }
+    for j in 0..groups.len() {
+        tree.groups[j + 1].shell = shell(j).map(|a| a.blend);
+        let Some(a) = assembly(j) else { continue };
+        tree.groups[j + 1].cut = Some((a.operation, a.blend));
+        // Scoped to a group without members here, it has nothing to cut.
+        let scope = if a.scope == 0 {
+            Some(0)
+        } else {
+            index_of(a.scope)
+        };
+        if let Some(scope) = scope.filter(|&s| s != j + 1) {
+            tree.groups[scope].assemblies.push(j + 1);
+        }
+    }
+    for (i, &(additive, scope)) in operands.iter().enumerate() {
+        if additive {
+            continue;
+        }
+        let group = if scope == 0 {
+            Some(0)
+        } else {
+            index_of(key(scope))
+        };
+        if let Some(group) = group {
+            tree.groups[group].operators.push(i);
+        }
+    }
+    // Inner groups come after their parents: rims gather from the last.
+    for g in (0..tree.groups.len()).rev() {
+        let group = &tree.groups[g];
+        let inner = group.items.iter().filter_map(|item| match *item {
+            Item::Group(inner) => tree.groups[inner].rim,
+            Item::Operand(_) => None,
+        });
+        let rim = group
+            .shell
+            .map(|wall| wall * 0.5)
+            .into_iter()
+            .chain(inner)
+            .reduce(f32::min);
+        tree.groups[g].rim = rim;
+    }
+    Some(tree)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_grouped_operator_keeps_the_flat_evaluation() {
+        assert!(build(&[(true, 0), (false, 0)], &[]).is_none());
+        // Shapes inside groups whose cutters are elsewhere change nothing.
+        assert!(build(&[(true, 1), (true, 2), (false, 0)], &[]).is_none());
+    }
+
+    #[test]
+    fn a_grouped_cutter_reaches_only_its_group() {
+        // 0 and 2 in group bit 1 with cutter 3; 1 outside; 4 cuts everything.
+        let tree = build(
+            &[(true, 1), (true, 0), (true, 1), (false, 1), (false, 0)],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(tree.groups.len(), 2);
+        assert_eq!(tree.groups[0].items, vec![Item::Group(1), Item::Operand(1)]);
+        assert_eq!(tree.groups[0].operators, vec![4]);
+        assert_eq!(
+            tree.groups[1].items,
+            vec![Item::Operand(0), Item::Operand(2)]
+        );
+        assert_eq!(tree.groups[1].operators, vec![3]);
+    }
+
+    #[test]
+    fn nested_groups_follow_their_bits_even_with_the_same_members() {
+        // Outer group bit 1 holds shape 0 and inner group bit 2 (shape 1).
+        let tree = build(&[(true, 1), (true, 3), (false, 2), (false, 1)], &[]).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Group(1)]);
+        assert_eq!(tree.groups[1].items, vec![Item::Operand(0), Item::Group(2)]);
+        assert_eq!(tree.groups[1].operators, vec![3]);
+        assert_eq!(tree.groups[2].items, vec![Item::Operand(1)]);
+        assert_eq!(tree.groups[2].operators, vec![2]);
+        // Only the inner shape here: both groups hold just it, and the lower
+        // bit stays outside, so the inner cutter applies first.
+        let tree = build(&[(true, 3), (false, 2), (false, 1)], &[]).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Group(1)]);
+        assert_eq!(tree.groups[1].items, vec![Item::Group(2)]);
+        assert_eq!(tree.groups[1].operators, vec![2]);
+        assert_eq!(tree.groups[2].items, vec![Item::Operand(0)]);
+        assert_eq!(tree.groups[2].operators, vec![1]);
+    }
+
+    #[test]
+    fn a_group_without_members_drops_its_cutters() {
+        let tree = build(&[(true, 0), (false, 4), (false, 0)], &[]).unwrap();
+        assert_eq!(tree.groups.len(), 1);
+        assert_eq!(tree.groups[0].items, vec![Item::Operand(0)]);
+        assert_eq!(tree.groups[0].operators, vec![2]);
+    }
+
+    fn assembly(bit: u32, scope: u32, operation: u32) -> Assembly {
+        Assembly {
+            bit,
+            scope,
+            operation,
+            blend: 0.,
+        }
+    }
+
+    #[test]
+    fn an_assembly_cuts_its_scope_and_is_no_member_of_it() {
+        // Group bit 1 holds shape 0 and an assembly (bit 2) of shapes 1 and 2.
+        let tree = build(&[(true, 1), (true, 3), (true, 3)], &[assembly(2, 1, 1)]).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Group(1)]);
+        assert_eq!(tree.groups[1].items, vec![Item::Operand(0)]);
+        assert_eq!(tree.groups[1].assemblies, vec![2]);
+        assert_eq!(
+            tree.groups[2].items,
+            vec![Item::Operand(1), Item::Operand(2)]
+        );
+        assert_eq!(tree.groups[2].cut, Some((1, 0.)));
+        // Unscoped, it cuts the whole evaluation; a cutter inside cuts the assembly.
+        let tree = build(&[(true, 0), (true, 1), (false, 1)], &[assembly(1, 0, 2)]).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Operand(0)]);
+        assert_eq!(tree.groups[0].assemblies, vec![1]);
+        assert_eq!(tree.groups[1].operators, vec![2]);
+        assert_eq!(tree.groups[1].cut, Some((2, 0.)));
+        // An empty assembly does nothing; one scoped to an empty group neither.
+        let tree = build(&[(true, 0)], &[assembly(1, 0, 1)]).unwrap();
+        assert_eq!(tree.groups.len(), 1);
+        assert!(tree.groups[0].assemblies.is_empty());
+        let tree = build(&[(true, 0), (true, 2)], &[assembly(2, 1, 1)]).unwrap();
+        assert!(tree.groups.iter().all(|group| group.assemblies.is_empty()));
+    }
+
+    #[test]
+    fn assemblies_nest() {
+        // Assembly bit 1 holds shape 1 and assembly bit 2 (shape 2), which cuts it.
+        let tree = build(
+            &[(true, 0), (true, 1), (true, 3)],
+            &[assembly(1, 0, 1), assembly(2, 1, 1)],
+        )
+        .unwrap();
+        assert_eq!(tree.groups[0].assemblies, vec![1]);
+        assert_eq!(tree.groups[1].items, vec![Item::Operand(1)]);
+        assert_eq!(tree.groups[1].assemblies, vec![2]);
+        assert_eq!(tree.groups[2].items, vec![Item::Operand(2)]);
+    }
+
+    #[test]
+    fn a_shell_is_a_member_group_with_its_wall() {
+        // Shapes 0 and 1 in a shell (bit 1) cut by a cutter in it; shape 2 outside.
+        let shell = Assembly {
+            bit: 1,
+            scope: 0,
+            operation: SHELL,
+            blend: 0.25,
+        };
+        let tree = build(&[(true, 1), (true, 1), (false, 1), (true, 0)], &[shell]).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Group(1), Item::Operand(3)]);
+        assert!(tree.groups[0].assemblies.is_empty());
+        assert_eq!(tree.groups[0].shell, None);
+        assert_eq!(
+            tree.groups[1].items,
+            vec![Item::Operand(0), Item::Operand(1)]
+        );
+        assert_eq!(tree.groups[1].operators, vec![2]);
+        assert_eq!(tree.groups[1].shell, Some(0.25));
+        assert_eq!(tree.groups[1].cut, None);
+        // Its rim, half its wall, reaches the group holding it.
+        assert_eq!(tree.groups[1].rim, Some(0.125));
+        assert_eq!(tree.groups[0].rim, Some(0.125));
+        // A shell alone still makes a tree.
+        let tree = build(&[(true, 1)], &[shell]).unwrap();
+        assert_eq!(tree.groups[1].shell, Some(0.25));
+        assert_eq!(Assembly::read(&[1., 0., 4., 0.25]), Some(shell));
+    }
+
+    #[test]
+    fn rims_take_the_thinnest_wall_inside_and_stay_out_of_other_groups() {
+        // Shell bit 1 (wall 0.4) holds shell bit 2 (wall 0.1); group bit 4
+        // beside them, with a cutter of its own, holds no shell.
+        let outer = Assembly {
+            bit: 1,
+            scope: 0,
+            operation: SHELL,
+            blend: 0.4,
+        };
+        let inner = Assembly {
+            bit: 2,
+            operation: SHELL,
+            blend: 0.1,
+            ..outer
+        };
+        let tree = build(
+            &[(true, 1), (true, 3), (true, 4), (false, 4), (false, 0)],
+            &[outer, inner],
+        )
+        .unwrap();
+        let rim = |bit: usize| tree.groups[bit].rim;
+        assert_eq!(tree.groups[1].shell, Some(0.4));
+        assert_eq!(tree.groups[2].shell, Some(0.1));
+        assert_eq!(
+            (rim(0), rim(1), rim(2), rim(3)),
+            (Some(0.05), Some(0.05), Some(0.05), None)
+        );
+    }
+
+    #[test]
+    fn assemblies_read_whole_bits_and_known_operations() {
+        assert_eq!(
+            Assembly::read(&[4., 0., 1., 0.25]),
+            Some(Assembly {
+                bit: 4,
+                scope: 0,
+                operation: 1,
+                blend: 0.25
+            })
+        );
+        for bad in [
+            [3., 0., 1., 0.],
+            [4., 0., 0., 0.],
+            [4., 0., 5., 0.],
+            [4., -1., 1., 0.],
+            [4., 0., 1., f64::NAN],
+            [0., 0., 1., 0.],
+        ] {
+            assert_eq!(Assembly::read(&bad), None);
+        }
+    }
+
+    #[test]
+    fn blends_are_checked_as_scene_settings_or_as_group_widths() {
+        // 2000 is wider than any scene sets; divided by a small group's unit
+        // it is an ordinary width, as a shape's blend in its record.
+        let wide = [1., 0., 1., 2000.];
+        assert_eq!(Assembly::read(&wide), None);
+        assert_eq!(
+            Assembly::read_normalized(&wide).map(|a| a.blend),
+            Some(2000.)
+        );
+        assert_eq!(
+            Assembly::read(&[1., 0., 2., MAX_SCENE_BLEND]).map(|a| a.blend),
+            Some(1000.)
+        );
+        for bad in [-1., f64::NAN, f64::INFINITY, 1e40] {
+            assert_eq!(Assembly::read_normalized(&[1., 0., 1., bad]), None);
+        }
+    }
+
+    #[test]
+    fn scopes_must_be_whole_and_fit_a_float() {
+        assert!(valid(0.) && valid(1.) && valid(16_777_215.));
+        assert!(!valid(-1.) && !valid(0.5) && !valid(16_777_216.) && !valid(f64::NAN));
+    }
+}

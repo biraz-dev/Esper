@@ -1,0 +1,59 @@
+/* Canonical tokens for this handoff. Replaces icons/tokens.css when using the whole package.
+   Scope the app AND its overlay/dialog portal under sj-graphite. Do not recolor model materials. */
+.sj-graphite {
+  --sj-canvas: #191a1b;
+  --sj-panel: #222426;
+  --sj-raised: #2c2f31;
+  --sj-field: #141617;
+  --sj-line: #3b3f41;
+  --sj-control-line: #747c78;
+  --sj-text: #e4e5df;
+  --sj-muted: #a6aca8;
+  --sj-icon: #c5cbc6;
+  --sj-disabled: #676d69;
+  --sj-accent: #f0783e;
+  --sj-accent-soft: #382820;
+  --sj-accent-border: #855038;
+  --sj-focus: #ffa36a;
+  --sj-font-body: 12px;
+  --sj-font-secondary: 11px;
+  --sj-line-height: 16px;
+  --sj-row: 24px;
+  --sj-field-height: 24px;
+  --sj-button-height: 24px;
+  --sj-menu-height: 28px;
+  --sj-panel-header: 26px;
+  --sj-shelf-height: 34px;
+  --sj-shelf-target: 28px;
+  --sj-shelf-glyph: 20px;
+  --sj-dock-height: 40px;
+  --sj-dock-target: 32px;
+  --sj-dock-glyph: 24px;
+  --sj-touch-target: 44px;
+  --sj-panel-padding: 8px;
+  --sj-field-padding-x: 6px;
+  --sj-field-padding-y: 2px;
+  --sj-group-gap: 8px;
+  --sj-item-gap: 2px;
+  --sj-radius: 3px;
+  --sj-border: 1px;
+  --sj-outliner-width: 208px;
+  --sj-inspector-width: 248px;
+  --sj-gnomon-size: 64px;
+  --sj-status-height: 20px;
+  --sj-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--sj-text); background: var(--sj-canvas); color-scheme: dark;
+  font: 400 var(--sj-font-body)/1.333333 var(--sj-font);
+}
+.sj-graphite *, .sj-graphite *::before, .sj-graphite *::after { box-sizing: border-box; }
+.sj-graphite [hidden] { display: none !important; }
+.sj-graphite :where(button,input,select,textarea) { font: inherit; color: inherit; }
+.sj-graphite :where(button,a,input,select,textarea,[tabindex]):focus-visible {
+  outline: 2px solid var(--sj-focus); outline-offset: 2px;
+}
+.sj-graphite .sj-icon { display:inline-block; flex:none; vertical-align:middle; pointer-events:none; }
+.sj-graphite .sj-muted { color:var(--sj-muted); }
+.sj-graphite .sj-sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
+@media (prefers-reduced-motion:reduce) {
+  .sj-graphite *, .sj-graphite *::before, .sj-graphite *::after { animation-duration:0.01ms !important; transition-duration:0.01ms !important; }
+}

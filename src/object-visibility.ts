@@ -1,0 +1,123 @@
+import type { Mesh } from 'three';
+import { parentOf, withDescendants } from './hierarchy';
+
+// Parent IDs define the modeling hierarchy; Three.js meshes themselves remain
+// direct scene children. Visibility therefore follows that hierarchy explicitly.
+export function isObjectVisible(object: Mesh, objects: Mesh[]): boolean {
+  if (object.userData.isolatedOut === true) return false;
+  const visited = new Set<Mesh>();
+  for (let current: Mesh | null = object; current; current = parentOf(current, objects)) {
+    if (visited.has(current) || current.userData.hidden === true) return false;
+    visited.add(current);
+  }
+  return true;
+}
+
+// Whether the object's own eye, or an ancestor's, is closed. Hidden, an
+// object takes no part in the scene: an SDF neither adds to a form nor cuts
+// one (sdf.ts). Isolation is only a way of looking: a cutter isolated out
+// of view still cuts what is shown.
+export function isObjectHidden(object: Mesh, objects: Mesh[]): boolean {
+  const visited = new Set<Mesh>();
+  for (let current: Mesh | null = object; current && !visited.has(current); current = parentOf(current, objects)) {
+    if (current.userData.hidden === true) return true;
+    visited.add(current);
+  }
+  return false;
+}
+
+function setHidden(object: Mesh, hidden: boolean): boolean {
+  if ((object.userData.hidden === true) === hidden) return false;
+  object.userData.hidden = hidden; return true;
+}
+
+// A hide or show asked for is the object's own state again: Exit Isolate
+// keeps it, though isolation had shown the object (shownByIsolation, below).
+export function setObjectsHidden(objects: Mesh[], hidden: boolean): number {
+  let changed = 0;
+  for (const object of new Set(objects)) {
+    delete object.userData.shownByIsolation;
+    if (setHidden(object, hidden)) changed++;
+  }
+  return changed;
+}
+
+// Revealing a row also reveals its ancestors, without changing descendants'
+// own hide flags. A deliberately hidden child stays hidden when its parent shows.
+export function showObjects(targets: Mesh[], objects: Mesh[]): number {
+  const live = new Set(objects), selected = targets.filter(object => live.has(object));
+  const reveal = new Set<Mesh>(), changed = new Set<Mesh>();
+  for (const object of selected) {
+    for (let current: Mesh | null = object; current && !reveal.has(current); current = parentOf(current, objects)) reveal.add(current);
+  }
+  for (const object of reveal) if (setObjectsHidden([object], false)) changed.add(object);
+  for (const object of withDescendants(selected, objects)) if (object.userData.isolatedOut === true) {
+    object.userData.isolatedOut = false; changed.add(object);
+  }
+  return changed.size;
+}
+
+export function isolateSelection(selected: Mesh[], objects: Mesh[]): number {
+  const live = new Set(objects), targets = selected.filter(object => live.has(object));
+  if (!targets.length) return 0;
+  const included = new Set(withDescendants(targets, objects)), reveal = new Set(included);
+  for (const object of included) {
+    for (let parent = parentOf(object, objects); parent && !reveal.has(parent); parent = parentOf(parent, objects)) reveal.add(parent);
+  }
+  const changed = new Set<Mesh>();
+  // Hidden objects it must show are marked, so Exit Isolate hides them again.
+  for (const object of reveal) if (setHidden(object, false)) { object.userData.shownByIsolation = true; changed.add(object); }
+  for (const object of objects) if ((object.userData.isolatedOut === true) !== !included.has(object)) {
+    // This mask affects the object's own display only. An ancestor can stay
+    // masked while a selected descendant is visible beneath it.
+    object.userData.isolatedOut = !included.has(object); changed.add(object);
+  }
+  return changed.size;
+}
+
+export function showAll(objects: Mesh[]): number {
+  let changed = 0;
+  for (const object of objects) {
+    const hidden = setObjectsHidden([object], false);
+    if (hidden || object.userData.isolatedOut === true) changed++;
+    if (object.userData.isolatedOut === true) object.userData.isolatedOut = false;
+  }
+  return changed;
+}
+
+// Exit Isolate: the scene as it was before isolating. What was hidden stays
+// hidden, and what isolation had to show is hidden again; Show All, above,
+// reveals everything.
+export function exitIsolation(objects: Mesh[]): number {
+  let changed = 0;
+  for (const object of objects) {
+    let touched = false;
+    if (object.userData.isolatedOut === true) { object.userData.isolatedOut = false; touched = true; }
+    if (object.userData.shownByIsolation === true) { delete object.userData.shownByIsolation; touched = setHidden(object, true) || touched; }
+    if (touched) changed++;
+  }
+  return changed;
+}
+
+// Compute a deep hierarchy in linear time without recursive stack growth.
+export function applyObjectVisibility(objects: Mesh[]): boolean {
+  const byId = new Map(objects.map(object => [object.uuid, object])), visible = new Map<Mesh, boolean>();
+  let changed = false;
+  for (const object of objects) {
+    const path: Mesh[] = [], visiting = new Set<Mesh>();
+    let current: Mesh | undefined = object, value = true;
+    while (current) {
+      if (visible.has(current)) { value = visible.get(current)!; break; }
+      if (visiting.has(current) || current.userData.hidden === true) { value = false; break; }
+      visiting.add(current); path.push(current); current = byId.get(current.userData.parentId);
+    }
+    for (const entry of path) visible.set(entry, value);
+    // A directly hidden or cyclic starting object may not enter the path.
+    if (!visible.has(object)) visible.set(object, value);
+  }
+  for (const object of objects) {
+    const value = visible.get(object)! && object.userData.isolatedOut !== true;
+    if (object.visible !== value) { object.visible = value; changed = true; }
+  }
+  return changed;
+}

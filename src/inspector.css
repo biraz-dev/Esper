@@ -1,0 +1,45 @@
+#inspector { display: flex; flex-direction: column; min-height: 0; background: var(--sj-panel); }
+#inspector > .panel-heading { flex-shrink: 0; padding: 2px 6px 2px 8px; }
+.inspector-heading-actions { display: flex; gap: 4px; }
+.inspector-heading-actions button { font-size: var(--sj-font-secondary); padding: 2px 6px; min-height: calc(var(--sj-button-height) - 2px); }
+#inspector-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 10px; }
+#inspector-target { margin: 6px 0 8px; display: flex; flex-direction: column; gap: 2px; }
+#inspector-name { min-height: 0; background: transparent; border: 0; padding: 2px 0; text-align: left; font-weight: 600; font-size: var(--sj-font-body); color: var(--sj-text); }
+#inspector-name:hover:not(:disabled) { color: var(--sj-focus); background: transparent; }
+#inspector-name:disabled { opacity: 1; cursor: default; }
+#inspector-target[data-target="points"] #inspector-name { color: var(--sj-accent); }
+/* Points and the pivot are told apart by a mark and their kind line, not blue and lavender. */
+#inspector-target[data-target="points"] #inspector-name::before { content: '◆ ' / ''; }
+#inspector-target[data-target="pivot"] #inspector-name { color: var(--sj-focus); }
+#inspector-target[data-target="pivot"] #inspector-name::before { content: '⊕ ' / ''; }
+#inspector-kind { color: var(--sj-muted); font-size: var(--sj-font-secondary); }
+#inspector-empty { margin: 8px 0; color: var(--sj-muted); font-size: var(--sj-font-body); }
+#inspector #channels, #inspector #options { display: block; width: auto; min-height: 0; overflow: visible; background: transparent; border: 0; flex: none; }
+#inspector h3, #creation-scale h3, #view-quality h3 { font-size: var(--sj-font-body); font-weight: 600; margin: 10px 0 6px; color: var(--sj-muted); }
+#inspector .channel-fields { overflow: visible; padding: 0; gap: 4px; }
+#inspector .channel-row { gap: 3px; }
+#inspector .channel-group { padding: 1px 0; font-size: var(--sj-font-secondary); }
+#inspector .channel-cell button { padding: 2px 5px; }
+#inspector .channel-cell input { padding: 2px 4px; font-size: var(--sj-font-body); }
+#inspector #channels .channel-hint { font-size: 10px; padding: 0; margin: 0 0 6px; }
+#inspector .channel-replace { padding: 8px 0 0; }
+#inspector #channel-summary { display: block; padding: 5px 0 0; font-size: 10px; }
+#inspector #options-content { padding: 0; overflow: visible; }
+#inspector #options-context { margin: 9px 0 0; font-size: 10px; }
+#inspector .option-fields { gap: 7px; }
+#inspector .option-fields small { margin: 0 0 3px; line-height: 1.45; }
+#inspector #sdf-combine { gap: 6px; margin-bottom: 9px; }
+#inspector #sdf-combine .tools { flex-wrap: nowrap; }
+#inspector #sdf-combine [data-sdf-operation] { flex: 1; padding: 2px 5px; font-size: var(--sj-font-body); }
+#inspector #sdf-blend-slider { width: 100%; padding: 0; border: 0; }
+#inspector #sdf-primitive-options { margin-bottom: 6px; }
+.inspector-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.inspector-actions button { padding: 2px 8px; font-size: var(--sj-font-secondary); }
+#inspector-alignment { margin-top: 10px; }
+#inspector-hints small { display: block; font-size: 10px; color: var(--sj-muted); line-height: 1.5; margin-top: 8px; }
+#uniform-scale-controls { display: flex; align-items: center; gap: 8px; margin: 10px 0; min-width: 0; }
+#uniform-scale-controls label { white-space: nowrap; font-size: var(--sj-font-secondary); }
+#uniform-scale-controls #scale { width: 100%; min-width: 40px; }
+#uniform-scale-controls output { width: 4.5ch; font-size: var(--sj-font-secondary); }
+#creation-scale { margin-top: 10px; border-top: 1px solid var(--sj-line); }
+#view-quality #sdf-mesher { padding-top: 8px; border-top: 1px solid var(--sj-line); }

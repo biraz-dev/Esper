@@ -1,0 +1,8 @@
+# Rust build output
+target/
+
+# Built by build.py from template.html + styles.css + JS + WASM; rebuild with `python3 build.py`
+/index.html
+
+node_modules/
+*.log

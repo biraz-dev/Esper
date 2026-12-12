@@ -1,0 +1,392 @@
+import * as THREE from 'three';
+import type { SDFDeformation } from './sdf-job';
+
+// Deformed shapes on the GPU (the 💀 display and the GPU drag preview). A
+// lattice or Field bends space forward, from a shape's rest pose to where it
+// is drawn (rust/src/deform.rs lattice, field). To draw it, the ray marcher
+// needs the way back: for a point it samples, the rest point that lands
+// there, where the shape's own distance is taken. That inverse has no closed
+// form, so a warp pass solves it once per change of the deformers, per texel
+// of a small 3D texture over the group's box (Newton's method, damped). The
+// ray marcher reads the texture as a first guess and takes one exact Newton
+// step from it with the forward map, so the result is as smooth as the bend
+// itself (a texture alone would show its texels in the shading).
+
+/** Deformer stacks one drawn group warps by at most (distinct sets of deformers). */
+export const PREVIEW_WARPS = 2;
+/** Deformers one drawn group holds at most, across its stacks. */
+export const PREVIEW_DEFORMERS = 3;
+/** Deformers one stack applies at most, in order. */
+const STACK_DEPTH = 3;
+/** Texels of a warp texture along each axis. */
+export const WARP_RESOLUTION = 48;
+/** Lattice points per row of the offsets texture. */
+const OFFSETS_WIDTH = 256;
+
+/** The deformers of one drawn group as the shaders take them: each one's
+ * world-to-own and own-to-world transforms, a Field's transform, its kind
+ * and sizes, and where a lattice's points start in the offsets texture;
+ * each stack's deformers in the order they bend (-1 past its end); the
+ * lattices' offsets, four floats a point. */
+export type PreviewDeformers = {
+  count: number; inverses: Float32Array; frames: Float32Array; transforms: Float32Array; data: Float32Array; starts: Float32Array;
+  stacks: Float32Array; stackCount: number; offsets: Float32Array;
+};
+
+/** How far a deformation moves any point, in world units: a lattice no
+ * farther than its farthest moved point (its weights are positive and sum
+ * to one), a Field no farther than its strength times its transform's
+ * displacement within its radius. */
+export function deformationReach(deformation: SDFDeformation): number {
+  const e = deformation.matrix;
+  const world = (x: number, y: number, z: number) => Math.hypot(e[0] * x + e[4] * y + e[8] * z, e[1] * x + e[5] * y + e[9] * z, e[2] * x + e[6] * y + e[10] * z);
+  if (deformation.kind === 'lattice') {
+    let reach = 0;
+    for (let i = 0; i + 2 < deformation.offsets.length; i += 3) reach = Math.max(reach, world(deformation.offsets[i], deformation.offsets[i + 1], deformation.offsets[i + 2]));
+    return reach;
+  }
+  const { radius, strength, translation } = deformation.data, a = fieldTransform(deformation).elements;
+  // |A u + t - u| <= |t| + |A - I| |u|, |u| < radius; the Frobenius norm bounds |A - I|.
+  const away = Math.hypot(a[0] - 1, a[1], a[2], a[4], a[5] - 1, a[6], a[8], a[9], a[10] - 1);
+  const frame = Math.hypot(e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]);
+  return Math.max(0, strength) * (Math.hypot(...translation) + away * Math.max(0, radius)) * frame;
+}
+
+/** A Field's transform in its own frame (rust/src/deform.rs compose):
+ * translation, then XYZ rotation in degrees, then scale. */
+function fieldTransform(deformation: Extract<SDFDeformation, { kind: 'field' }>) {
+  const { translation, rotation, scale } = deformation.data, radians = rotation.map(THREE.MathUtils.degToRad);
+  return new THREE.Matrix4().compose(new THREE.Vector3(...translation),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(radians[0], radians[1], radians[2], 'XYZ')), new THREE.Vector3(...scale));
+}
+
+/** The group's deformers packed for the shaders, `stacks` each a list of
+ * deformations in the order they bend; null when there are too many. */
+export function packDeformers(stacks: SDFDeformation[][]): PreviewDeformers | null {
+  const ids: string[] = [], found: SDFDeformation[] = [];
+  for (const stack of stacks) for (const deformation of stack) if (!ids.includes(deformation.id)) { ids.push(deformation.id); found.push(deformation); }
+  if (!stacks.length || stacks.length > PREVIEW_WARPS || found.length > PREVIEW_DEFORMERS || stacks.some(stack => !stack.length || stack.length > STACK_DEPTH)) return null;
+  const packed: PreviewDeformers = {
+    count: found.length, inverses: new Float32Array(PREVIEW_DEFORMERS * 16), frames: new Float32Array(PREVIEW_DEFORMERS * 16),
+    transforms: new Float32Array(PREVIEW_DEFORMERS * 16), data: new Float32Array(PREVIEW_DEFORMERS * 4), starts: new Float32Array(PREVIEW_DEFORMERS * 4),
+    stacks: new Float32Array(PREVIEW_WARPS * 4).fill(-1), stackCount: stacks.length, offsets: new Float32Array(0),
+  };
+  const points: number[] = [];
+  for (const [d, deformation] of found.entries()) {
+    const frame = new THREE.Matrix4().fromArray(deformation.matrix);
+    if (!frame.elements.every(Number.isFinite) || Math.abs(frame.determinant()) < 1e-15) return null;
+    packed.frames.set(frame.elements, d * 16);
+    packed.inverses.set(frame.clone().invert().elements, d * 16);
+    // Values a 32-bit shader takes (an edited file could hold others).
+    const usable = (values: readonly number[]) => values.every(value => Number.isFinite(value) && Math.abs(value) < 1e9);
+    if (deformation.kind === 'lattice') {
+      const [x, y, z] = deformation.divisions ?? [3, 3, 3];
+      if (deformation.offsets.length !== x * y * z * 3 || !usable(deformation.offsets)) return null;
+      packed.data.set([0, x, y, z], d * 4);
+      packed.starts[d * 4] = points.length / 4;
+      for (let i = 0; i < deformation.offsets.length; i += 3) points.push(deformation.offsets[i], deformation.offsets[i + 1], deformation.offsets[i + 2], 0);
+    } else {
+      const { radius, strength, translation, rotation, scale } = deformation.data;
+      if (!usable([radius, strength, ...translation, ...rotation, ...scale])) return null;
+      packed.data.set([1, deformation.data.radius, deformation.data.strength, 0], d * 4);
+      packed.transforms.set(fieldTransform(deformation).elements, d * 16);
+    }
+  }
+  stacks.forEach((stack, s) => stack.forEach((deformation, k) => { packed.stacks[s * 4 + k] = ids.indexOf(deformation.id); }));
+  // Whole rows of the offsets texture (one row when no lattice).
+  const rows = Math.max(1, Math.ceil(points.length / 4 / OFFSETS_WIDTH));
+  packed.offsets = new Float32Array(OFFSETS_WIDTH * rows * 4);
+  packed.offsets.set(points);
+  return packed;
+}
+
+/** The deformers' uniforms, for both shaders. */
+export const deformerUniforms = /* glsl */ `
+  #define DEFORMERS ${PREVIEW_DEFORMERS}
+  #define WARPS ${PREVIEW_WARPS}
+  uniform mat4 deformerInverse[DEFORMERS];
+  uniform mat4 deformerFrame[DEFORMERS];
+  uniform mat4 deformerTransform[DEFORMERS];
+  // A lattice: (0, its points along x, y, z); a Field: (1, radius, strength, 0).
+  uniform vec4 deformerData[DEFORMERS];
+  // A lattice's first point in latticeOffsets.
+  uniform vec4 deformerStart[DEFORMERS];
+  // Each stack's deformers in the order they bend; -1 past its end.
+  uniform vec4 stacks[WARPS];
+  uniform highp sampler2D latticeOffsets;
+`;
+
+/** The deformers' forward maps, as rust/src/deform.rs bends a mesh, with
+ * their Jacobians, for both shaders. */
+export const deformerFunctions = /* glsl */ `
+  // rust/src/deform.rs lattice_axis: an axis of count points at t (0 to 1):
+  // the first point with weight there, the weights from it, their slopes.
+  void latticeAxis(float count, float t, out float first, out vec3 weights, out vec3 slopes) {
+    first = 0.0;
+    if (count < 1.5) { weights = vec3(1.0, 0.0, 0.0); slopes = vec3(0.0); return; }
+    if (count < 2.5) { weights = vec3(1.0 - t, t, 0.0); slopes = vec3(-1.0, 1.0, 0.0); return; }
+    if (count < 3.5) {
+      weights = vec3((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);
+      slopes = vec3(-2.0 * (1.0 - t), 2.0 - 4.0 * t, 2.0 * t);
+      return;
+    }
+    // Knots 0, 0, 0, 1/m, ..., 1, 1, 1; the span holding t is first + 2.
+    float m = count - 2.0;
+    first = min(max(floor(t * m), 0.0), count - 3.0);
+    float k1 = clamp((first - 1.0) / m, 0.0, 1.0), k2 = first / m, k3 = (first + 1.0) / m, k4 = clamp((first + 2.0) / m, 0.0, 1.0);
+    float l1 = t - k2, r1 = k3 - t, l2 = t - k1, r2 = k4 - t;
+    vec2 one = vec2(r1, l1) / (r1 + l1);
+    float a = one.x / (r1 + l2), b = one.y / (r2 + l1);
+    weights = vec3(r1 * a, l2 * a + r2 * b, l1 * b);
+    float s1 = k3 - k1 > 0.0 ? 2.0 / (k3 - k1) : 0.0, s2 = k4 - k2 > 0.0 ? 2.0 / (k4 - k2) : 0.0;
+    slopes = vec3(-one.x * s1, one.x * s1 - one.y * s2, one.y * s2);
+  }
+
+  // A lattice's point u in its cage's units, moved, and the Jacobian there.
+  // Outside the cage a point moves as the nearest point on it.
+  vec3 latticeMove(int d, vec3 u, out mat3 jacobian) {
+    vec3 counts = deformerData[d].yzw;
+    bool inside = max(max(abs(u.x), abs(u.y)), abs(u.z)) <= 0.500001;
+    vec3 unclamped = u + 0.5, t = clamp(unclamped, 0.0, 1.0);
+    float fx, fy, fz;
+    vec3 wx, wy, wz, sx, sy, sz;
+    latticeAxis(counts.x, t.x, fx, wx, sx); latticeAxis(counts.y, t.y, fy, wy, sy); latticeAxis(counts.z, t.z, fz, wz, sz);
+    if (!inside && unclamped.x != t.x) sx = vec3(0.0);
+    if (!inside && unclamped.y != t.y) sy = vec3(0.0);
+    if (!inside && unclamped.z != t.z) sz = vec3(0.0);
+    int nx = int(min(counts.x, 3.0) + 0.5), ny = int(min(counts.y, 3.0) + 0.5), nz = int(min(counts.z, 3.0) + 0.5);
+    int cy = int(counts.y + 0.5), cz = int(counts.z + 0.5), start = int(deformerStart[d].x + 0.5);
+    vec3 delta = vec3(0.0);
+    mat3 slope = mat3(0.0);
+    for (int x = 0; x < 3; x++) {
+      if (x >= nx) break;
+      for (int y = 0; y < 3; y++) {
+        if (y >= ny) break;
+        for (int z = 0; z < 3; z++) {
+          if (z >= nz) break;
+          int i = start + ((int(fx) + x) * cy + int(fy) + y) * cz + int(fz) + z;
+          vec3 offset = texelFetch(latticeOffsets, ivec2(i % ${OFFSETS_WIDTH}, i / ${OFFSETS_WIDTH}), 0).xyz;
+          delta += offset * (wx[x] * wy[y] * wz[z]);
+          slope[0] += offset * (sx[x] * wy[y] * wz[z]);
+          slope[1] += offset * (wx[x] * sy[y] * wz[z]);
+          slope[2] += offset * (wx[x] * wy[y] * sz[z]);
+        }
+      }
+    }
+    jacobian = mat3(1.0) + slope;
+    return u + delta;
+  }
+
+  // A Field's point u in its own frame, moved, and the Jacobian there:
+  // J = I + w (A - I) + (A u - u) outer grad(w).
+  vec3 fieldMove(int d, vec3 u, out mat3 jacobian) {
+    float radius = deformerData[d].y, strength = deformerData[d].z, distance = length(u);
+    jacobian = mat3(1.0);
+    if (!(radius > 0.0) || distance >= radius) return u;
+    float t = max(0.0, distance / radius);
+    float weight = (1.0 - t * t * t * (10.0 + t * (-15.0 + 6.0 * t))) * strength;
+    if (!(weight > 0.0)) return u;
+    mat4 transform = deformerTransform[d];
+    vec3 offset = (transform * vec4(u, 1.0)).xyz - u;
+    float slope = -30.0 * t * t * ((1.0 - t) * (1.0 - t)) / radius * strength;
+    vec3 gradient = distance > 1e-12 ? u * (slope / distance) : vec3(0.0);
+    jacobian = mat3(1.0) + weight * (mat3(transform) - mat3(1.0)) + outerProduct(offset, gradient);
+    return u + offset * weight;
+  }
+
+  // Deformer d's forward map in world space, and its Jacobian there.
+  vec3 deformerMove(int d, vec3 x, out mat3 jacobian) {
+    vec3 u = (deformerInverse[d] * vec4(x, 1.0)).xyz, moved;
+    mat3 local;
+    if (deformerData[d].x < 0.5) moved = latticeMove(d, u, local); else moved = fieldMove(d, u, local);
+    jacobian = mat3(deformerFrame[d]) * local * mat3(deformerInverse[d]);
+    return (deformerFrame[d] * vec4(moved, 1.0)).xyz;
+  }
+
+  // Stack s's deformers in turn, from a rest point to where it is drawn.
+  vec3 stackMove(int s, vec3 x, out mat3 jacobian) {
+    jacobian = mat3(1.0);
+    vec4 order = stacks[s];
+    for (int k = 0; k < ${STACK_DEPTH}; k++) {
+      if (order[k] < -0.5) break;
+      mat3 step;
+      x = deformerMove(int(order[k] + 0.5), x, step);
+      jacobian = step * jacobian;
+    }
+    return x;
+  }
+
+  // The smallest singular value of m: how much it shrinks a direction at
+  // most. A bent shape's distance times this never exceeds its true distance.
+  float leastStretch(mat3 m) {
+    mat3 a = transpose(m) * m;
+    float p1 = a[0][1] * a[0][1] + a[0][2] * a[0][2] + a[1][2] * a[1][2];
+    float q = (a[0][0] + a[1][1] + a[2][2]) / 3.0;
+    float p2 = (a[0][0] - q) * (a[0][0] - q) + (a[1][1] - q) * (a[1][1] - q) + (a[2][2] - q) * (a[2][2] - q) + 2.0 * p1;
+    float p = sqrt(p2 / 6.0);
+    if (p < 1e-9 * max(q, 1e-30)) return sqrt(max(q, 0.0));
+    float r = clamp(determinant((a - q * mat3(1.0)) / p) / 2.0, -1.0, 1.0);
+    return sqrt(max(q + 2.0 * p * cos(acos(r) / 3.0 + 2.0943951023931953), 0.0));
+  }
+`;
+
+const passVertex = /* glsl */ `
+  void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
+`;
+// One layer of a stack's warp: for each texel's world point, the rest point
+// that lands there, less the point (rgb), and how much the bend shrinks
+// space there at most (a: the Jacobian's smallest singular value).
+const passFragment = /* glsl */ `
+  ${deformerUniforms}
+  uniform int stack;
+  uniform float layer;
+  uniform vec3 warpMin;
+  uniform vec3 warpMax;
+  uniform float tolerance;
+  ${deformerFunctions}
+
+  // The rest point deformer d moves onto target: Newton's method from the
+  // target less its own displacement, each step halved until it lands nearer.
+  vec3 unmove(int d, vec3 target) {
+    mat3 jacobian;
+    vec3 y = 2.0 * target - deformerMove(d, target, jacobian);
+    for (int k = 0; k < 24; k++) {
+      vec3 miss = deformerMove(d, y, jacobian) - target;
+      float error = dot(miss, miss);
+      if (error < tolerance) break;
+      vec3 step = abs(determinant(jacobian)) > 1e-12 ? inverse(jacobian) * miss : miss;
+      vec3 next = y - step;
+      for (int b = 0; b < 6; b++) {
+        mat3 unused;
+        vec3 again = deformerMove(d, next, unused) - target;
+        if (dot(again, again) < error) break;
+        step *= 0.5; next = y - step;
+      }
+      y = next;
+    }
+    return y;
+  }
+
+  void main() {
+    vec3 cell = vec3(gl_FragCoord.xy / ${WARP_RESOLUTION}.0, (layer + 0.5) / ${WARP_RESOLUTION}.0);
+    vec3 p = warpMin + cell * (warpMax - warpMin), x = p;
+    vec4 order = stacks[stack];
+    // Undo the stack's deformers from the last to bend to the first.
+    for (int k = ${STACK_DEPTH - 1}; k >= 0; k--) if (order[k] > -0.5) x = unmove(int(order[k] + 0.5), x);
+    mat3 jacobian;
+    stackMove(stack, x, jacobian);
+    gl_FragColor = vec4(x - p, leastStretch(jacobian));
+  }
+`;
+
+/** Whether this renderer can draw into the warps' half-float textures. */
+export function warpsSupported(renderer: THREE.WebGLRenderer) {
+  return renderer.capabilities.isWebGL2 !== false
+    && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
+}
+
+/** The deformers' uniform values for a shader's uniforms, set in place
+ * (typed arrays, which three.js uploads as they are). */
+export function setDeformerUniforms(uniforms: Record<string, THREE.IUniform>, deformers: PreviewDeformers | null, offsets: THREE.DataTexture | null) {
+  const set = (name: string, values: Float32Array) => (uniforms[name].value as Float32Array).set(values.subarray(0, (uniforms[name].value as Float32Array).length));
+  if (!deformers) { (uniforms.stacks.value as Float32Array).fill(-1); return; }
+  set('deformerInverse', deformers.inverses); set('deformerFrame', deformers.frames); set('deformerTransform', deformers.transforms);
+  set('deformerData', deformers.data); set('deformerStart', deformers.starts); set('stacks', deformers.stacks);
+  uniforms.latticeOffsets.value = offsets;
+}
+
+/** Default values for the deformer uniforms. */
+export function deformerUniformValues(): Record<string, THREE.IUniform> {
+  return {
+    deformerInverse: { value: new Float32Array(PREVIEW_DEFORMERS * 16) },
+    deformerFrame: { value: new Float32Array(PREVIEW_DEFORMERS * 16) },
+    deformerTransform: { value: new Float32Array(PREVIEW_DEFORMERS * 16) },
+    deformerData: { value: new Float32Array(PREVIEW_DEFORMERS * 4) },
+    deformerStart: { value: new Float32Array(PREVIEW_DEFORMERS * 4) },
+    stacks: { value: new Float32Array(PREVIEW_WARPS * 4).fill(-1) },
+    latticeOffsets: { value: null },
+  };
+}
+
+/** The offsets texture for packed deformers, reusing `texture` when it fits. */
+export function offsetsTexture(deformers: PreviewDeformers, texture?: THREE.DataTexture) {
+  const rows = deformers.offsets.length / 4 / OFFSETS_WIDTH;
+  const fresh = !texture || texture.image.height !== rows;
+  if (!texture || texture.image.height !== rows) {
+    texture?.dispose();
+    texture = new THREE.DataTexture(new Float32Array(deformers.offsets.length), OFFSETS_WIDTH, rows, THREE.RGBAFormat, THREE.FloatType);
+    texture.minFilter = texture.magFilter = THREE.NearestFilter;
+  }
+  // Uploaded again only when an offset changes (most frames none does).
+  const data = texture.image.data as Float32Array;
+  if (fresh || data.some((value, i) => value !== deformers.offsets[i])) { data.set(deformers.offsets); texture.needsUpdate = true; }
+  return texture;
+}
+
+/** Defined in every shader of the 💀 display (the ray marcher and the warp
+ * pass), so main.ts can tell their compile failures from others' (shader-errors.ts). */
+export const SDF_DISPLAY_SHADER = 'ESPER_SDF_DISPLAY';
+
+/** Warp textures, solved on the GPU as the deformers change. */
+export function createWarpPass(renderer: THREE.WebGLRenderer) {
+  const material = new THREE.ShaderMaterial({
+    vertexShader: passVertex, fragmentShader: passFragment, depthTest: false, depthWrite: false, defines: { [SDF_DISPLAY_SHADER]: '' },
+    uniforms: { ...deformerUniformValues(), stack: { value: 0 }, layer: { value: 0 }, warpMin: { value: new THREE.Vector3() },
+      warpMax: { value: new THREE.Vector3() }, tolerance: { value: 1e-12 } },
+  });
+  // One triangle covering the target.
+  const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  const quad = new THREE.Mesh(geometry, material), camera = new THREE.Camera();
+  quad.frustumCulled = false;
+  const targets = new Map<string, { target: THREE.WebGL3DRenderTarget; signature: number[] }>();
+  const same = (a: number[], b: number[]) => a.length === b.length && a.every((value, i) => value === b[i]);
+  return {
+    /** Stack `stack` of `deformers` over `box`, solved again only when they
+     * or the box changed since `key` last asked (one target per key). */
+    warp(key: string, deformers: PreviewDeformers, offsets: THREE.DataTexture, stack: number, box: THREE.Box3): THREE.Data3DTexture {
+      let entry = targets.get(key);
+      if (!entry) {
+        const target = new THREE.WebGL3DRenderTarget(WARP_RESOLUTION, WARP_RESOLUTION, WARP_RESOLUTION,
+          { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, stencilBuffer: false,
+            minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+        target.texture.wrapS = target.texture.wrapT = target.texture.wrapR = THREE.ClampToEdgeWrapping;
+        targets.set(key, entry = { target, signature: [] });
+      }
+      // What the warp depends on: the stack's deformers (with the lattices'
+      // offsets) and the box.
+      const order = Array.from(deformers.stacks.subarray(stack * 4, stack * 4 + 4));
+      const signature = [...order, ...box.min.toArray(), ...box.max.toArray()];
+      for (const d of order) if (d >= 0) {
+        signature.push(...deformers.inverses.subarray(d * 16, d * 16 + 16), ...deformers.transforms.subarray(d * 16, d * 16 + 16), ...deformers.data.subarray(d * 4, d * 4 + 4));
+        if (deformers.data[d * 4] < .5) {
+          const [x, y, z] = deformers.data.subarray(d * 4 + 1, d * 4 + 4), start = deformers.starts[d * 4] * 4;
+          signature.push(...deformers.offsets.subarray(start, start + x * y * z * 4));
+        }
+      }
+      if (same(entry.signature, signature)) return entry.target.texture;
+      entry.signature = signature;
+      const u = material.uniforms;
+      setDeformerUniforms(u, deformers, offsets);
+      u.stack.value = stack; u.warpMin.value.copy(box.min); u.warpMax.value.copy(box.max);
+      // Lands within a millionth of the box.
+      u.tolerance.value = (box.getSize(new THREE.Vector3()).length() * 1e-6) ** 2;
+      const previous = renderer.getRenderTarget(), previousLayer = renderer.getActiveCubeFace(), autoClear = renderer.autoClear;
+      renderer.autoClear = false;
+      try {
+        for (let layer = 0; layer < WARP_RESOLUTION; layer++) {
+          u.layer.value = layer;
+          renderer.setRenderTarget(entry.target, layer);
+          renderer.render(quad, camera);
+        }
+      } finally {
+        renderer.setRenderTarget(previous, previousLayer); renderer.autoClear = autoClear;
+      }
+      return entry.target.texture;
+    },
+    /** Frees the targets whose keys are not in `keep`. */
+    retain(keep: Set<string>) {
+      for (const [key, entry] of targets) if (!keep.has(key)) { entry.target.dispose(); targets.delete(key); }
+    },
+    dispose() { for (const entry of targets.values()) entry.target.dispose(); targets.clear(); material.dispose(); geometry.dispose(); },
+  };
+}

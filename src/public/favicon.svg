@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#35246f"/><stop offset="1" stop-color="#120c2c"/></linearGradient>
+    <radialGradient id="glow" cx="46" cy="11" r="26" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffe7a8" stop-opacity=".55"/><stop offset="1" stop-color="#ffe7a8" stop-opacity="0"/></radialGradient>
+    <linearGradient id="way" x1="0" y1="60" x2="0" y2="13" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#f0783e"/><stop offset=".6" stop-color="#f7a650"/><stop offset="1" stop-color="#ffe7a8"/></linearGradient>
+    <clipPath id="tile"><rect width="64" height="64" rx="14"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="64" height="64" fill="url(#night)"/>
+    <rect width="64" height="64" fill="url(#glow)"/>
+    <path d="M13.15 68.55 L16.13 68.29 L19.16 67.93 L22.08 67.47 L24.89 66.91 L27.57 66.27 L30.14 65.54 L32.58 64.73 L34.88 63.83 L37.06 62.86 L39.09 61.81 L40.99 60.68 L42.75 59.46 L44.35 58.15 L45.80 56.75 L47.08 55.23 L48.16 53.58 L49.02 51.80 L49.60 49.88 L49.83 47.88 L49.69 45.87 L49.18 43.94 L48.34 42.17 L47.22 40.58 L45.89 39.17 L44.36 37.90 L42.65 36.74 L40.75 35.68 L38.75 34.75 L37.10 34.03 L35.71 33.35 L34.47 32.67 L33.37 31.97 L32.41 31.28 L31.59 30.60 L30.90 29.92 L30.33 29.25 L29.87 28.60 L29.52 27.95 L29.26 27.30 L29.09 26.65 L29.02 25.97 L29.04 25.27 L29.16 24.54 L29.39 23.78 L29.74 22.99 L30.21 22.18 L30.80 21.37 L31.52 20.55 L32.36 19.73 L33.32 18.93 L34.39 18.15 L35.58 17.40 L36.89 16.67 L38.29 15.98 L39.81 15.33 L41.45 14.72 L40.55 12.28 L38.86 12.89 L37.22 13.54 L35.68 14.22 L34.22 14.94 L32.85 15.69 L31.57 16.48 L30.39 17.31 L29.30 18.18 L28.31 19.09 L27.42 20.04 L26.63 21.04 L25.95 22.09 L25.39 23.19 L24.96 24.35 L24.68 25.56 L24.54 26.81 L24.57 28.09 L24.77 29.39 L25.14 30.68 L25.66 31.96 L26.35 33.22 L27.19 34.46 L28.18 35.67 L29.32 36.85 L30.61 38.01 L32.04 39.13 L33.62 40.23 L35.25 41.25 L36.86 42.28 L38.07 43.23 L38.99 44.12 L39.62 44.94 L39.99 45.63 L40.13 46.17 L40.10 46.52 L39.98 46.72 L39.82 46.82 L39.63 46.91 L39.40 47.06 L39.06 47.29 L38.59 47.61 L37.95 48.00 L37.14 48.43 L36.15 48.89 L34.99 49.35 L33.67 49.79 L32.18 50.21 L30.55 50.59 L28.77 50.93 L26.86 51.21 L24.82 51.44 L22.66 51.59 L20.40 51.68 L18.03 51.69 L15.56 51.61 L12.85 51.45Z" fill="url(#way)"/>
+    <path d="M47.00 2.50 L48.48 9.52 L55.50 11.00 L48.48 12.48 L47.00 19.50 L45.52 12.48 L38.50 11.00 L45.52 9.52Z" fill="#fff4cf"/>
+    <circle cx="14" cy="13" r="1.5" fill="#cdbfff"/>
+    <circle cx="24" cy="7.5" r="1" fill="#cdbfff" opacity=".8"/>
+    <circle cx="9" cy="27" r="1" fill="#cdbfff" opacity=".7"/>
+  </g>
+</svg>

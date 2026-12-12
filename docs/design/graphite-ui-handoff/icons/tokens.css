@@ -1,0 +1,39 @@
+/* Esper Graphite — scope theme to the application root. */
+.sj-graphite {
+  --sj-canvas: #191a1b; --sj-panel: #222426; --sj-raised: #2c2f31;
+  --sj-field: #141617; --sj-line: #3b3f41; --sj-text: #e4e5df;
+  --sj-muted: #a6aca8; --sj-icon: #c5cbc6; --sj-disabled: #676d69;
+  --sj-accent: #f0783e; --sj-accent-soft: #382820; --sj-focus: #ffa36a;
+  color: var(--sj-text); background: var(--sj-canvas); color-scheme: dark;
+}
+.sj-icon { display: inline-block; flex: none; vertical-align: middle; pointer-events: none; }
+.sj-icon-button { position: relative; display: inline-grid; place-items: center;
+  min-width: 28px; min-height: 28px; padding: 4px; margin: 0;
+  border: 1px solid transparent; border-radius: 3px; color: var(--sj-icon);
+  background: transparent; cursor: pointer; }
+.sj-icon-button:hover { background: var(--sj-raised); color: var(--sj-text); }
+.sj-icon-button[aria-pressed="true"], .sj-icon-button[data-active="true"] {
+  color: var(--sj-accent); background: var(--sj-accent-soft); border-color: #855038; }
+.sj-icon-button[aria-pressed="true"]::after, .sj-icon-button[data-active="true"]::after {
+  content: ''; position: absolute; width: 8px; height: 2px; bottom: 1px;
+  left: calc(50% - 4px); background: currentColor; }
+.sj-icon-button:focus-visible { outline: 2px solid var(--sj-focus); outline-offset: 2px; }
+.sj-icon-button:disabled, .sj-icon-button[aria-disabled="true"] {
+  color: var(--sj-disabled); background: transparent; border-color: transparent; cursor: default; }
+.sj-icon-button:disabled::after, .sj-icon-button[aria-disabled="true"]::after { display: none; }
+/* Hide chrome by preference; never shrink the pointer target below the visual glyph. */
+.sj-icon-button.compact { min-width: 24px; min-height: 24px; padding: 3px; }
+@media (pointer: coarse) { .sj-icon-button, .sj-icon-button.compact { min-width: 44px; min-height: 44px; } }
+/* Optional theme bridge for today's marking menu. Keep its existing geometry. */
+.sj-graphite .mm-item { color: var(--sj-icon); background: var(--sj-panel); border-color: var(--sj-line); }
+.sj-graphite .mm-item[data-active="true"] { color: var(--sj-accent); background: var(--sj-accent-soft); border-color: var(--sj-accent); }
+.sj-graphite .mm-item[data-active="true"] .mm-label, .sj-graphite .mm-title { color: var(--sj-accent); }
+.sj-graphite .mm-item[aria-disabled="true"] { color: var(--sj-disabled); background: var(--sj-panel); border-color: var(--sj-line); }
+.sj-graphite .mm-dot { background: var(--sj-accent); box-shadow: 0 0 0 4px #f0783e22; }
+.sj-graphite #marking-menu::before { background: #191a1bc4; }
+.sj-graphite .mm-spokes line { stroke: var(--sj-muted); }
+.sj-graphite .mm-spokes line.mm-active, .sj-graphite .mm-trail { stroke: var(--sj-accent); }
+.sj-graphite .mm-label { color: var(--sj-text); }
+.sj-graphite .mm-hint { color: var(--sj-muted); }
+.sj-graphite .mm-item[data-expanded="true"] { border-color: var(--sj-accent); }
+.sj-graphite .mm-item[aria-disabled="true"] .mm-label { color: var(--sj-muted); }

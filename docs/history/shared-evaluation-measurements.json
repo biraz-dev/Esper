@@ -1,0 +1,89 @@
+{
+  "method": "Sequential processes, two warmups/seven samples; actual analytic Wasm, no browser rendering; same script/density as c2fe8d comparison",
+  "results": [
+    {
+      "mode": "published-baseline",
+      "fixture": "blended-spheres-1-copies",
+      "warmup": 2,
+      "samples": 7,
+      "captureMs": {
+        "median": 0.225104999999985,
+        "max": 0.38099800000009054
+      },
+      "meshMs": {
+        "median": 145.05262700000003,
+        "max": 152.0648510000001
+      },
+      "publicationAndLiveModifiersMs": {
+        "median": 1.345846000000165,
+        "max": 1.6867730000001302
+      },
+      "peakCurrentRawLiveAndDisplayBytes": 1051368,
+      "disposedOutputs": 18,
+      "remainingOutputs": 0
+    },
+    {
+      "mode": "published-baseline",
+      "fixture": "blended-spheres-8-copies",
+      "warmup": 2,
+      "samples": 7,
+      "captureMs": {
+        "median": 0.32234300000072835,
+        "max": 1.0754680000000008
+      },
+      "meshMs": {
+        "median": 139.1749920000002,
+        "max": 147.93785499999967
+      },
+      "publicationAndLiveModifiersMs": {
+        "median": 92.15250500000002,
+        "max": 126.75347300000021
+      },
+      "peakCurrentRawLiveAndDisplayBytes": 12246312,
+      "disposedOutputs": 36,
+      "remainingOutputs": 0
+    },
+    {
+      "mode": "progressive",
+      "fixture": "blended-spheres-1-copies",
+      "warmup": 2,
+      "samples": 7,
+      "captureMs": {
+        "median": 0.7047629999999572,
+        "max": 0.9162320000000364
+      },
+      "meshMs": {
+        "median": 151.09594300000003,
+        "max": 172.04443800000035
+      },
+      "publicationAndLiveModifiersMs": {
+        "median": 1.5910280000000512,
+        "max": 2.450461000000132
+      },
+      "peakCurrentRawLiveAndDisplayBytes": 1051368,
+      "disposedOutputs": 18,
+      "remainingOutputs": 0
+    },
+    {
+      "mode": "progressive",
+      "fixture": "blended-spheres-8-copies",
+      "warmup": 2,
+      "samples": 7,
+      "captureMs": {
+        "median": 0.2847959999999148,
+        "max": 0.7758679999997184
+      },
+      "meshMs": {
+        "median": 146.71218500000032,
+        "max": 177.48404699999992
+      },
+      "publicationAndLiveModifiersMs": {
+        "median": 100.1905110000007,
+        "max": 112.37931000000026
+      },
+      "peakCurrentRawLiveAndDisplayBytes": 12246312,
+      "disposedOutputs": 36,
+      "remainingOutputs": 0
+    }
+  ]
+}

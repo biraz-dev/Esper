@@ -1,0 +1,481 @@
+{
+  "date": "2026-10-24",
+  "method": "scripts/browser/volume.spec.mjs; one measured run, not a statistical benchmark",
+  "box": {
+    "specimen": "closed 10×8×6 box; radius-1000 Field scale .5; hard cut at world x=1.5",
+    "hardware": {
+      "platform": "linux",
+      "architecture": "x64",
+      "kernel": "6.18.55",
+      "node": "v24.19.0",
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "logicalCPUs": 5,
+      "hostMemoryBytes": 35743760384,
+      "cgroupCPU": "400000 100000",
+      "cgroupMemoryBytes": "34359738368",
+      "chromium": "Chromium 154.0.8037.57 built on Debian GNU/Linux 13 (trixie)",
+      "limitation": "Container measurements only; no physical mobile or integrated-GPU device was tested."
+    },
+    "browser": {
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36",
+      "hardwareConcurrency": 5,
+      "deviceMemoryGB": 32,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "webglVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "crossOriginIsolated": false
+    },
+    "browserMemory": {
+      "sampledPeakRSSBytes": 1105870848,
+      "samples": 113,
+      "intervalMs": 100,
+      "processes": [
+        {
+          "pid": 88455,
+          "type": "browser",
+          "peakRSSBytes": 146604032
+        },
+        {
+          "pid": 88546,
+          "type": "renderer",
+          "peakRSSBytes": 35254272
+        },
+        {
+          "pid": 88548,
+          "type": "renderer",
+          "peakRSSBytes": 429838336
+        },
+        {
+          "pid": 88537,
+          "type": "renderer",
+          "peakRSSBytes": 93904896
+        },
+        {
+          "pid": 88492,
+          "type": "GPU",
+          "peakRSSBytes": 318189568
+        },
+        {
+          "pid": 88495,
+          "type": "network.mojom.NetworkService",
+          "peakRSSBytes": 64565248
+        },
+        {
+          "pid": 88517,
+          "type": "storage.mojom.StorageService",
+          "peakRSSBytes": 24141824
+        }
+      ]
+    },
+    "workers": {
+      "created": [
+        "blob:http://127.0.0.1:4177/6e49820b-1497-4df7-8e64-06029fe1d722"
+      ],
+      "terminated": 0,
+      "completedVolumeJobs": 22,
+      "nanoVDBMagic": [
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e"
+      ],
+      "lastMetrics": {
+        "quality": "export",
+        "importMs": 0,
+        "deformationMs": 0,
+        "samplingMs": 31.100000008940697,
+        "meshingMs": 54.3999999910593,
+        "totalMs": 86,
+        "sourceBytes": 1951680,
+        "evaluatedBytes": 742464,
+        "kernelPeakBytes": 1004608,
+        "estimatedPeakBytes": 82048288,
+        "cells": 48285,
+        "triangles": 40256,
+        "rustMemoryBytes": 45613056,
+        "kernelMemoryBytes": 2097152,
+        "sourceCached": true,
+        "evaluatedCached": true
+      },
+      "firstConversionMetrics": {
+        "quality": "preview",
+        "importMs": 16,
+        "deformationMs": 0,
+        "samplingMs": 6.700000002980232,
+        "meshingMs": 75.29999999701977,
+        "totalMs": 99,
+        "sourceBytes": 742464,
+        "evaluatedBytes": 742464,
+        "kernelPeakBytes": 3919568,
+        "estimatedPeakBytes": 11082288,
+        "cells": 8925,
+        "triangles": 11648,
+        "rustMemoryBytes": 3670016,
+        "kernelMemoryBytes": 3211264,
+        "sourceCached": false
+      }
+    },
+    "imported": {
+      "wallMs": 372.47802,
+      "timerTicks": 12,
+      "animationFrames": 4,
+      "longestUITimerGapMs": 273.40000000596046
+    },
+    "convert": {
+      "wallMs": 529.7691709999999,
+      "timerTicks": 92,
+      "animationFrames": 7,
+      "longestUITimerGapMs": 56.70000000298023
+    },
+    "sourceMetrics": {
+      "quality": "preview",
+      "importMs": 0,
+      "deformationMs": 0,
+      "samplingMs": 10.299999997019768,
+      "meshingMs": 76.29999999701977,
+      "totalMs": 86.79999999701977,
+      "sourceBytes": 1951680,
+      "evaluatedBytes": 1951680,
+      "kernelPeakBytes": 8725568,
+      "estimatedPeakBytes": 48775472,
+      "cells": 48285,
+      "triangles": 47360,
+      "rustMemoryBytes": 11206656,
+      "kernelMemoryBytes": 6815744,
+      "sourceCached": true,
+      "display": "Source NanoVDB 1906 KB · Conversion 0 ms · Preview 87 ms · Estimated peak 46.5 MB"
+    },
+    "editPreview": {
+      "wallMs": 274.14889500000027,
+      "timerTicks": 54,
+      "animationFrames": 14,
+      "longestUITimerGapMs": 15.700000002980232
+    },
+    "preview": {
+      "quality": "preview",
+      "importMs": 0,
+      "deformationMs": 0,
+      "samplingMs": 3.0999999940395355,
+      "meshingMs": 23.900000005960464,
+      "totalMs": 27.200000002980232,
+      "sourceBytes": 1951680,
+      "evaluatedBytes": 408000,
+      "kernelPeakBytes": 31223040,
+      "estimatedPeakBytes": 77955104,
+      "cells": 8925,
+      "triangles": 9888,
+      "rustMemoryBytes": 45613056,
+      "kernelMemoryBytes": 19988480,
+      "sourceCached": true,
+      "evaluatedCached": true,
+      "display": "Source NanoVDB 1906 KB · Conversion 0 ms · Preview 27 ms · Estimated peak 74.3 MB"
+    },
+    "exported": {
+      "wallMs": 667.9061729999994,
+      "timerTicks": 113,
+      "animationFrames": 6,
+      "longestUITimerGapMs": 56.400000005960464
+    },
+    "exportMetrics": {
+      "quality": "export",
+      "importMs": 0,
+      "deformationMs": 157.09999999403954,
+      "samplingMs": 26.69999998807907,
+      "meshingMs": 34.6000000089407,
+      "totalMs": 218.5,
+      "sourceBytes": 1951680,
+      "evaluatedBytes": 742464,
+      "kernelPeakBytes": 32056080,
+      "estimatedPeakBytes": 238716944,
+      "cells": 48285,
+      "triangles": 40256,
+      "rustMemoryBytes": 45613056,
+      "kernelMemoryBytes": 19988480,
+      "sourceCached": true,
+      "surfaceCached": true,
+      "display": "Source NanoVDB 1906 KB · Conversion 0 ms · Export 219 ms · Estimated peak 227.7 MB"
+    },
+    "exportedSTL": {
+      "triangles": 40256,
+      "min": [
+        -2.500007390975952,
+        -2.0000054836273193,
+        -1.5000039339065552
+      ],
+      "max": [
+        1.5000001192092896,
+        2.0000052452087402,
+        1.5000033378601074
+      ],
+      "dimensions": [
+        4.000007510185242,
+        4.00001072883606,
+        3.0000072717666626
+      ],
+      "signedVolume": 47.78158298479243,
+      "cutArea": 10.885722959327268,
+      "degenerateTriangles": 0,
+      "nearDegenerateTriangles": 0,
+      "nonManifoldEdges": 0
+    },
+    "requests": [
+      {
+        "url": "http://127.0.0.1:4177/esper/assets/sphere-CLKUA6lM.wasm",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:4177/esper/assets/nanovdb-BwS4LZEI.wasm",
+        "status": 200
+      }
+    ]
+  },
+  "torus": {
+    "specimen": "closed 64×24 torus (3072 triangles), major radius10, tube radius2; existing Field translation2",
+    "hardware": {
+      "platform": "linux",
+      "architecture": "x64",
+      "kernel": "6.18.55",
+      "node": "v24.19.0",
+      "cpu": "AMD EPYC 9V45 96-Core Processor",
+      "logicalCPUs": 5,
+      "hostMemoryBytes": 35743760384,
+      "cgroupCPU": "400000 100000",
+      "cgroupMemoryBytes": "34359738368",
+      "chromium": "Chromium 154.0.8037.57 built on Debian GNU/Linux 13 (trixie)",
+      "limitation": "Container measurements only; no physical mobile or integrated-GPU device was tested."
+    },
+    "browser": {
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36",
+      "hardwareConcurrency": 5,
+      "deviceMemoryGB": 32,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "webglVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "crossOriginIsolated": false
+    },
+    "browserMemory": {
+      "sampledPeakRSSBytes": 972038144,
+      "samples": 60,
+      "intervalMs": 100,
+      "processes": [
+        {
+          "pid": 88455,
+          "type": "browser",
+          "peakRSSBytes": 146432000
+        },
+        {
+          "pid": 88644,
+          "type": "renderer",
+          "peakRSSBytes": 35115008
+        },
+        {
+          "pid": 88645,
+          "type": "renderer",
+          "peakRSSBytes": 287694848
+        },
+        {
+          "pid": 88635,
+          "type": "renderer",
+          "peakRSSBytes": 94629888
+        },
+        {
+          "pid": 88492,
+          "type": "GPU",
+          "peakRSSBytes": 320036864
+        },
+        {
+          "pid": 88495,
+          "type": "network.mojom.NetworkService",
+          "peakRSSBytes": 64798720
+        },
+        {
+          "pid": 88517,
+          "type": "storage.mojom.StorageService",
+          "peakRSSBytes": 24178688
+        }
+      ]
+    },
+    "workers": {
+      "created": [
+        "blob:http://127.0.0.1:4177/b7e1a4cd-2747-403b-b7a1-d20724aeb9a6",
+        "blob:http://127.0.0.1:4177/a5e0faa7-b36b-4348-8663-ffec89bda678"
+      ],
+      "terminated": 1,
+      "completedVolumeJobs": 8,
+      "nanoVDBMagic": [
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e",
+        "314244566f6e614e"
+      ],
+      "lastMetrics": {
+        "quality": "export",
+        "importMs": 0,
+        "deformationMs": 261.70000000298023,
+        "samplingMs": 20.799999997019768,
+        "meshingMs": 123.70000000298023,
+        "totalMs": 406.90000000596046,
+        "sourceBytes": 924704,
+        "evaluatedBytes": 920416,
+        "kernelPeakBytes": 14762184,
+        "estimatedPeakBytes": 107650744,
+        "cells": 130050,
+        "triangles": 77452,
+        "rustMemoryBytes": 22806528,
+        "kernelMemoryBytes": 8716288,
+        "sourceCached": true,
+        "surfaceCached": true
+      },
+      "firstConversionMetrics": {
+        "quality": "preview",
+        "importMs": 43.80000001192093,
+        "deformationMs": 0,
+        "samplingMs": 5.9000000059604645,
+        "meshingMs": 33.8999999910593,
+        "totalMs": 85.40000000596046,
+        "sourceBytes": 525920,
+        "evaluatedBytes": 525920,
+        "kernelPeakBytes": 5192744,
+        "estimatedPeakBytes": 8930496,
+        "cells": 5000,
+        "triangles": 4740,
+        "rustMemoryBytes": 2424832,
+        "kernelMemoryBytes": 3538944,
+        "sourceCached": false
+      }
+    },
+    "imported": {
+      "wallMs": 372.70256900000095,
+      "timerTicks": 12,
+      "animationFrames": 5,
+      "longestUITimerGapMs": 239.20000000298023
+    },
+    "convert": {
+      "wallMs": 599.8206429999991,
+      "timerTicks": 106,
+      "animationFrames": 8,
+      "longestUITimerGapMs": 24.799999997019768
+    },
+    "sourceMetrics": {
+      "quality": "preview",
+      "importMs": 0,
+      "deformationMs": 0,
+      "samplingMs": 4.700000002980232,
+      "meshingMs": 26.600000008940697,
+      "totalMs": 31.600000008940697,
+      "sourceBytes": 924704,
+      "evaluatedBytes": 924704,
+      "kernelPeakBytes": 7941776,
+      "estimatedPeakBytes": 27054144,
+      "cells": 24300,
+      "triangles": 20264,
+      "rustMemoryBytes": 6291456,
+      "kernelMemoryBytes": 4718592,
+      "sourceCached": true,
+      "display": "Source NanoVDB 903 KB · Conversion 0 ms · Preview 32 ms · Estimated peak 25.8 MB"
+    },
+    "editPreview": {
+      "wallMs": 950.4540450000022,
+      "timerTicks": 149,
+      "animationFrames": 17,
+      "longestUITimerGapMs": 46.70000000298023
+    },
+    "preview": {
+      "quality": "preview",
+      "importMs": 0,
+      "deformationMs": 699,
+      "samplingMs": 5.399999991059303,
+      "meshingMs": 74.70000000298023,
+      "totalMs": 781,
+      "sourceBytes": 924704,
+      "evaluatedBytes": 525920,
+      "kernelPeakBytes": 12013152,
+      "estimatedPeakBytes": 75322400,
+      "cells": 24300,
+      "triangles": 20088,
+      "rustMemoryBytes": 22806528,
+      "kernelMemoryBytes": 7864320,
+      "sourceCached": true,
+      "surfaceCached": false,
+      "display": "Source NanoVDB 903 KB · Conversion 0 ms · Preview 781 ms · Estimated peak 71.8 MB"
+    },
+    "exported": {
+      "wallMs": 605.953126999997,
+      "timerTicks": 93,
+      "animationFrames": 4,
+      "longestUITimerGapMs": 57
+    },
+    "exportMetrics": {
+      "quality": "export",
+      "importMs": 0,
+      "deformationMs": 261.70000000298023,
+      "samplingMs": 20.799999997019768,
+      "meshingMs": 123.70000000298023,
+      "totalMs": 406.90000000596046,
+      "sourceBytes": 924704,
+      "evaluatedBytes": 920416,
+      "kernelPeakBytes": 14762184,
+      "estimatedPeakBytes": 107650744,
+      "cells": 130050,
+      "triangles": 77452,
+      "rustMemoryBytes": 22806528,
+      "kernelMemoryBytes": 8716288,
+      "sourceCached": true,
+      "surfaceCached": true,
+      "display": "Source NanoVDB 903 KB · Conversion 0 ms · Export 407 ms · Estimated peak 102.7 MB"
+    },
+    "exportedSTL": {
+      "triangles": 77452,
+      "min": [
+        -9.958307266235352,
+        -1.9768224954605103,
+        -11.958559036254883
+      ],
+      "max": [
+        13.955693244934082,
+        1.9758182764053345,
+        11.949233055114746
+      ],
+      "dimensions": [
+        23.914000511169434,
+        3.9526407718658447,
+        23.90779209136963
+      ],
+      "signedVolume": 760.3107796672361,
+      "cutArea": 0,
+      "degenerateTriangles": 0,
+      "nearDegenerateTriangles": 0,
+      "nonManifoldEdges": 0
+    },
+    "topology": {
+      "exactFloatCoordinates": {
+        "nonManifoldEdges": 0,
+        "degenerateTriangles": 0
+      },
+      "weld1eMinus5": {
+        "nonManifoldEdges": 0,
+        "nearDegenerateTriangles": 1
+      }
+    }
+  }
+}

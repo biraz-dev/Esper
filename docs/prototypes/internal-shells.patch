@@ -1,0 +1,517 @@
+diff --git a/scripts/build-volume.mjs b/scripts/build-volume.mjs
+index 369b623..505ac5f 100644
+--- a/scripts/build-volume.mjs
++++ b/scripts/build-volume.mjs
+@@ -69,7 +69,7 @@ try {
+     '-Wl,--strip-all', '-Wl,--max-memory=2147483648', '-Wl,-z,stack-size=1048576',
+     '-Ivendor/nanovdb/include',
+     ...['nv_from_mesh', 'nv_result_size', 'nv_status', 'nv_error', 'nv_peak_bytes',
+-      'nv_sample', 'nv_sample_extended', 'nv_sample_extended_capped', 'nv_alloc', 'nv_free', 'nv_grid_meta'].map(name => `-Wl,--export=${name}`),
++      'nv_sample', 'nv_sample_extended', 'nv_sample_extended_capped', 'nv_from_mesh_masked', 'nv_from_mesh_external', 'nv_internal_triangles', 'nv_alloc', 'nv_free', 'nv_grid_meta'].map(name => `-Wl,--export=${name}`),
+   ];
+   hash.update(JSON.stringify(flags)).update(compiler);
+   const fingerprint = hash.digest('hex');
+diff --git a/scripts/volume-capped-extension.test.mjs b/scripts/volume-capped-extension.test.mjs
+index d4d038d..10162bb 100644
+--- a/scripts/volume-capped-extension.test.mjs
++++ b/scripts/volume-capped-extension.test.mjs
+@@ -28,7 +28,8 @@ geometry.computeBoundingBox();
+ const suzannePositions = repairMesh({ positions: raw }).positions;
+ const extent = Math.max(...geometry.boundingBox.max.clone().sub(geometry.boundingBox.min).toArray());
+ const suzanneSettings = { voxelSize: extent / 96, previewVoxelSize: extent / 48, exportVoxelSize: extent / 48, bandVoxels: 4, memoryLimitMB: 1024 };
+-const suzanneGrid = nano.convert(suzannePositions, suzanneSettings);
++// As the worker converts sources: distances to external triangles only.
++const suzanneGrid = nano.convert(suzannePositions, suzanneSettings, undefined, true);
+ const boxPositions = boxTriangles(.6, .5, .4);
+ const boxSettings = { voxelSize: .6 / 48, previewVoxelSize: .6 / 24, exportVoxelSize: .6 / 24, bandVoxels: 4, memoryLimitMB: 1024 };
+ const boxGrid = nano.convert(boxPositions, boxSettings);
+@@ -146,3 +147,35 @@ test('export quality and forced exact recomputation also stay byte identical', (
+   const metrics = assertIdentical('minimal slack', [volume('a-suzanne'), sphere('b-ball', 1, -.75, .1)], { extensionSlack: 1e-9 });
+   assert(metrics.extensionRecomputed > 0, 'Minimal slack must exercise the exact stencil recomputation.');
+ });
++
++// Connected shells of the output, welded by position; negative signed volume marks a sealed cavity.
++function cavities(buffers) {
++  const position = [], corners = [];
++  for (const buffer of buffers) {
++    const base = position.length / 3;
++    for (let i = 0; i < buffer.vertices.length; i += 6) position.push(buffer.vertices[i], buffer.vertices[i + 1], buffer.vertices[i + 2]);
++    for (const i of buffer.index ?? Uint32Array.from({ length: buffer.vertices.length / 6 }, (_, k) => k)) corners.push(base + i);
++  }
++  const weld = new Map(), id = Int32Array.from({ length: position.length / 3 }, (_, i) => {
++    const key = `${position[i * 3]},${position[i * 3 + 1]},${position[i * 3 + 2]}`;
++    if (!weld.has(key)) weld.set(key, weld.size); return weld.get(key); });
++  const parent = Int32Array.from({ length: weld.size }, (_, i) => i), find = x => { while (parent[x] !== x) x = parent[x] = parent[parent[x]]; return x; };
++  for (let t = 0; t < corners.length; t += 3) { const a = find(id[corners[t]]); parent[find(id[corners[t + 1]])] = a; parent[find(id[corners[t + 2]])] = a; }
++  const volume = new Map();
++  for (let t = 0; t < corners.length; t += 3) {
++    const [a, b, c] = [0, 1, 2].map(k => position.slice(corners[t + k] * 3, corners[t + k] * 3 + 3)), root = find(id[corners[t]]);
++    volume.set(root, (volume.get(root) ?? 0) + (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6);
++  }
++  return [...volume.values()].filter(v => v < 0).length;
++}
++
++test('a soft cut near Suzanne\'s eye seals no bubble along internal shells', () => {
++  // Eye-socket caps and eyeball backs lie inside the union; distances to them
++  // used to carve a groove ring and seal a cavity at this pose and blend.
++  const internal = nano.internalTriangles(suzannePositions);
++  assert(internal.some(Boolean), 'Suzanne has internal triangles to exclude.');
++  const cut = [volume('a-suzanne', new Matrix4(), .1), sphere('b-cut', .15, .257, .17, .62, .1, 'subtract')];
++  const buffers = executeVolumeJob(rust, nano, job(cut)).filter(buffer => buffer.vertices.length);
++  assert.equal(cavities(buffers), 0);
++  assertIdentical('soft cut near the eye', cut);
++});
+diff --git a/src/volume-kernel.ts b/src/volume-kernel.ts
+index a86e092..4ea2f21 100644
+--- a/src/volume-kernel.ts
++++ b/src/volume-kernel.ts
+@@ -6,13 +6,16 @@ export interface VolumeKernel {
+   nv_alloc(bytes: number): number;
+   nv_free(pointer: number, bytes: number): void;
+   nv_from_mesh(positions: number, triangles: number, voxelSize: number, bandVoxels: number, maxBytes: number): number;
++  nv_from_mesh_masked?(positions: number, triangles: number, voxelSize: number, bandVoxels: number, maxBytes: number, internal: number): number;
++  nv_from_mesh_external?(positions: number, triangles: number, voxelSize: number, bandVoxels: number, maxBytes: number): number;
++  nv_internal_triangles?(positions: number, triangles: number, internal: number): number;
+   nv_result_size(): number;
+   nv_status(): number;
+   nv_error(): number;
+   nv_peak_bytes(): number;
+   nv_sample(grid: number, gridBytes: number, positions: number, count: number, output: number): number;
+   nv_sample_extended(grid: number, gridBytes: number, triangles: number, triangleCount: number, positions: number, count: number, output: number, maxBytes: number): number;
+-  nv_sample_extended_capped?(grid: number, gridBytes: number, triangles: number, triangleCount: number, positions: number, count: number, output: number, maxBytes: number, caps: number, negativeCap: number): number;
++  nv_sample_extended_capped?(grid: number, gridBytes: number, triangles: number, triangleCount: number, positions: number, count: number, output: number, maxBytes: number, caps: number, negativeCap: number, internal: number): number;
+   nv_grid_meta(grid: number, gridBytes: number, output: number): number;
+ }
+ 
+@@ -36,22 +39,42 @@ export function createVolumeKernel(wasm: VolumeKernel) {
+   return {
+     get memoryBytes() { return wasm.memory.buffer.byteLength; },
+     get peakBytes() { return Number(wasm.nv_peak_bytes()); },
+-    convert(positions: Float32Array, settings: VolumeSettings): Uint8Array {
++    // Triangles inside the solid union (1 per triangle), or undefined when this
++    // kernel cannot classify; see nv_internal_triangles.
++    internalTriangles(positions: Float32Array): Uint8Array | undefined {
++      if (!wasm.nv_internal_triangles || !positions.length || positions.length % 9) return undefined;
++      const count = positions.length / 9, pointer = allocate(positions.byteLength);
++      let mask = 0;
++      try {
++        mask = allocate(count);
++        new Float32Array(wasm.memory.buffer, pointer, positions.length).set(positions);
++        if (wasm.nv_internal_triangles(pointer, count, mask)) throw error();
++        return new Uint8Array(wasm.memory.buffer, mask, count).slice();
++      } finally { wasm.nv_free(pointer, positions.byteLength); if (mask) wasm.nv_free(mask, count); }
++    },
++    // With `internal`, distances come from the other triangles only; with
++    // `external`, the kernel classifies internal triangles itself.
++    convert(positions: Float32Array, settings: VolumeSettings, internal?: Uint8Array, external = false): Uint8Array {
+       if (!positions.length || positions.length % 9 || !positions.every(Number.isFinite)) throw new Error('Choose a finite, closed triangle mesh.');
+       // The allowance covers several JS/WASM heaps. Each native WASM32 call
+       // stays below two GiB; passing four GiB through size_t would wrap to zero.
+       const limit = Math.floor(Math.min(settings.memoryLimitMB, MAX_NATIVE_VOLUME_MB) * 1024 * 1024);
+       if (!Number.isFinite(limit) || limit <= 0) throw new Error('Choose a positive volume RAM allowance.');
++      const masked = !!internal && internal.length === positions.length / 9 && !!wasm.nv_from_mesh_masked;
+       const pointer = allocate(positions.byteLength);
+-      let result = 0, bytes = 0;
++      let result = 0, bytes = 0, mask = 0;
+       try {
+         new Float32Array(wasm.memory.buffer, pointer, positions.length).set(positions);
+-        result = wasm.nv_from_mesh(pointer, positions.length / 9, settings.voxelSize, settings.bandVoxels, limit);
++        if (masked) { mask = allocate(internal!.length); new Uint8Array(wasm.memory.buffer, mask, internal!.length).set(internal!); }
++        result = masked ? wasm.nv_from_mesh_masked!(pointer, positions.length / 9, settings.voxelSize, settings.bandVoxels, limit, mask)
++          : external && wasm.nv_from_mesh_external ? wasm.nv_from_mesh_external(pointer, positions.length / 9, settings.voxelSize, settings.bandVoxels, limit)
++          : wasm.nv_from_mesh(pointer, positions.length / 9, settings.voxelSize, settings.bandVoxels, limit);
+         bytes = wasm.nv_result_size();
+         if (!result || !bytes || wasm.nv_status()) throw error();
+         return new Uint8Array(wasm.memory.buffer, result, bytes).slice();
+       } finally {
+         if (result && bytes) wasm.nv_free(result, bytes);
++        if (mask) wasm.nv_free(mask, internal!.length);
+         wasm.nv_free(pointer, positions.byteLength);
+       }
+     },
+@@ -80,13 +103,14 @@ export function createVolumeKernel(wasm: VolumeKernel) {
+     // for every negative sample, bound far-field queries; see
+     // nv_sample_extended_capped. Kernels without that export answer exactly,
+     // which every cap contract also accepts.
+-    sampleExtended(grid: Uint8Array, positions: Float32Array, triangles: Float32Array, memoryLimitMB = 128, caps?: Float32Array, negativeCap = NaN): Float32Array {
++    sampleExtended(grid: Uint8Array, positions: Float32Array, triangles: Float32Array, memoryLimitMB = 128, caps?: Float32Array, negativeCap = NaN, internal?: Uint8Array): Float32Array {
+       if (positions.length % 3) throw new Error('Volume sample positions must be XYZ triples.');
+       if (!triangles.length || triangles.length % 9) throw new Error('Distance extension requires complete source triangles.');
+       const count = positions.length / 3;
+       if (!count) return new Float32Array();
+       if (caps && caps.length !== count) throw new Error('Distance caps must supply one value per sample point.');
+-      const capped = (!!caps || !Number.isNaN(negativeCap)) && !!wasm.nv_sample_extended_capped;
++      const masked = !!internal && internal.length === triangles.length / 9;
++      const capped = (!!caps || !Number.isNaN(negativeCap) || masked) && !!wasm.nv_sample_extended_capped;
+       const limit = (Number.isFinite(memoryLimitMB) ? Math.max(0, Math.min(MAX_NATIVE_VOLUME_MB, memoryLimitMB)) : 128) * 1024 * 1024;
+       // One native call builds one BVH for all samples. Account for its working
+       // storage before uploading, rather than rebuilding a BVH per 16K batch.
+@@ -94,14 +118,15 @@ export function createVolumeKernel(wasm: VolumeKernel) {
+       if (count > 16 * 1024 * 1024 || triangles.length / 9 > 1_000_000 || workingBytes > limit)
+         throw new Error(`Distance extension exceeds the ${Math.floor(limit / 1024 ** 2)} MiB CPU budget. Lower detail, increase RAM allowance, or use a smaller mesh.`);
+       const source = upload(grid);
+-      let mesh = 0, points = 0, values = 0, bounds = 0;
++      let mesh = 0, points = 0, values = 0, bounds = 0, mask = 0;
+       try {
+         mesh = allocate(triangles.byteLength); points = allocate(positions.byteLength); values = allocate(count * 4);
+         new Float32Array(wasm.memory.buffer, mesh, triangles.length).set(triangles);
+         new Float32Array(wasm.memory.buffer, points, positions.length).set(positions);
+         if (capped) {
+           if (caps) { bounds = allocate(count * 4); new Float32Array(wasm.memory.buffer, bounds, count).set(caps); }
+-          if (wasm.nv_sample_extended_capped!(source, grid.byteLength, mesh, triangles.length / 9, points, count, values, limit, bounds, negativeCap)) throw error();
++          if (masked) { mask = allocate(internal!.length); new Uint8Array(wasm.memory.buffer, mask, internal!.length).set(internal!); }
++          if (wasm.nv_sample_extended_capped!(source, grid.byteLength, mesh, triangles.length / 9, points, count, values, limit, bounds, negativeCap, mask)) throw error();
+         } else if (wasm.nv_sample_extended(source, grid.byteLength, mesh, triangles.length / 9, points, count, values, limit)) throw error();
+         return new Float32Array(wasm.memory.buffer, values, count).slice();
+       } finally {
+@@ -109,6 +134,7 @@ export function createVolumeKernel(wasm: VolumeKernel) {
+         if (points) wasm.nv_free(points, positions.byteLength);
+         if (values) wasm.nv_free(values, count * 4);
+         if (bounds) wasm.nv_free(bounds, count * 4);
++        if (mask) wasm.nv_free(mask, internal!.length);
+         wasm.nv_free(source, grid.byteLength);
+       }
+     },
+diff --git a/src/volume.ts b/src/volume.ts
+index c03b556..26b7c78 100644
+--- a/src/volume.ts
++++ b/src/volume.ts
+@@ -33,7 +33,7 @@ type Grid = { bounds: THREE.Box3; dims: [number, number, number]; count: number;
+ type Prepared = {
+   descriptor: Descriptor; matrix: THREE.Matrix4; inverse: THREE.Matrix4; scale: number;
+   localBounds: THREE.Box3; bounds: THREE.Box3; grid?: Uint8Array; settings?: VolumeSettings;
+-  result?: VolumeResult; triangles?: Float32Array; band?: number; evaluate?: (x: number, y: number, z: number) => number;
++  result?: VolumeResult; triangles?: Float32Array; internal?: Uint8Array; band?: number; evaluate?: (x: number, y: number, z: number) => number;
+ };
+ const now = () => performance.now();
+ const empty = (id: string): SDFBuffer => ({ id, vertices: new Float32Array(), index: null, limited: false });
+@@ -55,8 +55,40 @@ function workingBytes(rust: VolumeMesherWasm, nano: VolumeCPU, retained: Retaine
+   return bytes;
+ }
+ 
++// Internal triangles (eye-socket caps, eyeball backs) lie inside the union.
++// Distances to them carve phantom grooves and seal bubbles under smooth cuts,
++// so grids and far-field queries measure distance to the external triangles
++// only; the inside/outside winding still uses all. Classification is per
++// mesh, not per pose: jobs bring fresh copies of the same triangles, so the
++// cache matches contents, confirmed byte for byte after a hash lookup.
++type Shells = { positions: Float32Array; internal: Uint8Array };
++const shellCache = new Map<string, Shells>(), SHELL_CACHE_LIMIT = 64 * 1024 * 1024;
++function shells(nano: VolumeCPU, positions: Float32Array): Shells {
++  const bits = new Uint32Array(positions.buffer, positions.byteOffset, positions.length);
++  let a = 2166136261, b = 0x9747b28c;
++  for (let i = 0; i < bits.length; i++) { a = Math.imul(a ^ bits[i], 16777619); b = Math.imul(b ^ bits[i], 2246822507) ^ (b >>> 15); }
++  const key = `${positions.length}:${a >>> 0}:${b >>> 0}`, hit = shellCache.get(key);
++  if (hit && sameBits(hit.positions, positions)) { shellCache.delete(key); shellCache.set(key, hit); return hit; }
++  const entry = { positions: positions.slice(), internal: nano.internalTriangles(positions) ?? new Uint8Array(positions.length / 9) };
++  const bytes = (entry: Shells) => entry.positions.byteLength + entry.internal.byteLength;
++  if (bytes(entry) <= SHELL_CACHE_LIMIT) {
++    shellCache.set(key, entry);
++    let total = 0; for (const value of shellCache.values()) total += bytes(value);
++    for (const [oldest, value] of shellCache) { if (total <= SHELL_CACHE_LIMIT) break; total -= bytes(value); shellCache.delete(oldest); }
++  }
++  return entry;
++}
++function sameBits(a: Float32Array, b: Float32Array) {
++  if (a.length !== b.length) return false;
++  const x = new Uint32Array(a.buffer, a.byteOffset, a.length), y = new Uint32Array(b.buffer, b.byteOffset, b.length);
++  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
++  return true;
++}
++
++// Source meshes may carry internal shells; mesher output never does, so only
++// sources are classified (inside the conversion, sharing its working memory).
+ function convert(rust: VolumeMesherWasm, nano: VolumeCPU, positions: Float32Array, settings: VolumeSettings,
+-  retained: Retained, budget: number, extra: ArrayBufferView[] = []) {
++  retained: Retained, budget: number, extra: ArrayBufferView[] = [], source = false) {
+   const remaining = budget - workingBytes(rust, nano, retained, [positions, ...extra]);
+   // Native conversion bounds its input/BVH/tree working data. Leave equal room
+   // for heap growth and the returned JS grid instead of allocating every source
+@@ -64,7 +96,7 @@ function convert(rust: VolumeMesherWasm, nano: VolumeCPU, positions: Float32Arra
+   const limit = Math.min(settings.memoryLimitMB * 1024 * 1024, Math.floor(remaining / 2), MAX_NATIVE_VOLUME_MB * 1024 * 1024);
+   const minimum = positions.byteLength + positions.length / 9 * 512 + 2 * 1024 * 1024;
+   if (limit < minimum) throw budgetError(budget);
+-  const grid = nano.convert(positions, { ...settings, memoryLimitMB: limit / (1024 * 1024) });
++  const grid = nano.convert(positions, { ...settings, memoryLimitMB: limit / (1024 * 1024) }, undefined, source);
+   retained.add(grid.buffer);
+   if (workingBytes(rust, nano, retained, extra) > budget) throw budgetError(budget);
+   return grid;
+@@ -211,7 +243,7 @@ function prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descriptor
+   const matrix = new THREE.Matrix4().fromArray(descriptor.matrix);
+   if (!matrix.elements.every(Number.isFinite) || Math.abs(matrix.determinant()) < 1e-15) throw new Error('A volume/SDF object has a singular or nonfinite transform.');
+   const inverse = matrix.clone().invert(), scale = sdfDistanceScale(inverse);
+-  let localBounds: THREE.Box3, grid: Uint8Array | undefined, settings: VolumeSettings | undefined, result: VolumeResult | undefined, triangles: Float32Array | undefined;
++  let localBounds: THREE.Box3, grid: Uint8Array | undefined, settings: VolumeSettings | undefined, result: VolumeResult | undefined, triangles: Float32Array | undefined, internal: Uint8Array | undefined;
+   if (descriptor.volume) {
+     const volume = descriptor.volume;
+     if (volume.unsupported?.length) throw new Error(`NanoVDB experiment supports Field deformers only. Remove or disable: ${volume.unsupported.join(', ')}.`);
+@@ -221,11 +253,12 @@ function prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descriptor
+       rustMemoryBytes: 0, kernelMemoryBytes: 0, sourceCached: !!volume.source.grid };
+     const start = now();
+     const shared = sources.get(volume.source.key);
+-    const source = shared ?? volume.source.grid ?? convert(rust, nano, volume.source.positions, settings, retained, budget);
++    const source = shared ?? volume.source.grid ?? convert(rust, nano, volume.source.positions, settings, retained, budget, [], true);
+     sources.set(volume.source.key, source); retained.add(source.buffer);
+     metrics.sourceCached ||= !!shared;
+     metrics.importMs = now() - start; metrics.sourceBytes = source.byteLength;
+     localBounds = meshBounds(volume.source.positions); grid = source; triangles = volume.source.positions;
++    internal = shells(nano, triangles).internal;
+     if (volume.fields.length) {
+       const surfaceKey = JSON.stringify([volume.source.key, settings.voxelSize, settings.bandVoxels]);
+       const evaluationKey = JSON.stringify([surfaceKey, settings, quality, descriptor.matrix, volume.fields]);
+@@ -273,7 +306,7 @@ function prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descriptor
+   }
+   const meta = grid ? nano.meta(grid) : undefined;
+   const band = meta ? Math.max(0, meta[7] - meta[6]) * scale : undefined;
+-  return { descriptor, matrix, inverse, scale, localBounds, bounds: localBounds.clone().applyMatrix4(matrix), grid, settings, result, triangles, band, evaluate: grid ? undefined : primitiveEvaluator(descriptor.kind, descriptor.parameters) };
++  return { descriptor, matrix, inverse, scale, localBounds, bounds: localBounds.clone().applyMatrix4(matrix), grid, settings, result, triangles, internal, band, evaluate: grid ? undefined : primitiveEvaluator(descriptor.kind, descriptor.parameters) };
+ }
+ 
+ // Shared CPU formulas mirror the versioned Rust primitive records.
+@@ -288,7 +321,7 @@ function distances(nano: VolumeCPU, shape: Prepared, grid: Grid, blend = 0, memo
+   // NanoVDB stores a saturated narrow band. Smooth Booleans may need true
+   // distances beyond it; extend those queries from the preserved CPU triangles.
+   const values = shape.grid ? extendsBeyondBand(shape, blend)
+-    ? nano.sampleExtended(shape.grid, points, shape.triangles!, memoryLimitMB, caps, interior) : nano.sample(shape.grid, points)
++    ? nano.sampleExtended(shape.grid, points, shape.triangles!, memoryLimitMB, caps, interior, shape.internal) : nano.sample(shape.grid, points)
+     : new Float32Array(points.length / 3);
+   for (let i = 0; i < values.length; i++) values[i] = (shape.grid ? values[i]
+     : shape.evaluate!(points[i * 3], points[i * 3 + 1], points[i * 3 + 2])) * shape.scale;
+diff --git a/volume/cpu.cpp b/volume/cpu.cpp
+index 2e93257..381b1bc 100644
+--- a/volume/cpu.cpp
++++ b/volume/cpu.cpp
+@@ -279,6 +279,31 @@ const NanoGrid* checkedGrid(const void* data,size_t bytes) {
+     return grid;
+ }
+ 
++// A triangle whose faces both border solid interior, at its center and three
++// points pulled toward it, lies inside the union: eye-socket caps, eyeball
++// backs. Distances to it would carve phantom grooves under smooth operators,
++// so callers may measure distance to the other triangles only; the winding
++// sign always uses every triangle. Partially internal triangles are kept.
++void classifyInternal(const BVH& all,const std::vector<Triangle>& triangles,const Box& bounds,unsigned char* internal) {
++    const Vec extent=bounds.max-bounds.min;
++    const double offset=1e-4*std::sqrt(dot(extent,extent));
++    std::vector<Crossing> hits;
++    const auto inside=[&](Vec p) {
++        all.scanline(p.x+offset*1.414213562e-3,p.y+offset*1.732050808e-3,hits);
++        int winding=0;
++        for(const auto& hit:hits) if(hit.z<p.z) winding+=hit.winding;
++        return winding!=0;
++    };
++    for(size_t i=0;i<triangles.size();++i) {
++        const Triangle& t=triangles[i];
++        Vec normal=cross(t.b-t.a,t.c-t.a); normal=normal*(1.0/std::sqrt(dot(normal,normal)));
++        const Vec probes[4]={t.center,(t.a+t.center)*.5,(t.b+t.center)*.5,(t.c+t.center)*.5};
++        bool hidden=true;
++        for(const Vec& p:probes) if(!inside(p+normal*offset) || !inside(p-normal*offset)) { hidden=false; break; }
++        internal[i]=hidden;
++    }
++}
++
+ } // namespace
+ 
+ extern "C" {
+@@ -304,6 +329,25 @@ void nv_free(void* pointer,size_t /* bytes */) {
+ }
+ 
+ void* nv_from_mesh(const float* xyz,size_t triangle_count,float voxel_size,int band_voxels,size_t max_bytes) {
++    return nv_from_mesh_masked(xyz,triangle_count,voxel_size,band_voxels,max_bytes,nullptr);
++}
++
++namespace { void* fromMesh(const float*,size_t,float,int,size_t,const unsigned char*,bool); }
++
++void* nv_from_mesh_masked(const float* xyz,size_t triangle_count,float voxel_size,int band_voxels,size_t max_bytes,
++                          const unsigned char* internal) {
++    return fromMesh(xyz,triangle_count,voxel_size,band_voxels,max_bytes,internal,false);
++}
++
++void* nv_from_mesh_external(const float* xyz,size_t triangle_count,float voxel_size,int band_voxels,size_t max_bytes) {
++    return fromMesh(xyz,triangle_count,voxel_size,band_voxels,max_bytes,nullptr,true);
++}
++
++} // extern "C"
++
++namespace {
++void* fromMesh(const float* xyz,size_t triangle_count,float voxel_size,int band_voxels,size_t max_bytes,
++               const unsigned char* internal,bool classify) {
+     clearError(); resultBytes=0; peakBytes=liveBytes;
+     const size_t limit=std::min(max_bytes,kKernelLimit);
+     if(!xyz || !triangle_count || !std::isfinite(voxel_size) || voxel_size<1.0/std::numeric_limits<float>::max() ||
+@@ -346,7 +390,13 @@ void* nv_from_mesh(const float* xyz,size_t triangle_count,float voxel_size,int b
+             fail(1,"Voxel bounds exceed the Float32 coordinate range."); return nullptr;
+         }
+     }
+-    BVH bvh(triangles);
++    BVH all(triangles);
++    std::vector<unsigned char> classified;
++    if(classify) { classified.resize(triangles.size()); classifyInternal(all,triangles,bounds,classified.data()); internal=classified.data(); }
++    std::vector<Triangle> external;
++    if(internal) for(size_t i=0;i<triangles.size();++i) if(!internal[i]) external.push_back(triangles[i]);
++    // Winding uses every triangle; distance uses external ones when a mask is given.
++    BVH bvh(external.empty() ? triangles : external);
+     BuildGrid source(static_cast<float>(band),"Esper CPU mesh SDF",nanovdb::GridClass::LevelSet);
+     source.setTransform(voxel,nanovdb::Vec3d(origin.x,origin.y,origin.z));
+     auto accessor=source.getAccessor();
+@@ -360,10 +410,10 @@ void* nv_from_mesh(const float* xyz,size_t triangle_count,float voxel_size,int b
+     // not general intersection repair or exact union-boundary redistancing.
+     for(int x=0;x<dimensions[0];++x) for(int y=0;y<dimensions[1];++y) {
+         const double px=origin.x+x*voxel,py=origin.y+y*voxel;
+-        bvh.scanline(px+voxel*1.414213562e-7,py+voxel*1.732050808e-7,hits);
++        all.scanline(px+voxel*1.414213562e-7,py+voxel*1.732050808e-7,hits);
+         const auto balanced=[&]() { int total=0; for(const auto& hit:hits) total+=hit.winding; return total==0; };
+         if(!balanced()) {
+-            bvh.scanline(px+voxel*2.236067977e-7,py+voxel*2.645751311e-7,hits);
++            all.scanline(px+voxel*2.236067977e-7,py+voxel*2.645751311e-7,hits);
+             if(!balanced()) { fail(1,"Ambiguous mesh crossings; check for intersecting or touching surfaces."); return nullptr; }
+         }
+         size_t crossing=0;
+@@ -392,6 +442,9 @@ void* nv_from_mesh(const float* xyz,size_t triangle_count,float voxel_size,int b
+     resultBytes=bytes;
+     return result;
+ }
++} // namespace
++
++extern "C" {
+ 
+ size_t nv_result_size() { return resultBytes; }
+ int nv_status() { return status; }
+@@ -435,12 +488,12 @@ int nv_sample(const void* data,size_t bytes,const float* points,size_t count,flo
+ 
+ int nv_sample_extended(const void* data,size_t bytes,const float* xyz,size_t triangle_count,
+                        const float* points,size_t count,float* output,size_t max_bytes) {
+-    return nv_sample_extended_capped(data,bytes,xyz,triangle_count,points,count,output,max_bytes,nullptr,NAN);
++    return nv_sample_extended_capped(data,bytes,xyz,triangle_count,points,count,output,max_bytes,nullptr,NAN,nullptr);
+ }
+ 
+ int nv_sample_extended_capped(const void* data,size_t bytes,const float* xyz,size_t triangle_count,
+                               const float* points,size_t count,float* output,size_t max_bytes,const float* caps,
+-                              float negative_cap) {
++                              float negative_cap,const unsigned char* internal) {
+     clearError();
+     const size_t limit=std::min(max_bytes,kKernelLimit);
+     if(liveBytes>limit) return fail(2,"Distance extension exceeds the requested CPU memory budget.");
+@@ -471,7 +524,9 @@ int nv_sample_extended_capped(const void* data,size_t bytes,const float* xyz,siz
+     std::vector<Triangle> triangles;
+     Box bounds;
+     if(!readMesh(xyz,triangle_count,triangles,bounds)) return status;
+-    const BVH bvh(triangles);
++    std::vector<Triangle> external;
++    if(internal) for(size_t i=0;i<triangles.size();++i) if(!internal[i]) external.push_back(triangles[i]);
++    const BVH bvh(external.empty() ? triangles : external);
+     for(size_t i=0;i<count;++i) if(needed(i)) {
+         const float* p=points+i*3;
+         const double distance=bvh.distance({p[0],p[1],p[2]},bound(i));
+@@ -482,6 +537,18 @@ int nv_sample_extended_capped(const void* data,size_t bytes,const float* xyz,siz
+     return 0;
+ }
+ 
++int nv_internal_triangles(const float* xyz,size_t triangle_count,unsigned char* internal) {
++    clearError();
++    if(!xyz || !triangle_count || !internal) return fail(1,"Classification requires a closed mesh and an output mask.");
++    if(triangle_count>kTriangleLimit) return fail(2,"Mesh exceeds the CPU triangle limit.");
++    std::vector<Triangle> triangles;
++    Box bounds;
++    if(!readMesh(xyz,triangle_count,triangles,bounds)) return status;
++    const BVH all(triangles);
++    classifyInternal(all,triangles,bounds,internal);
++    return 0;
++}
++
+ int nv_grid_meta(const void* data,size_t bytes,float* output) {
+     clearError();
+     const NanoGrid* grid=checkedGrid(data,bytes);
+diff --git a/volume/cpu.h b/volume/cpu.h
+index 64b8f5c..8e4927b 100644
+--- a/volume/cpu.h
++++ b/volume/cpu.h
+@@ -18,6 +18,17 @@ void nv_free(void* pointer, size_t bytes);
+ // be globally reversed. Shared vertices must have identical Float32 positions.
+ void* nv_from_mesh(const float* xyz, size_t triangle_count, float voxel_size,
+                    int band_voxels, size_t max_bytes);
++// As nv_from_mesh, measuring distance only to triangles whose mask byte is 0
++// (internal may be null); the inside/outside winding still uses every triangle.
++void* nv_from_mesh_masked(const float* xyz, size_t triangle_count, float voxel_size,
++                          int band_voxels, size_t max_bytes, const unsigned char* internal);
++// As nv_from_mesh_masked with the mask from nv_internal_triangles, computed
++// inside the conversion from its own parsed mesh and BVH.
++void* nv_from_mesh_external(const float* xyz, size_t triangle_count, float voxel_size,
++                            int band_voxels, size_t max_bytes);
++// Marks triangles lying inside the solid union (both faces border interior),
++// such as eye-socket caps. Partially internal triangles stay 0.
++int nv_internal_triangles(const float* xyz, size_t triangle_count, unsigned char* internal);
+ size_t nv_result_size(void);
+ int nv_status(void); // 0 success; 1 invalid input; 2 resource limit; 3 open/nonmanifold mesh
+ const char* nv_error(void);
+@@ -41,10 +52,12 @@ int nv_sample_extended(const void* grid, size_t grid_bytes, const float* triangl
+ // point for positive samples (may be null) and one for all negative samples.
+ // A saturated sample returns its sign times min(exact distance, cap); with a
+ // cap at or below zero it keeps its stored band value. Near-surface samples
+-// are unchanged. NaN means no cap.
++// are unchanged. NaN means no cap. A nonzero internal[i] (may be null) leaves
++// triangle i out of the distance search, as in nv_from_mesh_masked.
+ int nv_sample_extended_capped(const void* grid, size_t grid_bytes, const float* triangles_xyz,
+                               size_t triangle_count, const float* points_xyz, size_t point_count,
+-                              float* output, size_t max_bytes, const float* caps, float negative_cap);
++                              float* output, size_t max_bytes, const float* caps, float negative_cap,
++                              const unsigned char* internal);
+ 
+ // [active world bbox minimum XYZ, maximum XYZ, voxel size, band distance].
+ int nv_grid_meta(const void* grid, size_t grid_bytes, float* output8);
+diff --git a/volume/cpu.test.cpp b/volume/cpu.test.cpp
+index 2a30010..eed3edc 100644
+--- a/volume/cpu.test.cpp
++++ b/volume/cpu.test.cpp
+@@ -59,22 +59,22 @@ int main() {
+     const float caps[]={.1f,.1f,.1f,.1f,10,.1f,.1f,.1f,.1f}, low[]={9,9,9,9,.5f,9,9,9,9};
+     const float zero[]={9,9,9,9,0,9,9,9,9}, none[]={NAN,NAN,NAN,NAN,NAN,NAN,NAN,NAN,NAN};
+     float capped[9];
+-    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,caps,NAN)==0);
++    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,caps,NAN,nullptr)==0);
+     for(int i=0;i<9;++i) near(capped[i],i==4 ? 10 : extended[i]);
+-    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,low,NAN)==0);
++    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,low,NAN,nullptr)==0);
+     for(int i=0;i<9;++i) near(capped[i],i==4 ? .5f : extended[i]);
+-    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,zero,NAN)==0);
++    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,zero,NAN,nullptr)==0);
+     for(int i=0;i<9;++i) near(capped[i],i==4 ? 1 : extended[i]);
+-    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,none,NAN)==0);
++    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,none,NAN,nullptr)==0);
+     for(int i=0;i<9;++i) near(capped[i],extended[i]);
+     // Saturated negative samples share one cap: the box center lies 3 inside.
+-    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,nullptr,.5f)==0);
++    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,nullptr,.5f,nullptr)==0);
+     for(int i=0;i<9;++i) near(capped[i],i==0 ? -.5f : extended[i]);
+-    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,nullptr,0)==0);
++    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,nullptr,0,nullptr)==0);
+     for(int i=0;i<9;++i) near(capped[i],i==0 ? -1 : extended[i]);
+-    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,caps,10)==0);
++    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,128*1024*1024,caps,10,nullptr)==0);
+     for(int i=0;i<9;++i) near(capped[i],i==4 ? 10 : extended[i]);
+-    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,0,caps,NAN)==2);
++    assert(nv_sample_extended_capped(data,bytes,xyz.data(),12,points,9,capped,0,caps,NAN,nullptr)==2);
+     assert(nv_sample(data,bytes,points,9,distances)==0);
+     for(int i=0;i<9;++i) near(distances[i],expected[i]); // Stored grid is unchanged.
+ 
+@@ -125,6 +125,20 @@ int main() {
+         if(!reversed) assert(overlap==unchanged);
+         for(size_t i=0;i<overlap.size();i+=9) for(int a=0;a<3;++a) std::swap(overlap[i+3+a],overlap[i+6+a]);
+     }
++    // The first box's +x face lies inside the second box: internal. Its -x face
++    // is on the outer surface. Triangles 10-11 and 8-9 of boxMesh.
++    {
++        auto pair=unitBox(0,0), other=unitBox(1,.5f,1.5f);
++        pair.insert(pair.end(),other.begin(),other.end());
++        unsigned char internal[24];
++        assert(nv_internal_triangles(pair.data(),24,internal)==0);
++        assert(internal[10] && internal[11] && !internal[8] && !internal[9]);
++        void* masked=nv_from_mesh_masked(pair.data(),24,.125f,4,128*1024*1024,internal); assert(masked);
++        const float probe[]={.95f,0,0}; float value;
++        assert(nv_sample(masked,nv_result_size(),probe,1,&value)==0);
++        assert(value<-.04f); // Inside, and no longer pulled to zero by the buried face at x=1.
++        nv_free(masked,nv_result_size());
++    }
+     // Opposite-wound cavities also survive a rotated inner shell.
+     nested=boxMesh(); cavity=boxMesh();
+     const double cosine=std::cos(.31),sine=std::sin(.31);

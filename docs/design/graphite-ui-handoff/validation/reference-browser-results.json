@@ -1,0 +1,7 @@
+{
+  "result": "NOT_RUN",
+  "reason": "No local Chromium executable; standard Playwright download failed before browser launch.",
+  "completed": ["HTML script syntax", "unique static HTML IDs", "offline asset structure"],
+  "notCompleted": ["Rendered browser layout inspection", "reference browser interaction checks", "application/WebGL integration"],
+  "next": "Run tools/check-reference.cjs in an environment with Playwright and Chromium; then run application acceptance separately."
+}

@@ -1,0 +1,128 @@
+{
+  "repository": "https://github.com/biraz-dev/Esper",
+  "commit": "",
+  "date": "2026-11-05",
+  "scope": "Registered commands and keyboard entries, plus identified contextual actions. Numeric property fields remain text-labelled. Concepts are not implementation evidence.",
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "9395f4d892524021156b14d9819267b33e3eda0a88a7f2f886f7a0bf51faeeb0"
+    },
+    {
+      "path": "package.json",
+      "sha256": "077f40db6781ef1e6b5fd9d04c58965902e77d5637a522c4db68c26f255deeb1"
+    },
+    {
+      "path": "src/alignment-controls.ts",
+      "sha256": "e749c9d5a695238263ad067685fd9e115ec4768c379d98c7c58d0211fa1925a0"
+    },
+    {
+      "path": "src/channels.ts",
+      "sha256": "9b581fd8a22553ae8eeb9077ec64d2218a9d9b033d2c0297cd4b69b7d004eeed"
+    },
+    {
+      "path": "src/commands.ts",
+      "sha256": "94ce3fd741a4b3aa654f500ac109abf7d5976a59517b5d5e6665bb53cdc9ad9f"
+    },
+    {
+      "path": "src/contour-dialog.ts",
+      "sha256": "5546c24937a6a9e802ba619feb4fca82ca785e1d620a613fe03a466170e1ee38"
+    },
+    {
+      "path": "src/curve-editor.ts",
+      "sha256": "73fe960ac3601f07064793f2a991f4ff99ae48ff0283536eb93ff2d5df19746d"
+    },
+    {
+      "path": "src/customize.ts",
+      "sha256": "550492d4d62b73c75a97deb39085f30eb01bff978d0a5ac669401a747ab927ab"
+    },
+    {
+      "path": "src/hollower-panel.ts",
+      "sha256": "02deb021691959d607b3328cb995691aba8f8403c36f2fe14bcc154564c759b1"
+    },
+    {
+      "path": "src/hotkeys.ts",
+      "sha256": "a9921d63007cdedf0b65dacb0d3a02e22f193f06bc79011d2cc138aeb735479b"
+    },
+    {
+      "path": "src/index.html.in",
+      "sha256": "68d8aff7d9c713f302e75141ff7ffb05f734c16510ff706e8708ae3ad39838f1"
+    },
+    {
+      "path": "src/inspector.ts",
+      "sha256": "c542a7deaaadcfec0c23d19b7bd28c4aaeefa91197541c670c2757bc87267f94"
+    },
+    {
+      "path": "src/interface-config.ts",
+      "sha256": "36842d30650898f5ba22ed6e18a7dd9e38cb567e26771c98e476ab91a8f8a12d"
+    },
+    {
+      "path": "src/layout-editor.css",
+      "sha256": "9023d0c9924df9e8ce1917283543739fa256ed4ef60dca28c8e189040a5cf1b3"
+    },
+    {
+      "path": "src/layout-editor.ts",
+      "sha256": "388f573aa2bbf28c5a6e2170ce0c586d5bdc8f451e44ee6ad768f6c114711dc4"
+    },
+    {
+      "path": "src/main.ts",
+      "sha256": "d84c9221512c11535b2d44884920f242474b0e87382af30ed957902a3e3e944f"
+    },
+    {
+      "path": "src/marking-menu-items.ts",
+      "sha256": "b64d9e32c3d7861da56cce57be1b6e233406956a470858e3a7301f147ec35478"
+    },
+    {
+      "path": "src/marking-menu.css",
+      "sha256": "ba5984541cce43bf98c76788baa0dbdcfeb1e3a72739ac3cc5353c2bb9a8781c"
+    },
+    {
+      "path": "src/menu-icons.ts",
+      "sha256": "b47f9d2958b6c559a6a7b88ba63e1a6383657c3e340286b2a753a5ead76ae66f"
+    },
+    {
+      "path": "src/mesh-master-panel.ts",
+      "sha256": "8ec824de70b94987cb2c856c2505ac9e2099423a50354b2d6c658ac70f28c867"
+    },
+    {
+      "path": "src/options.ts",
+      "sha256": "09f5c94e011d12e11e93619795a4ebd750880e7ab68c5f7f3e90afedd67dee19"
+    },
+    {
+      "path": "src/panels.ts",
+      "sha256": "acdfcaeab8db9ce32c4a2b3e3e86d7fff46767d743ad36a5c46ba38b08ffd1a6"
+    },
+    {
+      "path": "src/polygon-editor.ts",
+      "sha256": "3180a0fccb146a7ec4e61a51e7837ac662699ee30b1439a7ee9e92d9e44a8632"
+    },
+    {
+      "path": "src/relief-dialog.ts",
+      "sha256": "30ce6c9e434e5b209f976025bdcf8dc20efa569b18a1043ec5320332cd0e5d9c"
+    },
+    {
+      "path": "src/selection-modes.ts",
+      "sha256": "ba44341931731c1ceab8f34fd54d59c3dac843d02e5c9b654dbe66c05a89b9ab"
+    },
+    {
+      "path": "src/settings.ts",
+      "sha256": "6b54ac544d11307f35ea97cf6eecb1b07f78db9837c3d679ba85a4e488f1f16b"
+    },
+    {
+      "path": "src/surface-analysis-controls.ts",
+      "sha256": "8386f2b819a0f40c043020b0de97cb62b52b3ff9b282d70d98ece34f0d2d16fb"
+    },
+    {
+      "path": "src/tool-context.ts",
+      "sha256": "0668b2c3ce55ffd07731038dbef51aee4d8d5994b0767460434d21de382fc1e8"
+    },
+    {
+      "path": "src/workspace.ts",
+      "sha256": "9819f224917c75b9751a93879326d1399eab62285530c2c67530f46ea618213b"
+    },
+    {
+      "path": "tsconfig.json",
+      "sha256": "2bfa960df7f12cfe81f10514b3483d7c03376594f68ae8a1871bab8fb6463c1f"
+    }
+  ]
+}

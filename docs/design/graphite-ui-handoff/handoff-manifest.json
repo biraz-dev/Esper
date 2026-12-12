@@ -1,0 +1,66 @@
+{
+  "name": "Esper Graphite UI Handoff",
+  "version": "1.0.0",
+  "createdDate": "2026-11-05",
+  "repository": "https://github.com/biraz-dev/Esper",
+  "sourceCommit": "",
+  "parallelWork": {
+    "pr": 17,
+    "url": "",
+    "head": "",
+    "sharedIntegrationFile": "src/main.ts",
+    "notes": "a pull request merged during package preparation. Commands/hotkeys/icon module unchanged; keep merged engine and export diagnostics. Recheck newer work before integration.",
+    "status": "merged",
+    "mergeCommit": ""
+  },
+  "scope": "UI integration package; application source not modified",
+  "iconCounts": {
+    "glyphs": 165,
+    "sizes": [
+      16,
+      24
+    ],
+    "currentCommandMappings": 113,
+    "currentContextMappings": 49
+  },
+  "excludedConcepts": [
+    "concept.deformer-copy",
+    "concept.deformer-lock",
+    "concept.deformer-unlock",
+    "concept.bend",
+    "concept.twist",
+    "concept.taper",
+    "concept.spherify",
+    "concept.shear",
+    "concept.stretch",
+    "concept.inflate",
+    "concept.along-curve",
+    "concept.field-curve",
+    "concept.reveal-lattice",
+    "concept.constrain-length"
+  ],
+  "excludedWork": [
+    "Refined multi-deformer, new Bend/Twist/Taper implementation, hidden-lattice line system",
+    "SDF-native repetition or changes to geometry/modifier order",
+    "Rendering/worker/mesher/volume optimization",
+    "New import/export formats or a full fabrication workflow redesign"
+  ],
+  "proposedDefaults": [
+    "contracts/workspace.defaults.json",
+    "contracts/palette.defaults.json"
+  ],
+  "notMeasured": [
+    "Live WebGL interaction feel",
+    "Application regression tests after integration",
+    "Engine performance"
+  ],
+  "precedence": [
+    "Current user instruction and working branch behavior",
+    "START_HERE.md and docs in this package",
+    "Canonical theme and contracts in this package",
+    "Bundled icon kit guidance",
+    "Older prototypes/review proposals"
+  ],
+  "latestCheckedMain": "",
+  "primaryConstraint": "Preserve functioning tools, modeling results, file compatibility and current engine work. Adapt UI proposals to functionality; baseline and regression checks gate integration."
+}

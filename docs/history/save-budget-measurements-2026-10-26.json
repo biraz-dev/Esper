@@ -1,0 +1,266 @@
+{
+  "baseline": "066693b9811baf9a99015b3cc7c27b1b5749521a",
+  "node": "24.19.0",
+  "sampleIntervalMs": 5,
+  "forcedGC": true,
+  "runs": {
+    "before": [
+      {
+        "vertices": 2090001,
+        "mode": "encode",
+        "sourceBytes": 100320048,
+        "jsonCharacters": 133761271,
+        "elapsedMs": 12422.026491,
+        "before": {
+          "rss": 221974528,
+          "heapTotal": 38899712,
+          "heapUsed": 18977536,
+          "external": 123826295,
+          "arrayBuffers": 100477487
+        },
+        "after": {
+          "rss": 847003648,
+          "heapTotal": 500686848,
+          "heapUsed": 362173280,
+          "external": 224146396,
+          "arrayBuffers": 200797548
+        },
+        "retained": {
+          "rss": 844443648,
+          "heapTotal": 424402944,
+          "heapUsed": 286419248,
+          "external": 224146396,
+          "arrayBuffers": 175717536
+        },
+        "processLifetimeMaxRSSBytes": 980697088,
+        "sampledStagePeakRSSBytes": 981217280
+      },
+      {
+        "vertices": 2100000,
+        "mode": "encode",
+        "error": "This project exceeds the 128 MB project-file limit.",
+        "sourceBytes": 100800000,
+        "jsonCharacters": 0,
+        "elapsedMs": 5008.669467,
+        "before": {
+          "rss": 214204416,
+          "heapTotal": 38375424,
+          "heapUsed": 18963536,
+          "external": 124306247,
+          "arrayBuffers": 100957439
+        },
+        "after": {
+          "rss": 731316224,
+          "heapTotal": 475750400,
+          "heapUsed": 338464320,
+          "external": 174706300,
+          "arrayBuffers": 151357452
+        },
+        "retained": {
+          "rss": 520499200,
+          "heapTotal": 288464896,
+          "heapUsed": 151076224,
+          "external": 124303760,
+          "arrayBuffers": 100957452
+        },
+        "processLifetimeMaxRSSBytes": 865665024,
+        "sampledStagePeakRSSBytes": 864292864
+      }
+    ],
+    "before2": [
+      {
+        "vertices": 2090001,
+        "mode": "encode",
+        "outputSHA256": "c3ae33a0f15fac622b253ac46ffd2ad5afe8c6385521e29933147ab976a4d93f",
+        "sourceBytes": 100320048,
+        "jsonCharacters": 133761271,
+        "elapsedMs": 4801.482685,
+        "before": {
+          "rss": 220995584,
+          "heapTotal": 37851136,
+          "heapUsed": 19023288,
+          "external": 123883321,
+          "arrayBuffers": 100477487
+        },
+        "after": {
+          "rss": 844210176,
+          "heapTotal": 499638272,
+          "heapUsed": 362217872,
+          "external": 224203422,
+          "arrayBuffers": 200797548
+        },
+        "retained": {
+          "rss": 840294400,
+          "heapTotal": 423878656,
+          "heapUsed": 286461200,
+          "external": 224203422,
+          "arrayBuffers": 175717536
+        },
+        "processLifetimeMaxRSSBytes": 977903616,
+        "sampledStagePeakRSSBytes": 978505728
+      },
+      {
+        "vertices": 2100000,
+        "mode": "encode",
+        "error": "This project exceeds the 128 MB project-file limit.",
+        "outputSHA256": null,
+        "sourceBytes": 100800000,
+        "jsonCharacters": 0,
+        "elapsedMs": 4431.468704999999,
+        "before": {
+          "rss": 218558464,
+          "heapTotal": 38899712,
+          "heapUsed": 19002584,
+          "external": 124363273,
+          "arrayBuffers": 100957439
+        },
+        "after": {
+          "rss": 734048256,
+          "heapTotal": 475488256,
+          "heapUsed": 338471424,
+          "external": 174763326,
+          "arrayBuffers": 151357452
+        },
+        "retained": {
+          "rss": 523845632,
+          "heapTotal": 289513472,
+          "heapUsed": 151134848,
+          "external": 124360786,
+          "arrayBuffers": 100957452
+        },
+        "processLifetimeMaxRSSBytes": 868397056,
+        "sampledStagePeakRSSBytes": 866811904
+      }
+    ],
+    "after": [
+      {
+        "vertices": 2090001,
+        "mode": "encode",
+        "outputSHA256": "c3ae33a0f15fac622b253ac46ffd2ad5afe8c6385521e29933147ab976a4d93f",
+        "sourceBytes": 100320048,
+        "jsonCharacters": 133761271,
+        "elapsedMs": 4308.358020000001,
+        "before": {
+          "rss": 216526848,
+          "heapTotal": 38637568,
+          "heapUsed": 19115000,
+          "external": 123883321,
+          "arrayBuffers": 100477487
+        },
+        "after": {
+          "rss": 721874944,
+          "heapTotal": 492298240,
+          "heapUsed": 353803448,
+          "external": 174043398,
+          "arrayBuffers": 150637524
+        },
+        "retained": {
+          "rss": 715206656,
+          "heapTotal": 424665088,
+          "heapUsed": 286545360,
+          "external": 174043398,
+          "arrayBuffers": 125557512
+        },
+        "processLifetimeMaxRSSBytes": 855699456,
+        "sampledStagePeakRSSBytes": 856080384
+      },
+      {
+        "vertices": 2100000,
+        "mode": "encode",
+        "error": "This project exceeds the 128 MB project-file limit.",
+        "outputSHA256": null,
+        "sourceBytes": 100800000,
+        "jsonCharacters": 0,
+        "elapsedMs": 1.749368000000004,
+        "before": {
+          "rss": 219353088,
+          "heapTotal": 38899712,
+          "heapUsed": 19114904,
+          "external": 124363273,
+          "arrayBuffers": 100957439
+        },
+        "after": {
+          "rss": 219353088,
+          "heapTotal": 38899712,
+          "heapUsed": 19184056,
+          "external": 124363326,
+          "arrayBuffers": 100957452
+        },
+        "retained": {
+          "rss": 219353088,
+          "heapTotal": 38899712,
+          "heapUsed": 19005232,
+          "external": 124363326,
+          "arrayBuffers": 100957452
+        },
+        "processLifetimeMaxRSSBytes": 219508736,
+        "sampledStagePeakRSSBytes": 219881472
+      }
+    ],
+    "after2": [
+      {
+        "vertices": 2090001,
+        "mode": "encode",
+        "outputSHA256": "c3ae33a0f15fac622b253ac46ffd2ad5afe8c6385521e29933147ab976a4d93f",
+        "sourceBytes": 100320048,
+        "jsonCharacters": 133761271,
+        "elapsedMs": 4090.814896,
+        "before": {
+          "rss": 216576000,
+          "heapTotal": 37588992,
+          "heapUsed": 19132544,
+          "external": 123883321,
+          "arrayBuffers": 100477487
+        },
+        "after": {
+          "rss": 721346560,
+          "heapTotal": 491249664,
+          "heapUsed": 353791632,
+          "external": 174043398,
+          "arrayBuffers": 150637524
+        },
+        "retained": {
+          "rss": 718819328,
+          "heapTotal": 424140800,
+          "heapUsed": 286566368,
+          "external": 174043398,
+          "arrayBuffers": 125557512
+        },
+        "processLifetimeMaxRSSBytes": 855171072,
+        "sampledStagePeakRSSBytes": 855650304
+      },
+      {
+        "vertices": 2100000,
+        "mode": "encode",
+        "error": "This project exceeds the 128 MB project-file limit.",
+        "outputSHA256": null,
+        "sourceBytes": 100800000,
+        "jsonCharacters": 0,
+        "elapsedMs": 1.255943000000002,
+        "before": {
+          "rss": 224714752,
+          "heapTotal": 38375424,
+          "heapUsed": 19126752,
+          "external": 124363273,
+          "arrayBuffers": 100957439
+        },
+        "after": {
+          "rss": 224845824,
+          "heapTotal": 38375424,
+          "heapUsed": 19195904,
+          "external": 124363326,
+          "arrayBuffers": 100957452
+        },
+        "retained": {
+          "rss": 224845824,
+          "heapTotal": 38375424,
+          "heapUsed": 19017272,
+          "external": 124363326,
+          "arrayBuffers": 100957452
+        },
+        "processLifetimeMaxRSSBytes": 224845824,
+        "sampledStagePeakRSSBytes": 225521664
+      }
+    ]
+  }
+}

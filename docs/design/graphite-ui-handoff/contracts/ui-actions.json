@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "notes": [
+    "Proposed integration keys, not existing command IDs. Only expose an action once its handler is implemented.",
+    "Do not prefix/rename established IDs. New IDs here may be adapted to local naming conventions with an explicit map."
+  ],
+  "actions": [
+    {
+      "kind": "ui-action",
+      "id": "ui.new-project",
+      "label": "New project…",
+      "icon": "new-project",
+      "status": "requires-implementation",
+      "action": "Resolve unsaved work, then create a fresh document through project-session."
+    },
+    {
+      "kind": "ui-action",
+      "id": "ui.save-as",
+      "label": "Save project as…",
+      "icon": "save-as",
+      "status": "requires-implementation",
+      "action": "Name an editable .esper download; does not claim filesystem write completion."
+    },
+    {
+      "kind": "ui-action",
+      "id": "ui.focus",
+      "label": "Focus workspace",
+      "icon": "focus-mode",
+      "status": "requires-implementation",
+      "action": "Hide layout chrome using a reversible snapshot; preserve model/camera."
+    },
+    {
+      "kind": "ui-action",
+      "id": "ui.pure-viewport",
+      "label": "Pure viewport",
+      "icon": "focus-mode",
+      "status": "requires-implementation",
+      "action": "Hide all optional chrome after confirming a working keyboard/marking restore path in UI."
+    },
+    {
+      "kind": "ui-action",
+      "id": "ui.palette-editor",
+      "label": "Edit palettes…",
+      "icon": "palette-editor",
+      "status": "requires-implementation",
+      "action": "Edit a draft; Apply commits configuration, Cancel discards it."
+    },
+    {
+      "kind": "ui-action",
+      "id": "ui.channels-palette",
+      "label": "Channels palette",
+      "icon": "inspector",
+      "status": "requires-implementation",
+      "action": "Open shared channel controls near pointer."
+    },
+    {
+      "kind": "ui-action",
+      "id": "ui.tools-palette",
+      "label": "Tools palette",
+      "icon": "palette",
+      "status": "requires-implementation",
+      "action": "Open a command palette near pointer."
+    },
+    {
+      "kind": "ui-action",
+      "id": "ui.inspector-palette",
+      "label": "Inspector palette",
+      "icon": "inspector",
+      "status": "requires-implementation",
+      "action": "Open shared shape/selection controls near pointer."
+    },
+    {
+      "kind": "ui-action",
+      "id": "ui.settings-palette",
+      "label": "Settings palette",
+      "icon": "settings",
+      "status": "requires-implementation",
+      "action": "Open selected viewport preferences near pointer."
+    },
+    {
+      "kind": "ui-action",
+      "id": "ui.workspace-settings",
+      "label": "Workspace…",
+      "icon": "settings",
+      "status": "requires-implementation",
+      "action": "Independent chrome toggles; restore/reset; UI scale."
+    },
+    {
+      "kind": "ui-action",
+      "id": "ui.help",
+      "label": "Esper help",
+      "icon": "help",
+      "status": "requires-implementation",
+      "action": "Searchable help entry points based on implemented commands and configured shortcuts."
+    },
+    {
+      "kind": "ui-action",
+      "id": "ui.exit-isolate",
+      "label": "Exit Isolate",
+      "icon": "isolate",
+      "status": "requires-implementation",
+      "action": "Restore visibility before isolation; distinct from Show All."
+    }
+  ]
+}

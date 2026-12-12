@@ -1,0 +1,38 @@
+From a7d380fe94fd27217dd64deb8d431459c845c8c6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 28 Oct 2026 03:35:45 +0000
+Subject: [PATCH] Prototype: sample on one world-aligned lattice
+
+---
+ src/volume.ts | 14 ++++++++------
+ 1 file changed, 8 insertions(+), 6 deletions(-)
+
+diff --git a/src/volume.ts b/src/volume.ts
+index a82542e..936c3e3 100644
+--- a/src/volume.ts
++++ b/src/volume.ts
+@@ -81,13 +81,15 @@ function meshBounds(positions: Float32Array) {
+ // vertices, which otherwise introduces collapsed tetrahedra at zero crossings.
+ function samplingGrid(bounds: THREE.Box3, voxelSize: number): Grid {
+   if (!(voxelSize > 0) || !Number.isFinite(voxelSize)) throw new Error('Choose a positive volume voxel size.');
+-  const padded = bounds.clone();
+-  padded.min.addScaledVector(new THREE.Vector3(2.173, 2.319, 2.437), -voxelSize);
+-  padded.max.addScaledVector(new THREE.Vector3(2.291, 2.163, 2.379), voxelSize);
+-  const size = padded.getSize(new THREE.Vector3());
+-  const dims = size.toArray().map(v => Math.max(2, Math.ceil(v / voxelSize) + 1)) as [number, number, number];
++  // Prototype: samples sit on one world lattice of exactly voxelSize, offset by
++  // fixed irrational fractions, so moving one object leaves every other
++  // sample where it was. At least two voxels of padding remain on each side.
++  const offset = [.173, .319, .437], lower = bounds.min.toArray(), upper = bounds.max.toArray();
++  const min = lower.map((v, a) => (Math.floor((v - 2 * voxelSize) / voxelSize - offset[a]) + offset[a]) * voxelSize);
++  const dims = upper.map((v, a) => Math.max(2, Math.ceil((v + 2 * voxelSize - min[a]) / voxelSize) + 1)) as [number, number, number];
++  const padded = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...min.map((v, a) => v + (dims[a] - 1) * voxelSize)));
+   const count = dims[0] * dims[1] * dims[2];
+-  return { bounds: padded, dims, count, step: new THREE.Vector3(size.x / (dims[0] - 1), size.y / (dims[1] - 1), size.z / (dims[2] - 1)) };
++  return { bounds: padded, dims, count, step: new THREE.Vector3(voxelSize, voxelSize, voxelSize) };
+ }
+ 
+ // Selected indices reproduce the full grid's coordinates bit for bit, so a
+-- 
+2.43.0
+

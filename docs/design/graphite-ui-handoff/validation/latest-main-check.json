@@ -1,0 +1,32 @@
+{
+  "checkedDate": "2026-11-05",
+  "auditCommit": "",
+  "latestMain": "",
+  "pullRequest": 17,
+  "merged": true,
+  "mergedAt": "2026-11-05T16:41:30-05:00",
+  "files": {
+    "src/commands.ts": {
+      "unchangedIgnoringTrailingWhitespace": true,
+      "latestSha256": "94ce3fd741a4b3aa654f500ac109abf7d5976a59517b5d5e6665bb53cdc9ad9f"
+    },
+    "src/menu-icons.ts": {
+      "unchangedIgnoringTrailingWhitespace": true,
+      "latestSha256": "b47f9d2958b6c559a6a7b88ba63e1a6383657c3e340286b2a753a5ead76ae66f"
+    },
+    "src/hotkeys.ts": {
+      "unchangedIgnoringTrailingWhitespace": true,
+      "latestSha256": "a9921d63007cdedf0b65dacb0d3a02e22f193f06bc79011d2cc138aeb735479b"
+    },
+    "src/main.ts": {
+      "unchangedIgnoringTrailingWhitespace": false,
+      "latestSha256": "7ad531d37080f0c8b058539774a4c8a537de992a4692dbe036dad67bd4cd7e65"
+    },
+    "src/options.ts": {
+      "unchangedIgnoringTrailingWhitespace": false,
+      "latestSha256": "581240a7b49286e43761e235983f41c3efdfe97688eaceab2a584838a5db79e2"
+    }
+  },
+  "finding": "No new command, hotkey or icon entries. Keep new volume texture call and RAM/cell-limit diagnostics in main/options.",
+  "limitations": "Source comparison, not runtime or CI validation."
+}

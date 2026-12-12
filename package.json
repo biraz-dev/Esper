@@ -1,0 +1,33 @@
+{
+  "name": "esper",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wasm": "node scripts/build-wasm.mjs",
+    "dev": "npm run wasm && vite --host 0.0.0.0",
+    "check": "tsc --noEmit",
+    "test": "cargo test --manifest-path rust/Cargo.toml && node --test scripts/*.test.mjs",
+    "ci:checks": "npm run wasm && cargo fmt --manifest-path rust/Cargo.toml -- --check && cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings && npm run check && npm test",
+    "ci:browser": "node scripts/browser-shards.mjs",
+    "build": "npm run build:web && node scripts/build-preview.mjs",
+    "build:web": "npm run wasm && npm run check && vite build",
+    "build:preview": "npm run wasm && npm run check && node scripts/build-preview.mjs",
+    "preview": "vite preview --host 0.0.0.0",
+    "test:browser": "playwright test",
+    "test:monkey": "playwright test -c playwright.monkey.config.mjs monkey.spec",
+    "test:soak": "playwright test -c playwright.monkey.config.mjs soak.spec",
+    "soak": "node --expose-gc scripts/soak/volume-soak.mjs",
+    "fuzz": "node scripts/fuzz/kernels.mjs"
+  },
+  "dependencies": {
+    "three": "^0.185.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "@types/three": "^0.185.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1"
+  }
+}

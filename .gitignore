@@ -1,0 +1,21 @@
+node_modules/
+dist/
+rust/target/
+src/generated/
+/index.html
+/esper-wireframe.html
+/test-results/
+/playwright-report/
+# Scratch browser specs: kept out of commits (they still run in the suite, so delete them when done).
+scripts/browser/zz-*.spec.mjs
+
+# Local credentials and environment overrides never belong in the static site.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Portable CPU WebAssembly toolchain and build fingerprints.
+.cache/
+kits/

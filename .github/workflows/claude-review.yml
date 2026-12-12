@@ -1,0 +1,128 @@
+# Claude (Fable 5.2) reviews every pull request that changes more than
+# documentation, paid from the ANTHROPIC_API_KEY repository secret (monthly
+# cap set in the Claude Console). Findings arrive as comments on the changed
+# lines. It stands down on a pull request that changes this file: the action
+# runs only when the file matches the one on the default branch.
+#
+# It can also be run by hand on any pull request (Actions, "Claude review",
+# Run workflow, with the pull request's number): to try the review again
+# without pushing to the pull request, which would start its tests again.
+name: Claude review
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+    paths-ignore: ['docs/**', '*.md', '**/*.md']
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of the pull request to review
+        required: true
+        type: number
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      id-token: write
+    steps:
+      # (Run by hand, the checkout is the default branch: the review reads
+      # the pull request's changes from GitHub, and CLAUDE.md from here.)
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      # Says why the key is refused, when it is: the review step below only
+      # reports that it failed. Prints the HTTP status and the API's own
+      # error type and message, never the key. Costs a few tokens when the
+      # key works. Never fails the job by itself.
+      # (A key with too little credit passes this and fails the review: the
+      # last step says so, "Credit balance is too low".)
+      - name: Check the API key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::The ANTHROPIC_API_KEY secret is empty or not set for this repository."
+            exit 0
+          fi
+          status=$(curl -sS -D headers.txt -o reply.json -w '%{http_code}' https://api.anthropic.com/v1/messages \
+            -H "content-type: application/json" \
+            -H "x-api-key: $ANTHROPIC_API_KEY" \
+            -H "anthropic-version: 2026-10-21" \
+            -d '{"model":"claude-fable-5-2","max_tokens":16,"messages":[{"role":"user","content":"Reply with the word ok."}]}' || true)
+          echo "HTTP $status"
+          jq -r 'if .error then "::error::The Claude API refused the request: \(.error.type): \(.error.message)" else "The key is accepted (model \(.model)). This small call does not show whether there is credit for a whole review: if the review fails, its reason is printed by the last step." end' reply.json || echo "::error::No readable answer from the Claude API (HTTP $status)."
+          # Which organisation the key spends from: the last six characters of
+          # its ID only, to compare with Settings, Organization in the Claude
+          # Console. (Credit shown in one organisation does not pay for a key
+          # that belongs to another.)
+          org=$(grep -i '^anthropic-organization-id:' headers.txt | tr -d '\r' | awk '{print $2}' || true)
+          if [ -n "$org" ]; then echo "The key belongs to the organisation whose ID ends in ${org: -6}."; else echo "The answer did not say which organisation the key belongs to."; fi
+          rm -f reply.json headers.txt
+      # (The API refuses, as "credit balance is too low", requests that carry
+      # the list of beta features Claude Code sends by default; the plain
+      # request is accepted. Found by the last step, 2026-11-19. This setting
+      # makes Claude Code send only its three basic ones.)
+      - uses: anthropics/claude-code-action@v1
+        id: review
+        env:
+          CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1"
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"
+          plugins: "code-review@claude-plugins-official"
+          prompt: "/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number || inputs.pr }}"
+          claude_args: '--model claude-fable-5-2 --max-turns 30 --allowedTools "mcp__github_inline_comment__create_inline_comment"'
+      # The action keeps what Claude said out of the log. When the review
+      # fails, its last words say why (an API error, a limit, a refusal):
+      # only those are printed, cut short, never the rest of the run.
+      - name: Say why the review failed
+        if: failure() && steps.review.outputs.execution_file != ''
+        env:
+          LOG: ${{ steps.review.outputs.execution_file }}
+        run: |
+          [ -f "$LOG" ] || { echo "No record of the run was kept."; exit 0; }
+          jq -rs 'flatten | map(select(.type == "result")) | last
+            | "::error::The review ended after \(.num_turns // 0) turn(s): \((.result // .subtype // "no reason given") | tostring | gsub("[\\r\\n]+"; " ") | .[0:600])"' "$LOG" \
+            || echo "The record of the run could not be read."
+      # When the review fails although the key check passed: which part of
+      # the review's request does the API refuse? The review asks in a
+      # different way from the key check's small call (seen by running
+      # Claude Code against a stand-in: an older API version, a reply
+      # allowance of 128,000 tokens, streaming, thinking, beta features).
+      # This sends the small question again with one of those changed at a
+      # time, each beta feature on its own, then together, and prints for each whether it was accepted
+      # or the API's own error and request ID (what Anthropic's support asks
+      # for). Never the key. A refused call costs nothing; an accepted one a
+      # few tokens. Runs only after a failed review.
+      - name: Find what the API refuses
+        if: failure() && steps.review.conclusion == 'failure'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          [ -n "$ANTHROPIC_API_KEY" ] || exit 0
+          betas='claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,inline-tools-2026-09-15,advisor-tool-2026-03-01,thinking-token-count-2026-05-13,advanced-tool-use-2025-11-20,effort-2025-11-24'
+          ask='"model":"claude-fable-5-2","messages":[{"role":"user","content":"Reply with the word ok."}]'
+          try() {
+            name=$1; version=$2; query=$3; beta=$4; body=$5
+            extra=(); if [ -n "$beta" ]; then extra=(-H "anthropic-beta: $beta"); fi
+            status=$(curl -sS --max-time 120 -D headers.txt -o reply.txt -w '%{http_code}' "https://api.anthropic.com/v1/messages$query" \
+              -H "content-type: application/json" -H "x-api-key: $ANTHROPIC_API_KEY" -H "anthropic-version: $version" "${extra[@]}" -d "$body" || true)
+            id=$(grep -i '^request-id:' headers.txt 2>/dev/null | tr -d '\r' | awk '{print $2}' || true)
+            if [ "$status" = 200 ]; then echo "$name: accepted."
+            else echo "::error::$name: HTTP $status, $(jq -r '"\(.error.type): \(.error.message)"' reply.txt 2>/dev/null | head -c 300) (request ID ${id:-not given})"; fi
+            rm -f headers.txt reply.txt
+          }
+          try "1. The small call again" 2026-10-21 "" "" "{$ask,\"max_tokens\":16}"
+          try "2. With the API version the review uses" 2023-06-01 "" "" "{$ask,\"max_tokens\":16}"
+          try "3. With the review's reply allowance (128,000 tokens, streamed)" 2023-06-01 "" "" "{$ask,\"max_tokens\":128000,\"stream\":true}"
+          try "4. With the three beta features the review now sends" 2023-06-01 "?beta=true" "claude-code-20250219,interleaved-thinking-2025-05-14,effort-2025-11-24" "{$ask,\"max_tokens\":16}"
+          try "5. With every beta feature Claude Code sends by default" 2023-06-01 "?beta=true" "$betas" "{$ask,\"max_tokens\":16}"
+          # Each beta feature on its own, to name the one the API refuses.
+          for beta in ${betas//,/ }; do try "6. With the beta feature $beta alone" 2023-06-01 "?beta=true" "$beta" "{$ask,\"max_tokens\":16}"; done
+          try "7. The three, with thinking and the reply allowance, as the review now asks" 2023-06-01 "?beta=true" "claude-code-20250219,interleaved-thinking-2025-05-14,effort-2025-11-24" "{$ask,\"max_tokens\":128000,\"stream\":true,\"thinking\":{\"type\":\"adaptive\"}}"

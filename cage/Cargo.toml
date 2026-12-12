@@ -1,0 +1,30 @@
+[package]
+name = "esper-cage"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Editable cage study, implicit surface evaluation and watertight meshing for Esper"
+publish = false
+
+[lib]
+path = "kernel.rs"
+crate-type = ["rlib", "cdylib"]
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+
+[features]
+project = ["dep:serde", "dep:serde_json"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
+
+[[example]]
+name = "project_samples"
+required-features = ["project"]
+
+[[example]]
+name = "project_edit"
+required-features = ["project"]

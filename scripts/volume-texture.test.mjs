@@ -1,0 +1,492 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import ts from 'typescript';
+import { load } from './load-typescript.mjs';
+import { boxTriangles } from './volume-experiment-fixtures.mjs';
+
+// A converted mesh's field as the GPU display samples it (src/volume-texture.ts):
+// its grid's stored values near the surface, and beyond them a coarser
+// lattice of the exact distance to its triangles, capped at the blends' reach.
+const { instantiateVolumeKernel } = await load('volume-wasi');
+const { createVolumeKernel } = await load('volume-kernel');
+const { volumeTextureData, nearValues } = await load('volume-texture');
+const { volumeParts, partsFor, PART_FLOATS } = await load('volume-parts');
+const nano = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
+const size = [.6, .5, .4], positions = boxTriangles(...size), voxel = .6 / 48;
+const grid = nano.convert(positions, { voxelSize: voxel, previewVoxelSize: voxel * 2, exportVoxelSize: voxel * 2, bandVoxels: 4, memoryLimitMB: 1024 }, true);
+// The box's exact signed distance.
+const boxDistance = p => {
+  const q = p.map((v, axis) => Math.abs(v) - size[axis] / 2);
+  return Math.hypot(...q.map(v => Math.max(v, 0))) + Math.min(Math.max(...q), 0);
+};
+const texel = (texture, i, j, k) => THREE.DataUtils.fromHalfFloat(texture.texels[(k * texture.counts[1] + j) * texture.counts[0] + i]);
+const at = (texture, i, j, k) => [i, j, k].map((index, axis) => texture.origin[axis] + index * texture.spacing);
+
+test('the near texture holds the grid\'s values at its nodes, over the band, and the band all round', () => {
+  const { near } = volumeTextureData(nano, grid, positions, .1);
+  const [, , , voxelSize, band] = [...nano.meta(grid).slice(3, 6), ...nano.meta(grid).slice(6)];
+  assert.ok(Math.abs(near.spacing - voxelSize) < 1e-9, 'every node, at this size');
+  assert.equal(near.band, band);
+  assert.equal(near.texels.length, near.counts[0] * near.counts[1] * near.counts[2]);
+  const points = [], indices = [];
+  for (let k = 0; k < near.counts[2]; k += 3) for (let j = 0; j < near.counts[1]; j += 3) for (let i = 0; i < near.counts[0]; i += 3) {
+    indices.push([i, j, k]); points.push(...at(near, i, j, k));
+  }
+  const sampled = nano.sample(grid, Float32Array.from(points));
+  indices.forEach(([i, j, k], n) => assert.ok(Math.abs(texel(near, i, j, k) - sampled[n] / band) < 1 / 1024, `texel ${i} ${j} ${k}`));
+  for (const i of [0, near.counts[0] - 1]) assert.equal(texel(near, i, near.counts[1] >> 1, near.counts[2] >> 1), 1, 'outside the domain: +band');
+});
+
+test('the far texture holds the exact distance, capped, over the domain grown by the cap', () => {
+  const cap = .12, { near, far } = volumeTextureData(nano, grid, positions, cap);
+  assert.equal(far.cap, cap);
+  assert.ok(far.spacing >= 2 * near.spacing, 'coarser than the near texture');
+  for (let axis = 0; axis < 3; axis++) {
+    assert.ok(far.origin[axis] <= near.origin[axis] + near.spacing - cap + 1e-6, 'it starts a cap before the domain');
+    assert.ok(far.origin[axis] + (far.counts[axis] - 1) * far.spacing >= near.origin[axis] + (near.counts[axis] - 2) * near.spacing + cap - 1e-6, 'and ends a cap after it');
+  }
+  let checked = 0, beyond = 0;
+  for (let k = 0; k < far.counts[2]; k++) for (let j = 0; j < far.counts[1]; j++) for (let i = 0; i < far.counts[0]; i++) {
+    const p = at(far, i, j, k), exact = boxDistance(p), value = texel(far, i, j, k) * cap;
+    const expected = Math.sign(exact) * Math.min(Math.abs(exact), cap);
+    // Within the band the grid's interpolation, which rounds a box's edges a little.
+    assert.ok(Math.abs(value - expected) < voxel, `at ${p.map(v => v.toFixed(3))}: ${value} against ${expected}`);
+    checked++; if (Math.abs(exact) > 4 * voxel) beyond++;
+  }
+  assert.ok(beyond > checked / 4, 'most of the lattice lies beyond the band');
+});
+
+test('the far texture is built with room for the tree of a mesh of the most triangles a conversion takes', async () => {
+  const { VOLUME_TRIANGLE_LIMIT } = await load('volume-types');
+  // A kernel that notes what the distances beyond the band are asked with
+  // (megabytes to work in), and answers the cap everywhere.
+  let asked;
+  const noting = { texture: (...given) => nano.texture(...given),
+    sampleExtended(source, points, triangles, memoryLimitMB) { asked = { source, points, memoryLimitMB }; return new Float32Array(points.length / 3).fill(.1); } };
+  volumeTextureData(noting, grid, positions, .1);
+  // What the kernel counts before it builds the tree (volume-kernel.ts
+  // sampleExtended): the grid, the points and their values and caps, and
+  // 548 bytes a triangle, here of two million.
+  const needed = asked.source.byteLength + asked.points.byteLength + asked.points.length / 3 * 8 + VOLUME_TRIANGLE_LIMIT * (36 + 512);
+  assert.ok(asked.memoryLimitMB * 1024 ** 2 >= needed + 16 * 1024 ** 2, `${asked.memoryLimitMB} MB for ${Math.ceil(needed / 1024 ** 2)} MB and the grid of a large sculpt`);
+});
+
+test('a smaller GPU or budget takes a coarser near texture; each axis keeps to the GPU\'s size', () => {
+  const full = volumeTextureData(nano, grid, positions, .1).near;
+  const small = volumeTextureData(nano, grid, positions, .1, 24).near;
+  assert.ok(small.spacing > full.spacing);
+  assert.ok(Math.max(...small.counts) <= 24);
+  const tight = volumeTextureData(nano, grid, positions, .1, 256, 10_000, 2_000);
+  assert.ok(tight.near.texels.length <= 10_000 && tight.far.texels.length <= 2_000);
+  assert.throws(() => volumeTextureData(nano, grid, positions, 0), /positive reach/);
+});
+
+// Each detail is drawn at its full resolution: Extra fine's grid, 192 voxels
+// across, is more than the 4 million texels a near texture once held, and
+// was drawn from every second node, exactly as Balanced.
+test('a form 192 voxels across is drawn from every node of its grid; kept to 4 million texels, from every second', () => {
+  const fine = .6 / 192;
+  const large = nano.convert(positions, { voxelSize: fine, previewVoxelSize: fine, exportVoxelSize: fine, bandVoxels: 4, memoryLimitMB: 1024 }, true);
+  const voxelSize = nano.meta(large)[6], band = nano.meta(large)[7];
+  const { near } = volumeTextureData(nano, large, positions, .1);
+  assert.ok(Math.abs(near.spacing - voxelSize) < 1e-9, 'every node');
+  assert.ok(near.texels.length > 4_194_304 && near.texels.length === near.counts[0] * near.counts[1] * near.counts[2]);
+  const points = [], indices = [];
+  for (let k = 0; k < near.counts[2]; k += 5) for (let j = 0; j < near.counts[1]; j += 5) for (let i = 0; i < near.counts[0]; i += 5) {
+    indices.push([i, j, k]); points.push(...at(near, i, j, k));
+  }
+  const sampled = nano.sample(large, Float32Array.from(points));
+  let worst = 0;
+  indices.forEach(([i, j, k], n) => { worst = Math.max(worst, Math.abs(texel(near, i, j, k) - sampled[n] / band)); });
+  assert.ok(worst < 1 / 1024, `its texels are the grid's values at its nodes (${worst} off at most)`);
+  const before = volumeTextureData(nano, large, positions, .1, 256, 4_194_304).near;
+  assert.ok(Math.abs(before.spacing - 2 * voxelSize) < 1e-9, 'every second node');
+  assert.ok(before.texels.length <= 4_194_304);
+});
+
+// The page's cache of them (src/volume-textures.ts), its worker a stand-in
+// that builds each request here when told to.
+async function textureCache() {
+  globalThis.esperTextureImports = { THREE, VolumeTextureWorker: null };
+  const source = readFileSync(new URL('../src/volume-textures.ts', import.meta.url), 'utf8');
+  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+    .replace(/^import .*?;\n/gm, '');
+  const prefix = 'const { THREE, VolumeTextureWorker } = globalThis.esperTextureImports;\n';
+  return import(`data:text/javascript;base64,${Buffer.from(prefix + code).toString('base64')}`);
+}
+class TextureWorker {
+  constructor() { this.builds = []; this.prepared = []; this.onmessage = null; }
+  postMessage(message) { if (message.type === 'build') this.builds.push(message); if (message.type === 'prepare') this.prepared.push(message.triangles); }
+  terminate() {}
+  finish(index) {
+    const { id, grid, triangles, cap, maxCount, nearTexels, have, crisp } = this.builds[index];
+    // (As the worker answers: the textures, and the boxes about the solid from the near texels, volume-texture-worker.ts.)
+    const data = volumeTextureData(nano, grid, triangles, cap, maxCount, nearTexels, undefined, crisp === true);
+    // (And none for a near texture the page says it holds: the same lattice, as the worker tells it.)
+    const same = have && have.spacing === data.near.spacing && have.band === data.near.band && [0, 1, 2].every(axis => have.origin[axis] === data.near.origin[axis] && have.counts[axis] === data.near.counts[axis]);
+    this.sentParts = !same;
+    this.onmessage({ data: { type: 'result', id, data, ...(same ? {} : { parts: volumeParts({ ...data.near, texels: nearValues(data.near) }) }) } });
+  }
+  fail(index) { this.onmessage({ data: { type: 'error', id: this.builds[index].id, error: 'no memory' } }); }
+}
+// As the renderer does in a frame that draws `volume`: each of its textures
+// not sent to the GPU before is sent, and says so. Which they were: 'near far', 'far' or ''.
+function sender() {
+  const sent = new WeakSet();
+  return volume => ['near', 'far'].filter(name => !sent.has(volume[name]) && (sent.add(volume[name]), volume[name].onUpdate(volume[name]), true)).join(' ');
+}
+// (Not deepEqual: a mismatch would print the texels.)
+const these = (textures, ...expected) => textures.length === expected.length && textures.every((texture, i) => texture === expected[i]);
+
+// The boxes that hold its solid more closely than its one box (src/volume-parts.ts): made by the worker
+// from the near texels, once for each set of textures, and kept with them.
+test('the textures carry the boxes about the solid, made from the grid\'s own near texels', async () => {
+  const { createVolumeTextures } = await textureCache();
+  let worker;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  const draw = reach => { textures.frame(); return textures.get('mesh', 'detail', grid, positions, reach, voxel, 4 * voxel); };
+  draw(0); worker.finish(0);
+  const first = draw(0), { near } = volumeTextureData(nano, grid, positions, .1);
+  assert.deepEqual(first.parts, volumeParts(near));
+  // A brick fills its box: the one box, a spacing beyond the nodes within, about the brick itself.
+  assert.equal(first.parts.length, PART_FLOATS); assert.deepEqual(partsFor(first.parts, 8), [0]);
+  for (let axis = 0; axis < 3; axis++) {
+    assert.ok(first.parts[axis] <= -size[axis] / 2 && first.parts[axis] > -size[axis] / 2 - 2.5 * voxel, `its low side along ${axis}: ${first.parts[axis]}`);
+    assert.ok(first.parts[3 + axis] >= size[axis] / 2 && first.parts[3 + axis] < size[axis] / 2 + 2.5 * voxel, `its high side along ${axis}: ${first.parts[3 + axis]}`);
+  }
+  // Every node of the grid at or below nought lies in it.
+  for (let k = 0; k < near.counts[2]; k++) for (let j = 0; j < near.counts[1]; j++) for (let i = 0; i < near.counts[0]; i++) {
+    if (texel(near, i, j, k) > 0) continue;
+    const p = at(near, i, j, k);
+    assert.ok(p.every((value, axis) => value >= first.parts[axis] && value <= first.parts[3 + axis]), `the node at ${p}`);
+  }
+  // Textures that reach farther keep the near texture, and the same boxes come with them.
+  draw(.2); worker.finish(1);
+  const second = draw(.2);
+  assert.equal(second.near, first.near); assert.deepEqual(second.parts, first.parts);
+  // (They were not worked out a second time: the page said which near texture it held.)
+  assert.ok(worker.builds[1].have, 'the second request names the near texture held'); assert.equal(worker.sentParts, false);
+});
+
+test('a converted mesh is drawn with the textures it has while new ones are built', async () => {
+  const { createVolumeTextures } = await textureCache();
+  let worker;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  const draw = (key, source, reach, size = voxel) => { textures.frame(); return textures.get('mesh', key, source, positions, reach, size, 4 * size); };
+  assert.equal(draw('detail', grid, 0), null, 'none yet: its mesh is drawn');
+  worker.finish(0);
+  const first = draw('detail', grid, 0);
+  assert.ok(first);
+  // A blend reaching farther: the ones it has, until those reaching farther are built.
+  assert.equal(draw('detail', grid, .2), first);
+  assert.equal(worker.builds.length, 2);
+  worker.finish(1);
+  // .2 is 16 voxels: its cap rounds a hair below it, and is built once.
+  const farther = draw('detail', grid, .2);
+  assert.ok(farther !== first && farther.cap > .2 * (1 - 1e-9));
+  assert.equal(draw('detail', grid, .2), farther);
+  assert.equal(worker.builds.length, 2, 'not built again');
+  // Its near texture, the same grid's nodes whatever the reach, is the one
+  // it had: only the far one is sent to the GPU again.
+  const send = sender();
+  assert.equal(send(first), 'near far');
+  assert.ok(farther.near === first.near && farther.far !== first.far);
+  assert.equal(send(farther), 'far');
+  // A new detail: while its grid converts, then while its textures build,
+  // the textures last drawn for the grid before.
+  const finer = voxel / 2;
+  assert.equal(draw('finer', undefined, .2, finer), farther);
+  const fine = nano.convert(positions, { voxelSize: finer, previewVoxelSize: finer, exportVoxelSize: finer, bandVoxels: 4, memoryLimitMB: 1024 }, true);
+  assert.equal(draw('finer', fine, .2, finer), farther);
+  assert.equal(worker.builds.length, 3);
+  worker.finish(2);
+  const second = draw('finer', fine, .2, finer);
+  assert.ok(second !== farther && second.nearSpacing < farther.nearSpacing, 'its own, at the new detail');
+  assert.equal(send(second), 'near far', 'another grid: both are new');
+  // A mesh drawn with none before has none to fall back on.
+  assert.equal(textures.get('another', 'other', undefined, positions, 0, voxel, 4 * voxel), null);
+  textures.dispose();
+});
+
+// Crisp edges (the converted object's tick): its textures are others of the
+// same grid, asked for under the grid's key, marked. The ones it had stand in
+// while they are built, and are there at once when the tick is taken off.
+test('with Crisp edges a mesh\'s textures are built apart, two values a texel, while the ones it had stand in; without, they are asked for and sent as before', async () => {
+  const { createVolumeTextures, crispKey } = await textureCache();
+  assert.equal(crispKey('detail', false), 'detail'); assert.notEqual(crispKey('detail', true), 'detail');
+  let worker;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  const draw = crisp => { textures.frame(); return textures.get('mesh', crispKey('detail', crisp), grid, positions, 0, voxel, 4 * voxel, crisp); };
+  draw(false); worker.finish(0);
+  const plain = draw(false);
+  assert.equal('crisp' in worker.builds[0], false, 'the request it always sent');
+  assert.equal(plain.near.format, THREE.RedFormat); assert.equal(plain.crisp, undefined);
+  assert.equal(plain.near.image.data.length, plain.nearCounts.x * plain.nearCounts.y * plain.nearCounts.z);
+  // Ticked: built again from the same grid; the plain ones are drawn meanwhile.
+  assert.equal(draw(true), plain);
+  assert.equal(worker.builds.length, 2); assert.equal(worker.builds[1].crisp, true); assert.equal(worker.builds[1].grid, grid);
+  assert.equal(textures.state(crispKey('detail', true), 0, voxel, 4 * voxel), 'building');
+  worker.finish(1);
+  const crisp = draw(true);
+  assert.notEqual(crisp, plain); assert.equal(crisp.crisp, true);
+  assert.equal(crisp.near.format, THREE.RGFormat); assert.equal(crisp.near.type, THREE.HalfFloatType);
+  assert.equal(crisp.near.magFilter, THREE.LinearFilter); assert.equal(crisp.near.image.data.length, 2 * plain.near.image.data.length);
+  assert.deepEqual(crisp.nearCounts.toArray(), plain.nearCounts.toArray()); assert.equal(crisp.far.format, THREE.RedFormat);
+  // (A box fills its box either way: the same boxes about its solid.)
+  assert.deepEqual(crisp.parts, plain.parts);
+  assert.equal(textures.report().bytes, plain.near.image.data.byteLength + plain.far.image.data.byteLength + crisp.near.image.data.byteLength + crisp.far.image.data.byteLength);
+  // Reaching farther, it keeps its near texture and stays crisp.
+  textures.frame();
+  textures.get('mesh', crispKey('detail', true), grid, positions, .2, voxel, 4 * voxel, true); worker.finish(2);
+  textures.frame();
+  const farther = textures.get('mesh', crispKey('detail', true), grid, positions, .2, voxel, 4 * voxel, true);
+  assert.ok(farther.near === crisp.near && farther.far !== crisp.far && farther.crisp === true);
+  // Unticked: the ones it had, at once, nothing built.
+  assert.equal(draw(false), plain); assert.equal(worker.builds.length, 3);
+  textures.dispose();
+});
+
+// What the page asks before it has a grid made for the display (main.ts
+// previewVolume): only textures that are wanted need one.
+test('the cache says what stands between a source and its textures: a grid, a build, a failure, or nothing', async () => {
+  const { createVolumeTextures } = await textureCache();
+  let worker;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  const state = reach => textures.state('key', reach, voxel, 4 * voxel);
+  const draw = (source, reach) => { textures.frame(); return textures.get('mesh', 'key', source, positions, reach, voxel, 4 * voxel); };
+  assert.equal(state(0), 'wanted');
+  assert.equal(draw(undefined, 0), null);
+  assert.equal(state(0), 'wanted', 'asked for without a grid: one is still wanted');
+  draw(grid, 0);
+  assert.equal(state(0), 'building');
+  assert.equal(state(.2), 'wanted', 'the build under way reaches less far');
+  worker.finish(0);
+  assert.equal(state(0), 'ready');
+  assert.equal(state(.2), 'wanted', 'reaching farther needs its grid again');
+  // With no grid, the textures it has are drawn and nothing is built.
+  const near = draw(undefined, .2);
+  assert.ok(near && worker.builds.length === 1);
+  // A build that fails is not tried again: the page leaves it to its mesh.
+  draw(grid, .2);
+  assert.equal(state(.2), 'building');
+  const warn = console.warn, warned = [];
+  console.warn = message => warned.push(message);
+  try { worker.fail(1); } finally { console.warn = warn; }
+  assert.deepEqual(warned, ['Volume display: no memory']);
+  assert.equal(state(.2), 'failed');
+  assert.equal(state(0), 'ready', 'what it has still reaches as far as it did');
+  assert.equal(draw(grid, .2), near);
+  assert.equal(worker.builds.length, 2);
+  textures.dispose();
+});
+
+// The frame that first draws new textures sends them to the GPU. One that
+// has no memory for them says so in a WebGL error, which is read once then
+// (main.ts), never in other frames: reading it waits for the GPU.
+test('a GPU that does not take new textures gets coarser ones, and is asked only after a frame that sent some', async () => {
+  const { createVolumeTextures } = await textureCache();
+  const size = .6 / 96, medium = nano.convert(positions, { voxelSize: size, previewVoxelSize: size, exportVoxelSize: size, bandVoxels: 4, memoryLimitMB: 1024 }, true);
+  let worker, ready = 0, asked = 0, about;
+  const textures = createVolumeTextures(new Uint8Array(8), () => ready++, 256, () => (worker = new TextureWorker()));
+  const draw = (key, source, cell, reach = 0) => { textures.frame(); return textures.get('mesh', key, source, positions, reach, cell, 4 * cell); };
+  const refusal = refused => sent => { asked++; about = sent; return refused; };
+  const texels = volume => volume.nearCounts.x * volume.nearCounts.y * volume.nearCounts.z;
+  const send = sender();
+  draw('medium', medium, size); worker.finish(0);
+  textures.drawn(refusal(true));
+  assert.equal(asked, 0, 'made, not drawn yet: nothing was sent');
+  // Asked for in a frame that draws nothing of it (its group waits for another's textures): nothing is sent yet.
+  const whole = draw('medium', medium, size), count = texels(whole);
+  assert.equal(whole.stride, 1);
+  textures.drawn(refusal(true));
+  assert.equal(asked, 0, 'asked for, not drawn yet: nothing was sent');
+  draw('medium', medium, size); send(whole); textures.drawn(refusal(false));
+  assert.equal(asked, 1, 'the frame that sent them');
+  assert.ok(these(about, whole.near, whole.far), 'the textures sent');
+  draw('medium', medium, size); send(whole); textures.drawn(refusal(true));
+  assert.equal(asked, 1, 'drawn again: nothing new was sent, and the GPU is not asked');
+  // A far texture sent alone (the near one kept, for a blend that reaches farther) is asked about too.
+  draw('medium', medium, size, .2); worker.finish(1);
+  const farther = draw('medium', medium, size, .2);
+  assert.ok(farther.near === whole.near);
+  assert.equal(send(farther), 'far');
+  textures.drawn(refusal(false));
+  assert.equal(asked, 2);
+  assert.ok(these(about, farther.near, farther.far));
+  assert.equal(textures.report().refused, false);
+  // The same grid's textures for another key, refused: dropped, and built again within fewer texels.
+  draw('again', medium, size); worker.finish(2);
+  const second = draw('again', medium, size);
+  assert.equal(second.stride, 1);
+  const before = ready;
+  send(second); textures.drawn(refusal(true));
+  assert.equal(asked, 3);
+  assert.equal(ready, before + 1, 'a frame is asked for');
+  assert.equal(textures.report().refused, true);
+  assert.equal(draw('again', medium, size), null, 'nothing of it to draw meanwhile');
+  assert.equal(worker.builds.length, 4);
+  assert.equal(worker.builds[3].nearTexels, count - 1);
+  worker.finish(3);
+  const coarser = draw('again', medium, size);
+  assert.equal(coarser.stride, 2);
+  assert.ok(texels(coarser) < count / 4);
+  send(coarser); textures.drawn(refusal(false));
+  assert.equal(asked, 4);
+  assert.ok(draw('again', medium, size) === coarser);
+  assert.ok(draw('medium', medium, size, .2) === farther, 'what the GPU took before stays');
+  // None as large is made again this session.
+  draw('third', medium, size);
+  assert.equal(worker.builds[4].nearTexels, count - 1);
+  // A small one refused is not made smaller: given up, its mesh shows it.
+  draw('small', grid, voxel); worker.finish(5);
+  const small = draw('small', grid, voxel);
+  assert.ok(texels(small) < 262_144);
+  send(small); textures.drawn(refusal(true));
+  assert.equal(asked, 5);
+  assert.equal(textures.state('small', 0, voxel, 4 * voxel), 'failed');
+  assert.equal(draw('small', grid, voxel), null);
+  assert.equal(worker.builds.length, 6, 'not built again');
+  textures.dispose();
+  // Two asked for in one frame, sent in a later one and refused: both are dropped, the larger sets what is made from
+  // then on, and the smaller comes back whole.
+  const pair = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  const both = () => { pair.frame(); return [pair.get('a', 'medium', medium, positions, 0, size, 4 * size), pair.get('b', 'small', grid, positions, 0, voxel, 4 * voxel)]; };
+  both(); worker.finish(0);
+  assert.equal(both()[1], null, 'the first is ready, the second on its way: their group draws nothing yet');
+  pair.drawn(refusal(true));
+  assert.equal(asked, 5, 'and nothing was sent');
+  worker.finish(1);
+  const [a, b] = both();
+  assert.deepEqual([a.stride, b.stride], [1, 1]);
+  send(a); send(b); pair.drawn(refusal(true));
+  assert.equal(asked, 6);
+  assert.ok(these(about, a.near, a.far, b.near, b.far), 'both were sent in this frame');
+  assert.deepEqual(both(), [null, null]);
+  assert.deepEqual(worker.builds.slice(2).map(build => build.nearTexels), [count - 1, count - 1]);
+  worker.finish(2); worker.finish(3);
+  assert.deepEqual(both().map(volume => volume.stride), [2, 1]);
+  pair.dispose();
+});
+
+test('a source is readied for its textures before its grid is made: the same textures, its tree kept for the next', async () => {
+  // As the texture worker does: trees kept, one readied ahead.
+  const kernel = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
+  kernel.keepExtensionTrees(true);
+  const fresh = volumeTextureData(nano, grid, positions, voxel * 8, 256);
+  kernel.prepareExtension(positions);
+  const readied = volumeTextureData(kernel, grid, positions, voxel * 8, 256);
+  assert.deepEqual(readied.far.texels, fresh.far.texels);
+  assert.deepEqual(readied.near.texels, fresh.near.texels);
+  // Again, from the kept tree, and at a farther reach.
+  assert.deepEqual(volumeTextureData(kernel, grid, positions, voxel * 8, 256).far.texels, fresh.far.texels);
+  assert.deepEqual(volumeTextureData(kernel, grid, positions, voxel * 16, 256).far.texels, volumeTextureData(nano, grid, positions, voxel * 16, 256).far.texels);
+  // The page's cache hands the source to its worker.
+  const { createVolumeTextures } = await textureCache();
+  let worker;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  textures.prepare(positions);
+  assert.deepEqual(worker.prepared, [positions]);
+  textures.prepare(new Float32Array());
+  assert.equal(worker.prepared.length, 1, 'nothing to ready');
+  textures.dispose();
+});
+
+test('a bake can wait for a source\'s textures: told when they are ready, when they cannot be made, and at once when none are being built', async () => {
+  const { createVolumeTextures } = await textureCache();
+  let worker;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  const told = [];
+  await textures.built('none asked for');
+  assert.equal(textures.get('mesh', 'detail', grid, positions, 0, voxel, 4 * voxel), null);
+  textures.built('detail').then(() => told.push('ready'));
+  await Promise.resolve();
+  assert.deepEqual(told, [], 'not before they are built');
+  worker.finish(0);
+  await Promise.resolve();
+  assert.deepEqual(told, ['ready']);
+  assert.ok(textures.get('mesh', 'detail', grid, positions, 0, voxel, 4 * voxel), 'and drawn from the first frame that asks');
+  await textures.built('detail');
+  // Textures that fail are not waited for either: the mesh is drawn instead.
+  assert.equal(textures.get('other', 'broken', grid, positions, 0, voxel, 4 * voxel), null);
+  const failed = textures.built('broken').then(() => told.push('failed'));
+  const warn = console.warn; console.warn = () => {};
+  try { worker.onmessage({ data: { type: 'error', id: worker.builds[1].id, error: 'no room' } }); } finally { console.warn = warn; }
+  await failed;
+  assert.deepEqual(told, ['ready', 'failed']);
+  // Nor ones given up: the cache disposed while they build.
+  assert.equal(textures.get('third', 'late', grid, positions, 0, voxel, 4 * voxel), null);
+  const dropped = textures.built('late').then(() => told.push('dropped'));
+  textures.dispose();
+  await dropped;
+  assert.deepEqual(told, ['ready', 'failed', 'dropped']);
+});
+
+// A worker that fails as a whole (its script did not load, or it fell over)
+// raises an error event, and answers nothing after it. What was being built
+// is left to its mesh; and what is asked for later goes to a fresh worker,
+// never to the one that failed (whose silence left a later source building
+// for good: its mesh drawn for the rest of the session, a bake with the GPU
+// display on waiting until Escape).
+test('after a worker fails, later sources are built by a fresh one, and none waits for the one that failed', async () => {
+  const { createVolumeTextures } = await textureCache();
+  const workers = [];
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => {
+    const worker = new TextureWorker(); worker.terminated = false; worker.terminate = () => { worker.terminated = true; };
+    workers.push(worker); return worker;
+  });
+  const draw = key => { textures.frame(); return textures.get('mesh', key, grid, positions, 0, voxel, 4 * voxel); };
+  assert.equal(draw('first'), null);
+  assert.equal(textures.state('first', 0, voxel, 4 * voxel), 'building');
+  workers[0].onerror({ message: 'Worker script failed', preventDefault() {} });
+  assert.equal(textures.state('first', 0, voxel, 4 * voxel), 'failed', 'what was being built is left to its mesh');
+  await textures.built('first');
+  assert.equal(workers[0].terminated, true, 'the worker that failed is let go');
+  // A new detail, after: built, not left waiting on the worker that failed.
+  assert.equal(draw('second'), null);
+  assert.equal(workers.length, 2, 'a fresh worker');
+  assert.equal(workers[1].builds.length, 1);
+  workers[1].finish(0);
+  assert.ok(draw('second'), 'drawn from its textures');
+  assert.equal(workers[0].builds.length, 1, 'nothing more sent to the one that failed');
+  textures.dispose();
+});
+
+// A page where no worker can be started at all (a viewer whose page forbids
+// them: the geometry and mesh workers fall back to the page there). What would
+// be built is left to its mesh, each source once, as from a worker that fails;
+// and nothing asked of the textures throws. (It threw instead: as any project
+// was opened, which then failed; from To SDF before its conversion began,
+// which left the scene busy for good; and from each frame that drew a
+// converted mesh.)
+test('where no texture worker can be started, each source is left to its mesh once, and nothing asked of the textures throws', async () => {
+  const { createVolumeTextures } = await textureCache();
+  let blocked = true, attempts = 0;
+  const workers = [];
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => {
+    attempts++;
+    if (blocked) throw new Error('Workers are not allowed on this page');
+    const worker = new TextureWorker(); workers.push(worker); return worker;
+  });
+  const draw = key => { textures.frame(); return textures.get('mesh', key, grid, positions, 0, voxel, 4 * voxel); };
+  assert.doesNotThrow(() => textures.warm(), 'as a project is opened');
+  assert.doesNotThrow(() => textures.prepare(positions), 'as To SDF readies its source');
+  let drawn;
+  assert.doesNotThrow(() => { drawn = draw('first'); }, 'as a frame draws a converted mesh');
+  assert.equal(drawn, null, 'its mesh is drawn');
+  assert.equal(textures.state('first', 0, voxel, 4 * voxel), 'failed');
+  assert.equal(textures.building('first'), false);
+  await textures.built('first');
+  // Not asked again for the same source, frame after frame.
+  const tried = attempts;
+  assert.equal(draw('first'), null);
+  assert.equal(attempts, tried);
+  // A worker that can be started later builds what is asked for then.
+  blocked = false;
+  assert.equal(draw('second'), null);
+  assert.equal(workers.length, 1); assert.equal(workers[0].builds.length, 1);
+  workers[0].finish(0);
+  assert.ok(draw('second'), 'drawn from its textures');
+  textures.dispose();
+});

@@ -1,0 +1,279 @@
+import * as THREE from 'three';
+import { createSDF, normalizeSDFMeshing, DEFAULT_SDF_MESHING, isSDF, sdfGroups, type SDFMeshing, type SDFWasm } from './sdf';
+import { createModifiers, sourceGeometry, evaluatedGeometry, type Evaluation } from './modifiers';
+import { pinGeometry } from './geometry-leases';
+import { instanceModels, isInstance, resolveInstanceSources } from './instances';
+import { withDescendants } from './hierarchy';
+import type { SDFRunner } from './sdf-job';
+import type { Softened } from './thin-shape';
+import type { CapturedSurface, DisplayGroup } from './display-snapshots';
+
+const fields = ['kind', 'parentId', 'instanceSourceId', 'sdf', 'volume', 'field', 'fieldTargets', 'lattice', 'curve', 'radial', 'scatter', 'hidden', 'isolatedOut', 'shading'];
+type Row = { model: THREE.Mesh; geometry: THREE.BufferGeometry; matrix: number[]; data: Record<string, unknown>; visible: boolean; name: string };
+type Input = { revision: number; key: string; rows: Row[]; quality: SDFMeshing; interacting: boolean; required: THREE.Mesh[]; skipped: THREE.Mesh[]; release: () => void;
+  /** A drag began while this settled revision was still being made: it stops
+   * waiting, publishes nothing, and leaves the scheduler to the drag. */
+  superseded?: boolean };
+
+// One immutable evaluation in flight, one coalesced input, one published result.
+// Exact-current validation stays inside createSDF, against the captured graph.
+// Only this coordinator advances live presentation to an intermediate revision.
+export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message: string) => void, runner: SDFRunner, invalidate: () => void,
+  softenedWords?: (softened: Softened) => string) {
+  let lifetime = new AbortController();
+  let shared = new Map<THREE.Mesh, Evaluation>();
+  let managed = new Set<THREE.Mesh>();
+  let required: THREE.Mesh[] = [];
+  // Models drawn without a mesh (the GPU display); those a command waiting on
+  // the current geometry needs meshed after all (see `withCurrent`); and
+  // those the latest evaluation asked left unmeshed.
+  let drawn: ReadonlySet<THREE.Mesh> = new Set(), demanded = new Set<THREE.Mesh>(), unmeshed = new Set<THREE.Mesh>();
+  let drawnNow: () => ReadonlySet<THREE.Mesh> = () => new Set();
+  let quality = { ...DEFAULT_SDF_MESHING }, serial = 0, epoch = 0, disposed = false;
+  let translationProof: { rows: Row[]; quality: string } | undefined;
+  let desired: Input | undefined, active: Promise<void> | undefined, activeInput: Input | undefined;
+  let attempted = '', previous = '', structure = '', identities: THREE.Mesh[] = [], failure: Error | undefined;
+  let clones: THREE.Mesh[] = [], originals = new Map<THREE.Mesh, THREE.Mesh>();
+  let core: ReturnType<typeof createSDF> | undefined, modifiers: ReturnType<typeof createModifiers> | undefined;
+  let observed = 0, published = 0, output = new Map<THREE.Mesh, THREE.BufferGeometry>(), captures = new Map<THREE.Mesh, CapturedSurface>();
+  let groups: DisplayGroup[] = [], releases: (() => void)[] = [];
+  let stats = { triangles: 0, limited: false, limitReason: undefined as string | undefined };
+  // The last update's key and its two parts (see `update`).
+  const keyed = { key: '', matrices: '[]', rest: '', values: new Float64Array(0) };
+  function clearGraph() {
+    core?.dispose(); modifiers?.dispose();
+    for (const clone of clones) for (const material of new Set(Array.isArray(clone.material) ? clone.material : [clone.material])) material.dispose();
+    core = undefined; modifiers = undefined; clones = []; originals.clear();
+  }
+  function reset() {
+    lifetime.abort(); lifetime = new AbortController(); shared.clear(); translationProof = undefined;
+    epoch++; desired?.release(); desired = undefined; activeInput?.release(); activeInput = undefined; active = undefined;
+    clearGraph(); releases.forEach(release => release()); releases = []; captures = new Map(); output = new Map(); groups = [];
+    previous = ''; attempted = ''; failure = undefined; stats = { triangles: 0, limited: false, limitReason: undefined }; unmeshed = new Set();
+  }
+  function start(input: Input) {
+    const generation = epoch; attempted = input.key; activeInput = input; failure = undefined;
+    if (!core) {
+      clones = input.rows.map(row => { const clone = new THREE.Mesh(row.geometry); clone.uuid = row.model.uuid; clone.matrixAutoUpdate = false; originals.set(clone, row.model); return clone; });
+      const keys = new Set<string>(), prefix = `revision:${generation}:`;
+      core = createSDF(wasm, clones, report, {
+        run(job, key) { const scoped = prefix + key; keys.add(scoped); return runner.run(job, scoped).finally(() => keys.delete(scoped)); },
+        cancel(key) { const scoped = prefix + key; runner.cancel?.(scoped); keys.delete(scoped); },
+        // (A warm-up still waiting when a drag begins: sdf.ts warmDrag. Its promise settles, and its key goes, as it is let go.)
+        drop(key) { runner.drop?.(prefix + key); },
+        dispose() { for (const key of keys) runner.cancel?.(key); keys.clear(); },
+      }, softenedWords);
+      modifiers = createModifiers(clones, report, core.geometry);
+    }
+    input.rows.forEach((row, i) => {
+      const clone = clones[i]; if (sourceGeometry(clone) !== row.geometry) clone.geometry = row.geometry; clone.userData = row.data; clone.visible = row.visible; clone.name = row.name;
+      clone.matrix.fromArray(row.matrix); clone.matrixWorldNeedsUpdate = true;
+    });
+    core.setMeshing(input.quality);
+    core.requireSources(input.required.map(model => clones[input.rows.findIndex(row => row.model === model)]).filter(Boolean));
+    core.skip(new Set(input.skipped.map(model => clones[input.rows.findIndex(row => row.model === model)]).filter(Boolean)));
+    const evaluator = core, effects = modifiers!, capturedClones = [...clones], origin = new Map(originals);
+    evaluator.update(input.interacting);
+    const mappedGroups = () => evaluator.displayGroups.map(group => ({ members: group.members.map(mesh => origin.get(mesh)!), dependencies: group.dependencies.map(mesh => origin.get(mesh)!), ready: false, captured: captures }));
+    groups = mappedGroups();
+    const pending = evaluator.whenIdle(input.interacting, () => !input.superseded).then(() => {
+      if (disposed || generation !== epoch || input.revision <= published || input.superseded) return;
+      const nextShared = new Map<THREE.Mesh, Evaluation>();
+      const next = new Map<THREE.Mesh, CapturedSurface>(), raw = new Map<THREE.Mesh, THREE.BufferGeometry>();
+      const links = resolveInstanceSources(capturedClones), owners = new Set(evaluator.displayGroups.flatMap(group => group.members));
+      const included = (mesh: THREE.Mesh, visited = new Set<THREE.Mesh>()): boolean => {
+        if (owners.has(mesh)) return true;
+        if (!isInstance(mesh) || visited.has(mesh)) return false;
+        visited.add(mesh); const source = links.get(mesh); return !!source && included(source, visited);
+      };
+      const dependencies = new Set(evaluator.displayGroups.flatMap(group => group.dependencies));
+      effects.update(capturedClones.filter(mesh => included(mesh) || dependencies.has(mesh)));
+      const retained: (() => void)[] = [];
+      for (const clone of capturedClones) {
+        const model = origin.get(clone)!, geometry = evaluator.geometry(clone);
+        if (geometry) { raw.set(model, geometry); retained.push(pinGeometry(geometry)); }
+        if (!included(clone) && !dependencies.has(clone)) continue;
+        const evaluation = evaluatedGeometry(clone);
+        if (evaluation) nextShared.set(model, { ...evaluation, source: sourceGeometry(model), owned: false, release: undefined,
+          frames: evaluation.frames.map(frame => origin.get(frame)!), arrays: evaluation.arrays.map(entry => ({ ...entry, modifier: origin.get(entry.modifier)! })) });
+        const operands = evaluator.displayGroups.find(group => group.members.includes(clone))?.dependencies ?? [];
+        const frames = new Map<THREE.Mesh, THREE.Matrix4>();
+        for (const frame of new Set([...effects.frames(clone), ...operands, ...operands.flatMap(effects.frames)])) {
+          frame.updateWorldMatrix(true, false); frames.set(origin.get(frame)!, frame.matrixWorld.clone());
+        }
+        clone.updateWorldMatrix(true, false);
+        next.set(model, { geometry: clone.geometry, pose: clone.matrixWorld.clone(), frames }); retained.push(pinGeometry(clone.geometry));
+        if (clone.userData.volumeMetrics) model.userData.volumeMetrics = structuredClone(clone.userData.volumeMetrics);
+      }
+      releases.forEach(release => release()); releases = retained;
+      shared = nextShared; output = raw; captures = next; published = input.revision;
+      translationProof = evaluator.displayGroups.length === input.rows.length &&
+        evaluator.displayGroups.every(group => group.members.length === 1 && group.dependencies.length === 1)
+        ? { rows: input.rows, quality: JSON.stringify(input.quality) } : undefined;
+      stats = { triangles: evaluator.triangles, limited: evaluator.limited, limitReason: evaluator.limitReason };
+      groups = mappedGroups();
+    }).catch(error => {
+      if (generation === epoch && !disposed && !input.superseded) { translationProof = undefined; failure = error instanceof Error ? error : new Error(String(error)); }
+    }).finally(() => {
+      input.release();
+      if (generation !== epoch || disposed || input.superseded) return;
+      activeInput = undefined; active = undefined;
+      invalidate();
+      // Do not capture again here: pending input already owns its click-time graph.
+      if (desired) { const next = desired; desired = undefined; if (next.key !== attempted) start(next); else next.release(); }
+    });
+    active = pending;
+  }
+  const api = {
+    sharedEvaluation(mesh: THREE.Mesh): Evaluation | null | undefined {
+      return managed.has(mesh) ? shared.get(mesh) ?? null : undefined;
+    },
+    currentGuard() {
+      api.update(false); const generation = epoch, key = previous, revision = serial;
+      return () => { api.update(false); return !disposed && generation === epoch && revision === serial && key === previous && !active && !failure; };
+    },
+    async withCurrent(action: () => void, signal?: AbortSignal, targets: THREE.Mesh[] = []) {
+      const aborted = () => new DOMException('Geometry command cancelled because its scene changed.', 'AbortError');
+      const live = new Set(objects);
+      if (disposed || signal?.aborted || targets.some(mesh => !live.has(mesh))) throw aborted();
+      const links = resolveInstanceSources(objects);
+      // These models evaluate synchronously from source buffers and modifier
+      // parameters. Instances inherit their source's readiness, not their kind.
+      // Modifier helpers/unknown sources and an unspecified scope retain the full barrier.
+      const ordinary = new Set(['sphere', 'cube', 'cylinder', 'suzanne', 'stl', 'null']);
+      // An instance is ready when every model it shows is (a picked group's
+      // members, through instance chains); one showing none keeps the barrier.
+      const independent = (mesh: THREE.Mesh): boolean => {
+        if (!live.has(mesh)) return false;
+        if (!isInstance(mesh)) return ordinary.has(mesh.userData.kind);
+        const models = instanceModels(mesh, objects, links);
+        return models.length > 0 && models.every(model => live.has(model) && ordinary.has(model.userData.kind));
+      };
+      const synchronous = targets.length > 0 && withDescendants(targets, objects).every(mesh => independent(mesh));
+      // Hidden SDF models the targets show are meshed for the command, still hidden.
+      required = [...new Set(targets.flatMap(mesh => instanceModels(mesh, objects, links).filter(model => isSDF(model) && !model.visible)))];
+      // The command reads its targets' surfaces: those drawn without a mesh
+      // are meshed for it (with the shapes they meet, sdf.ts), every one
+      // when it names none.
+      demanded = new Set(targets.length ? withDescendants(targets, objects).flatMap(mesh => isInstance(mesh) ? instanceModels(mesh, objects, links) : [mesh]) : objects);
+      api.update(false);
+      const generation = epoch, key = previous, revision = serial;
+      const scope = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]);
+      let listener: () => void = () => {};
+      try {
+        if (scope.aborted || disposed) throw aborted();
+        if (synchronous) await Promise.resolve(); // Preserve the cancellation/context-check boundary.
+        else await Promise.race([api.whenIdle(), new Promise<never>((_, reject) => { listener = () => reject(aborted()); scope.addEventListener('abort', listener, { once: true }); })]);
+        api.update(false);
+        if (scope.aborted || disposed || generation !== epoch || revision !== serial || key !== previous || (!synchronous && (active || failure))) throw aborted();
+        action();
+      } finally { scope.removeEventListener('abort', listener); required = []; demanded = new Set(); }
+    },
+    /** The models the GPU draws, asked at each update: they need no mesh
+     * unless a command asks (see `withCurrent`), and the groups it draws of
+     * them alone are not meshed (sdf.ts `skip`). One newly drawn keeps the
+     * mesh it has (made no more); one no longer drawn is meshed at once. */
+    setDrawn(models: () => ReadonlySet<THREE.Mesh>) { drawnNow = models; },
+    /** The models drawn without a mesh at the latest update. */
+    get drawn() { return drawn; },
+    geometry: (mesh: THREE.Mesh) => output.get(mesh),
+    get displayGroups() { return groups; },
+    get publishedRevision() { return published; },
+    get pendingInputs() { return Number(!!activeInput) + Number(!!desired); },
+    get busy() { return !!active; },
+    get meshing() { return { ...quality }; },
+    get triangles() { return stats.triangles; }, get limited() { return stats.limited; }, get limitReason() { return stats.limitReason; },
+    /** The worker's times for the latest updates (see createSDF). */
+    get timing() { return core?.timing ?? {}; },
+    setMeshing(patch: Partial<SDFMeshing>) { quality = normalizeSDFMeshing({ ...quality, ...patch }); },
+    invalidate() { reset(); invalidate(); },
+    retry() { translationProof = undefined; core?.retry(); attempted = ''; previous = ''; failure = undefined; invalidate(); },
+    // `hold`: while interacting, start no new evaluation; something else
+    // shows the changing shapes (the GPU drag preview), and the release
+    // evaluates as usual.
+    update(interacting = false, hold = false) {
+      if (disposed) return false;
+      const completed = observed !== published; observed = published;
+      // The models' settings as they are; copied below only when they differ
+      // from the last update's (this runs every frame and pointer move).
+      const rows = objects.map(model => {
+        model.updateWorldMatrix(true, false);
+        return { model, geometry: sourceGeometry(model), matrix: model.matrixWorld.toArray(), visible: model.visible, name: model.name,
+          data: Object.fromEntries(fields.filter(key => model.userData[key] !== undefined).map(key => [key, model.userData[key]])) as Record<string, unknown> };
+      });
+      const links = resolveInstanceSources(objects);
+      const dependsOnSDF = (mesh: THREE.Mesh, seen = new Set<THREE.Mesh>()): boolean => {
+        if (isSDF(mesh)) return true;
+        if (!isInstance(mesh) || seen.has(mesh)) return false;
+        seen.add(mesh); const source = links.get(mesh); return !!source && dependsOnSDF(source, seen);
+      };
+      managed = new Set(objects.filter(mesh => dependsOnSDF(mesh)));
+      const nextStructure = JSON.stringify(rows.map(row => [row.model.uuid, row.geometry.uuid, row.data.kind, row.data.parentId, (row.data.sdf as { operation?: string })?.operation, row.visible]));
+      if (nextStructure !== structure || objects.length !== identities.length || objects.some((mesh, i) => mesh !== identities[i])) {
+        reset(); structure = nextStructure; identities = [...objects];
+      }
+      // The key: every matrix written out (most of its length), then the
+      // rest. The matrices are written again only when one differs from the
+      // last update's as a number, and while neither part changes the key is
+      // the last update's own text: an update that finds nothing changed
+      // (every frame of a turning view) writes out no matrix.
+      const rest = JSON.stringify([rows.map(row => [row.data, row.name]), quality, interacting, required.map(mesh => mesh.uuid)]);
+      let moved = keyed.values.length !== rows.length * 16;
+      if (moved) keyed.values = new Float64Array(rows.length * 16);
+      for (let i = 0, at = 0; i < rows.length; i++) {
+        const matrix = rows[i].matrix;
+        for (let j = 0; j < 16; j++, at++) if (keyed.values[at] !== matrix[j]) { keyed.values[at] = matrix[j]; moved = true; }
+      }
+      if (moved) keyed.matrices = JSON.stringify(rows.map(row => row.matrix));
+      if (moved || rest !== keyed.rest) { keyed.rest = rest; keyed.key = keyed.matrices + rest; }
+      const key = keyed.key;
+      // Drawn without a mesh, unless a command needs it. Only a model left
+      // unmeshed that now needs one evaluates again: a guard on the current
+      // geometry (currentGuard) stays good as the command lets go of it.
+      drawn = drawnNow();
+      const skipped = objects.filter(mesh => drawn.has(mesh) && !demanded.has(mesh)), skipping = new Set(skipped);
+      if (key === previous && [...unmeshed].every(mesh => skipping.has(mesh))) return completed;
+      previous = key;
+      // The evaluation keeps its own copy: the models may change under it.
+      for (const row of rows) row.data = structuredClone(row.data);
+      // Presentation already applies a common translation to a completed surface.
+      // Only defer work for an entirely independent analytic scene. Exact-command
+      // and release updates pass interacting=false and always use the normal path.
+      const proof = translationProof;
+      const translationOnly = interacting && !active && !desired && !failure && proof &&
+        proof.quality === JSON.stringify(quality) && rows.length === proof.rows.length && rows.length > 0 &&
+        rows.every((row, i) => {
+          const old = proof.rows[i];
+          return row.model === old.model && row.geometry === old.geometry && row.visible && old.visible &&
+            isSDF(row.model) && row.data.kind !== 'sdf-volume' && !row.data.parentId &&
+            JSON.stringify([row.data, row.name]) === JSON.stringify([old.data, old.name]) &&
+            captures.has(row.model) && Math.abs(captures.get(row.model)!.pose.determinant()) >= 1e-12 &&
+            row.matrix.every((value, j) => Number.isFinite(value) && ([12, 13, 14].includes(j) || value === old.matrix[j]));
+        }) && (() => {
+          const independent = sdfGroups(objects, objects);
+          return independent.length === rows.length && independent.every(group => group.length === 1 && group[0].operation === 0);
+        })();
+      if (translationOnly || interacting && hold) { serial++; return true; }
+      const pins = [...new Set(rows.map(row => row.geometry))].map(pinGeometry); let released = false;
+      const input: Input = { revision: ++serial, key, rows, quality: { ...quality }, interacting, required: [...required], skipped, release() { if (!released) { released = true; pins.forEach(release => release()); } } };
+      unmeshed = skipping;
+      desired?.release(); desired = undefined;
+      // A drag that begins while the last release's settled result is still
+      // being made starts at once: that result would be stale before it
+      // arrived, and waiting for it froze the preview for up to a second. Its
+      // jobs supersede the settled ones, which the worker then drops.
+      if (active && interacting && activeInput && !activeInput.interacting) {
+        activeInput.superseded = true; activeInput = undefined; active = undefined;
+      }
+      if (active) desired = input; else start(input);
+      return true;
+    },
+    async whenIdle() {
+      api.update(false);
+      while (active) await active;
+      if (failure) throw failure;
+    },
+    dispose() { disposed = true; reset(); },
+  };
+  return api;
+}

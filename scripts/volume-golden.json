@@ -1,0 +1,83 @@
+{
+  "small sphere drag": [
+    "00b8a817891ac05b",
+    "041ef515a3ed7ac1",
+    "59e17cbc2d9d5d60",
+    "205e44ee6c85a05d",
+    "6d908465a92cb395",
+    "7e65ac08948068bc",
+    "67c071b39c022764"
+  ],
+  "big sphere drag": [
+    "aa3587232f5a96e6",
+    "22c2d6b48bb07d7e",
+    "7cf8a3471bf22205",
+    "421654db02cce7d7",
+    "f3dd4841daf9a07e",
+    "d3192c3a16b3f691",
+    "c9d6795906d90e07"
+  ],
+  "subtract": [
+    "0c1b0bd2b621a65a",
+    "461271a036c55e64",
+    "f47dc565e0b26339",
+    "4632aef61841def7",
+    "a790e29da43c9684",
+    "79c5ca950b70cc0e",
+    "5cc523797fab3e44"
+  ],
+  "intersect": [
+    "6d563391cd238f70",
+    "3aee9630f63664c7",
+    "3a671bb05c1b4b2e",
+    "16d36220b883893d",
+    "fb2987a1466c9996",
+    "b9aaa3a1ef4465e4",
+    "0a701a2116e6a5a1"
+  ],
+  "primitives": [
+    "a97165930cac2eaf",
+    "55e5fee165b15355",
+    "ea72c6ffc12b5f45",
+    "ea72c6ffc12b5f45",
+    "692cfca15ea1e615",
+    "486fdbf12f88dd10",
+    "692cfca15ea1e615"
+  ],
+  "hard cut": [
+    "37843600402f0e0b",
+    "98f46176267785e7",
+    "0766190639952146",
+    "ea641546c900bb9a",
+    "0fa38517cd534799",
+    "e321f74623aacd13",
+    "9588417b9514b5ee"
+  ],
+  "two volumes": [
+    "be9bed01aa7e347a",
+    "2147b58da6f82e46",
+    "f0b6c57fe7fa32da",
+    "3478cbcc3fa7d5d5",
+    "0e4b51da37aefcc3",
+    "3ddc80f200c6a808",
+    "c6c9123f50479fe0"
+  ],
+  "lone moved": [
+    "8ede747fd0c54db7",
+    "8ede747fd0c54db7",
+    "8ede747fd0c54db7",
+    "42647bbd81fb7229",
+    "8ede747fd0c54db7",
+    "a614633096f0197d",
+    "558ca35c8bb11e4e"
+  ],
+  "field deformed": [
+    "2cf76746ae54df3a",
+    "0572841d0a714a0c",
+    "aa4f0095c7f48828",
+    "476a7b1fb88a5a9c",
+    "7f8478c552c1a250",
+    "b036f8acd82e6b42",
+    "94cb0c6b0d3a01ef"
+  ]
+}

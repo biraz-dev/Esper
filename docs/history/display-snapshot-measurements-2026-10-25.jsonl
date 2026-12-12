@@ -1,0 +1,4 @@
+{"fixture":"joined-with-four-cutters","members":2,"medianMs":0.009027999999943859,"p95Ms":0.05101399999989553,"maxMs":1.389993000000004,"borrowedBytes":1590528,"retiredBytes":0,"geometryClones":0}
+{"fixture":"joined-with-four-cutters","members":32,"medianMs":0.11810100000002421,"p95Ms":0.3147039999998924,"maxMs":1.4173359999999775,"borrowedBytes":1590528,"retiredBytes":0,"geometryClones":0}
+{"fixture":"joined-with-four-cutters","members":128,"medianMs":0.3857669999999871,"p95Ms":1.096213999999918,"maxMs":8.745677000000114,"borrowedBytes":1590528,"retiredBytes":0,"geometryClones":0}
+{"fixture":"eight-copy-array","completedEdits":20,"pendingFrames":1000,"arrayBytes":16965504,"maxRetiredBytes":16965504,"maxBorrowedBytes":18556032,"retiredDisposals":20,"afterDisposeBytes":0}

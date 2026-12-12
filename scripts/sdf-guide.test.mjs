@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { load } from './load-typescript.mjs';
+const { setupSDFGuide, updateSDFGuide, colorSDFGuide, disposeSDFGuide } = await load('sdf-guide');
+const { sdfSeed } = await load('sdf');
+test('a buried additive SDF keeps a pickable frame and releases it when its surface reappears', () => {
+  const mesh = new THREE.Mesh(sdfSeed()); mesh.userData = { kind: 'sdf-cube', sdf: { blend: .25, operation: 'union' } };
+  const ordinaryRaycast = mesh.raycast;
+  setupSDFGuide(mesh, { clientHeight: 600 });
+  assert.equal(mesh.children.length, 1); assert.notEqual(mesh.raycast, ordinaryRaycast);
+  colorSDFGuide(mesh, true, true);
+  assert.equal(mesh.children[0].material.opacity, .9);
+  const camera = new THREE.PerspectiveCamera(50, 1, .1, 100); camera.position.z = 5; camera.updateMatrixWorld();
+  const ray = new THREE.Raycaster(); const point = new THREE.Vector3(1 / Math.sqrt(3), 0, 1 / Math.sqrt(3)).project(camera);
+  ray.setFromCamera(new THREE.Vector2(point.x, point.y), camera);
+  mesh.updateMatrixWorld(); assert(ray.intersectObject(mesh, false).length > 0, 'operand frame is pickable through the existing surface raycast');
+  const source = mesh.geometry; mesh.geometry = new THREE.BoxGeometry(); updateSDFGuide(mesh);
+  assert.equal(mesh.children.length, 0); assert.equal(mesh.raycast, ordinaryRaycast);
+  mesh.userData.sdf.operation = 'subtract'; updateSDFGuide(mesh); assert.equal(mesh.children.length, 1);
+  disposeSDFGuide(mesh); assert.equal(mesh.children.length, 0); assert.equal(mesh.raycast, ordinaryRaycast);
+  source.dispose(); mesh.geometry.dispose(); mesh.material.dispose();
+});

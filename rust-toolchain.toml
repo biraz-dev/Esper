@@ -1,0 +1,11 @@
+# One Rust for everything that builds this: CI, the Pages deploy and every
+# checkout. `stable` moves on its own: a machine that installed it months
+# ago and CI, which installs it afresh, then lint with different rules, and
+# a pull request that passed here failed there on a lint only the newer one
+# has. Raise the version on purpose, in a commit of its own, once the code
+# meets its lints.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
