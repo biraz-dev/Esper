@@ -30,7 +30,7 @@ Sessions often run in a cloud container rather than on the user's machine. These
 
 ## Claude in GitHub, paid from the owner's API key
 
-Two workflows use the `ANTHROPIC_API_KEY` repository secret (a key for the Console's Default workspace; it expires on 31 December 2026 and must be renewed by the owner, in the Console and then in the repository's Actions secrets). The Console's monthly limit caps what they spend.
+Two workflows use the `CLAUDE_CODE_OAUTH_TOKEN` repository secret: a token for the owner's Claude subscription, made with `claude setup-token` on their own computer (valid for a year), so the review and the coder count against the subscription's usage limits rather than API credit. When it expires, the owner makes a new one and replaces the secret.
 
 - **`claude-review.yml`:** Fable 5.2 reviews every pull request that changes more than documentation, with comments on the changed lines. Its first step, "Check the API key", prints why the API refuses the key when it does (an invalid key, a key not scoped to a workspace, no credits): read that step's log before anything else.
 - **When the review fails**, its step "Say why the review failed" prints the last thing Claude said (an API error, a limit), cut short; nothing else of the run is shown. The review can also be run by hand on any pull request, merged ones too: dispatch `claude-review.yml` on `main` with the pull request's number as `pr` (Actions, "Claude review", Run workflow). That tries it again without a push, which would start the pull request's tests again.

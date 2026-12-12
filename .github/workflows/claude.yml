@@ -1,7 +1,7 @@
 # Claude writes code when the repository's owner asks for it in a comment:
 # "@claude ..." on an issue or a pull request, or in a new issue. It runs on
-# Fable 5.2, paid from the ANTHROPIC_API_KEY repository secret (the monthly
-# cap is set in the Claude Console).
+# Fable 5.2, paid from the owner's Claude subscription: the
+# CLAUDE_CODE_OAUTH_TOKEN repository secret, made with `claude setup-token`.
 #
 # What it does and does not do:
 # - On an issue it works on a new branch (claude/...) and answers with a
@@ -63,5 +63,5 @@ jobs:
       - run: npm ci
       - uses: anthropics/claude-code-action@v1
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           claude_args: '--model claude-fable-5-2 --max-turns 150 --allowedTools "Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(cargo:*),Bash(rustup:*)"'

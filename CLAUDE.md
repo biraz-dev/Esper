@@ -101,7 +101,7 @@ What "good" looks like today, from their Stats: **60 fps while turning** (16.7 m
 5. GPU-preview comparisons (`test.yml` dispatched with `gpu_preview: true`, roughly 80 minutes) are for changes to the ray-marched display or converted volumes.
 6. Never skip, disable or loosen a test to get green. Re-run a failed job at most once, and only to confirm a cause.
 7. Cloud sessions have their own quirks (no access to the live site, test server paths, which runs skip tests): see [`docs/working-in-the-cloud.md`](docs/working-in-the-cloud.md).
-8. Before each pull request, a reviewer agent started in the session reads the change for bugs and pitfalls (it runs on the owner's subscription, not on API credits); its findings are fixed and listed in the STATUS entry. Each pull request is also reviewed by Claude in GitHub, and a comment from the owner can start a Claude coder there; both are paid from the owner's API key. Read "Claude in GitHub" in that same file before commenting on a pull request or an issue.
+8. Before each pull request, a reviewer agent started in the session reads the change for bugs and pitfalls (it runs on the owner's subscription, not on API credits); its findings are fixed and listed in the STATUS entry. Each pull request is also reviewed by Claude in GitHub, and a comment from the owner can start a Claude coder there; both run on the owner's Claude subscription (the `CLAUDE_CODE_OAUTH_TOKEN` secret). Read "Claude in GitHub" in that same file before commenting on a pull request or an issue.
 
 ## House rules
 
