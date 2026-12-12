@@ -64,6 +64,10 @@ What "good" looks like today, from their Stats: **60 fps while turning** (16.7 m
 - Panels and tools: `src/panels.ts` and `src/panel-cuts.ts`, `src/hollower-panel.ts`, `src/mesh-master-panel.ts`, `src/relief.ts`, `src/screen-cut.ts`, `src/surface-draw.ts`, `src/surface-analysis-*.ts` (draft Analysis).
 - Tests: `scripts/*.test.mjs` (Node), `scripts/browser/*.spec.mjs` (browser), and Rust tests inside `rust/src`.
 
+## The cage tool (`cage/`)
+
+A separate cage modelling tool (an SDF counterpart of subdivision surfaces and T-Splines), to be integrated into Esper as a primitive object later, with a design note first. **Read [`cage/PHILOSOPHY.md`](cage/PHILOSOPHY.md) before touching it**: the cage expresses intent, the SDF resolves the form, the mesher resolves the deliverable; drag limits stay off by default; ordinary artistic manipulation stays permissive.
+
 ## Next: Matrix (piece moulds), design note first
 
 **Matrix** is the agreed name for the planned piece-mould feature. Begin with a short design note in `docs/`, approved by the user before any code.

@@ -1,5 +1,7 @@
 # Esper Cage Lab
 
+Before changing the cage tool or bringing it into Esper, read [PHILOSOPHY.md](PHILOSOPHY.md): how it should feel, and the decisions behind it.
+
 Open `index.html` in Chrome to model locally. The file includes the Rust WebAssembly kernel, the editor and all viewport assets. It works offline.
 
 Choose **Twin horns** from **Starting form** to try a mirrored stroke with a pinned base. Both tips follow when you move the selected one. [Editable example](examples/twin-horns.esper) · [Viewport image](a working branch).
