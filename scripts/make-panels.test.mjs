@@ -118,8 +118,9 @@ function panelsPage(objects, { hold = false, holdField = false, meshed = false, 
     registerObject: (mesh, _, name) => { mesh.name = name; objects.push(mesh); },
     applyObjectVisibility() {}, updateObjectCount() {}, modifiers: { update() {} }, commitEdit() {},
     // The Escape's other cases, none under way.
-    geometryCommand: null, matrixPreview: { making: false }, volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false,
-    baking: null, cancelBake() {}, ioVersion: 0, cancelFileRead: null, meshWorker: { cancel() {} }, conversionRepairing: false,
+    geometryCommand: null, matrixPreview: { making: false },
+    work: { volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false, baking: null, ioVersion: 0, cancelFileRead: null, conversionRepairing: false },
+    cancelBake() {}, meshWorker: { cancel() {} },
     document: dom.document, boxHoldsPage: () => dom.boxHoldsPage(),
   };
   const page = new Function(...Object.keys(dependencies), `${makePanelsJS}\n${escapeJS}\nreturn { makePanels, escapeKey };`)(...Object.values(dependencies));
@@ -187,14 +188,18 @@ test('Escape while Make Panels finds the pieces stops it before any piece is mes
  * from none under way) on the stand-in page `dom`. What each Escape did is in `done`, in order. */
 function escapePage(under, dom = standInPage()) {
   const done = [];
+  // (The work under way is main.ts's one record, `work`: the work's own of what `under` gives go into it.)
+  const given = under(done), worked = ['volumeConversionKey', 'meshOperation', 'exporting', 'slicing', 'conversionRepairing', 'baking', 'ioVersion', 'cancelFileRead'];
+  const work = { volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false, conversionRepairing: false, baking: null, ioVersion: 0,
+    cancelFileRead: () => done.push('cancelFileRead'), ...Object.fromEntries(Object.entries(given).filter(([name]) => worked.includes(name))) };
   const dependencies = {
-    geometryCommand: null, matrixPreview: { making: false }, getStopPanels: () => null, volumeConversionKey: null, meshOperation: null,
-    exporting: false, slicing: false, conversionRepairing: false, baking: null, ioVersion: 0,
-    cancelBake: () => done.push('cancelBake'), cancelFileRead: () => done.push('cancelFileRead'),
+    geometryCommand: null, matrixPreview: { making: false }, getStopPanels: () => null, work,
+    cancelBake: () => done.push('cancelBake'),
     meshWorker: { cancel: () => done.push('meshWorker.cancel') }, sdfWorker: { cancel: key => done.push(`sdfWorker.cancel ${key}`) },
-    report: text => done.push(`said ${text}`), document: dom.document, boxHoldsPage: () => dom.boxHoldsPage(), ...under(done),
+    report: text => done.push(`said ${text}`), document: dom.document, boxHoldsPage: () => dom.boxHoldsPage(),
+    ...Object.fromEntries(Object.entries(given).filter(([name]) => !worked.includes(name))),
   };
-  const page = new Function(...Object.keys(dependencies), `${escapeJS}\nreturn { escapeKey, ioVersion: () => ioVersion };`)(...Object.values(dependencies));
+  const page = new Function(...Object.keys(dependencies), `${escapeJS}\nreturn { escapeKey, ioVersion: () => work.ioVersion };`)(...Object.values(dependencies));
   return { done, ioVersion: page.ioVersion, press(target, { repeat = false } = {}) { const key = { ...escape(target), repeat }; page.escapeKey(key); return key.prevented; } };
 }
 // The work Escape stops, each as the page has it under way, and what Escape does to it (`stops`, and `io`: ioVersion

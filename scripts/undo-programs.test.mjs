@@ -115,7 +115,8 @@ function studio({ instances = false } = {}) {
   };
   // (The selection as selection.ts keeps it for the scene: which models are chosen, and their guides' colours.)
   const made = new Function(...Object.keys(scope), `
-    let activeShading = 'white', activeCeramic = { ...DEFAULT_CERAMIC }, spawnScale = 1, selected = [], slicing = false;
+    let activeShading = 'white', activeCeramic = { ...DEFAULT_CERAMIC }, spawnScale = 1, selected = [];
+    const work = { slicing: false };
     const selection = { release() {}, select(value) {
       for (const mesh of selected) colorSDFGuide(mesh, false);
       selected = value ? [value].flat() : [];

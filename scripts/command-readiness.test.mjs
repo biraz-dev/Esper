@@ -324,13 +324,13 @@ test('a greyed scene command says what would make it ready, in the words it uses
   assert.equal(scene.commands['unparent-selection'].reason(), 'Select an object that has a parent.');
 });
 
-// Shell and Bake SDF, run from main.ts as they are: what goes into a new
+// Shell and Bake SDF, run from main.ts and main-bake.ts as they are: what goes into a new
 // Shell's group, and what a bake stands in for (and hides when it is done).
 const { exportObjects, exportSDFSources } = await load('export-selection');
 const { sdfAssemblies, sdfShells } = await load('sdf-scope');
 const { normalizeVolumeSettings } = await load('volume-types');
 const shellSelectionJS = between('  function shellSelection():', '  function shellCommand() {');
-const bakeSubjectJS = between('  const listed = (meshes', '  // Mesh Master (mesh-master-panel.ts)');
+const bakeSubjectJS = between('  const listed = (meshes', '  // Mesh Master (mesh-master-panel.ts)', 'main-bake.ts');
 // Shell, run as it is: the objects it puts in its new group, or why it refuses.
 function shellRun(selected, objects) {
   let grouped = null;
@@ -353,7 +353,7 @@ test('Shell with nothing selected leaves out what Bake SDF leaves out: the mood 
   const scene = [vase, board, cut, empty, folder, lid, cuts, inner, kept, old];
   const shelled = (selected, objects = scene) => shellRun(selected, objects);
   // Bake SDF, run as it is: the form it stands in for.
-  const baked = (selected, objects = scene) => ran(bakeSubjectJS, 'bakeSubject', { selected, objects, exportObjects, exportSDFSources, isLocator, isModifier,
+  const baked = (selected, objects = scene) => ran(bakeSubjectJS, 'bakeSubject', { getSelected: () => selected, objects, exportObjects, exportSDFSources, isLocator, isModifier,
     shellForm, isObjectHidden, withDescendants, isSDF, normalizeSDF, normalizeVolumeSettings, sdfAssemblies, sdfShells, rootCutters: () => [] })().form.map(object => object.name);
   assert.deepEqual(baked([]), ['Vase', 'Folder']);
   assert.deepEqual(shelled([]), baked([]), 'the board, the cuts and the empty groups stay out of the Shell');

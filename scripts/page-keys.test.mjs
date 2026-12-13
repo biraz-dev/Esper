@@ -60,9 +60,9 @@ function shortcutsPage(more = {}) {
   const p = page(), done = [], a = { name: 'A' }, b = { name: 'B' };
   const scope = {
     window: p.window, document: p.document, boxHoldsPage: p.boxHoldsPage, matches, keysFor, report: text => done.push(`said ${text}`),
-    geometryCommand: null, matrixPreview: { making: false }, stopPanels: null, volumeConversionKey: null, meshOperation: null, exporting: false,
-    slicing: false, baking: null, cancelBake: () => done.push('cancelBake'), ioVersion: 0, cancelFileRead: null, meshWorker: { cancel() {} },
-    sdfWorker: { cancel() {} }, conversionRepairing: false,
+    geometryCommand: null, matrixPreview: { making: false }, getStopPanels: () => null,
+    work: { volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false, baking: null, ioVersion: 0, cancelFileRead: null, conversionRepairing: false },
+    cancelBake: () => done.push('cancelBake'), meshWorker: { cancel() {} }, sdfWorker: { cancel() {} },
     isInteracting: () => false, curveEditor: null, polygonEditor: null, finishDrawing: () => done.push('finishDrawing'),
     history: { undo: () => done.push('undo'), redo: () => done.push('redo') }, selectAll: () => done.push('selectAll'), componentTargets: () => [],
     changeParent: () => done.push('changeParent'), selected: [a, b], groupSelection: () => done.push('group'), ungroupSelection: () => done.push('ungroup'),

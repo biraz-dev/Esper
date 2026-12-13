@@ -27,15 +27,13 @@ import { createMotionQuality, type MotionMode } from './motion-quality';
 import { createMovingResolution, createPageWork, flatMovingScale, flatSceneKey, LOWER_ABOVE } from './moving-resolution';
 import { createOutliner } from './outliner';
 import { parentOf, reparent, withDescendants, reorderObject, dropFromList } from './hierarchy';
-import { isPanelNull, normalizePanelSDF, normalizeShellSDF, PANEL_JOINTS, sdfAddingSolids, sdfAssemblies, sdfAssemblyReaches, sdfAssemblyScope, sdfScopeGroups, sdfScopeReaches, sdfShells } from './sdf-scope';
+import { isPanelNull, normalizePanelSDF, normalizeShellSDF, PANEL_JOINTS, sdfAddingSolids, sdfAssemblies, sdfAssemblyScope, sdfScopeGroups } from './sdf-scope';
 import { panelDefaults } from './panel-cuts';
-import { downloadSTL, stlSurfaces, stlTriangles, type STLSurface } from './stl';
+import { downloadSTL, stlSurfaces, type STLSurface } from './stl';
 import { meshFileName, meshFileRefusal, meshFormat } from './mesh-import';
-import { createMeshMasterPanel } from './mesh-master-panel';
-import { createHollowerPanel } from './hollower-panel';
-import { bakeFailure, bakeTriangleRefusal, bakeVoxelSize, bakeWall, BAKE_WALL_VOXELS, formatLength, hollowVoxelSize, MESHER_LIMIT } from './hollower';
+import { formatLength } from './hollower';
 import { createMeshWorker } from './mesh-worker-client';
-import { dataFromGeometry, geometryFromMeshData, weldPositions } from './mesh-data';
+import { dataFromGeometry, geometryFromMeshData } from './mesh-data';
 import { markRepairedGeometry } from './mesh-repair-source';
 import type { MeshRepairReport } from './mesh-repair';
 import { dropToFloor, notDropped } from './floor';
@@ -84,23 +82,22 @@ import { createHUD, STANDARD_104 } from './hud';
 import { mouldScale } from './matrix-kept';
 import { DEFAULT_SETTINGS, type EnvironmentSettings } from './settings-math';
 import { DEFAULT_FIELD, normalizeField, patchField } from './field';
-import { instanceModels, isInstance, isInstanceSource, resolveInstanceSources } from './instances';
+import { isInstance, isInstanceSource, resolveInstanceSources } from './instances';
 import { defaultShellWall, exportObjects, exportSDFSources, meshExportSDFs, shellForm } from './export-selection';
 import { modifierFit } from './object-extent';
 import { createWireOverlay, loadWire, nextWireDisplay, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
-import { convertSDFVolumes, isSDF, NEW_SDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfOperationCode, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
+import { convertSDFVolumes, isSDF, NEW_SDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
 import { watchShaderErrors } from './shader-errors';
 import { createGPUTimer } from './gpu-timer';
-import { deformers, scopedModifiers } from './sdf-deformation';
+import { deformers } from './sdf-deformation';
 import { createSDFWorker } from './sdf-worker-client';
 import { defaultVolumeSettings, normalizeVolumeSettings, volumeAllowanceMB, MAX_VOLUME_MEMORY_MB, type VolumeMetrics } from './volume-types';
 import { softenedNote, softenedSaid, thinShapeSaid } from './thin-shape';
 import { prepareVolumeConversion } from './volume-conversion';
-import { VOLUME_DETAIL_PRESETS, volumeDetailId } from './volume-quality';
 import { gridCountedAt, gridCounts, heldVolumeGrid, sourceShadedSmooth, sourceSmoothPieces, storedVolumeSettings, volumeCrisp, volumeDescriptor, volumeSourcePositions } from './volume-source';
 import { createVolumeTextures, crispKey } from './volume-textures';
 import { cutParts, sliceLeftOut, sliceRefusal, sliceSDFAsync, sliceTargets } from './sdf-slice';
@@ -134,8 +131,9 @@ import { renderPictureKey, renderRecord } from './render-record';
 import { GLAZED_WHITE, createLightPins, shownMatcaps } from './light-pins';
 import type { OcclusionStage } from './occlusion-pass';
 import { boxHoldsPage } from './box-presses';
-import type { SphereWasm } from './main-context';
+import type { SphereWasm, Work } from './main-context';
 import { createMakeCommands } from './main-make';
+import { createBake } from './main-bake';
 
 // Whether a display surface draws triangles this frame (visible, not left
 // to the GPU display, with geometry): what the screen-space occlusion sees.
@@ -176,14 +174,9 @@ async function main() {
   const invalidate = () => { sceneChanged = true; renderLoop?.invalidate(); };
   const refineFrame = () => renderLoop?.invalidate();
   let sceneBusy = false, busyRevision = 0;
-  let volumeConversionKey: string | null = null, conversionRepairing = false;
-  let meshOperation: 'import' | 'repair' | null = null, ioVersion = 0, exporting = false, slicing = false;
-  // A bake under way (the Bake SDF command's, or the Hollower's: `panel`).
-  // Cancelled, it commits nothing, whatever it was waiting for (`stop` ends a
-  // wait no worker's cancelling ends).
-  type BakeJob = { cancelled: boolean; panel: boolean; stop?: () => void };
-  let baking: BakeJob | null = null;
-  let cancelFileRead: (() => void) | undefined;
+  // The work under way, which Escape stops (main-context.ts, Work): written by Import, Repair, To SDF, Export STL,
+  // Slice and the bakes (`baking`, a BakeJob), read by the Escape below.
+  const work: Work = { volumeConversionKey: null, conversionRepairing: false, meshOperation: null, ioVersion: 0, exporting: false, slicing: false, baking: null, cancelFileRead: undefined };
   let projectSession: ReturnType<typeof createProjectSession> | null = null;
   let environment: EnvironmentSettings = { ...DEFAULT_SETTINGS };
   const viewport = document.querySelector<HTMLElement>('#viewport')!;
@@ -1166,7 +1159,7 @@ async function main() {
     const leftOut = sliceLeftOut(selected, objects);
     const cutting = cuttingSDFs();
     const constraints = objects.filter(mesh => cutting.has(mesh) && mesh !== cutter && !targets.includes(mesh));
-    slicing = true; setSceneBusy(true);
+    work.slicing = true; setSceneBusy(true);
     report('Slice · Preparing both pieces on the CPU · Escape cancels');
     try {
       // Validate and prepare both pieces before changing the live scene.
@@ -1198,7 +1191,7 @@ async function main() {
       report(`Slice · Two independent mesh objects created${leftOut ? ` · ${leftOut}` : ''} · Undo restores the editable SDF sources`);
     } catch (error) { report((error as Error)?.name === 'AbortError' ? 'Slice cancelled · Original objects preserved'
       : `Slice: ${error instanceof Error ? error.message : String(error)}`); }
-    finally { slicing = false; setSceneBusy(false); }
+    finally { work.slicing = false; setSceneBusy(false); }
   }
   function addModifier(kind: 'lattice' | 'symmetry' | 'radial' | 'field' | 'scatter') {
     if (isInteracting() || (kind === 'lattice' && !selected.length)) return;
@@ -1579,14 +1572,14 @@ async function main() {
     // (Make Panels under way: stopped, and the form is as it was.)
     if (stops && getStopPanels()) { event.preventDefault(); getStopPanels()!(); return; }
     // (The Hollower's bake is cancelled by its closing, which Escape does: hollower-panel.ts.)
-    if (stops && (volumeConversionKey || meshOperation || exporting || slicing) && !baking?.panel) {
+    if (stops && (work.volumeConversionKey || work.meshOperation || work.exporting || work.slicing) && !work.baking?.panel) {
       event.preventDefault();
       cancelBake();
-      if (meshOperation) { ioVersion++; cancelFileRead?.(); meshWorker.cancel(); }
-      if (volumeConversionKey) sdfWorker.cancel?.(volumeConversionKey);
-      if (conversionRepairing) { ioVersion++; meshWorker.cancel(); }
-      if (exporting) sdfWorker.cancel?.('export');
-      if (slicing) sdfWorker.cancel?.('slice');
+      if (work.meshOperation) { work.ioVersion++; work.cancelFileRead?.(); meshWorker.cancel(); }
+      if (work.volumeConversionKey) sdfWorker.cancel?.(work.volumeConversionKey);
+      if (work.conversionRepairing) { work.ioVersion++; meshWorker.cancel(); }
+      if (work.exporting) sdfWorker.cancel?.('export');
+      if (work.slicing) sdfWorker.cancel?.('slice');
       return;
     }
     const target = event.target as HTMLElement;
@@ -1701,12 +1694,12 @@ async function main() {
     if (!file) return;
     if (isInteracting()) { fileInput.value = ''; return; }
     workplane.cancel(); finishDrawing();
-    const version = ++ioVersion;
-    meshOperation = 'import'; setSceneBusy(true);
+    const version = ++work.ioVersion;
+    work.meshOperation = 'import'; setSceneBusy(true);
     status.textContent = `Importing ${file.name} · Escape cancels`;
     try {
       const cancelled = new Promise<never>((_resolve, reject) => {
-        cancelFileRead = () => reject(Object.assign(new Error('Import cancelled'), { name: 'AbortError' }));
+        work.cancelFileRead = () => reject(Object.assign(new Error('Import cancelled'), { name: 'AbortError' }));
       });
       // Too large a file or too many triangles is told from its size and
       // header, before a hundred megabytes of it are read. An STL, an OBJ
@@ -1715,10 +1708,10 @@ async function main() {
       const refusal = meshFileRefusal(format, file.size, await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]));
       if (refusal) throw new Error(refusal);
       const bytes = await Promise.race([file.arrayBuffer(), cancelled]);
-      cancelFileRead = undefined;
-      if (version !== ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
+      work.cancelFileRead = undefined;
+      if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
       const { data, note } = await meshWorker.import(bytes, format);
-      if (version !== ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
+      if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
       const geometry = geometryFromMeshData(data);
       const material = modelMaterial();
       const mesh = new THREE.Mesh(geometry, material);
@@ -1736,8 +1729,8 @@ async function main() {
         : `Unable to import: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
       fileInput.value = ''; // Allow choosing the same file again.
-      cancelFileRead = undefined;
-      meshOperation = null; setSceneBusy(false);
+      work.cancelFileRead = undefined;
+      work.meshOperation = null; setSceneBusy(false);
     }
   };
   document.querySelector<HTMLButtonElement>('#repair-mesh')!.onclick = async () => {
@@ -1745,12 +1738,12 @@ async function main() {
     const mesh = selected[0];
     if (!['stl', 'sphere', 'cube', 'cylinder', 'suzanne'].includes(mesh.userData.kind)) return;
     workplane.cancel(); finishDrawing();
-    const source = sourceGeometry(mesh), version = ++ioVersion;
-    meshOperation = 'repair'; setSceneBusy(true);
+    const source = sourceGeometry(mesh), version = ++work.ioVersion;
+    work.meshOperation = 'repair'; setSceneBusy(true);
     report('Repairing mesh on the CPU · Escape cancels');
     try {
       const result = await meshWorker.repair(dataFromGeometry(source));
-      if (version !== ioVersion) throw Object.assign(new Error('Repair cancelled'), { name: 'AbortError' });
+      if (version !== work.ioVersion) throw Object.assign(new Error('Repair cancelled'), { name: 'AbortError' });
       const repair = result.report;
       if (!repair.closed) {
         const issues = [repair.boundaryEdges ? `${repair.boundaryEdges} boundary edges` : '',
@@ -1771,17 +1764,17 @@ async function main() {
     } catch (error) {
       report((error as Error)?.name === 'AbortError' ? 'Mesh repair cancelled · Original mesh preserved'
         : `Unable to repair: ${error instanceof Error ? error.message : String(error)} · Original mesh preserved`);
-    } finally { meshOperation = null; setSceneBusy(false); }
+    } finally { work.meshOperation = null; setSceneBusy(false); }
   };
   document.querySelector<HTMLButtonElement>('#convert-volume')!.onclick = async () => {
     if (isInteracting() || selected.length !== 1) return;
     const mesh = selected[0];
     if (!['stl', 'sphere', 'cube', 'cylinder', 'suzanne'].includes(mesh.userData.kind)) return;
     workplane.cancel(); finishDrawing();
-    volumeConversionKey = `convert:${mesh.uuid}`;
+    work.volumeConversionKey = `convert:${mesh.uuid}`;
     setSceneBusy(true);
     report('Volume · Checking and converting the source mesh on the CPU · Escape cancels');
-    const version = ++ioVersion, original = mesh.geometry;
+    const version = ++work.ioVersion, original = mesh.geometry;
     let repaired: THREE.BufferGeometry | null = null, repairNote = '';
     // A mesh that was shaded smooth (Suzanne) relied on its normals to look
     // smooth: it is rounded first (smooth-source.ts; Smooth in the Inspector
@@ -1793,27 +1786,27 @@ async function main() {
     if (sdfDisplayOn()) volumeTextures.prepare(volumeSourcePositions(mesh, smooth));
     try {
       let converted;
-      try { converted = await prepareVolumeConversion(mesh, objects, sdf.meshing, sdfWorker, volumeConversionKey, { smooth }); }
+      try { converted = await prepareVolumeConversion(mesh, objects, sdf.meshing, sdfWorker, work.volumeConversionKey, { smooth }); }
       catch (error) {
         // An open, inconsistently wound or degenerate mesh (Suzanne's eye
         // holes) is repaired, as Repair Mesh would, and converted again; one
         // Undo restores the original. A valid mesh never pays for the repair.
         if (!/closed and consistently wound|degenerate triangle|no reliable enclosed volume/.test(error instanceof Error ? error.message : '')) throw error;
-        if (version !== ioVersion) throw Object.assign(new Error('Conversion cancelled'), { name: 'AbortError' });
+        if (version !== work.ioVersion) throw Object.assign(new Error('Conversion cancelled'), { name: 'AbortError' });
         const source = sourceGeometry(mesh);
         report('Volume · The mesh is open; repairing a copy before converting · Escape cancels');
-        conversionRepairing = true;
+        work.conversionRepairing = true;
         let checked;
         try { checked = await meshWorker.repair(dataFromGeometry(source)); }
-        finally { conversionRepairing = false; }
-        if (version !== ioVersion) throw Object.assign(new Error('Conversion cancelled'), { name: 'AbortError' });
+        finally { work.conversionRepairing = false; }
+        if (version !== work.ioVersion) throw Object.assign(new Error('Conversion cancelled'), { name: 'AbortError' });
         if (!checked.report.closed || !checked.report.changed) throw new Error('Mesh must be closed and consistently wound, and the automatic repair could not close it. Try Repair Mesh for details');
         repaired = geometryFromMeshData(checked.data);
         markRepairedGeometry(repaired, source, checked.report);
         repairNote = repairSummary(checked.report).replace(/^Mesh repaired · /, 'Repaired first: ').replace(/ · Original retained \(Undo\)/, '');
         mesh.geometry = repaired;
         if (sdfDisplayOn()) volumeTextures.prepare(volumeSourcePositions(mesh, smooth));
-        try { converted = await prepareVolumeConversion(mesh, objects, sdf.meshing, sdfWorker, volumeConversionKey, { smooth }); }
+        try { converted = await prepareVolumeConversion(mesh, objects, sdf.meshing, sdfWorker, work.volumeConversionKey, { smooth }); }
         finally { mesh.geometry = original; }
       }
       history?.begin();
@@ -1831,7 +1824,7 @@ async function main() {
       if (repaired && mesh.geometry === repaired) mesh.geometry = original;
       report((error as Error)?.name === 'AbortError' ? 'Volume conversion cancelled'
         : `Unable to convert: ${error instanceof Error ? error.message : String(error)} · Original mesh preserved`);
-    } finally { volumeConversionKey = null; setSceneBusy(false); }
+    } finally { work.volumeConversionKey = null; setSceneBusy(false); }
   };
   // What Export STL writes for the selection (nothing selected: the scene);
   // Mesh Master starts from the same triangles. A bake gives the selection
@@ -1877,7 +1870,7 @@ async function main() {
   exportButton.onclick = async () => {
     if (isInteracting()) return;
     workplane.cancel(); finishDrawing();
-    exporting = true; setSceneBusy(true);
+    work.exporting = true; setSceneBusy(true);
     try {
       downloadSTL(await selectionSTL());
       const meshes = exportObjects(selected, objects);
@@ -1898,7 +1891,7 @@ async function main() {
     } catch (error) {
       status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
         : `Unable to export: ${error instanceof Error ? error.message : String(error)}`;
-    } finally { exporting = false; setSceneBusy(false); }
+    } finally { work.exporting = false; setSceneBusy(false); }
   };
   // Cutters that cut whatever they meet at the scene's root: with no group
   // of their own, or in a cutting null with none (sdf-scope.ts).
@@ -1913,367 +1906,13 @@ async function main() {
     const held = sdfAssemblies(objects.filter(isSDF), objects);
     return cutters.filter(cutter => worldBounds(cutter).expandByScalar(Math.max(normalizeSDF(cutter.userData.sdf).blend, ...(held.get(cutter) ?? []).map(assembly => assembly.blend)) + slack).intersectsBox(box));
   }
-  // What a bake (the Bake SDF command's, the Hollower's) stands in for, read
-  // before any meshing, as the selection can change while that runs. `form`:
-  // the selection, or with nothing selected the scene's top-level objects
-  // that are shown and hold something exported (not an empty null, a mood
-  // board, or what is hidden already). `sources`: the SDFs its mesh is made
-  // of. `held`: the finest detail a To SDF object among them holds, in scene
-  // units (one scaled unevenly: as fine as keeps the count of its voxels).
-  // `walled`: some of them are hollowed already (a Shell, a wall of their own).
-  // `blend`: the largest blend among its solids. A group meets what is around
-  // it with that (its neighbours, and the cutters that cut it:
-  // rust/src/sdf.rs scoped_group), so the new object takes it, and what
-  // stays live around it meets it as it met the form.
-  // `spared`: a cutter at the scene's root that is not part of the form will
-  // reach the new object too, which lands at the root; baked in as well, it
-  // would cut twice (a smooth one deeper than before: 8% of a sphere's volume
-  // gone in one measured case). So it is left out of the bake's mesh and goes
-  // on cutting, live (those of them that reach the form are named when it is
-  // baked: cuttersNear). Cutters grouped with the form's shapes stop reaching
-  // what is baked, and are baked in; so are those the form holds.
-  const listed = (meshes: readonly THREE.Mesh[]) => meshes.length <= 2 ? meshes.map(mesh => mesh.name).join(' and ') : `${meshes[0].name} and ${meshes.length - 1} more`;
-  type BakeSubject = { chosen: ModelMesh[]; form: ModelMesh[]; label: string; written: ModelMesh[]; sources: ModelMesh[]; spared: ModelMesh[];
-    held: { voxel: number; name: string } | null; walled: boolean; blend: number };
-  function bakeSubject(): BakeSubject {
-    const chosen = [...selected], written = exportObjects(chosen, objects).filter(mesh => !isLocator(mesh) && !isModifier(mesh)), holds = new Set(written);
-    const form = shellForm(chosen, objects).filter(root => !isObjectHidden(root, objects) && withDescendants([root], objects).some(mesh => holds.has(mesh)));
-    const label = chosen.length ? listed(written) : 'The scene';
-    const sources = exportSDFSources(written, objects, isSDF), stowed = new Set(withDescendants(form, objects));
-    let held: BakeSubject['held'] = null;
-    for (const mesh of sources) if (mesh.userData.kind === 'sdf-volume') {
-      mesh.updateWorldMatrix(true, false);
-      const voxel = normalizeVolumeSettings(mesh.userData.volume).voxelSize * Math.cbrt(Math.abs(mesh.matrixWorld.determinant()));
-      if (voxel > 0 && !(held && held.voxel <= voxel)) held = { voxel, name: mesh.name };
-    }
-    const cutting = sdfAssemblies(objects.filter(isSDF), objects);
-    const blend = Math.max(0, ...sources.map(mesh => normalizeSDF(mesh.userData.sdf)).filter((sdf, i) => sdf.operation === 'union' && !cutting.has(sources[i])).map(sdf => sdf.blend));
-    return { chosen, form, label, written, sources, spared: rootCutters().filter(mesh => !stowed.has(mesh) && !sources.includes(mesh)), held, walled: sdfShells(sources, objects).size > 0, blend };
-  }
-  // Mesh Master (mesh-master-panel.ts) and the Hollower (hollower-panel.ts)
-  // start from what Export STL would write, hold the scene still while open,
-  // show their own meshes and bake new mesh objects.
-  // What the Hollower was opened on (bakeSubject), for its bakes: the
-  // selection changes while it is open (its own Bake mesh selects the baked
-  // mesh, a click in the Scene list another object). Cutters at the scene's
-  // root can cut the form it shows without being part of it. The Hollower shows the form as they cut it, a wall around
-  // each cut, and its bakes make what it shows: those that cut nothing else
-  // (`panelOwn`) are hidden with what the form was made of, since left
-  // cutting they would cut the baked wall again (a blended cut eats into it:
-  // 8% more of a sphere, measured). One that cuts other shapes too stays,
-  // for them, and so still reaches what is baked: said before and after.
-  let panelSubject: BakeSubject | null = null, panelOwn: ModelMesh[] = [];
-  async function collectExport(hollowing = false) {
-    const subject = bakeSubject();
-    if (hollowing) { panelSubject = subject; panelStowed = null; panelOwn = []; }
-    const positions = stlTriangles(await selectionSTL(subject.chosen));
-    if (!hollowing || !subject.spared.length) return { positions, label: subject.label };
-    // (Those that reach the form as collected, with a voxel's slack: a cut face lies on its cutter's own surface.)
-    const box = new THREE.Box3().setFromArray(positions), cutters = cuttersNear(subject.spared, box, hollowVoxelSize(box.getSize(new THREE.Vector3()).toArray()));
-    if (!cutters.length) return { positions, label: subject.label };
-    const one = cutters.length === 1;
-    // (A mesh is cut by nothing, until it is an SDF.)
-    if (!subject.sources.length) return { positions, label: subject.label,
-      note: `${listed(cutters)} will cut what Bake SDF makes of this form, as ${one ? 'it cuts every SDF it reaches' : 'they cut every SDF they reach'} (hide ${one ? 'it' : 'them'} first to keep the form whole)` };
-    // Its own: a plain cutter (not one of a cutting null's) that reaches no other solid that is shown and stays.
-    const models = objects.filter(isSDF), held = sdfAssemblies(models, objects), form = new Set<THREE.Mesh>(withDescendants(subject.form, objects));
-    const others = models.filter(model => !form.has(model) && !subject.sources.includes(model as ModelMesh) && !held.has(model)
-      && normalizeSDF(model.userData.sdf).operation === 'union' && isObjectVisible(model, objects));
-    panelOwn = cutters.filter(cutter => !held.has(cutter) && !others.some(other => cuttersNear([cutter], worldBounds(other)).length));
-    const kept = cutters.filter(cutter => !panelOwn.includes(cutter)), notes: string[] = [];
-    if (panelOwn.length) { const one = panelOwn.length === 1; notes.push(`${listed(panelOwn)} ${one ? 'cuts' : 'cut'} this form: a bake keeps the cut as shown, walled, and hides ${one ? 'it' : 'them'} with the originals (to open the wall there instead, cut the baked form)`); }
-    if (kept.length) { const one = kept.length === 1; notes.push(`${listed(kept)} ${one ? 'cuts' : 'cut'} this form and other shapes: a bake keeps the cut as shown, walled, and ${one ? 'it stays' : 'they stay'}, still reaching what is baked`); }
-    return { positions, label: subject.label, note: notes.join('. ') };
-  }
-  function holdForPanel() {
-    if (isInteracting()) return false;
-    workplane.cancel(); finishDrawing(); setSceneBusy(true);
-    return true;
-  }
-  function meshFromTriangles(positions: Float32Array, index: Uint32Array) {
-    // Flat, as the panels show it and as an STL holds it: corners apart, a normal per triangle.
-    const flat = new Float32Array(index.length * 3), normals = new Float32Array(index.length * 3);
-    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-    for (let t = 0; t < index.length; t += 3) {
-      a.fromArray(positions, index[t] * 3); b.fromArray(positions, index[t + 1] * 3); c.fromArray(positions, index[t + 2] * 3);
-      const n = new THREE.Vector3().subVectors(b, a).cross(c.clone().sub(a)).normalize();
-      for (let k = 0; k < 3; k++) {
-        flat.set(positions.subarray(index[t + k] * 3, index[t + k] * 3 + 3), (t + k) * 3);
-        normals.set([n.x, n.y, n.z], (t + k) * 3);
-      }
-    }
-    const mesh = new THREE.Mesh(geometryFromMeshData({ positions: flat, normals }), modelMaterial());
-    mesh.geometry.computeBoundingBox(); mesh.geometry.computeBoundingSphere();
-    mesh.userData = { kind: 'stl', shading: activeShading };
-    return mesh;
-  }
-  // What a bake stands in for (`form`) goes into one group, hidden (hidden,
-  // it takes no part in the scene: nothing of it blends with or cuts the
-  // baked form), less anything no longer in the scene. Part of the caller's
-  // edit: one Undo brings it back. The group, or null with nothing to stow.
-  function stowForm(form: readonly ModelMesh[], label: string): ModelMesh | null {
-    const originals = shellForm([], objects, form);
-    if (!originals.length) return null;
-    const group = groupUnder(originals, `${label} · originals`);
-    setObjectsHidden([group], true); applyObjectVisibility(objects);
-    return group;
-  }
-  // The Hollower's form is stowed once per opening, by whichever of its bakes comes first.
-  let panelStowed: ModelMesh | null = null;
-  function stowPanelForm() { return panelStowed ??= panelSubject && stowForm([...panelSubject.form, ...panelOwn], panelSubject.label); }
-  // `stow`: the baked mesh stands in for the Hollower's form (Mesh Master's
-  // bake leaves the scene as it is).
-  function bakeTriangles(positions: Float32Array, index: Uint32Array, name: string, stow = false) {
-    const mesh = meshFromTriangles(positions, index);
-    history?.begin();
-    if (stow) stowPanelForm();
-    registerObject(mesh, false, name);
-    selection.select(mesh);
-    modifiers.update(); updateObjectCount(); commitEdit();
-  }
-  const bakeCancelled = () => Object.assign(new Error('Bake SDF cancelled'), { name: 'AbortError' });
-  // A bake's own refusal, in its own words already (bakeSaid).
-  const refusedBake = (why: string) => Object.assign(new Error(why), { name: 'BakeRefusal' });
-  // Why a bake failed, in its words: the mesher's and the converter's are put into them (bakeFailure).
-  const bakeSaid = (error: unknown) => error instanceof Error ? error.name === 'BakeRefusal' ? error.message : bakeFailure(error.message) : String(error);
-  function cancelBake() {
-    if (!baking) return;
-    baking.cancelled = true; baking.stop?.();
-    if (exporting) sdfWorker.cancel?.('export');
-    if (volumeConversionKey) sdfWorker.cancel?.(volumeConversionKey);
-  }
-  // A bake: a form as it is shown (`positions`: the triangles Export STL
-  // would write of it, world space, three corners each: cutters cut, blends
-  // blended) becomes one new SDF object at the scene's root, as To SDF makes
-  // of a mesh, named `<label> · <suffix>`. `wall`: a wall of its own (0:
-  // solid), which follows its whole surface, across a cut face and around a
-  // cut hole too, and stays exact and live (the Inspector sets it; a cutter
-  // that reaches it opens it). Its detail is To SDF's Fine, or as fine as
-  // the form's To SDF objects hold (bakeVoxelSize). Converted, and so
-  // checked, and with the GPU display on its textures made, before anything
-  // changes: its first frame draws it finished (without them it showed as
-  // its triangles, faceted, for half a second). Then one edit, one Undo:
-  // `stow` hides what it was made of (`hid`: in this edit, not an earlier
-  // one). Cancelled (`job`) or refused, nothing has changed.
-  // It takes the form's blend (BakeSubject), so what is left live around it
-  // meets it as before: with none, a cutter with no blend of its own, left
-  // cutting a sphere blended at 0.25, cut it square where it had cut it
-  // round (0.7% of its volume), and a blended join with a neighbour not
-  // selected became a crease (1.3%). Not a form with a wall in it: its
-  // cavity is part of the solid now, and any blend would let every cutter
-  // eat into the wall (bakeRefusal).
-  // (`cutters`: those not hidden with its form that reach it, and so cut it.
-  // `coarse`: its triangles are the mesher's lowest detail, all it took.
-  // `bakedIn`: those whose cut is in its triangles and that are hidden with what it was made of.)
-  type Baked = { mesh: ModelMesh; group: ModelMesh | null; hid: boolean; voxel: number; wall: number; raised: boolean; lowered: boolean; cutters: ModelMesh[]; bakedIn: ModelMesh[]; coarse: boolean; subject: BakeSubject };
-  async function bakeSDFObject(positions: Float32Array, subject: BakeSubject, job: BakeJob,
-    options: { wall?: number; deepest?: number; suffix: string; coarse?: boolean; bakedIn?: readonly ModelMesh[]; stow: () => { group: ModelMesh | null; hid: boolean } }): Promise<Baked> {
-    // (Counted here, before the converter refuses it without saying how many.)
-    const many = bakeTriangleRefusal(positions.length / 9, listed(subject.sources.filter(mesh => mesh.userData.kind === 'sdf-volume')));
-    if (many) throw refusedBake(many);
-    // Its source mesh is kept for good (a new Detail or a wider band converts
-    // it again) and saved with the project: with its corners welded where
-    // they coincide, in a third of the bytes that corners apart take. The
-    // converter reads the same triangles, bit for bit (volume-source.ts
-    // gives it corners again). It is drawn only until the object's own
-    // surface is ready (with its meshes drawn, about a second): smooth, it
-    // is near what follows, where flat it showed its facets.
-    const welded = weldPositions(positions);
-    const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(welded.positions, 3)).setIndex(new THREE.BufferAttribute(welded.index, 1));
-    const mesh = new THREE.Mesh(geometry, modelMaterial()) as ModelMesh;
-    mesh.userData = { kind: 'stl', shading: activeShading };
-    const blend = subject.walled ? 0 : subject.blend;
-    let voxel = 0, wall = 0, raised = false, lowered = false, cutters: ModelMesh[] = [];
-    try {
-      // Its pivot at its middle, where its handles belong.
-      geometry.computeBoundingBox();
-      const centre = geometry.boundingBox!.getCenter(new THREE.Vector3());
-      cutters = cuttersNear(subject.spared.filter(cutter => !options.bakedIn?.includes(cutter)), geometry.boundingBox!);
-      geometry.translate(-centre.x, -centre.y, -centre.z); mesh.position.copy(centre); mesh.updateMatrixWorld();
-      geometry.computeVertexNormals(); geometry.computeBoundingBox(); geometry.computeBoundingSphere();
-      const extent = geometry.boundingBox!.getSize(new THREE.Vector3()).toArray(), asked = options.wall ?? 0;
-      ({ voxel, lowered } = bakeVoxelSize(extent, subject.held?.voxel, asked));
-      const walled = bakeWall(asked, voxel, options.deepest);
-      if (!walled) {
-        const deep = formatLength(options.deepest!), floor = BAKE_WALL_VOXELS * voxel;
-        throw refusedBake(asked < floor
-          ? `the form is ${deep} deep at most, and the thinnest wall this detail holds is ${formatLength(floor)} (two voxels): no cavity would be left inside it. `
-            + 'Bake SDF in command search bakes it solid; a finer Detail in the Inspector then takes a thinner wall'
-          : `the form is ${deep} deep at most: a wall of ${formatLength(asked)} leaves no cavity its voxels can hold. A thinner wall leaves one`);
-      }
-      ({ wall, raised } = walled);
-      if (sdfDisplayOn()) volumeTextures.prepare(volumeSourcePositions(mesh));
-      volumeConversionKey = `convert:${mesh.uuid}`;
-      // (With its wall, so that its grid's band holds the wall from the
-      // start; finer than Fine, with the allowance Extra fine gets.)
-      const converted = await prepareVolumeConversion(mesh, [...objects, mesh], sdf.meshing, sdfWorker, volumeConversionKey,
-        { voxelSize: voxel, wall, ...(voxel < hollowVoxelSize(extent) ? { memoryLimitMB: MAX_VOLUME_MEMORY_MB } : {}) });
-      if (job.cancelled) throw bakeCancelled();
-      mesh.userData.kind = 'sdf-volume';
-      mesh.userData.volume = converted.settings; mesh.userData.volumeMetrics = converted.metrics;
-      mesh.userData.sdf = normalizeSDF({ blend, operation: 'union', wall });
-      if (sdfDisplayOn()) {
-        // (As its first frame will ask for them, previewVolume: reaching as deep as its wall, and as far as it
-        // and the cutters left cutting it blend.)
-        const { settings, source } = volumeDescriptor(mesh, [...objects, mesh]), reach = Math.max(wall, blend, ...cutters.map(cutter => normalizeSDF(cutter.userData.sdf).blend));
-        if (!volumeTextures.get(mesh.uuid, source.key, source.grid, source.positions, reach, settings.voxelSize, settings.bandVoxels * settings.voxelSize))
-          await Promise.race([volumeTextures.built(source.key), new Promise<never>((_resolve, reject) => { job.stop = () => reject(bakeCancelled()); })]);
-        if (job.cancelled) throw bakeCancelled();
-      }
-    } catch (error) {
-      geometry.dispose(); mesh.material.dispose();
-      throw error;
-    } finally { volumeConversionKey = null; job.stop = undefined; }
-    history?.begin();
-    const { group, hid } = options.stow();
-    // An SDF: drawn from its volume, with no edges.
-    setWireDisplay(mesh.material, 'off');
-    registerObject(mesh, false, `${subject.label} · ${options.suffix}`);
-    setupSDFGuide(mesh, renderer.domElement);
-    selection.select(mesh);
-    modifiers.update(); updateObjectCount(); commitEdit();
-    return { mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn: [...options.bakedIn ?? []], coarse: !!options.coarse, subject };
-  }
-  // What a bake did, in one line, what is unusual first: the status bar
-  // cuts a long line short (about 190 characters fit a laptop's window).
-  function bakeLine({ mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn, coarse, subject }: Baked) {
-    const exact = (value: number) => `${Number(value.toPrecision(3)).toLocaleString(undefined, { maximumSignificantDigits: 3 })} mm`;
-    const held = subject.held, cut = `cut${cutters.length === 1 ? 's' : ''} it`;
-    const first = [
-      // (A mesh was cut by nothing: the SDF made of it is.)
-      bakedIn.length ? `Cut${bakedIn.length === 1 ? '' : 's'} of ${listed(bakedIn)} baked in` : '',
-      cutters.length ? `${listed(cutters)} ${subject.sources.length ? `still ${cut}` : `${cut} now`}` : '',
-      raised ? `Wall raised to ${formatLength(wall)}: two voxels, the thinnest this detail holds` : '',
-      // (The finest one grid of the whole form can be: bakeVoxelSize.)
-      lowered && held ? `Detail lowered to voxels of ${exact(voxel)} (${held.name} holds ${exact(held.voxel)})` : '',
-      subject.walled ? 'Its wall is now part of the form' : '',
-      coarse ? 'Meshed at Low detail, the most the mesher takes of this form' : '',
-    ].filter(Boolean);
-    const box = sourceGeometry(mesh).boundingBox!.getSize(new THREE.Vector3());
-    const preset = VOLUME_DETAIL_PRESETS.find(entry => entry.id === volumeDetailId(Math.max(box.x, box.y, box.z), normalizeVolumeSettings(mesh.userData.volume)));
-    // (Hidden by an earlier edit, the Hollower's Bake mesh: this one's Undo leaves them hidden.)
-    return [...first, `Bake SDF · ${mesh.name}`, ...(group ? [hid ? `originals hidden in "${group.name}" (Undo restores)` : `originals already hidden in "${group.name}"`] : []),
-      wall ? `${formatLength(wall)} wall` : 'solid', preset?.label ?? `voxels of ${exact(voxel)}`, 'Wall and Detail: Inspector'].join(' · ');
-  }
-  // Why the Bake SDF command cannot take a form, by what it holds, before
-  // anything is meshed; null when it can. (The Hollower shows a form first,
-  // and says there what it cannot take.)
-  function bakeRefusal({ written, sources, spared, walled }: BakeSubject): string | null {
-    const links = resolveInstanceSources(objects), models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
-    const mesh = written.find(object => instanceModels(object, objects, links).some(model => !isSDF(model) && !isLocator(model) && !isModifier(model)));
-    if (mesh) return `${mesh.name} is a mesh: To SDF makes an SDF of it first`;
-    if (!sources.length) return 'Nothing shown to bake';
-    if (!sources.some(model => normalizeSDF(model.userData.sdf).operation === 'union' && !held.has(model)))
-      return `${listed(written)} only cut${written.length === 1 ? 's' : ''}: select the shapes ${written.length === 1 ? 'it cuts' : 'they cut'} too`;
-    // One To SDF object with nothing a bake would add to it (no cutter baked
-    // in, no deformer, mirror or array, no Shell around it): a bake would
-    // only copy it, and its Wall and Detail are live already.
-    const [lone] = sources;
-    if (sources.length === 1 && written.length === 1 && written[0] === lone && lone.userData.kind === 'sdf-volume') {
-      const paths = sdfScopeGroups(models, objects), left = new Set<THREE.Mesh>(spared);
-      const cut = [...cuttingSDFs()].some(cutter => !left.has(cutter) && (held.has(cutter)
-        ? sdfAssemblyReaches(held.get(cutter)![0].scope, paths.get(lone)) : sdfScopeReaches(paths.get(cutter), paths.get(lone))));
-      const around = new Set<THREE.Mesh>(objects.filter(object => parentOf(object, objects) === lone));
-      for (let parent = parentOf(lone, objects); parent && !around.has(parent); parent = parentOf(parent, objects)) around.add(parent);
-      const shelled = (sdfShells([lone], objects).get(lone) ?? []).some(shell => shell.id !== lone.uuid);
-      if (!cut && !shelled && !scopedModifiers(lone, objects).length && ![...around].some(isModifier)) {
-        // (A cutter left cutting it is no part of the bake: with it, there is a cut to bake in.)
-        const near = cuttersNear(spared, worldBounds(lone));
-        return `${lone.name} is already an SDF object: ${near.length ? `select ${listed(near)} too, to bake ${near.length === 1 ? 'its cut' : 'their cuts'} in` : 'Wall and Detail are in the Inspector'}`;
-      }
-    }
-    // A form with a wall in it, and a smooth cutter that would go on cutting
-    // what is baked. Live, a Shell's wall rounds such a cut's rim by half
-    // the wall at most (rust/src/scope.rs); baked, the cavity is part of a
-    // solid, the cut blends as deep as the cutter's own blend and eats the
-    // wall back around its hole (a default cylinder through a Shell 0.1
-    // thick took 85% more: 3.1% of the form). Selected with the form, its
-    // cut is baked as it shows. (One with no blend of its own cuts square
-    // after, where the live wall rounded its rim: a quarter of a percent.)
-    if (walled) {
-      const solids = sources.filter(model => normalizeSDF(model.userData.sdf).operation === 'union' && !held.has(model));
-      const box = solids.reduce((all, model) => all.union(worldBounds(model)), new THREE.Box3());
-      const smooth = cuttersNear(spared, box).filter(cutter => { const cut = held.get(cutter)?.[0] ?? normalizeSDF(cutter.userData.sdf); return !cut.hardCut && sdfOperationCode(cut) !== 4 && cut.blend > 0; });
-      if (smooth.length) {
-        const one = smooth.length === 1;
-        return `${listed(smooth)} cut${one ? 's' : ''} this hollow form: select ${one ? 'it' : 'them'} too, so the cut is baked in (left cutting, ${one ? 'it' : 'they'} would eat into the baked wall)`;
-      }
-    }
-    return null;
-  }
-  // The bake's own mesh detail, whatever View's mesh detail and Decimation
-  // say: those are for exports, and its time and the size of what it keeps
-  // should not follow them (the default detail is already invisible in its
-  // grid: half a hundredth of a voxel from the shapes' surface, at the median).
-  const BAKE_MESHING: SDFMeshing = { resolution: 2, decimation: 0 };
-  // Bake SDF (command search, or a key): the selection, or with nothing
-  // selected everything shown, becomes one new solid SDF object (bakeSDFObject)
-  // and is hidden in a group. The Hollower's Bake SDF is the same bake of
-  // the form it shows, with the wall it previews.
-  async function bakeSDFCommand() {
-    if (isInteracting()) return;
-    workplane.cancel(); finishDrawing();
-    const subject = bakeSubject(), refused = bakeRefusal(subject);
-    if (refused) { report(`Bake SDF · ${refused}`); return; }
-    const job: BakeJob = { cancelled: false, panel: false };
-    baking = job; exporting = true; setSceneBusy(true);
-    report(`Bake SDF · Meshing ${subject.label} · Escape cancels`);
-    try {
-      // A form past the mesher's limits at that detail (a plate 25 times as
-      // wide as it is thick) is meshed at the lowest instead, which takes
-      // more, and the status line says so: better than no bake.
-      const spared = new Set(subject.spared);
-      let coarse = false;
-      const data = await selectionSTL(subject.chosen, BAKE_MESHING, spared).catch(error => {
-        if (job.cancelled || !MESHER_LIMIT.test(error instanceof Error ? error.message : '')) throw error;
-        coarse = true;
-        return selectionSTL(subject.chosen, { ...BAKE_MESHING, resolution: 1 }, spared);
-      });
-      if (job.cancelled) throw bakeCancelled();
-      exporting = false;
-      report(`Bake SDF · Converting ${subject.label} · Escape cancels`);
-      report(bakeLine(await bakeSDFObject(stlTriangles(data), subject, job, { suffix: 'baked', coarse, stow: () => ({ group: stowForm(subject.form, subject.label), hid: true }) })));
-    } catch (error) {
-      report((error as Error)?.name === 'AbortError' ? 'Bake SDF cancelled · nothing changed' : `Bake SDF · Nothing changed: ${bakeSaid(error)}`);
-    } finally { exporting = false; if (baking === job) baking = null; setSceneBusy(false); }
-  }
-  const panelHost = {
-    module,
-    collect: () => collectExport(),
-    hold: holdForPanel,
-    release: () => setSceneBusy(false),
-    bake: (positions: Float32Array, index: Uint32Array, name: string) => bakeTriangles(positions, index, name),
-    download: (data: DataView<ArrayBuffer>) => downloadSTL(data),
-    matcap: () => activeMatcap() ?? null,
-    background: () => scene.background as THREE.Color | THREE.Texture | null,
-    invalidate,
-  };
-  // Mesh Master: fewer triangles, print legal at every count.
-  const meshMaster = createMeshMasterPanel(panelHost);
-  document.querySelector<HTMLButtonElement>('#mesh-master')!.onclick = () => { void meshMaster.open(); };
-  // The Hollower: walls of a chosen thickness inside the form, the inner
-  // surface as true to the outer or as much simpler as asked.
-  const hollower = createHollowerPanel({
-    ...panelHost,
-    collect: () => collectExport(true),
-    release: () => { panelOwn = []; setSceneBusy(false); },
-    bake: (positions, index, name) => bakeTriangles(positions, index, name, true),
-    bakeSDF: async (positions, wall, deepest) => {
-      const subject = panelSubject!, job: BakeJob = { cancelled: false, panel: true };
-      baking = job;
-      try {
-        // The form as it shows it, its cutters' cuts in its triangles.
-        const done = await bakeSDFObject(positions, subject, job, { wall, deepest, suffix: 'hollow', bakedIn: panelOwn, stow: () => { const hid = !panelStowed; return { group: stowPanelForm(), hid }; } });
-        return { name: done.mesh.name, said: bakeLine(done) };
-      } catch (error) {
-        throw (error as Error)?.name === 'AbortError' ? error : new Error(bakeSaid(error));
-      } finally { if (baking === job) baking = null; }
-    },
-    cancelBake,
-    report,
-    clipping: on => { renderer.localClippingEnabled = on; },
+  // Bake SDF, and the host given to Mesh Master and the Hollower (main-bake.ts).
+  const { cancelBake, meshMaster, hollower, bakeSDFCommand } = createBake({
+    getSelected: () => selected, objects, rootCutters, selectionSTL, cuttersNear, worldBounds, isInteracting, workplane, finishDrawing, setSceneBusy,
+    modelMaterial, getActiveShading: () => activeShading, groupUnder, beginEdit: () => history?.begin(), registerObject, selection, modifiers,
+    updateObjectCount, commitEdit, work, sdfWorker, sdfDisplayOn: () => sdfDisplayOn(), volumeTextures, sdf, renderer, cuttingSDFs, report, module,
+    activeMatcap, scene, invalidate,
   });
-  document.querySelector<HTMLButtonElement>('#hollower')!.onclick = () => { void hollower.open(); };
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add]'))) {
     button.disabled = false;
     button.onclick = () => addObject(button.dataset.add as Primitive);

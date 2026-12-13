@@ -26,6 +26,23 @@ export interface SphereWasm extends CylinderWasm, SDFWasm {
   primitive_free(pointer: number, kind: number): void;
 }
 
+// A bake under way (the Bake SDF command's, or the Hollower's: `panel`).
+// Cancelled, it commits nothing, whatever it was waiting for (`stop` ends a
+// wait no worker's cancelling ends).
+export type BakeJob = { cancelled: boolean; panel: boolean; stop?: () => void };
+
+/** The work under way, which Escape stops: one record, owned by main.ts, handed to the pieces that start it. */
+export interface Work {
+  volumeConversionKey: string | null;
+  conversionRepairing: boolean;
+  meshOperation: 'import' | 'repair' | null;
+  ioVersion: number;
+  exporting: boolean;
+  slicing: boolean;
+  baking: BakeJob | null;
+  cancelFileRead: (() => void) | undefined;
+}
+
 /** Undo's record of the scene (history.ts), as main.ts makes it. */
 export type History = ReturnType<typeof createHistory<unknown>>;
 

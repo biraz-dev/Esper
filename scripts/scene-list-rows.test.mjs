@@ -147,7 +147,8 @@ function page(groups = 1, inside = 2, empty = 0) {
   // (The selection stands in for selection.ts's, whose select() tells main.ts at once; main.ts's callback then
   // refreshes the panels and the list, as here.)
   const main = new Function(...Object.keys(dependencies), `let sceneBusy = false, busyRevision = 0, paletteDue = false, syncingPalette = false, uniformScale = 1,
-      activeShading = 'clay', activeCeramic = null, lightShowing = '', volumeConversionKey = null, ioVersion = 0, conversionRepairing = false, objectOptions = null;
+      activeShading = 'clay', activeCeramic = null, lightShowing = '', objectOptions = null;
+    const work = { volumeConversionKey: null, ioVersion: 0, conversionRepairing: false };
     const selection = { select(meshes) { selected.splice(0, selected.length, ...meshes); syncPalette(); outliner.sync(selected, true); }, invalidateSurfaceHover() {} };
     ${js}
     return { setSceneBusy, syncPalette, commitEdit, isInteracting, placementActive, outliner, selection };`)(...Object.values(dependencies));
