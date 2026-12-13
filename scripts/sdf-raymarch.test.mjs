@@ -421,6 +421,43 @@ test('a converted mesh is drawn from its textures: in its own component, kind 6 
   assert.equal(drawn(both).volumes.length, 1);
 });
 
+// Past the band less a texel a converted mesh's near texture hands over to its
+// far one (volumeDistances), whose coarser lattice reads a little differently
+// there. A group whose surface can lie that far from the mesh (a blend's 1.25
+// times its width, a shell's wall) is drawn across the hand-over gradually
+// (its slot's range w is 1): a blended Suzanne showed the step as a crack
+// across her forehead. Any other is drawn as it always was (w 0): a mesh alone,
+// whatever its own blend, and one whose blends reach less far than its
+// hand-over, in its own units.
+test('a converted mesh is drawn across the hand-over to its far texture gradually where its group\'s blends or walls reach it, and as before elsewhere', () => {
+  const textures = new Map(), held = mesh => {
+    if (!textures.has(mesh)) textures.set(mesh, { near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8),
+      farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band: .2, threshold: .15, cap: 1, stride: 1 });
+    return textures.get(mesh);
+  };
+  const wide = objects => { const [source] = sdfPreviewShapes(objects, new Set(objects), undefined, held); return previewGroup(source, previewProgram(wasm, source)).volumeWide; };
+  assert.deepEqual(wide([volumeMesh([0, 0, 0], .3)]), [0], 'alone, its own blend meets nothing');
+  const ball = blend => sdf('sphere', { position: [.6, 0, 0], blend });
+  assert.deepEqual(wide([volumeMesh(), ball(.1)]), [0], 'a blend of .1 moves the surface .125 from it at most: short of its hand-over at .15');
+  assert.deepEqual(wide([volumeMesh(), ball(.2)]), [1], 'one of .2, as far as .25');
+  assert.deepEqual(wide([volumeMesh([0, 0, 0], .2), ball(0)]), [1], 'its own blend, met by a shape');
+  const scaled = volumeMesh(); scaled.scale.setScalar(2); scaled.updateMatrixWorld();
+  assert.deepEqual(wide([scaled, ball(.2)]), [0], 'scaled up twice, its hand-over lies .3 from it');
+  const walled = volumeMesh(); walled.userData.sdf.wall = .2;
+  assert.deepEqual(wide([walled]), [1], 'a wall of .2 lays its inner surface past the hand-over');
+  // The slot's range says so to the shader, w beside the band, the hand-over and the cap.
+  const objects = [volumeMesh(), ball(.2)], [source] = sdfPreviewShapes(objects, new Set(objects), undefined, held);
+  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
+  try {
+    preview.show([previewGroup(source, previewProgram(wasm, source))], 1e-3);
+    const box = scene.children.find(child => child.userData.gpuPreview);
+    assert.deepEqual(box.material.uniforms.volumeRange0.value.toArray(), [.2, .15, 1, 1]);
+    const narrow = [volumeMesh(), ball(.1)], [other] = sdfPreviewShapes(narrow, new Set(narrow), undefined, held);
+    preview.show([previewGroup(other, previewProgram(wasm, other))], 1e-3);
+    assert.deepEqual(box.material.uniforms.volumeRange0.value.toArray(), [.2, .15, 1, 0]);
+  } finally { preview.dispose(); }
+});
+
 test('a converted mesh without textures yet, or a group with too many, is left to its meshes', () => {
   const volume = volumeMesh(), sphere = sdf('sphere', { position: [.6, 0, 0], blend: .2 }), undrawable = new Set();
   assert.deepEqual(sdfPreviewShapes([volume, sphere], new Set([sphere]), undrawable, () => null), [null]);
@@ -434,7 +471,9 @@ test('a converted mesh without textures yet, or a group with too many, is left t
 // Crisp edges (a converted object's tick): its near texture holds two values a
 // texel, and its slot's lookup joins them after its one read. A group with no
 // such mesh is drawn by the shader it always had, to the letter: the digests
-// below were taken from the source before Crisp edges existed.
+// below were taken from the source before Crisp edges existed (and taken again
+// on 13 December, when each slot's lookup gained its gradual hand-over to the
+// far texture, volumeDistances: those lines and a comment are all that changed).
 test('a group with no Crisp edges is drawn by the shader it always had; one with them joins two values in that mesh\'s lookup alone, with no further read', async () => {
   const { createHash } = await import('node:crypto');
   const { specializedProgram, programKey, crispSlots } = await load('sdf-raymarch');
@@ -453,7 +492,7 @@ test('a group with no Crisp edges is drawn by the shader it always had; one with
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
   const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, text = before.fragmentShader;
-  assert.equal(text.length, 100902); assert.equal(sha(text), '629e4d0ead582028721913173642d8631cf99092333889946e8e61c24942b09f');
+  assert.equal(text.length, 101557); assert.equal(sha(text), 'b571a76522243ffcc8c9625001d0fae163ae2cf3a080a76dcad3ea1e608907a0');
   assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S '); assert.equal(sha(specializedProgram(plain).code), 'e69144cbfc9aa7e38df715ad687327fbd0e2c68158cfe992b928cf930a2499f3');
   assert.equal(crispSlots(plain.volumes), 0); assert.equal(text.includes('vec2 faces'), false);
   // With the tick on the second mesh: another material, whose shader differs in that slot's lookup alone.
@@ -499,7 +538,7 @@ test('a group with no Smooth shading is drawn by the shader it always had; one w
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
   const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, text = before.fragmentShader;
-  assert.equal(text.length, 100902); assert.equal(sha(text), '629e4d0ead582028721913173642d8631cf99092333889946e8e61c24942b09f');
+  assert.equal(text.length, 101557); assert.equal(sha(text), 'b571a76522243ffcc8c9625001d0fae163ae2cf3a080a76dcad3ea1e608907a0');
   assert.equal(smoothSlots(plain), 0); assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S ');
   assert.deepEqual([...plain.sizes.subarray(0, 8)], [0, 0, 0, 0, 1, 0, 0, 0]);
   // With the tick on the second mesh: its second size says so, and the group is drawn by another material.

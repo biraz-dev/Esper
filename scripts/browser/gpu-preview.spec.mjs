@@ -1499,6 +1499,84 @@ comparison('the pure SDF display draws two converted meshes in one group from th
   expect(await drawnAsMeshed(page, testInfo, 'two converted meshes in one group, the general shader'), 'by the general shader').toBe('0');
 });
 
+// Thin lines the display draws on a form where its finished mesh is smooth: pixels inside the form in both
+// pictures whose brightness stands more than 30 levels off the straight line through the pixels two away
+// (across or down: a line one or two pixels wide), where every such reading in the mesh's picture near it is
+// under 8; how many, and the largest clump of them (touching pixels).
+function seams(page, drawn, meshed) {
+  return page.evaluate(async sources => {
+    const [gpu, mesh] = await Promise.all(sources.map(async source => {
+      const image = new Image(); image.src = source; await image.decode();
+      const surface = new OffscreenCanvas(image.width, image.height), context = surface.getContext('2d');
+      context.drawImage(image, 0, 0);
+      const { data, width, height } = context.getImageData(0, 0, image.width, image.height), luma = new Float32Array(width * height);
+      for (let i = 0; i < luma.length; i++) luma[i] = (data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2]) / 3;
+      return { luma, width, height };
+    }));
+    const { width, height } = gpu, at = (image, x, y) => image.luma[y * width + x];
+    const lit = (image, x, y) => [-3, 0, 3].every(dy => [-3, 0, 3].every(dx => at(image, x + dx, y + dy) > 70));
+    const off = (image, x, y) => Math.max(Math.abs(2 * at(image, x, y) - at(image, x, y - 2) - at(image, x, y + 2)),
+      Math.abs(2 * at(image, x, y) - at(image, x - 2, y) - at(image, x + 2, y)));
+    const marked = new Uint8Array(width * height);
+    let lines = 0, form = 0, clump = 0;
+    for (let y = 5; y < height - 5; y++) for (let x = 5; x < width - 5; x++) {
+      if (!lit(gpu, x, y) || !lit(mesh, x, y)) continue;
+      form++;
+      if (off(gpu, x, y) <= 30) continue;
+      let smooth = true;
+      for (let dy = -2; dy <= 2 && smooth; dy += 2) for (let dx = -2; dx <= 2 && smooth; dx += 2) smooth = off(mesh, x + dx, y + dy) < 8;
+      if (smooth) { marked[y * width + x] = 1; lines++; }
+    }
+    for (let start = 0; start < marked.length; start++) {
+      if (marked[start] !== 1) continue;
+      const stack = [start]; let size = 0; marked[start] = 2;
+      while (stack.length) {
+        const i = stack.pop(), x = i % width, y = (i - x) / width; size++;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const j = i + dy * width + dx;
+          if (x + dx >= 0 && x + dx < width && y + dy >= 0 && y + dy < height && marked[j] === 1) { marked[j] = 2; stack.push(j); }
+        }
+      }
+      clump = Math.max(clump, size);
+    }
+    return { form, lines, clump };
+  }, [drawn, meshed].map(png => `data:image/png;base64,${png.toString('base64')}`));
+}
+
+// A converted Suzanne blended into a sphere on her head by a blend wide against her grid's band (the owner's
+// scene of 13 December): the blend lays the surface across her forehead where her near texture hands over to
+// her far one (sdf-raymarch.ts volumeDistances), which reads a little differently there. That hand-over was
+// a step, and drew as a crack across her forehead where her finished mesh is smooth.
+test('a converted mesh blended into a sphere by a wide blend draws no seam where its near texture hands over to its far one', async ({ page }, testInfo) => {
+  test.setTimeout(600_000);
+  await start(page, false);
+  await clickControl(page, '[data-add="suzanne"]'); await idle(page);
+  await convert(page);
+  for (const axis of ['sx', 'sy', 'sz']) await edit(page, `channel-${axis}`, 1.8193);
+  await edit(page, 'sdf-blend', 16.5);
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await edit(page, 'channel-py', 40); await edit(page, 'channel-pz', -9.3); await edit(page, 'sdf-blend', 6);
+  await key(page, 'Control+a'); await key(page, 'f');
+  const deselect = async () => { const box = await canvas(page).boundingBox(); await page.mouse.click(box.x + box.width - 200, box.y + box.height - 120); await idle(page); };
+  await deselect();
+  expect(await previews(page), 'its finished mesh').toBe('0');
+  const meshed = await canvas(page).screenshot();
+  await pure(page, true); await deselect();
+  // (Its textures are built in a worker: drawn once they arrive.)
+  await expect.poll(() => previews(page), { timeout: 60_000, message: 'drawn on the GPU' }).toBe('1');
+  await idle(page);
+  const drawn = await canvas(page).screenshot();
+  await pure(page, false);
+  await testInfo.attach('a blended Suzanne, finished mesh', { body: meshed, contentType: 'image/png' });
+  await testInfo.attach('a blended Suzanne, on the GPU', { body: drawn, contentType: 'image/png' });
+  const { form, lines, clump } = await seams(page, drawn, meshed);
+  console.log('a blended Suzanne', JSON.stringify({ form, lines, clump }));
+  expect(form, 'the form fills part of the view').toBeGreaterThan(50_000);
+  // (Measured here: the step drew 154 such pixels, 92 of them in one line across her forehead; drawn across
+  // gradually, 18, in clumps of 5 at most, along the guides and her eyelids, which the mesh draws a pixel off.)
+  expect(clump, 'no seam: nothing but stray pixels stands off the surface').toBeLessThanOrEqual(16);
+});
+
 // Two pictures of one view, pixel by pixel: how many pixels show the form (lit, in either), how many are
 // more than 8 levels apart in any channel, how many of those lie farther than 2 px from an edge (a step of
 // more than 12 levels between neighbours, in either picture), and the largest clump of them (touching pixels).
