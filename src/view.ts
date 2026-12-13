@@ -29,12 +29,13 @@ export function framedBox(objects: (THREE.Object3D | THREE.Box3)[]): THREE.Box3 
 // Both projections support orbit, pan, and zoom; axis views are snap presets.
 export function createView(viewport: HTMLElement, canvas: HTMLCanvasElement, onSnap: (direction: THREE.Vector3 | null) => void) {
   let invalidate = () => {};
-  const perspective = new THREE.PerspectiveCamera(45, 1, 0.01, 2000);
+  // (In millimetres, as Esper is: Settings' clipping is set at once, settings-math.ts.)
+  const perspective = new THREE.PerspectiveCamera(45, 1, 0.25, 50000);
   perspective.setFocalLength(35);
-  const orthographic = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 2000);
+  const orthographic = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.25, 50000);
   let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = perspective;
   let aspect = 1;
-  let halfHeight = 3;
+  let halfHeight = 75;
   let snappedRotation: THREE.Quaternion | null = null;
   let navigationEnabled = true;
   // How to move the view, said in the footer after a press on the cube, the lens or Reset view: not while a tool
@@ -46,9 +47,9 @@ export function createView(viewport: HTMLElement, canvas: HTMLCanvasElement, onS
   }
   // How drags turn the view (tumble.ts): as a turntable, or freely (an option, Settings); with Shift, into the axis views.
   let tumbling = storedTumble(), detachTurning = () => {};
-  let clipNear = .01, clipFar = 2000;
+  let clipNear = .25, clipFar = 50000;
   function minimumDistance() {
-    return Math.min((clipNear + clipFar) / 2, Math.max(clipNear * 1.01, Math.min(.3, clipFar / 10)));
+    return Math.min((clipNear + clipFar) / 2, Math.max(clipNear * 1.01, Math.min(7.5, clipFar / 10)));
   }
   const lens = document.querySelector<HTMLButtonElement>('#lens')!;
   lens.disabled = false;
@@ -244,7 +245,8 @@ export function createView(viewport: HTMLElement, canvas: HTMLCanvasElement, onS
     const wasOrthographic = camera === orthographic;
     controls.dispose();
     camera = perspective;
-    camera.position.set(4, 3, 5);
+    // (141 mm from the middle: a new 50 mm ball fills as much of the view as it always has.)
+    camera.position.set(100, 75, 125);
     camera.up.set(0, 1, 0);
     controls = makeControls();
     controls.update();

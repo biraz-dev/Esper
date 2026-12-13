@@ -20,7 +20,7 @@ export type ContourOptions = {
   /** Grid cells across the larger side of the outline. */
   detail: number;
 };
-export const DEFAULT_CONTOUR: Readonly<ContourOptions> = { mode: 'extrusion', height: 1, wall: .1, offset: 0, detail: 400 };
+export const DEFAULT_CONTOUR: Readonly<ContourOptions> = { mode: 'extrusion', height: 25, wall: 2.5, offset: 0, detail: 400 };
 
 /** Why Contour cannot be made with these sizes, naming the box to put right
  * (the dialog says it), or null when it can. The wall is only a cookie

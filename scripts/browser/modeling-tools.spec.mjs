@@ -1187,28 +1187,29 @@ test('Ctrl+dragging an axis handle moves and scales along the other two axes', a
 // The channel box scrubs (src/channels.ts): middle-drag on a channel moves
 // its value left and right, Alt twenty times slower, Ctrl in whole steps;
 // Shift as it starts scrubs a copy; Escape puts it back; one undo step each.
-test('the Size channel is an object\'s own size in scene units: turning it changes nothing, Proportional keeps its shape, a null has none', async ({ page }) => {
+test('the Size channel is an object\'s own size in millimetres: turning it changes nothing, Proportional keeps its shape, a null has none', async ({ page }) => {
   test.setTimeout(240_000);
   await start(page);
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
-  const value = async id => Number(await page.locator(`#channel-${id}`).inputValue()), side = 2 / Math.sqrt(3);
+  // (In millimetres: a new cube is 30 mm a side, and these sizes 25 times what they were in plain units.)
+  const value = async id => Number(await page.locator(`#channel-${id}`).inputValue()), side = 30;
   for (const axis of ['dx', 'dy', 'dz']) expect(await value(axis), 'a new cube\'s side').toBeCloseTo(side, 3);
-  await edit(page, 'channel-dx', 2);
-  expect(await value('dx')).toBeCloseTo(2, 4); expect(await value('sx')).toBeCloseTo(2 / side, 4);
+  await edit(page, 'channel-dx', 50);
+  expect(await value('dx')).toBeCloseTo(50, 4); expect(await value('sx')).toBeCloseTo(50 / side, 4);
   expect(await value('dy')).toBeCloseTo(side, 3);
   const stats = await exported(page);
-  expect(stats.dimensions[0], 'the finished mesh is that wide').toBeCloseTo(2, 1);
-  expect(stats.dimensions[1]).toBeCloseTo(side, 1);
+  expect(Math.abs(stats.dimensions[0] - 50), 'the finished mesh is that wide').toBeLessThan(25 * .05);
+  expect(Math.abs(stats.dimensions[1] - side)).toBeLessThan(25 * .05);
   // Its own axes: turning it leaves its size as it was.
   await edit(page, 'channel-ry', 45); await edit(page, 'channel-rx', 30);
-  expect(await value('dx')).toBeCloseTo(2, 3); expect(await value('dz')).toBeCloseTo(side, 3);
+  expect(await value('dx')).toBeCloseTo(50, 3); expect(await value('dz')).toBeCloseTo(side, 3);
   // Proportional: one axis, and all three by its factor (one undo step).
   const proportional = page.locator('#channel-proportional');
   await revealControl(page, proportional); await proportional.check();
   await edit(page, 'channel-dy', 2 * side);
-  expect(await value('dx')).toBeCloseTo(4, 3); expect(await value('dz')).toBeCloseTo(2 * side, 3);
+  expect(await value('dx')).toBeCloseTo(100, 3); expect(await value('dz')).toBeCloseTo(2 * side, 3);
   await key(page, 'Control+z');
-  expect(await value('dx')).toBeCloseTo(2, 3); expect(await value('dy')).toBeCloseTo(side, 3);
+  expect(await value('dx')).toBeCloseTo(50, 3); expect(await value('dy')).toBeCloseTo(side, 3);
   // A null has no size of its own (its Scale is its display size).
   await clickControl(page, '[data-add=null]'); await idle(page);
   await expect(page.locator('#channel-dx')).toBeDisabled();
@@ -1240,10 +1241,11 @@ test('middle-dragging a channel scrubs it: Alt fine, Ctrl whole steps, Shift a c
   await scrub('px', 100, { during: async () => {
     expect(await page.evaluate(() => document.documentElement.classList.contains('channel-scrubbing')), 'the left-right cursor while scrubbing').toBe(true);
   } });
-  expect(await value('px') - origin, '100 px: a unit').toBeCloseTo(1, 2);
+  // (A quarter of a millimetre a pixel: 25 times the hundredth of a plain unit it was.)
+  expect(await value('px') - origin, '100 px: 25 mm').toBeCloseTo(25, 2);
   expect(await page.evaluate(() => document.documentElement.classList.contains('channel-scrubbing'))).toBe(false);
   await scrub('px', 100, { modifiers: ['Alt'] });
-  expect(await value('px') - origin, 'Alt: a twentieth').toBeCloseTo(1.05, 2);
+  expect(await value('px') - origin, 'Alt: a twentieth').toBeCloseTo(26.25, 2);
   await scrub('ry', 37, { modifiers: ['Control'] });
   expect(await value('ry'), 'Ctrl: the nearest 15°').toBe(15);
   // Escape puts it back.
@@ -1256,15 +1258,15 @@ test('middle-dragging a channel scrubs it: Alt fine, Ctrl whole steps, Shift a c
   const objects = page.locator('#object-list button[data-object-id]'), count = await objects.count();
   await scrub('px', 50, { modifiers: ['Shift'] });
   await expect(objects).toHaveCount(count + 1);
-  expect(await value('px') - origin, 'the copy, moved').toBeCloseTo(1.55, 2);
+  expect(await value('px') - origin, 'the copy, moved').toBeCloseTo(38.75, 2);
   await key(page, 'Control+z');
   await expect(objects).toHaveCount(count);
   await row(page, 'SDF Sphere 1').click(); await idle(page);
-  expect(await value('px') - origin, 'the original never moved').toBeCloseTo(1.05, 2);
+  expect(await value('px') - origin, 'the original never moved').toBeCloseTo(26.25, 2);
   // A Shift press that never moves leaves no copy.
   await scrub('px', 0, { modifiers: ['Shift'] });
   await expect(objects).toHaveCount(count);
   // Each scrub was one undo step.
   await key(page, 'Control+z'); expect(await value('ry')).toBeCloseTo(0, 4);
-  await key(page, 'Control+z'); expect(await value('px') - origin).toBeCloseTo(1, 2);
+  await key(page, 'Control+z'); expect(await value('px') - origin).toBeCloseTo(25, 2);
 });

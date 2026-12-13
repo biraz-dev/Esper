@@ -105,8 +105,8 @@
         <label for="ao-strength">Strength <output id="ao-strength-value" for="ao-strength">50%</output>
           <input id="ao-strength" type="range" min="0" max="100" step="1" value="50" title="Ambient occlusion darkness" />
         </label>
-        <label for="ao-spread">Spread <output id="ao-spread-value" for="ao-spread">0.30</output>
-          <input id="ao-spread" type="range" min="0.05" max="2" step="0.01" value="0.3" title="Ambient occlusion radius in scene units" />
+        <label for="ao-spread">Spread <output id="ao-spread-value" for="ao-spread">7.5 mm</output>
+          <input id="ao-spread" type="range" min="1.25" max="50" step="0.25" value="7.5" title="How far the soft shading in creases reaches, in millimetres" />
         </label>
         <label for="ao-bounce">Bounce <output id="ao-bounce-value" for="ao-bounce">0%</output>
           <input id="ao-bounce" type="range" min="0" max="100" step="1" value="0" title="Light bounced once off the surfaces about a crease, in their colour: lighter creases, tinted like the surface" />
@@ -133,9 +133,9 @@
           <input id="reference-opacity" type="range" min="0" max="100" step="1" value="60" title="The reference image's opacity" />
         </label>
         <div class="image-row">
-          <label for="reference-size">Height <input id="reference-size" type="number" min="0.01" step="0.1" value="4" title="The reference image's height in scene units" /></label>
-          <label for="reference-x">Offset <input id="reference-x" type="number" step="0.05" value="0" title="Right of the origin, in scene units" /></label>
-          <input id="reference-y" type="number" step="0.05" value="0" aria-label="Offset up" title="Above the origin, in scene units" />
+          <label for="reference-size">Height <input id="reference-size" type="number" min="0.25" step="1" value="100" title="The reference image's height, in millimetres" /></label>
+          <label for="reference-x">Offset <input id="reference-x" type="number" step="1" value="0" title="Right of the origin, in millimetres" /></label>
+          <input id="reference-y" type="number" step="1" value="0" aria-label="Offset up" title="Above the origin, in millimetres" />
         </div>
         <small class="image-hint">Drop pictures into the view: onto the board in perspective, or as the reference image of the view snapped to.</small>
         <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif" hidden />

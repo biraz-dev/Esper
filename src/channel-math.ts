@@ -177,13 +177,13 @@ export function applyEach(targets: THREE.Mesh[], objects: THREE.Mesh[], patches:
  * a CSS pixel of travel moves it (position and size in scene units,
  * rotation in degrees, scale in its factor), `fine` (Alt) twenty times slower. */
 export function scrubRate(key: Channel, fine = false): number {
-  const rate = key.startsWith('p') || key.startsWith('d') ? .01 : key.startsWith('r') ? .5 : .005;
+  const rate = key.startsWith('p') || key.startsWith('d') ? .25 : key.startsWith('r') ? .5 : .005;
   return fine ? rate / 20 : rate;
 }
-/** The whole steps a scrub with Ctrl keeps a channel to: 1 unit of
- * position or size, 15° of rotation, 0.1 of scale. */
+/** The whole steps a scrub with Ctrl keeps a channel to: 10 mm (a grid
+ * square) of position or size, 15° of rotation, 0.1 of scale. */
 export function scrubStep(key: Channel): number {
-  return key.startsWith('p') || key.startsWith('d') ? 1 : key.startsWith('r') ? 15 : .1;
+  return key.startsWith('p') || key.startsWith('d') ? 10 : key.startsWith('r') ? 15 : .1;
 }
 /** A scrubbed value: `start` moved by `travel` (already in the channel's
  * units), in whole steps when asked; a scale or size keeps away from zero,

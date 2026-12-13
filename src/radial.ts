@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { arrayCost, arrayGeometry, ARRAY_VERTEX_LIMIT } from './array-geometry';
 
 export type RadialData = { count: number; radius: number };
-export const DEFAULT_RADIAL: Readonly<RadialData> = { count: 8, radius: 2 };
+export const DEFAULT_RADIAL: Readonly<RadialData> = { count: 8, radius: 50 };
 export const RADIAL_VERTEX_LIMIT = ARRAY_VERTEX_LIMIT;
 
 export function normalizeRadial(data: Partial<RadialData> = {}): RadialData {

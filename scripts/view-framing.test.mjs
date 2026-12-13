@@ -58,7 +58,8 @@ function standInView() {
   return { page, view, face: name => elements.find(element => element.textContent === name) };
 }
 const finite = (values, what) => assert.ok(values.every(Number.isFinite), `${what}: ${values}`);
-const unitCube = () => [new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1))];
+// (A 50 mm cube, as a new shape is in millimetres: well beyond the zoom's nearest.)
+const unitCube = () => [new THREE.Box3(new THREE.Vector3(-25, -25, -25), new THREE.Vector3(25, 25, 25))];
 
 test('Frame All while the view has no width (two docks in a narrow window) leaves the camera as it was, and once widened frames as always', () => {
   const { page, view, face } = standInView();
@@ -69,7 +70,7 @@ test('Frame All while the view has no width (two docks in a narrow window) leave
     finite(view.camera.position.toArray(), 'the camera after framing with no width');
     assert.deepEqual(view.camera.position.toArray(), before.toArray(), 'where it was');
     view.frameObjects(unitCube());
-    const half = THREE.MathUtils.degToRad(view.camera.fov / 2), expected = before.clone().normalize().multiplyScalar(Math.sqrt(3) / Math.sin(half) * 1.15);
+    const half = THREE.MathUtils.degToRad(view.camera.fov / 2), expected = before.clone().normalize().multiplyScalar(25 * Math.sqrt(3) / Math.sin(half) * 1.15);
     assert.ok(view.camera.position.distanceTo(expected) < 1e-9, `framed as always: ${view.camera.position.toArray()}, not ${expected.toArray()}`);
     // In the front view (orthographic).
     face('Front').onclick({ isTrusted: true });
@@ -79,7 +80,7 @@ test('Frame All while the view has no width (two docks in a narrow window) leave
     finite(view.camera.projectionMatrix.elements, 'its projection');
     assert.deepEqual(view.camera.position.toArray(), position.toArray()); assert.deepEqual(view.camera.projectionMatrix.elements, projection);
     view.frameObjects(unitCube());
-    assert.ok(Math.abs(view.camera.top - Math.sqrt(3) * 1.15) < 1e-12, `framed as always: ${view.camera.top}`);
+    assert.ok(Math.abs(view.camera.top - 25 * Math.sqrt(3) * 1.15) < 25e-12, `framed as always: ${view.camera.top}`);
     // The cube's faces work from there, as ever.
     face('Top').onclick({ isTrusted: true });
     finite(view.camera.position.toArray(), 'after the top view'); finite(view.camera.projectionMatrix.elements, 'its projection');

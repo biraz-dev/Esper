@@ -36,6 +36,8 @@ export const SDF_OPERATIONS = ['union', 'subtract', 'intersect'] as const;
 // stays as it was until Hard edge is ticked (docs/hard-edge-cutter.md).
 export type SDFParameters = { blend: number; operation: typeof SDF_OPERATIONS[number]; hardCut?: boolean; hardEdge?: boolean; wall?: number } & SDFPrimitiveParameters;
 export const DEFAULT_SDF: SDFParameters = { blend: .25, operation: 'union' };
+/** What a new shape is made with: a Blend of 6 mm (Esper is millimetres; DEFAULT_SDF's is what a file leaves out). */
+export const NEW_SDF: SDFParameters = { blend: 6, operation: 'union' };
 // fastDrag: drag previews of primitives skip crease sharpening (rims and
 // corners turn crisp when the drag ends) for faster updates.
 export type SDFMeshing = { resolution: number; decimation: number; fastDrag?: boolean };

@@ -55,7 +55,7 @@ export function panelDefaults(models: THREE.Mesh[], objects: THREE.Mesh[]) {
   let wall = walls.length ? Math.min(...walls) : 0;
   if (!(wall > 0)) {
     const size = sdfSolidBounds(solids).getSize(new THREE.Vector3());
-    wall = Math.min(size.x, size.y, size.z) / 20 || 0.1;
+    wall = Math.min(size.x, size.y, size.z) / 20 || 2.5;
   }
   const nice = (value: number) => roundLength(value) || value;
   return { key: nice(wall * .6), spacing: nice(wall * 5), clearance: nice(wall * .04) };

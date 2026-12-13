@@ -131,6 +131,7 @@ export function defaultShellWall<T extends THREE.Mesh>(group: T, objects: T[], b
   };
   const shown = boxOf(shapes.filter(mesh => !isObjectHidden(mesh, objects)));
   const box = shown.isEmpty() ? boxOf(shapes) : shown;
-  if (box.isEmpty()) return 0.1;
-  return defaultWall(box.getSize(new THREE.Vector3()).toArray()) || 0.1;
+  // (No shapes to size it by: 2.5 mm, as the twentieth of a new ball.)
+  if (box.isEmpty()) return 2.5;
+  return defaultWall(box.getSize(new THREE.Vector3()).toArray()) || 2.5;
 }

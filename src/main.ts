@@ -58,7 +58,7 @@ import { mergeWeightedSelection } from './selection-math';
 import { circleData, type CurveData } from './curve-geometry';
 import { createCurveEditor } from './curve-editor';
 import { createPolygonEditor } from './polygon-editor';
-import { primitiveBounds, type ContourPoint } from './sdf-primitives';
+import { NEW_PRIMITIVE_SIZES, primitiveBounds, scaledPrimitiveSizes, type ContourPoint } from './sdf-primitives';
 import { createAlignmentControls } from './alignment-controls';
 import { createScreenCut, cutSolidReaches, type CutShape } from './screen-cut';
 import { createSurfaceDraw, createSurfaceRestChoice, surfacePosition } from './surface-draw';
@@ -89,7 +89,7 @@ import { defaultShellWall, exportObjects, exportSDFSources, meshExportSDFs, shel
 import { modifierFit } from './object-extent';
 import { createWireOverlay, loadWire, nextWireDisplay, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
-import { convertSDFVolumes, DEFAULT_SDF, isSDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfBentWhole, sdfFieldAt, sdfFieldAtAsync, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfOperationCode, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
+import { convertSDFVolumes, isSDF, NEW_SDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfBentWhole, sdfFieldAt, sdfFieldAtAsync, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfOperationCode, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
@@ -608,7 +608,15 @@ async function main() {
     viewport.dataset.isolated = String(isolated);
     viewport.dataset.visibleObjects = String(objects.filter(mesh => mesh.visible).length);
   } };
-  const geometries = { sphere: geometry(0), cube: geometry(1), cylinder: createCylinderGeometry(wasm, DEFAULT_CYLINDER), suzanne: suzanneGeometry(), null: createLocatorGeometry() };
+  // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)
+  const sizedTo = (made: THREE.BufferGeometry, across: number) => {
+    made.computeBoundingBox(); const size = made.boundingBox!.getSize(new THREE.Vector3()), scale = across / Math.max(size.x, size.y, size.z);
+    return made.scale(scale, scale, scale);
+  };
+  const geometries = { sphere: sizedTo(geometry(0), 2 * NEW_PRIMITIVE_SIZES.sphere.radius!), cube: sizedTo(geometry(1), NEW_PRIMITIVE_SIZES.cube.width!),
+    cylinder: createCylinderGeometry(wasm, DEFAULT_CYLINDER), suzanne: suzanneGeometry(), null: createLocatorGeometry() };
+  /** A new null's size (its cross): as large as a new shape, 50 mm across. */
+  const NULL_SIZE = 25;
   // A session's first conversion waits about a second while the browser
   // compiles the code it runs. An imported mesh is likely to be made an SDF
   // next, so after the first import a small one (Rust's own sphere) is
@@ -620,7 +628,7 @@ async function main() {
     const position = geometries.sphere.getAttribute('position'), positions = new Float32Array(position.count * 3);
     for (let i = 0; i < position.count; i++) positions.set([position.getX(i), position.getY(i), position.getZ(i)], i * 3);
     sdfWorker.run({ objects: [{ id: 'warm-conversion', kind: 'sdf-volume', matrix: new THREE.Matrix4().toArray(), parameters: { blend: 0, operation: 'union' },
-      volume: { source: { key: 'warm-conversion', positions }, fields: [], settings: defaultVolumeSettings(2) } }],
+      volume: { source: { key: 'warm-conversion', positions }, fields: [], settings: defaultVolumeSettings(2 * NEW_PRIMITIVE_SIZES.sphere.radius!) } }],
       settings: normalizeSDFMeshing(sdf.meshing), indexed: true, quality: 'preview', warm: true }, 'warm:conversion')
       .catch(() => { /* A warm-up only compiles code and fills caches. */ });
   };
@@ -1107,7 +1115,7 @@ async function main() {
     if (kind === 'cylinder') mesh.userData.cylinder = { ...DEFAULT_CYLINDER };
     mesh.position.copy(workplane.position);
     mesh.quaternion.copy(workplane.orientation);
-    if (isLocator(mesh)) mesh.userData.displayScale = [spawnScale, spawnScale, spawnScale];
+    if (isLocator(mesh)) mesh.userData.displayScale = [NULL_SIZE * spawnScale, NULL_SIZE * spawnScale, NULL_SIZE * spawnScale];
     else mesh.scale.setScalar(spawnScale);
     registerObject(mesh, false);
     commitEdit();
@@ -1118,17 +1126,20 @@ async function main() {
     // A small Rust-generated surface stays visible during first-time sampling
     // and if a combined rebuild is rejected by its quality/memory limits.
     const seed = shape === 'cone'
-      ? createCylinderGeometry(wasm, { ...DEFAULT_CYLINDER, topRadius: 0, bottomRadius: .75, height: 2 })
+      ? createCylinderGeometry(wasm, { ...DEFAULT_CYLINDER, ...NEW_PRIMITIVE_SIZES.cone } as CylinderParameters)
       : shape === 'sphere' || shape === 'cube' || shape === 'cylinder' ? geometries[shape] : sdfSeed();
     const mesh = new THREE.Mesh(seed, material);
-    mesh.userData = { kind: `sdf-${shape}`, shading: activeShading, sdf: { ...DEFAULT_SDF } };
+    // At Scale 1, with its own sizes in millimetres (sdf-primitives.ts NEW_PRIMITIVE_SIZES), so its boxes read true.
+    mesh.userData = { kind: `sdf-${shape}`, shading: activeShading, sdf: { ...NEW_SDF, ...NEW_PRIMITIVE_SIZES[shape] } };
     return mesh;
   }
   function addSDF(shape: SDFShape) {
     if (isInteracting()) return;
     finishDrawing(); workplane.cancel(); history?.begin();
     const mesh = newSDF(shape);
-    mesh.position.copy(workplane.position); mesh.quaternion.copy(workplane.orientation); mesh.scale.setScalar(spawnScale);
+    // (The size Scale gives new objects with nothing selected goes into its sizes: Scale 1, sizes that read true.)
+    if (spawnScale !== 1) mesh.userData.sdf = { ...mesh.userData.sdf, ...scaledPrimitiveSizes(NEW_PRIMITIVE_SIZES[shape], spawnScale) };
+    mesh.position.copy(workplane.position); mesh.quaternion.copy(workplane.orientation);
     registerObject(mesh, false); modifiers.update(); commitEdit();
     report(outOfView(mesh) ? `${mesh.name} is out of view · F frames it`
       : 'SDF · Move primitives together to merge · Adjust Blend in Options · Buried shapes remain in the Outliner');
@@ -1136,7 +1147,7 @@ async function main() {
   function addPolygon(contour: ContourPoint[], frame: { position: THREE.Vector3; orientation: THREE.Quaternion }): ModelMesh {
     const material = modelMaterial(false);
     const mesh = new THREE.Mesh(sdfSeed(), material);
-    mesh.userData = { kind: 'sdf-polygon', shading: activeShading, sdf: { ...DEFAULT_SDF, contour } };
+    mesh.userData = { kind: 'sdf-polygon', shading: activeShading, sdf: { ...NEW_SDF, ...NEW_PRIMITIVE_SIZES.polygon, contour } };
     mesh.position.copy(frame.position); mesh.quaternion.copy(frame.orientation);
     registerObject(mesh, false); modifiers.update(); return mesh;
   }
@@ -1215,8 +1226,8 @@ async function main() {
       const { bounds, blend } = modifierFit(roots, objects, orientationInverse);
       // A smooth join can bulge past its shapes by a quarter of the blend.
       if (!bounds.isEmpty()) bounds.expandByScalar(blend / 4);
-      if (bounds.isEmpty()) bounds.setFromCenterAndSize(workplane.position.clone().applyMatrix4(orientationInverse), new THREE.Vector3(2, 2, 2));
-      const size = bounds.getSize(new THREE.Vector3()).max(new THREE.Vector3(.1, .1, .1));
+      if (bounds.isEmpty()) bounds.setFromCenterAndSize(workplane.position.clone().applyMatrix4(orientationInverse), new THREE.Vector3(50, 50, 50));
+      const size = bounds.getSize(new THREE.Vector3()).max(new THREE.Vector3(2.5, 2.5, 2.5));
       if (kind === 'lattice' || kind === 'field') {
         mesh.position.copy(bounds.getCenter(new THREE.Vector3()).applyQuaternion(mesh.quaternion));
         if (kind === 'lattice') {
@@ -1226,7 +1237,7 @@ async function main() {
           mesh.userData.lattice = { offsets: Array(81).fill(0), targets: null } satisfies LatticeData;
           if (roots.length > 1) mesh.userData.parentId = groupUnder(roots, 'Lattice group').uuid;
         } else {
-          mesh.userData.field = normalizeField({ ...DEFAULT_FIELD, radius: Math.max(.1, size.length() / 2) });
+          mesh.userData.field = normalizeField({ ...DEFAULT_FIELD, radius: Math.max(2.5, size.length() / 2) });
           mesh.userData.fieldTargets = targets.length <= 1 ? null : roots.map(object => object.uuid);
         }
         if (targets.length === 1) mesh.userData.parentId = targets[0].uuid;
@@ -1458,7 +1469,7 @@ async function main() {
     const roots = members.filter(mesh => !members.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
     const parent = roots.length && roots.every(mesh => parentOf(mesh, objects) === parentOf(roots[0], objects)) ? parentOf(roots[0], objects) : null;
     const group = new THREE.Mesh(geometries.null, shadingMaterial());
-    group.userData = { kind: 'null', shading: activeShading, parentId: parent?.uuid ?? null, displayScale: [spawnScale, spawnScale, spawnScale] };
+    group.userData = { kind: 'null', shading: activeShading, parentId: parent?.uuid ?? null, displayScale: [NULL_SIZE * spawnScale, NULL_SIZE * spawnScale, NULL_SIZE * spawnScale] };
     withDescendants(roots, objects).reduce((box, mesh) => box.union(worldBounds(mesh)), new THREE.Box3()).getCenter(group.position);
     registerObject(group, false, name, false);
     reparent(roots, group, objects);
@@ -1518,7 +1529,7 @@ async function main() {
     const box = sdfSolidBounds(pool);
     history?.begin();
     const cut = new THREE.Mesh(geometries.null, shadingMaterial());
-    const size = box.isEmpty() ? spawnScale * 2 : Math.max(...box.getSize(new THREE.Vector3()).toArray()) * 1.25;
+    const size = box.isEmpty() ? NULL_SIZE * spawnScale * 2 : Math.max(...box.getSize(new THREE.Vector3()).toArray()) * 1.25;
     cut.userData = { kind: 'null', shading: activeShading, parentId: null, displayScale: [size, size, size],
       sdf: normalizePanelSDF({ operation: 'panel', joint: 'keys' }, panelDefaults(pool, objects)) };
     if (box.isEmpty()) cut.position.copy(workplane.position); else box.getCenter(cut.position);
@@ -1721,7 +1732,7 @@ async function main() {
         begin: () => { history?.begin(); selection.select(null); },
         group: (name, position) => {
           const group = new THREE.Mesh(geometries.null, shadingMaterial());
-          group.userData = { kind: 'null', shading: activeShading, parentId: null, displayScale: [spawnScale, spawnScale, spawnScale] };
+          group.userData = { kind: 'null', shading: activeShading, parentId: null, displayScale: [NULL_SIZE * spawnScale, NULL_SIZE * spawnScale, NULL_SIZE * spawnScale] };
           group.position.copy(position);
           registerObject(group, false, name, false);
           keptGroup = group;
@@ -3001,17 +3012,22 @@ async function main() {
       history?.begin();
       const mesh = newSDF(drawShape) as ModelMesh;
       mesh.userData.parentId = under?.userData.parentId ?? null;
-      // (Base: how far the shape's own box reaches below its middle, at size 1, lifted clear of the surface as it is sized.)
+      // (Base: how far the shape's own box reaches below its middle, at its new size, lifted clear of the surface as it is sized.)
       const rest = surfaceRest.rest, bottom = rest === 'base' ? primitiveBounds(mesh.userData.kind, mesh.userData.sdf).min.y : 0;
-      mesh.position.copy(surfacePosition(frame, size, bottom, rest)); mesh.quaternion.copy(frame.orientation); mesh.scale.setScalar(size);
-      registerObject(mesh, false); modifiers.update();
+      // The drag's length is the size as a ball's radius: while it lasts the shape is scaled to it, and as it ends
+      // that scale goes into its sizes (Scale 1, sizes that read true in millimetres).
+      const unit = NEW_PRIMITIVE_SIZES.sphere.radius!, made = { ...mesh.userData.sdf }, shape = drawShape;
       const sized = (value: number) => {
-        mesh.scale.setScalar(value); mesh.position.copy(surfacePosition(frame, value, bottom, rest)); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate();
+        mesh.scale.setScalar(value / unit); mesh.position.copy(surfacePosition(frame, value / unit, bottom, rest)); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate();
       };
+      mesh.quaternion.copy(frame.orientation); sized(size);
+      registerObject(mesh, false); modifiers.update();
       return {
         resize: sized,
         commit: value => {
-          sized(value ?? spawnScale); modifiers.update(); commitEdit();
+          sized(value ?? unit * spawnScale);
+          mesh.userData.sdf = { ...made, ...scaledPrimitiveSizes(NEW_PRIMITIVE_SIZES[shape], mesh.scale.x) }; mesh.scale.setScalar(1); mesh.updateMatrixWorld();
+          modifiers.update(); commitEdit();
           report(`${mesh.name} · Drawn on ${under?.name ?? 'the surface'}${value === null ? ' at the usual size (drag for another)' : ''} · Press again for the next · Escape puts the tool away`);
         },
         cancel: () => { selection.select(before.filter(mesh => objects.includes(mesh))); removeObjects([mesh]); modifiers.update(); commitEdit(); },
@@ -3465,7 +3481,7 @@ async function main() {
   };
   aoSpread.oninput = () => {
     ambientOcclusion.setSpread(Number(aoSpread.value));
-    document.querySelector<HTMLOutputElement>('#ao-spread-value')!.value = Number(aoSpread.value).toFixed(2);
+    document.querySelector<HTMLOutputElement>('#ao-spread-value')!.value = `${+Number(aoSpread.value).toFixed(2)} mm`;
   };
   const aoBounce = document.querySelector<HTMLInputElement>('#ao-bounce')!;
   aoBounce.oninput = () => {

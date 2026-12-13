@@ -10,7 +10,10 @@ const { contourPolygons } = await load('contour');
 const { normalizeSDF, DEFAULT_SDF, sdfSeed, sdfPreviewShapes } = await load('sdf');
 const { primitiveBounds, validateContour } = await load('sdf-primitives');
 const { withDescendants } = await load('hierarchy');
-const options = patch => ({ ...DEFAULT_RELIEF, detail: 60, ...patch });
+// The sizes these designs were drawn for: Emboss's defaults before Esper was millimetres
+// (depth and plate 0.2, margin 0.1). Its defaults now are 25 times those, in millimetres.
+const RELIEF = { ...DEFAULT_RELIEF, depth: .2, base: .2, margin: .1 };
+const options = patch => ({ ...RELIEF, detail: 60, ...patch });
 // A step pyramid seen from above: a 4 × 4 slab with a 2 × 2 block on top.
 function design() {
   const slab = new THREE.Mesh(new THREE.BoxGeometry(4, 1, 4)); slab.position.set(0, .5, 0);
@@ -41,6 +44,10 @@ const heightAt = (geometry, x, z) => {
   }
   return best;
 };
+
+test('Emboss starts in millimetres: a 5 mm relief on a 5 mm plate, 2.5 mm of margin', () => {
+  assert.deepEqual([DEFAULT_RELIEF.depth, DEFAULT_RELIEF.base, DEFAULT_RELIEF.margin], [5, 5, 2.5]);
+});
 
 test('a relief is a closed, outward solid: plate plus the design squeezed to its depth', () => {
   const geometry = reliefGeometry(design(), new THREE.Matrix4(), options({ depth: .3, base: .2, margin: .5 }));
@@ -157,7 +164,7 @@ function squashEmboss(sources, settings = {}) {
     },
     clipboardEntries: () => [], placeCopies: () => [], applyTransform() {}, captureTransform() {}, reparent() {},
     modifiers: { update() {} }, selection: { select() {} }, commitEdit() {} };
-  new Function(...Object.keys(dependencies), `${squashJS}; return squashEmboss;`)(...Object.values(dependencies))({ ...DEFAULT_RELIEF, ...settings }, sources);
+  new Function(...Object.keys(dependencies), `${squashJS}; return squashEmboss;`)(...Object.values(dependencies))({ ...RELIEF, ...settings }, sources);
   return { blocks, reports };
 }
 
@@ -173,7 +180,7 @@ test('a squashed emboss of a design far from the workplane origin makes a block 
   const placed = bounds.clone().translate(blocks[0].position), shift = 100 + .2 + 25;
   assert.ok(Math.abs(placed.min.x - (850 - .1 + shift)) < 1 && Math.abs(placed.max.x - (950 + .1 + shift)) < 1, `it stands beside the design: ${placed.min.x} to ${placed.max.x}`);
   assert.ok(Math.abs(placed.min.z + 50.1) < 1 && Math.abs(placed.max.z - 50.1) < 1, `level with the design: ${placed.min.z} to ${placed.max.z}`);
-  assert.ok(Math.abs(placed.min.y) < 1e-9 && Math.abs(placed.max.y - DEFAULT_RELIEF.base) < 1e-9, 'standing on the plane, as thick as the base');
+  assert.ok(Math.abs(placed.min.y) < 1e-9 && Math.abs(placed.max.y - RELIEF.base) < 1e-9, 'standing on the plane, as thick as the base');
 });
 
 test('a squashed emboss of an outline wider than a polygon holds makes nothing and says why', () => {
@@ -239,7 +246,7 @@ async function squashScene(selected, sources, objects, settings) {
     applyTransform() {}, captureTransform() {}, reparent,
     modifiers: { update() {} }, selection: { select() {} }, commitEdit() {} };
   const before = [...objects];
-  new Function(...Object.keys(dependencies), `${squashJS}; return squashEmboss;`)(...Object.values(dependencies))({ ...DEFAULT_RELIEF, ...settings }, sources);
+  new Function(...Object.keys(dependencies), `${squashJS}; return squashEmboss;`)(...Object.values(dependencies))({ ...RELIEF, ...settings }, sources);
   return { blocks, copies: objects.filter(object => !before.includes(object) && !blocks.includes(object)) };
 }
 const sdfDisc = x => {

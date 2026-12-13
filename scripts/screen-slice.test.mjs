@@ -62,7 +62,7 @@ function page(objects, { slice = true } = {}) {
     objectNumbers: Object.fromEntries(OBJECT_KINDS.map(kind => [kind, 0])),
     setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },
     updateObjectCount() {}, modifiers: { update() {} }, history: null, commitEdit() {}, report: message => reports.push(message),
-    shadingMaterial: () => new THREE.MeshBasicMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1,
+    shadingMaterial: () => new THREE.MeshBasicMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     document: { querySelector: button },
     createScreenCut: given => { options = given; return tool; },
     view: { camera, setNavigationEnabled() {} }, sceneBusy: false, hasActiveGesture: () => false, placementActive: () => false, isInteracting: () => false,

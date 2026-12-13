@@ -27,7 +27,7 @@ export type ReliefOptions = {
   /** Grid cells across the larger side. */
   detail: number;
 };
-export const DEFAULT_RELIEF: Readonly<ReliefOptions> = { method: 'squash', depth: .2, base: .2, margin: .1, plate: 'rectangle', mirror: false, invert: false, detail: 300 };
+export const DEFAULT_RELIEF: Readonly<ReliefOptions> = { method: 'squash', depth: 5, base: 5, margin: 2.5, plate: 'rectangle', mirror: false, invert: false, detail: 300 };
 
 /** Why Emboss cannot be made with these sizes, naming the box to put right
  * (the dialog says it), or null when it can. */

@@ -61,8 +61,8 @@ test('a new Shell\'s wall is sized by the shapes that add to the form, not by a 
   bite.userData.sdf = { blend: 0, operation: 'subtract' };
   const lone = [shell, folder, bite, ball];
   assert.equal(defaultShellWall(shell, lone, bounds), .5);
-  // And with nothing at all, 0.1, as before.
-  assert.equal(defaultShellWall(shell, [shell], bounds), .1);
+  // And with nothing at all, 2.5 mm (0.1 before Esper was millimetres: a twentieth of a new ball, as then).
+  assert.equal(defaultShellWall(shell, [shell], bounds), 2.5);
   [shell, vase, bite, ball, folder].forEach(object => { object.geometry.dispose(); object.material.dispose(); });
 });
 
@@ -133,7 +133,8 @@ function wallBefore(group, objects, bounds) {
   const adding = sdfAddingParts(held, objects), shapes = adding.length ? adding : held;
   const boxOf = meshes => meshes.reduce((box, mesh) => box.union(bounds(mesh)), new THREE.Box3());
   const shown = boxOf(shapes.filter(mesh => !isObjectHidden(mesh, objects))), box = shown.isEmpty() ? boxOf(shapes) : shown;
-  return box.isEmpty() ? .1 : defaultWall(box.getSize(new THREE.Vector3()).toArray()) || .1;
+  // (With nothing to size it by, 0.1 then; 2.5 mm since Esper is millimetres: a twentieth of a new ball either way.)
+  return box.isEmpty() ? 2.5 : defaultWall(box.getSize(new THREE.Vector3()).toArray()) || 2.5;
 }
 test('with no cutting group below the new Shell, and for every Shell the Shell command makes, the wall is exactly as before', () => {
   // What the new Shell holds: the vase, the ball five times as wide, each shown or hidden, the ball in the Shell, in an
@@ -180,7 +181,7 @@ function shellCommand(objects, selected) {
   const js = passage('  function groupUnder(', '  // G: the selection goes into a new Group null.') + passage('  function shellSelection():', '  function shellCommand() {');
   const scope = { THREE, objects, selected, isInteracting: () => false, history: null, shellForm, isModifier, isLocator, isSDF, normalizeSDF, withDescendants, parentOf, reparent,
     sdfAddingSolids, isObjectHidden, normalizeShellSDF, defaultShellWall, shellShapeBounds: bounds, geometries: { null: new THREE.BufferGeometry() },
-    shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', spawnScale: 1,
+    shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', spawnScale: 1, NULL_SIZE: 25,
     worldBounds: mesh => isSDF(mesh) ? bounds(mesh) : new THREE.Box3().setFromCenterAndSize(mesh.position, new THREE.Vector3()),
     registerObject: (mesh, frame, name) => { mesh.name = name; objects.push(mesh); },
     modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {} };

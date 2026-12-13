@@ -292,10 +292,10 @@ export function createImageBoards(host: ImageBoardsHost) {
   function makeBoard(first: StoredImage) {
     const camera = host.camera(), position = camera.getWorldPosition(new THREE.Vector3());
     const forward = camera.getWorldDirection(new THREE.Vector3()), box = host.bounds();
-    const sphere = box.isEmpty() ? new THREE.Sphere(host.target().clone(), 1) : box.getBoundingSphere(new THREE.Sphere());
+    const sphere = box.isEmpty() ? new THREE.Sphere(host.target().clone(), 25) : box.getBoundingSphere(new THREE.Sphere());
     const distance = Math.max(sphere.center.clone().sub(position).dot(forward) + sphere.radius * 1.3, 1e-3);
     const height = camera instanceof THREE.PerspectiveCamera ? 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / camera.zoom
-      : camera instanceof THREE.OrthographicCamera ? (camera.top - camera.bottom) / camera.zoom : 2;
+      : camera instanceof THREE.OrthographicCamera ? (camera.top - camera.bottom) / camera.zoom : 50;
     const size = height * 0.5, aspect = first.width / Math.max(first.height, 1);
     const quaternion = camera.getWorldQuaternion(new THREE.Quaternion());
     const xAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(quaternion), yAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(quaternion);
@@ -352,7 +352,7 @@ export function createImageBoards(host: ImageBoardsHost) {
     /** Sets `view`'s reference image (null clears it). */
     setReference(view: ReferenceView, image: StoredImage | null, size?: number) {
       if (!image) delete references[view];
-      else references[view] = { ...image, size: size ?? references[view]?.size ?? 4, offset: references[view]?.offset ?? [0, 0], opacity: references[view]?.opacity ?? 0.6 };
+      else references[view] = { ...image, size: size ?? references[view]?.size ?? 100, offset: references[view]?.offset ?? [0, 0], opacity: references[view]?.opacity ?? 0.6 };
       letGo = false;
       prune(); host.invalidate(); host.onChange?.();
     },

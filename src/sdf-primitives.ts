@@ -24,6 +24,30 @@ export const DEFAULT_CONTOUR: ContourPoint[] = [[-1, -1], [1, -1], [1, 1], [-1, 
 const numeric = Array.from(new Set(Object.values(PRIMITIVE_FIELDS).flat().map(field => field.key)));
 const pair = (value: unknown): value is [number, number] => Array.isArray(value) && value.length === 2 && value.every(v => Number.isFinite(v) && Math.abs(v) <= 1000);
 
+/** Esper is millimetres (docs/millimetres.md): the sizes a new shape is made
+ * with, at Scale 1, so that every size box reads true: a ball 50 mm across, a
+ * 30 mm box, a cone or cylinder 40 mm across and 50 mm tall, a ring of 18 and
+ * 6 mm, an extrusion 25 mm high. (A size a file leaves out still reads as the
+ * small default primitiveParameters gives.) */
+export const NEW_PRIMITIVE_SIZES: Readonly<Record<SDFShape, Readonly<SDFPrimitiveParameters>>> = {
+  sphere: { radius: 25 },
+  cube: { width: 30, height: 30, depth: 30 },
+  cone: { bottomRadius: 20, topRadius: 0, height: 50 },
+  cylinder: { bottomRadius: 20, topRadius: 20, height: 50 },
+  torus: { majorRadius: 18, tubeRadius: 6 },
+  polygon: { height: 25 },
+};
+/** A shape's sizes `factor` times as large (its sweep, an angle, as it is). */
+export function scaledPrimitiveSizes(value: SDFPrimitiveParameters, factor: number): SDFPrimitiveParameters {
+  const result: SDFPrimitiveParameters = { ...value };
+  for (const key of ['radius', 'width', 'height', 'depth', 'bottomRadius', 'topRadius', 'majorRadius', 'tubeRadius', 'bevel'] as const) {
+    if (result[key] !== undefined) result[key] = result[key]! * factor;
+  }
+  if (result.contour) result.contour = result.contour.map(point => ({ position: [point.position[0] * factor, point.position[1] * factor],
+    in: [point.in[0] * factor, point.in[1] * factor], out: [point.out[0] * factor, point.out[1] * factor] }));
+  return result;
+}
+
 // Preserve omitted fields so old projects keep their original primitive defaults.
 export function normalizePrimitiveParameters(value: SDFPrimitiveParameters = {}): SDFPrimitiveParameters {
   const result: SDFPrimitiveParameters = {};

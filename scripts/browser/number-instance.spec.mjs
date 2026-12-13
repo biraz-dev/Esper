@@ -135,9 +135,10 @@ test('a Scatter object covers a picked surface with copies of its children', asy
   test.setTimeout(600_000);
   await start(page);
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
-  await type(page, 'sdf-width', '8'); await type(page, 'sdf-depth', '8'); await type(page, 'sdf-height', '0.5');
+  // (In millimetres: 25 times the plain units this scene was first written in.)
+  await type(page, 'sdf-width', '200'); await type(page, 'sdf-depth', '200'); await type(page, 'sdf-height', '12.5');
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await type(page, 'sdf-radius', '0.3'); await type(page, 'channel-py', '2');
+  await type(page, 'sdf-radius', '7.5'); await type(page, 'channel-py', '50');
   await clickControl(page, '#add-scatter'); await idle(page);
   await expect(page.locator('#scatter-options')).toBeVisible();
   // Its child (the sphere) shows as is until a surface is chosen.
@@ -167,16 +168,17 @@ test('a Scatter object covers a picked surface with copies of its children', asy
 test('Contour flattens the selection onto the workplane as an extrusion or a cookie cutter', async ({ page }, testInfo) => {
   test.setTimeout(240_000);
   await start(page);
+  // (In millimetres: 25 times the plain units this scene was first written in.)
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await type(page, 'channel-py', '2');
+  await type(page, 'channel-py', '50');
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
-  await type(page, 'sdf-width', '3'); await type(page, 'channel-px', '1.5'); await type(page, 'channel-py', '3');
+  await type(page, 'sdf-width', '75'); await type(page, 'channel-px', '37.5'); await type(page, 'channel-py', '75');
   await key(page, 'Control+a');
   await clickControl(page, '#add-contour');
   await expect(page.locator('#contour-dialog')).toBeVisible();
   await page.locator('#contour-mode').selectOption('cutter');
-  await page.locator('#contour-height').fill('0.5');
-  await page.locator('#contour-wall').fill('2 * 0.05');
+  await page.locator('#contour-height').fill('12.5');
+  await page.locator('#contour-wall').fill('2 * 1.25');
   await page.locator('#contour-create').click(); await idle(page);
   await expect(page.locator('#object-count')).toHaveText('3 objects');
   await expect(row(page, 'Cookie cutter')).toHaveCount(1);
@@ -195,11 +197,12 @@ test('Emboss turns the selection into a relief on a plate', async ({ page }, tes
   test.setTimeout(240_000);
   await start(page);
   await clickControl(page, '[data-add=suzanne]'); await idle(page);
-  await type(page, 'channel-rx', '-90'); await type(page, 'channel-py', '2.5');
+  // (In millimetres: 25 times the plain units this scene was first written in.)
+  await type(page, 'channel-rx', '-90'); await type(page, 'channel-py', '62.5');
   await clickControl(page, '#add-relief');
   await expect(page.locator('#relief-dialog')).toBeVisible();
   await page.locator('#relief-method').selectOption('heightmap');
-  await page.locator('#relief-depth').fill('0.25');
+  await page.locator('#relief-depth').fill('6.25');
   await page.locator('#relief-plate').selectOption('outline');
   await page.locator('#relief-create').click(); await idle(page);
   await expect(row(page, 'Relief')).toHaveCount(1);
@@ -212,14 +215,15 @@ test('Emboss turns the selection into a relief on a plate', async ({ page }, tes
 test('Emboss by squashing makes a live SDF block with the design squashed into it', async ({ page }, testInfo) => {
   test.setTimeout(300_000);
   await start(page);
+  // (In millimetres: 25 times the plain units this scene was first written in.)
   await clickControl(page, '[data-add-sdf=torus]'); await idle(page);
-  await type(page, 'channel-py', '1');
+  await type(page, 'channel-py', '25');
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await type(page, 'sdf-radius', '0.6'); await type(page, 'channel-py', '1.3');
+  await type(page, 'sdf-radius', '15'); await type(page, 'channel-py', '32.5');
   await key(page, 'Control+a');
   await clickControl(page, '#add-relief');
   await page.locator('#relief-method').selectOption('squash');
-  await page.locator('#relief-depth').fill('0.3'); await page.locator('#relief-base').fill('0.3');
+  await page.locator('#relief-depth').fill('7.5'); await page.locator('#relief-base').fill('7.5');
   await page.locator('#relief-create').click(); await idle(page);
   await expect(page.locator('#status')).toContainText('Raised on a block of the outline');
   await expect(row(page, 'Emboss block')).toHaveCount(1);
