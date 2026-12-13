@@ -424,11 +424,12 @@ test('a converted mesh is drawn from its textures: in its own component, kind 6 
 // Past the band less a texel a converted mesh's near texture hands over to its
 // far one (volumeDistances), whose coarser lattice reads a little differently
 // there. A group whose surface can lie that far from the mesh (a blend's 1.25
-// times its width, a shell's wall) is drawn across the hand-over gradually
-// (its slot's range w is 1): a blended Suzanne showed the step as a crack
-// across her forehead. Any other is drawn as it always was (w 0): a mesh alone,
-// whatever its own blend, and one whose blends reach less far than its
-// hand-over, in its own units.
+// times its width, a grouped cutter's too; the wall of a shell over it) is
+// drawn across the hand-over gradually (its slot's range w is 1): a blended
+// Suzanne showed the step as a crack across her forehead. Any other is drawn
+// as it always was (w 0): a mesh alone, whatever its own blend, one whose
+// blends reach less far than its hand-over, in its own units, and one beside
+// a shell that does not hold it.
 test('a converted mesh is drawn across the hand-over to its far texture gradually where its group\'s blends or walls reach it, and as before elsewhere', () => {
   const textures = new Map(), held = mesh => {
     if (!textures.has(mesh)) textures.set(mesh, { near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8),
@@ -445,6 +446,14 @@ test('a converted mesh is drawn across the hand-over to its far texture graduall
   assert.deepEqual(wide([scaled, ball(.2)]), [0], 'scaled up twice, its hand-over lies .3 from it');
   const walled = volumeMesh(); walled.userData.sdf.wall = .2;
   assert.deepEqual(wide([walled]), [1], 'a wall of .2 lays its inner surface past the hand-over');
+  const shell = locator({ sdf: { operation: 'shell', blend: 0, wall: .2 } }), inner = locator({ sdf: { operation: 'shell', blend: 0, wall: .01 } }), deep = volumeMesh();
+  inner.userData.parentId = shell.uuid; deep.userData.parentId = inner.uuid;
+  assert.deepEqual(wide([shell, inner, deep, sdf('sphere', { position: [.6, 0, 0], blend: 0, parent: shell })]), [1], 'a shell\'s, over the group that holds it');
+  assert.deepEqual(wide([volumeMesh(), sdf('sphere', { position: [.6, 0, 0], blend: 0, extra: { wall: .2 } })]), [0], 'a wall hollowing only the ball beside it, joined hard, lays no surface near it');
+  const assembly = blend => { const cutter = locator({ sdf: { operation: 'subtract', blend } });
+    return [cutter, ...[[.6, 0], [.6, .3]].map(([x, y]) => sdf('sphere', { position: [x, y, 0], blend: 0, parent: cutter }))]; };
+  assert.deepEqual(wide([volumeMesh(), ...assembly(.2)]), [1], 'a grouped cutter\'s blend of .2, its shapes\' none');
+  assert.deepEqual(wide([volumeMesh(), ...assembly(.1)]), [0], 'and of .1');
   // The slot's range says so to the shader, w beside the band, the hand-over and the cap.
   const objects = [volumeMesh(), ball(.2)], [source] = sdfPreviewShapes(objects, new Set(objects), undefined, held);
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
@@ -492,7 +501,7 @@ test('a group with no Crisp edges is drawn by the shader it always had; one with
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
   const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, text = before.fragmentShader;
-  assert.equal(text.length, 101557); assert.equal(sha(text), 'b571a76522243ffcc8c9625001d0fae163ae2cf3a080a76dcad3ea1e608907a0');
+  assert.equal(text.length, 101599); assert.equal(sha(text), 'a691aa89ebda83e0fcc3136445e38e9f04c7e6838a364e44f341b260c397abed');
   assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S '); assert.equal(sha(specializedProgram(plain).code), 'e69144cbfc9aa7e38df715ad687327fbd0e2c68158cfe992b928cf930a2499f3');
   assert.equal(crispSlots(plain.volumes), 0); assert.equal(text.includes('vec2 faces'), false);
   // With the tick on the second mesh: another material, whose shader differs in that slot's lookup alone.
@@ -538,7 +547,7 @@ test('a group with no Smooth shading is drawn by the shader it always had; one w
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
   const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, text = before.fragmentShader;
-  assert.equal(text.length, 101557); assert.equal(sha(text), 'b571a76522243ffcc8c9625001d0fae163ae2cf3a080a76dcad3ea1e608907a0');
+  assert.equal(text.length, 101599); assert.equal(sha(text), 'a691aa89ebda83e0fcc3136445e38e9f04c7e6838a364e44f341b260c397abed');
   assert.equal(smoothSlots(plain), 0); assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S ');
   assert.deepEqual([...plain.sizes.subarray(0, 8)], [0, 0, 0, 0, 1, 0, 0, 0]);
   // With the tick on the second mesh: its second size says so, and the group is drawn by another material.
