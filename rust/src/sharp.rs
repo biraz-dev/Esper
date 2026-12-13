@@ -2654,6 +2654,7 @@ pub(crate) fn sharpened(
             live[i as usize].2 = true;
         }
     }
+    drop_fins(&mut live, &positions);
     // Write back in the original order: untouched triangles exactly as they
     // were; changed ones take each vertex's normal, and the face's own normal
     // at a crease point; the fans follow.
@@ -2685,7 +2686,10 @@ pub(crate) fn sharpened(
         }
     }
     output.extend_from_slice(&soup[kept * FLOATS..count * FLOATS]);
-    for &(tri, owner, _, _) in &live[first_added..] {
+    for &(tri, owner, _, alive) in &live[first_added..] {
+        if !alive {
+            continue;
+        }
         write(
             &mut output,
             tri,
@@ -2698,6 +2702,45 @@ pub(crate) fn sharpened(
         );
     }
     Some(output)
+}
+
+/// Two neighbouring cells rebuilt about one crease can each close their
+/// patch with a triangle lying in the face they share, on the same three
+/// points and facing opposite ways: a fin of no thickness, whose edges are
+/// each used twice each way, so the export is not closed (Mesh Master
+/// refuses it). The two cancel: both go, and the patches meet along the
+/// fin's edges as the rest of the surface does.
+fn drop_fins(live: &mut [([u32; 3], f32, bool, bool)], positions: &[V3]) {
+    // Corners as written, by their bits: one way round and the other.
+    type Ways = (Vec<usize>, Vec<usize>);
+    let mut ways: FastMap<[[u32; 3]; 3], Ways> = FastMap::default();
+    for (i, entry) in live.iter().enumerate() {
+        if !entry.3 {
+            continue;
+        }
+        let c = entry
+            .0
+            .map(|v| positions[v as usize].map(|x| (x as f32).to_bits()));
+        if c[0] == c[1] || c[1] == c[2] || c[2] == c[0] {
+            continue;
+        }
+        // Turned to start at the least corner: the other two in order or not.
+        let first = (0..3).min_by_key(|&k| c[k]).unwrap_or(0);
+        let (a, b, d) = (c[first], c[(first + 1) % 3], c[(first + 2) % 3]);
+        let key = [a, b.min(d), b.max(d)];
+        let (forward, backward) = ways.entry(key).or_default();
+        if b < d {
+            forward.push(i);
+        } else {
+            backward.push(i);
+        }
+    }
+    for (forward, backward) in ways.values() {
+        for (&f, &b) in forward.iter().zip(backward) {
+            live[f].3 = false;
+            live[b].3 = false;
+        }
+    }
 }
 
 /// Candidate cells' triangles (in triangle order) sorted by cell and then

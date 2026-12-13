@@ -3807,6 +3807,58 @@ mod tests {
         assert_ne!(with_cut, without);
     }
 
+    /// Whether every edge of a triangle soup is used once each way, by
+    /// position: a closed, manifold surface.
+    fn closed(positions: &[f32]) -> Result<(), String> {
+        let mut edges: std::collections::HashMap<([u32; 3], [u32; 3]), u32> = Default::default();
+        for t in positions.as_chunks::<9>().0 {
+            let c = [0, 3, 6].map(|k| [t[k], t[k + 1], t[k + 2]].map(f32::to_bits));
+            for k in 0..3 {
+                *edges.entry((c[k], c[(k + 1) % 3])).or_insert(0) += 1;
+            }
+        }
+        let bad = edges
+            .iter()
+            .filter(|&(&(a, b), &n)| n != 1 || edges.get(&(b, a)) != Some(&1))
+            .count();
+        match bad {
+            0 => Ok(()),
+            _ => Err(format!("{bad} edges not used once each way")),
+        }
+    }
+
+    /// One hard Line cut through the owner's hollowed ball, where two cells
+    /// rebuilt about the crease each closed their patch with a triangle in
+    /// the face they share, facing opposite ways: a fin, its edges used
+    /// twice each way, and Mesh Master refused the export as not closed.
+    #[test]
+    fn a_hard_cut_through_a_hollowed_volume_exports_closed() {
+        let (id, threshold) = owner_ball();
+        let (centre, step) = ([0., 25., 0.], 0.390625);
+        let mut data = vec![-67., -3., -67., 134., 134., 134.];
+        data.extend([0.173, 0.319, 0.437]);
+        data.extend([step; 3]);
+        data.extend([
+            0.,
+            0.,
+            3f64.sqrt() * step,
+            7.142725886145281,
+            0.,
+            3.,
+            1.,
+            1.,
+            0.,
+        ]);
+        data.extend(volume_row(id, centre, threshold, 0., 1.));
+        let n = [0.7424184249573673, 0.6387867427369279, 0.20190685869322963];
+        data.extend(cut_row(centre, n, 7.119142806232701, 173.20457860601732));
+        data.extend([1., 1., 0., 4., 2.]);
+        let positions = as_written(export(decode(&data, &[]).unwrap()));
+        drop_volume(id);
+        assert_eq!(closed(&positions), Ok(()));
+        assert_eq!(print_ready(&positions), Ok(()));
+    }
+
     /// A seeded generator for the random searches (xorshift).
     struct SearchRng(u64);
     impl SearchRng {
