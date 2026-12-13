@@ -225,10 +225,12 @@ test('a second finger landing on a curve\'s or a polygon\'s dot takes no point a
 
 // The polygon pen as main.ts sets it up (its options and its footer lines, cut out of main.ts).
 const MAIN = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-function passage(from, to) {
-  const start = MAIN.indexOf(from), end = MAIN.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts holds "${from.trim()}"`);
-  return ts.transpileModule(MAIN.slice(start, end + to.length), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+// (`source`: main.ts, or main-arrange.ts, cut out of it, docs/main-ts-split.md.)
+const ARRANGE = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
+function passage(from, to, source = MAIN) {
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${source === MAIN ? 'main.ts' : 'main-arrange.ts'} holds "${from.trim()}"`);
+  return ts.transpileModule(source.slice(start, end + to.length), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 const nothing = () => {};
 /** Where a world point on the floor is on the screen. */
@@ -414,19 +416,19 @@ test('the Bézier pen\'s lines where a curve is there to edit are as they were',
   assert.equal(pen.status.textContent, SELECT_LINE);
 });
 
-// Drop to Floor as main.ts does it (its button's passage), with points chosen
+// Drop to Floor as main-arrange.ts does it (its button's passage), with points chosen
 // (or the pivot, while Edit Pivot is on).
 function dropButton(selected, objects, polygonEditor, curveEditor, { latticeHandles = null, pivotEditor = null } = {}) {
   const status = { textContent: '' }, gizmo = [];
   const scope = {
-    floorButton: {}, isInteracting: () => false, objects, withCurrentGeometry: (label, action) => action(), selected, parentOf, history: null,
+    floorButton: {}, isInteracting: () => false, objects, withCurrentGeometry: (label, action) => action(), getSelected: () => selected, parentOf, beginEdit: nothing,
     dropToFloor, notDropped, withDescendants, workplane: { position: new THREE.Vector3(), orientation: new THREE.Quaternion() }, commitEdit: nothing,
     // The move arrows go to the middle of what is chosen as the tools are told to sync.
     tools: { sync: () => gizmo.splice(0, gizmo.length, ...[polygonEditor, curveEditor, latticeHandles, pivotEditor].flatMap(editor => editor?.targets ?? []).map(target => target.position.clone())) },
-    syncPalette: nothing, selection: { invalidateSurfaceHover: nothing }, alignWorkplaneGrid: nothing, setGrid: nothing, status, isObjectVisible, polygonEditor, curveEditor,
-    latticeHandles, pivotEditor,
+    syncPalette: nothing, selection: { invalidateSurfaceHover: nothing }, alignWorkplaneGrid: nothing, setGrid: nothing, status, isObjectVisible,
+    getPolygonEditor: () => polygonEditor, getCurveEditor: () => curveEditor, getLatticeHandles: () => latticeHandles, getPivotEditor: () => pivotEditor,
   };
-  new Function(...Object.keys(scope), passage('  floorButton.onclick = () => {', '\n  };\n'))(...Object.values(scope));
+  new Function(...Object.keys(scope), passage('  floorButton.onclick = () => {', '\n  };\n', ARRANGE))(...Object.values(scope));
   return { press: () => scope.floorButton.onclick(), status, gizmo };
 }
 const pointOf = (mesh, [x, z]) => new THREE.Vector3(x, 0, z).applyMatrix4(mesh.updateMatrixWorld() ?? mesh.matrixWorld);

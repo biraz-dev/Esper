@@ -47,9 +47,11 @@ const between = (from, to, file = 'main.ts') => {
 };
 const transpiled = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const registerJS = transpiled(between('  function registerObject(', '  // A new object out of view says so'));
-const entriesJS = transpiled(between('  function clipboardEntries(', '  function placeCopies('));
-const placeJS = transpiled(between('  function placeCopies(', '  function pasteSelection() {'));
-const pasteJS = transpiled(between('  function pasteSelection() {', '  // Alt+Shift+drag: an instance of each selected root'));
+// (main.ts's clipboardEntries and placeCopies, main-arrange.ts's Copy, Paste and Shift+drag duplicate.)
+const entriesJS = transpiled(between('  function clipboardEntries(', '  // Registers copies of clipboard-style entries')
+  + between('  function copySelection() {', '  function pasteSelection() {', 'main-arrange.ts'));
+const placeJS = transpiled(between('  function placeCopies(', '  function removeObjects('));
+const pasteJS = transpiled(between('  function pasteSelection() {', '  // Alt+Shift+drag: an instance of each selected root', 'main-arrange.ts'));
 // The copying as it stood (the live site, 8f6a581): the entries listed level by level and the copies left in that order.
 const beforeJS = `
   function clipboardEntries(sources) {
@@ -102,6 +104,8 @@ function page(objects, { before = false, history = null } = {}) {
   const dependencies = { ...placing(objects, history), ceramicOf: () => null, ceramics: { texture: () => null }, componentTargets: () => [], instancesForDrag: () => null };
   return new Function(...Object.keys(dependencies), `
     let selected = [], clipboard = [];
+    // (As main.ts hands them to main-arrange.ts.)
+    const getSelected = () => selected, beginEdit = () => history?.begin();
     const selection = { select(chosen) { selected = !chosen ? [] : Array.isArray(chosen) ? [...chosen] : [chosen]; }, release() {} };
     ${registerJS}
     ${before ? beforeJS : entriesJS + placeJS}
@@ -193,8 +197,8 @@ for (const [how, copied] of [['pasted', tools => { tools.copy(); tools.paste(); 
 
 // A Slice copies what it cuts whole, cutter and all: its other side is such a copy. The cut tools' own code, as
 // screen-slice.test.mjs runs it.
-const sliceJS = transpiled([between('  function cuttingSDFs() {', '  // Escape ends a waiting Pick'), between('  function clipboardEntries(', '  function copySelection() {'),
-  between('  function placeCopies(', '  function pasteSelection() {'), between('  function worldBounds(', '  // G: the selection goes into'),
+const sliceJS = transpiled([between('  function cuttingSDFs() {', '  // Escape ends a waiting Pick'), between('  function clipboardEntries(', '  // Registers copies of clipboard-style entries'),
+  between('  function placeCopies(', '  function removeObjects('), between('  function worldBounds(', '  // Make Panels and Make blocks (main-make.ts).'),
   between('  const cutButtons: Record<CutShape', '  // Ctrl+Shift held a moment')].join('\n'));
 /** The page around the cut tools, Slice on, over a scene of `objects`: `cut(start, end)` draws a line between two points of the world (front view). */
 function slicePage(objects) {

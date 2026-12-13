@@ -38,9 +38,9 @@ const between = (from, to) => {
 const sliceJS = ts.transpileModule([
   between('  function registerObject(', '  // A new object out of view says so'),
   between('  function cuttingSDFs() {', '  // Escape ends a waiting Pick'),
-  between('  function clipboardEntries(', '  function copySelection() {'),
-  between('  function placeCopies(', '  function pasteSelection() {'),
-  between('  function worldBounds(', '  // G: the selection goes into'),
+  between('  function clipboardEntries(', '  // Registers copies of clipboard-style entries'),
+  between('  function placeCopies(', '  function removeObjects('),
+  between('  function worldBounds(', '  // Make Panels and Make blocks (main-make.ts).'),
   between('  const cutButtons: Record<CutShape', '  // Ctrl+Shift held a moment'),
 ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 

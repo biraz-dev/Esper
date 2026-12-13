@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
 
-// Make Panels as the page runs it: main-make.ts's makePanels and main.ts's Escape that stops it, cut out and run without WebGL
+// Make Panels as the page runs it: main-make.ts's makePanels and main-arrange.ts's Escape that stops it, cut out and run without WebGL
 // (as command-readiness.test.mjs and tool-undo-steps.test.mjs run main.ts's commands), with the real searches for the
 // pieces and keys (panel-cuts.ts) over the real field, and a stand-in for the worker that meshes each piece. The
 // pieces' meshes are tested in panel-cuts.test.mjs; here, what the command does and says.
@@ -25,7 +25,7 @@ const bytes = readFileSync(new URL('../src/generated/sphere.wasm', import.meta.u
 const wasm = (await WebAssembly.instantiate(bytes)).instance.exports;
 const nano = createVolumeKernel(await instantiateVolumeKernel(bytes));
 
-const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+const arrangeSource = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
 const makeSource = readFileSync(new URL('../src/main-make.ts', import.meta.url), 'utf8');
 function makePart(from, to) {
   const start = makeSource.indexOf(from), end = makeSource.indexOf(to, start);
@@ -38,11 +38,12 @@ const makePanelsJS = js(`${makePart('  // Make Panels: the form cut along every 
 // The window's keydown handler, from its first line up to where it turns to the keymap: its Escape cases.
 function escapeCases() {
   const opening = "  window.addEventListener('keydown', event => {\n", end = '    const target = event.target as HTMLElement;';
-  const start = mainSource.lastIndexOf(opening, mainSource.indexOf('geometryCommand.abort();')), to = mainSource.indexOf(end, start);
-  assert.ok(start >= 0 && to > start && mainSource.slice(start, to).includes('getStopPanels()!();'), 'main.ts still opens a keydown handler with the Escape that stops the work under way');
-  return mainSource.slice(start + opening.length, to);
+  const start = arrangeSource.lastIndexOf(opening, arrangeSource.indexOf('getGeometryCommand()!.abort();')), to = arrangeSource.indexOf(end, start);
+  assert.ok(start >= 0 && to > start && arrangeSource.slice(start, to).includes('getStopPanels()!();'), 'main-arrange.ts still opens a keydown handler with the Escape that stops the work under way');
+  return arrangeSource.slice(start + opening.length, to);
 }
-const escapeJS = js(`function escapeKey(event) {\n${escapeCases()}}`);
+// (With main.ts's `geometryCommand` and `matrixPreview` as it hands them to main-arrange.ts.)
+const escapeJS = js(`const getGeometryCommand = () => geometryCommand, getMatrixPreview = () => matrixPreview;\nfunction escapeKey(event) {\n${escapeCases()}}`);
 /** A stand-in for the page's elements, enough for what the Escape asks of them: an element's `closest` and the
  * document's `querySelector`, for simple selectors (a tag, #id, .class, :modal) and lists of them. A box that holds
  * the page (a modal dialog: the rename box, Hotkeys) opens with `showModal`, as the page's do. */

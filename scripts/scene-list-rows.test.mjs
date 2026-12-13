@@ -147,7 +147,7 @@ function page(groups = 1, inside = 2, empty = 0) {
     // (The commit of an edit, with what is declared beside it.)
     mainPart('  let matrixPins: MatrixPins = NO_PINS', '  let geometryCommand'), mainPart('  function setSceneBusy(', '  function beginTransform('),
     // (The list made, and what main.ts sets as it is made.)
-    mainPart('  const outliner = createOutliner(', '  function changeVisibility('),
+    mainPart('  const outliner = createOutliner(', '  function changeParent('),
     // (main-files.ts's To SDF, given the selection and the edit's start as main.ts hands them over.)
     'const getSelected = () => selected, beginEdit = () => history?.begin();',
     piecePart('main-files.ts', '  document.querySelector<HTMLButtonElement>(\'#convert-volume\')!.onclick = async () => {', '  // What Export STL writes for the selection'),

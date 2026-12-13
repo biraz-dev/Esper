@@ -51,7 +51,7 @@ function pickingPage() {
   };
   const js = [mainPart('  // Picking an instance\'s source:', '  const outliner = createOutliner('),
     piecePart('main-create.ts', '  function setInstanceSource(', '  function addInstance() {'),
-    mainPart('  // Escape ends a waiting Pick', '  // An in-app clipboard snapshots'),
+    mainPart('  // Escape ends a waiting Pick', '  function selectAll('),
     mainPart('  function registerObject(', '  // A new object out of view says so'),
     piecePart('main-create.ts', '  function addSDF(shape: SDFShape) {', '  function addPolygon(')].join('\n');
   const page = new Function(...Object.keys(dependencies), `let selected = [], history = null, creatingCurve = false;

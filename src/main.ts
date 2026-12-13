@@ -27,11 +27,10 @@ import { createMotionQuality, type MotionMode } from './motion-quality';
 import { createMovingResolution, createPageWork, flatMovingScale, flatSceneKey, LOWER_ABOVE } from './moving-resolution';
 import { createOutliner } from './outliner';
 import { parentOf, reparent, withDescendants, reorderObject, dropFromList } from './hierarchy';
-import { isPanelNull, normalizePanelSDF, normalizeShellSDF, PANEL_JOINTS, sdfAddingSolids, sdfAssemblies, sdfAssemblyScope, sdfScopeGroups } from './sdf-scope';
+import { isPanelNull, normalizePanelSDF, normalizeShellSDF, PANEL_JOINTS, sdfAssemblies, sdfAssemblyScope, sdfScopeGroups } from './sdf-scope';
 import { panelDefaults } from './panel-cuts';
 import { formatLength } from './hollower';
 import { createMeshWorker } from './mesh-worker-client';
-import { dropToFloor, notDropped } from './floor';
 import { createWorkplane } from './workplane';
 import { configureAffineBounds } from './affine-bounds';
 import { createSurfaceAnalysis } from './surface-analysis';
@@ -56,7 +55,7 @@ import { createAlignmentControls } from './alignment-controls';
 import { createScreenCut, cutSolidReaches, type CutShape } from './screen-cut';
 import { createSurfaceDraw, createSurfaceRestChoice, surfacePosition } from './surface-draw';
 import { leaveIsolationBehind, relinkCopies } from './object-copies';
-import { applyObjectVisibility, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects, isolateSelection, showAll, exitIsolation } from './object-visibility';
+import { applyObjectVisibility, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects } from './object-visibility';
 import { createChannels } from './channels';
 import { createPanels } from './panels';
 import { createOptions } from './options';
@@ -73,10 +72,10 @@ import { mouldScale } from './matrix-kept';
 import { DEFAULT_SETTINGS, type EnvironmentSettings } from './settings-math';
 import { patchField } from './field';
 import { isInstance, resolveInstanceSources } from './instances';
-import { defaultShellWall, shellForm } from './export-selection';
+import { defaultShellWall } from './export-selection';
 import { createWireOverlay, loadWire, nextWireDisplay, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
-import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFShape, type SDFWasm } from './sdf';
+import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, SDF_OPERATIONS, type SDFShape, type SDFWasm } from './sdf';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
@@ -124,6 +123,7 @@ import { createMakeCommands } from './main-make';
 import { createBake } from './main-bake';
 import { createFiles } from './main-files';
 import { createCreate } from './main-create';
+import { createArrange } from './main-arrange';
 
 // Whether a display surface draws triangles this frame (visible, not left
 // to the GPU display, with geometry): what the screen-space occlusion sees.
@@ -948,22 +948,6 @@ async function main() {
     isVisible: mesh => mesh.visible });
   rowsEdited = () => outliner.refresh();
 
-  function changeVisibility(change: () => number, message = 'Object visibility updated') {
-    if (isInteracting() || placementActive()) return;
-    history?.begin();
-    const changed = change();
-    applyObjectVisibility(objects);
-    selection.select(visibleSelected());
-    modifiers.update(); outliner.sync(selected); syncPalette();
-    commitEdit();
-    if (changed) report(message);
-  }
-  document.querySelector<HTMLButtonElement>('#hide-selection')!.onclick = () => changeVisibility(() => setObjectsHidden(selected, true), 'Selection hidden · Use the Outliner eyes or Show All to reveal it');
-  document.querySelector<HTMLButtonElement>('#show-selection')!.onclick = () => changeVisibility(() => showObjects(selected, objects), 'Selection shown');
-  document.querySelector<HTMLButtonElement>('#isolate-selection')!.onclick = () => changeVisibility(() => isolateSelection(selected, objects), 'Selection isolated · Exit Isolate returns to the scene as it was');
-  document.querySelector<HTMLButtonElement>('#exit-isolation')!.onclick = () => changeVisibility(() => exitIsolation(objects), 'Isolation ended · What was hidden stays hidden; Show All reveals it');
-  document.querySelector<HTMLButtonElement>('#show-all')!.onclick = () => changeVisibility(() => showAll(objects), 'All objects shown');
-
   function changeParent(children: THREE.Mesh[], parent: THREE.Mesh | null) {
     if (isInteracting()) return;
     history?.begin();
@@ -1117,9 +1101,6 @@ async function main() {
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && pickingInstance && !boxHoldsPage()) { pickingInstance = null; syncPalette(); event.stopImmediatePropagation(); }
   }, true);
-  // An in-app clipboard snapshots the object, not its outline/manipulator.
-  // Geometry/textures are immutable and shared; transforms/materials are copied.
-  let clipboard: ModelMesh[] = [];
   function selectAll(fromOutliner = false) {
     if (latticeHandles?.targets.length) latticeHandles.selectPoints(Array.from({ length: latticeCount(selected[0]) }, (_, i) => i));
     else if (polygonEditor?.targets.length) polygonEditor.selectPoints(polygonEditor.candidates().map(point => point.id));
@@ -1141,10 +1122,6 @@ async function main() {
       Object.defineProperty(copy.userData, 'sourcePlace', { value: places.get(mesh) });
       return copy;
     });
-  }
-  function copySelection() {
-    for (const mesh of clipboard) mesh.material.dispose();
-    clipboard = clipboardEntries(selected);
   }
   // Registers copies of clipboard-style entries, relinking parents, lattice and
   // field targets among the copies (object-copies.ts), and selects the copied
@@ -1194,52 +1171,6 @@ async function main() {
     updateObjectCount();
     return copies;
   }
-  function pasteSelection() {
-    history?.begin();
-    // (A ceramic copied a while ago shows its picture as the library keeps it now: while nothing showed it, that
-    // picture kept an earlier light, or was let go.)
-    for (const entry of clipboard) {
-      const ceramic = entry.userData.shading === 'ceramic' ? ceramicOf(entry.material) : null;
-      if (ceramic) entry.material.matcap = ceramics.texture(ceramic);
-    }
-    placeCopies(clipboard);
-    commitEdit();
-  }
-  // Shift+drag on a transform handle: duplicate in place inside the edit the
-  // drag is about to open, so the copy and its transform undo together. The
-  // clipboard is untouched.
-  function duplicateForDrag(instance = false) {
-    if (!selected.length || componentTargets().length) return null;
-    if (instance) return instancesForDrag();
-    history?.begin();
-    const entries = clipboardEntries(selected), copies = placeCopies(entries, true);
-    for (const entry of entries) entry.material.dispose();
-    return { copies, originals: entries.filter(entry => entry.userData.clipboardSelected).map(entry => objects.find(mesh => mesh.uuid === entry.userData.sourceId)!).filter(Boolean) };
-  }
-  // Alt+Shift+drag: an instance of each selected root (a group brings its whole
-  // hierarchy), placed on it, selected, and moved by the drag.
-  function instancesForDrag() {
-    const roots = selected.filter(mesh => !selected.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
-    if (!roots.length) return null;
-    history?.begin();
-    const copies = roots.map(root => {
-      const mesh = new THREE.Mesh(createLocatorGeometry(), shadingMaterial()) as ModelMesh;
-      mesh.userData = { kind: 'instance', shading: activeShading, parentId: root.userData.parentId ?? null, instanceSourceId: root.uuid };
-      mesh.position.copy(root.position); mesh.quaternion.copy(root.quaternion); mesh.scale.copy(root.scale);
-      // (One kept as its exact matrix gives the instance that matrix, as in addInstance.)
-      if (!root.matrixAutoUpdate) { mesh.matrixAutoUpdate = false; mesh.matrix.copy(root.matrix); mesh.matrixWorldNeedsUpdate = true; }
-      registerObject(mesh, false);
-      return mesh;
-    });
-    modifiers.update();
-    selection.select(copies);
-    return { copies, originals: roots };
-  }
-  // A Shift+click on a handle that never moved leaves no stacked duplicate.
-  function abandonDuplicate(duplicate: { copies: ModelMesh[]; originals: ModelMesh[] }) {
-    selection.select(duplicate.originals);
-    removeObjects(duplicate.copies);
-  }
   function removeObjects(removed: ModelMesh[]) {
     for (const mesh of objects) if (!removed.includes(mesh)) {
       let parent = parentOf(mesh, objects);
@@ -1286,183 +1217,12 @@ async function main() {
     reparent(roots, group, objects);
     return group;
   }
-  // G: the selection goes into a new Group null.
-  function groupSelection() {
-    if (isInteracting() || !selected.length) return;
-    history?.begin();
-    const group = groupUnder([...selected]);
-    modifiers.update(); selection.select(group); updateObjectCount(); commitEdit();
-    const ungroup = keysFor('ungroup-selection')[0];
-    report(`Group · ${group.name} holds the selection${ungroup ? ` · ${ungroup} ungroups it` : ''}`);
-  }
-  // An SDF shell: the SDF shapes go into a new null set to Shell
-  // (sdf-scope.ts), hollowed to `wall` as they are, live: they stay
-  // editable, and a cutter opens the wall where it passes. With nothing
-  // selected, the scene's. Refused, saying why, where something solid is no
-  // SDF (a mesh: To SDF makes one of it, or the Hollower hollows it). The
-  // Hollower's Bake SDF is the other way to an SDF hollow: one new object
-  // of the form as it looks, walled across what its cutters cut.
-  function shellSelection(): { group: ModelMesh } | { refused: string } {
-    if (isInteracting()) return { refused: 'Finish what is in progress first.' };
-    const chosen = shellForm(selected, objects).filter(mesh => !isModifier(mesh) || isLocator(mesh));
-    const members = withDescendants(chosen, objects);
-    // (A cutting group's shapes are set to Add too, but they only bite: sdfAddingSolids.)
-    const solids = sdfAddingSolids(members.filter(mesh => isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'), objects);
-    if (!solids.length) {
-      // (With nothing selected it takes what is shown, shellForm. Where every shape that would add to a form is hidden,
-      // there are shapes all the same: it says they are hidden, not that there are none.)
-      const adding = selected.length ? [] : sdfAddingSolids(objects.filter(mesh => isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'), objects);
-      return { refused: adding.length && adding.every(mesh => isObjectHidden(mesh, objects))
-        ? 'Nothing shown to hollow: the SDF shapes are hidden (show them, or select them).'
-        : 'No SDF shapes to hollow: an SDF shell hollows SDF shapes (To SDF makes one of a mesh).' };
-    }
-    const mesh = members.find(object => !isSDF(object) && !isLocator(object) && !isModifier(object));
-    if (mesh) return { refused: `${mesh.name} is a mesh: To SDF makes an SDF of it first, or the Hollower's Bake mesh hollows it as a mesh.` };
-    history?.begin();
-    const group = groupUnder(chosen, 'Shell');
-    group.userData.sdf = normalizeShellSDF({ operation: 'shell' }, defaultShellWall(group, objects, shellShapeBounds));
-    modifiers.update(); selection.select(group); updateObjectCount(); commitEdit();
-    return { group };
-  }
-  function shellCommand() {
-    const done = shellSelection();
-    if ('refused' in done) { report(`Shell · ${done.refused}`); return; }
-    report(`Shell · ${done.group.name} hollows its SDFs to a ${formatLength(done.group.userData.sdf.wall)} wall · the Inspector sets it; a shape set to Subtract opens it`);
-  }
-  // A Panel cut (a null set to Panel, sdf-scope.ts) through the middle of
-  // the selected SDFs (or the scene's), level with the workplane, its square
-  // about as wide as they are.
-  function addPanelCut() {
-    if (isInteracting()) return;
-    finishDrawing(); workplane.cancel();
-    const chosen = selected.length ? withDescendants(selected.filter(mesh => !isPanelNull(mesh)), objects) : [];
-    const pool = sdfAddingSolids((chosen.length ? chosen : objects).filter(mesh => isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union' && isObjectVisible(mesh, objects)), objects);
-    const box = sdfSolidBounds(pool);
-    history?.begin();
-    const cut = new THREE.Mesh(geometries.null, shadingMaterial());
-    const size = box.isEmpty() ? NULL_SIZE * spawnScale * 2 : Math.max(...box.getSize(new THREE.Vector3()).toArray()) * 1.25;
-    cut.userData = { kind: 'null', shading: activeShading, parentId: null, displayScale: [size, size, size],
-      sdf: normalizePanelSDF({ operation: 'panel', joint: 'keys' }, panelDefaults(pool, objects)) };
-    if (box.isEmpty()) cut.position.copy(workplane.position); else box.getCenter(cut.position);
-    cut.quaternion.copy(workplane.orientation);
-    const number = objects.filter(isPanelNull).length + 1;
-    registerObject(cut, false, `Panel Cut ${number}`, false);
-    modifiers.update(); selection.select(cut); updateObjectCount(); commitEdit();
-    report('Panel cut · Move and rotate it to where the form should part (W, E); add more for more pieces; Make Panels (Inspector) cuts them all');
-  }
   // Make Panels and Make blocks (main-make.ts).
   const { getStopPanels, makeBlocks, makePanels, getPanelling } = createMakeCommands({
     isInteracting, objects, report, getSelected: () => selected, cuttingSDFs, wasm, sdfWorker, sdf, workplane, finishDrawing, setSceneBusy,
     arrivingWire, beginEdit: () => history?.begin(), getHistory: () => history, selection, registerObject, updateObjectCount, modifiers, commitEdit,
     getMatrixPreview: () => matrixPreview, matrixParts: () => matrixParts(), getHud: () => hud, worldBounds, geometries, shadingMaterial,
     getActiveShading: () => activeShading, NULL_SIZE, getSpawnScale: () => spawnScale, modelMaterial,
-  });
-  // Alt+G: selected nulls go away; what they held moves up a level, unchanged.
-  function ungroupSelection() {
-    const groups = selected.filter(isLocator);
-    if (isInteracting() || !groups.length) { if (!groups.length) report('Ungroup: select a group (a null) first'); return; }
-    history?.begin();
-    const freed = objects.filter(mesh => !groups.includes(mesh) && groups.some(group => mesh.userData.parentId === group.uuid));
-    selection.select(null);
-    removeObjects(groups);
-    selection.select(freed.filter(mesh => objects.includes(mesh)));
-    commitEdit();
-    report(`Ungroup · ${groups.length === 1 ? groups[0].name : `${groups.length} groups`} removed · ${freed.length} object(s) kept where they were`);
-  }
-  function deleteSelection() {
-    // A source pick still waiting ends here: the deselection below would
-    // otherwise be taken as the pick and select the instance again, just
-    // before it is removed.
-    pickingInstance = null;
-    history?.begin();
-    const removed = [...new Set(selected.flatMap(mesh => isModifier(mesh) ? [mesh] : withDescendants([mesh], objects)))];
-    selection.select(null);
-    removeObjects(removed);
-    commitEdit();
-  }
-  window.addEventListener('keydown', event => {
-    // Escape stops the work under way, but not while a box that holds the page is open (a modal dialog: the rename
-    // box, Hotkeys, the cheatsheet): that Escape is the box's, which closes it, and the work goes on, as the cut tools
-    // leave a box its keys (typedIn, screen-cut.ts). Typed in the box or not: when Hotkeys redraws its rows (a key set
-    // or taken off), the focus falls from the box to the page, and the browser still closes the box. (Not every
-    // dialog: Settings is one, and an Escape typed in it docked stops the work, as one from the view or an Inspector
-    // field does.) The key's repeats while it is held are the same press: once its first closed the box, they find
-    // none open, and leave the work alone too.
-    const stops = event.key === 'Escape' && !event.repeat && !boxHoldsPage();
-    if (stops && geometryCommand) { event.preventDefault(); geometryCommand.abort(); return; }
-    // (Make blocks under way: stopped, and nothing is added.)
-    if (stops && matrixPreview.making) { event.preventDefault(); matrixPreview.cancelMake(); report('Make blocks cancelled · nothing was added'); return; }
-    // (Make Panels under way: stopped, and the form is as it was.)
-    if (stops && getStopPanels()) { event.preventDefault(); getStopPanels()!(); return; }
-    // (The Hollower's bake is cancelled by its closing, which Escape does: hollower-panel.ts.)
-    if (stops && (work.volumeConversionKey || work.meshOperation || work.exporting || work.slicing) && !work.baking?.panel) {
-      event.preventDefault();
-      cancelBake();
-      if (work.meshOperation) { work.ioVersion++; work.cancelFileRead?.(); meshWorker.cancel(); }
-      if (work.volumeConversionKey) sdfWorker.cancel?.(work.volumeConversionKey);
-      if (work.conversionRepairing) { work.ioVersion++; meshWorker.cancel(); }
-      if (work.exporting) sdfWorker.cancel?.('export');
-      if (work.slicing) sdfWorker.cancel?.('slice');
-      return;
-    }
-    const target = event.target as HTMLElement;
-    // (Keys typed in a field or a box are theirs, and every key while a box that holds the page is open, though the
-    // focus has fallen from it to the page, as it does when Hotkeys redraws its rows: Delete or Ctrl+Z there must not
-    // act on the scene beneath the box.)
-    if (event.repeat || isInteracting() || target.isContentEditable ||
-      target.closest('input, select, textarea, dialog') || boxHoldsPage()) return;
-    const key = event.key.toLowerCase();
-    if ((curveEditor?.drawing || polygonEditor?.drawing) && ['z', 'a', 'p', 'c', 'v', 'delete', 'backspace'].includes(key)) finishDrawing();
-    // Keys come from the keymap (Settings → Hotkeys); these are the defaults'
-    // own rules, such as Enter renaming only from the viewport or Outliner.
-    const objectKeys = ['delete-selection', 'parent-selection', 'unparent-selection', 'group-selection', 'ungroup-selection', 'rename-selection', 'copy-selection', 'paste'];
-    if (matches(event, 'undo')) {
-      event.preventDefault(); history?.undo();
-    } else if (matches(event, 'redo')) {
-      event.preventDefault(); history?.redo();
-    } else if (matches(event, 'select-all')) {
-      event.preventDefault();
-      selectAll(!!target.closest('#object-list'));
-    } else if (componentTargets().length && objectKeys.some(id => matches(event, id))) {
-      event.preventDefault();
-      document.querySelector('#status')!.textContent = 'Point selection active · Press Escape or select the object in the Outliner for object operations';
-    } else if (matches(event, 'unparent-selection')) {
-      event.preventDefault();
-      changeParent(selected, null);
-    } else if (matches(event, 'parent-selection')) {
-      event.preventDefault();
-      if (selected.length > 1) changeParent(selected.slice(0, -1), selected[selected.length - 1]);
-    } else if (matches(event, 'group-selection')) {
-      event.preventDefault();
-      if (selected.length) groupSelection(); else report('Group: select the objects to group first');
-    } else if (matches(event, 'ungroup-selection')) {
-      event.preventDefault();
-      ungroupSelection();
-    } else if (matches(event, 'rename-selection') && (target === renderer.domElement || !!target.closest('#object-list'))) {
-      event.preventDefault();
-      // (Not over the open marking menu: the rename box would lie on top of it. The menu takes Enter itself; a key such
-      // as F2, given to Rename in Hotkeys, it lets by.)
-      if (!markingMenu?.isOpen) outliner.renameSelection();
-    } else if (matches(event, 'form-only')) {
-      event.preventDefault();
-      report(toggleFormOnly() ? `Form only · The grid and the guides are hidden · ${keysFor('form-only')[0] ?? 'H'} shows them again` : 'The grid and the guides are back as they were');
-    } else if (matches(event, 'toggle-board') && boards?.present) {
-      event.preventDefault();
-      boards.toggle();
-      report(`Mood board ${boards.shown ? 'shown' : 'hidden'}`);
-    } else if (matches(event, 'frame-selection')) {
-      event.preventDefault();
-      frameDisplayed(selected.length ? withDescendants(selected, objects) : framedAll());
-    } else if (matches(event, 'copy-selection') && selected.length) {
-      event.preventDefault();
-      copySelection();
-    } else if (matches(event, 'paste') && clipboard.length) {
-      event.preventDefault();
-      pasteSelection();
-    } else if (matches(event, 'delete-selection') && selected.length) {
-      event.preventDefault();
-      deleteSelection();
-    }
   });
   addObject('suzanne', true);
   history = createHistory<HistoryState>(() => ({ ...captureScene(), board: boards?.historyState() ?? null, references: boards?.references ?? null, matrix: matrixPins, project }),
@@ -1473,40 +1233,21 @@ async function main() {
     state => sceneHistoryKey(state) + boardHistoryKey(state.board, state.references) + pinsKey(state.matrix ?? NO_PINS), boardHistoryMemory);
   document.querySelector<HTMLButtonElement>('#reset')!.onclick = () => { view.reset(); frameDisplayed(framedAll()); };
   const status = document.querySelector<HTMLElement>('#status')!;
-  const floorButton = document.querySelector<HTMLButtonElement>('#drop-to-floor')!;
-  floorButton.disabled = false;
-  floorButton.onclick = () => {
-    if (isInteracting() || !objects.length) return;
-    void withCurrentGeometry('Drop to Floor', () => {
-      const targets = selected.length ? selected : objects;
-      // A selected descendant travels with its selected ancestor, only once.
-      const roots = targets.filter(mesh => {
-        for (let parent = parentOf(mesh, objects); parent; parent = parentOf(parent, objects)) {
-          if (targets.includes(parent)) return false;
-        }
-        return true;
-      });
-      history?.begin();
-      // (`found`: whether anything could be measured, kept for the words below, so nothing is measured twice.)
-      const branches = roots.map(mesh => withDescendants([mesh], objects)), found: { measured?: boolean } = {};
-      const moved = dropToFloor(branches, workplane, objects, found);
-      // (Points chosen on a dropped shape, a polygon's or a curve's, go down with it: chosen again where they now
-      // are, the move arrows on them, and a nudge moves them by the nudge alone.)
-      if (moved) for (const editor of [polygonEditor, curveEditor]) { const points = editor?.selection; if (points) editor!.selectPoints(points.keys, points.weights); }
-      // (So do a lattice's, when a shape under it brings it down, and the pivot while Edit Pivot is on: its move arrows
-      // are put back on it.)
-      if (moved) { const points = latticeHandles?.selection; if (points) latticeHandles!.selectPoints(points.indices, points.weights); pivotEditor?.reseat(); }
-      commitEdit();
-      tools.sync();
-      syncPalette();
-      selection.invalidateSurfaceHover();
-      alignWorkplaneGrid();
-      setGrid(true);
-      // (Nothing moved: on the workplane already, or why there was nothing to put down: a cutter, a path, a hidden pick.)
-      status.textContent = moved ? `Dropped ${moved} object branch${moved === 1 ? '' : 'es'} onto the workplane`
-        : notDropped(branches, workplane, objects, selected.length > 0, found.measured);
-    }, withDescendants(selected.length ? selected : objects, objects).filter(mesh => mesh.visible && isObjectVisible(mesh, objects)));
-  };
+  // Copying and grouping, Drop to Floor, and the page's object keys with the Escape that stops work (main-arrange.ts).
+  const {
+    duplicateForDrag, abandonDuplicate, changeVisibility, addPanelCut, copySelection, getClipboard, pasteSelection, deleteSelection, groupSelection,
+    ungroupSelection, shellCommand,
+  } = createArrange({
+    isInteracting, placementActive, beginEdit: () => history?.begin(), getHistory: () => history, objects, selection, visibleSelected, modifiers,
+    outliner, getSelected: () => selected, syncPalette, commitEdit, report, clipboardEntries, ceramics, placeCopies, componentTargets,
+    shadingMaterial, getActiveShading: () => activeShading, registerObject, removeObjects, groupUnder, updateObjectCount, shellShapeBounds,
+    finishDrawing, workplane, geometries, NULL_SIZE, getSpawnScale: () => spawnScale, getPickingInstance: () => pickingInstance,
+    setPickingInstance: value => { pickingInstance = value; }, getGeometryCommand: () => geometryCommand, getMatrixPreview: () => matrixPreview,
+    getStopPanels, work, cancelBake: () => cancelBake(), meshWorker, sdfWorker, getCurveEditor: () => curveEditor,
+    getPolygonEditor: () => polygonEditor, selectAll, changeParent, renderer, getMarkingMenu: () => markingMenu, toggleFormOnly,
+    getBoards: () => boards, frameDisplayed, framedAll, withCurrentGeometry, getLatticeHandles: () => latticeHandles,
+    getPivotEditor: () => pivotEditor, tools, alignWorkplaneGrid, setGrid, status,
+  });
   // Import, Repair, To SDF and Export STL (main-files.ts).
   const { selectionSTL } = createFiles({
     isInteracting, workplane, finishDrawing, work, setSceneBusy, status, meshWorker, modelMaterial, getActiveShading: () => activeShading,
@@ -2559,7 +2300,7 @@ async function main() {
       run: () => frameDisplayed(selected.length ? withDescendants(selected, objects) : framedAll()) },
     { id: 'frame-all', label: 'Frame All', keywords: 'focus scene zoom fit', enabled: () => !!framedAll().length, run: () => frameDisplayed(framedAll()) },
     { id: 'copy-selection', label: 'Copy Selection', shortcut: 'Ctrl+C', enabled: objectSelection, run: copySelection },
-    { id: 'paste', label: 'Paste', keywords: 'duplicate clipboard', shortcut: 'Ctrl+V', enabled: () => !!clipboard.length && !componentTargets().length, run: pasteSelection },
+    { id: 'paste', label: 'Paste', keywords: 'duplicate clipboard', shortcut: 'Ctrl+V', enabled: () => !!getClipboard().length && !componentTargets().length, run: pasteSelection },
     { id: 'delete-selection', label: 'Delete Selection', keywords: 'remove objects', shortcut: 'Delete', enabled: objectSelection, run: deleteSelection },
     { id: 'emboss', label: 'Emboss / Relief', keywords: 'relief bas heightmap stamp deboss engrave plaque plate', enabled: objectSelection,
       run: () => reliefDialog.open() },

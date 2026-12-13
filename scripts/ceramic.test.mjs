@@ -612,12 +612,14 @@ test('the library bakes an adopted matcap with the studio: shown ones at once an
   assert.equal(gold.image.pixels, kept); assert.equal(white.image.pixels, whiteKept);
 });
 
-// Paste (src/main.ts placeCopies and pasteSelection, the actual ones run without WebGL, as relief.test.mjs runs
+// Paste (src/main.ts placeCopies and src/main-arrange.ts pasteSelection, the actual ones run without WebGL, as relief.test.mjs runs
 // Emboss): the clipboard keeps copies of the materials it was given, so by the time they are pasted a ceramic's
 // picture may have been lit by an earlier studio while nothing showed it, or let go to make room.
 const { default: ts } = await import('typescript');
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const pasteJS = ts.transpileModule(mainSource.slice(mainSource.indexOf('  function placeCopies('), mainSource.indexOf('  // Shift+drag on a transform handle')),
+const arrangeSource = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
+const pasteJS = ts.transpileModule(mainSource.slice(mainSource.indexOf('  function placeCopies('), mainSource.indexOf('  function removeObjects('))
+  + arrangeSource.slice(arrangeSource.indexOf('  function pasteSelection() {'), arrangeSource.indexOf('  // Shift+drag on a transform handle')),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const { relinkCopies, leaveIsolationBehind } = await load('object-copies');
 // (Compared without a diff: one of two pictures' bytes is long to write out.)
@@ -630,7 +632,7 @@ function pasting(library) {
   entry.material = pot.material.clone(); entry.userData.sourceId = pot.uuid; entry.userData.clipboardSelected = true;
   const paste = () => {
     const before = objects.length;
-    const dependencies = { clipboard: [entry], objects, ceramics: library, ceramicOf, relinkCopies, leaveIsolationBehind, history: null, registerObject: mesh => objects.push(mesh),
+    const dependencies = { clipboard: [entry], objects, ceramics: library, ceramicOf, relinkCopies, leaveIsolationBehind, history: null, beginEdit() {}, registerObject: mesh => objects.push(mesh),
       modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {} };
     new Function(...Object.keys(dependencies), `${pasteJS}; return pasteSelection;`)(...Object.values(dependencies))();
     return objects.slice(before);

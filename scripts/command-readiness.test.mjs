@@ -89,15 +89,16 @@ test('actual Drop to Floor handler declares selected visible branch dependencies
   cube.position.y = 5;
   const plane = { position: new THREE.Vector3(), orientation: new THREE.Quaternion() };
   const adapter = mainAdapter(s, selected, plane, reports); let pending, begins = 0, commits = 0;
-  const source = mainSource.slice(mainSource.indexOf('  floorButton.onclick ='), mainSource.indexOf('  // Import, Repair, To SDF and Export STL (main-files.ts).'));
+  const arrangeSource = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
+  const source = arrangeSource.slice(arrangeSource.indexOf('  floorButton.onclick ='), arrangeSource.indexOf('\n  return {'));
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const dependencies = { floorButton, withCurrentGeometry(label, action, required) {
     assert.deepEqual(required, [cube]); pending = adapter(label, action, required); return pending;
-  }, isInteracting: () => false, objects: s.objects, selected, parentOf, history: { begin() { begins++; } },
+  }, isInteracting: () => false, objects: s.objects, getSelected: () => selected, parentOf, beginEdit() { begins++; },
     dropToFloor, workplane: plane, commitEdit() { commits++; }, tools: { sync() {} }, syncPalette() {},
     selection: { invalidateSurfaceHover() {} }, alignWorkplaneGrid() {}, setGrid() {}, status: {}, withDescendants, isObjectVisible,
     // (No points chosen on a polygon, a curve or a lattice, and no pivot being edited: scripts/point-editors.test.mjs has those.)
-    polygonEditor: null, curveEditor: null, latticeHandles: null, pivotEditor: null };
+    getPolygonEditor: () => null, getCurveEditor: () => null, getLatticeHandles: () => null, getPivotEditor: () => null };
   new Function(...Object.keys(dependencies), js)(...Object.values(dependencies));
   floorButton.onclick(); await pending;
   assert.equal(begins, 1); assert.equal(commits, 1); assert.equal(cube.position.y, .5);
@@ -295,11 +296,11 @@ test('a greyed scene command says what would make it ready, in the words it uses
   const sphere = item('Sphere', 'sphere');
   // Ungroup, with an object selected that is not a group: what Ungroup says when run.
   let scene = sceneOf([sphere], [sphere]);
-  ran(between('  function ungroupSelection() {', '  function deleteSelection() {'), 'ungroupSelection', scene.scope)();
+  ran(between('  function ungroupSelection() {', '  function deleteSelection() {', 'main-arrange.ts'), 'ungroupSelection', scene.scope)();
   assert.equal(scene.commands['ungroup-selection'].enabled(), false);
   assert.equal(`Ungroup: ${scene.commands['ungroup-selection'].reason()}`.toLowerCase(), `${scene.said[0]}.`.toLowerCase());
   // Shell, with no SDF shape in the scene: what Shell says when run.
-  const shellSelection = ran(between('  function shellSelection():', '  function shellCommand() {'), 'shellSelection', scene.scope);
+  const shellSelection = ran(between('  function shellSelection():', '  function shellCommand() {', 'main-arrange.ts'), 'shellSelection', scene.scope);
   assert.equal(scene.commands['shell-selection'].enabled(), false);
   assert.equal(scene.commands['shell-selection'].reason(), shellSelection().refused);
   // Mesh Master and the Hollower in an empty scene, where there is nothing to
@@ -324,17 +325,17 @@ test('a greyed scene command says what would make it ready, in the words it uses
   assert.equal(scene.commands['unparent-selection'].reason(), 'Select an object that has a parent.');
 });
 
-// Shell and Bake SDF, run from main.ts and main-bake.ts as they are: what goes into a new
+// Shell and Bake SDF, run from main-arrange.ts and main-bake.ts as they are: what goes into a new
 // Shell's group, and what a bake stands in for (and hides when it is done).
 const { exportObjects, exportSDFSources } = await load('export-selection');
 const { sdfAssemblies, sdfShells } = await load('sdf-scope');
 const { normalizeVolumeSettings } = await load('volume-types');
-const shellSelectionJS = between('  function shellSelection():', '  function shellCommand() {');
+const shellSelectionJS = between('  function shellSelection():', '  function shellCommand() {', 'main-arrange.ts');
 const bakeSubjectJS = between('  const listed = (meshes', '  // Mesh Master (mesh-master-panel.ts)', 'main-bake.ts');
 // Shell, run as it is: the objects it puts in its new group, or why it refuses.
 function shellRun(selected, objects) {
   let grouped = null;
-  const { scope } = sceneOf(objects, selected, { history: null, groupUnder: roots => { grouped = roots; return { userData: {} }; },
+  const { scope } = sceneOf(objects, selected, { beginEdit() {}, groupUnder: roots => { grouped = roots; return { userData: {} }; },
     normalizeShellSDF: () => ({ operation: 'shell', wall: .1 }), defaultShellWall: () => .1, shellShapeBounds: () => null,
     modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {} });
   const done = ran(shellSelectionJS, 'shellSelection', scope)();

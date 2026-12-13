@@ -54,7 +54,7 @@ test('the tool keys (Q, W, E, R) on the page while a box that holds the page is 
 });
 
 const { keysFor } = await load('hotkeys');
-// The page's own shortcuts (main.ts, the window's keydown handler): two objects selected, one copied, the mood board
+// The page's own shortcuts (main-arrange.ts, the window's keydown handler): two objects selected, one copied, the mood board
 // there; nothing under way. What each did is in `done`. `more`: the rest of the page, given instead.
 function shortcutsPage(more = {}) {
   const p = page(), done = [], a = { name: 'A' }, b = { name: 'B' };
@@ -72,7 +72,11 @@ function shortcutsPage(more = {}) {
     copySelection: () => done.push('copy'), clipboard: [a], pasteSelection: () => done.push('paste'), deleteSelection: () => done.push('delete'),
     markingMenu: null, ...more,
   };
-  new Function(...Object.keys(scope), passage('main.ts', "  window.addEventListener('keydown', event => {\n    // Escape stops the work under way", "\n  addObject('suzanne', true);"))(...Object.values(scope));
+  // (main.ts's own, as it hands them to main-arrange.ts.)
+  const handed = `const getGeometryCommand = () => geometryCommand, getMatrixPreview = () => matrixPreview, getCurveEditor = () => curveEditor,
+    getPolygonEditor = () => polygonEditor, getHistory = () => history, getSelected = () => selected, getBoards = () => boards, getMarkingMenu = () => markingMenu;`;
+  new Function(...Object.keys(scope), handed + passage('main-arrange.ts', "  window.addEventListener('keydown', event => {\n    // Escape stops the work under way",
+    "\n  const floorButton ="))(...Object.values(scope));
   return { ...p, done };
 }
 // Each shortcut, and what it does with none open.
