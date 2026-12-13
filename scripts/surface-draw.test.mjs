@@ -110,3 +110,87 @@ test('Escape while a box that holds the page is open (Hotkeys, its rows redrawn 
   assert.equal(draw.active, false);
   assert.deepEqual(said, ['Draw on surface is off.']);
 });
+
+// Centre or Base (the owner's choice of 12 December): how a shape drawn on a surface sits there. Centre, the
+// default, is as it has always been: its middle at the press, half sunk in. Base lifts it along the surface's
+// normal (the shape's own +Y, as the frame turns it) until the lowest point of its own box touches the surface.
+const { surfacePosition, createSurfaceRestChoice, SURFACE_REST_KEY } = await load('surface-draw');
+const { primitiveBounds } = await load('sdf-primitives');
+const { quaternionFromNormal } = await load('workplane-frame');
+
+test('Centre leaves a drawn shape where it was put, its middle on the surface; Base sits each shape On surface draws on it', () => {
+  const normal = new THREE.Vector3(.3, .8, -.5).normalize();
+  const frame = { position: new THREE.Vector3(1, -2, .5), orientation: quaternionFromNormal(normal) };
+  for (const shape of ['sphere', 'cube', 'cone', 'cylinder', 'torus']) {
+    const kind = `sdf-${shape}`, local = primitiveBounds(kind, {});
+    for (const size of [.05, 1, 3.5]) {
+      // Centre: exactly the press, as before.
+      assert.deepEqual(surfacePosition(frame, size, local.min.y, 'centre').toArray(), frame.position.toArray(), `${shape}: Centre is the press`);
+      // Base: the shape's box, turned and sized as drawn, reaches the surface's plane and no further.
+      const position = surfacePosition(frame, size, local.min.y, 'base');
+      const matrix = new THREE.Matrix4().compose(position, frame.orientation, new THREE.Vector3().setScalar(size));
+      let lowest = Infinity, highest = -Infinity;
+      for (let corner = 0; corner < 8; corner++) {
+        const point = new THREE.Vector3(corner & 1 ? local.max.x : local.min.x, corner & 2 ? local.max.y : local.min.y, corner & 4 ? local.max.z : local.min.z).applyMatrix4(matrix);
+        const height = point.sub(frame.position).dot(normal);
+        lowest = Math.min(lowest, height); highest = Math.max(highest, height);
+      }
+      assert.ok(Math.abs(lowest) < 1e-9 * Math.max(1, size), `${shape} at ${size}: its base touches the surface (${lowest})`);
+      assert.ok(Math.abs(highest - size * (local.max.y - local.min.y)) < 1e-9 * Math.max(1, size), `${shape} at ${size}: all of it stands out of the surface`);
+      // Moved only along the normal: still over the press.
+      const moved = position.clone().sub(frame.position);
+      assert.ok(moved.clone().cross(normal).length() < 1e-9 * Math.max(1, size), `${shape}: straight up from the press`);
+    }
+  }
+});
+
+// A stand-in for the page's elements: enough for the choice's buttons.
+function element(tag) {
+  const made = { tagName: tag.toUpperCase(), children: [], attributes: {}, hidden: false, textContent: '', title: '', id: '', className: '', type: '',
+    setAttribute(name, value) { made.attributes[name] = String(value); }, getAttribute(name) { return made.attributes[name] ?? null; },
+    append(...items) { made.children.push(...items); }, onclick: null };
+  return made;
+}
+function choice(stored, { failing = false } = {}) {
+  const kept = new Map(stored === undefined ? [] : [[SURFACE_REST_KEY, stored]]), said = [];
+  const storage = failing ? { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } }
+    : { getItem: key => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value) };
+  const saved = globalThis.document;
+  globalThis.document = { querySelector: () => null, createElement: element };
+  const container = element('div');
+  try { return { made: createSurfaceRestChoice({ container, storage, report: text => said.push(text) }), container, kept, said }; }
+  finally { globalThis.document = saved; }
+}
+const buttons = group => group.children.filter(child => child.tagName === 'BUTTON');
+
+test('the Centre / Base choice starts at Centre, is shown only while the tool is out, and is remembered', () => {
+  const { made, container, kept, said } = choice(undefined);
+  assert.equal(made.rest, 'centre', 'Centre by default: nothing changes until it is chosen');
+  const [group] = container.children;
+  assert.equal(group.id, 'surface-draw-rest');
+  assert.equal(group.hidden, true, 'put away while the tool is');
+  made.setShown(true); assert.equal(group.hidden, false);
+  const [centre, base] = buttons(group);
+  assert.deepEqual([centre.textContent, base.textContent], ['Centre', 'Base']);
+  assert.deepEqual([centre.getAttribute('aria-pressed'), base.getAttribute('aria-pressed')], ['true', 'false']);
+  base.onclick();
+  assert.equal(made.rest, 'base');
+  assert.deepEqual([centre.getAttribute('aria-pressed'), base.getAttribute('aria-pressed')], ['false', 'true']);
+  assert.equal(kept.get(SURFACE_REST_KEY), 'base', 'kept for the next visit');
+  assert.match(said.at(-1), /^Draw on surface · Base/);
+  centre.onclick();
+  assert.equal(made.rest, 'centre'); assert.equal(kept.get(SURFACE_REST_KEY), 'centre');
+  assert.match(said.at(-1), /^Draw on surface · Centre/);
+  made.setShown(false); assert.equal(group.hidden, true);
+});
+
+test('the choice kept from before is read back; anything else, or no storage, is Centre', () => {
+  assert.equal(choice('base').made.rest, 'base');
+  assert.equal(choice('centre').made.rest, 'centre');
+  assert.equal(choice('sideways').made.rest, 'centre');
+  const blocked = choice(undefined, { failing: true });
+  assert.equal(blocked.made.rest, 'centre');
+  // Chosen with no storage: still chosen for this visit.
+  buttons(blocked.container.children[0])[1].onclick();
+  assert.equal(blocked.made.rest, 'base');
+});

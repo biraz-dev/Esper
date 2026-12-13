@@ -978,6 +978,56 @@ test('Draw on surface: a press on a surface puts the chosen shape there, turned 
   expect(await value('px')).toBe(0); expect(await value('pz')).toBe(0);
 });
 
+test('Draw on surface, Base: the shape sits on the surface, its base touching it, and the choice is remembered; Centre stays the default', async ({ page }) => {
+  test.setTimeout(300_000);
+  await start(page);
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click'); await key(page, 'f'); await idle(page);
+  const choice = page.locator('#surface-draw-rest'), centre = page.locator('#surface-draw-centre'), base = page.locator('#surface-draw-base');
+  const count = page.locator('#object-count'), value = async id => Number(await page.locator(`#channel-${id}`).inputValue());
+  // Put away with the tool; out with it, Centre is chosen until Base is.
+  await expect(choice).toBeHidden();
+  await clickControl(page, '#draw-on-surface');
+  await expect(choice).toBeVisible();
+  await expect(centre).toHaveAttribute('aria-pressed', 'true'); await expect(base).toHaveAttribute('aria-pressed', 'false');
+  await clickControl(page, '[data-add-sdf=cone]');
+  await base.click();
+  await expect(base).toHaveAttribute('aria-pressed', 'true'); await expect(centre).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#status')).toContainText('Draw on surface · Base');
+  expect(await page.evaluate(() => localStorage.getItem('esper-surface-draw-rest-v1'))).toBe('base');
+  await closeWorkspaceSheets(page);
+  const rect = await canvas(page).boundingBox(), cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
+  const draw = async (x, y, length) => {
+    await page.mouse.move(x, y); await page.mouse.down();
+    if (length) await page.mouse.move(x + length, y, { steps: 5 });
+    await page.mouse.up(); await idle(page);
+  };
+  // On the ball's nearest point, seen from the front: the cone (2 tall at size 1) stands out toward the eye, its base on the ball.
+  await draw(cx, cy, 40);
+  await expect(count).toHaveText('2 objects');
+  const size = await value('sx');
+  expect(size).toBeGreaterThan(.02);
+  expect(await value('px')).toBeCloseTo(0, 1); expect(await value('py')).toBeCloseTo(0, 1);
+  expect(await value('pz'), 'its middle half its height out from the surface').toBeCloseTo(1 + size, 1);
+  expect(await value('rx')).toBeCloseTo(90, 0);
+  await key(page, 'Control+z'); await expect(count).toHaveText('1 object');
+  // A click with no drag: the usual size, still standing on the surface.
+  await draw(cx, cy, 0);
+  await expect(count).toHaveText('2 objects');
+  expect(await value('sx')).toBe(1); expect(await value('pz')).toBeCloseTo(2, 1);
+  await key(page, 'Control+z'); await expect(count).toHaveText('1 object');
+  // Put away and taken out again: still Base. Centre puts the next shape's middle on the surface, as before.
+  await page.keyboard.press('Escape'); await expect(choice).toBeHidden();
+  await clickControl(page, '#draw-on-surface'); await expect(base).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#status')).toContainText('· Base on the surface ·');
+  await centre.click();
+  expect(await page.evaluate(() => localStorage.getItem('esper-surface-draw-rest-v1'))).toBe('centre');
+  await closeWorkspaceSheets(page);
+  await draw(cx, cy, 0);
+  await expect(count).toHaveText('2 objects');
+  expect(await value('pz')).toBeCloseTo(1, 1);
+});
+
 test('Shift+dragging a transform handle drags a duplicate and undoes as one step', async ({ page }) => {
   await start(page);
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);

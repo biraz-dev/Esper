@@ -11,6 +11,8 @@
 #tool-context [aria-label="Selection brush"] input { min-width: 45px; max-width: 70px; }
 #tool-context #matrix-bar { order: 10; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--sj-control-line); }
 #tool-context #matrix-bar[hidden], #tool-context #matrix-bar [hidden] { display: none !important; }
+#tool-context .surface-draw-rest { display: flex; align-items: center; gap: 4px; }
+#tool-context .surface-draw-rest[hidden] { display: none; }
 #tool-done { border-color: var(--sj-control-line); }
 @media (max-width: 1100px) {
   #tool-context { right: 124px; gap: 4px; }
