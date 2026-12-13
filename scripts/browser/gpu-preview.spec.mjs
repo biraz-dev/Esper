@@ -1548,7 +1548,7 @@ function seams(page, drawn, meshed) {
 // her far one (sdf-raymarch.ts volumeDistances), which reads a little differently there. That hand-over was
 // a step, and drew as a crack across her forehead where her finished mesh is smooth.
 test('a converted mesh blended into a sphere by a wide blend draws no seam where its near texture hands over to its far one', async ({ page }, testInfo) => {
-  test.setTimeout(600_000);
+  test.setTimeout(240_000);
   await start(page, false);
   await clickControl(page, '[data-add="suzanne"]'); await idle(page);
   await convert(page);
@@ -1573,7 +1573,7 @@ test('a converted mesh blended into a sphere by a wide blend draws no seam where
   console.log('a blended Suzanne', JSON.stringify({ form, lines, clump }));
   expect(form, 'the form fills part of the view').toBeGreaterThan(50_000);
   // (Measured here: the step drew 154 such pixels, 92 of them in one line across her forehead; drawn across
-  // gradually, 18, in clumps of 5 at most, along the guides and her eyelids, which the mesh draws a pixel off.)
+  // gradually, 35, in clumps of 10 at most, along the guides and her eyelids, which the mesh draws a pixel off.)
   expect(clump, 'no seam: nothing but stray pixels stands off the surface').toBeLessThanOrEqual(16);
 });
 
