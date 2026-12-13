@@ -455,7 +455,9 @@ function fieldPlan(grid: Grid, plan: FieldPlan, blend: number, capping: boolean,
       if (name === 'polygon') { validateContour(p.contour); contour = sampledContour(p.contour).flat(); }
     }
     rows.push(code, ids.get(shape) ?? 0, ...shape.inverse.elements, shape.scale, parameters.blend,
-      parameters.operation === 'subtract' ? 1 : parameters.operation === 'intersect' ? 2 : 0, parameters.hardCut ? 1 : 0,
+      parameters.operation === 'subtract' ? 1 : parameters.operation === 'intersect' ? 2 : 0,
+      // (1: a hard cut, read on a Subtract; 2: a Hard edge, read on an Intersect: rust/src/field.rs.)
+      (parameters.hardCut ? 1 : 0) | (parameters.operation === 'intersect' && parameters.hardEdge === true ? 2 : 0),
       shape.threshold ?? 0, shape.band ?? 0, keyLength, key.length, ...values, scopes[index] ?? 0, contour.length / 2, ...contour);
     keys.push(key); keyLength += key.length;
   }
@@ -585,7 +587,8 @@ function applicableTo(component: Prepared[], operators: Prepared[], bounds: THRE
 function remoteStandIn(shape: Prepared, bounds: THREE.Box3, blend: number): Descriptor {
   const { id, parameters, groups, assemblies, shells } = shape.descriptor;
   const size = bounds.getSize(new THREE.Vector3()), radius = Math.max(size.x, size.y, size.z), centre = bounds.getCenter(new THREE.Vector3());
-  return { id, kind: 'sdf-sphere', parameters: { blend: parameters.blend, operation: parameters.operation, ...(parameters.hardCut ? { hardCut: true } : {}) },
+  return { id, kind: 'sdf-sphere', parameters: { blend: parameters.blend, operation: parameters.operation, ...(parameters.hardCut ? { hardCut: true } : {}),
+    ...(parameters.hardEdge ? { hardEdge: true } : {}) },
     matrix: new THREE.Matrix4().makeScale(radius, radius, radius).setPosition(bounds.max.x + Math.max(blend, cutBlend(shape)) + 2 * radius, centre.y, centre.z).toArray(),
     ...(groups ? { groups } : {}), ...(assemblies ? { assemblies } : {}), ...(shells ? { shells } : {}) };
 }

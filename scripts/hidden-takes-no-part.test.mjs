@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 execFileSync(process.execPath, ['scripts/build-wasm.mjs'], { cwd: root, stdio: 'pipe' });
 const wasm = (await WebAssembly.instantiate(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).instance.exports;
 const { sdfFormParts, sdfPreviewShapes, sdfSeed, normalizeSDFMeshing } = await load('sdf');
-const { sliceSDF, sliceTargets } = await load('sdf-slice');
+const { sliceSDF, sliceTargets, sliceRefusal, sliceLeftOut } = await load('sdf-slice');
 const { shellForm, defaultShellWall } = await load('export-selection');
 const { primitiveBounds } = await load('sdf-primitives');
 const { modifierFit } = await load('object-extent');
@@ -68,6 +68,75 @@ test('Slice with only its cutter selected leaves hidden shapes and hidden cutter
   assert(Math.abs(volume(outside) - volume(alone)) < 1e-6, `${volume(outside)} against ${volume(alone)}`);
   assert(Math.abs(volume(inside) - volume(aloneInside)) < 1e-6);
   [outside, inside, alone, aloneInside].forEach(geometry => geometry.dispose());
+});
+
+test('Slice refuses a hidden cutter selected last, and names it: a hidden cutter cuts nothing', () => {
+  const sphere = model('sphere'), cutter = model('cube', 0, { operation: 'subtract' });
+  sphere.name = 'Pot'; cutter.name = 'Saw';
+  const objects = [sphere, cutter];
+  // Shown, the cutter slices as before: nothing refuses it.
+  assert.equal(sliceRefusal([sphere, cutter], objects), null);
+  assert.equal(sliceRefusal([cutter], objects), null);
+  // Hidden by its own eye: refused, with the cutter named, whether targets are selected or not.
+  cutter.userData.hidden = true;
+  assert.equal(sliceRefusal([sphere, cutter], objects), 'Saw is hidden, and a hidden cutter cuts nothing · Show it, or select a shown cutter last');
+  assert.equal(sliceRefusal([cutter], objects), 'Saw is hidden, and a hidden cutter cuts nothing · Show it, or select a shown cutter last');
+  // The cutter alone selected slices every other shape: all of them hidden, that is said.
+  cutter.userData.hidden = false; sphere.userData.hidden = true;
+  assert.equal(sliceRefusal([cutter], objects), 'every other shape is hidden, and hidden shapes take no part · Show one to slice it');
+  sphere.userData.hidden = false; cutter.userData.hidden = true;
+  // Hidden by a closed group: the group is named, as its eye is the one to open.
+  cutter.userData.hidden = false;
+  const folder = group(); folder.name = 'Tools'; folder.userData.hidden = true; cutter.userData.parentId = folder.uuid;
+  objects.push(folder);
+  assert.equal(sliceRefusal([sphere, cutter], objects), 'Saw (in hidden Tools) is hidden, and a hidden cutter cuts nothing · Show it, or select a shown cutter last');
+  // The cutter comes first even when its targets are hidden too.
+  sphere.userData.hidden = true;
+  assert.match(sliceRefusal([sphere, cutter], objects), /^Saw \(in hidden Tools\) is hidden, and a hidden cutter/);
+  [sphere, cutter, folder].forEach(object => { object.geometry.dispose(); object.material.dispose(); });
+});
+
+test('Slice with only hidden targets beside its cutter names them, instead of the general words', () => {
+  const pot = model('sphere'), lid = model('sphere', 1.5), cutter = model('cube', 0, { operation: 'subtract' });
+  pot.name = 'Pot'; lid.name = 'Lid'; cutter.name = 'Saw';
+  const objects = [pot, lid, cutter];
+  pot.userData.hidden = true;
+  assert.equal(sliceRefusal([pot, cutter], objects), 'Pot is hidden, and hidden shapes take no part · Show it to slice it');
+  lid.userData.hidden = true;
+  assert.equal(sliceRefusal([pot, lid, cutter], objects), 'Pot and Lid are hidden, and hidden shapes take no part · Show them to slice them');
+  const third = model('sphere', -1.5); third.name = 'Foot'; third.userData.hidden = true; objects.push(third);
+  assert.equal(sliceRefusal([pot, lid, third, cutter], objects), 'Pot, Lid and Foot are hidden, and hidden shapes take no part · Show them to slice them');
+  // Hidden by a closed group, the group is named.
+  const folder = group(); folder.name = 'Old'; folder.userData.hidden = true; objects.push(folder);
+  pot.userData.hidden = false; pot.userData.parentId = folder.uuid;
+  assert.equal(sliceRefusal([pot, cutter], objects), 'Pot (in hidden Old) is hidden, and hidden shapes take no part · Show it to slice it');
+  // A shown target beside a hidden one: no refusal; the shown one slices as before, and the hidden one takes no part.
+  lid.userData.hidden = false;
+  assert.equal(sliceRefusal([pot, lid, cutter], objects), null);
+  assert.deepEqual(sliceTargets([pot, lid, cutter], objects), [lid]);
+  // Nothing hidden that was selected: the general words stay the mesher's (sliceSDF's own check), not this.
+  assert.equal(sliceRefusal([lid, cutter], objects), null);
+  // ...and the Slice's line says which selected ones were left out (the owner's word, 12 December).
+  assert.equal(sliceLeftOut([pot, lid, cutter], objects), 'Pot (in hidden Old) is hidden and was left out');
+  assert.equal(sliceLeftOut([pot, lid, third, cutter], objects), 'Pot (in hidden Old) and Foot are hidden and were left out');
+  assert.equal(sliceLeftOut([lid, cutter], objects), null, 'nothing hidden was selected: nothing to say');
+  assert.equal(sliceLeftOut([cutter], objects), null, 'with only the cutter selected the whole scene is sliced: hidden shapes are not listed');
+  assert.equal(sliceLeftOut([], objects), null);
+  [pot, lid, cutter, third, folder].forEach(object => { object.geometry.dispose(); object.material.dispose(); });
+});
+
+test('Slice (main.ts cutSDF) asks sliceRefusal before it prepares anything, and says its words', () => {
+  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+  const start = main.indexOf('  async function cutSDF() {'), end = main.indexOf('sliceSDFAsync(', start);
+  assert.ok(start >= 0 && end > start, 'main.ts still holds cutSDF, which calls sliceSDFAsync');
+  const before = main.slice(start, end);
+  assert.match(before, /const refusal = sliceRefusal\(selected, objects\);\s*if \(refusal\) \{ report\(`Slice: \$\{refusal\}`\); return; \}/);
+  assert.ok(before.indexOf('sliceRefusal(') < before.indexOf('workplane.cancel()'), 'refused before the workplane or a drawing is touched');
+  // The selected hidden targets left out are named in the line that says the Slice is done, read before the selection moves to the pieces.
+  const body = main.slice(start, main.indexOf('\n  }\n', start));
+  assert.match(body, /const leftOut = sliceLeftOut\(selected, objects\);/);
+  assert.ok(body.indexOf('sliceLeftOut(') < body.indexOf('selection.select('), 'read before the selection changes');
+  assert.match(body, /report\(`Slice · Two independent mesh objects created\$\{leftOut \? ` · \$\{leftOut\}` : ''\} · Undo restores the editable SDF sources`\)/);
 });
 
 test('Matrix checks the form the display draws: a cutting group isolated out of view still cuts it; hidden, it does not', () => {

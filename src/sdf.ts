@@ -29,7 +29,12 @@ const collator = new Intl.Collator();
 export const SDF_OPERATIONS = ['union', 'subtract', 'intersect'] as const;
 // `wall`: an additive SDF hollowed by itself, to a wall this thick inside
 // its surface (a shell of one, sdf-scope.ts); absent, it is solid.
-export type SDFParameters = { blend: number; operation: typeof SDF_OPERATIONS[number]; hardCut?: boolean; wall?: number } & SDFPrimitiveParameters;
+// `hardCut` (a Subtract) and `hardEdge` (an Intersect, the Inspector's Hard
+// edge): a cut with no blend, after the form's own blends and cuts (operations
+// 3 and 4 in the records). Each is read only on its own operation, so a plug
+// a Slice made, whose Intersect carries the hard cut it was copied from,
+// stays as it was until Hard edge is ticked (docs/hard-edge-cutter.md).
+export type SDFParameters = { blend: number; operation: typeof SDF_OPERATIONS[number]; hardCut?: boolean; hardEdge?: boolean; wall?: number } & SDFPrimitiveParameters;
 export const DEFAULT_SDF: SDFParameters = { blend: .25, operation: 'union' };
 // fastDrag: drag previews of primitives skip crease sharpening (rims and
 // corners turn crisp when the drag ends) for faster updates.
@@ -61,7 +66,8 @@ export function normalizeSDF(value: Partial<SDFParameters> = {}): SDFParameters 
     ? Math.min(MAX_SHELL_WALL, Math.max(MIN_SCOPE_LENGTH, value.wall)) : 0;
   return { blend: Number.isFinite(value.blend) ? THREE.MathUtils.clamp(value.blend!, 0, 1000) : DEFAULT_SDF.blend,
     operation,
-    ...normalizePrimitiveParameters(value), ...(value.hardCut === true ? { hardCut: true } : {}), ...(wall ? { wall } : {}) };
+    ...normalizePrimitiveParameters(value), ...(value.hardCut === true ? { hardCut: true } : {}), ...(value.hardEdge === true && operation === 'intersect' ? { hardEdge: true } : {}),
+    ...(wall ? { wall } : {}) };
 }
 export function sdfSeed(): THREE.BufferGeometry {
   return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3))
@@ -118,8 +124,14 @@ function placed(mesh: THREE.Mesh): Shape | null {
   const bounds = localBounds.clone().applyMatrix4(frame);
   const inverse = frame.clone().invert();
   const parameters = normalizeSDF(mesh.userData.sdf);
-  return { mesh, kind, localBounds, bounds, inverse, blend: parameters.blend, operation: parameters.hardCut && parameters.operation === 'subtract' ? 3 : SDF_OPERATIONS.indexOf(parameters.operation),
+  return { mesh, kind, localBounds, bounds, inverse, blend: parameters.blend, operation: sdfOperationCode(parameters),
     scale: absorbed ? 1 : sdfDistanceScale(inverse), primitive, absorbed: !!absorbed, frame };
+}
+
+/** A shape's operation as the records give it: 0 add, 1 subtract, 2 intersect, 3 a hard subtract, 4 a hard intersect. */
+export function sdfOperationCode(parameters: Pick<SDFParameters, 'operation' | 'hardCut' | 'hardEdge'>): number {
+  return parameters.operation === 'subtract' && parameters.hardCut ? 3 : parameters.operation === 'intersect' && parameters.hardEdge ? 4
+    : SDF_OPERATIONS.indexOf(parameters.operation);
 }
 
 function expandedBounds(shape: Shape, distance: number) {
@@ -238,7 +250,7 @@ function bentWhole(components: Shape[][], shapes: Shape[], context: THREE.Mesh[]
     return grownBy(a, k).clone().expandByScalar(reach).intersectsBox(b.bounds) || grownBy(b, k).intersectsBox(a.bounds.clone().expandByScalar(reach));
   };
   // Intersections always apply, an assembly's by its outermost assembly.
-  const always = (entry: Shape) => entry.assemblies?.length ? entry.assemblies[0].operation === 'intersect' : entry.operation === 2;
+  const always = (entry: Shape) => entry.assemblies?.length ? entry.assemblies[0].operation === 'intersect' : entry.operation === 2 || entry.operation === 4;
   const blocked = new Set<string>(), candidates: { component: Shape[]; members: Shape[]; key: string }[] = [];
   for (const component of components) {
     const additives = component.filter(solid), found = new Set(additives.map(entry => key(entry.mesh)));

@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Esper 0.1</title>
-    <!-- The tab's icon: a path that winds away to a star (public/favicon.svg). -->
+    <!-- The tab's icon: two forms blending into one, under a star (public/favicon.svg). -->
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -40,7 +40,7 @@
         <button id="screen-cut-polygon" type="button" aria-pressed="false" title="Click the corners of an outline on the screen to cut along the line of sight, with an editable negative polygon" disabled>Poly cut</button>
         <button id="screen-cut-slice" type="button" aria-pressed="false" title="Slice · While this is on, a cut separates instead of removing: both sides stay, as two pieces, and the new piece is selected to be moved away. The cut goes right through the form, so a slice is always complete." disabled>Slice</button>
         <button id="set-workplane" type="button" aria-label="Set Workplane" aria-pressed="false" title="Set Workplane · Click a mesh surface to place and orient the workplane" disabled>Plane</button>
-        <button id="draw-on-surface" type="button" aria-label="Draw on Surface" aria-pressed="false" title="Draw on surface · Press on a surface to put a shape there, turned to the surface; drag for its size · A shape picked in Create while this is on is the one drawn" disabled>On surface</button>
+        <button id="draw-on-surface" type="button" aria-label="Draw on Surface" aria-pressed="false" title="Draw on surface · Press on a surface to put a shape there, turned to the surface; drag for its size · A shape picked in Create while this is on is the one drawn · Centre or Base, beside the tool, sets whether its middle or its base is on the surface" disabled>On surface</button>
       </nav>
       <main id="viewport" aria-label="Interactive 3D modeling viewport">
         <div id="matrix-line" class="matrix-line" role="status" aria-live="polite" hidden></div>
@@ -68,8 +68,8 @@
     </div>
     <dialog id="project-sheet" class="workspace-sheet" aria-labelledby="project-sheet-title" hidden>
       <div class="sheet-heading"><h2 id="project-sheet-title">Project</h2><button type="button" data-close-sheet aria-label="Close Project">✕</button></div>
-      <div class="sheet-actions"><button id="open-project" type="button" title="Open an editable .esper project" disabled>Open project</button><button id="save-project" type="button" title="Save the editable scene, hierarchy, and SDF parameters" disabled>Save project</button><button id="import-stl" type="button" disabled>Import STL</button><button type="button" data-action-proxy="#export-stl" data-sheet-action>Export STL</button><button id="restore-project-recovery" type="button" title="Restore the last scene saved in this browser" hidden>Restore recovery</button><select id="project-versions" aria-label="Restore an earlier version saved in this browser" title="Earlier versions saved in this browser, a few minutes apart" hidden></select></div>
-      <input id="stl-file" type="file" accept=".stl,model/stl,application/sla" hidden />
+      <div class="sheet-actions"><button id="open-project" type="button" title="Open an editable .esper project" disabled>Open project</button><button id="save-project" type="button" title="Save the editable scene, hierarchy, and SDF parameters" disabled>Save project</button><button id="import-stl" type="button" title="Open a mesh file: STL, OBJ or 3MF. Only its shape comes in; colours and textures are left behind" disabled>Import STL, OBJ or 3MF</button><button type="button" data-action-proxy="#export-stl" data-sheet-action>Export STL</button><button id="restore-project-recovery" type="button" title="Restore the last scene saved in this browser" hidden>Restore recovery</button><select id="project-versions" aria-label="Restore an earlier version saved in this browser" title="Earlier versions saved in this browser, a few minutes apart" hidden></select></div>
+      <input id="stl-file" type="file" accept=".stl,model/stl,application/sla,.obj,model/obj,.3mf,model/3mf" hidden />
       <input id="project-file" type="file" accept=".esper,application/json" hidden />
     </dialog>
     <dialog id="create-sheet" class="workspace-sheet create-sheet" aria-labelledby="create-sheet-title" hidden>

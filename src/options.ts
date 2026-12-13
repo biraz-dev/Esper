@@ -155,6 +155,7 @@ export function createOptions(options: Options) {
         <label>Blend <input id="sdf-blend" type="number" min="0" max="1000" step="any" value="0.25" aria-label="SDF blend"></label>
         <label>Blend amount <input id="sdf-blend-slider" type="range" min="0" max="2" step="0.01" value="0.25" aria-label="SDF blend amount"></label>
         <small title="SDF objects merge with each other; ordinary meshes stay separate. Set both objects' Blend to 0 for a hard union.">Blend distance · 0 keeps a hard edge</small>
+        <label id="sdf-hard-edge-label" class="check" title="Keeps what is inside with no blend at the cut, even where the form blends: a Circle or Poly slice's plug comes out square and fits the hole in the other piece. A Blend set on it unticks it. Off unless ticked." hidden><input id="sdf-hard-edge" type="checkbox" aria-label="Hard edge: keep inside with no blend at the cut"> Hard edge</label>
         </div>
         <div id="sdf-primitive-options" class="option-fields" hidden>
           <h3>Shape</h3>
@@ -383,6 +384,18 @@ export function createOptions(options: Options) {
   sdfSlider.oninput = () => changeBlend(sdfSlider);
   sdfSlider.onchange = finishBlend;
   sdfSlider.onblur = finishBlend;
+  // Hard edge: a cutter set to Intersect keeps what is inside it with no
+  // blend at the cut (src/sdf.ts, docs/hard-edge-cutter.md). One edit for
+  // every such cutter selected.
+  const hardEdgeLabel = panel.querySelector<HTMLElement>('#sdf-hard-edge-label')!, hardEdge = panel.querySelector<HTMLInputElement>('#sdf-hard-edge')!;
+  const keepsInside = (targets: Mesh[]) => targets.length > 0 && targets.every(object => !isNull(object) && object.userData.sdf?.operation === 'intersect');
+  hardEdge.onchange = () => {
+    const targets = combineTargets();
+    if (!keepsInside(targets) || options.isBusy()) { sync(); return; }
+    finishBlend(); options.onStart();
+    for (const object of targets) options.onChange(object, { hardEdge: hardEdge.checked ? 1 : 0 });
+    options.onEnd(); sync();
+  };
   for (const button of sdfOperationButtons) button.onclick = () => {
     const targets = combineTargets();
     if (!targets.length || options.isBusy()) return;
@@ -603,6 +616,11 @@ export function createOptions(options: Options) {
       setValue(sdfSlider, String(blend));
     }
     setAttribute(sdfSlider, 'aria-valuetext', mixed ? 'Mixed values' : `${blend} scene units`);
+    const keeping = keepsInside(combined), hard = combined.filter(object => object.userData.sdf?.hardEdge === true).length;
+    setProperty(hardEdgeLabel, 'hidden', !keeping);
+    setProperty(hardEdge, 'disabled', options.isBusy() || !keeping);
+    setProperty(hardEdge, 'checked', keeping && hard === combined.length);
+    setProperty(hardEdge, 'indeterminate', keeping && hard > 0 && hard < combined.length);
     const titles = nulls
       ? ['An ordinary group: the SDFs inside it are solids', 'The SDFs inside it together cut the shapes around it', 'Keep only what lies inside the SDFs it holds',
         'Hollow the SDFs inside it: a wall of the thickness below stays, and its own cutters open it',

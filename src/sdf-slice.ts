@@ -5,6 +5,7 @@ import { cutSolidReaches, type ScreenCut } from './screen-cut';
 import type { SDFRunner } from './sdf-job';
 import { stitchTriangleSeams } from './mesh-seams';
 import { isObjectHidden } from './object-visibility';
+import { parentOf } from './hierarchy';
 import { inUpdatePass } from './update-pass';
 import { volumeSourcePositions } from './volume-source';
 import { DEFAULT_VOLUME_MEMORY_MB, normalizeVolumeSettings, volumeMemoryLimit } from './volume-types';
@@ -52,6 +53,55 @@ export function sliceTargets<T extends THREE.Mesh>(selected: readonly T[], objec
   const cutter = selected[selected.length - 1];
   return (selected.length > 1 ? selected.slice(0, -1) : objects.filter(mesh => isSDF(mesh) && mesh !== cutter))
     .filter(mesh => !isObjectHidden(mesh, objects));
+}
+
+/** Why a Slice of `selected` (the cutter last) is refused before anything
+ * is prepared, or null: a hidden cutter cuts nothing, as everywhere else,
+ * so it is named, whatever else is selected; and where every target
+ * selected beside the cutter is hidden, they are named, rather than the
+ * general words (validate, below) that say nothing of why. A shown target
+ * beside a hidden one is sliced as before, the hidden one taking no part. */
+export function sliceRefusal(selected: readonly THREE.Mesh[], objects: THREE.Mesh[]): string | null {
+  const cutter = selected[selected.length - 1];
+  if (!cutter) return null;
+  if (isObjectHidden(cutter, objects)) return `${hiddenWhere(cutter, objects)} is hidden, and a hidden cutter cuts nothing · Show it, or select a shown cutter last`;
+  const chosen = selected.slice(0, -1);
+  if (!chosen.length) {
+    // The cutter alone slices every other shape: all of them hidden, that is why nothing would be cut.
+    const others = objects.filter(mesh => isSDF(mesh) && mesh !== cutter);
+    return others.length && others.every(mesh => isObjectHidden(mesh, objects))
+      ? 'every other shape is hidden, and hidden shapes take no part · Show one to slice it' : null;
+  }
+  if (chosen.some(mesh => !isObjectHidden(mesh, objects))) return null;
+  const names = chosen.map(mesh => hiddenWhere(mesh, objects));
+  const listed = listNames(names);
+  return names.length === 1 ? `${listed} is hidden, and hidden shapes take no part · Show it to slice it`
+    : `${listed} are hidden, and hidden shapes take no part · Show them to slice them`;
+}
+
+/** The hidden targets a Slice of `selected` (the cutter last) leaves out
+ * beside shown ones, named for the line that says it is done, or null.
+ * Only those selected: with the cutter alone selected the whole scene is
+ * sliced, and the hidden shapes in it are not listed. */
+export function sliceLeftOut(selected: readonly THREE.Mesh[], objects: THREE.Mesh[]): string | null {
+  const names = selected.slice(0, -1).filter(mesh => isObjectHidden(mesh, objects)).map(mesh => hiddenWhere(mesh, objects));
+  if (!names.length) return null;
+  return `${listNames(names)} ${names.length === 1 ? 'is hidden and was' : 'are hidden and were'} left out`;
+}
+
+// "A", "A and B", "A, B and C".
+function listNames(names: string[]): string {
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+// A hidden object's name, with the closed group that hides it where its own eye is open.
+function hiddenWhere(mesh: THREE.Mesh, objects: THREE.Mesh[]): string {
+  const seen = new Set<THREE.Mesh>();
+  for (let current: THREE.Mesh | null = mesh; current && !seen.has(current); current = parentOf(current, objects)) {
+    if (current.userData.hidden === true) return current === mesh ? mesh.name : `${mesh.name} (in hidden ${current.name})`;
+    seen.add(current);
+  }
+  return mesh.name;
 }
 
 /** Whether a cut drawn on the screen (screen-cut.ts) parts `models`, the

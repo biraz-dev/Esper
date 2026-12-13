@@ -29,7 +29,8 @@ import { createOutliner } from './outliner';
 import { parentOf, reparent, withDescendants, reorderObject, dropFromList } from './hierarchy';
 import { isPanelNull, normalizePanelSDF, normalizeShellSDF, PANEL_JOINTS, sdfAddingSolids, sdfAssemblies, sdfAssemblyReaches, sdfAssemblyScope, sdfScopeGroups, sdfScopeReaches, sdfShells } from './sdf-scope';
 import { bendReach, panelDefaults, panelKeys, panelPieces, panelPlane, pieceCutters, pieceNames, planeCrosses, samePlane, type FieldAt } from './panel-cuts';
-import { downloadSTL, stlRefusal, stlSurfaces, stlTriangles, type STLSurface } from './stl';
+import { downloadSTL, stlSurfaces, stlTriangles, type STLSurface } from './stl';
+import { meshFileName, meshFileRefusal, meshFormat } from './mesh-import';
 import { createMeshMasterPanel } from './mesh-master-panel';
 import { createHollowerPanel } from './hollower-panel';
 import { bakeFailure, bakeTriangleRefusal, bakeVoxelSize, bakeWall, BAKE_WALL_VOXELS, formatLength, hollowVoxelSize, MESHER_LIMIT } from './hollower';
@@ -60,7 +61,7 @@ import { createPolygonEditor } from './polygon-editor';
 import { primitiveBounds, type ContourPoint } from './sdf-primitives';
 import { createAlignmentControls } from './alignment-controls';
 import { createScreenCut, cutSolidReaches, type CutShape } from './screen-cut';
-import { createSurfaceDraw } from './surface-draw';
+import { createSurfaceDraw, createSurfaceRestChoice, surfacePosition } from './surface-draw';
 import { leaveIsolationBehind, relinkCopies } from './object-copies';
 import { applyObjectVisibility, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects, isolateSelection, showAll, exitIsolation } from './object-visibility';
 import { createChannels } from './channels';
@@ -88,7 +89,7 @@ import { defaultShellWall, exportObjects, exportSDFSources, meshExportSDFs, shel
 import { modifierFit } from './object-extent';
 import { createWireOverlay, loadWire, nextWireDisplay, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
-import { convertSDFVolumes, DEFAULT_SDF, isSDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfBentWhole, sdfFieldAt, sdfFieldAtAsync, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
+import { convertSDFVolumes, DEFAULT_SDF, isSDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfBentWhole, sdfFieldAt, sdfFieldAtAsync, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfOperationCode, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
@@ -102,7 +103,7 @@ import { prepareVolumeConversion } from './volume-conversion';
 import { VOLUME_DETAIL_PRESETS, volumeDetailId } from './volume-quality';
 import { gridCountedAt, gridCounts, heldVolumeGrid, sourceShadedSmooth, sourceSmoothPieces, storedVolumeSettings, volumeCrisp, volumeDescriptor, volumeSourcePositions } from './volume-source';
 import { createVolumeTextures, crispKey } from './volume-textures';
-import { bakeSDFPiece, cutParts, sliceSDFAsync, sliceTargets } from './sdf-slice';
+import { bakeSDFPiece, cutParts, sliceLeftOut, sliceRefusal, sliceSDFAsync, sliceTargets } from './sdf-slice';
 import { setupSDFGuide, updateSDFGuide, colorSDFGuide, disposeSDFGuide, syncSDFGuidesShown, setSDFGuideRelease } from './sdf-guide';
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
@@ -1151,9 +1152,13 @@ async function main() {
   }
   async function cutSDF() {
     if (isInteracting() || !selected.length || !selected.every(isSDF)) return;
+    // (A hidden cutter cuts nothing; hidden targets take no part: said, and nothing touched.)
+    const refusal = sliceRefusal(selected, objects); if (refusal) { report(`Slice: ${refusal}`); return; }
     workplane.cancel(); finishDrawing();
     const cutter = selected[selected.length - 1];
     const targets = sliceTargets(selected, objects);
+    // (Selected hidden targets beside shown ones take no part, and the line says so.)
+    const leftOut = sliceLeftOut(selected, objects);
     const cutting = cuttingSDFs();
     const constraints = objects.filter(mesh => cutting.has(mesh) && mesh !== cutter && !targets.includes(mesh));
     slicing = true; setSceneBusy(true);
@@ -1185,7 +1190,7 @@ async function main() {
       for (const mesh of pieces) registerObject(mesh, false, mesh.name, false);
       updateObjectCount();
       modifiers.update(); selection.select(pieces); commitEdit();
-      report('Slice · Two independent mesh objects created · Undo restores the editable SDF sources');
+      report(`Slice · Two independent mesh objects created${leftOut ? ` · ${leftOut}` : ''} · Undo restores the editable SDF sources`);
     } catch (error) { report((error as Error)?.name === 'AbortError' ? 'Slice cancelled · Original objects preserved'
       : `Slice: ${error instanceof Error ? error.message : String(error)}`); }
     finally { slicing = false; setSceneBusy(false); }
@@ -1910,13 +1915,15 @@ async function main() {
         cancelFileRead = () => reject(Object.assign(new Error('Import cancelled'), { name: 'AbortError' }));
       });
       // Too large a file or too many triangles is told from its size and
-      // header, before a hundred megabytes of it are read.
-      const refusal = stlRefusal(file.size, await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]));
+      // header, before a hundred megabytes of it are read. An STL, an OBJ
+      // and a 3MF all become the same imported mesh, its surface only.
+      const format = meshFormat(file.name);
+      const refusal = meshFileRefusal(format, file.size, await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]));
       if (refusal) throw new Error(refusal);
       const bytes = await Promise.race([file.arrayBuffer(), cancelled]);
       cancelFileRead = undefined;
       if (version !== ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
-      const data = await meshWorker.import(bytes);
+      const { data, note } = await meshWorker.import(bytes, format);
       if (version !== ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
       const geometry = geometryFromMeshData(data);
       const material = modelMaterial();
@@ -1925,13 +1932,13 @@ async function main() {
       mesh.position.copy(workplane.position);
       mesh.quaternion.copy(workplane.orientation);
       history?.begin();
-      registerObject(mesh, false, file.name.replace(/\.stl$/i, '') || 'Imported STL');
+      registerObject(mesh, false, meshFileName(file.name) || `Imported ${format.toUpperCase()}`);
       commitEdit();
       frameDisplayed([mesh]);
-      status.textContent = `Imported ${file.name}`;
+      status.textContent = `Imported ${file.name}${note ? ` · ${note}` : ''}`;
       warmConversion();
     } catch (error) {
-      status.textContent = (error as Error)?.name === 'AbortError' ? 'STL import cancelled'
+      status.textContent = (error as Error)?.name === 'AbortError' ? 'Import cancelled'
         : `Unable to import: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
       fileInput.value = ''; // Allow choosing the same file again.
@@ -2392,7 +2399,7 @@ async function main() {
     if (walled) {
       const solids = sources.filter(model => normalizeSDF(model.userData.sdf).operation === 'union' && !held.has(model));
       const box = solids.reduce((all, model) => all.union(worldBounds(model)), new THREE.Box3());
-      const smooth = cuttersNear(spared, box).filter(cutter => { const cut = held.get(cutter)?.[0] ?? normalizeSDF(cutter.userData.sdf); return !cut.hardCut && cut.blend > 0; });
+      const smooth = cuttersNear(spared, box).filter(cutter => { const cut = held.get(cutter)?.[0] ?? normalizeSDF(cutter.userData.sdf); return !cut.hardCut && sdfOperationCode(cut) !== 4 && cut.blend > 0; });
       if (smooth.length) {
         const one = smooth.length === 1;
         return `${listed(smooth)} cut${one ? 's' : ''} this hollow form: select ${one ? 'it' : 'them'} too, so the cut is baked in (left cutting, ${one ? 'it' : 'they'} would eat into the baked wall)`;
@@ -2904,9 +2911,11 @@ async function main() {
       // the original in the hierarchy.
       // A line's copy is cut by the same box on the line's other side: a hard
       // cut too, so the two faces are the same plane whatever the form's
-      // blend. A circle's or a polygon's keeps what is inside it (Intersect,
-      // which follows the form's blend: square on a converted mesh, whose
-      // blend is none, rounded on a blended primitive).
+      // blend. A circle's or a polygon's keeps what is inside it (Intersect),
+      // with Hard edge ticked, so the plug is square like its hole and the two
+      // pieces add up to the form (the owner's word, 12 December; unticked,
+      // the plug follows the form's blend and is rounded on a blended
+      // primitive, falling short of its hole).
       if (sliceMode) {
         const entries = clipboardEntries([parent]), copies = placeCopies(entries);
         for (const entry of entries) entry.material.dispose();
@@ -2914,7 +2923,7 @@ async function main() {
         if (cut.shape === 'line') {
           twin.position.copy(mesh.position).addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion), -2 * cut.size);
           twin.userData.pivot = { position: [1, 0, 0], rotation: [0, 0, 0, 1] };
-        } else twin.userData.sdf = { ...twin.userData.sdf, operation: 'intersect' };
+        } else twin.userData.sdf = { ...twin.userData.sdf, operation: 'intersect', hardEdge: true };
         piece.userData.parentId = parent.userData.parentId ?? null;
         // A Field or lattice beside it that bends what was cut by name bends
         // its other side too, so that the two still meet (its copy bends the copy).
@@ -2974,27 +2983,33 @@ async function main() {
   window.addEventListener('blur', dropCutHold);
   // Draw on surface (surface-draw.ts): while its button is on, a press on a
   // surface puts the shape chosen there, turned to the surface (its +Y the
-  // surface's normal, as the workplane is set), its middle on the surface;
+  // surface's normal, as the workplane is set), its middle on the surface
+  // (Centre, the default) or its base on it (Base, chosen beside the tool);
   // the drag from the press sizes it. Beside what it was drawn on in the
   // hierarchy, so that it joins that form. A shape picked in Create while
   // the tool is out is the shape drawn, not one more at the origin.
   let drawShape: SDFShape = 'sphere';
   const drawButton = document.querySelector<HTMLButtonElement>('#draw-on-surface')!;
   const drawTiles = () => { for (const tile of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add-sdf]'))) if (tile.dataset.addSdf !== 'polygon') tile.setAttribute('aria-pressed', String(!!surfaceDraw?.active && tile.dataset.addSdf === drawShape)); };
-  const drawHint = () => `Draw on surface · SDF ${drawShape[0].toUpperCase()}${drawShape.slice(1)} · Press on a surface and drag for its size · A press on nothing turns the view · Create picks another shape · Escape puts the tool away`;
+  const surfaceRest = createSurfaceRestChoice({ container: document.querySelector('#tool-context'), report });
+  const drawHint = () => `Draw on surface · SDF ${drawShape[0].toUpperCase()}${drawShape.slice(1)}${surfaceRest.rest === 'base' ? ' · Base on the surface' : ''} · Press on a surface and drag for its size · A press on nothing turns the view · Create picks another shape · Escape puts the tool away`;
   function chooseDrawShape(shape: SDFShape) { drawShape = shape; drawTiles(); report(drawHint()); }
   surfaceDraw = createSurfaceDraw({ canvas: renderer.domElement, button: drawButton, getCamera: () => view.camera,
     surfaceAt: (x, y) => selection.surfaceAt(x, y),
     canStart: () => !isInteracting() && !placementActive(), setNavigation: view.setNavigationEnabled, report,
-    onActiveChange: active => { tools.setSuspended(gizmoSuspended()); drawTiles(); syncPalette(); invalidate(); if (active) report(drawHint()); },
+    onActiveChange: active => { surfaceRest.setShown(active); tools.setSuspended(gizmoSuspended()); drawTiles(); syncPalette(); invalidate(); if (active) report(drawHint()); },
     place: (frame, size, on) => {
       const before = [...selected], under = display.model(on) as ModelMesh;
       history?.begin();
       const mesh = newSDF(drawShape) as ModelMesh;
       mesh.userData.parentId = under?.userData.parentId ?? null;
-      mesh.position.copy(frame.position); mesh.quaternion.copy(frame.orientation); mesh.scale.setScalar(size);
+      // (Base: how far the shape's own box reaches below its middle, at size 1, lifted clear of the surface as it is sized.)
+      const rest = surfaceRest.rest, bottom = rest === 'base' ? primitiveBounds(mesh.userData.kind, mesh.userData.sdf).min.y : 0;
+      mesh.position.copy(surfacePosition(frame, size, bottom, rest)); mesh.quaternion.copy(frame.orientation); mesh.scale.setScalar(size);
       registerObject(mesh, false); modifiers.update();
-      const sized = (value: number) => { mesh.scale.setScalar(value); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate(); };
+      const sized = (value: number) => {
+        mesh.scale.setScalar(value); mesh.position.copy(surfacePosition(frame, value, bottom, rest)); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate();
+      };
       return {
         resize: sized,
         commit: value => {
@@ -3113,8 +3128,10 @@ async function main() {
       }
       else if (isSDF(mesh)) {
         const operation = patch.operation === undefined ? mesh.userData.sdf?.operation : SDF_OPERATIONS[patch.operation];
+        // A Blend set on a cutter is what it asks for: it clears a hard cut, and unticks Hard edge.
         mesh.userData.sdf = normalizeSDF({ ...mesh.userData.sdf, ...patch, operation,
-          ...(patch.blend !== undefined ? { hardCut: false } : {}) });
+          ...(patch.hardEdge !== undefined ? { hardEdge: !!patch.hardEdge } : {}),
+          ...(patch.blend !== undefined ? { hardCut: false, hardEdge: false } : {}) });
         updateSDFGuide(mesh); colorSDFGuide(mesh, selected.some(object => object === mesh), mesh === selected[selected.length - 1]);
       }
       else if (isLocator(mesh) && ['operation', 'blend', 'wall', 'joint', 'key', 'spacing', 'clearance'].some(key => patch[key] !== undefined)) {

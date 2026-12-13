@@ -115,6 +115,19 @@ test('mesh worker waits for readiness, transfers only snapshots, and reuses comp
   } finally { runner.dispose(); }
 });
 
+test('an OBJ or a 3MF goes to the worker with its kind, and what was done to its size comes back', async () => {
+  const { runner, workers } = await harness();
+  try {
+    const bytes = new ArrayBuffer(6), pending = runner.import(bytes, '3mf'); workers[0].emit({ type: 'ready' });
+    const request = workers[0].messages[0]; assert.equal(request.task.kind, 'import'); assert.equal(request.task.format, '3mf');
+    assert.equal(bytes.byteLength, 0, 'the file moves to the worker');
+    workers[0].emit({ type: 'result', id: request.id, data: data(), note: 'converted from inches to millimetres' });
+    assert.deepEqual(await pending, { data: data(), note: 'converted from inches to millimetres' });
+    const plain = runner.import(new ArrayBuffer(4)), next = workers[0].messages[1]; assert.equal(next.task.format, 'stl');
+    workers[0].emit({ type: 'result', id: next.id, data: data() }); assert.deepEqual(await plain, { data: data() });
+  } finally { runner.dispose(); }
+});
+
 test('Export STL\'s surfaces move to the worker, and its file comes back', async () => {
   const { runner, workers } = await harness();
   try {
@@ -144,7 +157,7 @@ test('cancellation terminates CPU work immediately and stale replies cannot comm
     const newer = runner.import(new ArrayBuffer(4)); workers[1].emit({ type: 'ready' });
     workers[0].emit({ type: 'result', id: staleId, data: data(), report: { closed: true } });
     const current = workers[1].messages[0]; workers[1].emit({ type: 'result', id: current.id, data: data() });
-    assert.deepEqual(await newer, data());
+    assert.deepEqual(await newer, { data: data() });
   } finally { runner.dispose(); }
 });
 
