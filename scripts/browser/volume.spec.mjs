@@ -124,6 +124,8 @@ test('NanoVDB worker: original STL → Field → Boolean cut → finer exported 
   const editPreview = await measure(page, () => edit(page, 'field-sz', .5));
   await clickControl(page, '[data-add-sdf=cube]'); await settled(page);
   await edit(page, 'sdf-blend', 0); await clickControl(page, '#sdf-subtract'); await settled(page);
+  // (The box as one was made before Esper was millimetres, 2/√3 a side; a new one is 30.)
+  for (const side of ['width', 'height', 'depth']) await edit(page, `sdf-${side}`, 2 / Math.sqrt(3));
   const scale = 10 * Math.sqrt(3);
   for (const axis of ['x', 'y', 'z']) await edit(page, `channel-s${axis}`, scale);
   await edit(page, 'channel-px', 11.5);
@@ -238,7 +240,9 @@ test('a thin shape beside a converted form exports, and one too thin is refused 
   // refused as over its memory budget, whatever the detail or the allowance.
   await clickControl(page, '[data-add-sdf=cube]'); await settled(page);
   await edit(page, 'sdf-blend', 0);
+  // (The box as one was made before Esper was millimetres, 2/√3 a side; a new one is 30.)
   const side = 2 / Math.sqrt(3);
+  for (const name of ['width', 'height', 'depth']) await edit(page, `sdf-${name}`, side);
   await edit(page, 'channel-sx', .35 / side);
   const cube = await page.locator('#object-list button[data-object-id][aria-pressed=true]').getAttribute('data-object-id');
   await key(page, 'Control+a');
@@ -252,7 +256,7 @@ test('a thin shape beside a converted form exports, and one too thin is refused 
   await edit(page, 'channel-sx', .05 / side);
   await key(page, 'Control+a');
   await clickControl(page, '#export-stl');
-  await expect(page.locator('#status')).toHaveText(/^Unable to export: \S.* is only 0\.05 \w+ across its thinnest side: beside Volume box a shape needs about 0\.\d+ \w+ or more to be meshed\. Make it thicker \(it can sink into the form\), or hide it to go on without it\.$/, { timeout: 120_000 });
+  await expect(page.locator('#status')).toHaveText(/^Unable to export: \S.* is only 0\.05 mm across its thinnest side: beside Volume box a shape needs about 0\.\d+ mm or more to be meshed\. Make it thicker \(it can sink into the form\), or hide it to go on without it\.$/, { timeout: 120_000 });
   await expect(page.locator('#status')).not.toContainText(/MiB|budget|RAM/);
   expect(errors).toEqual([]);
 });

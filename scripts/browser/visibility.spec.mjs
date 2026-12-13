@@ -172,12 +172,13 @@ test('isolating an overlapping SDF keeps its complete displayed surface; a hidde
 test('an isolated instance stays visible while its hidden SDF source continues updating its displayed geometry', async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   await start(page, true); await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await clickControl(page, '#add-instance'); await idle(page); await edit(page, 'channel-px', 3);
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  await clickControl(page, '#add-instance'); await idle(page); await edit(page, 'channel-px', 75);
   await clickControl(page, '#isolate-selection'); await idle(page); await front(page);
   await expect(row(page, 'SDF Sphere 1')).toHaveAttribute('data-visible', 'false');
   await expect(row(page, 'Instance 1')).toHaveAttribute('data-visible', 'true');
   const before = await surfacePixels(page); expect(before.span).toBeGreaterThan(100);
-  await row(page, 'SDF Sphere 1').click(); await edit(page, 'sdf-radius', 1.35); await row(page, 'Instance 1').click(); await idle(page);
+  await row(page, 'SDF Sphere 1').click(); await edit(page, 'sdf-radius', 33.75); await row(page, 'Instance 1').click(); await idle(page);
   const after = await surfacePixels(page);
   expect(after.span, 'The visible linked mesh must grow when its hidden source changes').toBeGreaterThan(before.span * 1.2);
   await page.screenshot({ path: testInfo.outputPath('isolated-instance.png') });

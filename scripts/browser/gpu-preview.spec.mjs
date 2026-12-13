@@ -137,20 +137,22 @@ async function liftLattice(page, y) {
 }
 // Scenes the preview draws: each is dragged, and what the preview draws then
 // is compared with the finished mesh after release.
+// (In millimetres: every length 25 times the plain units these scenes were written in; the shapes at the sizes
+// a new one is made, 50 mm across.)
 const scenes = {
   'a cube and a blended sphere': async page => {
     await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
-    await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', .9);
+    await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', 22.5);
   },
   'a gold sphere blended into a white cube': async page => {
     await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
-    await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', .9);
+    await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', 22.5);
     await page.locator('.floating-shortcut[data-command="material-gold"]').click(); await idle(page);
   },
-  'a bevelled cube': async page => { await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit(page, 'sdf-bevel', .2); },
+  'a bevelled cube': async page => { await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit(page, 'sdf-bevel', 5); },
   'a swept, bevelled cone': async page => {
     await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page);
-    await edit(page, 'sdf-topRadius', .35); await edit(page, 'sdf-bottomRadius', .9); await edit(page, 'sdf-bevel', .08); await edit(page, 'sdf-sweep', 240);
+    await edit(page, 'sdf-topRadius', 8.75); await edit(page, 'sdf-bottomRadius', 22.5); await edit(page, 'sdf-bevel', 2); await edit(page, 'sdf-sweep', 240);
   },
   'a swept torus': async page => {
     await clickControl(page, '[data-add-sdf=torus]'); await idle(page); await edit(page, 'sdf-sweep', 270);
@@ -161,15 +163,15 @@ const scenes = {
     await clickControl(page, '[data-add-sdf=polygon]');
     for (const [dx, dy] of [[-120, -60], [110, -90], [140, 70], [-60, 100]]) await page.mouse.click(cx + dx, cy + dy);
     await page.keyboard.press('Enter'); await idle(page);
-    await edit(page, 'sdf-height', .8); await edit(page, 'sdf-bevel', .05);
+    await edit(page, 'sdf-height', 20); await edit(page, 'sdf-bevel', 1.25);
   },
   'a sphere cut by a subtracting group of two boxes': async page => {
     await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'sdf-blend', 0);
     await clickControl(page, '[data-add=null]'); await idle(page); await clickControl(page, '#sdf-subtract'); await idle(page);
-    for (const x of [-.6, .6]) {
+    for (const x of [-15, 15]) {
       await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
-      await edit(page, 'sdf-width', .8); await edit(page, 'sdf-height', .8); await edit(page, 'sdf-depth', 3);
-      await edit(page, 'channel-px', x); await edit(page, 'channel-py', .9); await edit(page, 'sdf-blend', 0);
+      await edit(page, 'sdf-width', 20); await edit(page, 'sdf-height', 20); await edit(page, 'sdf-depth', 75);
+      await edit(page, 'channel-px', x); await edit(page, 'channel-py', 22.5); await edit(page, 'sdf-blend', 0);
     }
     await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Cube 2').click({ modifiers: ['Shift'] });
     await row(page, 'Null 1').click({ modifiers: ['Shift'] }); await key(page, 'p');
@@ -177,7 +179,7 @@ const scenes = {
   },
   'a sphere with a subtracting cylinder': async page => {
     await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page); await clickControl(page, '#sdf-subtract'); await idle(page);
-    await edit(page, 'channel-px', .7);
+    await edit(page, 'channel-px', 17.5);
     await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
   },
   // A shell (Shell Selection): the sphere hollowed to a wall, opened by a
@@ -186,7 +188,7 @@ const scenes = {
     await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
     await command(page, 'Shell Selection');
     await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page); await clickControl(page, '#sdf-subtract'); await idle(page);
-    await edit(page, 'channel-px', .8); await edit(page, 'channel-rz', 90);
+    await edit(page, 'channel-px', 20); await edit(page, 'channel-rz', 90);
     await row(page, 'SDF Sphere 1').click(); await idle(page);
   },
   // The same with the sphere squashed: an ellipsoid, whose distance has no
@@ -197,26 +199,26 @@ const scenes = {
     await edit(page, 'channel-sx', 1.4); await edit(page, 'channel-sy', .7);
     await command(page, 'Shell Selection');
     await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page); await clickControl(page, '#sdf-subtract'); await idle(page);
-    await edit(page, 'channel-px', 1.1); await edit(page, 'channel-rz', 90);
+    await edit(page, 'channel-px', 27.5); await edit(page, 'channel-rz', 90);
     await row(page, 'SDF Sphere 1').click(); await idle(page);
   },
   // Bent shapes (src/sdf-warp.ts): the whole group bent by its lattice, a
   // lattice on one shape of two that blend, and a Field.
   'a sphere bent by its lattice': async page => {
     await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-    await clickControl(page, '#add-lattice'); await idle(page); await liftLattice(page, 1.6);
+    await clickControl(page, '#add-lattice'); await idle(page); await liftLattice(page, 40);
     await row(page, 'SDF Sphere 1').click(); await idle(page);
   },
   'a cube blended with a sphere its lattice bends': async page => {
     await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
-    await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', .9);
-    await clickControl(page, '#add-lattice'); await idle(page); await liftLattice(page, 1.4);
+    await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', 22.5);
+    await clickControl(page, '#add-lattice'); await idle(page); await liftLattice(page, 35);
     await row(page, 'SDF Cube 1').click(); await idle(page);
   },
   'a cube pushed and turned by a Field': async page => {
     await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
     await clickControl(page, '#add-field'); await idle(page);
-    await edit(page, 'field-ty', .35); await edit(page, 'field-ry', 30);
+    await edit(page, 'field-ty', 8.75); await edit(page, 'field-ry', 30);
     await row(page, 'SDF Cube 1').click(); await idle(page);
   },
 };
@@ -648,16 +650,17 @@ test.describe('with no choice stored', () => {
   test('a hard cut across a hollow converted mesh draws a flat rim, crisp to its edges', async ({ page }, testInfo) => {
     test.setTimeout(300_000);
     await start(page, false);
-    await page.locator('#stl-file').setInputFiles({ name: 'Dense sphere.stl', mimeType: 'model/stl', buffer: binarySTL(icosphereTriangles(1, 5)) });
+    // (In millimetres: a ball 50 across, and every length here 25 times the plain units it was written in.)
+    await page.locator('#stl-file').setInputFiles({ name: 'Dense sphere.stl', mimeType: 'model/stl', buffer: binarySTL(icosphereTriangles(25, 5)) });
     await idle(page);
     await convert(page);
-    // (A wall of 0.08: less than four of the ball's voxels.)
-    await edit(page, 'sdf-shell-wall', 0.08);
-    // A cube turned 45 degrees about X, its lower face 0.3 from the ball's middle, facing up and toward the
-    // front view: set to subtract, with no blend, a hard cut.
+    // (A wall of 2: less than four of the ball's voxels.)
+    await edit(page, 'sdf-shell-wall', 2);
+    // A cube (30 a side, as a new one is) four times as large, turned 45 degrees about X, its lower face 7.5 from
+    // the ball's middle, facing up and toward the front view: set to subtract, with no blend, a hard cut.
     await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
     for (const axis of ['x', 'y', 'z']) await edit(page, `channel-s${axis}`, 4);
-    const out = (0.3 + 4 / Math.sqrt(3)) * Math.SQRT1_2;
+    const out = (7.5 + 4 * 30 / 2) * Math.SQRT1_2;
     await edit(page, 'channel-rx', 45); await edit(page, 'channel-py', out); await edit(page, 'channel-pz', out);
     await clickControl(page, '#sdf-subtract'); await idle(page);
     await edit(page, 'sdf-blend', 0);
@@ -725,14 +728,15 @@ test.describe('with no choice stored', () => {
     // and 305 to 376 s on the next ones, with the picture right each time. The owner's decision, 2026-11-18.)
     test.setTimeout(480_000);
     await start(page, false);
-    await page.locator('#stl-file').setInputFiles({ name: 'Block.stl', mimeType: 'model/stl', buffer: binarySTL(boxTriangles(2, 2, 2)) });
+    // (In millimetres: a block 50 across, and every length here 25 times the plain units it was written in.)
+    await page.locator('#stl-file').setInputFiles({ name: 'Block.stl', mimeType: 'model/stl', buffer: binarySTL(boxTriangles(50, 50, 50)) });
     await idle(page);
     await convert(page);
-    await edit(page, 'sdf-shell-wall', 0.12);
-    // The cut of the test above: a plane 0.3 from the block's middle, facing up and toward the front view.
+    await edit(page, 'sdf-shell-wall', 3);
+    // The cut of the test above: a plane 7.5 from the block's middle, facing up and toward the front view.
     await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
     for (const axis of ['x', 'y', 'z']) await edit(page, `channel-s${axis}`, 4);
-    const out = (0.3 + 4 / Math.sqrt(3)) * Math.SQRT1_2;
+    const out = (7.5 + 4 * 30 / 2) * Math.SQRT1_2;
     await edit(page, 'channel-rx', 45); await edit(page, 'channel-py', out); await edit(page, 'channel-pz', out);
     await clickControl(page, '#sdf-subtract'); await idle(page);
     await edit(page, 'sdf-blend', 0);
@@ -788,7 +792,8 @@ test.describe('with no choice stored', () => {
     await start(page, false);
     await pure(page, true);
     await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-    await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', 1.2);
+    // (In millimetres: 25 times the plain units this scene was written in.)
+    await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', 30);
     await closeWorkspaceSheets(page);
     await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click'); await key(page, 'Control+a'); await key(page, 'f');
     await row(page, 'SDF Sphere 2').first().click(); await idle(page);
@@ -918,13 +923,13 @@ test('a click picks a shape where the GPU draws it, at once after a move, and th
   const at = point => page.mouse.click(box.x + point.x, box.y + point.y);
   const decided = () => canvas(page).getAttribute('data-pick');
   const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  // Where it is (its outline: it is the active object), and where it goes, 2.2 to the right (its radius is 1).
+  // Where it is (its outline: it is the active object), and where it goes, 55 mm to the right (its radius is 25).
   const before = await outlined(page, await canvas(page).screenshot());
   const radius = before.radius, after = { x: before.x + 2.2 * radius, y: before.y };
   expect(after.x + radius / 2, 'it stays in view').toBeLessThan(box.width);
   await expect(sphere, 'selected as it was made').toHaveAttribute('aria-pressed', 'true');
   // Over two of its radii to the right, without waiting for its mesh.
-  const field = await revealControl(page, '#channel-px'); await field.fill('2.2'); await field.press('Enter');
+  const field = await revealControl(page, '#channel-px'); await field.fill('55'); await field.press('Enter');
   await frames();
   await at(before);
   await expect(sphere, 'nothing where it was').toHaveAttribute('aria-pressed', 'false');
@@ -1008,12 +1013,13 @@ test('the GPU draws cut edges with no pixel lighter than the surface beside them
   test.setTimeout(480_000);
   await start(page, false);
   await pure(page, true);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'sdf-blend', .5);
-  for (const [x, y, size] of [[.3, 1.2, .75], [.5, 2.1, .5]]) {
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'sdf-blend', 12.5);
+  for (const [x, y, size] of [[7.5, 30, .75], [12.5, 52.5, .5]]) {
     await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
     await edit(page, 'channel-py', y); await edit(page, 'channel-px', x);
     for (const axis of ['x', 'y', 'z']) await edit(page, `channel-s${axis}`, size);
-    await edit(page, 'sdf-blend', .5);
+    await edit(page, 'sdf-blend', 12.5);
   }
   await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click'); await idle(page);
   await command(page, 'Frame All');
@@ -1068,7 +1074,8 @@ test('shapes the GPU draws are not meshed, unless a command or Stats reads their
   const before = await jobs();
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await edit(page, 'channel-px', .9); await edit(page, 'channel-py', 1.5); await edit(page, 'sdf-blend', .3);
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  await edit(page, 'channel-px', 22.5); await edit(page, 'channel-py', 37.5); await edit(page, 'sdf-blend', 7.5);
   await expect.poll(() => previews(page), 'drawn on the GPU').toBe('1');
   const release = await hold(page); await release();
   expect(await jobs(), 'made, moved, blended and dragged: nothing meshed').toBe(before);
@@ -1087,11 +1094,11 @@ test('shapes the GPU draws are not meshed, unless a command or Stats reads their
   await expect.poll(async () => Number((await triangles.textContent()).replace(/\D/g, '')), 'its triangles counted').toBeGreaterThan(0);
   await clickControl(page, '#hud-toggle'); await closeWorkspaceSheets(page); await idle(page);
   const closed = await jobs();
-  await edit(page, 'channel-pz', .4);
+  await edit(page, 'channel-pz', 10);
   expect(await jobs(), 'closed again: moved, nothing meshed').toBe(closed);
   // Drawn as meshes, they are meshed again as they change.
   await pure(page, false);
-  await edit(page, 'channel-pz', .6);
+  await edit(page, 'channel-pz', 15);
   expect(await jobs(), 'as meshes').toBeGreaterThan(closed);
 });
 
@@ -1145,16 +1152,17 @@ test('a form of twenty shapes is drawn on the GPU as its finished mesh shows it,
   test.setTimeout(600_000);
   await start(page, false);
   // Fourteen blended balls in two rows, and six cylinders cutting through them.
+  // (In millimetres: 25 times the plain units this scene was written in.)
   for (let i = 0; i < 14; i++) {
     await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
     for (const axis of ['x', 'y', 'z']) await edit(page, `channel-s${axis}`, 0.45);
-    await edit(page, 'channel-px', (i % 7 - 3) * 0.6); await edit(page, 'channel-py', i < 7 ? 0 : 0.6);
+    await edit(page, 'channel-px', (i % 7 - 3) * 15); await edit(page, 'channel-py', i < 7 ? 0 : 15);
   }
   for (let i = 0; i < 6; i++) {
     await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page);
     await edit(page, 'channel-sx', 0.15); await edit(page, 'channel-sy', 0.15); await edit(page, 'channel-sz', 2);
     await edit(page, 'channel-rx', 90);
-    await edit(page, 'channel-px', (i - 2.5) * 0.6); await edit(page, 'channel-py', 0.3);
+    await edit(page, 'channel-px', (i - 2.5) * 15); await edit(page, 'channel-py', 7.5);
     await clickControl(page, '#sdf-subtract'); await idle(page);
   }
   await closeWorkspaceSheets(page);
@@ -1544,8 +1552,9 @@ test('a converted mesh is drawn the same within its tighter boxes as within its 
   test.setTimeout(600_000);
   await start(page, false);
   // A head with two ears standing off it: three closed shells in one mesh, filling little of its box.
-  const ear = x => Array.from(icosphereTriangles(.3, 3), (value, i) => value + (i % 3 === 0 ? x : i % 3 === 1 ? .2 : 0));
-  await page.locator('#stl-file').setInputFiles({ name: 'Head.stl', mimeType: 'model/stl', buffer: binarySTL(Float32Array.from([...icosphereTriangles(1, 4), ...ear(-1.5), ...ear(1.5)])) });
+  // (In millimetres: a head 50 across, and every length here 25 times the plain units it was written in.)
+  const ear = x => Array.from(icosphereTriangles(7.5, 3), (value, i) => value + (i % 3 === 0 ? x : i % 3 === 1 ? 5 : 0));
+  await page.locator('#stl-file').setInputFiles({ name: 'Head.stl', mimeType: 'model/stl', buffer: binarySTL(Float32Array.from([...icosphereTriangles(25, 4), ...ear(-37.5), ...ear(37.5)])) });
   await idle(page); await convert(page); await closeWorkspaceSheets(page);
   await pure(page, true);
   const viewport = page.locator('#viewport'), tight = page.locator('#settings-tight-volumes');
@@ -1616,13 +1625,13 @@ test('a converted mesh is drawn the same within its tighter boxes as within its 
   await same('a head with ears, from the right', 'Right');
   // Blended into a live sphere above it.
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await edit(page, 'channel-py', 1.3); await edit(page, 'channel-sx', .5); await edit(page, 'channel-sy', .5); await edit(page, 'channel-sz', .5);
-  await edit(page, 'sdf-blend', .5);
+  await edit(page, 'channel-py', 32.5); await edit(page, 'channel-sx', .5); await edit(page, 'channel-sy', .5); await edit(page, 'channel-sz', .5);
+  await edit(page, 'sdf-blend', 12.5);
   await same('a head with ears blended into a sphere', 'Front');
   // The same sphere cutting into its face instead.
   await row(page, 'SDF Sphere 1').click(); await idle(page);
   await clickControl(page, '#sdf-subtract'); await idle(page);
-  await edit(page, 'channel-py', 0); await edit(page, 'channel-pz', 1);
+  await edit(page, 'channel-py', 0); await edit(page, 'channel-pz', 25);
   await same('a head with ears cut by a sphere', 'Front');
   // Stats says how many boxes are in use, or that they are off.
   if (!await page.locator('#hud-performance').isVisible()) await clickControl(page, '#hud-toggle');
@@ -2013,8 +2022,9 @@ test('the pure SDF display casts shadows on the floor from the matcap\'s light, 
   test.setTimeout(300_000);
   await start(page, false);
   await pure(page, true);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-py', 1.6);
-  await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit(page, 'channel-px', 2.2); await edit(page, 'channel-py', .6);
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-py', 40);
+  await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit(page, 'channel-px', 55); await edit(page, 'channel-py', 15);
   await command(page, 'Frame All');
   const rect = await canvas(page).boundingBox();
   await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -2092,7 +2102,8 @@ test('a shadow in a hollow fades in from its rim without a band; a key without l
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
   await command(page, 'Shell Selection');
   await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page); await clickControl(page, '#sdf-subtract'); await idle(page);
-  await edit(page, 'channel-rx', 90); await edit(page, 'channel-pz', .95);
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  await edit(page, 'channel-rx', 90); await edit(page, 'channel-pz', 23.75);
   await closeWorkspaceSheets(page);
   await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click'); await idle(page);
   await command(page, 'Frame All');
@@ -2168,8 +2179,9 @@ test('Render shows the viewport as an antialiased render, its passes one by one'
   test.setTimeout(600_000);
   await start(page, false);
   await pure(page, true);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-py', 1.6);
-  await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit(page, 'channel-px', 2.2); await edit(page, 'channel-py', .6);
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-py', 40);
+  await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit(page, 'channel-px', 55); await edit(page, 'channel-py', 15);
   await command(page, 'Frame All');
   const rect = await canvas(page).boundingBox();
   await page.mouse.click(rect.x + 30, rect.y + rect.height - 30); await idle(page);
@@ -2285,8 +2297,9 @@ test('a render\'s backdrop stands behind the beauty with the floor\'s shadow on 
   test.setTimeout(400_000);
   await start(page, false);
   await pure(page, true);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-py', 1.6);
-  await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit(page, 'channel-px', 2.2); await edit(page, 'channel-py', .6);
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-py', 40);
+  await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit(page, 'channel-px', 55); await edit(page, 'channel-py', 15);
   await command(page, 'Frame All');
   const rect = await canvas(page).boundingBox();
   await page.mouse.click(rect.x + 30, rect.y + rect.height - 30); await idle(page);

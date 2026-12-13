@@ -115,7 +115,8 @@ test('SDF workers, Boolean modes, resolution, decimation, and STL export work to
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page); await edit(page, 'sdf-blend', 0);
   const original = stlVolume(await download(page, '#export-stl'));
   await clickControl(page, '[data-add-sdf=cube]'); await settled(page);
-  await edit(page, 'sdf-blend', 0); await edit(page, 'channel-px', .6);
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  await edit(page, 'sdf-blend', 0); await edit(page, 'channel-px', 15);
   await clickControl(page, '#sdf-subtract'); await settled(page);
   await row(page, 'SDF Sphere 1').click();
   const negative = stlVolume(await download(page, '#export-stl'));
@@ -127,9 +128,9 @@ test('SDF workers, Boolean modes, resolution, decimation, and STL export work to
   await row(page, 'SDF Sphere 1').click();
   const intersection = stlVolume(await download(page, '#export-stl'));
   expect(intersection).toBeGreaterThan(0); expect(intersection).toBeLessThan(original);
-  await row(page, 'SDF Cube 1').click(); await edit(page, 'channel-px', 4);
+  await row(page, 'SDF Cube 1').click(); await edit(page, 'channel-px', 100);
   await expect.poll(() => triangleCount(page)).toBe(0);
-  await edit(page, 'channel-px', .6); await clickControl(page, '#sdf-union'); await settled(page);
+  await edit(page, 'channel-px', 15); await clickControl(page, '#sdf-union'); await settled(page);
   // Exercise simplification within its bounded triangle budget. The finer
   // default now starts at Medium; High can legitimately reach that budget.
   await clickControl(page, '#sdf-resolution-down'); await settled(page);
@@ -148,14 +149,15 @@ test('Slice produces independent meshes and undo restores editable SDF sources',
   await start(page); await key(page, 'Control+a'); await key(page, 'Delete');
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page); await edit(page, 'sdf-blend', 0);
   await clickControl(page, '[data-add-sdf=cube]'); await settled(page); await edit(page, 'sdf-blend', 0);
-  await edit(page, 'channel-sx', 5); await edit(page, 'channel-sy', 5); await edit(page, 'channel-pz', .6);
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  await edit(page, 'channel-sx', 5); await edit(page, 'channel-sy', 5); await edit(page, 'channel-pz', 15);
   await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] });
   await clickControl(page, '#sdf-slice'); await settled(page);
   await expect(page.locator('#object-count')).toHaveText('2 objects');
   await row(page, 'SDF Sphere 1 · outside').click(); const outside = await download(page, '#export-stl');
   await row(page, 'SDF Sphere 1 · inside').click(); const inside = await download(page, '#export-stl');
-  expect(stlVolume(outside)).toBeGreaterThan(1); expect(stlVolume(inside)).toBeGreaterThan(1);
-  await row(page, 'SDF Sphere 1 · outside').click(); await edit(page, 'channel-px', 3);
+  expect(stlVolume(outside)).toBeGreaterThan(25 ** 3); expect(stlVolume(inside)).toBeGreaterThan(25 ** 3);
+  await row(page, 'SDF Sphere 1 · outside').click(); await edit(page, 'channel-px', 75);
   await row(page, 'SDF Sphere 1 · inside').click(); expect(await download(page, '#export-stl')).toEqual(inside);
   await key(page, 'Control+z'); await key(page, 'Control+z');
   await expect(row(page, 'SDF Cube 1')).toBeVisible(); await expect(row(page, 'SDF Sphere 1')).toBeVisible();
@@ -215,6 +217,7 @@ test('standalone preview keeps modeling available when the browser blocks worker
   await start(page, './esper-preview.html');
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
   expect(await triangleCount(page)).toBeGreaterThan(0);
-  await edit(page, 'channel-px', 1);
-  expect(stlVolume(await download(page, '#export-stl'))).toBeGreaterThan(4);
+  // (In millimetres: a new ball 50 across, its volume 25³ times the plain units' it was.)
+  await edit(page, 'channel-px', 25);
+  expect(stlVolume(await download(page, '#export-stl'))).toBeGreaterThan(4 * 25 ** 3);
 });

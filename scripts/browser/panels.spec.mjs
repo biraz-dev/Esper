@@ -70,9 +70,9 @@ test('a shelled sphere cut by a Panel cut makes two panels with keys; Undo bring
   await expect(page.locator('#sdf-panel')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#panel-joint-keys')).toHaveAttribute('aria-pressed', 'true');
   for (const id of ['panel-key', 'panel-spacing', 'panel-clearance']) expect(Number(await (await revealControl(page, `#${id}`)).inputValue())).toBeGreaterThan(0);
-  await edit(page, 'channel-py', 0.1);
-  await edit(page, 'panel-key', 0.06);
-  await edit(page, 'panel-spacing', 0.5);
+  await edit(page, 'channel-py', 2.5);
+  await edit(page, 'panel-key', 1.5);
+  await edit(page, 'panel-spacing', 12.5);
   await clickControl(page, '#make-panels');
   await expect(page.locator('#status')).toContainText('Make Panels · 2 panels', { timeout: 240_000 });
   await settled(page);
@@ -101,10 +101,10 @@ test('a Butt joint makes flat panels; Make Panels says why when there is nothing
   await clickControl(page, '[data-add-sdf=cube]'); await settled(page);
   await clickControl(page, '#add-panel-cut'); await settled(page);
   // Moved off the form, it cuts nothing.
-  await edit(page, 'channel-py', 3);
+  await edit(page, 'channel-py', 75);
   await clickControl(page, '#make-panels');
   await expect(page.locator('#status')).toContainText('do not cross the form', { timeout: 120_000 });
-  await edit(page, 'channel-py', 0.2);
+  await edit(page, 'channel-py', 5);
   await edit(page, 'channel-rz', 30);
   await clickControl(page, '#panel-joint-butt'); await settled(page);
   await expect(page.locator('#panel-key')).toBeDisabled();

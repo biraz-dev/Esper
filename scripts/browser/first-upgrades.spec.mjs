@@ -77,8 +77,9 @@ for (const [name, button, countField] of [['Radial', '#add-radial', '#radial-cou
     const repeated = closedStatistics(await download(page, '#export-stl'));
     expect(repeated.triangles / before.triangles).toBeCloseTo(8, 1);
     expect(repeated.signedVolume / before.signedVolume).toBeCloseTo(8, 2);
-    expect(repeated.dimensions[0]).toBeGreaterThan(5.9); expect(repeated.dimensions[2]).toBeGreaterThan(5.9);
-    expect(repeated.dimensions[1]).toBeCloseTo(2, 2);
+    // (In millimetres: a new ball 50 across, so 25 times the plain units these were.)
+    expect(repeated.dimensions[0]).toBeGreaterThan(25 * 5.9); expect(repeated.dimensions[2]).toBeGreaterThan(25 * 5.9);
+    expect(Math.abs(repeated.dimensions[1] - 50)).toBeLessThan(25 * .005);
     await expect(page.locator('#sdf-resolution')).toHaveText('Medium');
     const saved = await download(page, '#save-project'), document = JSON.parse(saved.toString());
     const source = object(document, 'SDF Sphere 1'), array = object(document, `${name} 1`);
@@ -124,18 +125,19 @@ test('Drop to floor measures visible surfaces while carrying hidden child transf
 
 test('a Field on one blended SDF operand exports a watertight solid that can convert back to SDF', async ({ page }) => {
   test.setTimeout(300_000); await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', -.333);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', .42);
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', -8.325);
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', 10.5);
   await key(page, 'Control+a');
   const baseline = closedStatistics(await download(page, '#export-stl'));
   const original = await project(page);
   await row(page, 'SDF Sphere 1').click(); await clickControl(page, '#add-field'); await idle(page);
   await expect(row(page, 'Field 1')).toHaveAttribute('data-parent-id', await row(page, 'SDF Sphere 1').getAttribute('data-object-id'));
   for (const axis of ['x', 'y', 'z']) await edit(page, `channel-p${axis}`, 0);
-  await edit(page, 'field-radius', 10); await edit(page, 'field-ty', .5);
+  await edit(page, 'field-radius', 250); await edit(page, 'field-ty', 12.5);
   await key(page, 'Control+a');
   const exported = await download(page, '#export-stl'), deformed = closedStatistics(exported);
-  expect(deformed.max[1]).toBeGreaterThan(baseline.max[1] + .25);
+  expect(deformed.max[1]).toBeGreaterThan(baseline.max[1] + 6.25);
   const current = await project(page);
   expect(current.scene.objects).toHaveLength(3);
   for (const name of ['SDF Sphere 1', 'SDF Sphere 2']) {
@@ -143,7 +145,7 @@ test('a Field on one blended SDF operand exports a watertight solid that can con
     expect(object(current, name).sdf).toEqual(object(original, name).sdf);
     expect(object(current, name).position).toEqual(object(original, name).position);
   }
-  expect(object(current, 'Field 1').field.translation).toEqual([0, .5, 0]);
+  expect(object(current, 'Field 1').field.translation).toEqual([0, 12.5, 0]);
   await key(page, 'Control+a'); await key(page, 'Delete');
   await page.locator('#stl-file').setInputFiles({ name: 'Deformed union.stl', mimeType: 'model/stl', buffer: exported });
   await expect(row(page, 'Deformed union')).toBeVisible(); await idle(page);
@@ -151,5 +153,5 @@ test('a Field on one blended SDF operand exports a watertight solid that can con
   await expect(page.locator('#volume-options')).toBeVisible();
   await expect(page.locator('#status')).not.toContainText(/Unable to convert|closed and consistently wound|Keeping the last successful mesh/);
   const reconverted = closedStatistics(await download(page, '#export-stl'));
-  expect(reconverted.max[1]).toBeGreaterThan(baseline.max[1] + .2);
+  expect(reconverted.max[1]).toBeGreaterThan(baseline.max[1] + 5);
 });

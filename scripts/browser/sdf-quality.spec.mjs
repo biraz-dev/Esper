@@ -40,11 +40,12 @@ test('SDF primitives start with finer detail, resolution controls change real ge
   test.setTimeout(240_000);
   await start(page); await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
   await expect(page.locator('#sdf-resolution')).toHaveText('Medium');
-  await expect(page.locator('#sdf-blend')).toHaveValue('0.25');
+  // (In millimetres: a new ball 50 across with a 6 mm blend; lengths 25 times what they were in plain units, its volume 25³ times.)
+  await expect(page.locator('#sdf-blend')).toHaveValue('6');
   const medium = await triangleCount(page); expect(medium).toBeGreaterThan(80_000);
   const sphere = await exportClosed(page);
-  expect(sphere.signedVolume).toBeCloseTo(4 * Math.PI / 3, 2);
-  expect(sphere.dimensions[0]).toBeCloseTo(2, 2);
+  expect(Math.abs(sphere.signedVolume - 4 * Math.PI / 3 * 25 ** 3)).toBeLessThan(.005 * 25 ** 3);
+  expect(Math.abs(sphere.dimensions[0] - 50)).toBeLessThan(.005 * 25);
   await resolution(page, 'up'); const high = await triangleCount(page);
   expect(high).toBeGreaterThan(medium * 1.7);
   await resolution(page, 'up'); await expect(page.locator('#sdf-resolution')).toHaveText('Very high');
@@ -61,8 +62,10 @@ test('SDF primitives start with finer detail, resolution controls change real ge
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
   await expect(page.locator('#sdf-resolution')).toHaveText('Medium');
   const cube = await exportClosed(page);
-  expect(cube.dimensions[0]).toBeCloseTo(2 / Math.sqrt(3), 2);
-  expect(cube.signedVolume).toBeCloseTo((2 / Math.sqrt(3)) ** 3, 2);
+  // (A new box is 30 mm a side: held as closely, for its size, as the box of 2/√3 it was.)
+  const side = 2 / Math.sqrt(3), larger = 30 / side;
+  expect(Math.abs(cube.dimensions[0] - 30)).toBeLessThan(.005 * larger);
+  expect(Math.abs(cube.signedVolume - 30 ** 3)).toBeLessThan(.005 * larger ** 3);
   await resolution(page, 'up');
   await page.reload(); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);

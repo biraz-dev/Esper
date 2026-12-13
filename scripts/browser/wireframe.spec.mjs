@@ -159,8 +159,9 @@ test('edges thin out where triangles are only a few pixels across, and are drawn
   if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
   if (await page.locator('#ao').getAttribute('aria-pressed') === 'true') await clickControl(page, '#ao');
   // A dense imported sphere of even triangles, a good many pixels across when framed.
+  // (50 mm across: an STL is read in millimetres, and this scene is 25 times the plain units it was written in.)
   await key(page, 'Control+a'); await key(page, 'Delete'); await closeWorkspaceSheets(page);
-  await page.locator('#stl-file').setInputFiles({ name: 'Dense sphere.stl', mimeType: 'model/stl', buffer: binarySTL(icosphereTriangles(1, 5)) });
+  await page.locator('#stl-file').setInputFiles({ name: 'Dense sphere.stl', mimeType: 'model/stl', buffer: binarySTL(icosphereTriangles(25, 5)) });
   await idle(page);
   await key(page, 'Control+a'); await key(page, 'f');
   const button = page.locator('#wireframe');
@@ -234,7 +235,7 @@ test('a sliced SDF\'s pieces are meshes: they arrive with their edges on', async
   await key(page, 'Control+a'); await key(page, 'Delete');
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit('sdf-blend', 0);
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit('sdf-blend', 0);
-  await edit('channel-sx', 5); await edit('channel-sy', 5); await edit('channel-pz', .6);
+  await edit('channel-sx', 5); await edit('channel-sy', 5); await edit('channel-pz', 15);
   await object('SDF Sphere 1').click(); await object('SDF Cube 1').click({ modifiers: ['Shift'] });
   await clickControl(page, '#sdf-slice'); await idle(page);
   await expect(page.locator('#object-count')).toHaveText('2 objects');

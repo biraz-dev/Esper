@@ -42,17 +42,37 @@ async function gpu(page) {
   await page.locator('#settings-draw-meshes').setChecked(false); await idle(page);
   await clickControl(page, '#hide-settings'); await idle(page);
 }
+// Matrix measures in millimetres. These scenes were drawn in plain units before Esper was millimetres, and Matrix
+// took a scene without units as a form 200 mm across, corner to corner of its box: a ball of Radius 1 was 115 mm
+// across, a unit 57.7 mm (UNIT). They are drawn at that size here, so Matrix measures each form as it did; and the
+// view stands back as much further than a new scene's (ZOOM: 57.7 over the 25 its view is made for), so each form
+// is where it was on the screen.
+const UNIT = 100 / Math.sqrt(3), ZOOM = UNIT / 25;
 async function start(page) {
   await page.goto('./'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
   if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
   await key(page, 'Control+a'); await key(page, 'Delete');
   await gpu(page);
+  // (One turn of the wheel, as the view's controls take it: each 100 pixels of it stand the view off by 1 / 0.95.)
+  await canvas(page).evaluate((canvas, deltaY) => {
+    const rect = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new WheelEvent('wheel', { deltaY, clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2, bubbles: true, cancelable: true }));
+  }, 100 * Math.log(ZOOM) / -Math.log(.95));
+  await idle(page);
+}
+// A shape as it was made then (a ball of Radius 1, a box 2/√3 a side, a cylinder 0.75 across by 2 tall, each
+// blended by 0.25), at UNIT.
+async function add(page, shape) {
+  await clickControl(page, `[data-add-sdf=${shape}]`); await idle(page);
+  const side = 2 / Math.sqrt(3), sizes = { sphere: { radius: 1 }, cube: { width: side, height: side, depth: side }, cylinder: { bottomRadius: .75, topRadius: .75, height: 2 } }[shape];
+  for (const [name, value] of Object.entries(sizes)) await edit(page, `sdf-${name}`, value * UNIT);
+  await edit(page, 'sdf-blend', .25 * UNIT);
 }
 
 test('Matrix colours a ball as two halves, says everything releases, and stands down when turned off', async ({ page }) => {
   test.setTimeout(240_000);
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   await expect(line(page)).toBeHidden();
   await clickControl(page, '#matrix-toggle'); await closeWorkspaceSheets(page);
   await expect(page.locator('#matrix-toggle')).toHaveAttribute('aria-pressed', 'true');
@@ -97,13 +117,13 @@ test('Matrix colours a ball as two halves, says everything releases, and stands 
 test('an edit while Matrix is on is checked again: the line says it is updating, then the new answer', async ({ page }) => {
   test.setTimeout(240_000);
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   await clickControl(page, '#matrix-toggle'); await closeWorkspaceSheets(page);
   await expect(line(page)).toContainText('Two blocks: everything releases', { timeout: 120_000 });
   await expect(line(page)).not.toContainText('updating', { timeout: 120_000 });
   // A second ball beside it: a new form, checked again.
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await key(page, 'g'); await page.keyboard.type('x'); await page.keyboard.type('1.4'); await page.keyboard.press('Enter'); await idle(page);
+  await add(page, 'sphere');
+  await key(page, 'g'); await page.keyboard.type('x'); await page.keyboard.type(String(1.4 * UNIT)); await page.keyboard.press('Enter'); await idle(page);
   await expect(line(page)).toContainText('Two blocks:', { timeout: 120_000 });
   await expect(line(page)).not.toContainText('updating', { timeout: 120_000 });
 });
@@ -114,14 +134,14 @@ test('Matrix in an empty scene says so; a Field bending the form is checked agai
   await clickControl(page, '#matrix-toggle'); await closeWorkspaceSheets(page);
   await expect(line(page)).toContainText('nothing to check', { timeout: 60_000 });
   // A cube bent by a Field: the display's fullest program (bent shapes) with Matrix's grid among its textures.
-  await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
+  await add(page, 'cube');
   await clickControl(page, '#add-field'); await idle(page);
-  await edit(page, 'field-ty', .35); await edit(page, 'field-ry', 30);
+  await edit(page, 'field-ty', .35 * UNIT); await edit(page, 'field-ry', 30);
   await settled(page);
   await expect(line(page)).toContainText('Two blocks:');
   const before = Number(await line(page).getAttribute('data-results'));
   // Moving the Field changes the form, though no shape moved: checked again.
-  await edit(page, 'field-ty', .1);
+  await edit(page, 'field-ty', .1 * UNIT);
   await expect.poll(async () => Number(await line(page).getAttribute('data-results')), { timeout: 120_000 }).toBeGreaterThan(before);
   await settled(page);
   // Everything deleted: nothing left to check, and nothing left over.
@@ -133,12 +153,12 @@ test('Matrix in an empty scene says so; a Field bending the form is checked agai
 // stop short of the middle (meeting there, softened, they would make a bent
 // tunnel no straight pull releases).
 async function twoHoles(page) {
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page);
-  await edit(page, 'channel-py', 1.4); await edit(page, 'channel-sx', .3); await edit(page, 'channel-sz', .3);
+  await add(page, 'sphere');
+  await add(page, 'cylinder');
+  await edit(page, 'channel-py', 1.4 * UNIT); await edit(page, 'channel-sx', .3); await edit(page, 'channel-sz', .3);
   await clickControl(page, '#sdf-subtract'); await idle(page);
-  await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page);
-  await edit(page, 'channel-rz', 90); await edit(page, 'channel-px', 1.4); await edit(page, 'channel-sx', .3); await edit(page, 'channel-sz', .3);
+  await add(page, 'cylinder');
+  await edit(page, 'channel-rz', 90); await edit(page, 'channel-px', 1.4 * UNIT); await edit(page, 'channel-sx', .3); await edit(page, 'channel-sz', .3);
   await clickControl(page, '#sdf-subtract'); await idle(page);
 }
 
@@ -324,12 +344,12 @@ test('an arrow dragged by its head turns its pull: the piece is the user\'s, Und
     for (const modifier of modifiers) await page.keyboard.up(modifier);
   };
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page);
-  await edit(page, 'channel-py', 1.4); await edit(page, 'channel-sx', .3); await edit(page, 'channel-sz', .3);
+  await add(page, 'sphere');
+  await add(page, 'cylinder');
+  await edit(page, 'channel-py', 1.4 * UNIT); await edit(page, 'channel-sx', .3); await edit(page, 'channel-sz', .3);
   await clickControl(page, '#sdf-subtract'); await idle(page);
-  await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page);
-  await edit(page, 'channel-rz', 90); await edit(page, 'channel-px', 1.4); await edit(page, 'channel-sx', .3); await edit(page, 'channel-sz', .3);
+  await add(page, 'cylinder');
+  await edit(page, 'channel-rz', 90); await edit(page, 'channel-px', 1.4 * UNIT); await edit(page, 'channel-sx', .3); await edit(page, 'channel-sz', .3);
   await clickControl(page, '#sdf-subtract'); await idle(page);
   // Nothing selected: no gizmo stands where the arrows do.
   await key(page, 'Escape');
@@ -448,7 +468,7 @@ test('a locked piece stays through Propose again; a piece merged into a block gi
 test('a seam drawn round the top of a ball makes the cap a piece of its own; Undo takes it back, and Shift with a drag across it removes it', async ({ page }) => {
   test.setTimeout(480_000);
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   await clickControl(page, '#matrix-toggle'); await closeWorkspaceSheets(page);
   await settled(page);
   await expect(line(page)).toHaveAttribute('data-pieces', '2');
@@ -497,7 +517,7 @@ test('a seam drawn round the top of a ball makes the cap a piece of its own; Und
 test('a seam goes with the ball it was drawn on when the ball is moved; the ball deleted, the seam goes with it, and Undo brings both back', async ({ page }) => {
   test.setTimeout(480_000);
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   await clickControl(page, '#matrix-toggle'); await closeWorkspaceSheets(page);
   await settled(page);
   await clickControl(page, '#matrix-seam'); await closeWorkspaceSheets(page);
@@ -514,7 +534,7 @@ test('a seam goes with the ball it was drawn on when the ball is moved; the ball
   await expect(line(page)).toHaveAttribute('data-seamlines', '1');
   await expect(page.locator('#matrix-strays')).toBeHidden();
   // The ball moved three of its own widths away: the seam holds to it, and is still on it there.
-  await edit(page, 'channel-px', 6);
+  await edit(page, 'channel-px', 6 * UNIT);
   await settled(page);
   await expect(line(page)).toHaveAttribute('data-seams', '1');
   await expect(line(page)).toHaveAttribute('data-strays', '0,0');
@@ -522,13 +542,13 @@ test('a seam goes with the ball it was drawn on when the ball is moved; the ball
   // The ball deleted, and another added (where the first one first stood): the seam went with the ball. Nothing
   // is left in the air, and there is nothing to clear.
   await key(page, 'Control+a'); await key(page, 'Delete');
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   await settled(page);
   await expect(line(page)).toHaveAttribute('data-seams', '0');
   await expect(line(page)).toHaveAttribute('data-strays', '0,0');
   await expect(line(page)).not.toContainText('no longer lie');
-  // Undo (the new ball, then the deletion) brings the ball back with its seam.
-  await key(page, 'Control+z'); await key(page, 'Control+z');
+  // Undo (the new ball, its Radius and its Blend, then the deletion) brings the ball back with its seam.
+  for (let i = 0; i < 4; i++) await key(page, 'Control+z');
   await settled(page);
   await expect(line(page)).toHaveAttribute('data-seams', '1');
   await expect(line(page)).toHaveAttribute('data-seamlines', '1');
@@ -595,7 +615,7 @@ test('Detail on the Matrix bar: Fine checks about four times the points at half 
     await clickControl(page, '#hud-toggle');
     const took = await page.getByText(/rough \d+\.\d\d s .* fine \d+\.\d\d s/).first().textContent();
     await clickControl(page, '#hud-toggle');
-    return { text, took, spacing: Number(/at ([\d.]+) spacing/.exec(text)[1]), points: Number(/fine [^(]*\(([\d,]+) points/.exec(took)[1].replaceAll(',', '')) };
+    return { text, took, spacing: Number(/at ([\d.]+) mm spacing/.exec(text)[1]), points: Number(/fine [^(]*\(([\d,]+) points/.exec(took)[1].replaceAll(',', '')) };
   };
   // (The picture of the form alone: without Matrix's line, whose words, and so whose size, differ between the two answers.)
   const shot = async () => { await idle(page); await page.waitForTimeout(1500); return (await canvas(page).screenshot({ style: '#matrix-line { visibility: hidden !important; }' })).toString('base64'); };
@@ -785,7 +805,7 @@ test('a pull turned by its arrow moves the border at once, with no check while i
   // (Full resolution while moving, so the held picture and the one at rest are drawn alike.)
   await page.addInitScript(() => { try { localStorage.setItem('esper-motion-quality-v1', 'full'); } catch { /* as first opened */ } });
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   await key(page, 'Escape');
   await clickControl(page, '#matrix-toggle'); await closeWorkspaceSheets(page);
   await settled(page);
@@ -913,7 +933,7 @@ test('Heat on the Matrix bar: Thermal draws the piece that is out as a run from 
 test('Matrix is drawn at the resolution while moving as the view turns, with rays as wide as its pixels, and in full at rest, once; Stats says so; Analysis the same', async ({ page }) => {
   test.setTimeout(480_000);
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   // Smoothest: ordinary frames at half; Matrix's at their own level.
   await selectControl(page, '#motion-quality', 'smooth'); await closeWorkspaceSheets(page);
   await clickControl(page, '#matrix-toggle'); await closeWorkspaceSheets(page);
@@ -1024,7 +1044,7 @@ for (const mode of ['auto', 'smooth']) test(`under ${mode === 'auto' ? 'Auto' : 
   test.setTimeout(480_000);
   if (mode === 'auto') await page.addInitScript(() => { try { localStorage.setItem('esper-motion-level-v1', '2'); } catch { /* Auto as first opened */ } });
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   if (mode === 'smooth') await selectControl(page, '#motion-quality', 'smooth');
   await revealControl(page, '#motion-quality');
   await expect(page.locator('#motion-quality')).toHaveValue(mode);
@@ -1112,7 +1132,7 @@ for (const mode of ['auto', 'smooth']) test(`under ${mode === 'auto' ? 'Auto' : 
 test('Seams on the Matrix bar: a ball in two blocks gains one ribbon round its seam, standing off the ball, and the line counts it; unticked, the picture and the line are as before', async ({ page }) => {
   test.setTimeout(480_000);
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   await key(page, 'Escape');
   await clickControl(page, '#matrix-toggle'); await closeWorkspaceSheets(page);
   await settled(page);
@@ -1188,7 +1208,7 @@ test('Seams on the Matrix bar: a ball in two blocks gains one ribbon round its s
 test('the joggle\'s sizes beside the Seams tick: there with the guessed sizes while the tick is on; a change lays the waves again at once, with no new check, changes the ribbons and is kept', async ({ page }) => {
   test.setTimeout(480_000);
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   await key(page, 'Escape');
   await clickControl(page, '#matrix-toggle'); await closeWorkspaceSheets(page);
   await settled(page);
@@ -1426,7 +1446,7 @@ test('Wall on the Matrix bar: off to begin with, and ticked at rest the picture 
 test('Wall with two pieces: a ball\'s two halves are chamfered blocks, checked on their outsides and said in the line; the Mother tick says two pieces need none; unticked, skins again with no new check', async ({ page }) => {
   test.setTimeout(480_000);
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   await key(page, 'Escape');
   await clickControl(page, '#matrix-toggle'); await closeWorkspaceSheets(page);
   await settled(page);
@@ -1486,7 +1506,7 @@ test('Wall with two pieces: a ball\'s two halves are chamfered blocks, checked o
 test('Make blocks beside Wall: offered once the blocks are on show; a press can be stopped, and otherwise makes each block a solid under a new group at the mould\'s size, the form untouched; one Undo takes them away', async ({ page }) => {
   test.setTimeout(900_000);
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await add(page, 'sphere');
   await key(page, 'Escape');
   await clickControl(page, '#matrix-toggle'); await closeWorkspaceSheets(page);
   await settled(page);

@@ -97,13 +97,14 @@ test('the flat Create palette and unified Inspector edit real geometry with norm
   await page.keyboard.press('Escape'); await row(page, 'SDF Cylinder 1').click();
   await expect(page.locator('#inspector #channels')).toBeVisible(); await expect(page.locator('#inspector #options')).toBeVisible();
   await expect(page.locator('#sdf-subtract')).toHaveText('Subtract'); await expect(page.locator('#sdf-slice')).toHaveText('Split into Two');
-  await edit(page, 'channel-px', 3); await edit(page, 'sdf-height', 2.4); await edit(page, 'sdf-topRadius', .4);
+  // (In millimetres: 25 times the plain units this test was written in. A new cylinder's radii are 20.)
+  await edit(page, 'channel-px', 75); await edit(page, 'sdf-height', 60); await edit(page, 'sdf-topRadius', 10);
   const pending = page.waitForEvent('download', { timeout: 120_000 }); await clickControl(page, '#export-stl');
   const stats = meshStatistics(stlTriangles(await readFile(await (await pending).path())), 0);
   expect(stats.triangles).toBeGreaterThan(0); expect(stats.nonManifoldEdges).toBe(0); expect(stats.degenerateTriangles).toBe(0);
-  expect(stats.dimensions[1]).toBeCloseTo(2.4, 1); expect(stats.signedVolume).toBeGreaterThan(1);
-  await key(page, 'Control+z'); await expect(page.locator('#sdf-topRadius')).toHaveValue('0.75');
-  await clickControl(page, '#redo'); await idle(page); await expect(page.locator('#sdf-topRadius')).toHaveValue('0.4');
+  expect(Math.abs(stats.dimensions[1] - 60)).toBeLessThan(25 * .05); expect(stats.signedVolume).toBeGreaterThan(25 ** 3);
+  await key(page, 'Control+z'); await expect(page.locator('#sdf-topRadius')).toHaveValue('20');
+  await clickControl(page, '#redo'); await idle(page); await expect(page.locator('#sdf-topRadius')).toHaveValue('10');
   await row(page, 'SDF Sphere 1').click({ modifiers: ['Shift'] });
   const x = page.locator('#channel-px'); await expect(x).toHaveAttribute('placeholder', 'Mixed');
   await page.locator('#channels .channel-group').filter({ hasText: 'Position' }).click();
@@ -466,8 +467,9 @@ test('adding a shape keeps the camera where it was; F frames the new one', async
   const box = await canvas(page).boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 240); await page.waitForTimeout(100); }
-  // Farther from the cube to come than a new shape's blend (0.25) reaches.
-  await edit(page, 'channel-px', 2.6);
+  // Farther from the cube to come than a new shape's blend (6 mm) reaches. (In millimetres: 25 times the plain
+  // units this scene was written in.)
+  await edit(page, 'channel-px', 65);
   // Unselected, as it is once the cube is added and selected: no outline.
   await row(page, 'SDF Sphere 1').click({ modifiers: ['Shift'] }); await idle(page);
   const sphere = await litBox(page, await canvas(page).screenshot());
