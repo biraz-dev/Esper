@@ -102,7 +102,7 @@ import { prepareVolumeConversion } from './volume-conversion';
 import { VOLUME_DETAIL_PRESETS, volumeDetailId } from './volume-quality';
 import { gridCountedAt, gridCounts, heldVolumeGrid, sourceShadedSmooth, sourceSmoothPieces, storedVolumeSettings, volumeCrisp, volumeDescriptor, volumeSourcePositions } from './volume-source';
 import { createVolumeTextures, crispKey } from './volume-textures';
-import { bakeSDFPiece, cutParts, sliceSDFAsync, sliceTargets } from './sdf-slice';
+import { bakeSDFPiece, cutParts, sliceRefusal, sliceSDFAsync, sliceTargets } from './sdf-slice';
 import { setupSDFGuide, updateSDFGuide, colorSDFGuide, disposeSDFGuide, syncSDFGuidesShown, setSDFGuideRelease } from './sdf-guide';
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
@@ -1151,6 +1151,8 @@ async function main() {
   }
   async function cutSDF() {
     if (isInteracting() || !selected.length || !selected.every(isSDF)) return;
+    // (A hidden cutter cuts nothing; hidden targets take no part: said, and nothing touched.)
+    const refusal = sliceRefusal(selected, objects); if (refusal) { report(`Slice: ${refusal}`); return; }
     workplane.cancel(); finishDrawing();
     const cutter = selected[selected.length - 1];
     const targets = sliceTargets(selected, objects);
