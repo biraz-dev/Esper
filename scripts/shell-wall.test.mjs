@@ -130,6 +130,32 @@ test('in the Inspector, a null set to Shell inside a cutting group, or a cutting
   dispose(objects);
 });
 
+// The rule is for a new Shell only. A wall that is set is the Shell's own: the Inspector hands the rule's wall over
+// only to stand in for one that is not there.
+test('in the Inspector, a wall already set is never worked out again: Shell pressed again, or more put into the group, leaves it; set back to Add and to Shell once more, it is a new Shell', () => {
+  const shell = group(), objects = [shell, ...bitten(shell)];
+  const options = inspector(objects);
+  options.onChange(shell, { operation: 3 });
+  assert.equal(shell.userData.sdf.wall, .1, 'a new Shell: the vase\'s wall');
+  options.onChange(shell, { wall: .37 });
+  assert.equal(shell.userData.sdf.wall, .37, 'typed');
+  options.onChange(shell, { operation: 3 });
+  assert.equal(shell.userData.sdf.wall, .37, 'Shell pressed again');
+  // A lid forty times as wide as the vase put into the group: the wall stays the one that was set.
+  const lid = model('sphere', 9); lid.scale.setScalar(40); lid.updateMatrixWorld(); lid.userData.parentId = shell.uuid; objects.push(lid);
+  assert.equal(defaultShellWall(shell, objects, bounds), 4, 'what a new Shell of all this would start with');
+  options.onChange(shell, { operation: 3 });
+  assert.deepEqual(shell.userData.sdf, { blend: 0, operation: 'shell', wall: .37 }, 'with more in the group');
+  options.onChange(shell, { wall: .37 });
+  assert.equal(shell.userData.sdf.wall, .37, 'the same wall typed again');
+  // Set back to Add it is a group like any other, with no wall to keep; set to Shell once more it is a new Shell, sized by what it holds now.
+  options.onChange(shell, { operation: 0 });
+  assert.deepEqual(shell.userData.sdf, { blend: 0, operation: 'union' });
+  options.onChange(shell, { operation: 3 });
+  assert.deepEqual(shell.userData.sdf, { blend: 0, operation: 'shell', wall: 4 });
+  dispose(objects);
+});
+
 // Wherever no cutting group is below the new Shell (and for any Shell the Shell command makes: its group is never
 // inside a cutting group, which would leave it nothing that adds), the wall is exactly the one it was before, worked
 // out here as it was then: by every shape that adds to the form it holds, or with none adding, all of them.
