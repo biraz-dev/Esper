@@ -63,12 +63,17 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
   const sameNear = (volume: PreviewVolume, near: GridTexture & { reach?: [number, number] }) => volume.nearSpacing === near.spacing && volume.band === near.band
     && volume.reach?.[0] === near.reach?.[0] && volume.reach?.[1] === near.reach?.[1]
     && near.origin.every((value, axis) => value === volume.nearOrigin.getComponent(axis)) && near.counts.every((count, axis) => count === volume.nearCounts.getComponent(axis));
+  // Whether `far` is the far texture `volume` holds: the same lattice and reach (the same grid's, whose texels
+  // do not depend on how far its near texture was widened).
+  const sameFar = (volume: PreviewVolume, far: VolumeTextureData['far']) => volume.cap === far.cap && volume.farSpacing === far.spacing
+    && far.origin.every((value, axis) => value === volume.farOrigin.getComponent(axis)) && far.counts.every((count, axis) => count === volume.farCounts.getComponent(axis));
   // `kept`: the entry's textures so far, where the new near texture would be
   // the one they have: that one stays, and only the far one is sent again.
+  // `keptFar`: likewise where the far texture would be the one they have (a near texture widened farther).
   // `parts`: the boxes that hold its solid (volume-parts.ts), as the worker worked them out from the near texels.
-  function upload(entry: Entry, { near, far }: VolumeTextureData, voxel: number, kept?: PreviewVolume, parts?: Float32Array): PreviewVolume {
+  function upload(entry: Entry, { near, far }: VolumeTextureData, voxel: number, kept?: PreviewVolume, parts?: Float32Array, keptFar?: PreviewVolume): PreviewVolume {
     return {
-      near: kept?.near ?? texture(entry, near.texels, near.counts, near.channels), far: texture(entry, far.texels, far.counts),
+      near: kept?.near ?? texture(entry, near.texels, near.counts, near.channels), far: keptFar?.far ?? texture(entry, far.texels, far.counts),
       nearOrigin: new THREE.Vector3(...near.origin), nearSpacing: near.spacing, nearCounts: new THREE.Vector3(...near.counts),
       farOrigin: new THREE.Vector3(...far.origin), farSpacing: far.spacing, farCounts: new THREE.Vector3(...far.counts),
       // (Widened, its hand-over is a texel short of the farther of its reaches: the far texture answers alone only past that.)
@@ -106,10 +111,12 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       // Textures that reach farther (a blend or a wall grew) hold the same
       // near texture, at a fine detail many times the far one's size: it is
       // not sent again.
+      // So too a far texture reaching as far, with a near one widened farther.
       const kept = entry.volume && sameNear(entry.volume, data.data.near) ? entry.volume : undefined;
-      if (kept) kept.far.dispose(); else release(entry);
+      const keptFar = !kept && entry.volume && sameFar(entry.volume, data.data.far) ? entry.volume : undefined;
+      if (kept) kept.far.dispose(); else if (keptFar) keptFar.near.dispose(); else release(entry);
       // (Its boxes with it: the worker sends none for a near texture it was told the page holds.)
-      entry.volume = upload(entry, data.data, voxel, kept, data.parts ?? kept?.parts); entry.near = near;
+      entry.volume = upload(entry, data.data, voxel, kept, data.parts ?? kept?.parts, keptFar); entry.near = near;
       entry.bytes = data.data.near.texels.byteLength + data.data.far.texels.byteLength;
       // (Those asked for meanwhile are built next; a bake waits for them.)
       const next = entry.next;

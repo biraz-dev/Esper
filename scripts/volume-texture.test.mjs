@@ -310,12 +310,14 @@ test('a near texture asked to hold exact distances farther out is built once at 
   assert.ok(first !== plain && first.reach, 'the first, drawn meanwhile');
   [quarter(6), quarter(3)].forEach((reach, side) => assert.ok(Math.abs(first.reach[side] - reach - 2 * first.nearSpacing) < 1e-12, `each reach and two texels more: ${first.reach}`));
   assert.ok(Math.abs(first.threshold - (first.reach[0] - first.nearSpacing)) < 1e-12, 'its hand-over a texel short of its farther reach');
-  assert.equal(send(first), 'near far', 'another near texture');
+  assert.equal(first.far, plain.far); assert.equal(send(first), 'near', 'another near texture, and the far one it had');
   await Promise.resolve(); assert.equal(settled, false, 'a bake waits for the last');
   worker.finish(2);
   await Promise.resolve(); assert.equal(settled, true);
   const last = draw([10 * voxel, 3 * voxel]);
   assert.ok(last !== first && last.reach[0] > first.reach[0]);
+  // Its far texture reaches as far as the one it had: that one stays, and only the near one is sent.
+  assert.equal(last.far, first.far); assert.equal(send(last), 'near', 'only the near texture sent again');
   // It serves every narrower ask, none too.
   for (const near of [undefined, [0, 0], [6 * voxel, 3 * voxel], [10 * voxel, 2 * voxel]]) assert.equal(draw(near), last);
   assert.equal(worker.builds.length, 3, 'nothing built again');
