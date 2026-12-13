@@ -3807,6 +3807,139 @@ mod tests {
         assert_ne!(with_cut, without);
     }
 
+    /// A seeded generator for the random searches (xorshift).
+    struct SearchRng(u64);
+    impl SearchRng {
+        fn new(seed: u64) -> Self {
+            let mut rng =
+                SearchRng(0x9E3779B97F4A7C15 ^ (seed.wrapping_mul(0xD1B54A32D192ED03) | 1));
+            for _ in 0..8 {
+                rng.next();
+            }
+            rng
+        }
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+        fn unit(&mut self) -> f64 {
+            (self.next() >> 11) as f64 / (1u64 << 53) as f64
+        }
+    }
+
+    /// The owner's hollowed ball (radius 25, wall 2, converted at 0.39 and
+    /// exported at it) cut by one to three hard Line cuts placed at random
+    /// by `seed`: the plan, and each cut's unit normal and distance.
+    fn cut_ball_scene(seed: u64, id: u32, threshold: f64) -> (Vec<f64>, Vec<([f64; 3], f64)>) {
+        let (radius, wall, centre, step) = (25f64, 2f64, [0., 25., 0.], 0.390625);
+        let mut rng = SearchRng::new(seed);
+        let count = 1 + (rng.next() % 3) as usize;
+        let mut data = vec![-67., -3., -67., 134., 134., 134.];
+        data.extend([0.173, 0.319, 0.437]);
+        data.extend([step; 3]);
+        data.extend([0., 0., 3f64.sqrt() * step, 7.142725886145281, 0., 3., 1.]);
+        data.extend([count as f64, 0.]);
+        data.extend(volume_row(id, centre, threshold, 0., 1.));
+        let mut cuts = Vec::new();
+        for _ in 0..count {
+            let n = unit([rng.unit() - 0.5, rng.unit() - 0.5, rng.unit() - 0.5]);
+            let d = (rng.unit() * 1.7 - 0.85) * radius;
+            cuts.push((n, d));
+            data.extend(cut_row(centre, n, d, 173.20457860601732));
+        }
+        data.extend([1., 1., 0., 4., wall]);
+        (data, cuts)
+    }
+
+    /// The owner's ball as converted for `cut_ball_scene`: its volume id
+    /// and threshold.
+    fn owner_ball() -> (u32, f64) {
+        let mesh = uv_sphere(25., 256, 128);
+        let grid = crate::volume::grid_from_mesh(&mesh, 0.390625, 9, 1 << 28, true).unwrap();
+        let id = add_volume(&grid, &mesh, true).unwrap();
+        let meta = Grid::read(&grid).unwrap().meta();
+        (id, (meta[7] - meta[6]) as f64)
+    }
+
+    /// Triangles as Export STL writes them: welded and cleaned (stl.rs).
+    fn as_written(positions: Vec<f32>) -> Vec<f32> {
+        let mut bytes = vec![0u8; 84];
+        bytes[80..84].copy_from_slice(&((positions.len() / 9) as u32).to_le_bytes());
+        for t in positions.as_chunks::<9>().0 {
+            bytes.extend_from_slice(&[0u8; 12]);
+            for v in t {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0u8; 2]);
+        }
+        let Some(cleaned) = crate::stl::clean(&bytes, None, 4096.).unwrap() else {
+            return positions;
+        };
+        let faces = u32::from_le_bytes(cleaned[80..84].try_into().unwrap()) as usize;
+        (0..faces * 9)
+            .map(|k| {
+                let at = 84 + k / 9 * 50 + 12 + k % 9 * 4;
+                f32::from_le_bytes(cleaned[at..at + 4].try_into().unwrap())
+            })
+            .collect()
+    }
+
+    /// Mesh Master's verdict on an export, as its worker gives it: cleaned,
+    /// then the print check at its tolerance. Err says what is wrong.
+    fn print_ready(positions: &[f32]) -> Result<(), String> {
+        let cleaned =
+            crate::meshmaster::cleaned(positions, None, crate::meshmaster::Options::default())
+                .map_err(|e| format!("refused {e:?}"))?;
+        let (points, index) = cleaned.mesh(cleaned.base);
+        let report =
+            crate::printcheck::check_at(&points, Some(&index), 1., Some(cleaned.tolerance))
+                .unwrap();
+        if cleaned.tangled == 0 && report.passes() {
+            Ok(())
+        } else {
+            Err(format!("tangled {} {:?}", cleaned.tangled, report.counts))
+        }
+    }
+
+    /// The random search of `cut_ball_scene`, seeds ESPER_FROM..ESPER_TO
+    /// (0..547 by default), each seed's verdict printed:
+    /// `cargo test --release search_hard_cuts -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn search_hard_cuts_through_a_hollowed_volume() {
+        let env = |name: &str, default: u64| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        let (from, to) = (env("ESPER_FROM", 0), env("ESPER_TO", 547));
+        let (id, threshold) = owner_ball();
+        let mut failed = 0;
+        for seed in from..to {
+            let (data, cuts) = cut_ball_scene(seed, id, threshold);
+            let positions = as_written(export(decode(&data, &[]).unwrap()));
+            let verdict = if positions.is_empty() {
+                Ok(())
+            } else {
+                print_ready(&positions)
+            };
+            failed += verdict.is_err() as usize;
+            println!(
+                "seed {seed}: {} triangles, {} cuts {cuts:?}: {}",
+                positions.len() / 9,
+                cuts.len(),
+                verdict.err().unwrap_or("ok".into())
+            );
+        }
+        drop_volume(id);
+        println!("SUMMARY {failed} of {} fail", to - from);
+    }
+
     /// Replays a volume job dumped from the app (its plan, keys and
     /// allowance, and the volume the plan names) for timing and profiling:
     /// `ESPER_REPLAY=<directory> cargo test --release replay -- --ignored`.
