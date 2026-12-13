@@ -1,6 +1,6 @@
 # A "hard edge" on a cutter: square plugs from blended shapes
 
-Decided by the owner on 12 December (`docs/open-picks-2026-12-06.md`, row `claude-hard-keep-inside`): **yes, as a setting on the cutter, off to begin with**, so that a Circle or Poly slice of a blended primitive can give a square plug. This note says exactly what that means, where it lives and what changes.
+Decided by the owner on 12 December (`docs/open-picks-2026-12-06.md`, row `claude-hard-keep-inside`): **yes, as a setting on the cutter, off to begin with**, so that a Circle or Poly slice of a blended primitive can give a square plug. Later the same day the owner answered question 1 below: **new Circle and Poly slices tick it from the start**; old projects keep their slices unticked. This note says exactly what that means, where it lives and what changes.
 
 ## What happens today
 
@@ -62,7 +62,7 @@ The engine already has a "hard intersect": the baked Split into Two (`src/sdf-sl
 - Converted meshes' rows to the helper workers: the flag is 1 or 0 exactly as now.
 - The display's shader text: no new code anywhere; the pinned shader lengths and hashes in `scripts/sdf-raymarch.test.mjs` stay.
 - Saved project text: no new key unless ticked.
-- New Slices: still made with the plug's cutter unticked, as decided ("off to begin with").
+- New Slices: made with the plug's cutter ticked since the owner's answer to question 1 (12 December); projects saved before open with theirs unticked, exactly as they were.
 
 ## Tests
 
@@ -80,7 +80,7 @@ In `scripts/hard-edge.test.mjs`, `rust/src/field.rs` and `rust/src/project.rs`:
 
 ## Questions for the owner
 
-1. **Should new Circle and Poly slices tick Hard edge on their plug's cutter from the start?** Today's rounded plug is smaller than its hole and loses a thin ring of material (0.6% of the form above), which breaks the "a Slice never loses material" rule. **Recommended: yes, for new slices only** (existing projects untouched), since a plug that fits is what a slice is for. Not built: the decision was "off to begin with", and this changes how a new slice looks.
+1. **Should new Circle and Poly slices tick Hard edge on their plug's cutter from the start?** Today's rounded plug is smaller than its hole and loses a thin ring of material (0.6% of the form above), which breaks the "a Slice never loses material" rule. **Recommended: yes, for new slices only** (existing projects untouched), since a plug that fits is what a slice is for. **Answered yes by the owner, 12 December, and built.**
 2. **A Blend set on a ticked cutter unticks it** (as Blend already does with the hidden hard cut). The alternative is to grey out Blend while it is ticked. **Recommended: as built**, the blend you ask for shows at once.
 3. **Show the tick on Subtract cutters too**, ticked where the hidden hard cut is set (every cutter the cut tools make), so both pieces' cutters can be seen and set alike? **Recommended: later, if wanted**; it changes nothing in any form, only what the Inspector shows, and it was not part of the decision.
 4. **Groups set to Intersect** (several shapes cutting as one) do not get the tick: it would need a new kind of grouped cut in the engine. **Recommended: leave until asked**; a Slice's cutter is always a single shape.
