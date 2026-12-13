@@ -89,7 +89,7 @@ import { defaultShellWall, exportObjects, exportSDFSources, meshExportSDFs, shel
 import { modifierFit } from './object-extent';
 import { createWireOverlay, loadWire, nextWireDisplay, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
-import { convertSDFVolumes, DEFAULT_SDF, isSDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfBentWhole, sdfFieldAt, sdfFieldAtAsync, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
+import { convertSDFVolumes, DEFAULT_SDF, isSDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfBentWhole, sdfFieldAt, sdfFieldAtAsync, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfOperationCode, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
@@ -2397,7 +2397,7 @@ async function main() {
     if (walled) {
       const solids = sources.filter(model => normalizeSDF(model.userData.sdf).operation === 'union' && !held.has(model));
       const box = solids.reduce((all, model) => all.union(worldBounds(model)), new THREE.Box3());
-      const smooth = cuttersNear(spared, box).filter(cutter => { const cut = held.get(cutter)?.[0] ?? normalizeSDF(cutter.userData.sdf); return !cut.hardCut && cut.blend > 0; });
+      const smooth = cuttersNear(spared, box).filter(cutter => { const cut = held.get(cutter)?.[0] ?? normalizeSDF(cutter.userData.sdf); return !cut.hardCut && sdfOperationCode(cut) !== 4 && cut.blend > 0; });
       if (smooth.length) {
         const one = smooth.length === 1;
         return `${listed(smooth)} cut${one ? 's' : ''} this hollow form: select ${one ? 'it' : 'them'} too, so the cut is baked in (left cutting, ${one ? 'it' : 'they'} would eat into the baked wall)`;
@@ -3124,8 +3124,10 @@ async function main() {
       }
       else if (isSDF(mesh)) {
         const operation = patch.operation === undefined ? mesh.userData.sdf?.operation : SDF_OPERATIONS[patch.operation];
+        // A Blend set on a cutter is what it asks for: it clears a hard cut, and unticks Hard edge.
         mesh.userData.sdf = normalizeSDF({ ...mesh.userData.sdf, ...patch, operation,
-          ...(patch.blend !== undefined ? { hardCut: false } : {}) });
+          ...(patch.hardEdge !== undefined ? { hardEdge: !!patch.hardEdge } : {}),
+          ...(patch.blend !== undefined ? { hardCut: false, hardEdge: false } : {}) });
         updateSDFGuide(mesh); colorSDFGuide(mesh, selected.some(object => object === mesh), mesh === selected[selected.length - 1]);
       }
       else if (isLocator(mesh) && ['operation', 'blend', 'wall', 'joint', 'key', 'spacing', 'clearance'].some(key => patch[key] !== undefined)) {

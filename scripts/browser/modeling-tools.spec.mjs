@@ -666,6 +666,44 @@ test('Slice: with it on, a line cut keeps both sides as two pieces and selects t
   expect((await exported(page)).signedVolume).toBeLessThan(full.signedVolume * .9);
 });
 
+// Hard edge (docs/hard-edge-cutter.md): a tick on a cutter set to Intersect,
+// off to begin with. Ticked on a Circle slice's plug cutter, the plug is kept
+// with no blend at its cut, square like the hole it came from, so the two
+// pieces add up to the ball; one Undo takes the tick back.
+test('Hard edge on a Circle slice\'s plug cutter squares the plug so the pieces add up; off to begin with; Undo takes it back', async ({ page }) => {
+  test.setTimeout(300_000);
+  await start(page); await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  const full = await exported(page);
+  await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click'); await key(page, 'f');
+  const rect = await canvas(page).boundingBox(), x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+  await clickControl(page, '#screen-cut-slice');
+  await clickControl(page, '#screen-cut-circle');
+  await page.mouse.move(x - 80, y); await page.mouse.down(); await page.mouse.move(x - 40, y + 30, { steps: 5 }); await page.mouse.up(); await idle(page);
+  await expect(page.locator('#object-count')).toHaveText('4 objects');
+  const sliced = await project(page), keeps = sliced.scene.objects.find(entry => entry.name.startsWith('Circle cut') && entry.sdf.operation === 'intersect');
+  expect(keeps.sdf.hardEdge, 'off to begin with').toBeUndefined();
+  // The plug (selected after the slice) and the cup, as they are made.
+  const rounded = await exported(page);
+  const byId = id => page.locator(`#object-list button[data-object-id="${id}"]`);
+  await byId(object(sliced, 'SDF Sphere 1').id).click(); await idle(page);
+  const cup = await exported(page);
+  expect(cup.signedVolume + rounded.signedVolume, 'a rounded plug falls short of its hole').toBeLessThan(full.signedVolume * .999);
+  // The tick shows only for a cutter set to Intersect.
+  const tick = page.locator('#sdf-hard-edge');
+  await expect(page.locator('#sdf-hard-edge-label')).toBeHidden();
+  await byId(keeps.id).click(); await revealControl(page, tick);
+  await expect(tick).toBeVisible(); await expect(tick).not.toBeChecked();
+  await tick.check(); await idle(page);
+  expect(object(await project(page), keeps.name).sdf.hardEdge).toBe(true);
+  await byId(object(sliced, 'SDF Sphere 1 · inside').id).click(); await idle(page);
+  const square = await exported(page);
+  expect(square.signedVolume, 'the square plug is the fuller one').toBeGreaterThan(rounded.signedVolume);
+  expect(cup.signedVolume + square.signedVolume, 'cup and plug are the ball').toBeGreaterThan(full.signedVolume * .997);
+  expect(cup.signedVolume + square.signedVolume).toBeLessThan(full.signedVolume * 1.003);
+  await key(page, 'Control+z');
+  expect(object(await project(page), keeps.name).sdf.hardEdge, 'one Undo takes the tick back').toBeUndefined();
+});
+
 test('Circle cut bores a hole with a cylinder along the line of sight; Polygon cut cuts with the outline clicked', async ({ page }) => {
   test.setTimeout(300_000);
   await start(page); await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);

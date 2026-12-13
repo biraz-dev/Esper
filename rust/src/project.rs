@@ -1849,6 +1849,11 @@ impl<'j> Reader<'_, 'j> {
             if !hard.undefined() && self.bool(hard, "hard SDF cut")? {
                 out.raw(",\"hardCut\":true");
             }
+            // A cutter's Hard edge (src/sdf.ts), kept only while ticked.
+            let edge = data.get("hardEdge", doc);
+            if !edge.undefined() && self.bool(edge, "hard SDF edge")? {
+                out.raw(",\"hardEdge\":true");
+            }
             let contour = data.get("contour", doc);
             if !contour.undefined() {
                 let points = self.contour_points(contour)?;
@@ -3559,6 +3564,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_cutters_hard_edge_is_kept_while_ticked_and_an_old_file_reads_as_before() {
+        // One SDF cylinder, its settings `sdf`, as encodeProject writes it (src/project.ts).
+        let read = |sdf: &str| {
+            let text = format!(
+                concat!(
+                    r#"{{"format":"esper-project","version":1,"scene":{{"objects":[{{"id":"c","parentId":null,"name":"c","#,
+                    r#""kind":"sdf-cylinder","shading":"white","wireframe":false,"hidden":false,"isolatedOut":false,"#,
+                    r#""matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],"matrixAutoUpdate":true,"geometry":0,"#,
+                    r#""position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"displayScale":null,"cylinder":null,"#,
+                    r#""lattice":null,"curve":null,"radial":null,"pivot":null,"field":null,"fieldTargets":null,"#,
+                    r#""sdf":{},"volume":null}}],"selected":[],"points":null,"curvePoints":null,"polygonPoints":null,"#,
+                    r#""editingPivot":null,"defaults":{{"activeShading":"white","defaultWireframe":false,"spawnScale":1}}}},"#,
+                    r#""geometries":[{{"positions":"","normals":"","index":null,"groups":[]}}],"extras":{{}}}}"#
+                ),
+                sdf
+            );
+            decode(text.as_bytes()).map(|decoded| decoded.meta)
+        };
+        let ticked =
+            read(r#"{"operation":"intersect","blend":0,"hardCut":true,"hardEdge":true}"#).unwrap();
+        assert!(
+            ticked.contains(
+                r#""sdf":{"blend":0.0,"operation":"intersect","hardCut":true,"hardEdge":true}"#
+            ),
+            "{ticked}"
+        );
+        // Unticked, or saved before the tick existed: no key, as before.
+        for sdf in [
+            r#"{"operation":"intersect","blend":0,"hardCut":true,"hardEdge":false}"#,
+            r#"{"operation":"intersect","blend":0,"hardCut":true}"#,
+        ] {
+            let old = read(sdf).unwrap();
+            assert!(
+                old.contains(r#""sdf":{"blend":0.0,"operation":"intersect","hardCut":true}"#),
+                "{old}"
+            );
+        }
+        assert_eq!(
+            read(r#"{"operation":"intersect","blend":0,"hardEdge":1}"#)
+                .err()
+                .as_deref(),
+            Some("Invalid Esper project: hard SDF edge.")
+        );
     }
 
     #[test]
