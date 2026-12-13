@@ -151,11 +151,15 @@ test('Matrix in an empty scene says so; a Field bending the form is checked agai
 
 // A ball with a narrow hole down from the top, and one in from the side; they
 // stop short of the middle (meeting there, softened, they would make a bent
-// tunnel no straight pull releases).
+// tunnel no straight pull releases). The top hole is a little narrower than the
+// side one, so the two blocks are found pulling left and right, freeing the side
+// hole and leaving the top one's wall: with the holes alike the two partings tie,
+// and which wins could turn on rounding (in millimetres it did, between Normal
+// and Fine).
 async function twoHoles(page) {
   await add(page, 'sphere');
   await add(page, 'cylinder');
-  await edit(page, 'channel-py', 1.4 * UNIT); await edit(page, 'channel-sx', .3); await edit(page, 'channel-sz', .3);
+  await edit(page, 'channel-py', 1.4 * UNIT); await edit(page, 'channel-sx', .27); await edit(page, 'channel-sz', .27);
   await clickControl(page, '#sdf-subtract'); await idle(page);
   await add(page, 'cylinder');
   await edit(page, 'channel-rz', 90); await edit(page, 'channel-px', 1.4 * UNIT); await edit(page, 'channel-sx', .3); await edit(page, 'channel-sz', .3);

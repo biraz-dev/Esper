@@ -2,7 +2,21 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 12 December: your five decisions, a new name and a new icon (live time to follow)
+## 13 December: Esper is millimetres (live time to follow)
+
+Your word of 12 December: "everything in Esper should be in millimetres", with other units through maths in the boxes, a 300 mm grid to start, and no saved projects to protect. The note is [`millimetres.md`](millimetres.md), "Decided by the owner".
+
+- **What changes**: a new scene is a **300 mm grid in 10 mm squares**. A new ball is **50 mm across** (Radius 25, Scale 1); a box 30 mm a side; a cylinder 20 mm in radius and 50 tall; a ring 18 by 6; a new blend 6 mm. The view, the scrub, the helper icons, the soft shading in creases, Relief, Contour, Radial, the nulls and every other fixed distance are 25 times what they were, so a new ball looks as it did. **Settings has no Units**; the footer reads "Units: mm".
+- **Other units, by maths**: any size box takes `+10in` (adds 254), `100 + 10in` (354), `1/4"`. The arrow keys step 1 mm, Shift 10.
+- **Export and import**: exports say "in millimetres"; an imported STL arrives at its true size.
+- **Matrix and Stats** read in millimetres, once (before, a scene without units was taken as a form 200 mm across).
+- **Old projects**: not converted, at your word (there are none). The rule "old project files must always open" is relaxed until the first real project is kept (in `CLAUDE.md`).
+- **Found and fixed on the way**: after a drag with On surface, the Inspector showed the drag's scale until something else refreshed it. The drawn shape shows Scale 1 and its true sizes now.
+- **Known, for later**: Shell Selection starts a new ball's wall at 3 mm, the Hollower at 2 mm (rounding of a twentieth of the size; worth one rule). Make blocks' gap is a fixed 25 mm (it was an eighth of the form). With an opened shell at a new ball's own sizes, the display's compiled program and its interpreter draw the rim a little differently (at the old sizes they match exactly); not explained yet. A Matrix test scene's two holes tied for the best parting and the tie fell differently in millimetres: its top hole is a little narrower now, so the answer is clear.
+- **Your answers of 12 December** ("I'll go on your instincts"): a Blend set on a ticked Hard edge cutter unticks it, as built; the tick on Subtract cutters waits until you ask; the wording stays until you've played; the `main.ts` split goes ahead on its five picks (nine files, the frame loop left alone, one pull request, after millimetres, a five-minute check by you), and comes next. Then nothing more until you've played and said what you found.
+- **What to try** (hard refresh first): add a ball and read its Inspector (Radius 25, Size 50). Type `+10in` after a size and press Enter. Export the ball as STL and import it again. Turn Matrix on and read its line.
+
+## 12 December: your five decisions, a new name and a new icon (live 03:04 UTC 13 December)
 
 The project is **Esper** now, public under Apache-2.0 (code) and CC BY 4.0 (docs), with a fresh history; the story of how it was built is in [`history/THE-SOJOURN.md`](history/THE-SOJOURN.md). Then your five answers of 12 December (in [`open-picks-2026-12-06.md`](open-picks-2026-12-06.md), "Decided by the owner"), built, and the tab icon you picked.
 
