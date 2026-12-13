@@ -542,7 +542,7 @@ async function makeBlocksPage(made, scene) {
     hud: { basis: 'fired' }, STANDARD_104: { shrinkage: .07 }, ...kept, parentOf, withDescendants, isSDF, isLocator, isModifier,
     history: { editing: false, begin() {}, commit() {} }, selection: { select() {} }, requestAnimationFrame: callback => setTimeout(callback, 0),
     geometries: { null: new THREE.BufferGeometry() }, shadingMaterial: () => new THREE.MeshBasicMaterial(), modelMaterial: () => new THREE.MeshBasicMaterial(),
-    activeShading: 'white', spawnScale: 1, applyObjectVisibility() {}, updateObjectCount() {}, modifiers: { update() {} }, commitEdit() {},
+    activeShading: 'white', spawnScale: 1, NULL_SIZE: 25, applyObjectVisibility() {}, updateObjectCount() {}, modifiers: { update() {} }, commitEdit() {},
     objectNumbers: { null: 0, stl: 0, 'sdf-sphere': 1 }, configureAffineBounds() {}, setupLocator() {}, setupModifier() {}, setupSDFGuide() {},
     renderer: { domElement: null }, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, sourceGeometry: mesh => mesh.geometry, primitiveBounds: () => new THREE.Box3() };
   const press = new Function(...Object.keys(scope), `${js}; return makeBlocks;`)(...Object.values(scope));

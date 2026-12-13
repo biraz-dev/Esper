@@ -517,8 +517,9 @@ test('a project made elsewhere, whose mood board has no null in its scene, opene
 // takes off it is counted there, and in its own tally (renderer.info).
 function drawing(s) {
   const card = standInCard(), renderer = new THREE.WebGLRenderer({ canvas: card.canvas, context: card.gl });
-  const camera = new THREE.PerspectiveCamera(90, 2, 0.1, 100);
-  camera.position.set(0, 0, 3);
+  // (In millimetres: a new board in an empty scene stands about 32 mm off, as a 50 mm ball's scene puts it.)
+  const camera = new THREE.PerspectiveCamera(90, 2, 2.5, 2500);
+  camera.position.set(0, 0, 75);
   return { card, renderer, frame: () => { s.frame(); renderer.render(s.scene, camera); } };
 }
 

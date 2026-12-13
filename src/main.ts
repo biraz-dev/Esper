@@ -58,7 +58,7 @@ import { mergeWeightedSelection } from './selection-math';
 import { circleData, type CurveData } from './curve-geometry';
 import { createCurveEditor } from './curve-editor';
 import { createPolygonEditor } from './polygon-editor';
-import { primitiveBounds, type ContourPoint } from './sdf-primitives';
+import { NEW_PRIMITIVE_SIZES, primitiveBounds, scaledPrimitiveSizes, type ContourPoint } from './sdf-primitives';
 import { createAlignmentControls } from './alignment-controls';
 import { createScreenCut, cutSolidReaches, type CutShape } from './screen-cut';
 import { createSurfaceDraw, createSurfaceRestChoice, surfacePosition } from './surface-draw';
@@ -89,7 +89,7 @@ import { defaultShellWall, exportObjects, exportSDFSources, meshExportSDFs, shel
 import { modifierFit } from './object-extent';
 import { createWireOverlay, loadWire, nextWireDisplay, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
-import { convertSDFVolumes, DEFAULT_SDF, isSDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfBentWhole, sdfFieldAt, sdfFieldAtAsync, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfOperationCode, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
+import { convertSDFVolumes, isSDF, NEW_SDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfBentWhole, sdfFieldAt, sdfFieldAtAsync, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfOperationCode, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
@@ -376,7 +376,7 @@ async function main() {
   // A shape too thin to mesh beside a converted form is refused by id and
   // length; whoever asked (Export STL, the Hollower, Mesh Master, Bake SDF,
   // the mesh display) is told in its name and the scene's units (thin-shape.ts).
-  const nameOf = (id: string) => objects.find(object => object.uuid === id)?.name, sceneLength = (value: number) => formatLength(value, environment.units);
+  const nameOf = (id: string) => objects.find(object => object.uuid === id)?.name, sceneLength = (value: number) => formatLength(value);
   const runSDF = sdfWorker.run.bind(sdfWorker);
   sdfWorker.run = (job, key, progress) => runSDF(job, key, progress).catch(error => { throw thinShapeSaid(error, nameOf, sceneLength); });
   // Converted meshes' textures for the GPU display and drag preview
@@ -608,7 +608,15 @@ async function main() {
     viewport.dataset.isolated = String(isolated);
     viewport.dataset.visibleObjects = String(objects.filter(mesh => mesh.visible).length);
   } };
-  const geometries = { sphere: geometry(0), cube: geometry(1), cylinder: createCylinderGeometry(wasm, DEFAULT_CYLINDER), suzanne: suzanneGeometry(), null: createLocatorGeometry() };
+  // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)
+  const sizedTo = (made: THREE.BufferGeometry, across: number) => {
+    made.computeBoundingBox(); const size = made.boundingBox!.getSize(new THREE.Vector3()), scale = across / Math.max(size.x, size.y, size.z);
+    return made.scale(scale, scale, scale);
+  };
+  const geometries = { sphere: sizedTo(geometry(0), 2 * NEW_PRIMITIVE_SIZES.sphere.radius!), cube: sizedTo(geometry(1), NEW_PRIMITIVE_SIZES.cube.width!),
+    cylinder: createCylinderGeometry(wasm, DEFAULT_CYLINDER), suzanne: suzanneGeometry(), null: createLocatorGeometry() };
+  /** A new null's size (its cross): as large as a new shape, 50 mm across. */
+  const NULL_SIZE = 25;
   // A session's first conversion waits about a second while the browser
   // compiles the code it runs. An imported mesh is likely to be made an SDF
   // next, so after the first import a small one (Rust's own sphere) is
@@ -620,7 +628,7 @@ async function main() {
     const position = geometries.sphere.getAttribute('position'), positions = new Float32Array(position.count * 3);
     for (let i = 0; i < position.count; i++) positions.set([position.getX(i), position.getY(i), position.getZ(i)], i * 3);
     sdfWorker.run({ objects: [{ id: 'warm-conversion', kind: 'sdf-volume', matrix: new THREE.Matrix4().toArray(), parameters: { blend: 0, operation: 'union' },
-      volume: { source: { key: 'warm-conversion', positions }, fields: [], settings: defaultVolumeSettings(2) } }],
+      volume: { source: { key: 'warm-conversion', positions }, fields: [], settings: defaultVolumeSettings(2 * NEW_PRIMITIVE_SIZES.sphere.radius!) } }],
       settings: normalizeSDFMeshing(sdf.meshing), indexed: true, quality: 'preview', warm: true }, 'warm:conversion')
       .catch(() => { /* A warm-up only compiles code and fills caches. */ });
   };
@@ -854,15 +862,15 @@ async function main() {
   // the scene is: `project`, below.)
   type HistoryState = SceneState & { board: BoardHistory | null; references: Readonly<References> | null; matrix: MatrixPins; project: number };
   let history: ReturnType<typeof createHistory<HistoryState>> | null = null;
-  // The units, the mesh detail and the workplane are settings, not edits: an undo leaves them as they were last set.
+  // The mesh detail and the workplane are settings, not edits: an undo leaves them as they were last set.
   // But opening a project (Open, Restore, an earlier version) brings the file's with its scene, in one undo step: an
   // undo or a redo across an opening brings back those of the project on the other side, as they were when it was
   // left. (`project`: the one the scene is, each opening a new one; `projects`: how many have been opened.)
   let project = 0, projects = 0;
-  const projectSettings = new Map<number, { units: EnvironmentSettings['units']; meshing: { resolution: number; decimation: number }; workplane: { position: number[]; orientation: number[] } }>();
+  const projectSettings = new Map<number, { meshing: { resolution: number; decimation: number }; workplane: { position: number[]; orientation: number[] } }>();
   function leaveProject() {
     const { resolution, decimation } = sdf.meshing;
-    const left = { units: environment.units, meshing: { resolution, decimation }, workplane: { position: workplane.position.toArray(), orientation: workplane.orientation.toArray() } };
+    const left = { meshing: { resolution, decimation }, workplane: { position: workplane.position.toArray(), orientation: workplane.orientation.toArray() } };
     projectSettings.set(project, left); return left;
   }
   function enterProject(id: number) {
@@ -870,7 +878,6 @@ async function main() {
     project = id;
     if (!kept) return;
     if (JSON.stringify(kept.workplane) !== JSON.stringify(left.workplane)) workplane.restore(kept.workplane.position, kept.workplane.orientation);
-    if (kept.units !== left.units) settings.setState({ units: kept.units });
     sdf.setMeshing(kept.meshing);
   }
   // Matrix's pulls the user has turned (matrix-pins.ts): the scene's, with
@@ -1108,7 +1115,7 @@ async function main() {
     if (kind === 'cylinder') mesh.userData.cylinder = { ...DEFAULT_CYLINDER };
     mesh.position.copy(workplane.position);
     mesh.quaternion.copy(workplane.orientation);
-    if (isLocator(mesh)) mesh.userData.displayScale = [spawnScale, spawnScale, spawnScale];
+    if (isLocator(mesh)) mesh.userData.displayScale = [NULL_SIZE * spawnScale, NULL_SIZE * spawnScale, NULL_SIZE * spawnScale];
     else mesh.scale.setScalar(spawnScale);
     registerObject(mesh, false);
     commitEdit();
@@ -1119,17 +1126,20 @@ async function main() {
     // A small Rust-generated surface stays visible during first-time sampling
     // and if a combined rebuild is rejected by its quality/memory limits.
     const seed = shape === 'cone'
-      ? createCylinderGeometry(wasm, { ...DEFAULT_CYLINDER, topRadius: 0, bottomRadius: .75, height: 2 })
+      ? createCylinderGeometry(wasm, { ...DEFAULT_CYLINDER, ...NEW_PRIMITIVE_SIZES.cone } as CylinderParameters)
       : shape === 'sphere' || shape === 'cube' || shape === 'cylinder' ? geometries[shape] : sdfSeed();
     const mesh = new THREE.Mesh(seed, material);
-    mesh.userData = { kind: `sdf-${shape}`, shading: activeShading, sdf: { ...DEFAULT_SDF } };
+    // At Scale 1, with its own sizes in millimetres (sdf-primitives.ts NEW_PRIMITIVE_SIZES), so its boxes read true.
+    mesh.userData = { kind: `sdf-${shape}`, shading: activeShading, sdf: { ...NEW_SDF, ...NEW_PRIMITIVE_SIZES[shape] } };
     return mesh;
   }
   function addSDF(shape: SDFShape) {
     if (isInteracting()) return;
     finishDrawing(); workplane.cancel(); history?.begin();
     const mesh = newSDF(shape);
-    mesh.position.copy(workplane.position); mesh.quaternion.copy(workplane.orientation); mesh.scale.setScalar(spawnScale);
+    // (The size Scale gives new objects with nothing selected goes into its sizes: Scale 1, sizes that read true.)
+    if (spawnScale !== 1) mesh.userData.sdf = { ...mesh.userData.sdf, ...scaledPrimitiveSizes(NEW_PRIMITIVE_SIZES[shape], spawnScale) };
+    mesh.position.copy(workplane.position); mesh.quaternion.copy(workplane.orientation);
     registerObject(mesh, false); modifiers.update(); commitEdit();
     report(outOfView(mesh) ? `${mesh.name} is out of view · F frames it`
       : 'SDF · Move primitives together to merge · Adjust Blend in Options · Buried shapes remain in the Outliner');
@@ -1137,7 +1147,7 @@ async function main() {
   function addPolygon(contour: ContourPoint[], frame: { position: THREE.Vector3; orientation: THREE.Quaternion }): ModelMesh {
     const material = modelMaterial(false);
     const mesh = new THREE.Mesh(sdfSeed(), material);
-    mesh.userData = { kind: 'sdf-polygon', shading: activeShading, sdf: { ...DEFAULT_SDF, contour } };
+    mesh.userData = { kind: 'sdf-polygon', shading: activeShading, sdf: { ...NEW_SDF, ...NEW_PRIMITIVE_SIZES.polygon, contour } };
     mesh.position.copy(frame.position); mesh.quaternion.copy(frame.orientation);
     registerObject(mesh, false); modifiers.update(); return mesh;
   }
@@ -1216,8 +1226,8 @@ async function main() {
       const { bounds, blend } = modifierFit(roots, objects, orientationInverse);
       // A smooth join can bulge past its shapes by a quarter of the blend.
       if (!bounds.isEmpty()) bounds.expandByScalar(blend / 4);
-      if (bounds.isEmpty()) bounds.setFromCenterAndSize(workplane.position.clone().applyMatrix4(orientationInverse), new THREE.Vector3(2, 2, 2));
-      const size = bounds.getSize(new THREE.Vector3()).max(new THREE.Vector3(.1, .1, .1));
+      if (bounds.isEmpty()) bounds.setFromCenterAndSize(workplane.position.clone().applyMatrix4(orientationInverse), new THREE.Vector3(50, 50, 50));
+      const size = bounds.getSize(new THREE.Vector3()).max(new THREE.Vector3(2.5, 2.5, 2.5));
       if (kind === 'lattice' || kind === 'field') {
         mesh.position.copy(bounds.getCenter(new THREE.Vector3()).applyQuaternion(mesh.quaternion));
         if (kind === 'lattice') {
@@ -1227,7 +1237,7 @@ async function main() {
           mesh.userData.lattice = { offsets: Array(81).fill(0), targets: null } satisfies LatticeData;
           if (roots.length > 1) mesh.userData.parentId = groupUnder(roots, 'Lattice group').uuid;
         } else {
-          mesh.userData.field = normalizeField({ ...DEFAULT_FIELD, radius: Math.max(.1, size.length() / 2) });
+          mesh.userData.field = normalizeField({ ...DEFAULT_FIELD, radius: Math.max(2.5, size.length() / 2) });
           mesh.userData.fieldTargets = targets.length <= 1 ? null : roots.map(object => object.uuid);
         }
         if (targets.length === 1) mesh.userData.parentId = targets[0].uuid;
@@ -1459,7 +1469,7 @@ async function main() {
     const roots = members.filter(mesh => !members.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
     const parent = roots.length && roots.every(mesh => parentOf(mesh, objects) === parentOf(roots[0], objects)) ? parentOf(roots[0], objects) : null;
     const group = new THREE.Mesh(geometries.null, shadingMaterial());
-    group.userData = { kind: 'null', shading: activeShading, parentId: parent?.uuid ?? null, displayScale: [spawnScale, spawnScale, spawnScale] };
+    group.userData = { kind: 'null', shading: activeShading, parentId: parent?.uuid ?? null, displayScale: [NULL_SIZE * spawnScale, NULL_SIZE * spawnScale, NULL_SIZE * spawnScale] };
     withDescendants(roots, objects).reduce((box, mesh) => box.union(worldBounds(mesh)), new THREE.Box3()).getCenter(group.position);
     registerObject(group, false, name, false);
     reparent(roots, group, objects);
@@ -1506,7 +1516,7 @@ async function main() {
   function shellCommand() {
     const done = shellSelection();
     if ('refused' in done) { report(`Shell · ${done.refused}`); return; }
-    report(`Shell · ${done.group.name} hollows its SDFs to a ${formatLength(done.group.userData.sdf.wall, environment.units)} wall · the Inspector sets it; a shape set to Subtract opens it`);
+    report(`Shell · ${done.group.name} hollows its SDFs to a ${formatLength(done.group.userData.sdf.wall)} wall · the Inspector sets it; a shape set to Subtract opens it`);
   }
   // A Panel cut (a null set to Panel, sdf-scope.ts) through the middle of
   // the selected SDFs (or the scene's), level with the workplane, its square
@@ -1519,7 +1529,7 @@ async function main() {
     const box = sdfSolidBounds(pool);
     history?.begin();
     const cut = new THREE.Mesh(geometries.null, shadingMaterial());
-    const size = box.isEmpty() ? spawnScale * 2 : Math.max(...box.getSize(new THREE.Vector3()).toArray()) * 1.25;
+    const size = box.isEmpty() ? NULL_SIZE * spawnScale * 2 : Math.max(...box.getSize(new THREE.Vector3()).toArray()) * 1.25;
     cut.userData = { kind: 'null', shading: activeShading, parentId: null, displayScale: [size, size, size],
       sdf: normalizePanelSDF({ operation: 'panel', joint: 'keys' }, panelDefaults(pool, objects)) };
     if (box.isEmpty()) cut.position.copy(workplane.position); else box.getCenter(cut.position);
@@ -1686,7 +1696,7 @@ async function main() {
         return;
       }
       const parts = sdfAddingParts(matrixParts(), objects);
-      const bounds = sdfSolidBounds(parts), mm = MILLIMETRES[environment.units] || 0;
+      const bounds = sdfSolidBounds(parts);
       // (With the mother mould's halves, the pieces and halves together at the size the halves were cut and checked for
       // the printer at, the press's (pick 51): the preview refuses them only where Stats' size basis changed meanwhile
       // and the halves would be cut otherwise at the size it gives now.)
@@ -1694,8 +1704,8 @@ async function main() {
       // (Named for the form: the one group its shapes are all in, or its one shape; otherwise "Form".)
       const roots = [...new Set(parts.map(mesh => { let root: ModelMesh = mesh; for (let up = parentOf(root, objects) as ModelMesh | null; up; up = parentOf(up, objects) as ModelMesh | null) root = up; return root; }))];
       const form = roots.length === 1 ? roots[0].name : 'Form';
-      // (Clear of the form by a wall's thickness: 25 mm, or an eighth of the form's size in a scene without units.)
-      const gap = mm > 0 ? 25 * mm : Math.max(...bounds.getSize(new THREE.Vector3()).toArray()) / 8 || 1;
+      // (Clear of the form by a wall's thickness: 25 mm.)
+      const gap = 25;
       // (Pressed again, past those of the sets already made from this form that stand in its way, each where it stands
       // now, clear of each by the same gap (pick 44): a set is known by its group's name, as keptSet names it; hidden, it
       // still counts. A group with no pieces under it, only groups or nothing (its pieces deleted, the group kept),
@@ -1722,7 +1732,7 @@ async function main() {
         begin: () => { history?.begin(); selection.select(null); },
         group: (name, position) => {
           const group = new THREE.Mesh(geometries.null, shadingMaterial());
-          group.userData = { kind: 'null', shading: activeShading, parentId: null, displayScale: [spawnScale, spawnScale, spawnScale] };
+          group.userData = { kind: 'null', shading: activeShading, parentId: null, displayScale: [NULL_SIZE * spawnScale, NULL_SIZE * spawnScale, NULL_SIZE * spawnScale] };
           group.position.copy(position);
           registerObject(group, false, name, false);
           keptGroup = group;
@@ -1739,7 +1749,7 @@ async function main() {
       });
       makeWaiting = false;
       if ('refused' in added) { for (const piece of set.pieces) piece.geometry.dispose(); report(`Make blocks · ${added.refused}`); return; }
-      report(keptSaid(set, made, environment.units, (performance.now() - started) / 1000));
+      report(keptSaid(set, made, 'mm', (performance.now() - started) / 1000));
     } catch (error) {
       makeWaiting = false;
       const message = error instanceof Error ? error.message.replace(/^Matrix: /, '') : String(error);
@@ -2098,7 +2108,7 @@ async function main() {
       // Finer where detailed: how much of the form it meshed finer (rust/src/adaptive.rs).
       const refined = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).refined ?? []].flat() : []);
       const finerNote = refined.length ? ` · Finer where detailed: ${refined.reduce((sum, r) => sum + r.cells, 0).toLocaleString()} cells meshed twice as finely, ${refined.reduce((sum, r) => sum + r.before, 0).toLocaleString()} triangles became ${refined.reduce((sum, r) => sum + r.after, 0).toLocaleString()}` : '';
-      status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl${coarsened > 1
+      status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${coarsened > 1
         ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
           : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${softenedNote(softened, nameOf, sceneLength)}${finerNote}`;
     } catch (error) {
@@ -2297,15 +2307,15 @@ async function main() {
       cutters = cuttersNear(subject.spared.filter(cutter => !options.bakedIn?.includes(cutter)), geometry.boundingBox!);
       geometry.translate(-centre.x, -centre.y, -centre.z); mesh.position.copy(centre); mesh.updateMatrixWorld();
       geometry.computeVertexNormals(); geometry.computeBoundingBox(); geometry.computeBoundingSphere();
-      const extent = geometry.boundingBox!.getSize(new THREE.Vector3()).toArray(), asked = options.wall ?? 0, units = environment.units;
+      const extent = geometry.boundingBox!.getSize(new THREE.Vector3()).toArray(), asked = options.wall ?? 0;
       ({ voxel, lowered } = bakeVoxelSize(extent, subject.held?.voxel, asked));
       const walled = bakeWall(asked, voxel, options.deepest);
       if (!walled) {
-        const deep = formatLength(options.deepest!, units), floor = BAKE_WALL_VOXELS * voxel;
+        const deep = formatLength(options.deepest!), floor = BAKE_WALL_VOXELS * voxel;
         throw refusedBake(asked < floor
-          ? `the form is ${deep} deep at most, and the thinnest wall this detail holds is ${formatLength(floor, units)} (two voxels): no cavity would be left inside it. `
+          ? `the form is ${deep} deep at most, and the thinnest wall this detail holds is ${formatLength(floor)} (two voxels): no cavity would be left inside it. `
             + 'Bake SDF in command search bakes it solid; a finer Detail in the Inspector then takes a thinner wall'
-          : `the form is ${deep} deep at most: a wall of ${formatLength(asked, units)} leaves no cavity its voxels can hold. A thinner wall leaves one`);
+          : `the form is ${deep} deep at most: a wall of ${formatLength(asked)} leaves no cavity its voxels can hold. A thinner wall leaves one`);
       }
       ({ wall, raised } = walled);
       if (sdfDisplayOn()) volumeTextures.prepare(volumeSourcePositions(mesh));
@@ -2343,13 +2353,13 @@ async function main() {
   // What a bake did, in one line, what is unusual first: the status bar
   // cuts a long line short (about 190 characters fit a laptop's window).
   function bakeLine({ mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn, coarse, subject }: Baked) {
-    const units = environment.units, exact = (value: number) => `${Number(value.toPrecision(3)).toLocaleString(undefined, { maximumSignificantDigits: 3 })} ${units}`;
+    const exact = (value: number) => `${Number(value.toPrecision(3)).toLocaleString(undefined, { maximumSignificantDigits: 3 })} mm`;
     const held = subject.held, cut = `cut${cutters.length === 1 ? 's' : ''} it`;
     const first = [
       // (A mesh was cut by nothing: the SDF made of it is.)
       bakedIn.length ? `Cut${bakedIn.length === 1 ? '' : 's'} of ${listed(bakedIn)} baked in` : '',
       cutters.length ? `${listed(cutters)} ${subject.sources.length ? `still ${cut}` : `${cut} now`}` : '',
-      raised ? `Wall raised to ${formatLength(wall, units)}: two voxels, the thinnest this detail holds` : '',
+      raised ? `Wall raised to ${formatLength(wall)}: two voxels, the thinnest this detail holds` : '',
       // (The finest one grid of the whole form can be: bakeVoxelSize.)
       lowered && held ? `Detail lowered to voxels of ${exact(voxel)} (${held.name} holds ${exact(held.voxel)})` : '',
       subject.walled ? 'Its wall is now part of the form' : '',
@@ -2359,7 +2369,7 @@ async function main() {
     const preset = VOLUME_DETAIL_PRESETS.find(entry => entry.id === volumeDetailId(Math.max(box.x, box.y, box.z), normalizeVolumeSettings(mesh.userData.volume)));
     // (Hidden by an earlier edit, the Hollower's Bake mesh: this one's Undo leaves them hidden.)
     return [...first, `Bake SDF · ${mesh.name}`, ...(group ? [hid ? `originals hidden in "${group.name}" (Undo restores)` : `originals already hidden in "${group.name}"`] : []),
-      wall ? `${formatLength(wall, units)} wall` : 'solid', preset?.label ?? `voxels of ${exact(voxel)}`, 'Wall and Detail: Inspector'].join(' · ');
+      wall ? `${formatLength(wall)} wall` : 'solid', preset?.label ?? `voxels of ${exact(voxel)}`, 'Wall and Detail: Inspector'].join(' · ');
   }
   // Why the Bake SDF command cannot take a form, by what it holds, before
   // anything is meshed; null when it can. (The Hollower shows a form first,
@@ -2477,7 +2487,6 @@ async function main() {
     },
     cancelBake,
     report,
-    units: () => environment.units,
     clipping: on => { renderer.localClippingEnabled = on; },
   });
   document.querySelector<HTMLButtonElement>('#hollower')!.onclick = () => { void hollower.open(); };
@@ -3003,17 +3012,23 @@ async function main() {
       history?.begin();
       const mesh = newSDF(drawShape) as ModelMesh;
       mesh.userData.parentId = under?.userData.parentId ?? null;
-      // (Base: how far the shape's own box reaches below its middle, at size 1, lifted clear of the surface as it is sized.)
+      // (Base: how far the shape's own box reaches below its middle, at its new size, lifted clear of the surface as it is sized.)
       const rest = surfaceRest.rest, bottom = rest === 'base' ? primitiveBounds(mesh.userData.kind, mesh.userData.sdf).min.y : 0;
-      mesh.position.copy(surfacePosition(frame, size, bottom, rest)); mesh.quaternion.copy(frame.orientation); mesh.scale.setScalar(size);
-      registerObject(mesh, false); modifiers.update();
+      // The drag's length is the size as a ball's radius: while it lasts the shape is scaled to it, and as it ends
+      // that scale goes into its sizes (Scale 1, sizes that read true in millimetres).
+      const unit = NEW_PRIMITIVE_SIZES.sphere.radius!, made = { ...mesh.userData.sdf }, shape = drawShape;
       const sized = (value: number) => {
-        mesh.scale.setScalar(value); mesh.position.copy(surfacePosition(frame, value, bottom, rest)); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate();
+        mesh.scale.setScalar(value / unit); mesh.position.copy(surfacePosition(frame, value / unit, bottom, rest)); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate();
       };
+      mesh.quaternion.copy(frame.orientation); sized(size);
+      registerObject(mesh, false); modifiers.update();
       return {
         resize: sized,
         commit: value => {
-          sized(value ?? spawnScale); modifiers.update(); commitEdit();
+          sized(value ?? unit * spawnScale);
+          // (The panels follow at once: the drag's own sync, while it lasted, showed the scale.)
+          mesh.userData.sdf = { ...made, ...scaledPrimitiveSizes(NEW_PRIMITIVE_SIZES[shape], mesh.scale.x) }; mesh.scale.setScalar(1); mesh.updateMatrixWorld();
+          modifiers.update(); commitEdit(); syncPaletteSoon();
           report(`${mesh.name} · Drawn on ${under?.name ?? 'the surface'}${value === null ? ' at the usual size (drag for another)' : ''} · Press again for the next · Escape puts the tool away`);
         },
         cancel: () => { selection.select(before.filter(mesh => objects.includes(mesh))); removeObjects([mesh]); modifiers.update(); commitEdit(); },
@@ -3108,12 +3123,12 @@ async function main() {
   channels = createChannels({ getTargets: () => componentTargets().length ? componentTargets() : selected,
     getObjects: () => objects, onStart: beginTransform,
     onChange: () => { applyComponents(); modifiers.update(); tools.sync(); syncPaletteSoon(); }, onEnd: endTransform,
-    isBusy: () => isInteracting() || placementActive(), units: () => environment.units,
+    isBusy: () => isInteracting() || placementActive(),
     // Shift+middle-drag on a channel scrubs a copy, as Shift+drag on a handle does.
     duplicate: () => duplicateForDrag(false),
     abandonDuplicate: duplicate => abandonDuplicate(duplicate as NonNullable<ReturnType<typeof duplicateForDrag>>) });
   // Every number field takes arithmetic, units and relative changes.
-  upgradeNumberInputs(document, () => environment.units);
+  upgradeNumberInputs(document);
   objectOptions = createOptions({ getSelected: () => selected, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => history?.begin(),
     onChange: (mesh, patch) => {
       if (mesh.userData.kind === 'radial') mesh.userData.radial = normalizeRadial({ ...mesh.userData.radial, ...patch });
@@ -3231,10 +3246,6 @@ async function main() {
     }
     if (!settingsApplied || previous.cameraNear !== state.cameraNear || previous.cameraFar !== state.cameraFar) view.setClipping(state.cameraNear, state.cameraFar);
     history?.setLimit(state.undoLimit); settingsApplied = true;
-    document.querySelector('#scene-units')!.textContent = `Units: ${state.units === 'units' ? 'scene' : state.units}`;
-    // (Of these settings the project keeps only the units: a change of them is saved for recovery as an edit is,
-    // or Restore would bring back the units before it. Only once the recovery is this session's: project-session.ts.)
-    if (previous.units !== state.units) projectSession?.scheduleSettingRecovery();
   }
   applySettings(settings.state);
   meshingBusy = () => hasActiveGesture() || sliderDragging();
@@ -3267,13 +3278,12 @@ async function main() {
     isBusy: () => sceneBusy || hasActiveGesture(),
   });
   projectSession = createProjectSession({
-    capture: () => ({ scene: captureScene(), extras: { workplane: { position: workplane.position.toArray(), orientation: workplane.orientation.toArray() }, meshing: sdf.meshing, units: environment.units, images: boards?.extras(), hiddenRule: 1,
+    capture: () => ({ scene: captureScene(), extras: { workplane: { position: workplane.position.toArray(), orientation: workplane.orientation.toArray() }, meshing: sdf.meshing, images: boards?.extras(), hiddenRule: 1,
       ...(hasPins(matrixPins) ? { matrix: normalizePins(matrixPins) } : {}) } }),
     restore: async document => {
       // (A project of its own: an undo across this opening brings back the settings of the one it replaces.)
       history?.begin(); leaveProject(); project = ++projects; restoreScene(document.scene);
       if (document.extras.workplane) workplane.restore(document.extras.workplane.position, document.extras.workplane.orientation);
-      if (document.extras.units) settings.setState({ units: document.extras.units });
       if (document.extras.meshing) sdf.setMeshing(document.extras.meshing);
       boards?.restore(document.extras.images);
       matrixPins = normalizePins(document.extras.matrix); matrixPinsChanged(true);
@@ -3332,8 +3342,6 @@ async function main() {
   let matrixRunner: ReturnType<typeof createSDFWorker> | null = null;
   // (As the display draws: Add shapes isolated out are left out, cutters, and a cutting group's shapes, still cut: sdfFormParts.)
   const matrixParts = () => sdfFormParts(objects);
-  // (Unitless: 0, and the worker takes the form as 200 mm across.)
-  const MILLIMETRES: Record<string, number> = { mm: 1, cm: .1, m: .001, in: 1 / 25.4, units: 0 };
   const matrixPreview = createMatrixPreview({
     runner: {
       // (Its worker's own helpers, as many as Settings → Performance gives the mesher: they share each check.)
@@ -3350,9 +3358,10 @@ async function main() {
     },
     // (With none of the form's shapes on view: whether they are hidden or isolated out of view, for the line.)
     outOfView: () => sdfFormOutOfView(objects),
-    signature: () => `${sdfFormSignature(matrixParts(), objects)}#${JSON.stringify(sdf.meshing)}#${environment.units}`,
-    millimetre: () => MILLIMETRES[environment.units] ?? 1,
-    units: () => environment.units,
+    signature: () => `${sdfFormSignature(matrixParts(), objects)}#${JSON.stringify(sdf.meshing)}`,
+    // (Esper is millimetres: a scene unit is a millimetre.)
+    millimetre: () => 1,
+    units: () => 'mm',
     detail: () => matrixCheck.detail,
     seams: () => matrixCheck.seams,
     joggle: () => matrixCheck.joggle,
@@ -3473,7 +3482,7 @@ async function main() {
   };
   aoSpread.oninput = () => {
     ambientOcclusion.setSpread(Number(aoSpread.value));
-    document.querySelector<HTMLOutputElement>('#ao-spread-value')!.value = Number(aoSpread.value).toFixed(2);
+    document.querySelector<HTMLOutputElement>('#ao-spread-value')!.value = `${+Number(aoSpread.value).toFixed(2)} mm`;
   };
   const aoBounce = document.querySelector<HTMLInputElement>('#ao-bounce')!;
   aoBounce.oninput = () => {
@@ -3930,7 +3939,7 @@ async function main() {
   // What Stats → Display says of Matrix's look along a pull at each pixel (the View panel's tick; sdf-raymarch.ts matrixHeld).
   const MATRIX_RAY_SAID: Record<string, string> = { ready: ', the piece that is out looked along at each pixel',
     waiting: ', its look at each pixel being got ready (the check\'s cells meanwhile)', unavailable: ', its look at each pixel not to be had here (the check\'s cells)' };
-  const hud = createHUD({ viewport, button: document.querySelector<HTMLButtonElement>('#hud-toggle')!, units: () => environment.units,
+  const hud = createHUD({ viewport, button: document.querySelector<HTMLButtonElement>('#hud-toggle')!,
     // (The size basis changed: the Matrix line says the mother mould's size at the mould's size, so it is said again.)
     basisChanged: () => matrixPreview.sizeChanged(),
     models: () => objects.filter(mesh => mesh.visible && isObjectVisible(mesh, objects) && !isLocator(mesh) && !isModifier(mesh) && mesh.userData.kind !== 'null'),

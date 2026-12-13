@@ -4,6 +4,18 @@
 
 *Line numbers are as of 12 December, with that day's batch (3MF and OBJ import, Hard edge) in.
 
+## Decided by the owner, 12 December
+
+The owner has **no saved projects** ("Esper is still in dev"), so nothing old needs to open: this replaces the note's compatibility parts and settles its questions.
+
+- **Esper is millimetres, full stop.** Every scene, size box, readout, export and import is in millimetres. Plain units, centimetres and inches go as scene settings; **the Units setting is removed** (question 1). Other units are typed only through maths in the boxes (`100 + 10in`, `+2 ft`, `1/4"`), which no longer refuses a unit.
+- **Starting sizes: the owner's own** (question 2, "B"): a **300 mm grid** ("a pretty standard size for a grid"), in **10 mm squares**; new shapes about **50 mm** (a ball 50 mm across). Every other absolute default scales with them. (Their printer, a Bambu Lab H2S, prints 340 x 320 x 340 mm.)
+- **New shapes are made at Scale 1 with true sizes** (question 3); arrow keys step 1 mm, 10 mm with Shift (question 10); the crease shading and other fixed distances are set for millimetres.
+- **No compatibility work** (questions 4 to 9 fall away): no plain-units mode, no old-file paths. CLAUDE.md's "old project files must always open" is relaxed until the first real project is kept.
+- **Order: millimetres first**, then the `main.ts` split (question 11).
+
+The rest of the note below is the research it was built from; where it plans for old files or plain units, these decisions win.
+
 ## In short
 
 **What changes.** A new scene starts in millimetres. The grid is 400 mm across in 10 mm squares, a new ball is 40 mm across, a new box 25 mm, Blend 5 mm, and the view opens where it does today. So the first picture looks just as it does now, but every number is a real size: a new ball's Radius reads 20, and Stats gives its weight in grams. You can type `100 + 10 in` into any size box and get 354 mm, or `+10 in` to add ten inches to what is there. This already works in a millimetre scene; today's scenes simply do not start in one.

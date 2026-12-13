@@ -43,7 +43,11 @@ function project() {
     unresolvedHoles: 0, closed: true, changed: true, tolerance: .000001, warnings: ['Only simple planar boundaries were filled.'] } };
   const scene = { objects: data, selected: ['cage', 'path'], points: { id: 'cage', indices: [0, 13, 26], weights: [1, .5, .2] }, curvePoints: null,
     polygonPoints: { id: 'poly', keys: ['0:position', '3:in'], weights: [1, .5] }, editingPivot: 'cylinder', defaults: { activeShading: 'gold', defaultWireframe: true, spawnScale: 1.5 } };
-  return encodeProject(scene, { units: 'mm', meshing: { resolution: 3, decimation: .45 }, workplane: { position: [1, 2, 3], orientation: [0, 0, 0, 1] } });
+  // (A file from before Esper was millimetres, as recorded: its scene unit, which a project no longer keeps, written
+  // in after the mesh detail where saving put it. Opened, it is left out.)
+  const document = JSON.parse(encodeProject(scene, { meshing: { resolution: 3, decimation: .45 }, workplane: { position: [1, 2, 3], orientation: [0, 0, 0, 1] } }));
+  const { workplane, meshing, ...rest } = document.extras;
+  return JSON.stringify({ ...document, extras: { workplane, meshing, units: 'mm', ...rest } });
 }
 // Key order carries no meaning; hash a sorted form.
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'

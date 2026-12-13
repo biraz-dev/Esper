@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DEFAULT_LATTICE_DIVISIONS, latticeAxisSize, latticeRestPoint, type LatticeDivisions } from './modifier-math';
 import { refitLattice } from './geometry-core';
 import { sampleCurve, type CurveData } from './curve-geometry';
+import { DEFAULT_RADIAL } from './radial';
 
 /** A lattice's control point displacements (three a point, z fastest, then
  * y, then x), what it bends (null: its siblings) and its points along x, y
@@ -73,22 +74,23 @@ export function updateModifierDisplay(object: THREE.Mesh) {
       const point = new THREE.Vector3(); point.setComponent((axis + 1) % 3, Math.cos(a) * radius); point.setComponent((axis + 2) % 3, Math.sin(a) * radius);
       vertices.push(...point.toArray());
     }
-    for (let axis = 0; axis < 3; axis++) for (const value of [-.15, .15]) { const point = new THREE.Vector3(); point.setComponent(axis, value); vertices.push(...point.toArray()); }
+    for (let axis = 0; axis < 3; axis++) for (const value of [-3.75, 3.75]) { const point = new THREE.Vector3(); point.setComponent(axis, value); vertices.push(...point.toArray()); }
     display.geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3)); display.geometry.computeBoundingSphere(); return;
   }
   if (object.userData.kind === 'scatter') {
     // Its up arrow and, when it limits the area covered, that radius.
-    const r = object.userData.scatter?.radius ?? 0, vertices: number[] = [0, 0, 0, 0, .6, 0, 0, .6, 0, .1, .45, 0, 0, .6, 0, -.1, .45, 0,
-      -.25, 0, 0, .25, 0, 0, 0, 0, -.25, 0, 0, .25];
+    // (In millimetres: 15 mm tall.)
+    const r = object.userData.scatter?.radius ?? 0, vertices: number[] = [0, 0, 0, 0, 15, 0, 0, 15, 0, 2.5, 11.25, 0, 0, 15, 0, -2.5, 11.25, 0,
+      -6.25, 0, 0, 6.25, 0, 0, 0, 0, -6.25, 0, 0, 6.25];
     if (r > 0) for (let i = 0; i < 64; i++) for (const angle of [i * Math.PI / 32, (i + 1) * Math.PI / 32]) vertices.push(Math.cos(angle) * r, 0, Math.sin(angle) * r);
     display.geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
     display.geometry.computeBoundingSphere(); return;
   }
   if (object.userData.kind === 'radial') {
-    const r = object.userData.radial?.radius ?? 2;
+    const r = object.userData.radial?.radius ?? DEFAULT_RADIAL.radius;
     const vertices: number[] = [];
     for (let i = 0; i < 64; i++) for (const angle of [i * Math.PI / 32, (i + 1) * Math.PI / 32]) vertices.push(Math.cos(angle) * r, 0, Math.sin(angle) * r);
-    vertices.push(0, -.5, 0, 0, .5, 0);
+    vertices.push(0, -12.5, 0, 0, 12.5, 0);
     display.geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
     display.geometry.computeBoundingSphere(); return;
   }

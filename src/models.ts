@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import suzanneUrl from './assets/suzanne.bin?url&inline';
 
-// All imported models fit the same unit sphere, keeping camera controls useful.
+// Suzanne fits a ball 50 mm across, as a new shape does (Esper is millimetres).
 function normalize(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
   geometry.center();
   geometry.computeBoundingSphere();
-  const scale = 1 / geometry.boundingSphere!.radius;
+  const scale = 25 / geometry.boundingSphere!.radius;
   geometry.scale(scale, scale, scale);
   return geometry;
 }

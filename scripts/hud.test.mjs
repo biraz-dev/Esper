@@ -17,34 +17,29 @@ test('the display measures placed geometry: a scaled, mirrored box and an indexe
   assert.deepEqual(result.max.map(v => +v.toFixed(6)), [6, 1.5, 4]);
 });
 
-test('fired weight follows units, clay density and wet-size shrinkage', () => {
+test('fired weight follows clay density and wet-size shrinkage, from millimetres', () => {
   // 1000 cm³ of the fired piece at 2.0 g/cm³.
   assert.equal(firedGrams(1000, STANDARD_104, 'fired'), 2000);
   // Modelled at wet size: 7% linear shrinkage.
   assert(Math.abs(firedGrams(1000, STANDARD_104, 'wet') - 1000 * .93 ** 3 * 2) < 1e-9);
   const measure = { objects: 1, volume: 1000, area: 600, min: [0, 0, 0], max: [10, 10, 10] };
-  const lines = Object.fromEntries(describe(measure, 'mm', STANDARD_104, 'fired'));
+  const lines = Object.fromEntries(describe(measure, STANDARD_104, 'fired'));
   // 1000 mm³ = 1 cm³ = 2 g.
+  assert.equal(lines.Size, '10 × 10 × 10 mm');
   assert.match(lines.Volume, /1 cm³/); assert.equal(lines['Fired weight'], '2 g if solid');
-  assert.match(Object.fromEntries(describe(measure, 'cm', STANDARD_104, 'fired'))['Fired weight'], /^2 kg/);
-  assert.match(Object.fromEntries(describe(measure, 'units', STANDARD_104, 'fired'))['Fired weight'], /choose real scene units/);
-  // 1000 in³ = 16387 cm³ = 32.8 kg = 72.3 lb.
-  assert.match(Object.fromEntries(describe(measure, 'in', STANDARD_104, 'fired'))['Fired weight'], /^72\.2\d* lb/);
+  // 1,000,000 mm³ = 1000 cm³ = 2 kg.
+  assert.match(Object.fromEntries(describe({ ...measure, volume: 1e6 }, STANDARD_104, 'fired'))['Fired weight'], /^2 kg/);
 });
 
 test('figures that round to nothing read 0, never "-0", and a weight that rounds up to the next unit is said in it', () => {
-  const lines = (measure, units = 'mm') => Object.fromEntries(describe({ objects: 1, area: 6, min: [0, 0, 0], max: [1, 1, 1], ...measure }, units, STANDARD_104, 'fired'));
+  const lines = measure => Object.fromEntries(describe({ objects: 1, area: 6, min: [0, 0, 0], max: [1, 1, 1], ...measure }, STANDARD_104, 'fired'));
   // An open surface through the origin sums to a hair under nothing.
   const flat = lines({ volume: -1e-17 });
   assert.equal(flat.Volume, '0 mm³ · 0 cm³'); assert.equal(flat['Fired weight'], '0 g if solid');
-  // 499.98 cm³ at 2.0 g/cm³ is 999.96 g: the figure reads 1,000, so it is 1 kg.
-  assert.equal(lines({ volume: 499.98 }, 'cm')['Fired weight'], '1 kg if solid');
-  // 15.9996 oz reads 16: so 1 lb.
-  const cubicInches = 15.9996 * 28.349523125 / 2 / 2.54 ** 3;
-  assert.equal(lines({ volume: cubicInches }, 'in')['Fired weight'], '1 lb if solid');
-  // Away from those edges, as before.
-  assert.equal(lines({ volume: 499 }, 'cm')['Fired weight'], '998 g if solid');
-  assert.equal(lines({ volume: 15 * 28.349523125 / 2 / 2.54 ** 3 }, 'in')['Fired weight'], '15 oz if solid');
+  // 499.98 cm³ (499,980 mm³) at 2.0 g/cm³ is 999.96 g: the figure reads 1,000, so it is 1 kg.
+  assert.equal(lines({ volume: 499980 })['Fired weight'], '1 kg if solid');
+  // Away from that edge, as before.
+  assert.equal(lines({ volume: 499000 })['Fired weight'], '998 g if solid');
 });
 
 // A stand-in for the few parts of a page the readout uses.
@@ -64,7 +59,7 @@ test('Stats → Performance is read after the frame that changed it, at most eve
   globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value; } };
   const viewport = element('div'), button = element('button');
   let display = 'waiting';
-  const hud = createHUD({ viewport, button, models: () => [], units: () => 'mm', timings: () => [['Display', display]] });
+  const hud = createHUD({ viewport, button, models: () => [], timings: () => [['Display', display]] });
   try {
     const said = () => viewport.children[0].children.find(child => child.id === 'hud-performance').children.map(item => item.textContent);
     if (!hud.visible) button.onclick();

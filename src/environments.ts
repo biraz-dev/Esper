@@ -17,7 +17,8 @@ export const ENVIRONMENTS: readonly EnvironmentChoice[] = [
 ];
 /** Where an image of your own is kept (its panorama, 512 wide, as .hdr). */
 const CUSTOM_KEY = 'esper-your-image-v1';
-/** Where one was kept before it had a key of its own: the Settings' (settings.ts), so each wiped the other. */
+/** Where one was kept before it had a key of its own: the Settings' (settings.ts, under their key from before
+ * Esper was millimetres), so each wiped the other. */
 const SETTINGS_KEY = 'esper-environment-v1';
 /** A file's image is read down to at most this wide. */
 const READ_WIDTH = 2048;

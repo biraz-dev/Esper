@@ -64,17 +64,18 @@ test('the arrow keys in a Cylinder\'s field change the cylinder, and leaving the
   const { page, field, focus, key, changes, edits, params } = await panel();
   try {
     const top = field('top-radius');
-    assert.equal(top.value, '0.7071');
+    // (In millimetres: a step of 1 mm, ten with Shift.)
+    assert.equal(top.value, '20');
     focus(top); key(top, 'ArrowUp');
-    assert.equal(top.value, '0.7171');
-    assert.deepEqual(changes.at(-1), { topRadius: 0.7171 }, 'the cylinder follows the step');
+    assert.equal(top.value, '21');
+    assert.deepEqual(changes.at(-1), { topRadius: 21 }, 'the cylinder follows the step');
     // Ten steps with Shift.
     key(top, 'ArrowDown', true);
-    assert.equal(top.value, '0.6171'); assert.equal(params().topRadius, 0.6171);
+    assert.equal(top.value, '11'); assert.equal(params().topRadius, 11);
     // Tab or Enter: the field is left.
     key(top, 'Enter');
-    assert.equal(top.value, '0.6171', 'the stepped number stays');
-    assert.equal(params().topRadius, 0.6171);
+    assert.equal(top.value, '11', 'the stepped number stays');
+    assert.equal(params().topRadius, 11);
     assert.deepEqual(edits, { started: 1, ended: 1 }, 'one edit, for undo');
     // Side facets are whole.
     const facets = field('facets');

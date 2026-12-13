@@ -38,7 +38,7 @@ form.updateMatrixWorld();
 const sphere = new THREE.Mesh(sdfSeed(), new THREE.MeshBasicMaterial());
 sphere.name = 'SDF Sphere 1'; sphere.userData = { kind: 'sdf-sphere', sdf: normalizeSDF({ blend: 0, operation: 'union' }) };
 const objects = [form, sphere];
-const name = id => objects.find(mesh => mesh.uuid === id)?.name, length = value => formatLength(value, 'mm');
+const name = id => objects.find(mesh => mesh.uuid === id)?.name, length = formatLength;
 const SAID = 'SDF Sphere 1 is thin beside Large volume (2 mm across its thinnest side) and may come out softened: check it in Mesh Master before printing';
 
 test('the display says which shape its mesh shows softened, once, in the export\'s words', async () => {

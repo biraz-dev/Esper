@@ -83,11 +83,12 @@ function volume(bytes) {
   return six / 6;
 }
 // A sphere and a cylinder through its top, set to subtract, both at the scene's root.
+// (In millimetres: lengths in these scenes are 25 times the plain units they were written in.)
 async function sphereAndCutter(page) {
   await key(page, 'Control+a'); await key(page, 'Delete');
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
   await clickControl(page, '[data-add-sdf=cylinder]'); await settled(page);
-  await edit(page, 'channel-py', 1);
+  await edit(page, 'channel-py', 25);
   for (const axis of ['x', 'z']) await edit(page, `channel-s${axis}`, 0.45);
   await clickControl(page, '#sdf-subtract'); await settled(page);
 }
@@ -106,7 +107,7 @@ for (const [display, storageState] of [['its meshes drawn', undefined], ['the GP
       await key(page, 'Control+a'); await key(page, 'Delete');
       await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
       await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
-      await edit(page, 'channel-px', 1.1);
+      await edit(page, 'channel-px', 27.5);
       await clickControl(page, '[data-add-sdf=cylinder]'); await settled(page);
       for (const axis of ['x', 'z']) await edit(page, `channel-s${axis}`, 0.4);
       await edit(page, 'channel-sy', 3);
@@ -137,7 +138,7 @@ for (const [display, storageState] of [['its meshes drawn', undefined], ['the GP
       if (!storageState) {
         expect(shells(await download(page)), 'one solid: the spheres joined, the hole through one of them').toBe(1);
         // Its wall is one field away: typed, the solid is hollow, the hole walled around.
-        await edit(page, 'sdf-shell-wall', 0.1);
+        await edit(page, 'sdf-shell-wall', 2.5);
         expect(shells(await download(page)), 'outside and cavity').toBe(2);
         await key(page, 'Control+z');
         await expect(await revealControl(page, '#sdf-shell-wall')).toHaveValue('');
@@ -159,7 +160,7 @@ test('a cutter is cut once: left out of the bake where it goes on cutting the ne
   await sphereAndCutter(page);
   // A second cutter at the root, well away from the sphere: it cuts nothing of it, before or after.
   await clickControl(page, '[data-add-sdf=cube]'); await settled(page);
-  await edit(page, 'channel-px', 5);
+  await edit(page, 'channel-px', 125);
   await clickControl(page, '#sdf-subtract'); await settled(page);
   await row(page, 'SDF Sphere 1').click(); await settled(page);
   const form = volume(await download(page));
@@ -246,19 +247,20 @@ test('a To SDF object at Extra fine keeps its voxels through a bake with its cut
   await expect(row(page, 'Suzanne 1 and SDF Cylinder 1 · baked')).toHaveAttribute('aria-pressed', 'true');
   // As fine as the sculpt was: finer than the Fine a bake takes otherwise, and said so by its voxels.
   await expect(await revealControl(page, '#volume-voxel-size')).toHaveValue(String(voxel));
-  await expect(status(page)).toContainText(/ · solid · (Extra fine|voxels of [\d.]+ units) · Wall and Detail: Inspector$/);
+  await expect(status(page)).toContainText(/ · solid · (Extra fine|voxels of [\d.]+ mm) · Wall and Detail: Inspector$/);
   // A tenth the size beside a sphere, its voxels are finer than one grid of the whole form is of use: the bake takes
   // the finest the mesher takes whole, and says so first; what it shows and exports is then as fine as it stores.
   await key(page, 'Control+z');
   await row(page, 'Suzanne 1').click(); await settled(page);
   for (const axis of ['x', 'y', 'z']) await edit(page, `channel-s${axis}`, 0.1);
-  await edit(page, 'channel-px', 1.3);
+  await edit(page, 'channel-px', 32.5);
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
   await row(page, 'Suzanne 1').click({ modifiers: ['Shift'] }); await settled(page);
   await bake(page);
-  await expect(status(page)).toHaveText(/^SDF Cylinder 1 still cuts it · Detail lowered to voxels of 0\.01\d+ units \(Suzanne 1 holds 0\.0009\d+ units\) · Bake SDF · SDF Sphere 1 and Suzanne 1 · baked · /);
+  // (25 times the 0.01-odd and 0.0009-odd units these were before Esper was millimetres.)
+  await expect(status(page)).toHaveText(/^SDF Cylinder 1 still cuts it · Detail lowered to voxels of 0\.(2[5-9]|3|4)\d* mm \(Suzanne 1 holds 0\.02[2-5]\d* mm\) · Bake SDF · SDF Sphere 1 and Suzanne 1 · baked · /);
   const lowered = Number(await (await revealControl(page, '#volume-voxel-size')).inputValue());
-  expect(lowered).toBeGreaterThan(0.0095); expect(lowered).toBeLessThan(2 / 128);
+  expect(lowered).toBeGreaterThan(25 * 0.0095); expect(lowered).toBeLessThan(50 / 128);
   await download(page);
   await expect(page.locator('#volume-metrics')).toContainText('Export');
   await expect(page.locator('#volume-metrics')).not.toContainText('coarser');
@@ -359,7 +361,7 @@ test('a form with a wall already is baked as it shows: the cavity becomes part o
   // (3% of this form): refused before any meshing, saying how. Selected with the Shell, its cut is baked as it shows.
   await key(page, 'Control+z');
   await clickControl(page, '[data-add-sdf=cylinder]'); await settled(page);
-  await edit(page, 'channel-py', 1);
+  await edit(page, 'channel-py', 25);
   for (const axis of ['x', 'z']) await edit(page, `channel-s${axis}`, 0.45);
   await clickControl(page, '#sdf-subtract'); await settled(page);
   await row(page, 'Shell').click(); await settled(page);
@@ -377,7 +379,7 @@ test('a form with a wall already is baked as it shows: the cavity becomes part o
 test('what stays live around a baked object meets it as it met the form: it takes the largest blend of its shapes', async ({ page }) => {
   test.setTimeout(480_000);
   await start(page);
-  // A sphere blended at 0.25 and a cutter with no blend of its own: the cut is as round as the sphere's blend.
+  // A sphere blended at 6 mm (as a new one is) and a cutter with no blend of its own: the cut is as round as the sphere's blend.
   // The sphere baked alone, the cutter goes on cutting it as round (with no blend it cut square: 0.7% of the form).
   await sphereAndCutter(page);
   await edit(page, 'sdf-blend', 0);
@@ -386,21 +388,21 @@ test('what stays live around a baked object meets it as it met the form: it take
   const cut = volume(await download(page));
   await bake(page);
   await expect(status(page)).toHaveText(/^SDF Cylinder 1 still cuts it · Bake SDF · SDF Sphere 1 · baked · /);
-  await expect(await revealControl(page, '#sdf-blend')).toHaveValue('0.25');
+  await expect(await revealControl(page, '#sdf-blend')).toHaveValue('6');
   same(await download(page), cut, 'a cutter with no blend left cutting');
-  // Two spheres that blend by the second one's 0.3: the second baked alone, the join is as it was (with no blend, a crease: 1.3%).
+  // Two spheres that blend by the second one's 7.5 mm: the second baked alone, the join is as it was (with no blend, a crease: 1.3%).
   await key(page, 'Control+z');
   await key(page, 'Control+a'); await key(page, 'Delete');
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
   await edit(page, 'sdf-blend', 0);
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
-  await edit(page, 'channel-px', 1.1);
-  await edit(page, 'sdf-blend', 0.3);
+  await edit(page, 'channel-px', 27.5);
+  await edit(page, 'sdf-blend', 7.5);
   await command(page, 'Deselect All');
   const joined = volume(await download(page));
   await rows(page).last().click(); await settled(page);
   await bake(page);
-  await expect(await revealControl(page, '#sdf-blend')).toHaveValue('0.3');
+  await expect(await revealControl(page, '#sdf-blend')).toHaveValue('7.5');
   await command(page, 'Deselect All');
   same(await download(page), joined, 'a neighbour not selected');
 });
@@ -414,7 +416,7 @@ test('a form whose mesh has more triangles than the converter takes is refused w
   await key(page, 'Control+a'); await key(page, 'Delete');
   for (let i = 0; i < spheres; i++) {
     await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
-    await edit(page, 'channel-px', 3 * i);
+    await edit(page, 'channel-px', 75 * i);
     await bake(page);
   }
   const before = await rows(page).allTextContents();

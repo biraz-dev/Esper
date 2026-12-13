@@ -87,7 +87,7 @@ function cleanedCheck(stl) {
   finally { decimation.release(); }
 }
 const name = id => [figure, ...named].find(mesh => mesh.uuid === id)?.name, named = [];
-const length = value => formatLength(value, 'mm');
+const length = formatLength;
 
 // Written by the page as it was before thin shapes were spared (commit eeddd3a).
 const BEFORE = {
@@ -190,11 +190,11 @@ test('the words for a thin shape', () => {
   // Shapes whose names are not to be had (removed since) are still spoken of.
   const lost = thinShapeSaid(new Error(`Thin shape: ${JSON.stringify({ id: 'x', beside: 'y', thin: 2, from: 3.31 })}`), words, length).message;
   assert.equal(lost, 'A shape is only 2 mm across its thinnest side: beside the converted form a shape needs about 3.4 mm or more to be meshed. Make it thicker (it can sink into the form), or hide it to go on without it.');
-  // Rounded up to two figures whatever the scene's units: 3.31 mm in metres, in inches.
-  const said = (thin, from, units) => thinShapeSaid(new Error(`Thin shape: ${JSON.stringify({ id: 'a', beside: 'b', thin, from })}`), words, value => formatLength(value, units)).message;
-  assert.match(said(.002, .00331, 'm'), /^Pad is only 0\.002 m across its thinnest side: beside Figure a shape needs about 0\.003 m or more/);
-  assert.match(said(.0787, .1303, 'in'), /^Pad is only 0\.079 in across its thinnest side: beside Figure a shape needs about 0\.14 in or more/);
-  assert.match(said(2, 3.4, 'mm'), /needs about 3\.4 mm or more/);
+  // Rounded up to two figures however large: in millimetres, as Esper is.
+  const said = (thin, from) => thinShapeSaid(new Error(`Thin shape: ${JSON.stringify({ id: 'a', beside: 'b', thin, from })}`), words, formatLength).message;
+  assert.match(said(.2, .331), /^Pad is only 0\.2 mm across its thinnest side: beside Figure a shape needs about 0\.34 mm or more/);
+  assert.match(said(20, 33.1), /^Pad is only 20 mm across its thinnest side: beside Figure a shape needs about 34 mm or more/);
+  assert.match(said(2, 3.4), /needs about 3\.4 mm or more/);
   assert.equal(softenedNote(undefined, words, length), '');
   assert.equal(softenedNote({ ids: ['a', 'c'], beside: 'b', thin: 2.5 }, words, length),
     ' · Pad and Vent are thin beside Figure (2.5 mm across the thinnest side) and may come out softened: check it in Mesh Master before printing');

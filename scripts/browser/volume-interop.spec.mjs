@@ -120,7 +120,10 @@ for (const [kind, label, sphereX] of [['cube', 'Cube 1', 1.2], ['sphere', 'Spher
     const volumeId = await row(page, label).getAttribute('data-object-id');
     await clickControl(page, '#convert-volume'); await idle(page); await expectSurface(page, volumeId);
     await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-    await expect(page.locator('#sdf-blend')).toHaveValue('0.25');
+    await expect(page.locator('#sdf-blend')).toHaveValue('6');
+    // (The volume is the kernel's own primitive, about 1 mm across now that an STL is read in millimetres: beside
+    // it, the ball as one was made before Esper was millimetres, Radius 1 and Blend 0.25.)
+    await edit(page, 'sdf-radius', 1); await edit(page, 'sdf-blend', .25);
     const sphereId = await row(page, 'SDF Sphere 1').getAttribute('data-object-id');
     await edit(page, 'channel-px', sphereX);
     await expectSurface(page, sphereId); await expectSurface(page, volumeId);
@@ -171,6 +174,9 @@ test('large volume preserves a distant small primitive and reports an unresolved
   const volumeId = await row(page, 'Large volume').getAttribute('data-object-id');
   await clickControl(page, '#convert-volume'); await idle(page); await expectSurface(page, volumeId);
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  // (A small ball beside it: Radius 1 and Blend 0.25, as one was made before Esper was millimetres. A new ball's
+  // Blend of 6 would reach the volume from where it is put first, 6 mm off its side.)
+  await edit(page, 'sdf-radius', 1); await edit(page, 'sdf-blend', .25);
   const sphereId = await row(page, 'SDF Sphere 1').getAttribute('data-object-id');
   await edit(page, 'channel-px', 57);
   await expectSurface(page, sphereId); await expectSurface(page, volumeId);
@@ -179,7 +185,7 @@ test('large volume preserves a distant small primitive and reports an unresolved
   // Either the higher detail is refused in so many words, or (since a thin
   // shape is given fewer steps so that the form beside it can be meshed) the
   // softened mesh is shown and the shape that may come out softened is named.
-  await expect(page.locator('#status')).toContainText(/budget|smaller|larger|voxel|resolution|SDF Sphere 1 is thin beside Large volume \(2 \w+ across its thinnest side\) and may come out softened/i);
+  await expect(page.locator('#status')).toContainText(/budget|smaller|larger|voxel|resolution|SDF Sphere 1 is thin beside Large volume \(2 mm across its thinnest side\) and may come out softened/i);
   // A failed higher-detail request must retain its completed display, with an
   // explicit error, rather than silently accepting a mesh that missed the tool.
   expect(await resultCorners(page, sphereId)).toBeGreaterThan(0);

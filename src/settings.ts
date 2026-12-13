@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, normalizeSettings, SCENE_UNITS, settingsError, type EnvironmentSettings } from './settings-math';
+import { DEFAULT_SETTINGS, normalizeSettings, settingsError, type EnvironmentSettings } from './settings-math';
 import { defaultHelpers, helperLimit } from './performance-choices';
 import './panels.css';
 
@@ -25,7 +25,8 @@ export type PerformanceSettings = {
 export function createSettings(options: { onChange: (state: EnvironmentSettings) => void; isBusy?: () => boolean; performance?: PerformanceSettings;
   /** How the view turns: free tumble (tumble.ts) or the turntable. */
   orbit?: { tumble(): boolean; setTumble(on: boolean): void } }) {
-  const storageKey = 'esper-environment-v1';
+  // (v2 since Esper is millimetres: v1 kept a grid and cameras sized for plain units, 20 across in squares of 0.5.)
+  const storageKey = 'esper-environment-v2';
   let saved: Partial<EnvironmentSettings> = {};
   try { saved = JSON.parse(localStorage.getItem(storageKey) ?? '{}') ?? {}; } catch { /* Settings remain usable without storage. */ }
   const state = normalizeSettings(saved);
@@ -36,11 +37,10 @@ export function createSettings(options: { onChange: (state: EnvironmentSettings)
     <div id="settings-content" class="option-fields">
       <label>Grid size <input id="settings-grid-extent" type="number" min="0.001" max="1000000" step="any" aria-label="Grid size"></label>
       <label>Grid spacing <input id="settings-grid-spacing" type="number" min="0.000001" max="1000000" step="any" aria-label="Grid spacing"></label>
-      <label>Scene units <select id="settings-units" aria-label="Scene units"></select></label>
-      <small>Changing units does not resize objects. STL has no unit metadata.</small>
+      <small>Esper works in millimetres: every size, export and import. Type other units into any size box with maths: 100 + 10in, +2 ft, 1/4".</small>
       <label>Camera near <input id="settings-camera-near" type="number" min="0.000001" max="1000000000" step="any" aria-label="Camera near clipping"></label>
       <label>Camera far <input id="settings-camera-far" type="number" min="0.00001" max="1000000000000" step="any" aria-label="Camera far clipping"></label>
-      <small>Clipping applies to both cameras. Increase Near to improve depth precision.</small>
+      <small>Clipping applies to both cameras, in millimetres. Increase Near to improve depth precision.</small>
       <label class="settings-check" id="settings-tumble-row" hidden><input id="settings-free-tumble" type="checkbox"> Free tumble</label>
       <small id="settings-tumble-hint" hidden>Dragging turns the view about the screen itself, with no poles to stop at: over the top and on round, as a sculpt is turned in the hand. The horizon tilts with it; a view button (Front, Top, …) sets it level again. Off, the view turns like a turntable and stops looking straight up or straight down.</small>
       <label>Undo steps <input id="settings-undo-limit" type="number" min="0" max="1000" step="1" aria-label="Undo steps"></label>
@@ -78,11 +78,6 @@ export function createSettings(options: { onChange: (state: EnvironmentSettings)
     panel.hidden = true; show.setAttribute('aria-expanded', 'false'); show.focus();
   };
   show.onclick = () => { panel.hidden = !panel.hidden; show.setAttribute('aria-expanded', String(!panel.hidden)); sync(); };
-  const unitSelect = panel.querySelector<HTMLSelectElement>('#settings-units')!;
-  for (const unit of SCENE_UNITS) {
-    const option = document.createElement('option'); option.value = unit;
-    option.textContent = unit === 'units' ? 'Unitless' : unit; unitSelect.append(option);
-  }
   const definitions = [
     ['gridExtent', 'settings-grid-extent'], ['gridSpacing', 'settings-grid-spacing'],
     ['cameraNear', 'settings-camera-near'], ['cameraFar', 'settings-camera-far'], ['undoLimit', 'settings-undo-limit'],
@@ -106,7 +101,6 @@ export function createSettings(options: { onChange: (state: EnvironmentSettings)
     };
     input.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); input.blur(); } };
   }
-  unitSelect.onchange = () => apply({ ...state, units: unitSelect.value as EnvironmentSettings['units'] });
   panel.querySelector<HTMLButtonElement>('#reset-settings')!.onclick = () => apply({ ...DEFAULT_SETTINGS });
   function sync() {
     for (const [key, id] of definitions) {
@@ -114,7 +108,6 @@ export function createSettings(options: { onChange: (state: EnvironmentSettings)
       input.disabled = !!options.isBusy?.();
       if (input !== document.activeElement) input.value = String(state[key]);
     }
-    unitSelect.value = state.units; unitSelect.disabled = !!options.isBusy?.();
     panel.querySelector<HTMLButtonElement>('#reset-settings')!.disabled = !!options.isBusy?.();
   }
   // Performance: Auto or a helper count.

@@ -27,7 +27,7 @@ test('editable project round-trip deduplicates geometry and preserves hierarchy,
   child.matrix = new THREE.Matrix4().compose(new THREE.Vector3(...child.position), new THREE.Quaternion(...child.rotation), new THREE.Vector3(...child.scale)).toArray();
   child.matrix[4] += .3; child.matrixAutoUpdate = false; child.pivot = { position: [.2, .3, .4], rotation: [0, 0, 0, 1] };
   const before = positions(geometry), input = scene([parent, child]); input.selected = ['child', 'parent']; input.editingPivot = 'parent';
-  const extras = { units: 'mm', meshing: { resolution: 3, decimation: .45 }, workplane: { position: [1, 2, 3], orientation: [0, 0, 0, 1] } };
+  const extras = { meshing: { resolution: 3, decimation: .45 }, workplane: { position: [1, 2, 3], orientation: [0, 0, 0, 1] } };
   const text = encodeProject(input, extras), json = JSON.parse(text), restored = decodeProject(text);
   assert.equal(json.format, 'esper-project'); assert.equal(json.version, 1); assert.equal(json.geometries.length, 1);
   assert.equal(restored.scene.objects[0].geometry, restored.scene.objects[1].geometry, 'linked immutable buffers remain shared');
@@ -388,7 +388,7 @@ test('a project\'s text is its document as JSON.stringify writes it, whichever b
     objects[1].parentId = 'box';
     return scene(objects);
   };
-  const extras = { units: 'mm', meshing: { resolution: 2, decimation: 0 } };
+  const extras = { meshing: { resolution: 2, decimation: 0 } };
   const text = encodeProject(make(), extras);
   assert.equal(JSON.stringify(JSON.parse(text)), text, 'the canonical text of its document');
   assert.equal(JSON.parse(text).geometries.length, 2);

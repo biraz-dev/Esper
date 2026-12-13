@@ -92,11 +92,11 @@ test('scrubbing a squashed, turned shape moves its child with it, and Escape put
   const parentStart = parent.matrix.clone(), childStart = child.matrix.clone(), start = channelValues(parent).px;
   const box = channelBox([parent], objects);
   box.scrub('px', 10);
-  assert(Math.abs(channelValues(parent).px - start - .8) < 1e-9, 'eighty pixels: 0.8 along X');
-  same(child.matrix, new THREE.Matrix4().makeTranslation(.8, 0, 0).multiply(childStart), 'the child moved as far');
+  assert(Math.abs(channelValues(parent).px - start - 20) < 1e-9, 'eighty pixels: 20 mm along X');
+  same(child.matrix, new THREE.Matrix4().makeTranslation(20, 0, 0).multiply(childStart), 'the child moved as far');
   box.scrub('px', 10, { escape: true });
-  same(parent.matrix, new THREE.Matrix4().makeTranslation(.8, 0, 0).multiply(parentStart), 'Escape: the shape where the last scrub left it');
-  same(child.matrix, new THREE.Matrix4().makeTranslation(.8, 0, 0).multiply(childStart), 'and its child');
+  same(parent.matrix, new THREE.Matrix4().makeTranslation(20, 0, 0).multiply(parentStart), 'Escape: the shape where the last scrub left it');
+  same(child.matrix, new THREE.Matrix4().makeTranslation(20, 0, 0).multiply(childStart), 'and its child');
 });
 
 test('scrubbing a parent\'s scale squashes its turned child once, and Escape takes the squash away', () => {

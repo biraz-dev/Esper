@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { measureTriangles } from './geometry-core';
-import type { SceneUnits } from './settings-math';
 
 // A heads-up display of what the visible scene would be as a physical piece:
 // size, volume, surface area and its weight in fired clay. Geometry is
@@ -22,7 +21,6 @@ export const STANDARD_104: ClayBody = {
 /** What the model's size stands for: the finished piece, or the wet clay. */
 export type SizeBasis = 'fired' | 'wet';
 export type Measurement = { objects: number; volume: number; area: number; min: number[]; max: number[] };
-const CENTIMETERS: Record<Exclude<SceneUnits, 'units'>, number> = { mm: .1, cm: 1, m: 100, in: 2.54 };
 
 /** Fired weight in grams of a solid of `volumeCm3`, sized as `basis`. */
 export function firedGrams(volumeCm3: number, clay: ClayBody, basis: SizeBasis): number {
@@ -40,18 +38,14 @@ const number = (value: number, digits = 3) => {
 };
 // (Into the larger unit from where the smaller's figure reads a whole one: 999.96 g is 1 kg, not "1,000 g".)
 const reaches = (value: number, limit: number) => value >= limit || number(value) === number(limit);
-function weight(grams: number, units: SceneUnits) {
-  if (units === 'in') {
-    const ounces = grams / 28.349523125;
-    return reaches(ounces, 16) ? `${number(ounces / 16)} lb` : `${number(ounces)} oz`;
-  }
+function weight(grams: number) {
   return reaches(grams, 1000) ? `${number(grams / 1000)} kg` : `${number(grams)} g`;
 }
 
-/** The display's lines for a measurement, in the scene's units. */
-export function describe(measure: Measurement, units: SceneUnits, clay: ClayBody, basis: SizeBasis): [string, string][] {
+/** The display's lines for a measurement, in millimetres (Esper is millimetres). */
+export function describe(measure: Measurement, clay: ClayBody, basis: SizeBasis): [string, string][] {
   if (!measure.objects) return [['Objects', 'none visible']];
-  const unit = units === 'units' ? 'units' : units;
+  const unit = 'mm';
   const size = measure.max.map((v, i) => v - measure.min[i]);
   const lines: [string, string][] = [
     ['Objects', String(measure.objects)],
@@ -59,10 +53,9 @@ export function describe(measure: Measurement, units: SceneUnits, clay: ClayBody
     ['Volume', `${number(measure.volume)} ${unit}³`],
     ['Surface', `${number(measure.area)} ${unit}²`],
   ];
-  if (units === 'units') { lines.push(['Fired weight', 'choose real scene units in Settings']); return lines; }
-  const cm = CENTIMETERS[units], volumeCm3 = measure.volume * cm ** 3;
-  if (units !== 'cm') lines[2][1] += ` · ${number(volumeCm3)} cm³`;
-  lines.push(['Fired weight', `${weight(firedGrams(volumeCm3, clay, basis), units)} if solid`]);
+  const volumeCm3 = measure.volume / 1000;
+  lines[2][1] += ` · ${number(volumeCm3)} cm³`;
+  lines.push(['Fired weight', `${weight(firedGrams(volumeCm3, clay, basis))} if solid`]);
   return lines;
 }
 
@@ -109,7 +102,7 @@ type Stored = { visible: boolean; basis: SizeBasis };
 
 /** The display in `viewport`, toggled by `button`. `update` is cheap to call
  * every frame: it measures again only shortly after something changed. */
-export function createHUD(options: { viewport: HTMLElement; button: HTMLButtonElement; models: () => THREE.Mesh[]; units: () => SceneUnits;
+export function createHUD(options: { viewport: HTMLElement; button: HTMLButtonElement; models: () => THREE.Mesh[];
   /** Performance lines (GPU, frame and mesh times), refreshed twice a second while shown. */
   timings?: () => [string, string][];
   /** Called after what the model's size stands for is changed (fired or wet), for whatever else says sizes from it. */
@@ -151,7 +144,7 @@ export function createHUD(options: { viewport: HTMLElement; button: HTMLButtonEl
   function render() {
     timer = undefined;
     let lines: [string, string][];
-    try { lines = describe(measureMeshes(options.models()), options.units(), STANDARD_104, stored.basis); }
+    try { lines = describe(measureMeshes(options.models()), STANDARD_104, stored.basis); }
     catch (error) { lines = [['Statistics', error instanceof Error ? error.message : String(error)]]; }
     list.replaceChildren(...lines.flatMap(([label, value]) => [
       Object.assign(document.createElement('dt'), { textContent: label }), Object.assign(document.createElement('dd'), { textContent: value })]));
@@ -178,7 +171,7 @@ export function createHUD(options: { viewport: HTMLElement; button: HTMLButtonEl
       timingsDue ??= setTimeout(() => { timingsDue = undefined; if (!panel.hidden) renderTimings(); }, Math.max(0, 500 - since));
       // Geometry and placement of what would be measured; unchanged means nothing to do.
       const models = options.models();
-      const next = `${options.units()}|${models.map(mesh => {
+      const next = `${models.map(mesh => {
         const p = mesh.geometry.getAttribute('position');
         return `${mesh.geometry.uuid}:${p ? (p instanceof THREE.InterleavedBufferAttribute ? p.data.version : p.version) : 0}:${mesh.matrixWorld.elements.join(',')}`;
       }).join(';')}`;

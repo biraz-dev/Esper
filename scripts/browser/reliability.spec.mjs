@@ -79,11 +79,12 @@ test('failed unrelated volumes do not block ordinary or selected analytic STL ex
   expect(ordinary.triangles).toBe(12); expect(ordinary.nonManifoldEdges).toBe(0);
   expect(ordinary.dimensions[0]).toBeCloseTo(2 / Math.sqrt(3), 5);
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await edit(page, 'channel-px', 4);
+  // (In millimetres: a new ball 50 across, so lengths 25 times the plain units these were, its volume 25³ times.)
+  await edit(page, 'channel-px', 100);
   const analytic = meshStatistics(stlTriangles(await download(page, 'export-stl')), 0);
   expect(analytic.nonManifoldEdges).toBe(0); expect(analytic.degenerateTriangles).toBe(0);
-  expect(analytic.signedVolume).toBeGreaterThan(4); expect(analytic.signedVolume).toBeLessThan(4.25);
-  expect(analytic.min[0]).toBeCloseTo(3, 2); expect(analytic.max[0]).toBeCloseTo(5, 2);
+  expect(analytic.signedVolume).toBeGreaterThan(4 * 25 ** 3); expect(analytic.signedVolume).toBeLessThan(4.25 * 25 ** 3);
+  expect(Math.abs(analytic.min[0] - 75)).toBeLessThan(25 * .005); expect(Math.abs(analytic.max[0] - 125)).toBeLessThan(25 * .005);
   await expect(page.locator('#status')).toContainText('Exported'); expect(errors).toEqual([]);
 });
 

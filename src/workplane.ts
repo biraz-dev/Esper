@@ -18,11 +18,11 @@ export function createWorkplane(
   visual.name = 'Workplane';
   const grid = new THREE.GridHelper(8, 16, 0x8ca7be, 0x68849c);
   grid.visible = false;
-  grid.position.y = 0.001; // Workplane is local XZ, with positive Y as its normal.
+  grid.position.y = 0.025; // Workplane is local XZ, with positive Y as its normal (a fortieth of a millimetre over it).
   grid.material.transparent = true;
   grid.material.opacity = 0.18;
   grid.material.depthWrite = false;
-  const axes = new THREE.AxesHelper(0.6);
+  const axes = new THREE.AxesHelper(15);
   for (const material of Array.isArray(axes.material) ? axes.material : [axes.material]) {
     material.transparent = true;
     material.opacity = 0.65;

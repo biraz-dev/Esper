@@ -35,7 +35,8 @@ export function createAmbientOcclusion(
     shadow?: (always?: boolean) => ShadowSettings | null;
   } = {},
 ) {
-  let enabled = true, strength = 0.5, spread = 0.3, bounce = 0, width = 1, height = 1, output: OcclusionPass['output'] = 'combined';
+  // (Spread: how far the shading in creases reaches, in millimetres.)
+  let enabled = true, strength = 0.5, spread = 7.5, bounce = 0, width = 1, height = 1, output: OcclusionPass['output'] = 'combined';
   // (A refining shadow frame's resolution, where asked for: otherwise the pass's own.)
   let shadowRefineScale: number | null = null;
   // The ray-traced occlusion last drawn, by either chain: the next traced

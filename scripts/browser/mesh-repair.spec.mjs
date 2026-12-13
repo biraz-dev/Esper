@@ -115,7 +115,10 @@ test('Repair Mesh fixes a damaged source in the CPU worker, preserves undo, and 
   await clickControl(page, '#convert-volume'); await idle(page);
   await expect(page.locator('#volume-options')).toBeVisible();
   await expect(page.locator('#repair-mesh')).toBeDisabled();
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', 1.5);
+  // (The box is 2 mm a side, an STL being read in millimetres: beside it, the ball as one was made before Esper
+  // was millimetres, Radius 1 and Blend 0.25; a new one is 50 mm across.)
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  await edit(page, 'sdf-radius', 1); await edit(page, 'sdf-blend', .25); await edit(page, 'channel-px', 1.5);
   await expect(page.locator('#status')).not.toContainText(/Unable|Keeping the last successful mesh/);
   await key(page, 'Control+a');
   const exported = meshStatistics(stlTriangles(await download(page, 'export-stl')), 0);

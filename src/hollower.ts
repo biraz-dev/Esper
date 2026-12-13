@@ -1,5 +1,4 @@
 import { allocate, getGeometryCore, type GeometryCore } from './geometry-core';
-import type { SceneUnits } from './settings-math';
 import { defaultVolumeSettings, gridSamples, MAX_GRID_SAMPLES, MAX_SAMPLED_CELLS, sampledCells, storedBand, VOLUME_TRIANGLE_LIMIT } from './volume-types';
 
 // The Hollower's core (rust/src/hollow.rs). It samples a closed mesh's
@@ -256,13 +255,13 @@ export function bakeFailure(message: string): string {
     : message;
 }
 
-/** A length for people, in the scene's units: "4 mm", "0.25 in", "3.2 units". */
-export function formatLength(value: number, units: SceneUnits): string {
+/** A length for people, in millimetres (Esper is millimetres): "4 mm", "0.254 mm", "123 mm". */
+export function formatLength(value: number): string {
   if (!Number.isFinite(value)) return '—';
   const magnitude = Math.abs(value);
   const digits = magnitude >= 100 ? 0 : magnitude >= 10 ? 1 : magnitude >= 1 ? 2 : 3;
   const text = Number(value.toFixed(digits)).toLocaleString(undefined, { maximumFractionDigits: digits });
-  return `${text} ${units}`;
+  return `${text} mm`;
 }
 
 /** The wall-thickness colour of a corner: pale where the wall is as thin

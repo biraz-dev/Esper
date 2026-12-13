@@ -5,14 +5,22 @@ import { load } from './load-typescript.mjs';
 const { DEFAULT_SETTINGS, normalizeSettings, settingsError } = await load('settings-math');
 const { createHistory } = await load('history');
 
+test('a new scene is in millimetres: a 300 mm grid in 10 mm squares, and the cameras clipping from 0.25 mm to 50 m', () => {
+  assert.deepEqual(DEFAULT_SETTINGS, { gridExtent: 300, gridSpacing: 10, cameraNear: .25, cameraFar: 50000, undoLimit: 100 });
+  assert.deepEqual(normalizeSettings(), DEFAULT_SETTINGS);
+  // Esper is millimetres: there is no unit to choose, and one kept from before is dropped.
+  assert.equal('units' in normalizeSettings({ units: 'cm' }), false);
+});
+
 test('settings preserve defaults and normalize invalid saved data without changing input', () => {
   assert.deepEqual(normalizeSettings(), DEFAULT_SETTINGS);
-  const input = { gridExtent: 100, gridSpacing: .1, units: 'mm', cameraNear: .001, cameraFar: 1e7, undoLimit: 42 };
+  const input = { gridExtent: 100, gridSpacing: .1, cameraNear: .001, cameraFar: 1e7, undoLimit: 42 };
   const before = { ...input };
   assert.deepEqual(normalizeSettings(input), input); assert.deepEqual(input, before);
-  const result = normalizeSettings({ gridExtent: Infinity, gridSpacing: NaN, units: 'bogus', cameraNear: 100, cameraFar: 1, undoLimit: -5 });
+  const result = normalizeSettings({ gridExtent: Infinity, gridSpacing: NaN, cameraNear: 100, cameraFar: 1, undoLimit: -5 });
   assert.equal(settingsError(result), null);
-  assert.equal(result.units, 'units'); assert.equal(result.undoLimit, 0);
+  assert.equal(result.gridExtent, 300); assert.equal(result.gridSpacing, 10);
+  assert.equal(result.cameraNear, .25); assert.equal(result.cameraFar, 50000); assert.equal(result.undoLimit, 0);
 });
 
 test('grid density is bounded and camera clipping requires ordered positive distances', () => {
@@ -25,9 +33,8 @@ test('grid density is bounded and camera clipping requires ordered positive dist
   assert.equal(settingsError({ ...state, cameraNear: 10, cameraFar: 1e8 }), null);
 });
 
-test('undo limits and units accept only supported environment values', () => {
-  for (const units of ['units', 'mm', 'cm', 'm', 'in']) assert.equal(settingsError({ ...DEFAULT_SETTINGS, units }), null);
-  assert.match(settingsError({ ...DEFAULT_SETTINGS, units: 'ft' }), /scene units/);
+test('undo limits accept only supported environment values', () => {
+  assert.equal(settingsError({ ...DEFAULT_SETTINGS }), null);
   assert.match(settingsError({ ...DEFAULT_SETTINGS, undoLimit: 1.5 }), /whole number/);
   assert.match(settingsError({ ...DEFAULT_SETTINGS, undoLimit: 1001 }), /whole number/);
 });

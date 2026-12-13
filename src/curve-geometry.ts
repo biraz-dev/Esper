@@ -25,8 +25,9 @@ export function curveVertexBudgetExceeded(source: THREE.BufferGeometry, data: Cu
 }
 export const curveArrayCost = (source: THREE.BufferGeometry, data: CurveData) => arrayCost(source, copyCount(data));
 
-export function circleData(radius = 2, copies = DEFAULT_CURVE_COPIES): CurveData {
-  const r = Number.isFinite(radius) && radius > 0 ? radius : 2;
+/** A circle path, 100 mm across unless asked (Esper is millimetres). */
+export function circleData(radius = 50, copies = DEFAULT_CURVE_COPIES): CurveData {
+  const r = Number.isFinite(radius) && radius > 0 ? radius : 50;
   const handle = r * 4 * (Math.sqrt(2) - 1) / 3;
   const points = Array.from({ length: 4 }, (_, index) => {
     const angle = index * Math.PI / 2;

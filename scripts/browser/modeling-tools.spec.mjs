@@ -49,6 +49,14 @@ async function exported(page) {
   expect(stats.signedVolume).toBeGreaterThan(0); return stats;
 }
 const object = (document, name) => document.scene.objects.find(entry => entry.name === name);
+// Many of these scenes were written in plain units before Esper was millimetres: they are 25 times those units now,
+// their lengths 25 times, their volumes 25³ times, and so are the tolerances of what they measure.
+const MM = 25;
+const within = (received, expected, tolerance, message) => expect(Math.abs(received - expected), message).toBeLessThan(tolerance);
+// The box as one was made before Esper was millimetres, 2/√3 a side, at 25 times (a new one is a rounder 30).
+async function oldCube(page, sides = ['width', 'height', 'depth']) {
+  for (const side of sides) await edit(page, `sdf-${side}`, MM * 2 / Math.sqrt(3));
+}
 
 // These assertions exercise the actual Rust geometry worker and downloaded STL,
 // rather than accepting a changed numeric field as evidence of a changed shape.
@@ -100,6 +108,7 @@ test('a screen line creates a child cutter (shown, its frame only while selected
   await expect(canvas(page)).toHaveAttribute('data-active-object', target.id);
   await expect(row(page, cutter.name)).toHaveAttribute('data-visible', 'true');
   await expect(row(page, 'SDF Sphere 1').locator('..').locator(':scope > .object-children > .object-node > button[data-object-id]')).toHaveAttribute('data-object-id', cutter.id);
+  // (On the face of its own box, 2 a side before its scale: no length in millimetres.)
   expect(cutter.pivot.position).toEqual([-1, 0, 0]);
   // Selected from the Outliner, it moves from the cut face.
   await row(page, cutter.name).click();
@@ -107,20 +116,20 @@ test('a screen line creates a child cutter (shown, its frame only while selected
   for (const axis of ['x', 'y', 'z']) {
     const value = await page.locator(`#channel-p${axis}`).inputValue();
     expect(value).not.toBe(''); expect(Number.isFinite(Number(value))).toBe(true);
-    expect(Math.abs(Number(value)), 'The cutter pivot should remain at the visible cut face').toBeLessThan(.001);
+    expect(Math.abs(Number(value)), 'The cutter pivot should remain at the visible cut face').toBeLessThan(MM * .001);
   }
   // Its eye turns the cut off: the sphere is whole; undo brings the cut back.
   await clickControl(page, `[data-object-visibility="${cutter.id}"]`); await idle(page);
   await expect(row(page, cutter.name)).toHaveAttribute('data-visible', 'false');
   await row(page, 'SDF Sphere 1').click();
-  expect((await exported(page)).signedVolume).toBeCloseTo(full.signedVolume, 3);
+  within((await exported(page)).signedVolume, full.signedVolume, MM ** 3 * .0005);
   await key(page, 'Control+z'); await expect(row(page, cutter.name)).toHaveAttribute('data-visible', 'true');
   await row(page, 'SDF Sphere 1').click();
   const cut = await exported(page);
   expect(cut.signedVolume / full.signedVolume).toBeGreaterThan(.4); expect(cut.signedVolume / full.signedVolume).toBeLessThan(.6);
-  expect(cut.dimensions[0]).toBeCloseTo(1, 1); expect(cut.dimensions[1]).toBeCloseTo(2, 1);
+  within(cut.dimensions[0], MM, MM * .05); within(cut.dimensions[1], 2 * MM, MM * .05);
   await key(page, 'Control+z'); await expect(page.locator('#object-count')).toHaveText('1 object');
-  await row(page, 'SDF Sphere 1').click(); expect((await exported(page)).signedVolume).toBeCloseTo(full.signedVolume, 4);
+  await row(page, 'SDF Sphere 1').click(); within((await exported(page)).signedVolume, full.signedVolume, MM ** 3 * .00005);
 });
 
 test('while drawing a line cut, Shift snaps it to 45 degrees and Space moves it', async ({ page }) => {
@@ -162,8 +171,8 @@ test('while drawing a line cut, Shift snaps it to 45 degrees and Space moves it'
 test('a line cut across several solids groups them with its cutter; with a selection it cuts only what is selected', async ({ page }) => {
   test.setTimeout(180_000);
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', -1.5);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', 1.5);
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', -1.5 * MM);
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', 1.5 * MM);
   await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click'); await key(page, 'Control+a'); await key(page, 'f');
   const rect = await canvas(page).boundingBox(), cy = rect.y + rect.height / 2;
   const stroke = async () => {
@@ -179,7 +188,7 @@ test('a line cut across several solids groups them with its cutter; with a selec
   expect(group.kind).toBe('null'); expect(cutter.parentId).toBe(group.id);
   for (const name of ['SDF Sphere 1', 'SDF Sphere 2']) expect(object(first, name).parentId).toBe(group.id);
   const both = await exported(page);
-  expect(both.dimensions[1]).toBeCloseTo(1, 1);
+  within(both.dimensions[1], MM, MM * .05);
   // One sphere selected: only it is cut, by a cutter beneath it.
   await row(page, 'SDF Sphere 1').click(); await key(page, 'Control+z');
   await row(page, 'SDF Sphere 1').click();
@@ -188,7 +197,7 @@ test('a line cut across several solids groups them with its cutter; with a selec
   expect(lone.parentId).toBe(object(second, 'SDF Sphere 1').id);
   expect(second.scene.objects.some(entry => entry.kind === 'null')).toBe(false);
   await row(page, 'SDF Sphere 2').click();
-  expect((await exported(page)).dimensions[1]).toBeCloseTo(2, 1);
+  within((await exported(page)).dimensions[1], 2 * MM, MM * .05);
 });
 
 test('a line-cut child follows its target transform and survives project reopening; one hidden in an older file opens shown, still cutting', async ({ page }) => {
@@ -339,9 +348,9 @@ test('Stats shows the graphics adapter, how long the worker took to mesh and wit
 test('a lattice on several shapes groups them with it and bends their finished shape without new meshing', async ({ page }) => {
   test.setTimeout(180_000);
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', -.7);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', .7);
-  await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit(page, 'channel-py', 1.1);
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', -.7 * MM);
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', .7 * MM);
+  await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await oldCube(page); await edit(page, 'channel-py', 1.1 * MM);
   await clickControl(page, '#sdf-subtract'); await idle(page);
   await key(page, 'Control+a'); const before = await exported(page);
   await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click'); await key(page, 'f');
@@ -350,8 +359,8 @@ test('a lattice on several shapes groups them with it and bends their finished s
   const group = object(grouped, 'Lattice group');
   expect(group.kind).toBe('null'); expect(lattice.parentId).toBe(group.id); expect(lattice.lattice.targets).toBeNull();
   for (const name of ['SDF Sphere 1', 'SDF Sphere 2', 'SDF Cube 1']) expect(object(grouped, name).parentId).toBe(group.id);
-  // Fitted to the spheres (x from -1.7 to 1.7), not stretched by the cutter above them.
-  expect(lattice.scale[0]).toBeGreaterThan(3.4); expect(lattice.scale[1]).toBeLessThan(2.4);
+  // Fitted to the spheres (x from -42.5 to 42.5), not stretched by the cutter above them.
+  expect(lattice.scale[0]).toBeGreaterThan(3.4 * MM); expect(lattice.scale[1]).toBeLessThan(2.4 * MM);
   // Looking along Z, each column of three points shares one handle.
   const handle = page.locator('.lattice-handles button[data-lattice-point]:not([hidden])[aria-label*="17"]');
   await expect(handle).toHaveAttribute('data-stack', '3');
@@ -365,11 +374,11 @@ test('a lattice on several shapes groups them with it and bends their finished s
   await expect(page.locator('#inspector-name')).toHaveText('3 lattice points');
   await row(page, 'Lattice group').click(); await key(page, 'Escape');
   await key(page, 'Control+a'); const bent = await exported(page);
-  expect(bent.max[1]).toBeGreaterThan(before.max[1] + .1);
-  expect(bent.min[1]).toBeCloseTo(before.min[1], 2);
+  expect(bent.max[1]).toBeGreaterThan(before.max[1] + .1 * MM);
+  within(bent.min[1], before.min[1], MM * .005);
   // Undo brings back the point selection with the cage; leave it for the objects.
   await key(page, 'Control+z'); await row(page, 'Lattice group').click(); await key(page, 'Escape'); await key(page, 'Control+a');
-  expect((await exported(page)).max[1]).toBeCloseTo(before.max[1], 3);
+  within((await exported(page)).max[1], before.max[1], MM * .0005);
 });
 
 test('a lattice takes 1 to 6 points a side in the Inspector: 6 × 1 × 0 bends like a curve, sizes keep the bend, undo brings a size back', async ({ page }) => {
@@ -394,13 +403,13 @@ test('a lattice takes 1 to 6 points a side in the Inspector: 6 × 1 × 0 bends l
   await page.mouse.up(); await idle(page);
   await expect(page.locator('#inspector-name')).toHaveText('1 lattice point');
   await key(page, 'Escape'); await key(page, 'Control+a'); const bent = await exported(page);
-  expect(bent.max[1]).toBeGreaterThan(before.max[1] + .1);
-  expect(bent.min[1]).toBeGreaterThan(before.min[1] + .02);
+  expect(bent.max[1]).toBeGreaterThan(before.max[1] + .1 * MM);
+  expect(bent.min[1]).toBeGreaterThan(before.min[1] + .02 * MM);
   // Fewer points keep the arch as closely as they can; back at six, it is the very same arch.
   await row(page, 'Lattice 1').click(); await edit(page, 'lattice-x', 4);
   await expect(page.locator('#lattice-size')).toHaveText('4×1×1');
   await key(page, 'Control+a'); const fitted = await exported(page);
-  expect(fitted.max[1]).toBeGreaterThan(before.max[1] + .05);
+  expect(fitted.max[1]).toBeGreaterThan(before.max[1] + .05 * MM);
   await row(page, 'Lattice 1').click(); await edit(page, 'lattice-x', 6);
   await key(page, 'Control+a'); const again = await exported(page);
   for (let axis = 0; axis < 3; axis++) {
@@ -416,13 +425,13 @@ test('a lattice takes 1 to 6 points a side in the Inspector: 6 × 1 × 0 bends l
 
 test('G groups the selection under a new Group null; Alt+G ungroups it and keeps its contents', async ({ page }) => {
   await start(page);
-  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', -2);
-  await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit(page, 'channel-px', 2);
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', -2 * MM);
+  await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await oldCube(page); await edit(page, 'channel-px', 2 * MM);
   await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] });
   await key(page, 'g');
   const grouped = await project(page), group = object(grouped, 'Group');
-  // At the centre of what it holds: the sphere spans -3..-1, the default cube 2 ± 1/sqrt(3).
-  expect(group.kind).toBe('null'); expect(group.position[0]).toBeCloseTo((-3 + 2 + 1 / Math.sqrt(3)) / 2, 3);
+  // At the centre of what it holds: the sphere spans -75..-25, the cube 50 ± 25/sqrt(3).
+  expect(group.kind).toBe('null'); within(group.position[0], MM * (-3 + 2 + 1 / Math.sqrt(3)) / 2, MM * .0005);
   for (const name of ['SDF Sphere 1', 'SDF Cube 1']) expect(object(grouped, name).parentId).toBe(group.id);
   await expect(canvas(page)).toHaveAttribute('data-active-object', group.id);
   await expect(page.locator('#object-count')).toHaveText('3 objects');
@@ -431,17 +440,17 @@ test('G groups the selection under a new Group null; Alt+G ungroups it and keeps
   const fromGroup = await exported(page);
   await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] });
   const fromShapes = await exported(page);
-  expect(fromGroup.triangles).toBe(fromShapes.triangles); expect(fromGroup.signedVolume).toBeCloseTo(fromShapes.signedVolume, 6);
+  expect(fromGroup.triangles).toBe(fromShapes.triangles); within(fromGroup.signedVolume, fromShapes.signedVolume, MM ** 3 * 5e-7);
   await row(page, 'Group').click(); await idle(page);
   // Moving the group carries both shapes.
-  await edit(page, 'channel-py', 1);
+  await edit(page, 'channel-py', MM);
   const moved = await project(page);
-  expect(object(moved, 'SDF Sphere 1').position[1]).toBeCloseTo(1, 6); expect(object(moved, 'SDF Cube 1').position[1]).toBeCloseTo(1, 6);
+  within(object(moved, 'SDF Sphere 1').position[1], MM, MM * 5e-7); within(object(moved, 'SDF Cube 1').position[1], MM, MM * 5e-7);
   await key(page, 'Alt+g');
   const ungrouped = await project(page);
   expect(ungrouped.scene.objects.some(entry => entry.kind === 'null')).toBe(false);
   for (const name of ['SDF Sphere 1', 'SDF Cube 1']) {
-    expect(object(ungrouped, name).parentId).toBeNull(); expect(object(ungrouped, name).position[1]).toBeCloseTo(1, 6);
+    expect(object(ungrouped, name).parentId).toBeNull(); within(object(ungrouped, name).position[1], MM, MM * 5e-7);
   }
   await expect(page.locator('#object-count')).toHaveText('2 objects');
   await key(page, 'Control+z');
@@ -451,27 +460,27 @@ test('G groups the selection under a new Group null; Alt+G ungroups it and keeps
 
 test('alignment uses world-space bounds and undo restores individual transforms', async ({ page }) => {
   await start(page); await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
-  await edit(page, 'sdf-width', 2); await edit(page, 'channel-px', -3);
+  await oldCube(page, ['height', 'depth']); await edit(page, 'sdf-width', 2 * MM); await edit(page, 'channel-px', -3 * MM);
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await edit(page, 'sdf-radius', .5); await edit(page, 'channel-px', 3); await edit(page, 'channel-py', 2);
+  await edit(page, 'sdf-radius', .5 * MM); await edit(page, 'channel-px', 3 * MM); await edit(page, 'channel-py', 2 * MM);
   await expect(page.locator('#align-objects')).toBeDisabled();
   await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Sphere 1').click({ modifiers: ['Shift'] });
   if (!await page.locator('#alignment-menu').isVisible()) await clickControl(page, '#align-objects');
   await page.getByRole('button', { name: 'Align minimum X', exact: true }).click(); await idle(page);
   const aligned = await project(page);
-  expect(object(aligned, 'SDF Cube 1').position[0]).toBeCloseTo(-3, 3);
-  expect(object(aligned, 'SDF Sphere 1').position[0]).toBeCloseTo(-3.5, 1);
-  expect(object(aligned, 'SDF Sphere 1').position[1]).toBe(2);
+  within(object(aligned, 'SDF Cube 1').position[0], -3 * MM, MM * .0005);
+  within(object(aligned, 'SDF Sphere 1').position[0], -3.5 * MM, MM * .05);
+  expect(object(aligned, 'SDF Sphere 1').position[1]).toBe(2 * MM);
   await key(page, 'Control+z');
-  const restored = await project(page); expect(object(restored, 'SDF Sphere 1').position[0]).toBe(3);
+  const restored = await project(page); expect(object(restored, 'SDF Sphere 1').position[0]).toBe(3 * MM);
   if (!await page.locator('#alignment-menu').isVisible()) await clickControl(page, '#align-objects');
   await page.getByRole('button', { name: 'Align maximum Y', exact: true }).click(); await idle(page);
   const top = await project(page);
   // The cube's default half-height and sphere's edited radius differ. Aligning
   // their tops moves their pivots by different amounts while preserving X/Z.
   const cube = object(top, 'SDF Cube 1'), sphere = object(top, 'SDF Sphere 1');
-  expect(cube.position[1]).toBeGreaterThan(1.8); expect(sphere.position[1]).toBe(2);
-  expect(cube.position[0]).toBe(-3); expect(sphere.position[0]).toBe(3);
+  expect(cube.position[1]).toBeGreaterThan(1.8 * MM); expect(sphere.position[1]).toBe(2 * MM);
+  expect(cube.position[0]).toBe(-3 * MM); expect(sphere.position[0]).toBe(3 * MM);
 });
 
 // A Bézier draft is in the scene while it is drawn, a knot an undo step.
@@ -983,25 +992,29 @@ test('Draw on surface: a press on a surface puts the chosen shape there, turned 
     await page.mouse.up(); await idle(page);
   };
   // On the middle of the ball, seen from the front: at its nearest point, the cone's axis toward the eye.
+  // (In millimetres: the ball 25 in radius, so these lengths 25 times what they were; the drag's size goes into the
+  // shape's own sizes, at Scale 1, so its Size channel says it.)
+  const near = async (id, expected, within = 25 * .05) => expect(Math.abs(await value(id) - expected), `${id}: ${await value(id)}, not ${expected}`).toBeLessThan(within);
   await draw(cx, cy, 40);
   await expect(count).toHaveText('2 objects');
   await expect(page.locator('#status')).toContainText('SDF Cone 1 · Drawn on SDF Sphere 1');
-  expect(await value('px')).toBeCloseTo(0, 1); expect(await value('py')).toBeCloseTo(0, 1); expect(await value('pz')).toBeCloseTo(1, 1);
+  await near('px', 0); await near('py', 0); await near('pz', 25);
   expect(await value('rx'), 'its +Y along the surface\'s normal: toward the eye').toBeCloseTo(90, 0);
-  const small = await value('sx');
-  expect(small).toBeGreaterThan(.02); expect(await value('sy')).toBe(small); expect(await value('sz')).toBe(small);
+  for (const axis of ['sx', 'sy', 'sz']) expect(await value(axis), 'Scale 1, its sizes true').toBe(1);
+  const small = await value('dy');
+  expect(small).toBeGreaterThan(50 * .02);
   // Twice the drag, beside it: twice the size. The tool is still out.
   await expect(tool).toHaveAttribute('aria-pressed', 'true');
   await draw(cx, cy - 110, 80);
   await expect(count).toHaveText('3 objects');
-  expect(await value('sx') / small, 'the drag\'s length is its size').toBeCloseTo(2, 1);
-  expect(await value('py'), 'where it was pressed, up the ball').toBeGreaterThan(.1);
+  expect(await value('dy') / small, 'the drag\'s length is its size').toBeCloseTo(2, 1);
+  expect(await value('py'), 'where it was pressed, up the ball').toBeGreaterThan(25 * .1);
   // One undo step each.
   await key(page, 'Control+z'); await expect(count).toHaveText('2 objects');
   // A click with no drag: the usual size.
   await draw(cx, cy + 110, 0);
   await expect(count).toHaveText('3 objects');
-  expect(await value('sx')).toBe(1);
+  expect(await value('sx')).toBe(1); expect(await value('dy'), 'a new cone\'s height').toBeCloseTo(50, 3);
   await key(page, 'Control+z'); await expect(count).toHaveText('2 objects');
   // A press on nothing draws nothing: it turns the view.
   const turn = JSON.stringify(await cubeTurn(page));
@@ -1041,19 +1054,22 @@ test('Draw on surface, Base: the shape sits on the surface, its base touching it
     if (length) await page.mouse.move(x + length, y, { steps: 5 });
     await page.mouse.up(); await idle(page);
   };
-  // On the ball's nearest point, seen from the front: the cone (2 tall at size 1) stands out toward the eye, its base on the ball.
+  // On the ball's nearest point, seen from the front: the cone (50 mm tall as it is made) stands out toward the eye, its base on the ball.
+  // (In millimetres: the ball 25 in radius, so these lengths 25 times what they were.)
+  const near = async (id, expected, within = 25 * .05) => expect(Math.abs(await value(id) - expected), `${id}: ${await value(id)}, not ${expected}`).toBeLessThan(within);
   await draw(cx, cy, 40);
   await expect(count).toHaveText('2 objects');
-  const size = await value('sx');
-  expect(size).toBeGreaterThan(.02);
-  expect(await value('px')).toBeCloseTo(0, 1); expect(await value('py')).toBeCloseTo(0, 1);
-  expect(await value('pz'), 'its middle half its height out from the surface').toBeCloseTo(1 + size, 1);
+  expect(await value('sx'), 'Scale 1, its sizes true').toBe(1);
+  const height = await value('dy');
+  expect(height).toBeGreaterThan(50 * .02);
+  await near('px', 0); await near('py', 0);
+  await near('pz', 25 + height / 2);
   expect(await value('rx')).toBeCloseTo(90, 0);
   await key(page, 'Control+z'); await expect(count).toHaveText('1 object');
   // A click with no drag: the usual size, still standing on the surface.
   await draw(cx, cy, 0);
   await expect(count).toHaveText('2 objects');
-  expect(await value('sx')).toBe(1); expect(await value('pz')).toBeCloseTo(2, 1);
+  expect(await value('sx')).toBe(1); await near('pz', 50);
   await key(page, 'Control+z'); await expect(count).toHaveText('1 object');
   // Put away and taken out again: still Base. Centre puts the next shape's middle on the surface, as before.
   await page.keyboard.press('Escape'); await expect(choice).toBeHidden();
@@ -1064,7 +1080,7 @@ test('Draw on surface, Base: the shape sits on the surface, its base touching it
   await closeWorkspaceSheets(page);
   await draw(cx, cy, 0);
   await expect(count).toHaveText('2 objects');
-  expect(await value('pz')).toBeCloseTo(1, 1);
+  await near('pz', 25);
 });
 
 test('Shift+dragging a transform handle drags a duplicate and undoes as one step', async ({ page }) => {
@@ -1187,28 +1203,29 @@ test('Ctrl+dragging an axis handle moves and scales along the other two axes', a
 // The channel box scrubs (src/channels.ts): middle-drag on a channel moves
 // its value left and right, Alt twenty times slower, Ctrl in whole steps;
 // Shift as it starts scrubs a copy; Escape puts it back; one undo step each.
-test('the Size channel is an object\'s own size in scene units: turning it changes nothing, Proportional keeps its shape, a null has none', async ({ page }) => {
+test('the Size channel is an object\'s own size in millimetres: turning it changes nothing, Proportional keeps its shape, a null has none', async ({ page }) => {
   test.setTimeout(240_000);
   await start(page);
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
-  const value = async id => Number(await page.locator(`#channel-${id}`).inputValue()), side = 2 / Math.sqrt(3);
+  // (In millimetres: a new cube is 30 mm a side, and these sizes 25 times what they were in plain units.)
+  const value = async id => Number(await page.locator(`#channel-${id}`).inputValue()), side = 30;
   for (const axis of ['dx', 'dy', 'dz']) expect(await value(axis), 'a new cube\'s side').toBeCloseTo(side, 3);
-  await edit(page, 'channel-dx', 2);
-  expect(await value('dx')).toBeCloseTo(2, 4); expect(await value('sx')).toBeCloseTo(2 / side, 4);
+  await edit(page, 'channel-dx', 50);
+  expect(await value('dx')).toBeCloseTo(50, 4); expect(await value('sx')).toBeCloseTo(50 / side, 4);
   expect(await value('dy')).toBeCloseTo(side, 3);
   const stats = await exported(page);
-  expect(stats.dimensions[0], 'the finished mesh is that wide').toBeCloseTo(2, 1);
-  expect(stats.dimensions[1]).toBeCloseTo(side, 1);
+  expect(Math.abs(stats.dimensions[0] - 50), 'the finished mesh is that wide').toBeLessThan(25 * .05);
+  expect(Math.abs(stats.dimensions[1] - side)).toBeLessThan(25 * .05);
   // Its own axes: turning it leaves its size as it was.
   await edit(page, 'channel-ry', 45); await edit(page, 'channel-rx', 30);
-  expect(await value('dx')).toBeCloseTo(2, 3); expect(await value('dz')).toBeCloseTo(side, 3);
+  expect(await value('dx')).toBeCloseTo(50, 3); expect(await value('dz')).toBeCloseTo(side, 3);
   // Proportional: one axis, and all three by its factor (one undo step).
   const proportional = page.locator('#channel-proportional');
   await revealControl(page, proportional); await proportional.check();
   await edit(page, 'channel-dy', 2 * side);
-  expect(await value('dx')).toBeCloseTo(4, 3); expect(await value('dz')).toBeCloseTo(2 * side, 3);
+  expect(await value('dx')).toBeCloseTo(100, 3); expect(await value('dz')).toBeCloseTo(2 * side, 3);
   await key(page, 'Control+z');
-  expect(await value('dx')).toBeCloseTo(2, 3); expect(await value('dy')).toBeCloseTo(side, 3);
+  expect(await value('dx')).toBeCloseTo(50, 3); expect(await value('dy')).toBeCloseTo(side, 3);
   // A null has no size of its own (its Scale is its display size).
   await clickControl(page, '[data-add=null]'); await idle(page);
   await expect(page.locator('#channel-dx')).toBeDisabled();
@@ -1240,10 +1257,11 @@ test('middle-dragging a channel scrubs it: Alt fine, Ctrl whole steps, Shift a c
   await scrub('px', 100, { during: async () => {
     expect(await page.evaluate(() => document.documentElement.classList.contains('channel-scrubbing')), 'the left-right cursor while scrubbing').toBe(true);
   } });
-  expect(await value('px') - origin, '100 px: a unit').toBeCloseTo(1, 2);
+  // (A quarter of a millimetre a pixel: 25 times the hundredth of a plain unit it was.)
+  expect(await value('px') - origin, '100 px: 25 mm').toBeCloseTo(25, 2);
   expect(await page.evaluate(() => document.documentElement.classList.contains('channel-scrubbing'))).toBe(false);
   await scrub('px', 100, { modifiers: ['Alt'] });
-  expect(await value('px') - origin, 'Alt: a twentieth').toBeCloseTo(1.05, 2);
+  expect(await value('px') - origin, 'Alt: a twentieth').toBeCloseTo(26.25, 2);
   await scrub('ry', 37, { modifiers: ['Control'] });
   expect(await value('ry'), 'Ctrl: the nearest 15°').toBe(15);
   // Escape puts it back.
@@ -1256,15 +1274,15 @@ test('middle-dragging a channel scrubs it: Alt fine, Ctrl whole steps, Shift a c
   const objects = page.locator('#object-list button[data-object-id]'), count = await objects.count();
   await scrub('px', 50, { modifiers: ['Shift'] });
   await expect(objects).toHaveCount(count + 1);
-  expect(await value('px') - origin, 'the copy, moved').toBeCloseTo(1.55, 2);
+  expect(await value('px') - origin, 'the copy, moved').toBeCloseTo(38.75, 2);
   await key(page, 'Control+z');
   await expect(objects).toHaveCount(count);
   await row(page, 'SDF Sphere 1').click(); await idle(page);
-  expect(await value('px') - origin, 'the original never moved').toBeCloseTo(1.05, 2);
+  expect(await value('px') - origin, 'the original never moved').toBeCloseTo(26.25, 2);
   // A Shift press that never moves leaves no copy.
   await scrub('px', 0, { modifiers: ['Shift'] });
   await expect(objects).toHaveCount(count);
   // Each scrub was one undo step.
   await key(page, 'Control+z'); expect(await value('ry')).toBeCloseTo(0, 4);
-  await key(page, 'Control+z'); expect(await value('px') - origin).toBeCloseTo(1, 2);
+  await key(page, 'Control+z'); expect(await value('px') - origin).toBeCloseTo(25, 2);
 });

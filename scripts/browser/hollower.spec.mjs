@@ -38,6 +38,13 @@ async function edit(page, id, value) {
   const input = await revealControl(page, `#${id}`); await input.fill(String(value)); await input.press('Enter'); await settled(page);
 }
 // Closed pieces of an STL's triangles: corners with equal positions are one vertex.
+// A cylinder as one was made before Esper was millimetres (radii 0.75, height 2), at 25 times: these scenes are
+// 25 times the plain units they were written in, and a new cylinder's radii are a rounder 20 (its height, 50, is
+// already 25 times 2). Two edits, so two steps of Undo.
+async function oldCylinder(page) {
+  for (const radius of ['topRadius', 'bottomRadius']) await edit(page, `sdf-${radius}`, 18.75);
+}
+
 function shells(bytes) {
   const count = bytes.readUInt32LE(80), ids = new Map(), parent = [];
   const root = v => { while (parent[v] !== v) v = parent[v] = parent[parent[v]]; return v; };
@@ -69,13 +76,14 @@ test('the Hollower shows a wall of the thickness asked, simpler on request, and 
   await expect(page.locator('#hw-controls')).toBeVisible({ timeout: 120_000 });
   await shown(page);
   await expect(page.locator('#hw-source')).toContainText('SDF Sphere 1');
-  // The size, in the scene's units (unitless by default, which it says).
-  await expect(page.locator('#hw-size')).toContainText('Size 2 × 2 × 2 units');
-  await expect(page.locator('#hw-size')).toContainText('Settings');
+  // The size, in millimetres. (These scenes are 25 times the plain units they were written in; a new ball's
+  // wall, a twentieth of its smallest side as measured (just under 50 mm) rounded to one figure, is 2 mm: its
+  // 0.099 unit rounded up to 0.1, its 2.47 mm rounds down.)
+  await expect(page.locator('#hw-size')).toContainText('Size 50 × 50 × 50 mm');
   await expect(page.locator('#viewport')).toHaveAttribute('data-hollower', '1');
   // A twentieth of the smallest side to start.
-  await expect(page.locator('#hw-thickness')).toHaveValue('0.1');
-  await expect(report(page)).toContainText('Wall at least 0.1 units');
+  await expect(page.locator('#hw-thickness')).toHaveValue('2');
+  await expect(report(page)).toContainText('Wall at least 2 mm');
   await expect(page.locator('#hw-bake')).toBeEnabled();
   // The same value again changes nothing, and leaves nothing waiting.
   await page.locator('#hw-thickness').press('Enter');
@@ -83,9 +91,9 @@ test('the Hollower shows a wall of the thickness asked, simpler on request, and 
   await expect(page.locator('#hw-bake')).toBeEnabled();
   // Typed, with arithmetic: the slider follows.
   const before = Number(await page.locator('#hw-thickness-slider').inputValue());
-  await page.locator('#hw-thickness').fill('0.1 + 0.15');
+  await page.locator('#hw-thickness').fill('2.5 + 3.75');
   await page.locator('#hw-thickness').press('Enter');
-  await expect(report(page)).toContainText('Wall at least 0.25 units', { timeout: 120_000 });
+  await expect(report(page)).toContainText('Wall at least 6.25 mm', { timeout: 120_000 });
   await shown(page);
   expect(Number(await page.locator('#hw-thickness-slider').inputValue())).toBeGreaterThan(before);
   // Simplicity: the wall keeps its thickness, and the hint says what it averages.
@@ -93,7 +101,7 @@ test('the Hollower shows a wall of the thickness asked, simpler on request, and 
   await expect(page.locator('#hw-simplicity-value')).toHaveText('50%');
   await expect(page.locator('#hw-hint')).toContainText('averages away details smaller than about');
   await shown(page);
-  await expect(report(page)).toContainText('Wall at least 0.25 units');
+  await expect(report(page)).toContainText('Wall at least 6.25 mm');
   // Cut in half, and back.
   await page.locator('#hw-cut').check();
   await page.locator('#hw-cut').uncheck();
@@ -103,7 +111,7 @@ test('the Hollower shows a wall of the thickness asked, simpler on request, and 
   const bytes = await readFile(await (await pending).path());
   await expect(report(page)).toContainText('Print ready', { timeout: 120_000 });
   const finished = JSON.parse(await panel.getAttribute('data-finished'));
-  expect(finished.thinnest).toBeGreaterThanOrEqual(0.25);
+  expect(finished.thinnest).toBeGreaterThanOrEqual(6.25);
   expect(bytes.readUInt32LE(80)).toBe(finished.triangles);
   expect(bytes.length).toBe(84 + 50 * finished.triangles);
   await expect(report(page)).toContainText('2 shells');
@@ -113,7 +121,7 @@ test('the Hollower shows a wall of the thickness asked, simpler on request, and 
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await expect(page.locator('#viewport')).toHaveAttribute('data-hollower', '0');
-  await expect(row(page, 'SDF Sphere 1 · hollow, 0.25 units wall')).toHaveCount(1);
+  await expect(row(page, 'SDF Sphere 1 · hollow, 6.25 mm wall')).toHaveCount(1);
   await expect(page.locator('#hollower')).toBeEnabled();
 });
 
@@ -159,49 +167,50 @@ test('Bake SDF makes the form one new SDF object hollowed by its own wall, what 
   await clickControl(page, '#hollower');
   await expect(page.locator('#hw-controls')).toBeVisible({ timeout: 120_000 });
   await shown(page);
-  await page.locator('#hw-thickness').fill('0.15');
+  // (In millimetres: 25 times the plain units this test was written in.)
+  await page.locator('#hw-thickness').fill('3.75');
   await page.locator('#hw-thickness').press('Enter');
-  await expect(report(page)).toContainText('Wall at least 0.15 units', { timeout: 120_000 });
+  await expect(report(page)).toContainText('Wall at least 3.75 mm', { timeout: 120_000 });
   await shown(page);
   await page.locator('#hw-bake-sdf').click();
   // The sphere becomes a new SDF object with that wall, and the Hollower closes.
   await expect(page.locator('#hollower-panel')).toBeHidden({ timeout: 120_000 });
-  await expect(page.locator('#status')).toHaveText('Bake SDF · SDF Sphere 1 · hollow · originals hidden in "SDF Sphere 1 · originals" (Undo restores) · 0.15 units wall · Fine · Wall and Detail: Inspector');
+  await expect(page.locator('#status')).toHaveText('Bake SDF · SDF Sphere 1 · hollow · originals hidden in "SDF Sphere 1 · originals" (Undo restores) · 3.75 mm wall · Fine · Wall and Detail: Inspector');
   await settled(page);
   // Only the selection: Suzanne stays as it was. The sphere sits in a hidden group.
   await expect(page.locator('#object-list button[data-object-id]')).toHaveText(['Suzanne 1', 'SDF Sphere 1 · originals', 'SDF Sphere 1', 'SDF Sphere 1 · hollow']);
   await expect(row(page, 'SDF Sphere 1 · originals')).toHaveAttribute('data-visible', 'false');
   await expect(row(page, 'SDF Sphere 1 · hollow')).toHaveAttribute('aria-pressed', 'true');
   const wall = await revealControl(page, '#sdf-shell-wall');
-  await expect(wall).toHaveValue('0.15');
+  await expect(wall).toHaveValue('3.75');
   await expect(page.locator('#sdf-union')).toHaveAttribute('aria-pressed', 'true');
   // Sealed, it exports as two shells: outside and cavity.
   const sealed = await download(page);
   expect(shells(sealed)).toBe(2);
   // A thicker wall in the Inspector: still two shells, less room inside (fewer
   // triangles on the smaller cavity); undo brings the wall back.
-  await edit(page, 'sdf-shell-wall', 0.4);
+  await edit(page, 'sdf-shell-wall', 10);
   const thicker = await download(page);
   expect(shells(thicker)).toBe(2);
   expect(thicker.readUInt32LE(80)).toBeLessThan(sealed.readUInt32LE(80));
   await page.locator('#viewport > canvas').focus(); await page.keyboard.press('Control+z'); await settled(page);
-  await expect(await revealControl(page, '#sdf-shell-wall')).toHaveValue('0.15');
+  await expect(await revealControl(page, '#sdf-shell-wall')).toHaveValue('3.75');
   // No wall: solid again, one shell.
   await edit(page, 'sdf-shell-wall', '');
   expect(shells(await download(page))).toBe(1);
   await page.locator('#viewport > canvas').focus(); await page.keyboard.press('Control+z'); await settled(page);
   // A cylinder through the top, set to subtract, opens the cavity: one
   // shell, inside and outside joined at a rounded rim.
-  await clickControl(page, '[data-add-sdf=cylinder]'); await settled(page);
-  await edit(page, 'channel-py', 1);
+  await clickControl(page, '[data-add-sdf=cylinder]'); await settled(page); await oldCylinder(page);
+  await edit(page, 'channel-py', 25);
   for (const axis of ['x', 'z']) await edit(page, `channel-s${axis}`, 0.45);
   await clickControl(page, '#sdf-subtract'); await settled(page);
   await row(page, 'SDF Sphere 1 · hollow').click(); await settled(page);
   const opened = await download(page);
   expect(shells(opened)).toBe(1);
-  // One Undo of the bake (after the cylinder's three edits and its making): the sphere as it was.
+  // One Undo of the bake (after the cylinder's five edits and its making): the sphere as it was.
   await page.locator('#viewport > canvas').focus();
-  for (let i = 0; i < 6; i++) { await page.keyboard.press('Control+z'); await settled(page); }
+  for (let i = 0; i < 8; i++) { await page.keyboard.press('Control+z'); await settled(page); }
   await expect(page.locator('#object-list button[data-object-id]')).toHaveText(['Suzanne 1', 'SDF Sphere 1']);
 });
 
@@ -211,7 +220,7 @@ test('Bake SDF keeps a wall across what cutters cut: a sphere with a hole throug
   await row(page, 'Suzanne 1').click(); await page.keyboard.press('Delete'); await settled(page);
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
   // A cylinder right through the sphere, set to subtract: a bead.
-  await clickControl(page, '[data-add-sdf=cylinder]'); await settled(page);
+  await clickControl(page, '[data-add-sdf=cylinder]'); await settled(page); await oldCylinder(page);
   for (const axis of ['x', 'z']) await edit(page, `channel-s${axis}`, 0.5);
   await edit(page, 'channel-sy', 3);
   await clickControl(page, '#sdf-subtract'); await settled(page);
@@ -220,9 +229,10 @@ test('Bake SDF keeps a wall across what cutters cut: a sphere with a hole throug
   await clickControl(page, '#hollower');
   await expect(page.locator('#hw-controls')).toBeVisible({ timeout: 120_000 });
   await shown(page);
-  await page.locator('#hw-thickness').fill('0.1');
+  // (In millimetres: 25 times the plain units this test was written in.)
+  await page.locator('#hw-thickness').fill('2.5');
   await page.locator('#hw-thickness').press('Enter');
-  await expect(report(page)).toContainText('Wall at least 0.1 units', { timeout: 120_000 });
+  await expect(report(page)).toContainText('Wall at least 2.5 mm', { timeout: 120_000 });
   await shown(page);
   await page.locator('#hw-bake-sdf').click();
   await expect(page.locator('#hollower-panel')).toBeHidden({ timeout: 120_000 });
@@ -284,8 +294,8 @@ test('the Hollower\'s Bake SDF makes what it shows: a cutter that cuts the form 
   await start(page);
   await row(page, 'Suzanne 1').click(); await page.keyboard.press('Delete'); await settled(page);
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
-  await clickControl(page, '[data-add-sdf=cylinder]'); await settled(page);
-  await edit(page, 'channel-py', 1);
+  await clickControl(page, '[data-add-sdf=cylinder]'); await settled(page); await oldCylinder(page);
+  await edit(page, 'channel-py', 25);
   for (const axis of ['x', 'z']) await edit(page, `channel-s${axis}`, 0.45);
   await clickControl(page, '#sdf-subtract'); await settled(page);
   // The sphere alone: the cylinder, at the scene's root, cuts a well into it.
@@ -300,7 +310,7 @@ test('the Hollower\'s Bake SDF makes what it shows: a cutter that cuts the form 
   expect(await meshings()).toBe(exported + 1);
   await page.locator('#hw-bake-sdf').click();
   await expect(page.locator('#hollower-panel')).toBeHidden({ timeout: 120_000 });
-  await expect(page.locator('#status')).toHaveText(/^Cut of SDF Cylinder 1 baked in · Bake SDF · SDF Sphere 1 · hollow · originals hidden in "SDF Sphere 1 · originals" \(Undo restores\) · 0\.09 units wall · Fine · /);
+  await expect(page.locator('#status')).toHaveText(/^Cut of SDF Cylinder 1 baked in · Bake SDF · SDF Sphere 1 · hollow · originals hidden in "SDF Sphere 1 · originals" \(Undo restores\) · 2 mm wall · Fine · /);
   expect(await meshings()).toBe(exported + 1);
   await settled(page, 240_000);
   // The cutter went with what the form was made of: left cutting, it would cut the baked wall again.
@@ -318,7 +328,7 @@ test('the Hollower\'s Bake SDF makes what it shows: a cutter that cuts the form 
   await expect(rows).toHaveText(['SDF Sphere 1', 'SDF Cylinder 1']);
   await expect(row(page, 'SDF Cylinder 1')).toHaveAttribute('data-visible', 'true');
   // A mesh is cut by nothing until it is an SDF: of an imported block in the cutter's way, the Hollower says what the bake will bring.
-  await page.locator('#stl-file').setInputFiles({ name: 'Block.stl', mimeType: 'model/stl', buffer: binarySTL(boxTriangles(2, 2, 2)) });
+  await page.locator('#stl-file').setInputFiles({ name: 'Block.stl', mimeType: 'model/stl', buffer: binarySTL(boxTriangles(50, 50, 50)) });
   await expect(row(page, 'Block')).toBeVisible(); await settled(page);
   await row(page, 'Block').click(); await settled(page);
   await clickControl(page, '#hollower');
@@ -327,7 +337,7 @@ test('the Hollower\'s Bake SDF makes what it shows: a cutter that cuts the form 
   await expect(page.locator('#hw-source')).toContainText('SDF Cylinder 1 will cut what Bake SDF makes of this form, as it cuts every SDF it reaches (hide it first to keep the form whole)');
   await page.locator('#hw-bake-sdf').click();
   await expect(page.locator('#hollower-panel')).toBeHidden({ timeout: 120_000 });
-  await expect(page.locator('#status')).toHaveText(/^SDF Cylinder 1 cuts it now · Bake SDF · Block · hollow · originals hidden in "Block · originals" \(Undo restores\) · 0\.1 units wall · Fine · /);
+  await expect(page.locator('#status')).toHaveText(/^SDF Cylinder 1 cuts it now · Bake SDF · Block · hollow · originals hidden in "Block · originals" \(Undo restores\) · 3 mm wall · Fine · /);
   await settled(page, 240_000);
 });
 
@@ -337,10 +347,12 @@ test('a cutter that cuts other shapes too stays when the Hollower bakes one of t
   await row(page, 'Suzanne 1').click(); await page.keyboard.press('Delete'); await settled(page);
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
-  await edit(page, 'channel-px', 3);
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  await edit(page, 'channel-px', 75);
   // A bar through both, set to subtract.
   await clickControl(page, '[data-add-sdf=cube]'); await settled(page);
-  await edit(page, 'channel-px', 1.5); await edit(page, 'channel-sx', 6);
+  for (const side of ['width', 'height', 'depth']) await edit(page, `sdf-${side}`, 25 * 2 / Math.sqrt(3));
+  await edit(page, 'channel-px', 37.5); await edit(page, 'channel-sx', 6);
   for (const axis of ['y', 'z']) await edit(page, `channel-s${axis}`, 0.4);
   await clickControl(page, '#sdf-subtract'); await settled(page);
   await page.locator('#object-list button[data-object-id]').filter({ hasText: /^SDF Sphere 2$/ }).click(); await settled(page);
@@ -365,20 +377,22 @@ test('a wall thinner than two voxels of the baked grid is raised to two, and sai
   test.setTimeout(480_000);
   await start(page);
   await row(page, 'Suzanne 1').click(); await page.keyboard.press('Delete'); await settled(page);
-  // A plate ten times as wide as it is thick (2.89 by 0.29): the wall the Hollower starts with is 0.7 of a Fine voxel.
+  // A plate ten times as wide as it is thick (72 by 7.2 mm): the wall the Hollower starts with is 0.7 of a Fine voxel.
+  // (The box as one was made before Esper was millimetres, 2/√3 a side, at 25 times: every length here 25 times what it was.)
   await clickControl(page, '[data-add-sdf=cube]'); await settled(page);
+  for (const side of ['width', 'height', 'depth']) await edit(page, `sdf-${side}`, 25 * 2 / Math.sqrt(3));
   for (const axis of ['x', 'z']) await edit(page, `channel-s${axis}`, 2.5);
   await edit(page, 'channel-sy', 0.25);
   await clickControl(page, '#hollower');
   await expect(page.locator('#hw-controls')).toBeVisible({ timeout: 120_000 });
   await shown(page);
-  expect(Number(await page.locator('#hw-thickness').inputValue())).toBeLessThan(0.03);
+  expect(Number(await page.locator('#hw-thickness').inputValue())).toBeLessThan(25 * 0.03);
   await page.locator('#hw-bake-sdf').click();
   await expect(page.locator('#hollower-panel')).toBeHidden({ timeout: 120_000 });
-  await expect(page.locator('#status')).toHaveText(/^Wall raised to 0\.04[56] units: two voxels, the thinnest this detail holds · Bake SDF · SDF Cube 1 · hollow · /);
+  await expect(page.locator('#status')).toHaveText(/^Wall raised to 1\.1[2-5]\d* mm: two voxels, the thinnest this detail holds · Bake SDF · SDF Cube 1 · hollow · /);
   await settled(page);
   const wall = Number(await (await revealControl(page, '#sdf-shell-wall')).inputValue());
-  expect(wall).toBeGreaterThanOrEqual(0.045); expect(wall).toBeLessThan(0.0457);
+  expect(wall).toBeGreaterThanOrEqual(25 * 0.045); expect(wall).toBeLessThan(25 * 0.0457);
   // Outside and cavity: the wall is in its grid (the 0.7-voxel one exported as one solid shell).
   expect(shells(await download(page))).toBe(2);
   // A bar of the same length, 0.12 thick (five voxels): the Hollower's own finer grid shows a cavity, but inside two
@@ -393,7 +407,7 @@ test('a wall thinner than two voxels of the baked grid is raised to two, and sai
   await shown(page);
   await page.locator('#hw-bake-sdf').click();
   await expect(report(page)).toHaveAttribute('data-state', 'fail', { timeout: 120_000 });
-  await expect(report(page)).toHaveText(/^No SDF: the form is 0\.05\d units deep at most, and the thinnest wall this detail holds is 0\.045 units \(two voxels\): no cavity would be left inside it\. Bake SDF in command search bakes it solid; a finer Detail in the Inspector then takes a thinner wall$/);
+  await expect(report(page)).toHaveText(/^No SDF: the form is 1\.[234]\d* mm deep at most, and the thinnest wall this detail holds is 1\.1[2-4]\d* mm \(two voxels\): no cavity would be left inside it\. Bake SDF in command search bakes it solid; a finer Detail in the Inspector then takes a thinner wall$/);
   // The Hollower stays open, for Bake mesh or another form; nothing was added.
   await page.locator('#hw-close').click();
   await expect(page.locator('#hollower-panel')).toBeHidden();
@@ -415,11 +429,11 @@ test('Bake mesh, then Bake SDF in the same opening: an SDF of the form, what it 
   await page.locator('#hw-bake-sdf').click();
   await expect(page.locator('#hollower-panel')).toBeHidden({ timeout: 120_000 });
   // (Hidden by the mesh's bake, not this one: so not "Undo restores".)
-  await expect(page.locator('#status')).toHaveText('Bake SDF · SDF Sphere 1 · hollow · originals already hidden in "SDF Sphere 1 · originals" · 0.1 units wall · Fine · Wall and Detail: Inspector');
+  await expect(page.locator('#status')).toHaveText('Bake SDF · SDF Sphere 1 · hollow · originals already hidden in "SDF Sphere 1 · originals" · 2 mm wall · Fine · Wall and Detail: Inspector');
   await settled(page);
   const rows = page.locator('#object-list button[data-object-id]');
-  await expect(rows).toHaveText(['SDF Sphere 1 · originals', 'SDF Sphere 1', 'SDF Sphere 1 · hollow, 0.1 units wall', 'SDF Sphere 1 · hollow']);
-  await expect(await revealControl(page, '#sdf-shell-wall')).toHaveValue('0.1');
+  await expect(rows).toHaveText(['SDF Sphere 1 · originals', 'SDF Sphere 1', 'SDF Sphere 1 · hollow, 2 mm wall', 'SDF Sphere 1 · hollow']);
+  await expect(await revealControl(page, '#sdf-shell-wall')).toHaveValue('2');
   expect(shells(await download(page)), 'the SDF alone is selected: its outside and its cavity').toBe(2);
   await page.locator('#viewport > canvas').focus();
   for (let i = 0; i < 2; i++) { await page.keyboard.press('Control+z'); await settled(page); }
@@ -427,8 +441,8 @@ test('Bake mesh, then Bake SDF in the same opening: an SDF of the form, what it 
   // With a cutter that cuts the form without being part of it: Bake mesh hides it with the form, and Bake SDF
   // after it is of the same triangles, the cut in them (it once needed the form meshed again without the cut,
   // which Bake mesh's hiding of it ruled out).
-  await clickControl(page, '[data-add-sdf=cylinder]'); await settled(page);
-  await edit(page, 'channel-py', 1);
+  await clickControl(page, '[data-add-sdf=cylinder]'); await settled(page); await oldCylinder(page);
+  await edit(page, 'channel-py', 25);
   for (const axis of ['x', 'z']) await edit(page, `channel-s${axis}`, 0.45);
   await clickControl(page, '#sdf-subtract'); await settled(page);
   await rows.filter({ hasText: /^SDF Sphere 1$/ }).click(); await settled(page);
@@ -439,9 +453,9 @@ test('Bake mesh, then Bake SDF in the same opening: an SDF of the form, what it 
   await expect(report(page)).toContainText('Baked', { timeout: 120_000 });
   await page.locator('#hw-bake-sdf').click();
   await expect(page.locator('#hollower-panel')).toBeHidden({ timeout: 120_000 });
-  await expect(page.locator('#status')).toHaveText('Cut of SDF Cylinder 1 baked in · Bake SDF · SDF Sphere 1 · hollow · originals already hidden in "SDF Sphere 1 · originals" · 0.09 units wall · Fine · Wall and Detail: Inspector');
+  await expect(page.locator('#status')).toHaveText('Cut of SDF Cylinder 1 baked in · Bake SDF · SDF Sphere 1 · hollow · originals already hidden in "SDF Sphere 1 · originals" · 2 mm wall · Fine · Wall and Detail: Inspector');
   await settled(page);
-  await expect(rows).toHaveText(['SDF Sphere 1 · originals', 'SDF Sphere 1', 'SDF Cylinder 1', 'SDF Sphere 1 · hollow, 0.09 units wall', 'SDF Sphere 1 · hollow']);
+  await expect(rows).toHaveText(['SDF Sphere 1 · originals', 'SDF Sphere 1', 'SDF Cylinder 1', 'SDF Sphere 1 · hollow, 2 mm wall', 'SDF Sphere 1 · hollow']);
   await expect(row(page, 'SDF Cylinder 1')).toHaveAttribute('data-visible', 'false');
   expect(shells(await download(page)), 'its outside with the well, and its cavity').toBe(2);
 });

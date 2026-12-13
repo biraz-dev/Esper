@@ -41,7 +41,8 @@ export function getLocatorDisplayScale(object: THREE.Mesh): THREE.Vector3 {
 }
 
 export function setLocatorDisplayScale(object: THREE.Mesh, scale: THREE.Vector3): void {
-  const value = scale.clone().clampScalar(0.01, 100);
+  // (In millimetres: a null's cross from a quarter of a millimetre to 2.5 m, a mood board's frame with it.)
+  const value = scale.clone().clampScalar(0.25, 2500);
   object.userData.displayScale = value.toArray();
   displayOf(object)?.scale.copy(value);
 }

@@ -138,9 +138,9 @@ test('the sliders: thickness by ratio from about two samples to the deepest, sim
   assert.equal(simplicityRadius(50, info), 10);
   assert.equal(simplicityRadius(100, info), 40);
   assert.deepEqual([4.3, 0.27, 17, 1.24, 0.0049].map(roundLength), [4, 0.3, 17, 1.2, 0.005]);
-  assert.equal(formatLength(4, 'mm'), '4 mm');
-  assert.equal(formatLength(0.254, 'in'), '0.254 in');
-  assert.equal(formatLength(123.4, 'units'), '123 units');
+  assert.equal(formatLength(4), '4 mm');
+  assert.equal(formatLength(0.254), '0.254 mm');
+  assert.equal(formatLength(123.4), '123 mm');
   const [pale, deep] = [wallColour(4, 4), wallColour(6.4, 4)];
   assert(pale[0] > deep[0] && pale[2] > deep[2] + 0.4, 'pale at the thickness asked, terracotta at 1.6 times it');
   assert.deepEqual(wallColour(9, 4), deep, 'and no deeper past it');
@@ -283,7 +283,7 @@ function sourceLine(label, positions) {
 }
 /** The small print under the print check's line, once the hollow is made. */
 function finishedDetail(mesh, check) {
-  return new Function('host', 'formatLength', 'mesh', 'check', `${panelHelpers}\n${panelJS('  const units = () => host.units()', '  // Bake and export take the settled')}
+  return new Function('host', 'formatLength', 'mesh', 'check', `${panelHelpers}\n${panelJS('  const units = () => ', '  // Bake and export take the settled')}
     ${panelJS('      const triangles = mesh.index.length / 3;', '      if (!check.passes) {')}\n    return detail;`)({ units: () => 'mm' }, formatLength, mesh, check);
 }
 

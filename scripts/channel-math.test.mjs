@@ -87,14 +87,15 @@ test('zero scale and restoring a collapsed scale keep channel fields and matrice
 
 test('scrubbing moves a channel by its rate a pixel, twenty times slower with Alt, in whole steps with Ctrl', () => {
   const { scrubRate, scrubStep, scrubValue } = channelMath;
-  assert.equal(scrubRate('px'), .01); assert.equal(scrubRate('ry'), .5); assert.equal(scrubRate('sz'), .005);
+  // (Lengths in millimetres: a quarter of a millimetre a pixel, whole steps of 10 mm, a grid square.)
+  assert.equal(scrubRate('px'), .25); assert.equal(scrubRate('ry'), .5); assert.equal(scrubRate('sz'), .005);
   for (const key of ['px', 'ry', 'sz']) assert.equal(scrubRate(key, true), scrubRate(key) / 20, `${key}: Alt is fine control`);
-  assert.deepEqual(['px', 'rx', 'sx'].map(scrubStep), [1, 15, .1]);
-  assert.equal(scrubValue('px', 1.25, 100 * scrubRate('px')), 2.25, '100 px: one unit');
+  assert.deepEqual(['px', 'rx', 'sx'].map(scrubStep), [10, 15, .1]);
+  assert.equal(scrubValue('px', 1.25, 100 * scrubRate('px')), 26.25, '100 px: 25 mm');
   assert.equal(scrubValue('rz', 10, 7), 17);
   assert.equal(scrubValue('rz', 10, 7, true), 15, 'Ctrl: the nearest 15°');
   assert.equal(scrubValue('rz', 10, 40, true), 45);
-  assert.equal(scrubValue('px', .3, .4, true), 1);
+  assert.equal(scrubValue('px', 3, 4, true), 10);
   assert.equal(scrubValue('sx', 1, .26, true), 1.3, 'scale in tenths, exactly');
   assert.equal(scrubValue('sx', .2, -5), .001, 'a scale never reaches zero');
   assert.equal(scrubValue('px', 0, -5), -5, 'a position goes negative freely');
@@ -231,11 +232,11 @@ test('a size sets the scale that gives it (keeping a mirror), proportionally whe
   assert.equal(empty.position.x, 1);
 });
 
-test('scrubbing a size moves it as a length, in whole units with Ctrl, never to zero', () => {
+test('scrubbing a size moves it as a length, in whole steps of 10 mm with Ctrl, never to zero', () => {
   const { scrubRate, scrubStep, scrubValue } = channelMath;
-  assert.equal(scrubRate('dx'), .01); assert.equal(scrubStep('dy'), 1);
+  assert.equal(scrubRate('dx'), .25); assert.equal(scrubStep('dy'), 10);
   assert.equal(scrubValue('dz', .5, -2), .001);
-  assert.equal(scrubValue('dx', 1.3, .4, true), 2);
+  assert.equal(scrubValue('dx', 13, 4, true), 20);
 });
 
 // A sheared object keeps its matrix as it is, and a project is saved only

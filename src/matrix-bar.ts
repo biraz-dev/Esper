@@ -181,7 +181,7 @@ export function installMatrixBar(context: Element | null, focus: () => void, red
   for (const [key, label, least, most, step, title] of BUTTON_SIZES) {
     const holder = document.createElement('label'), input = document.createElement('input');
     holder.style.cssText = 'display:flex;align-items:center;gap:3px'; holder.title = title;
-    input.type = 'number'; input.id = `matrix-button-${key}`; input.min = String(least); input.max = String(most); input.step = String(step);
+    input.type = 'number'; input.id = `matrix-button-${key}`; input.min = String(least); input.max = String(most); input.step = String(step); input.dataset.quantity = 'length'; input.dataset.step = String(step);
     input.value = String(matrixCheck.buttons[key]); input.style.cssText = 'width:52px;margin:0';
     input.setAttribute('aria-label', `Button ${key === 'across' ? 'width' : 'depth'} in millimetres`);
     input.onchange = () => {
@@ -257,7 +257,7 @@ export function installMatrixBar(context: Element | null, focus: () => void, red
     if (typeof was === 'number' && was >= least && was <= most) matrixCheck.joggle[key] = was;
     const holder = document.createElement('label'), input = document.createElement('input');
     holder.style.cssText = 'display:flex;align-items:center;gap:3px'; holder.title = title;
-    input.type = 'number'; input.id = `matrix-joggle-${key}`; input.min = String(least); input.max = String(most); input.step = String(step);
+    input.type = 'number'; input.id = `matrix-joggle-${key}`; input.min = String(least); input.max = String(most); input.step = String(step); input.dataset.quantity = 'length'; input.dataset.step = String(step);
     input.value = String(matrixCheck.joggle[key]); input.style.cssText = 'width:52px;margin:0';
     input.setAttribute('aria-label', `Seam ${key === 'land' ? 'land width' : key === 'pitch' ? 'wave pitch' : key === 'height' ? 'wave height' : 'relief'} in millimetres`);
     input.onchange = () => {

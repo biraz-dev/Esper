@@ -96,12 +96,12 @@ test('Emboss stays open and says why when a size cannot be made', () => {
     emboss.press('relief-create');
     assert.equal(emboss.dialog.open, false);
     assert.deepEqual(emboss.created, [{ ...DEFAULT_RELIEF, base: 0.3 }]);
-    // A step down from 0 goes below it: said too.
+    // A step down from 0 goes below it: said too. (A size box steps 1 mm.)
     emboss.open();
     assert.equal(emboss.said(), '', 'nothing said on opening again');
     emboss.type('relief-depth', '0');
     emboss.key('relief-depth', 'ArrowDown');
-    assert.equal(emboss.$('relief-depth').value, '-0.05');
+    assert.equal(emboss.$('relief-depth').value, '-1');
     emboss.press('relief-create');
     assert.equal(emboss.dialog.open, true);
     assert.match(emboss.said(), /Relief depth/);
@@ -136,7 +136,8 @@ test('Contour stays open and says why when a size cannot be made', () => {
     assert.equal(contour.dialog.open, true);
     assert.match(contour.said(), /Height/);
     assert.deepEqual(contour.created, []);
-    contour.type('contour-height', '1');
+    // (Back to the height it starts with: 25 mm.)
+    contour.type('contour-height', '25');
     contour.choose('contour-mode', 'cutter');
     contour.type('contour-wall', '0');
     contour.press('contour-create');

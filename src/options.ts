@@ -6,7 +6,7 @@ import type { VolumeMetrics } from './volume-types';
 import { sourceGeometry } from './modifiers';
 import { VOLUME_DETAIL_PRESETS, volumeDetailExportNote, volumeDetailId, volumeDetailRefusal, volumeDetailSettings, volumeQualityRatio } from './volume-quality';
 import { PRIMITIVE_FIELDS, primitiveParameters, type PrimitiveField, type SDFShape } from './sdf-primitives';
-import { DEFAULT_SDF_MESHING } from './sdf';
+import { DEFAULT_SDF_MESHING, NEW_SDF } from './sdf';
 import type { ArrayCost } from './array-geometry';
 import { formatCount, setAttribute, setProperty, setText, setValue } from './dom-sync';
 
@@ -120,10 +120,10 @@ export function createOptions(options: Options) {
         <small title="Presets rebuild from your original mesh and choose suitable RAM headroom. Fine allows 2048 MB; Extra fine and Finest allow 4096 MB. Finest is for thin parts such as fingers: its display texture is about twice Extra fine's, and a bulky form cannot have it. The browser also uses memory outside this estimate.">Higher detail keeps smaller features. Extra RAM alone does not add detail.</small>
         <details id="volume-advanced"><summary>Advanced</summary>
           <div class="option-fields">
-            <label>Detail cell size <input id="volume-voxel-size" type="number" min="0.00001" max="100000" step="any" aria-label="Volume source voxel size"></label>
+            <label>Detail cell size <input id="volume-voxel-size" type="number" data-step="0.1" min="0.00001" max="100000" step="any" aria-label="Volume source voxel size"></label>
             <label>Surface band (cells) <input id="volume-band-voxels" type="number" min="2" max="16" step="1" aria-label="Volume narrow band voxels"></label>
-            <label>Viewport cell size <input id="volume-preview-voxel-size" type="number" min="0.00001" max="100000" step="any" aria-label="Volume preview voxel size"></label>
-            <label>Export cell size <input id="volume-export-voxel-size" type="number" min="0.00001" max="100000" step="any" aria-label="Volume export voxel size"></label>
+            <label>Viewport cell size <input id="volume-preview-voxel-size" type="number" data-step="0.1" min="0.00001" max="100000" step="any" aria-label="Volume preview voxel size"></label>
+            <label>Export cell size <input id="volume-export-voxel-size" type="number" data-step="0.1" min="0.00001" max="100000" step="any" aria-label="Volume export voxel size"></label>
             <small>Smaller cells keep finer features. Sizes use the original mesh's local units. Viewport/export cells cannot be smaller than stored detail cells. Surface band controls distance stored around the surface; it does not set smoothness.</small>
           </div>
         </details>
@@ -147,14 +147,14 @@ export function createOptions(options: Options) {
           </div>
           <label id="panel-key-label">Key size <input id="panel-key" type="number" min="0.00001" max="1000" step="any" data-quantity="length" aria-label="Panel key size"></label>
           <label id="panel-spacing-label">Key spacing <input id="panel-spacing" type="number" min="0.00001" max="1000" step="any" data-quantity="length" aria-label="Panel key spacing"></label>
-          <label id="panel-clearance-label">Fit clearance <input id="panel-clearance" type="number" min="0" max="1000" step="any" data-quantity="length" aria-label="Panel fit clearance"></label>
+          <label id="panel-clearance-label">Fit clearance <input id="panel-clearance" type="number" data-step="0.1" min="0" max="1000" step="any" data-quantity="length" aria-label="Panel fit clearance"></label>
           <button id="make-panels" type="button" title="Cut the form into pieces along every Panel cut, each its own mesh to print; one Undo brings the form back">Make Panels</button>
           <small id="panel-hint">The cut is the plane through the plus, across its green arm: move and rotate it to place it. Keys stand out of the piece below the plane (its arm points up).</small>
         </div>
         <small id="sdf-scope-hint" aria-live="polite" hidden></small>
-        <label>Blend <input id="sdf-blend" type="number" min="0" max="1000" step="any" value="0.25" aria-label="SDF blend"></label>
-        <label>Blend amount <input id="sdf-blend-slider" type="range" min="0" max="2" step="0.01" value="0.25" aria-label="SDF blend amount"></label>
-        <small title="SDF objects merge with each other; ordinary meshes stay separate. Set both objects' Blend to 0 for a hard union.">Blend distance · 0 keeps a hard edge</small>
+        <label>Blend <input id="sdf-blend" type="number" min="0" max="1000" step="any" value="6" aria-label="SDF blend"></label>
+        <label>Blend amount <input id="sdf-blend-slider" type="range" min="0" max="50" step="0.25" value="6" aria-label="SDF blend amount"></label>
+        <small title="SDF objects merge with each other; ordinary meshes stay separate. Set both objects' Blend to 0 for a hard union.">Blend distance in millimetres · 0 keeps a hard edge</small>
         <label id="sdf-hard-edge-label" class="check" title="Keeps what is inside with no blend at the cut, even where the form blends: a Circle or Poly slice's plug comes out square and fits the hole in the other piece. A Blend set on it unticks it. Off unless ticked." hidden><input id="sdf-hard-edge" type="checkbox" aria-label="Hard edge: keep inside with no blend at the cut"> Hard edge</label>
         </div>
         <div id="sdf-primitive-options" class="option-fields" hidden>
@@ -605,17 +605,17 @@ export function createOptions(options: Options) {
     const blending = combined.filter(object => !isNull(object) || ['subtract', 'intersect'].includes(object.userData.sdf?.operation));
     const blendLocked = options.isBusy() || !blending.length;
     setProperty(sdfBlend, 'disabled', blendLocked); setProperty(sdfSlider, 'disabled', blendLocked);
-    const blend = combined.length ? blendOf(blending[0] ?? combined[0]) : .25;
+    const blend = combined.length ? blendOf(blending[0] ?? combined[0]) : NEW_SDF.blend;
     const mixed = blending.some(object => blendOf(object) !== blend);
     if (document.activeElement !== sdfBlend) {
       setValue(sdfBlend, mixed ? '' : String(blend));
       setProperty(sdfBlend, 'placeholder', mixed ? 'Mixed' : '');
     }
     if (document.activeElement !== sdfSlider) {
-      setProperty(sdfSlider, 'max', String(Math.max(2, blend)));
+      setProperty(sdfSlider, 'max', String(Math.max(50, blend)));
       setValue(sdfSlider, String(blend));
     }
-    setAttribute(sdfSlider, 'aria-valuetext', mixed ? 'Mixed values' : `${blend} scene units`);
+    setAttribute(sdfSlider, 'aria-valuetext', mixed ? 'Mixed values' : `${blend} mm`);
     const keeping = keepsInside(combined), hard = combined.filter(object => object.userData.sdf?.hardEdge === true).length;
     setProperty(hardEdgeLabel, 'hidden', !keeping);
     setProperty(hardEdge, 'disabled', options.isBusy() || !keeping);

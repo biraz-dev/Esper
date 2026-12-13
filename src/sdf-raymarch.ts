@@ -2301,7 +2301,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   const pool: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>[] = [];
   let shown = 0, shownCompiled = 0;
   // Occlusion from the distance field (setOcclusion): strength 0 is none.
-  const occlusion = { strength: 0, radius: 0.5, power: 2.2 };
+  const occlusion = { strength: 0, radius: 12.5, power: 2.2 };
   // Cast shadows' discs of light (traceShadow), one array each for every group's program.
   const shadowLights = new Float32Array(SHADOW_CONES * 4);
   const applyOcclusion = (u: Record<string, THREE.IUniform>) => {
@@ -2337,7 +2337,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         boxMin: { value: new THREE.Vector3() }, boxMax: { value: new THREE.Vector3() },
         cullLow: { value: new Float32Array(culls * 4) }, cullHigh: { value: new Float32Array(culls * 4) }, cullCount: { value: 0 },
         lipschitz: { value: 1 }, pixel: { value: 1e-3 }, normalStep: { value: 0 }, depthPass: { value: 0 },
-        aoStrength: { value: 0 }, aoRadius: { value: 0.5 }, aoPower: { value: 2.2 },
+        aoStrength: { value: 0 }, aoRadius: { value: 12.5 }, aoPower: { value: 2.2 },
         occlusionPass: { value: 0 }, aoDepth: { value: null }, aoDepthSize: { value: new THREE.Vector2(1, 1) }, aoBufferSize: { value: new THREE.Vector2(1, 1) },
         aoUnproject: { value: new THREE.Vector4() }, aoPerspective: { value: 1 }, aoHistory: { value: null }, aoFrame: { value: 0 }, aoShare: { value: 1 },
         cameraWorld: { value: new THREE.Matrix4() }, shadowLights: { value: shadowLights }, shadowShares: { value: null },

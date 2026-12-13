@@ -9,7 +9,6 @@ import type { RadialData } from './radial';
 import type { PivotData } from './pivot';
 import type { SDFParameters, SDFMeshing } from './sdf';
 import type { SDFPanelSettings, SDFShellSettings } from './sdf-scope';
-import type { SceneUnits } from './settings-math';
 import type { VolumeSettings } from './volume-types';
 import type { MeshRepairReport } from './mesh-repair';
 import { decodeProjectFile, validateProjectDocument } from './geometry-core';
@@ -49,7 +48,6 @@ export type ProjectScene = {
 export type ProjectExtras = {
   workplane?: { position: THREE.Vector3Tuple; orientation: THREE.QuaternionTuple };
   meshing?: SDFMeshing;
-  units?: SceneUnits;
   /** Reference images and the mood board's pictures (image-boards.ts). */
   images?: ImagesExtras;
   /** 1: hidden cutters take no part (as every save writes now). A file

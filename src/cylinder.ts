@@ -10,8 +10,9 @@ export interface CylinderParameters {
   sweep: number;
 }
 
+/** In millimetres, as a new SDF cylinder (sdf-primitives.ts NEW_PRIMITIVE_SIZES): 40 mm across and 50 mm tall. */
 export const DEFAULT_CYLINDER: CylinderParameters = {
-  topRadius: Math.SQRT1_2, bottomRadius: Math.SQRT1_2, height: Math.SQRT2,
+  topRadius: 20, bottomRadius: 20, height: 50,
   facets: 48, topBevel: 0, bottomBevel: 0, sweep: 360,
 };
 

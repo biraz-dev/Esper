@@ -1038,8 +1038,8 @@ export class OcclusionPass extends Pass {
   strength = 0.5;
   /** A share of `strength`, while occlusion eases in. */
   fade = 1;
-  /** In scene units. */
-  radius = 0.3;
+  /** In millimetres (Esper is millimetres). */
+  radius = 7.5;
   /** Darkening curve on the visibility (XeGTAO's final power). */
   power = 2.2;
   /** Light bounced once off the surfaces about a crease, in their own colour
