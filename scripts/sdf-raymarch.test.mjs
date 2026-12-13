@@ -467,6 +467,42 @@ test('a converted mesh is drawn across the hand-over to its far texture graduall
   } finally { preview.dispose(); }
 });
 
+// What a converted mesh's lookup gives near its hand-over (volumeDistances), as
+// the shader's own lines give it: volumeHandOver follows them line for line,
+// and the shader is made of those lines.
+test('a converted mesh\'s hand-over to its far texture: the plain switch unflagged, and flagged no step, no value under the hand-over or over both reads', async () => {
+  const { volumeHandOver, VOLUME_HAND_OVER_GLSL } = await load('sdf-raymarch');
+  const band = .2, threshold = .15, reads = [-.3, -.17, -.12, -.05, 0, .05, .12, .149, .15, .17, .2, .3, .6];
+  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
+  try {
+    const objects = [volumeMesh(), sdf('sphere', { position: [.6, 0, 0], blend: .2 })];
+    const [source] = sdfPreviewShapes(objects, new Set(objects), undefined, () => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05,
+      nearCounts: new THREE.Vector3(8, 8, 8), farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band, threshold, cap: 1, stride: 1 }));
+    preview.show([previewGroup(source, previewProgram(wasm, source))], 1e-3);
+    const text = scene.children.find(child => child.userData.gpuPreview).material.fragmentShader;
+    for (let slot = 0; slot < PREVIEW_VOLUMES; slot++) {
+      const lookup = text.slice(text.indexOf(`float volumeDistance${slot}(`), text.indexOf(`float volumeBound${slot}(`));
+      assert(lookup.includes(`${VOLUME_HAND_OVER_GLSL}\n  }`), `slot ${slot}'s lookup ends with the lines volumeHandOver follows`);
+    }
+  } finally { preview.dispose(); }
+  for (const stored of [-.3, -.2, -.17, -.12, -.01, 0, .01, .12, .149, .15, .17, .2, .3]) for (const extended of reads) {
+    const plain = volumeHandOver(stored, extended, band, threshold, 0), flagged = volumeHandOver(stored, extended, band, threshold, 1);
+    const sign = stored < 0 ? -1 : 1, own = Math.abs(stored);
+    if (own < threshold) { assert.equal(plain, stored); assert.equal(flagged, stored, 'short of the hand-over, the near value'); continue; }
+    assert.equal(plain, sign * Math.max(threshold, Math.abs(extended)), 'unflagged, past the hand-over: the far value, at least the hand-over');
+    if (own >= band) assert.equal(flagged, plain, 'flagged, at the band: as unflagged');
+    assert(Math.abs(flagged) >= threshold - 1e-12, 'never under the hand-over');
+    assert(Math.abs(flagged) <= Math.max(own, Math.abs(extended)) + 1e-12, 'never over the larger of the two reads');
+    assert.equal(Math.sign(flagged) || 1, sign, 'the near value\'s side');
+  }
+  // No step: across the hand-over and up to the band, a near value moving by a hair moves it by about as much.
+  for (const extended of reads) for (let own = threshold - .01; own < band + .01; own += .0005) {
+    const step = Math.abs(volumeHandOver(own + 1e-5, extended, band, threshold, 1) - volumeHandOver(own, extended, band, threshold, 1));
+    assert(step < 1e-5 * (1 + Math.abs(Math.abs(extended) - threshold) / (band - threshold)) + 1e-12, `no step at ${own.toFixed(4)} beside a far value of ${extended}`);
+  }
+  assert(Math.abs(volumeHandOver(threshold - 1e-7, .3, band, threshold, 0) - volumeHandOver(threshold, .3, band, threshold, 0)) > .1, 'unflagged, the step it always had');
+});
+
 test('a converted mesh without textures yet, or a group with too many, is left to its meshes', () => {
   const volume = volumeMesh(), sphere = sdf('sphere', { position: [.6, 0, 0], blend: .2 }), undrawable = new Set();
   assert.deepEqual(sdfPreviewShapes([volume, sphere], new Set([sphere]), undrawable, () => null), [null]);

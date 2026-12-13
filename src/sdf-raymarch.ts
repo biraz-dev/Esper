@@ -625,17 +625,31 @@ const volumeDistances = (crisp = 0) => Array.from({ length: PREVIEW_VOLUMES }, (
     vec4 near = volumeNearFrame${slot};${crisp >> slot & 1 ? `
     vec2 faces = textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).rg;
     float stored = range.x * min(max(faces.x, faces.y - 1.0), faces.y + 1.0);` : `
-    float stored = range.x * textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).r;`}
-    if (abs(stored) < range.y) return stored;
-    if (range.w < 0.5) return (stored < 0.0 ? -1.0 : 1.0) * max(range.y, abs(extended));
-    float own = abs(stored), toward = min((own - range.y) / max(range.x - range.y, 1e-6), 1.0);
-    return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(range.y, abs(extended)), toward);
+    float stored = range.x * textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).r;`}${VOLUME_HAND_OVER_GLSL}
   }
   float volumeBound${slot}(vec3 p) {
     vec4 near = volumeNearFrame${slot};
     vec3 high = near.xyz + (volumeNearCounts${slot}.xyz - 1.0) * near.w;
     return length(max(max(near.xyz - p, p - high), 0.0));
   }`).join('\n');
+/** What a slot's lookup (volumeDistances) gives once the far texture has
+ * not answered alone, line for line as the shader takes it (the test holds
+ * the two together): the near texture's value `stored`, the far one's
+ * `extended`, the slot's range (`band`, the hand-over `threshold`, and `wide`,
+ * its w). For tests and measures. */
+export function volumeHandOver(stored: number, extended: number, band: number, threshold: number, wide: number): number {
+  if (Math.abs(stored) < threshold) return stored;
+  const sign = stored < 0 ? -1 : 1;
+  if (wide < .5) return sign * Math.max(threshold, Math.abs(extended));
+  const own = Math.abs(stored), toward = Math.min((own - threshold) / Math.max(band - threshold, 1e-6), 1);
+  return sign * (own + (Math.max(threshold, Math.abs(extended)) - own) * toward);
+}
+/** The shader's lines volumeHandOver follows. */
+export const VOLUME_HAND_OVER_GLSL = `
+    if (abs(stored) < range.y) return stored;
+    if (range.w < 0.5) return (stored < 0.0 ? -1.0 : 1.0) * max(range.y, abs(extended));
+    float own = abs(stored), toward = min((own - range.y) / max(range.x - range.y, 1e-6), 1.0);
+    return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(range.y, abs(extended)), toward);`;
 // The interpreter's: the shape's slot (its first size, the same for every
 // pixel) picks its lookup. A group's own program calls its slot's directly.
 const volumeDispatch = Array.from({ length: PREVIEW_VOLUMES }, (_, slot) =>
