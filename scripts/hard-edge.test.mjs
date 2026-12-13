@@ -187,13 +187,17 @@ test('Hard edge is saved and opened with the project; one saved without it opens
   assert.throws(() => decodeProject(modify(sdf => sdf.hardEdge = 'yes')), /hard SDF edge/);
 });
 
-// The Inspector's changes (main.ts objectOptions.onChange), run on their own.
-const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+// The Inspector's changes (main-tools.ts objectOptions.onChange), run on their own.
+const toolsSource = readFileSync(new URL('../src/main-tools.ts', import.meta.url), 'utf8');
 function inspector(objects) {
-  const from = '  objectOptions = createOptions({', to = '  pivotEditor = createPivotEditor(';
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
+  const from = '  setObjectOptions(createOptions({', to = '  setPivotEditor(createPivotEditor(';
+  const start = toolsSource.indexOf(from), end = toolsSource.indexOf(to, start);
   assert.ok(start >= 0 && end > start);
-  const js = ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  // (With main.ts's setter for the panel and the getters, as main.ts hands them to main-tools.ts.)
+  const handed = `const setObjectOptions = value => { objectOptions = value; }, beginEdit = () => history?.begin(), getSelected = () => selected,
+    getLatticeHandles = () => latticeHandles, getPickingInstance = () => pickingInstance, setPickingInstance = value => { pickingInstance = value; },
+    getProjectSession = () => projectSession;\n`;
+  const js = handed + ts.transpileModule(toolsSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   let options = null;
   const scope = { objects, selected: [], objectOptions: null, createOptions: given => { options = given; return {}; }, isSDF, normalizeSDF, SDF_OPERATIONS, THREE,
     isLocator: () => false, updateSDFGuide() {}, colorSDFGuide() {}, outliner: { sync() {} }, modifiers: { update() {} }, syncPalette() {}, commitEdit() {}, cutSDF() {}, makePanelsReady: () => false, updateModifierDisplay() {} };
@@ -219,5 +223,5 @@ test('in the Inspector, Hard edge ticks and unticks a cutter; a Blend set on it 
 });
 
 test('a new Circle or Poly slice ticks Hard edge on its plug cutter (the owner\'s word, 12 December); a line\'s copy is unchanged', () => {
-  assert.match(mainSource, /\} else twin\.userData\.sdf = \{ \.\.\.twin\.userData\.sdf, operation: 'intersect', hardEdge: true \};/);
+  assert.match(toolsSource, /\} else twin\.userData\.sdf = \{ \.\.\.twin\.userData\.sdf, operation: 'intersect', hardEdge: true \};/);
 });

@@ -80,13 +80,15 @@ test('with no tool out, each press says in the footer what it always said', () =
 });
 
 test('main.ts tells the view a tool is out for each cut tool, both pens, On surface and the workplane, and for nothing else', () => {
-  const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-  const passage = (from, to) => {
+  // (`file`: main.ts, or main-tools.ts, cut out of it, docs/main-ts-split.md.)
+  const passage = (from, to, file = 'main.ts') => {
+    const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
     const start = source.indexOf(from), end = source.indexOf(to, start);
-    assert.ok(start >= 0 && end > start, `main.ts holds "${from.trim()}"`);
+    assert.ok(start >= 0 && end > start, `${file} holds "${from.trim()}"`);
     return ts.transpileModule(source.slice(start, end + to.length), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   };
-  const js = passage('  function placementActive()', '}\n') + passage('  view.setToolOut(', ');\n');
+  // (main-tools.ts's, given On surface as main.ts hands it over.)
+  const js = passage('  function placementActive()', '}\n') + 'const getSurfaceDraw = () => surfaceDraw;\n' + passage('  view.setToolOut(', ');\n', 'main-tools.ts');
   const state = { workplane: { placing: false }, curveEditor: { drawing: false }, polygonEditor: { drawing: false },
     screenCut: { active: false }, surfaceDraw: { active: false, drawing: false } };
   let toolOut = null;

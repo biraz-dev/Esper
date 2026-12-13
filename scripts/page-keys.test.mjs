@@ -54,15 +54,15 @@ test('the tool keys (Q, W, E, R) on the page while a box that holds the page is 
 });
 
 const { keysFor } = await load('hotkeys');
-// The page's own shortcuts (main.ts, the window's keydown handler): two objects selected, one copied, the mood board
+// The page's own shortcuts (main-arrange.ts, the window's keydown handler): two objects selected, one copied, the mood board
 // there; nothing under way. What each did is in `done`. `more`: the rest of the page, given instead.
 function shortcutsPage(more = {}) {
   const p = page(), done = [], a = { name: 'A' }, b = { name: 'B' };
   const scope = {
     window: p.window, document: p.document, boxHoldsPage: p.boxHoldsPage, matches, keysFor, report: text => done.push(`said ${text}`),
-    geometryCommand: null, matrixPreview: { making: false }, stopPanels: null, volumeConversionKey: null, meshOperation: null, exporting: false,
-    slicing: false, baking: null, cancelBake: () => done.push('cancelBake'), ioVersion: 0, cancelFileRead: null, meshWorker: { cancel() {} },
-    sdfWorker: { cancel() {} }, conversionRepairing: false,
+    geometryCommand: null, matrixPreview: { making: false }, getStopPanels: () => null,
+    work: { volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false, baking: null, ioVersion: 0, cancelFileRead: null, conversionRepairing: false },
+    cancelBake: () => done.push('cancelBake'), meshWorker: { cancel() {} }, sdfWorker: { cancel() {} },
     isInteracting: () => false, curveEditor: null, polygonEditor: null, finishDrawing: () => done.push('finishDrawing'),
     history: { undo: () => done.push('undo'), redo: () => done.push('redo') }, selectAll: () => done.push('selectAll'), componentTargets: () => [],
     changeParent: () => done.push('changeParent'), selected: [a, b], groupSelection: () => done.push('group'), ungroupSelection: () => done.push('ungroup'),
@@ -72,7 +72,11 @@ function shortcutsPage(more = {}) {
     copySelection: () => done.push('copy'), clipboard: [a], pasteSelection: () => done.push('paste'), deleteSelection: () => done.push('delete'),
     markingMenu: null, ...more,
   };
-  new Function(...Object.keys(scope), passage('main.ts', "  window.addEventListener('keydown', event => {\n    // Escape stops the work under way", "\n  addObject('suzanne', true);"))(...Object.values(scope));
+  // (main.ts's own, as it hands them to main-arrange.ts.)
+  const handed = `const getGeometryCommand = () => geometryCommand, getMatrixPreview = () => matrixPreview, getCurveEditor = () => curveEditor,
+    getPolygonEditor = () => polygonEditor, getHistory = () => history, getSelected = () => selected, getBoards = () => boards, getMarkingMenu = () => markingMenu;`;
+  new Function(...Object.keys(scope), handed + passage('main-arrange.ts', "  window.addEventListener('keydown', event => {\n    // Escape stops the work under way",
+    "\n  const floorButton ="))(...Object.values(scope));
   return { ...p, done };
 }
 // Each shortcut, and what it does with none open.
@@ -100,7 +104,7 @@ test('the page\'s shortcuts (Delete, Ctrl+Z, Ctrl+A, G, P, H, B, F, Ctrl+C, Ctrl
 test('Q (Select, and its modes in turn) on the page while a box that holds the page is open is the box\'s; with none open, it cycles the selection as before', () => {
   const p = page(), cycled = [];
   new Function('window', 'document', 'boxHoldsPage', 'matches', 'cycleSelection',
-    passage('main.ts', "  window.addEventListener('keydown', event => {\n    const target = event.target as HTMLElement;\n    if (!matches(event, 'tool-select')", '\n  channels = createChannels('))(
+    passage('main-tools.ts', "  window.addEventListener('keydown', event => {\n    const target = event.target as HTMLElement;\n    if (!matches(event, 'tool-select')", '\n  setChannels(createChannels('))(
     p.window, p.document, p.boxHoldsPage, matches, () => cycled.push('cycle'));
   p.boxes.holding = { open: true };
   assert.deepEqual(p.key('q'), { prevented: 0, stopped: 0 }, 'Q reaches the box');
@@ -115,7 +119,7 @@ test('a key bound in Hotkeys to another command (Shift+C, Add SDF Cube) on the p
   const p = page(), ran = [];
   const cube = { id: 'add-sdf-cube', label: 'Add SDF Cube', run: () => ran.push('cube') };
   new Function('window', 'document', 'boxHoldsPage', 'Element', 'commandFor', 'HANDLED_COMMANDS', 'allCommands', 'isInteracting', 'placementActive', 'report', 'syncPalette',
-    passage('main.ts', '  // Keys bound to other commands (Settings → Interface → Hotkeys) run them here.', "\n  document.querySelector<HTMLButtonElement>('#open-command-search')"))(
+    passage('main-commands.ts', '  // Keys bound to other commands (Settings → Interface → Hotkeys) run them here.', "\n  document.querySelector<HTMLButtonElement>('#open-command-search')"))(
     p.window, p.document, p.boxHoldsPage, Object, commandFor, HANDLED_COMMANDS, () => [cube], () => false, () => false, text => ran.push(`said ${text}`), () => ran.push('sync'));
   // Shift+C just bound to Add SDF Cube in Hotkeys (its rows redrawn, the focus fallen to the page), and tried there.
   setKeymap({ ...DEFAULT_KEYMAP, 'add-sdf-cube': ['Shift+C'] });
@@ -139,7 +143,9 @@ test('Ctrl+Shift held while a box that holds the page is open (recording Ctrl+Sh
     setTimeout: run => { later = run; return 1; }, clearTimeout: () => { later = null; },
     isInteracting: () => false, placementActive: () => false, surfaceDraw: null, startCut: (shape, held) => started.push([shape, held]),
   };
-  new Function(...Object.keys(scope), passage('main.ts', '  const typing = () =>', "  window.addEventListener('keyup', event => { if (event.key === 'Control'"))(...Object.values(scope));
+  // (main.ts's own, as it hands them to main-tools.ts.)
+  const handed = 'const getScreenCut = () => screenCut, getSurfaceDraw = () => surfaceDraw;\n';
+  new Function(...Object.keys(scope), handed + passage('main-tools.ts', '  const typing = () =>', "  window.addEventListener('keyup', event => { if (event.key === 'Control'"))(...Object.values(scope));
   // + Key pressed in Hotkeys (the focus on that button, in the box), then Ctrl and Shift held a moment before the K.
   p.boxes.holding = { open: true };
   p.key('Control', { ctrlKey: true }); p.key('Shift', { ctrlKey: true, shiftKey: true });
@@ -228,9 +234,9 @@ function renamePage({ selected = 1 } = {}) {
     `let renaming = null;\n${js(raw('outliner.ts', '  function beginRename(object: Mesh) {', '\n  return {'))}\nreturn beginRename;`)(
     showBox, name, dialog, objects, (object, text) => { renamed.push(text); object.name = text; }, document, view);
   const outliner = { renameSelection() { if (chosen.length === 1) beginRename(chosen[0]); } };
-  // Rename Selection as Search, the menu's items and the pins run it (its entry among main.ts's scene commands).
-  const entry = new Function('objectSelection', 'selected', 'outliner', 'markingMenu',
-    `return ${js(`[${raw('main.ts', "    { id: 'rename-selection', label: 'Rename Selection'", '\n')}][0]`)};`)(() => true, chosen, outliner, null);
+  // Rename Selection as Search, the menu's items and the pins run it (its entry among main-commands.ts's scene commands).
+  const entry = new Function('objectSelection', 'getSelected', 'outliner', 'getMarkingMenu',
+    `return ${js(`[${raw('main-commands.ts', "    { id: 'rename-selection', label: 'Rename Selection'", '\n')}][0]`)};`)(() => true, () => chosen, outliner, () => null);
   const send = (type, key, more = {}) => {
     const target = focused ?? document.body;
     const event = { type, key, code: key, target, repeat: false, isComposing: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
@@ -390,7 +396,7 @@ test('keys bound to other commands: a key bound to none, or to one the page hand
   const p = counted(), ran = [];
   const cube = { id: 'add-sdf-cube', label: 'Add SDF Cube', run: () => ran.push('cube') };
   new Function('window', 'document', 'boxHoldsPage', 'Element', 'commandFor', 'HANDLED_COMMANDS', 'allCommands', 'isInteracting', 'placementActive', 'report', 'syncPalette',
-    passage('main.ts', '  // Keys bound to other commands (Settings → Interface → Hotkeys) run them here.', "\n  document.querySelector<HTMLButtonElement>('#open-command-search')"))(
+    passage('main-commands.ts', '  // Keys bound to other commands (Settings → Interface → Hotkeys) run them here.', "\n  document.querySelector<HTMLButtonElement>('#open-command-search')"))(
     p.window, p.document, p.boxHoldsPage, Object, commandFor, HANDLED_COMMANDS, () => { ran.push('listed'); return [cube]; }, () => false, () => false, text => ran.push(`said ${text}`), () => ran.push('sync'));
   setKeymap({ ...DEFAULT_KEYMAP, 'add-sdf-cube': ['Shift+C'] });
   try {

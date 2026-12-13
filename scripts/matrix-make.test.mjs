@@ -515,34 +515,36 @@ test('A set already made of another piece of the same name is not in the way (a 
   assert.ok(Math.abs(setBox(keptSet(madeAt(made, [0, 0, 0]), 'Ball', around(0, 0, 0), gap, scale, lifted(-1))).min.x - (a.max.x + gap)) < 1e-3);
 });
 
-// The same on the page: src/main.ts's own Make blocks, with its registerObject (which names what is added) and its
+// The same on the page: src/main-make.ts's own Make blocks, with main.ts's registerObject (which names what is added) and its
 // worldBounds, cut out and run without WebGL, as command-readiness.test.mjs runs Make Panels. The worker's part is the
 // ball's blocks above, the same at each press (nothing changed between them). `scene`, where given, stands in for the
 // ball alone: `objects`, the Scene list; and at each press `parts()`, the shapes moulded, `bounds(parts)`, where they
 // stand, and `made()`, the worker's answer for them.
 async function makeBlocksPage(made, scene) {
   const { default: ts } = await import('typescript');
-  const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-  const between = (from, to) => {
+  const between = (file, from, to) => {
+    const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
     const start = source.indexOf(from), end = source.indexOf(to, start);
-    assert.ok(start >= 0 && end > start, `main.ts still holds "${from.trim()}", then "${to.trim()}"`);
+    assert.ok(start >= 0 && end > start, `${file} still holds "${from.trim()}", then "${to.trim()}"`);
     return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   };
-  const js = between('  function registerObject(', '  // A new object out of view says so') + between('  function worldBounds(', '  // A new null named `name` holding')
-    + between('  let makeAsked = \'\', makeWaiting = false;', '  // Alt+G: selected nulls go away');
+  const js = between('main.ts', '  function registerObject(', '  // A new object out of view says so') + between('main.ts', '  function worldBounds(', '  // A new null named `name` holding')
+    + between('main-make.ts', '  let makeAsked = \'\', makeWaiting = false;', '  return { getStopPanels: () => stopPanels');
   const { isSDF } = await load('sdf'), { isLocator } = await load('locator'), { isModifier } = await load('modifier-objects');
   const { parentOf, withDescendants } = await load('hierarchy'), kept = await load('matrix-kept');
   const ball = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
   ball.name = 'Ball'; ball.userData = { kind: 'sdf-sphere', shading: 'white', parentId: null };
   const objects = scene?.objects ?? [ball], said = [], bounds = new THREE.Box3(new THREE.Vector3(-20, -20, -20), new THREE.Vector3(20, 20, 20));
+  const matrixPreview = { making: false, dragging: false, cancelMake() {}, makeState: () => ({ ready: true, doubt: [], key: 'same' }),
+      make: async () => ({ made: structuredClone(scene?.made() ?? made), signature: 'same', scale: 1, cut: null, as: null }), stillShows: () => true, halvesStale: () => false, madeUnlike: () => false };
+  const history = { editing: false, begin() {}, commit() {} };
   const scope = { THREE, objects, report: text => said.push(text), isInteracting: () => false,
-    matrixPreview: { making: false, dragging: false, cancelMake() {}, makeState: () => ({ ready: true, doubt: [], key: 'same' }),
-      make: async () => ({ made: structuredClone(scene?.made() ?? made), signature: 'same', scale: 1, cut: null, as: null }), stillShows: () => true, halvesStale: () => false, madeUnlike: () => false },
+    getMatrixPreview: () => matrixPreview,
     matrixParts: scene?.parts ?? (() => [ball]), sdfAddingParts: parts => parts, sdfSolidBounds: scene?.bounds ?? (() => bounds.clone()), MILLIMETRES: { mm: 1 }, environment: { units: 'mm' },
-    hud: { basis: 'fired' }, STANDARD_104: { shrinkage: .07 }, ...kept, parentOf, withDescendants, isSDF, isLocator, isModifier,
-    history: { editing: false, begin() {}, commit() {} }, selection: { select() {} }, requestAnimationFrame: callback => setTimeout(callback, 0),
+    getHud: () => ({ basis: 'fired' }), STANDARD_104: { shrinkage: .07 }, ...kept, parentOf, withDescendants, isSDF, isLocator, isModifier,
+    beginEdit: () => history.begin(), getHistory: () => history, selection: { select() {} }, requestAnimationFrame: callback => setTimeout(callback, 0),
     geometries: { null: new THREE.BufferGeometry() }, shadingMaterial: () => new THREE.MeshBasicMaterial(), modelMaterial: () => new THREE.MeshBasicMaterial(),
-    activeShading: 'white', spawnScale: 1, NULL_SIZE: 25, applyObjectVisibility() {}, updateObjectCount() {}, modifiers: { update() {} }, commitEdit() {},
+    getActiveShading: () => 'white', getSpawnScale: () => 1, NULL_SIZE: 25, applyObjectVisibility() {}, updateObjectCount() {}, modifiers: { update() {} }, commitEdit() {},
     objectNumbers: { null: 0, stl: 0, 'sdf-sphere': 1 }, configureAffineBounds() {}, setupLocator() {}, setupModifier() {}, setupSDFGuide() {},
     renderer: { domElement: null }, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, sourceGeometry: mesh => mesh.geometry, primitiveBounds: () => new THREE.Box3() };
   const press = new Function(...Object.keys(scope), `${js}; return makeBlocks;`)(...Object.values(scope));

@@ -19,9 +19,16 @@ function mainPart(from, to) {
   assert.ok(start >= 0 && end > start, `main.ts still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
   return ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
+// The same from one of the pieces cut out of main.ts (docs/main-ts-split.md).
+function piecePart(file, from, to) {
+  const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${file} still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
+  return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+}
 
 // The page's selection and a Scatter's (or an instance's) waiting Pick, with Create → SDF shape: main.ts's selection
-// callback, setScatterTarget, registerObject and addSDF. The selection stands in for selection.ts's, whose select()
+// callback, main-create.ts's setScatterTarget, main.ts's registerObject and main-create.ts's addSDF. The selection stands in for selection.ts's, whose select()
 // tells main at once, as this one does.
 function pickingPage() {
   const objects = [], reports = [], keydown = [];
@@ -39,14 +46,17 @@ function pickingPage() {
     window: { addEventListener: (type, listener) => { if (type === 'keydown') keydown.push(listener); } },
     objectNumbers: { 'sdf-sphere': 0 }, isSDF: mesh => String(mesh.userData.kind).startsWith('sdf-'),
     configureAffineBounds() {}, setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, applyObjectVisibility() {},
-    updateObjectCount() {}, frameDisplayed() {}, framedAll() {}, spawnScale: 1, NULL_SIZE: 25, outOfView: () => false,
+    updateObjectCount() {}, frameDisplayed() {}, framedAll() {}, spawnScale: 1, getSpawnScale: () => 1, NULL_SIZE: 25, outOfView: () => false,
     newSDF: shape => { const mesh = new THREE.Mesh(); mesh.userData = { kind: `sdf-${shape}`, sdf: {} }; return mesh; },
   };
   const js = [mainPart('  // Picking an instance\'s source:', '  const outliner = createOutliner('),
-    mainPart('  function setInstanceSource(', '  function addInstance() {'),
+    piecePart('main-create.ts', '  function setInstanceSource(', '  function addInstance() {'),
+    mainPart('  // Escape ends a waiting Pick', '  function selectAll('),
     mainPart('  function registerObject(', '  // A new object out of view says so'),
-    mainPart('  function addSDF(shape: SDFShape) {', '  function addPolygon(')].join('\n');
+    piecePart('main-create.ts', '  function addSDF(shape: SDFShape) {', '  function addPolygon(')].join('\n');
   const page = new Function(...Object.keys(dependencies), `let selected = [], history = null, creatingCurve = false;
+    // (As main.ts hands it to main-create.ts.)
+    const beginEdit = () => history?.begin();
     function visibleSelected() { return selected.filter(mesh => mesh.visible); }
     function commitEdit() { history?.commit(); }
     ${js}
@@ -148,7 +158,7 @@ test('An instance\'s waiting Pick goes on past the Escape that closes a box hold
   assert.equal(instance.userData.instanceSourceId, ball.uuid, 'nothing picked');
 });
 
-// Make blocks (docs/matrix-blocks.md, step 5): main.ts's makeBlocks, with Matrix's preview standing in for the one
+// Make blocks (docs/matrix-blocks.md, step 5): main-make.ts's makeBlocks, with Matrix's preview standing in for the one
 // that makes the solids (two blocks of a ball, as the worker would give them) and the real matrix-kept.ts adding them.
 function makeBlocksPage() {
   const objects = [], reports = [];
@@ -158,27 +168,30 @@ function makeBlocksPage() {
   };
   const made = { kind: 'blocks', step: 1, detail: 'normal', timings: {},
     solids: [0, 1].map(piece => ({ piece, ...square(), meshed: 12, triangles: 12, passes: true, problems: {}, volume: 1000, why: 0, parted: 0, failed: '' })) };
+  const matrixPreview = { making: false, dragging: false, cancelMake() {}, makeState: () => ({ ready: true, doubt: [], key: 'shown' }),
+    make: async () => ({ made, signature: 'shown', scale: 1, cut: null, as: null }), stillShows: () => true, halvesStale: () => false, madeUnlike: () => false };
   const dependencies = {
     THREE, objects, reports, report: text => reports.push(text), isInteracting: () => false,
-    matrixPreview: { making: false, dragging: false, cancelMake() {}, makeState: () => ({ ready: true, doubt: [], key: 'shown' }),
-      make: async () => ({ made, signature: 'shown', scale: 1, cut: null, as: null }), stillShows: () => true, halvesStale: () => false, madeUnlike: () => false },
+    getMatrixPreview: () => matrixPreview,
     matrixParts: () => objects.slice(0, 1), sdfAddingParts: parts => parts, parentOf: () => null,
     sdfSolidBounds: () => new THREE.Box3(new THREE.Vector3(-20, -20, -20), new THREE.Vector3(20, 20, 20)),
-    MILLIMETRES: { mm: 1 }, environment: { units: 'mm' }, hud: { basis: 'wet' }, STANDARD_104: { shrinkage: .07 }, mouldScale,
+    MILLIMETRES: { mm: 1 }, environment: { units: 'mm' }, getHud: () => ({ basis: 'wet' }), STANDARD_104: { shrinkage: .07 }, mouldScale,
     keptSet, addKeptWhenFree, keptSaid, keptNamed, isLocator, withDescendants,
     // (main.ts's worldBounds for the meshes and nulls a set holds: a mesh's surface in world space, a null's position.)
     worldBounds: mesh => { mesh.updateWorldMatrix(true, false); const box = mesh.geometry?.boundingBox ?? (mesh.geometry?.computeBoundingBox(), mesh.geometry?.boundingBox);
       return box && !box.isEmpty() ? box.clone().applyMatrix4(mesh.matrixWorld) : new THREE.Box3().setFromPoints([new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld)]); },
     geometries: { null: new THREE.BufferGeometry() }, shadingMaterial: () => new THREE.MeshBasicMaterial(),
-    modelMaterial: () => new THREE.MeshBasicMaterial(), activeShading: 'white', spawnScale: 1, NULL_SIZE: 25,
+    modelMaterial: () => new THREE.MeshBasicMaterial(), getActiveShading: () => 'white', getSpawnScale: () => 1, NULL_SIZE: 25,
     applyObjectVisibility() {}, updateObjectCount() {}, modifiers: { update() {} },
   };
   return new Function(...Object.keys(dependencies), `let selected = [], history = null;
+    // (As main.ts hands them to main-make.ts.)
+    const beginEdit = () => history?.begin(), getHistory = () => history;
     const selection = { select(value) { selected = value ? Array.isArray(value) ? [...new Set(value)] : [value] : []; } };
     function commitEdit() { history?.commit(); }
     // (As main.ts's: named, added, and selected unless told not to.)
     function registerObject(mesh, frame, name, notify = true) { if (name) mesh.name = name; objects.push(mesh); if (notify) selection.select(mesh); }
-    ${mainPart('  let makeAsked = \'\', makeWaiting = false;', '  // Alt+G: selected nulls go away')}
+    ${piecePart('main-make.ts', '  let makeAsked = \'\', makeWaiting = false;', '  return { getStopPanels: () => stopPanels')}
     return { objects, reports, selection, makeBlocks, get selected() { return selected; }, useHistory(value) { history = value; } };`)(...Object.values(dependencies));
 }
 

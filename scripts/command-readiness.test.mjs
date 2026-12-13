@@ -89,15 +89,16 @@ test('actual Drop to Floor handler declares selected visible branch dependencies
   cube.position.y = 5;
   const plane = { position: new THREE.Vector3(), orientation: new THREE.Quaternion() };
   const adapter = mainAdapter(s, selected, plane, reports); let pending, begins = 0, commits = 0;
-  const source = mainSource.slice(mainSource.indexOf('  floorButton.onclick ='), mainSource.indexOf('  const fileInput ='));
+  const arrangeSource = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
+  const source = arrangeSource.slice(arrangeSource.indexOf('  floorButton.onclick ='), arrangeSource.indexOf('\n  return {'));
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const dependencies = { floorButton, withCurrentGeometry(label, action, required) {
     assert.deepEqual(required, [cube]); pending = adapter(label, action, required); return pending;
-  }, isInteracting: () => false, objects: s.objects, selected, parentOf, history: { begin() { begins++; } },
+  }, isInteracting: () => false, objects: s.objects, getSelected: () => selected, parentOf, beginEdit() { begins++; },
     dropToFloor, workplane: plane, commitEdit() { commits++; }, tools: { sync() {} }, syncPalette() {},
     selection: { invalidateSurfaceHover() {} }, alignWorkplaneGrid() {}, setGrid() {}, status: {}, withDescendants, isObjectVisible,
     // (No points chosen on a polygon, a curve or a lattice, and no pivot being edited: scripts/point-editors.test.mjs has those.)
-    polygonEditor: null, curveEditor: null, latticeHandles: null, pivotEditor: null };
+    getPolygonEditor: () => null, getCurveEditor: () => null, getLatticeHandles: () => null, getPivotEditor: () => null };
   new Function(...Object.keys(dependencies), js)(...Object.values(dependencies));
   floorButton.onclick(); await pending;
   assert.equal(begins, 1); assert.equal(commits, 1); assert.equal(cube.position.y, .5);
@@ -218,16 +219,22 @@ const { isSDF, normalizeSDF } = await load('sdf');
 const { isLocator } = await load('locator');
 const { isModifier } = await load('modifier-objects');
 const { shellForm } = await load('export-selection');
-function between(from, to) {
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts still holds "${from.trim()}", then "${to.trim()}"`);
-  return ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+// (`file`: main.ts, or one of the pieces cut out of it, docs/main-ts-split.md.)
+function between(from, to, file = 'main.ts') {
+  const source = file === 'main.ts' ? mainSource : readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${file} still holds "${from.trim()}", then "${to.trim()}"`);
+  return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
-const sceneCommandsJS = between('  const objectSelection = () =>', '  workspaceUI = createWorkspace(')
-  + between('  const unavailableReasons: Record<string, string> = {', '  syncActions = () => {');
+// (main-commands.ts's, given main.ts's state as main.ts hands it over.)
+const sceneCommandsJS = `const getHistory = () => history, getMarkingMenu = () => markingMenu, getBoards = () => boards, getImagePanel = () => imagePanel,
+  getSnappedDirection = () => snappedDirection, getLight = () => light, getPanelLayout = () => panelLayout;\n`
+  + between('  // Whether Make Panels can run', '  // The scene commands, Search, the marking menu')
+  + between('  const objectSelection = () =>', '  setWorkspaceUI(createWorkspace(', 'main-commands.ts')
+  + between('  const unavailableReasons: Record<string, string> = {', '  setSyncActions(() => {', 'main-commands.ts');
 const ran = (js, name, scope) => new Function(...Object.keys(scope), `${js}; return ${name};`)(...Object.values(scope));
 function sceneOf(objects, selected = [], extra = {}) {
-  const said = [], scope = { objects, selected, componentTargets: () => [], isInteracting: () => false, panelling: false,
+  const said = [], scope = { objects, selected, getSelected: () => selected, componentTargets: () => [], isInteracting: () => false, panelling: false, getPanelling: () => false,
     isPanelNull, isObjectVisible, isObjectHidden, isSDF, isLocator, isModifier, parentOf, withDescendants, shellForm, sdfAddingSolids, normalizeSDF,
     report: text => said.push(text), copySelection() {}, pasteSelection() {}, deleteSelection() {}, groupSelection() {},
     ungroupSelection() {}, shellCommand() {}, addPanelCut() {}, ...extra };
@@ -239,7 +246,7 @@ const item = (uuid, kind, more = {}) => ({ uuid, name: uuid, userData: { kind, .
 test('Make Panels is ready only while a Panel cut is shown, as it cuts only along shown ones', async () => {
   // Make Panels itself: past its refusal, it would go on to find the form's cutters.
   const proceeded = new Error('past the refusal');
-  const makePanelsJS = between('  async function makePanels() {', '  // Make blocks (docs/matrix-blocks.md');
+  const makePanelsJS = between('  async function makePanels() {', '  // Make blocks (docs/matrix-blocks.md', 'main-make.ts');
   const acts = async scene => {
     const makePanels = ran(makePanelsJS, 'makePanels', { ...scene.scope, cuttingSDFs: () => { throw proceeded; } });
     try { await makePanels(); } catch (error) { if (error === proceeded) return true; throw error; }
@@ -293,11 +300,11 @@ test('a greyed scene command says what would make it ready, in the words it uses
   const sphere = item('Sphere', 'sphere');
   // Ungroup, with an object selected that is not a group: what Ungroup says when run.
   let scene = sceneOf([sphere], [sphere]);
-  ran(between('  function ungroupSelection() {', '  function deleteSelection() {'), 'ungroupSelection', scene.scope)();
+  ran(between('  function ungroupSelection() {', '  function deleteSelection() {', 'main-arrange.ts'), 'ungroupSelection', scene.scope)();
   assert.equal(scene.commands['ungroup-selection'].enabled(), false);
   assert.equal(`Ungroup: ${scene.commands['ungroup-selection'].reason()}`.toLowerCase(), `${scene.said[0]}.`.toLowerCase());
   // Shell, with no SDF shape in the scene: what Shell says when run.
-  const shellSelection = ran(between('  function shellSelection():', '  function shellCommand() {'), 'shellSelection', scene.scope);
+  const shellSelection = ran(between('  function shellSelection():', '  function shellCommand() {', 'main-arrange.ts'), 'shellSelection', scene.scope);
   assert.equal(scene.commands['shell-selection'].enabled(), false);
   assert.equal(scene.commands['shell-selection'].reason(), shellSelection().refused);
   // Mesh Master and the Hollower in an empty scene, where there is nothing to
@@ -322,17 +329,17 @@ test('a greyed scene command says what would make it ready, in the words it uses
   assert.equal(scene.commands['unparent-selection'].reason(), 'Select an object that has a parent.');
 });
 
-// Shell and Bake SDF, run from main.ts as they are: what goes into a new
+// Shell and Bake SDF, run from main-arrange.ts and main-bake.ts as they are: what goes into a new
 // Shell's group, and what a bake stands in for (and hides when it is done).
 const { exportObjects, exportSDFSources } = await load('export-selection');
 const { sdfAssemblies, sdfShells } = await load('sdf-scope');
 const { normalizeVolumeSettings } = await load('volume-types');
-const shellSelectionJS = between('  function shellSelection():', '  function shellCommand() {');
-const bakeSubjectJS = between('  const listed = (meshes', '  // Mesh Master (mesh-master-panel.ts)');
+const shellSelectionJS = between('  function shellSelection():', '  function shellCommand() {', 'main-arrange.ts');
+const bakeSubjectJS = between('  const listed = (meshes', '  // Mesh Master (mesh-master-panel.ts)', 'main-bake.ts');
 // Shell, run as it is: the objects it puts in its new group, or why it refuses.
 function shellRun(selected, objects) {
   let grouped = null;
-  const { scope } = sceneOf(objects, selected, { history: null, groupUnder: roots => { grouped = roots; return { userData: {} }; },
+  const { scope } = sceneOf(objects, selected, { beginEdit() {}, groupUnder: roots => { grouped = roots; return { userData: {} }; },
     normalizeShellSDF: () => ({ operation: 'shell', wall: .1 }), defaultShellWall: () => .1, shellShapeBounds: () => null,
     modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {} });
   const done = ran(shellSelectionJS, 'shellSelection', scope)();
@@ -351,7 +358,7 @@ test('Shell with nothing selected leaves out what Bake SDF leaves out: the mood 
   const scene = [vase, board, cut, empty, folder, lid, cuts, inner, kept, old];
   const shelled = (selected, objects = scene) => shellRun(selected, objects);
   // Bake SDF, run as it is: the form it stands in for.
-  const baked = (selected, objects = scene) => ran(bakeSubjectJS, 'bakeSubject', { selected, objects, exportObjects, exportSDFSources, isLocator, isModifier,
+  const baked = (selected, objects = scene) => ran(bakeSubjectJS, 'bakeSubject', { getSelected: () => selected, objects, exportObjects, exportSDFSources, isLocator, isModifier,
     shellForm, isObjectHidden, withDescendants, isSDF, normalizeSDF, normalizeVolumeSettings, sdfAssemblies, sdfShells, rootCutters: () => [] })().form.map(object => object.name);
   assert.deepEqual(baked([]), ['Vase', 'Folder']);
   assert.deepEqual(shelled([]), baked([]), 'the board, the cuts and the empty groups stay out of the Shell');
@@ -398,7 +405,10 @@ test('Shell with nothing selected and every SDF shape hidden says they are hidde
 // the scene's commands, on a stand-in for the page: each element it looks up
 // is made as it is asked for, once.
 const { createOptions } = await load('options');
-const optionsJS = between('  objectOptions = createOptions({', '  pivotEditor = createPivotEditor(');
+// (main-tools.ts's, with main.ts's setter for the panel and the getters, as main.ts hands them over.)
+const optionsJS = `const setObjectOptions = value => { objectOptions = value; }, beginEdit = () => history?.begin(), getLatticeHandles = () => latticeHandles,
+  getPickingInstance = () => pickingInstance, setPickingInstance = value => { pickingInstance = value; }, getProjectSession = () => projectSession;\n`
+  + between('  setObjectOptions(createOptions({', '  setPivotEditor(createPivotEditor(', 'main-tools.ts');
 function standInPage() {
   class Element {
     constructor() { Object.assign(this, { dataset: {}, style: {}, attributes: {}, hidden: false, disabled: false, textContent: '', value: '', title: '' }); }

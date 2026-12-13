@@ -2,7 +2,17 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 13 December: Esper is millimetres (live time to follow)
+## 13 December: `main.ts` in ten files (live time to follow)
+
+The split of [`main-ts-split.md`](main-ts-split.md), on its five picks ("I'll go on your instincts"). **Nothing you see changes**: it moves code, it doesn't rewrite it.
+
+- **What moved**: `main.ts` went from 4,376 lines to 2,073. Nine files with one job each: making (`main-make.ts`), Bake (`main-bake.ts`), files (`main-files.ts`), Create (`main-create.ts`), arranging (`main-arrange.ts`), tools (`main-tools.ts`), commands (`main-commands.ts`), look (`main-look.ts`) and Stats (`main-stats.ts`). What they share is in `main-context.ts`. The frame loop stays in `main.ts`, as picked.
+- **Why 2,073 and not about 1,650**: a few pieces stayed where they are. Motion quality is read and written by the frame loop. The shading helpers are used by everything that adds a model. Also kept: the soft-shading sliders, Change parent, and the Pick's Escape key, so keys are heard in the same order. Moving any of them would have meant rewriting, not moving.
+- **How it was checked**: before any code moved, a comparison script drove the old build and the new one through the same work. It covered 45 steps, every command list, Stats, six STL exports compared to the byte, and Undo 12 back and 12 forward. Every run said "Identical". All the Node and browser tests pass, apart from the two known local timing failures.
+- **Your five-minute check** (hard refresh first): Drop to Floor. Delete, Ctrl+C / Ctrl+V, G, P, H, and Escape while something is working. Q to cycle the selection, and both pens. The material and Wireframe buttons, Light, Clay & glaze, Render. Search, the marking menu, Customise. Stats open while turning the view.
+- **Then nothing more** until you've played and said what you found.
+
+## 13 December: Esper is millimetres (live 06:34 UTC 13 December)
 
 Your word of 12 December: "everything in Esper should be in millimetres", with other units through maths in the boxes, a 300 mm grid to start, and no saved projects to protect. The note is [`millimetres.md`](millimetres.md), "Decided by the owner".
 

@@ -61,22 +61,25 @@ const { buttonCommands } = await load('commands');
 const { createMaterials } = await load('materials');
 const { CERAMIC_PRESETS, DEFAULT_CERAMIC, ceramicKey } = await load('ceramic');
 
-// The pins' faces as main.ts draws them: its decorate, and the material
-// swatches it draws with (drawSwatch and swatch), over Esper's own materials.
-const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-function cut(from, to) {
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts still has ${from.trim()}`);
-  return mainSource.slice(start, end);
+// The pins' faces as the page draws them: main-commands.ts's decorate, and the material
+// swatches it draws with (main-look.ts's drawSwatch and swatch), over Esper's own materials.
+// (`file`: main.ts, or one of the pieces cut out of it, docs/main-ts-split.md.)
+function cut(from, to, file = 'main.ts') {
+  const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${file} still has ${from.trim()}`);
+  return source.slice(start, end);
 }
 const js = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const swatchJS = js(cut('  const matcapSwatches = new Map<HTMLCanvasElement, Matcap>();', '  /** The matcaps\' little spheres drawn again'));
-const decorateJS = js(`const decorate = ${cut('    decorate: (command, face) => {', '    } });\n').trim().slice('decorate: '.length)}};`);
+const swatchJS = js(cut('  const matcapSwatches = new Map<HTMLCanvasElement, Matcap>();', '  /** The matcaps\' little spheres drawn again', 'main-look.ts'));
+const decorateJS = js(`const decorate = ${cut('    decorate: (command, face) => {', '    } });\n', 'main-commands.ts').trim().slice('decorate: '.length)}};`);
 const materials = createMaterials();
 function mainDecorate() {
   const scope = { document, materials, CERAMIC_PRESETS, ceramicKey, activeCeramic: { ...DEFAULT_CERAMIC },
     lightPins: new Set(), ceramicPins: new Set(), drawCeramicSwatch() {} };
-  return new Function(...Object.keys(scope), `${swatchJS}; let pinsShow = ''; ${decorateJS}; return decorate;`)(...Object.values(scope));
+  // (main.ts's own, as it hands them to main-commands.ts.)
+  const handed = 'const getActiveCeramic = () => activeCeramic, setPinsShow = value => { pinsShow = value; };';
+  return new Function(...Object.keys(scope), `${swatchJS}; let pinsShow = ''; ${handed} ${decorateJS}; return decorate;`)(...Object.values(scope));
 }
 
 // Esper's commands as the pins are given them (main.ts shortcutCommands): two of the scene's own, then the buttons'.

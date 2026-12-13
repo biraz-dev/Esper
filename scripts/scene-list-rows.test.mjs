@@ -24,6 +24,13 @@ function mainPart(from, to) {
   assert.ok(start >= 0 && end > start, `main.ts still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
   return ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
+// The same from one of the pieces cut out of main.ts (docs/main-ts-split.md).
+function piecePart(file, from, to) {
+  const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${file} still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
+  return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+}
 
 /** A stand-in page. `written`: every write to an element since it was last cleared, as [element, what]: an attribute or
  * a property set, a `data-` entry set or taken away, a style set, children put in, taken out or replaced. */
@@ -99,7 +106,7 @@ const unlike = (a, b) => few(Object.keys({ ...a, ...b }).filter(name => JSON.str
 
 /** A scene of `groups` groups, each holding `inside` SDF spheres, `empty` nulls that hold nothing (the first at the
  * scene's root, the rest in the first group) and a mesh named Box at the scene's root, in the Scene list as main.ts
- * makes it; over it main.ts's own To SDF command (the #convert-volume button), the Inspector's settings as main.ts
+ * makes it; over it main-files.ts's own To SDF command (the #convert-volume button), the Inspector's settings as main.ts
  * takes them (objectOptions' onStart, onChange and onEnd), commitEdit, setSceneBusy and syncPalette. */
 function page(groups = 1, inside = 2, empty = 0) {
   const { written, document, clear, ...counts } = standIn();
@@ -140,14 +147,20 @@ function page(groups = 1, inside = 2, empty = 0) {
     // (The commit of an edit, with what is declared beside it.)
     mainPart('  let matrixPins: MatrixPins = NO_PINS', '  let geometryCommand'), mainPart('  function setSceneBusy(', '  function beginTransform('),
     // (The list made, and what main.ts sets as it is made.)
-    mainPart('  const outliner = createOutliner(', '  function changeVisibility('),
-    mainPart('  document.querySelector<HTMLButtonElement>(\'#convert-volume\')!.onclick = async () => {', '  // What Export STL writes for the selection'),
-    mainPart('  objectOptions = createOptions({', '  pivotEditor = createPivotEditor(')].join('\n');
+    mainPart('  const outliner = createOutliner(', '  function changeParent('),
+    // (main-files.ts's To SDF, given the selection and the edit's start as main.ts hands them over.)
+    'const getSelected = () => selected, beginEdit = () => history?.begin();',
+    piecePart('main-files.ts', '  document.querySelector<HTMLButtonElement>(\'#convert-volume\')!.onclick = async () => {', '  // What Export STL writes for the selection'),
+    // (main-tools.ts's Options, with main.ts's setter for the panel and the getters, as main.ts hands them over.)
+    `const setObjectOptions = value => { objectOptions = value; }, getLatticeHandles = () => latticeHandles, getPickingInstance = () => pickingInstance,
+      setPickingInstance = value => { pickingInstance = value; }, getProjectSession = () => projectSession;`,
+    piecePart('main-tools.ts', '  setObjectOptions(createOptions({', '  setPivotEditor(createPivotEditor(')].join('\n');
   Object.assign(globalThis, { document, window: { addEventListener() {}, innerWidth: 1200, innerHeight: 800 } });
   // (The selection stands in for selection.ts's, whose select() tells main.ts at once; main.ts's callback then
   // refreshes the panels and the list, as here.)
   const main = new Function(...Object.keys(dependencies), `let sceneBusy = false, busyRevision = 0, paletteDue = false, syncingPalette = false, uniformScale = 1,
-      activeShading = 'clay', activeCeramic = null, lightShowing = '', volumeConversionKey = null, ioVersion = 0, conversionRepairing = false, objectOptions = null;
+      activeShading = 'clay', activeCeramic = null, lightShowing = '', objectOptions = null;
+    const work = { volumeConversionKey: null, ioVersion: 0, conversionRepairing: false };
     const selection = { select(meshes) { selected.splice(0, selected.length, ...meshes); syncPalette(); outliner.sync(selected, true); }, invalidateSurfaceHover() {} };
     ${js}
     return { setSceneBusy, syncPalette, commitEdit, isInteracting, placementActive, outliner, selection };`)(...Object.values(dependencies));

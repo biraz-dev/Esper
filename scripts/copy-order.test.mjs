@@ -26,16 +26,20 @@ const { captureSceneObjects, restoreSceneObject } = await load('scene-state');
 const wasm = (await WebAssembly.instantiate(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).instance.exports;
 
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const between = (from, to) => {
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts holds "${from.trim()}"`);
-  return mainSource.slice(start, end);
+// (`file`: main.ts, or one of the pieces cut out of it, docs/main-ts-split.md.)
+const between = (from, to, file = 'main.ts') => {
+  const source = file === 'main.ts' ? mainSource : readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${file} holds "${from.trim()}"`);
+  return source.slice(start, end);
 };
 const transpiled = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const registerJS = transpiled(between('  function registerObject(', '  // A new object out of view says so'));
-const entriesJS = transpiled(between('  function clipboardEntries(', '  function placeCopies('));
-const placeJS = transpiled(between('  function placeCopies(', '  function pasteSelection() {'));
-const pasteJS = transpiled(between('  function pasteSelection() {', '  // Alt+Shift+drag: an instance of each selected root'));
+// (main.ts's clipboardEntries and placeCopies, main-arrange.ts's Copy, Paste and Shift+drag duplicate.)
+const entriesJS = transpiled(between('  function clipboardEntries(', '  // Registers copies of clipboard-style entries')
+  + between('  function copySelection() {', '  function pasteSelection() {', 'main-arrange.ts'));
+const placeJS = transpiled(between('  function placeCopies(', '  function removeObjects('));
+const pasteJS = transpiled(between('  function pasteSelection() {', '  // Alt+Shift+drag: an instance of each selected root', 'main-arrange.ts'));
 // placeCopies as it stood (the live site, babbec3): each copy registered as it was cloned, keeping the id it drew.
 const placeBeforeJS = `
   function placeCopies(entries, inPlace = false) {
@@ -68,6 +72,8 @@ function page(objects, { before = false, registered = () => {}, history = null, 
     componentTargets: () => [], instancesForDrag: () => null };
   return new Function(...Object.keys(dependencies), `
     let selected = [], clipboard = [];
+    // (As main.ts hands them to main-arrange.ts.)
+    const getSelected = () => selected, beginEdit = () => history?.begin();
     const selection = { select(chosen) { selected = !chosen ? [] : Array.isArray(chosen) ? [...chosen] : [chosen]; }, release() {} };
     ${registerJS}
     ${entriesJS}

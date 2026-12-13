@@ -112,7 +112,9 @@ const { createSDF, sdfSeed } = await load('sdf');
 const { createModifiers } = await load('modifiers');
 const wasm = (await WebAssembly.instantiate(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).instance.exports;
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const dropPassage = ts.transpileModule(mainSource.slice(mainSource.indexOf('  floorButton.onclick ='), mainSource.indexOf('  const fileInput =')),
+// (Drop to Floor's button, as main-arrange.ts sets it.)
+const arrangeSource = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
+const dropPassage = ts.transpileModule(arrangeSource.slice(arrangeSource.indexOf('  floorButton.onclick ='), arrangeSource.indexOf('\n  return {')),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function dropButton(objects, selected, standIns = {}) {
   const system = createSDF(wasm, objects), modifiers = createModifiers(objects, () => {}, system.geometry);
@@ -120,10 +122,10 @@ function dropButton(objects, selected, standIns = {}) {
   remesh();
   const status = { textContent: '' }, floorButton = {};
   const history = createHistory(() => objects.map(mesh => mesh.position.toArray()), () => {}, state => JSON.stringify(state));
-  const scope = { floorButton, status, objects, selected, parentOf, withDescendants, isObjectVisible, dropToFloor, notDropped, workplane: floor,
-    withCurrentGeometry(label, action) { remesh(); action(); }, isInteracting: () => false, history, commitEdit: () => history.commit(),
+  const scope = { floorButton, status, objects, getSelected: () => selected, parentOf, withDescendants, isObjectVisible, dropToFloor, notDropped, workplane: floor,
+    withCurrentGeometry(label, action) { remesh(); action(); }, isInteracting: () => false, beginEdit: () => history.begin(), commitEdit: () => history.commit(),
     tools: { sync() {} }, syncPalette() {}, selection: { invalidateSurfaceHover() {} }, alignWorkplaneGrid() {}, setGrid() {},
-    polygonEditor: null, curveEditor: null, latticeHandles: null, pivotEditor: null, ...standIns };
+    getPolygonEditor: () => null, getCurveEditor: () => null, getLatticeHandles: () => null, getPivotEditor: () => null, ...standIns };
   new Function(...Object.keys(scope), dropPassage)(...Object.values(scope));
   return { press() { floorButton.onclick(); return status.textContent; }, steps: () => history.mark(), dispose() { system.dispose(); modifiers.dispose(); } };
 }

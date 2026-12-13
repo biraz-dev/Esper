@@ -96,14 +96,19 @@ test('a Shell inside a cutting group, or a cutting group set straight to Shell, 
   }
 });
 
-// The Inspector, run from main.ts as it is: a null set to Shell in its Options (operation 3), its wall worked out from
+// The Inspector, run from main-tools.ts as it is: a null set to Shell in its Options (operation 3), its wall worked out from
 // what it holds, by defaultShellWall, before the new settings are written.
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+const toolsSource = readFileSync(new URL('../src/main-tools.ts', import.meta.url), 'utf8');
 function inspector(objects) {
-  const from = '  objectOptions = createOptions({', to = '  pivotEditor = createPivotEditor(';
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts still holds "${from.trim()}", then "${to.trim()}"`);
-  const js = ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const from = '  setObjectOptions(createOptions({', to = '  setPivotEditor(createPivotEditor(';
+  const start = toolsSource.indexOf(from), end = toolsSource.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `main-tools.ts still holds "${from.trim()}", then "${to.trim()}"`);
+  // (With main.ts's setter for the panel and the getters, as main.ts hands them to main-tools.ts.)
+  const handed = `const setObjectOptions = value => { objectOptions = value; }, beginEdit = () => history?.begin(), getSelected = () => selected,
+    getLatticeHandles = () => latticeHandles, getPickingInstance = () => pickingInstance, setPickingInstance = value => { pickingInstance = value; },
+    getProjectSession = () => projectSession;\n`;
+  const js = handed + ts.transpileModule(toolsSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   let options = null;
   const scope = { objects, selected: [], objectOptions: null, createOptions: given => { options = given; return {}; },
     isSDF, isLocator, normalizeShellSDF, defaultShellWall, shellShapeBounds: bounds, SDF_OPERATIONS, THREE,
@@ -169,17 +174,19 @@ test('with no cutting group below the new Shell, and for every Shell the Shell c
   assert.deepEqual([compared, changed], [120, 24]);
 });
 
-// The Shell command, run from main.ts as it is (shellSelection, with groupUnder): its new group never sits in a
+// The Shell command, run from main-arrange.ts as it is (shellSelection, with main.ts's groupUnder): its new group never sits in a
 // cutting group (a selection inside one holds nothing that adds to the form, and is refused), so its wall is the one
 // it always was.
 function shellCommand(objects, selected) {
-  const passage = (from, to) => {
-    const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-    assert.ok(start >= 0 && end > start, `main.ts still holds "${from.trim()}", then "${to.trim()}"`);
-    return ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const passage = (from, to, file = 'main.ts') => {
+    const source = file === 'main.ts' ? mainSource : readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    const start = source.indexOf(from), end = source.indexOf(to, start);
+    assert.ok(start >= 0 && end > start, `${file} still holds "${from.trim()}", then "${to.trim()}"`);
+    return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   };
-  const js = passage('  function groupUnder(', '  // G: the selection goes into a new Group null.') + passage('  function shellSelection():', '  function shellCommand() {');
-  const scope = { THREE, objects, selected, isInteracting: () => false, history: null, shellForm, isModifier, isLocator, isSDF, normalizeSDF, withDescendants, parentOf, reparent,
+  const js = passage('  function groupUnder(', '  // Make Panels and Make blocks (main-make.ts).')
+    + passage('  function shellSelection():', '  function shellCommand() {', 'main-arrange.ts');
+  const scope = { THREE, objects, getSelected: () => selected, isInteracting: () => false, beginEdit() {}, shellForm, isModifier, isLocator, isSDF, normalizeSDF, withDescendants, parentOf, reparent,
     sdfAddingSolids, isObjectHidden, normalizeShellSDF, defaultShellWall, shellShapeBounds: bounds, geometries: { null: new THREE.BufferGeometry() },
     shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', spawnScale: 1, NULL_SIZE: 25,
     worldBounds: mesh => isSDF(mesh) ? bounds(mesh) : new THREE.Box3().setFromCenterAndSize(mesh.position, new THREE.Vector3()),

@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
 import { meshStatistics, stlTriangles } from './volume-experiment-fixtures.mjs';
 
-// What Export STL meshes (src/main.ts selectionSTL, through meshExportSDFs):
+// What Export STL meshes (src/main-files.ts selectionSTL, through meshExportSDFs):
 // a hidden shape a shown instance copies is read for that instance, but as
 // the display meshes it, on its own, not joined with the shown shapes it
 // touches. Uses the compiled kernel: run npm run wasm before focused checks.

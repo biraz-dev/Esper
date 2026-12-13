@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
 
-// Make Panels as the page runs it: main.ts's makePanels and the Escape that stops it, cut out and run without WebGL
+// Make Panels as the page runs it: main-make.ts's makePanels and main-arrange.ts's Escape that stops it, cut out and run without WebGL
 // (as command-readiness.test.mjs and tool-undo-steps.test.mjs run main.ts's commands), with the real searches for the
 // pieces and keys (panel-cuts.ts) over the real field, and a stand-in for the worker that meshes each piece. The
 // pieces' meshes are tested in panel-cuts.test.mjs; here, what the command does and says.
@@ -25,22 +25,25 @@ const bytes = readFileSync(new URL('../src/generated/sphere.wasm', import.meta.u
 const wasm = (await WebAssembly.instantiate(bytes)).instance.exports;
 const nano = createVolumeKernel(await instantiateVolumeKernel(bytes));
 
-const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-function mainPart(from, to) {
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
-  return mainSource.slice(start, end);
+const arrangeSource = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
+const makeSource = readFileSync(new URL('../src/main-make.ts', import.meta.url), 'utf8');
+function makePart(from, to) {
+  const start = makeSource.indexOf(from), end = makeSource.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `main-make.ts still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
+  return makeSource.slice(start, end);
 }
 const js = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const makePanelsJS = js(mainPart('  // Make Panels: the form cut along every Panel cut', '  // Make blocks (docs/matrix-blocks.md'));
+// (With what main-make.ts's factory hands main.ts for the Escape: `getStopPanels`.)
+const makePanelsJS = js(`${makePart('  // Make Panels: the form cut along every Panel cut', '  // Make blocks (docs/matrix-blocks.md')}\nconst getStopPanels = () => stopPanels;`);
 // The window's keydown handler, from its first line up to where it turns to the keymap: its Escape cases.
 function escapeCases() {
   const opening = "  window.addEventListener('keydown', event => {\n", end = '    const target = event.target as HTMLElement;';
-  const start = mainSource.lastIndexOf(opening, mainSource.indexOf('geometryCommand.abort();')), to = mainSource.indexOf(end, start);
-  assert.ok(start >= 0 && to > start && mainSource.slice(start, to).includes('stopPanels();'), 'main.ts still opens a keydown handler with the Escape that stops the work under way');
-  return mainSource.slice(start + opening.length, to);
+  const start = arrangeSource.lastIndexOf(opening, arrangeSource.indexOf('getGeometryCommand()!.abort();')), to = arrangeSource.indexOf(end, start);
+  assert.ok(start >= 0 && to > start && arrangeSource.slice(start, to).includes('getStopPanels()!();'), 'main-arrange.ts still opens a keydown handler with the Escape that stops the work under way');
+  return arrangeSource.slice(start + opening.length, to);
 }
-const escapeJS = js(`function escapeKey(event) {\n${escapeCases()}}`);
+// (With main.ts's `geometryCommand` and `matrixPreview` as it hands them to main-arrange.ts.)
+const escapeJS = js(`const getGeometryCommand = () => geometryCommand, getMatrixPreview = () => matrixPreview;\nfunction escapeKey(event) {\n${escapeCases()}}`);
 /** A stand-in for the page's elements, enough for what the Escape asks of them: an element's `closest` and the
  * document's `querySelector`, for simple selectors (a tag, #id, .class, :modal) and lists of them. A box that holds
  * the page (a modal dialog: the rename box, Hotkeys) opens with `showModal`, as the page's do. */
@@ -101,7 +104,7 @@ function panelsPage(objects, { hold = false, holdField = false, meshed = false, 
     cancel(key) { cancelled.push(key); waiting.get(key)?.(); waiting.delete(key); },
   };
   const dependencies = {
-    THREE, objects, report: text => said.push(text), isInteracting: () => false, selected: [],
+    THREE, objects, report: text => said.push(text), isInteracting: () => false, getSelected: () => [],
     isPanelNull, isObjectVisible, isSDF, withDescendants, parentOf, cuttingSDFs: () => new Set(), sdfBentWhole, sdfFieldAt, wasm,
     normalizePanelSDF, sdfFieldAtAsync, sdfWorker, sdf: { meshing: { resolution } }, workplane: { cancel() {} }, finishDrawing() {},
     setSceneBusy: value => busy.push(value), sdfSolidBounds, sdfShells, ...panelCuts,
@@ -111,13 +114,14 @@ function panelsPage(objects, { hold = false, holdField = false, meshed = false, 
       if (!bakes(baked++)) return null;
       const geometry = new THREE.BoxGeometry(.2, .2, .2); geometry.computeBoundingBox(); return geometry;
     },
-    setWireDisplay() {}, arrivingWire() {}, history: null, selection: { select() {} },
+    setWireDisplay() {}, arrivingWire() {}, beginEdit() {}, selection: { select() {} },
     setObjectsHidden: (meshes, value) => { hidden.push(...meshes.map(mesh => [mesh.name, value])); },
     registerObject: (mesh, _, name) => { mesh.name = name; objects.push(mesh); },
     applyObjectVisibility() {}, updateObjectCount() {}, modifiers: { update() {} }, commitEdit() {},
     // The Escape's other cases, none under way.
-    geometryCommand: null, matrixPreview: { making: false }, volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false,
-    baking: null, cancelBake() {}, ioVersion: 0, cancelFileRead: null, meshWorker: { cancel() {} }, conversionRepairing: false,
+    geometryCommand: null, matrixPreview: { making: false },
+    work: { volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false, baking: null, ioVersion: 0, cancelFileRead: null, conversionRepairing: false },
+    cancelBake() {}, meshWorker: { cancel() {} },
     document: dom.document, boxHoldsPage: () => dom.boxHoldsPage(),
   };
   const page = new Function(...Object.keys(dependencies), `${makePanelsJS}\n${escapeJS}\nreturn { makePanels, escapeKey };`)(...Object.values(dependencies));
@@ -185,14 +189,18 @@ test('Escape while Make Panels finds the pieces stops it before any piece is mes
  * from none under way) on the stand-in page `dom`. What each Escape did is in `done`, in order. */
 function escapePage(under, dom = standInPage()) {
   const done = [];
+  // (The work under way is main.ts's one record, `work`: the work's own of what `under` gives go into it.)
+  const given = under(done), worked = ['volumeConversionKey', 'meshOperation', 'exporting', 'slicing', 'conversionRepairing', 'baking', 'ioVersion', 'cancelFileRead'];
+  const work = { volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false, conversionRepairing: false, baking: null, ioVersion: 0,
+    cancelFileRead: () => done.push('cancelFileRead'), ...Object.fromEntries(Object.entries(given).filter(([name]) => worked.includes(name))) };
   const dependencies = {
-    geometryCommand: null, matrixPreview: { making: false }, stopPanels: null, volumeConversionKey: null, meshOperation: null,
-    exporting: false, slicing: false, conversionRepairing: false, baking: null, ioVersion: 0,
-    cancelBake: () => done.push('cancelBake'), cancelFileRead: () => done.push('cancelFileRead'),
+    geometryCommand: null, matrixPreview: { making: false }, getStopPanels: () => null, work,
+    cancelBake: () => done.push('cancelBake'),
     meshWorker: { cancel: () => done.push('meshWorker.cancel') }, sdfWorker: { cancel: key => done.push(`sdfWorker.cancel ${key}`) },
-    report: text => done.push(`said ${text}`), document: dom.document, boxHoldsPage: () => dom.boxHoldsPage(), ...under(done),
+    report: text => done.push(`said ${text}`), document: dom.document, boxHoldsPage: () => dom.boxHoldsPage(),
+    ...Object.fromEntries(Object.entries(given).filter(([name]) => !worked.includes(name))),
   };
-  const page = new Function(...Object.keys(dependencies), `${escapeJS}\nreturn { escapeKey, ioVersion: () => ioVersion };`)(...Object.values(dependencies));
+  const page = new Function(...Object.keys(dependencies), `${escapeJS}\nreturn { escapeKey, ioVersion: () => work.ioVersion };`)(...Object.values(dependencies));
   return { done, ioVersion: page.ioVersion, press(target, { repeat = false } = {}) { const key = { ...escape(target), repeat }; page.escapeKey(key); return key.prevented; } };
 }
 // The work Escape stops, each as the page has it under way, and what Escape does to it (`stops`, and `io`: ioVersion
@@ -202,7 +210,7 @@ const jobs = [
   { name: 'a command waiting for current geometry', under: done => ({ geometryCommand: { abort: () => done.push('abort') } }), stops: ['abort'] },
   { name: 'Make blocks', under: done => ({ matrixPreview: { making: true, cancelMake: () => done.push('cancelMake') } }),
     stops: ['cancelMake', 'said Make blocks cancelled · nothing was added'] },
-  { name: 'Make Panels', under: done => ({ stopPanels: () => done.push('stopPanels') }), stops: ['stopPanels'] },
+  { name: 'Make Panels', under: done => ({ getStopPanels: () => () => done.push('stopPanels') }), stops: ['stopPanels'] },
   { name: 'Bake SDF meshing the form', under: () => ({ baking: { cancelled: false, panel: false }, exporting: true }), stops: ['cancelBake', 'sdfWorker.cancel export'] },
   { name: 'Bake SDF converting it', under: () => ({ baking: { cancelled: false, panel: false }, volumeConversionKey: 'convert:baked' }),
     stops: ['cancelBake', 'sdfWorker.cancel convert:baked'] },
