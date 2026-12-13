@@ -35,7 +35,7 @@ Today's plug therefore breaks the standing rule that a Slice never loses materia
 
 - **On the cutter object**, as `sdf.hardEdge: true` (absent when off). Not on the plug's form, not on a group.
 - **A new key, not the old hidden `hardCut`.** Every plug cutter made by a Slice since 13 November already carries `hardCut: true` on its Intersect (it rides along from the cup's cutter), and saving keeps it. If the evaluators started reading `hardCut` on an Intersect, every existing plug would turn square the moment its project opened. A key of its own keeps existing work as it is.
-- **In the Inspector**: a **Hard edge** tick under Combine, beside Blend, shown when everything selected is an SDF shape set to Intersect (a primitive or a converted mesh). With several selected it shows ticked, unticked or mixed, and a tick sets them all, as one Undo step. Hover text: "Keeps what is inside with no blend at the cut, even where the form blends: a Circle or Poly slice's plug comes out square and fits the hole in the other piece. Off unless ticked."
+- **In the Inspector**: a **Hard edge** tick under Combine, beside Blend, shown when everything selected is an SDF shape set to Intersect (a primitive or a converted mesh). With several selected it shows ticked, unticked or mixed, and a tick sets them all, as one Undo step. Hover text: "Keeps what is inside with no blend at the cut, even where the form blends: a Circle or Poly slice's plug comes out square and fits the hole in the other piece. A Blend set on it unticks it. Off unless ticked."
 - **A Blend typed or dragged on the cutter unticks it**, as Blend already clears the hidden hard cut on a Subtract: the blend asked for then shows at once, rather than being silently ignored while the tick is on.
 - A group (null) set to Intersect is not offered the tick (see the questions).
 
@@ -43,7 +43,7 @@ Today's plug therefore breaks the standing rule that a Slice never loses materia
 
 The engine already has a "hard intersect": the baked Split into Two (`src/sdf-slice.ts`) keeps its inside piece with it (operation 4, "a final hard variant for complementary slice results"). The tick lets a live cutter use it.
 
-- **TypeScript, `src/sdf.ts`**: `normalizeSDF` keeps `hardEdge: true`; `placed` gives a ticked Intersect operation 4 (a ticked Subtract stays as it is, read by its own `hardCut`); the bent-whole test that always takes intersections in takes operation 4 too. Every record the meshes, the field queries and the display are built from then carries operation 4.
+- **TypeScript, `src/sdf.ts`**: `normalizeSDF` keeps `hardEdge: true`; `placed` gives a ticked Intersect operation 4 (`sdfOperationCode`) (a ticked Subtract stays as it is, read by its own `hardCut`); the bent-whole test that always takes intersections in takes operation 4 too. Every record the meshes, the field queries and the display are built from then carries operation 4.
 - **Rust, `rust/src/sdf.rs`** (the mesher, field queries, groups with their own cutters, and the display's program): already folds operation 4 with no blend, after the soft cuts and after the hard subtractions, in the flat path, in groups (`scoped_group`) and in the display's program (`preview_program`). No change.
 - **Rust, `rust/src/field.rs`** (converted meshes, and anything blended with one, on the helper workers): its shapes carry an operation and a hard-cut flag that only a Subtract honours. `src/volume.ts` sends the flag as 1 for `hardCut` as now, plus 2 for a ticked Intersect; `field.rs` honours the second on an Intersect, in the same three places it honours the first (one point, a block of points, and the safety margin it allows a cut). Rows without the tick are sent exactly as now.
 - **The GPU display, `src/sdf-raymarch.ts`**: no change. Its program runner and the compiled code per group already treat operation 4 as a cut with no blend, and a group's compiled code is keyed by its operations, so a ticked cutter gets code of its own and an unticked scene's shader text is the same, character for character.
@@ -66,12 +66,17 @@ The engine already has a "hard intersect": the baked Split into Two (`src/sdf-sl
 
 ## Tests
 
+In `scripts/hard-edge.test.mjs`, `rust/src/field.rs` and `rust/src/project.rs`:
+
 - A ticked plug's field at points near the cut rim is exactly the hard intersection of the form and the cutter (the larger of the two), and an unticked one is not (rounded there).
 - Cup plus ticked plug add up to the form (meshed volumes), as Split into Two's pieces already do; and the cup with today's plug is short, pinning the finding.
-- Unticked scenes, and a plug carrying the old `hardCut` on its Intersect, give byte-identical meshes (compared by hash) to the same scenes without the key.
+- Unticked scenes, and a plug carrying the old `hardCut` on its Intersect, give byte-identical meshes, shader code and helper-worker meshes: hashes taken before the tick was built are pinned in the test.
 - The tick on a Subtract or an Add changes nothing.
 - A converted mesh blended with a ball and cut by a ticked cylinder (the helper workers' path) gives a square plug and conserves volume.
-- Save and open keep the tick; an old project opens unchanged (Node and Rust project tests).
+- The display gives a ticked cutter a cut with no blend (operation 4, code of its own).
+- In the helper workers' evaluator, the Hard edge mark counts only on an Intersect and the hard cut mark only on a Subtract.
+- Save and open keep the tick; an old project opens unchanged; a tick that is not true or false is refused (Node and Rust project tests).
+- The Inspector's change ticks and unticks it, and a Blend set on the cutter unticks it.
 
 ## Questions for the owner
 

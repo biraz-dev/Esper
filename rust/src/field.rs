@@ -121,7 +121,10 @@ struct Operand {
     scale: f64,
     blend: f64,
     operation: Operation,
+    /// A hard cut (read on a subtraction) and a Hard edge (read on an
+    /// intersection): either cuts with no blend, after the soft cuts.
     hard_cut: bool,
+    hard_edge: bool,
     /// Local-unit extension threshold and world-unit band of a volume.
     threshold: f64,
     band: f64,
@@ -143,6 +146,16 @@ struct Operand {
 }
 
 impl Operand {
+    /// Whether it cuts with no blend, after the soft cuts: a subtraction with
+    /// a hard cut, or an intersection with a Hard edge (src/sdf.ts, operations
+    /// 3 and 4 there). Each mark counts only on its own operation.
+    fn hard(&self) -> bool {
+        match self.operation {
+            Operation::Subtract => self.hard_cut,
+            Operation::Intersect => self.hard_edge,
+            Operation::Union => false,
+        }
+    }
     fn is_volume(&self) -> bool {
         matches!(self.kind, Kind::Volume(_))
     }
@@ -348,7 +361,7 @@ impl Plan {
         for shape in &self.applicable {
             if shape.operation != Operation::Union {
                 margin += 1.25
-                    * if shape.hard_cut && shape.operation == Operation::Subtract {
+                    * if shape.hard() {
                         0.
                     } else {
                         jsmath::max(accumulated, shape.blend)
@@ -984,13 +997,11 @@ impl Plan {
         for final_hard in [false, true] {
             for operation in [Operation::Subtract, Operation::Intersect] {
                 for shape in operators.iter().map(|&i| &self.applicable[i]) {
-                    if shape.operation != operation
-                        || (shape.hard_cut && operation == Operation::Subtract) != final_hard
-                    {
+                    if shape.operation != operation || shape.hard() != final_hard {
                         continue;
                     }
                     let (sampled, pin) = self.operand_at(shape, volumes, p, reach);
-                    let k = if shape.hard_cut && operation == Operation::Subtract {
+                    let k = if shape.hard() {
                         0.
                     } else {
                         jsmath::max(accumulated, shape.blend)
@@ -1206,13 +1217,11 @@ fn cut(
         for operation in [Operation::Subtract, Operation::Intersect] {
             for &position in operators {
                 let shape = &plan.applicable[position];
-                if shape.operation != operation
-                    || (shape.hard_cut && operation == Operation::Subtract) != final_hard
-                {
+                if shape.operation != operation || shape.hard() != final_hard {
                     continue;
                 }
                 let sampled = sampler.sample(context, Role::Operator(position), values)?;
-                let k = if shape.hard_cut && operation == Operation::Subtract {
+                let k = if shape.hard() {
                     0.
                 } else {
                     jsmath::max(accumulated, shape.blend)
@@ -1727,7 +1736,9 @@ fn decode(data: &[f64], keys: &[u8]) -> Result<Plan, Error> {
                 2 => Operation::Intersect,
                 _ => Operation::Union,
             },
-            hard_cut: row[21] != 0.,
+            // 1: a hard cut, 2: a Hard edge (src/volume.ts fieldPlan).
+            hard_cut: row[21] as i32 & 1 != 0,
+            hard_edge: row[21] as i32 & 2 != 0,
             threshold: row[22],
             band: row[23],
             key,
@@ -3567,6 +3578,52 @@ mod tests {
                 assert!((value - expected(p)).abs() < 1e-6, "{value} at {p:?}");
             }
         });
+    }
+
+    #[test]
+    fn a_hard_edge_keeps_inside_with_no_blend_and_counts_only_on_an_intersection() {
+        // A unit sphere blended by 0.3, kept inside a sphere of radius 0.6 at
+        // x = 0.6: with a Hard edge (2) the plain larger of the two; with the
+        // hard cut mark (1) alone, on an intersection, as without either.
+        let mut target = sphere(1., 0., 0., 0.);
+        target[19] = 0.3;
+        let keep = |mark: f64| {
+            let mut row = sphere(0.6, 0.6, 2., 0.);
+            row[21] = mark;
+            compute(&plan(std::slice::from_ref(&target), &[row], true), 1e9).unwrap()
+        };
+        let (soft, marked, hard) = (keep(0.), keep(1.), keep(2.));
+        assert_eq!(
+            marked.values, soft.values,
+            "the hard cut mark means nothing on an intersection"
+        );
+        let mut rounded = 0;
+        for (i, &value) in hard.values.iter().enumerate() {
+            let p = [
+                -0.5 + (i % 5) as f64 * 0.25,
+                ((i / 5) % 2) as f64 * 0.25,
+                (i / 10) as f64 * 0.25,
+            ];
+            let form = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() - 1.;
+            let inside = ((p[0] - 0.6) * (p[0] - 0.6) + p[1] * p[1] + p[2] * p[2]).sqrt() - 0.6;
+            assert!(
+                (value as f64 - form.max(inside)).abs() < 1e-6,
+                "{value} at {p:?}"
+            );
+            if soft.values[i] > value + 1e-3 {
+                rounded += 1;
+            }
+        }
+        assert!(rounded > 0, "without it the cut is blended");
+        // A subtraction reads the hard cut mark (1), not the Hard edge (2).
+        let cut = |mark: f64| {
+            let mut row = sphere(0.6, 0.6, 1., 0.);
+            row[21] = mark;
+            compute(&plan(std::slice::from_ref(&target), &[row], true), 1e9).unwrap()
+        };
+        assert_eq!(cut(2.).values, cut(0.).values);
+        assert_ne!(cut(1.).values, cut(0.).values);
+        assert_eq!(cut(3.).values, cut(1.).values);
     }
 
     #[test]
