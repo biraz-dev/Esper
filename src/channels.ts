@@ -2,7 +2,6 @@ import type { Mesh } from 'three';
 import { applyChannels, applyEach, channelValues, scrubRate, scrubValue, type Channel, type ChannelPatch } from './channel-math';
 import { isPlainNumber, parseExpression, quantityOf, typedText, upgradeNumberInput } from './number-input';
 import { withDescendants } from './hierarchy';
-import type { SceneUnits } from './settings-math';
 import { setAttribute, setProperty, setText, setValue } from './dom-sync';
 import './panels.css';
 
@@ -13,7 +12,6 @@ type Options = {
   onChange: () => void;
   onEnd: () => void;
   isBusy: () => boolean;
-  units: () => SceneUnits;
   /** Shift as a scrub starts: copy the selection, as Shift+drag on a handle
    * does, selecting the copies; whatever it returns comes back to
    * `abandonDuplicate` when the scrub changes nothing. */
@@ -84,7 +82,7 @@ export function createChannels(options: Options) {
     const text = typedText(input);
     if (text === null) { sync(); return; }
     if (isPlainNumber(text)) { edit(Object.fromEntries(keys.map(key => [key, Number(text)]))); return; }
-    const parsed = parseExpression(text, quantityOf(input), options.units());
+    const parsed = parseExpression(text, quantityOf(input));
     if (!parsed.ok) {
       input.setCustomValidity(parsed.error); input.reportValidity();
       setTimeout(() => input.setCustomValidity(''), 2500);
@@ -199,7 +197,7 @@ export function createChannels(options: Options) {
       };
       const input = document.createElement('input'); input.type = 'number'; input.step = 'any'; input.id = `channel-${key}`;
       input.setAttribute('aria-label', `${label} ${axis.toUpperCase()}`);
-      upgradeNumberInput(input, options.units, { handlesRelative: true });
+      upgradeNumberInput(input, { handlesRelative: true });
       input.onchange = () => {
         commit(input, [key]);
         if (input !== document.activeElement) sync();
@@ -216,7 +214,7 @@ export function createChannels(options: Options) {
     if (!selected.length) return;
     commit(input, selectedChannels());
   };
-  upgradeNumberInput(panel.querySelector<HTMLInputElement>('#channel-value')!, options.units, { handlesRelative: true });
+  upgradeNumberInput(panel.querySelector<HTMLInputElement>('#channel-value')!, { handlesRelative: true });
   // Synced on every frame of a gesture: elements found once, and written
   // only where they change (dom-sync.ts).
   const hint = panel.querySelector('.channel-hint')!, replace = panel.querySelector<HTMLFormElement>('.channel-replace')!;

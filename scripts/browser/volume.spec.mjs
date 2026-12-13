@@ -243,7 +243,7 @@ test('a thin shape beside a converted form exports, and one too thin is refused 
   const cube = await page.locator('#object-list button[data-object-id][aria-pressed=true]').getAttribute('data-object-id');
   await key(page, 'Control+a');
   const stl = await download(page, 'export-stl');
-  await expect(page.locator('#status')).toHaveText(/^Exported 2 mesh object\(s\) to esper\.stl · \S.* is thin beside Volume box \(0\.35 \w+ across its thinnest side\) and may come out softened: check it in Mesh Master before printing$/);
+  await expect(page.locator('#status')).toHaveText(/^Exported 2 mesh object\(s\) to esper\.stl in millimetres · \S.* is thin beside Volume box \(0\.35 mm across its thinnest side\) and may come out softened: check it in Mesh Master before printing$/);
   const result = meshStatistics(stlTriangles(stl));
   [10, 8, 6].forEach((size, axis) => expect(Math.abs(result.dimensions[axis] - size)).toBeLessThan(.05));
   expect(result.nonManifoldEdges).toBe(0);

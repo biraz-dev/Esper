@@ -1,11 +1,8 @@
-import type { SceneUnits } from './settings-math';
-
-// Number fields that accept arithmetic and units. "3 + 4" sets 7; "2 in" in a
-// millimetre scene sets 50.8; "+10 cm" adds 100 mm to the current value, as do
-// "+=", "-=", "*=" and "/=". A plain leading minus stays an ordinary negative
-// number. Lengths take mm, cm, m, in (or "), ft (or '); angles take deg (or °),
-// rad and turn. Without real scene units, a length suffix is refused rather
-// than guessed.
+// Number fields that accept arithmetic and units. "3 + 4" sets 7; "2 in"
+// sets 50.8 (Esper is millimetres); "+10 cm" adds 100 mm to the current
+// value, as do "+=", "-=", "*=" and "/=". A plain leading minus stays an
+// ordinary negative number. Lengths take mm, cm, m, in (or "), ft (or ');
+// angles take deg (or °), rad and turn.
 
 export type Quantity = 'length' | 'angle' | 'plain';
 export type Parsed =
@@ -14,7 +11,6 @@ export type Parsed =
 
 const MILLIMETRES: Record<string, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, '"': 25.4, ft: 304.8, "'": 304.8 };
 const DEGREES: Record<string, number> = { deg: 1, '°': 1, rad: 180 / Math.PI, turn: 360 };
-const SCENE_MM: Record<Exclude<SceneUnits, 'units'>, number> = { mm: 1, cm: 10, m: 1000, in: 25.4 };
 
 type Token = { kind: 'number'; value: number } | { kind: 'unit'; unit: string } | { kind: 'op'; op: string };
 
@@ -40,8 +36,8 @@ function tokenize(text: string): Token[] | string {
   return tokens;
 }
 
-/** Parse `text` for a field of `quantity` in a scene measured in `units`. */
-export function parseExpression(text: string, quantity: Quantity, units: SceneUnits): Parsed {
+/** Parse `text` for a field of `quantity` (a length in millimetres). */
+export function parseExpression(text: string, quantity: Quantity): Parsed {
   let source = text.trim();
   if (!source) return { ok: false, error: 'Enter a value' };
   // Relative forms: "+=x", "-=x", "*=x", "/=x", and a bare leading "+x".
@@ -60,10 +56,7 @@ export function parseExpression(text: string, quantity: Quantity, units: SceneUn
   let at = 0;
   const peek = () => tokens[at];
   const scaleFor = (unit: string): number | string => {
-    if (quantity === 'length' && unit in MILLIMETRES) {
-      if (units === 'units') return 'Choose real scene units in Settings to type lengths with units';
-      return MILLIMETRES[unit] / SCENE_MM[units];
-    }
+    if (quantity === 'length' && unit in MILLIMETRES) return MILLIMETRES[unit];
     if (quantity === 'angle' && unit in DEGREES) return DEGREES[unit];
     return quantity === 'plain' ? 'This value takes no units' : `Unknown unit “${unit}”`;
   };
@@ -183,6 +176,7 @@ export function quantityOf(input: HTMLInputElement): Quantity {
   if (/^sdf-(radius|width|height|depth|bottomRadius|topRadius|majorRadius|tubeRadius|bevel|blend)$/.test(id)) return 'length';
   if (/^field-(radius|t[xyz])$|^radial-radius$|^cylinder-(top-radius|bottom-radius|height|top-bevel|bottom-bevel)$/.test(id)) return 'length';
   if (/^volume-(voxel-size|preview-voxel-size|export-voxel-size)$/.test(id)) return 'length';
+  if (/^reference-(size|x|y)$|^settings-(grid-extent|grid-spacing|camera-near|camera-far)$/.test(id)) return 'length';
   return 'plain';
 }
 
@@ -196,17 +190,19 @@ type Options = {
  * working: `valueAsNumber` and `validity.valid` read the evaluated number,
  * which replaces the typed text before any other change handler runs.
  */
-export function upgradeNumberInput(input: HTMLInputElement, units: () => SceneUnits, options: Options = {}) {
+export function upgradeNumberInput(input: HTMLInputElement, options: Options = {}) {
   if (input.dataset.expression) return;
   input.dataset.expression = 'true';
-  const step = Number(input.step);
+  const quantity = quantityOf(input);
+  // Arrow keys step a length 1 mm (10 with Shift), unless the box gives a finer step of its own (data-step: a wall's
+  // half millimetre, a fit's clearance); other boxes step by their own step.
+  const step = input.dataset.step ? Number(input.dataset.step) : quantity === 'length' ? 1 : Number(input.step);
   input.type = 'text';
   input.autocomplete = 'off';
   input.spellcheck = false;
   input.classList.add('expression-input');
-  const quantity = quantityOf(input);
-  const hint = quantity === 'length' ? 'Math and units work: 3 + 4, 2 in, +10 cm' : quantity === 'angle'
-    ? 'Math works: 90 / 4, +15, 1 rad' : 'Math works: 3 + 4, *= 2';
+  const hint = quantity === 'length' ? 'In millimetres · maths and units work: 3 + 4, 2 in, +10 cm' : quantity === 'angle'
+    ? 'Maths works: 90 / 4, +15, 1 rad' : 'Maths works: 3 + 4, *= 2';
   input.title = input.title ? `${input.title} · ${hint}` : hint;
   Object.defineProperty(input, 'valueAsNumber', {
     configurable: true,
@@ -227,7 +223,7 @@ export function upgradeNumberInput(input: HTMLInputElement, units: () => SceneUn
   input.addEventListener('change', () => {
     const text = input.value;
     if (!text.trim() || isPlainNumber(text)) return;
-    const parsed = parseExpression(text, quantity, units());
+    const parsed = parseExpression(text, quantity);
     if (parsed.ok && parsed.relative && options.handlesRelative) return;
     const current = Number(before);
     if (parsed.ok && (!parsed.relative || (before.trim() && Number.isFinite(current)))) {
@@ -272,10 +268,10 @@ export function typedText(input: HTMLInputElement): string | null {
 }
 
 /** Upgrade every number input under `root`, now and as panels add more. */
-export function upgradeNumberInputs(root: HTMLElement | Document, units: () => SceneUnits) {
+export function upgradeNumberInputs(root: HTMLElement | Document) {
   const scan = (node: ParentNode) => {
     for (const input of Array.from(node.querySelectorAll<HTMLInputElement>('input[type="number"]'))) {
-      upgradeNumberInput(input, units);
+      upgradeNumberInput(input);
     }
   };
   scan(root);

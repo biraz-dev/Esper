@@ -29,7 +29,7 @@ async function type(page, id, text) {
 }
 const value = async (page, id) => Number(await page.locator(`#${id}`).inputValue());
 
-test('number fields take arithmetic, units in the scene units, and relative changes', async ({ page }) => {
+test('number fields take arithmetic, other units in millimetres, and relative changes', async ({ page }) => {
   await start(page);
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
   await type(page, 'channel-px', '3 + 4'); expect(await value(page, 'channel-px')).toBe(7);
@@ -38,11 +38,7 @@ test('number fields take arithmetic, units in the scene units, and relative chan
   await type(page, 'channel-px', '-=2'); expect(await value(page, 'channel-px')).toBe(10);
   await type(page, 'channel-px', '-3'); expect(await value(page, 'channel-px')).toBe(-3);
   await type(page, 'channel-ry', '90 / 2'); expect(await value(page, 'channel-ry')).toBeCloseTo(45, 4);
-  // Units need real scene units: refused (value unchanged) in a unitless scene.
-  await type(page, 'channel-pz', '2 in'); expect(await value(page, 'channel-pz')).toBe(0);
-  // In millimetres, inches convert and "+10 cm" adds 100 mm.
-  await page.evaluate(() => { const s = document.querySelector('#settings-units'); s.value = 'mm'; s.dispatchEvent(new Event('change', { bubbles: true })); });
-  await idle(page);
+  // Esper is millimetres: in a fresh scene, inches convert and "+10 cm" adds 100 mm.
   await type(page, 'channel-pz', '2 in'); expect(await value(page, 'channel-pz')).toBeCloseTo(50.8, 4);
   await type(page, 'channel-pz', '+10 cm'); expect(await value(page, 'channel-pz')).toBeCloseTo(150.8, 4);
   await type(page, 'channel-px', '1 ft 3 in'); expect(await value(page, 'channel-px')).toBeCloseTo(381, 4);

@@ -39,7 +39,7 @@ function pickingPage() {
     window: { addEventListener: (type, listener) => { if (type === 'keydown') keydown.push(listener); } },
     objectNumbers: { 'sdf-sphere': 0 }, isSDF: mesh => String(mesh.userData.kind).startsWith('sdf-'),
     configureAffineBounds() {}, setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, applyObjectVisibility() {},
-    updateObjectCount() {}, frameDisplayed() {}, framedAll() {}, spawnScale: 1, outOfView: () => false,
+    updateObjectCount() {}, frameDisplayed() {}, framedAll() {}, spawnScale: 1, NULL_SIZE: 25, outOfView: () => false,
     newSDF: shape => { const mesh = new THREE.Mesh(); mesh.userData = { kind: `sdf-${shape}`, sdf: {} }; return mesh; },
   };
   const js = [mainPart('  // Picking an instance\'s source:', '  const outliner = createOutliner('),
@@ -170,7 +170,7 @@ function makeBlocksPage() {
     worldBounds: mesh => { mesh.updateWorldMatrix(true, false); const box = mesh.geometry?.boundingBox ?? (mesh.geometry?.computeBoundingBox(), mesh.geometry?.boundingBox);
       return box && !box.isEmpty() ? box.clone().applyMatrix4(mesh.matrixWorld) : new THREE.Box3().setFromPoints([new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld)]); },
     geometries: { null: new THREE.BufferGeometry() }, shadingMaterial: () => new THREE.MeshBasicMaterial(),
-    modelMaterial: () => new THREE.MeshBasicMaterial(), activeShading: 'white', spawnScale: 1,
+    modelMaterial: () => new THREE.MeshBasicMaterial(), activeShading: 'white', spawnScale: 1, NULL_SIZE: 25,
     applyObjectVisibility() {}, updateObjectCount() {}, modifiers: { update() {} },
   };
   return new Function(...Object.keys(dependencies), `let selected = [], history = null;
@@ -209,14 +209,14 @@ test('Make blocks: Undo puts back the selection there was before, and Redo selec
   assert.deepEqual(names(page.selected), ['Ball · blocks'], 'Redo selects the set again, as just after it was made');
 });
 
-// Opening a project (Open, Restore, an earlier version) is one undo step, and it brings the file's units, mesh
-// detail and workplane with its scene. main.ts's undo history and its project session's capture and restore, run
-// with stand-ins for the page around them: the scene is a name, and Settings, the mesher and the workplane keep only
-// what these read and set (Settings stores the units and shows them in `environment`, as applySettings does).
+// Opening a project (Open, Restore, an earlier version) is one undo step, and it brings the file's mesh detail and
+// workplane with its scene (no units: Esper is millimetres, and a file's units from before are left aside). main.ts's
+// undo history and its project session's capture and restore, run with stand-ins for the page around them: the
+// scene is a name, and Settings, the mesher and the workplane keep only what these read and set.
 const { boardHistoryKey, boardHistoryMemory } = await load('image-boards');
 const { NO_PINS, normalizePins, hasPins, pinsKey } = await load('matrix-pins');
 function openingPage() {
-  const scene = { name: 'my pot' }, environment = { units: 'mm' };
+  const scene = { name: 'my pot' }, environment = {};
   let meshing = { resolution: 2, decimation: 0 };
   const position = new THREE.Vector3(), orientation = new THREE.Quaternion();
   const dependencies = {
@@ -239,51 +239,50 @@ function openingPage() {
     history: page.history,
     /** An edit (one undo step): the scene renamed. */
     edit(name) { page.history.begin(); scene.name = name; page.commitEdit(); },
-    /** Settings → Scene units, the mesh detail, Set workplane: settings, no undo step. */
-    setUnits(units) { environment.units = units; },
+    /** The mesh detail, Set workplane: settings, no undo step. */
     setMeshing(patch) { meshing = { ...meshing, ...patch }; },
     placeWorkplane(at, turned = [0, 0, 0, 1]) { position.fromArray(at); orientation.fromArray(turned); },
     open: file => page.session.restore(file),
     /** What the page has now; and what its autosave and Save write of them. */
-    now: () => ({ scene: scene.name, units: environment.units, detail: [meshing.resolution, meshing.decimation],
+    now: () => ({ scene: scene.name, detail: [meshing.resolution, meshing.decimation],
       workplane: [rounded(position.toArray()), rounded(orientation.toArray())] }),
     saved: () => page.session.capture().extras,
   };
 }
+// (`units`, as a file from before Esper was millimetres may hold: left aside.)
 const fileOf = (name, units, [resolution, decimation], [at, turned]) => ({ scene: { name }, extras: { units, meshing: { resolution, decimation }, workplane: { position: at, orientation: turned } } });
-const MINE = { units: 'mm', detail: [2, 0], workplane: [[0, 0, 0], [0, 0, 0, 1]] };
+const MINE = { detail: [2, 0], workplane: [[0, 0, 0], [0, 0, 0, 1]] };
 const TILTED = [[5, 1, 0], [0, 0, 0.707107, 0.707107]];
 
-test('Undo after opening a project brings back the units, the mesh detail and the workplane there were before it, and Redo the file\'s', async () => {
+test('Undo after opening a project brings back the mesh detail and the workplane there were before it, and Redo the file\'s', async () => {
   const page = openingPage();
   page.edit('my pot, thrown');
-  // Opened by mistake: a file saved in cm, at Very high, its workplane raised and turned.
+  // Opened by mistake: a file saved in cm before Esper was millimetres, at Very high, its workplane raised and turned.
   await page.open(fileOf('the opened file', 'cm', [4, 0.3], TILTED));
-  const FILE = { units: 'cm', detail: [4, 0.3], workplane: TILTED };
+  const FILE = { detail: [4, 0.3], workplane: TILTED };
   assert.deepEqual(page.now(), { scene: 'the opened file', ...FILE }, 'opened: the file\'s');
   page.history.undo();
-  assert.deepEqual(page.now(), { scene: 'my pot, thrown', ...MINE }, 'the opening undone: my pot, in mm, at Medium, on the floor');
-  assert.deepEqual(page.saved(), { workplane: { position: [0, 0, 0], orientation: [0, 0, 0, 1] }, meshing: { resolution: 2, decimation: 0 }, units: 'mm', images: undefined, hiddenRule: 1 },
+  assert.deepEqual(page.now(), { scene: 'my pot, thrown', ...MINE }, 'the opening undone: my pot, at Medium, on the floor');
+  assert.deepEqual(page.saved(), { workplane: { position: [0, 0, 0], orientation: [0, 0, 0, 1] }, meshing: { resolution: 2, decimation: 0 }, images: undefined, hiddenRule: 1 },
     'and so are the autosave and Save');
   page.history.undo();
   assert.deepEqual(page.now(), { scene: 'my pot', ...MINE }, 'an undo within my own work leaves them');
   page.history.redo(); page.history.redo();
   assert.deepEqual(page.now(), { scene: 'the opened file', ...FILE }, 'redone: the file\'s again');
-  // Within the opened project, the units changed, an edit made and the detail changed: Undo back past the
+  // Within the opened project, an edit made and the detail changed: Undo back past the
   // opening, and Redo, bring each side's back as it was left.
-  page.setUnits('m');
   page.edit('the opened file, trimmed');
   page.setMeshing({ resolution: 3 });
   page.history.undo();
-  assert.deepEqual(page.now(), { scene: 'the opened file', ...FILE, units: 'm', detail: [3, 0.3] }, 'an undo within the opened project leaves them');
+  assert.deepEqual(page.now(), { scene: 'the opened file', ...FILE, detail: [3, 0.3] }, 'an undo within the opened project leaves them');
   page.history.undo();
   assert.deepEqual(page.now(), { scene: 'my pot, thrown', ...MINE });
   page.history.redo();
-  assert.deepEqual(page.now(), { scene: 'the opened file', ...FILE, units: 'm', detail: [3, 0.3] }, 'redone: as the opened project was left');
+  assert.deepEqual(page.now(), { scene: 'the opened file', ...FILE, detail: [3, 0.3] }, 'redone: as the opened project was left');
   // Undone again, and another project opened in its place: its undo brings back mine, and its redo its own.
   page.history.undo();
   await page.open(fileOf('another file', 'in', [1, 0], [[0, 2, 0], [0, 0, 0, 1]]));
-  const ANOTHER = { units: 'in', detail: [1, 0], workplane: [[0, 2, 0], [0, 0, 0, 1]] };
+  const ANOTHER = { detail: [1, 0], workplane: [[0, 2, 0], [0, 0, 0, 1]] };
   assert.deepEqual(page.now(), { scene: 'another file', ...ANOTHER });
   assert.equal(page.history.canRedo, false, 'the first file\'s redo is gone');
   page.history.undo();
@@ -292,17 +291,17 @@ test('Undo after opening a project brings back the units, the mesh detail and th
   assert.deepEqual(page.now(), { scene: 'another file', ...ANOTHER });
 });
 
-test('Within one project, Undo and Redo leave the units, the mesh detail and the workplane as they were last set: they are settings, not edits', async () => {
+test('Within one project, Undo and Redo leave the mesh detail and the workplane as they were last set: they are settings, not edits', async () => {
   const page = openingPage();
   page.edit('my pot, thrown');
-  page.setUnits('in'); page.setMeshing({ resolution: 3, decimation: 0.2 }); page.placeWorkplane([0, 4, 0]);
+  page.setMeshing({ resolution: 3, decimation: 0.2 }); page.placeWorkplane([0, 4, 0]);
   page.edit('my pot, trimmed');
-  const SET = { units: 'in', detail: [3, 0.2], workplane: [[0, 4, 0], [0, 0, 0, 1]] };
+  const SET = { detail: [3, 0.2], workplane: [[0, 4, 0], [0, 0, 0, 1]] };
   page.history.undo(); page.history.undo();
   assert.deepEqual(page.now(), { scene: 'my pot', ...SET });
   page.history.redo(); page.history.redo();
   assert.deepEqual(page.now(), { scene: 'my pot, trimmed', ...SET });
-  // A file from before the units, the detail and the workplane were saved leaves them as they are; undone, too.
+  // A file from before the detail and the workplane were saved leaves them as they are; undone, too.
   await page.open({ scene: { name: 'an old file' }, extras: {} });
   assert.deepEqual(page.now(), { scene: 'an old file', ...SET });
   page.history.undo();

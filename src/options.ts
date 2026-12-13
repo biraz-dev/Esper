@@ -120,10 +120,10 @@ export function createOptions(options: Options) {
         <small title="Presets rebuild from your original mesh and choose suitable RAM headroom. Fine allows 2048 MB; Extra fine and Finest allow 4096 MB. Finest is for thin parts such as fingers: its display texture is about twice Extra fine's, and a bulky form cannot have it. The browser also uses memory outside this estimate.">Higher detail keeps smaller features. Extra RAM alone does not add detail.</small>
         <details id="volume-advanced"><summary>Advanced</summary>
           <div class="option-fields">
-            <label>Detail cell size <input id="volume-voxel-size" type="number" min="0.00001" max="100000" step="any" aria-label="Volume source voxel size"></label>
+            <label>Detail cell size <input id="volume-voxel-size" type="number" data-step="0.1" min="0.00001" max="100000" step="any" aria-label="Volume source voxel size"></label>
             <label>Surface band (cells) <input id="volume-band-voxels" type="number" min="2" max="16" step="1" aria-label="Volume narrow band voxels"></label>
-            <label>Viewport cell size <input id="volume-preview-voxel-size" type="number" min="0.00001" max="100000" step="any" aria-label="Volume preview voxel size"></label>
-            <label>Export cell size <input id="volume-export-voxel-size" type="number" min="0.00001" max="100000" step="any" aria-label="Volume export voxel size"></label>
+            <label>Viewport cell size <input id="volume-preview-voxel-size" type="number" data-step="0.1" min="0.00001" max="100000" step="any" aria-label="Volume preview voxel size"></label>
+            <label>Export cell size <input id="volume-export-voxel-size" type="number" data-step="0.1" min="0.00001" max="100000" step="any" aria-label="Volume export voxel size"></label>
             <small>Smaller cells keep finer features. Sizes use the original mesh's local units. Viewport/export cells cannot be smaller than stored detail cells. Surface band controls distance stored around the surface; it does not set smoothness.</small>
           </div>
         </details>
@@ -147,7 +147,7 @@ export function createOptions(options: Options) {
           </div>
           <label id="panel-key-label">Key size <input id="panel-key" type="number" min="0.00001" max="1000" step="any" data-quantity="length" aria-label="Panel key size"></label>
           <label id="panel-spacing-label">Key spacing <input id="panel-spacing" type="number" min="0.00001" max="1000" step="any" data-quantity="length" aria-label="Panel key spacing"></label>
-          <label id="panel-clearance-label">Fit clearance <input id="panel-clearance" type="number" min="0" max="1000" step="any" data-quantity="length" aria-label="Panel fit clearance"></label>
+          <label id="panel-clearance-label">Fit clearance <input id="panel-clearance" type="number" data-step="0.1" min="0" max="1000" step="any" data-quantity="length" aria-label="Panel fit clearance"></label>
           <button id="make-panels" type="button" title="Cut the form into pieces along every Panel cut, each its own mesh to print; one Undo brings the form back">Make Panels</button>
           <small id="panel-hint">The cut is the plane through the plus, across its green arm: move and rotate it to place it. Keys stand out of the piece below the plane (its arm points up).</small>
         </div>

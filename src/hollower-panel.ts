@@ -3,7 +3,6 @@ import './hollower.css';
 import { createHollower, type HollowInner } from './hollower-client';
 import { formatLength, positionOfThickness, RANGE, simplicityRadius, thicknessAt, thicknessRange, wallColour, type HollowInfo, type ThicknessRange } from './hollower';
 import { describePrintReport } from './print-check';
-import type { SceneUnits } from './settings-math';
 import { trianglesSTL } from './stl';
 import { boxHoldsPage } from './box-presses';
 
@@ -37,7 +36,6 @@ export type HollowerHost = {
   download(data: DataView<ArrayBuffer>): void;
   matcap(): THREE.Texture | null;
   background(): THREE.Color | THREE.Texture | null;
-  units(): SceneUnits;
   /** A line in the status bar, after the Hollower closes. */
   report?(text: string): void;
   /** Lets materials clip (the cut view) while the Hollower shows. */
@@ -63,7 +61,7 @@ export function createHollowerPanel(host: HollowerHost) {
       <p class="hw-size" id="hw-size"></p>
       <div class="hw-controls" id="hw-controls" hidden>
         <label for="hw-thickness">Wall</label>
-        <span class="hw-field"><input id="hw-thickness" type="number" data-quantity="length" step="0.5" aria-label="Wall thickness"><span id="hw-unit"></span></span>
+        <span class="hw-field"><input id="hw-thickness" type="number" data-quantity="length" data-step="0.5" step="0.5" aria-label="Wall thickness"><span id="hw-unit"></span></span>
         <input id="hw-thickness-slider" type="range" min="0" max="${RANGE}" step="1" value="0" aria-label="Wall thickness" title="Thicker to the right">
         <label for="hw-simplicity">Simplicity</label><span id="hw-simplicity-value">0%</span>
         <input id="hw-simplicity" type="range" min="0" max="100" step="1" value="0" aria-label="Simplicity" title="A simpler inner surface to the right">
@@ -141,8 +139,9 @@ export function createHollowerPanel(host: HollowerHost) {
     report.textContent = text;
     if (detail) { const small = document.createElement('small'); small.textContent = detail; report.append(small); }
   }
-  const units = () => host.units() === 'units' ? 'units' : host.units();
-  const length = (value: number) => formatLength(value, units());
+  // (Esper is millimetres.)
+  const units = () => 'mm';
+  const length = (value: number) => formatLength(value);
   // Bake and export take the settled (full detail) surface for the values shown.
   function syncButtons() {
     const s = session, shown = s?.shown;
@@ -382,9 +381,7 @@ export function createHollowerPanel(host: HollowerHost) {
         : '. Its surface itself is not print ready, so neither will its hollow be: Repair Mesh or Convert to SDF first.';
       const extent = info.max.map((v, k) => v - info.min[k]);
       const sized = `${extent.map(v => Number(v.toPrecision(4)).toLocaleString()).join(' × ')} ${units()}`;
-      size.textContent = host.units() === 'units'
-        ? `Size ${sized}. Scene units are unitless: choose millimetres or inches in Settings so the wall reads true.`
-        : `Size ${sized} · measured every ${length(info.step)}`;
+      size.textContent = `Size ${sized} · measured every ${length(info.step)}`;
       unit.textContent = units();
       thickness.min = String(Number(s.range.min.toPrecision(3))); thickness.max = String(Number(s.range.max.toPrecision(3)));
       thicknessSlider.value = String(positionOfThickness(s.range.initial, s.range));

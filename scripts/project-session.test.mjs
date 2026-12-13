@@ -208,7 +208,7 @@ test('Restore brings back the recovery kept now, though another tab saved it aft
   }, valid, storage);
 });
 
-// A change of the settings a project keeps (its units, its mesh detail: main.ts) is saved for recovery as an
+// A change of the settings a project keeps (its mesh detail: main.ts) is saved for recovery as an
 // edit is, but only once the recovery is this session's own: until then it is the one an earlier visit left,
 // for Restore, and the start-up scene must not be saved over it.
 test('a change of settings before Restore saves no recovery over the one an earlier visit left', async () => {

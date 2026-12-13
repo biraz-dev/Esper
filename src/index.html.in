@@ -336,7 +336,7 @@
         <div class="dialog-actions"><button id="cancel-rename" type="button">Cancel</button><button id="confirm-rename" type="button">Rename</button></div>
       </div>
     </dialog>
-    <footer><span id="status" role="status">Loading Rust geometry…</span><span class="scene-summary"><output id="object-count" aria-label="Object count">Scene loading…</output><span id="scene-units" title="Coordinate labels; changing units does not resize geometry">Units: scene</span></span><output id="transform-info">Q Select · W Move · E Scale · R Rotate</output></footer>
+    <footer><span id="status" role="status">Loading Rust geometry…</span><span class="scene-summary"><output id="object-count" aria-label="Object count">Scene loading…</output><span id="scene-units" title="Esper works in millimetres: every size, export and import. Type other units into a size box with maths: 100 + 10in, +2 ft">Units: mm</span></span><output id="transform-info">Q Select · W Move · E Scale · R Rotate</output></footer>
     <noscript>Enable JavaScript to run the 3D viewport.</noscript>
     <script>
       // Settings saved under the project's earlier name carry over once, before the application reads any.

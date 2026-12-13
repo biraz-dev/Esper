@@ -26,7 +26,7 @@ test('invalid scene metadata and settings reject before reading mesh components'
   for (const mode of ['metadata', 'extras']) {
     const { scene, geometry } = fixture(), reads = countReads(geometry);
     if (mode === 'metadata') scene.objects[0].name = null;
-    assert.throws(() => encodeProject(scene, mode === 'extras' ? { units: 'invalid' } : {}), /object name|scene units/);
+    assert.throws(() => encodeProject(scene, mode === 'extras' ? { meshing: { resolution: 'invalid', decimation: 0 } } : {}), /object name|resolution/);
     assert.equal(reads(), 0, mode); geometry.dispose();
   }
 });
@@ -40,20 +40,20 @@ test('invalid original index rejects before reading or copying position and norm
 
 test('invalid decoded settings reject before base64 buffers are decoded', () => {
   const { scene, geometry } = fixture(), data = JSON.parse(encodeProject(scene));
-  data.extras = { units: 'invalid' };
+  data.extras = { meshing: { resolution: 'invalid', decimation: 0 } };
   const original = globalThis.atob; let calls = 0;
   globalThis.atob = (...args) => { calls++; return original(...args); };
-  try { assert.throws(() => decodeProject(JSON.stringify(data)), /scene units/); assert.equal(calls, 0); }
+  try { assert.throws(() => decodeProject(JSON.stringify(data)), /resolution/); assert.equal(calls, 0); }
   finally { globalThis.atob = original; geometry.dispose(); }
 });
 
 test('early validation preserves the project document format and exact valid geometry bytes', () => {
-  const { scene, geometry } = fixture(), extras = { units: 'mm', meshing: { resolution: 2, decimation: 0 } };
+  const { scene, geometry } = fixture(), extras = { meshing: { resolution: 2, decimation: 0 } };
   const encoded = encodeProject(scene, extras), packed = attribute => Buffer.from(attribute.array.buffer).toString('base64');
   const expected = JSON.stringify({ format: 'esper-project', version: 1,
     scene: { ...scene, objects: scene.objects.map(object => ({ ...object, geometry: 0 })) },
     geometries: [{ positions: packed(geometry.getAttribute('position')), normals: packed(geometry.getAttribute('normal')), index: null, groups: [] }],
-    extras: { meshing: extras.meshing, units: extras.units } });
+    extras: { meshing: extras.meshing } });
   assert.equal(encoded, expected);
   const restored = decodeProject(encoded);
   assert.deepEqual(Array.from(restored.scene.objects[0].geometry.getAttribute('position').array), Array.from(geometry.getAttribute('position').array));

@@ -70,11 +70,13 @@ test('an image of your own that cannot be kept is used for the session, says so,
 
 // Settings' own key, as settings.ts keeps them (that module needs the page to run).
 const SETTINGS_KEY = /const storageKey = '([^']+)'/.exec(readFileSync(new URL('../src/settings.ts', import.meta.url), 'utf8'))[1];
+// The Settings' key before Esper was millimetres, under which an earlier build kept an image of your own too.
+const EARLIER_SETTINGS_KEY = 'esper-environment-v1';
 
 test('an image of your own and the Settings are kept apart: neither wipes the other', async () => {
   const { normalizeSettings } = await load('settings-math');
   // The Settings as settings.ts writes them and reads them back.
-  const mine = normalizeSettings({ units: 'mm', gridExtent: 300, gridSpacing: 10, undoLimit: 300 });
+  const mine = normalizeSettings({ gridExtent: 400, gridSpacing: 10, undoLimit: 300 });
   const settings = () => normalizeSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') ?? {});
   const page = installPage({ stored: { [SETTINGS_KEY]: JSON.stringify(mine) } });
   try {
@@ -83,10 +85,10 @@ test('an image of your own and the Settings are kept apart: neither wipes the ot
     await createEnvironments(() => {}).load(picture('window.hdr', [1, 1, 1]));
     assert.deepEqual(settings(), mine, 'the Settings survive an image of your own');
     // The Settings written (a project opened, a field changed, Reset settings): the image stays.
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...mine, units: 'cm' }));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...mine, gridExtent: 500 }));
     const again = createEnvironments(() => {});
     assert.equal(again.customName, 'window.hdr'); assert.ok(again.get('custom'), 'and lights');
-    assert.equal(settings().units, 'cm');
+    assert.equal(settings().gridExtent, 500);
   } finally { page.remove(); }
   // An image with no room to be kept takes nothing else with it.
   const text = JSON.stringify(mine), full = installPage({ stored: { [SETTINGS_KEY]: text }, quota: SETTINGS_KEY.length + text.length + 100 });
@@ -103,26 +105,28 @@ test('an image of your own kept under the Settings\' key by an earlier build is 
   const width = 64, height = 32, data = new Float32Array(width * height * 3).fill(1);
   // As that build kept it: its name and its panorama, in base64, under the Settings' key.
   const record = JSON.stringify({ name: 'old.hdr', hdr: Buffer.from(encodeRGBE({ width, height, data })).toString('base64') });
-  const page = installPage({ stored: { [SETTINGS_KEY]: record } });
+  const page = installPage({ stored: { [EARLIER_SETTINGS_KEY]: record } });
   try {
     const { createEnvironments } = await load('environments');
     const environments = createEnvironments(() => {});
     assert.equal(environments.customName, 'old.hdr'); assert.ok(environments.get('custom'));
     assert.equal(page.store.get(KEY), record, 'the same record, under its own key');
-    assert.equal(page.store.has(SETTINGS_KEY), false, 'the Settings\' key left to them');
+    assert.equal(page.store.has(EARLIER_SETTINGS_KEY), false, 'the Settings\' key left to them');
     // The Settings written: the image is still kept, and the Settings too.
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ units: 'mm' }));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ gridExtent: 400 }));
     const again = createEnvironments(() => {});
     assert.equal(again.customName, 'old.hdr'); assert.ok(again.get('custom'));
-    assert.equal(page.store.get(SETTINGS_KEY), JSON.stringify({ units: 'mm' }));
+    assert.equal(page.store.get(SETTINGS_KEY), JSON.stringify({ gridExtent: 400 }));
   } finally { page.remove(); }
-  // Settings under their key are left where they are, as they are.
-  const settings = JSON.stringify({ units: 'cm', gridExtent: 40 }), plain = installPage({ stored: { [SETTINGS_KEY]: settings } });
-  try {
-    const { createEnvironments } = await load('environments');
-    assert.equal(createEnvironments(() => {}).customName, null);
-    assert.deepEqual([...plain.store], [[SETTINGS_KEY, settings]]);
-  } finally { plain.remove(); }
+  // Settings under their keys are left where they are, as they are.
+  for (const key of [EARLIER_SETTINGS_KEY, SETTINGS_KEY]) {
+    const settings = JSON.stringify({ units: 'cm', gridExtent: 40 }), plain = installPage({ stored: { [key]: settings } });
+    try {
+      const { createEnvironments } = await load('environments');
+      assert.equal(createEnvironments(() => {}).customName, null);
+      assert.deepEqual([...plain.store], [[key, settings]]);
+    } finally { plain.remove(); }
+  }
 });
 
 // Reading an environment (src/environment-read.ts): one function, run on a

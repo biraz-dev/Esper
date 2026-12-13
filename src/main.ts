@@ -376,7 +376,7 @@ async function main() {
   // A shape too thin to mesh beside a converted form is refused by id and
   // length; whoever asked (Export STL, the Hollower, Mesh Master, Bake SDF,
   // the mesh display) is told in its name and the scene's units (thin-shape.ts).
-  const nameOf = (id: string) => objects.find(object => object.uuid === id)?.name, sceneLength = (value: number) => formatLength(value, environment.units);
+  const nameOf = (id: string) => objects.find(object => object.uuid === id)?.name, sceneLength = (value: number) => formatLength(value);
   const runSDF = sdfWorker.run.bind(sdfWorker);
   sdfWorker.run = (job, key, progress) => runSDF(job, key, progress).catch(error => { throw thinShapeSaid(error, nameOf, sceneLength); });
   // Converted meshes' textures for the GPU display and drag preview
@@ -854,15 +854,15 @@ async function main() {
   // the scene is: `project`, below.)
   type HistoryState = SceneState & { board: BoardHistory | null; references: Readonly<References> | null; matrix: MatrixPins; project: number };
   let history: ReturnType<typeof createHistory<HistoryState>> | null = null;
-  // The units, the mesh detail and the workplane are settings, not edits: an undo leaves them as they were last set.
+  // The mesh detail and the workplane are settings, not edits: an undo leaves them as they were last set.
   // But opening a project (Open, Restore, an earlier version) brings the file's with its scene, in one undo step: an
   // undo or a redo across an opening brings back those of the project on the other side, as they were when it was
   // left. (`project`: the one the scene is, each opening a new one; `projects`: how many have been opened.)
   let project = 0, projects = 0;
-  const projectSettings = new Map<number, { units: EnvironmentSettings['units']; meshing: { resolution: number; decimation: number }; workplane: { position: number[]; orientation: number[] } }>();
+  const projectSettings = new Map<number, { meshing: { resolution: number; decimation: number }; workplane: { position: number[]; orientation: number[] } }>();
   function leaveProject() {
     const { resolution, decimation } = sdf.meshing;
-    const left = { units: environment.units, meshing: { resolution, decimation }, workplane: { position: workplane.position.toArray(), orientation: workplane.orientation.toArray() } };
+    const left = { meshing: { resolution, decimation }, workplane: { position: workplane.position.toArray(), orientation: workplane.orientation.toArray() } };
     projectSettings.set(project, left); return left;
   }
   function enterProject(id: number) {
@@ -870,7 +870,6 @@ async function main() {
     project = id;
     if (!kept) return;
     if (JSON.stringify(kept.workplane) !== JSON.stringify(left.workplane)) workplane.restore(kept.workplane.position, kept.workplane.orientation);
-    if (kept.units !== left.units) settings.setState({ units: kept.units });
     sdf.setMeshing(kept.meshing);
   }
   // Matrix's pulls the user has turned (matrix-pins.ts): the scene's, with
@@ -1506,7 +1505,7 @@ async function main() {
   function shellCommand() {
     const done = shellSelection();
     if ('refused' in done) { report(`Shell · ${done.refused}`); return; }
-    report(`Shell · ${done.group.name} hollows its SDFs to a ${formatLength(done.group.userData.sdf.wall, environment.units)} wall · the Inspector sets it; a shape set to Subtract opens it`);
+    report(`Shell · ${done.group.name} hollows its SDFs to a ${formatLength(done.group.userData.sdf.wall)} wall · the Inspector sets it; a shape set to Subtract opens it`);
   }
   // A Panel cut (a null set to Panel, sdf-scope.ts) through the middle of
   // the selected SDFs (or the scene's), level with the workplane, its square
@@ -1686,7 +1685,7 @@ async function main() {
         return;
       }
       const parts = sdfAddingParts(matrixParts(), objects);
-      const bounds = sdfSolidBounds(parts), mm = MILLIMETRES[environment.units] || 0;
+      const bounds = sdfSolidBounds(parts);
       // (With the mother mould's halves, the pieces and halves together at the size the halves were cut and checked for
       // the printer at, the press's (pick 51): the preview refuses them only where Stats' size basis changed meanwhile
       // and the halves would be cut otherwise at the size it gives now.)
@@ -1694,8 +1693,8 @@ async function main() {
       // (Named for the form: the one group its shapes are all in, or its one shape; otherwise "Form".)
       const roots = [...new Set(parts.map(mesh => { let root: ModelMesh = mesh; for (let up = parentOf(root, objects) as ModelMesh | null; up; up = parentOf(up, objects) as ModelMesh | null) root = up; return root; }))];
       const form = roots.length === 1 ? roots[0].name : 'Form';
-      // (Clear of the form by a wall's thickness: 25 mm, or an eighth of the form's size in a scene without units.)
-      const gap = mm > 0 ? 25 * mm : Math.max(...bounds.getSize(new THREE.Vector3()).toArray()) / 8 || 1;
+      // (Clear of the form by a wall's thickness: 25 mm.)
+      const gap = 25;
       // (Pressed again, past those of the sets already made from this form that stand in its way, each where it stands
       // now, clear of each by the same gap (pick 44): a set is known by its group's name, as keptSet names it; hidden, it
       // still counts. A group with no pieces under it, only groups or nothing (its pieces deleted, the group kept),
@@ -1739,7 +1738,7 @@ async function main() {
       });
       makeWaiting = false;
       if ('refused' in added) { for (const piece of set.pieces) piece.geometry.dispose(); report(`Make blocks · ${added.refused}`); return; }
-      report(keptSaid(set, made, environment.units, (performance.now() - started) / 1000));
+      report(keptSaid(set, made, 'mm', (performance.now() - started) / 1000));
     } catch (error) {
       makeWaiting = false;
       const message = error instanceof Error ? error.message.replace(/^Matrix: /, '') : String(error);
@@ -2098,7 +2097,7 @@ async function main() {
       // Finer where detailed: how much of the form it meshed finer (rust/src/adaptive.rs).
       const refined = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).refined ?? []].flat() : []);
       const finerNote = refined.length ? ` · Finer where detailed: ${refined.reduce((sum, r) => sum + r.cells, 0).toLocaleString()} cells meshed twice as finely, ${refined.reduce((sum, r) => sum + r.before, 0).toLocaleString()} triangles became ${refined.reduce((sum, r) => sum + r.after, 0).toLocaleString()}` : '';
-      status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl${coarsened > 1
+      status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${coarsened > 1
         ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
           : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${softenedNote(softened, nameOf, sceneLength)}${finerNote}`;
     } catch (error) {
@@ -2297,15 +2296,15 @@ async function main() {
       cutters = cuttersNear(subject.spared.filter(cutter => !options.bakedIn?.includes(cutter)), geometry.boundingBox!);
       geometry.translate(-centre.x, -centre.y, -centre.z); mesh.position.copy(centre); mesh.updateMatrixWorld();
       geometry.computeVertexNormals(); geometry.computeBoundingBox(); geometry.computeBoundingSphere();
-      const extent = geometry.boundingBox!.getSize(new THREE.Vector3()).toArray(), asked = options.wall ?? 0, units = environment.units;
+      const extent = geometry.boundingBox!.getSize(new THREE.Vector3()).toArray(), asked = options.wall ?? 0;
       ({ voxel, lowered } = bakeVoxelSize(extent, subject.held?.voxel, asked));
       const walled = bakeWall(asked, voxel, options.deepest);
       if (!walled) {
-        const deep = formatLength(options.deepest!, units), floor = BAKE_WALL_VOXELS * voxel;
+        const deep = formatLength(options.deepest!), floor = BAKE_WALL_VOXELS * voxel;
         throw refusedBake(asked < floor
-          ? `the form is ${deep} deep at most, and the thinnest wall this detail holds is ${formatLength(floor, units)} (two voxels): no cavity would be left inside it. `
+          ? `the form is ${deep} deep at most, and the thinnest wall this detail holds is ${formatLength(floor)} (two voxels): no cavity would be left inside it. `
             + 'Bake SDF in command search bakes it solid; a finer Detail in the Inspector then takes a thinner wall'
-          : `the form is ${deep} deep at most: a wall of ${formatLength(asked, units)} leaves no cavity its voxels can hold. A thinner wall leaves one`);
+          : `the form is ${deep} deep at most: a wall of ${formatLength(asked)} leaves no cavity its voxels can hold. A thinner wall leaves one`);
       }
       ({ wall, raised } = walled);
       if (sdfDisplayOn()) volumeTextures.prepare(volumeSourcePositions(mesh));
@@ -2343,13 +2342,13 @@ async function main() {
   // What a bake did, in one line, what is unusual first: the status bar
   // cuts a long line short (about 190 characters fit a laptop's window).
   function bakeLine({ mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn, coarse, subject }: Baked) {
-    const units = environment.units, exact = (value: number) => `${Number(value.toPrecision(3)).toLocaleString(undefined, { maximumSignificantDigits: 3 })} ${units}`;
+    const exact = (value: number) => `${Number(value.toPrecision(3)).toLocaleString(undefined, { maximumSignificantDigits: 3 })} mm`;
     const held = subject.held, cut = `cut${cutters.length === 1 ? 's' : ''} it`;
     const first = [
       // (A mesh was cut by nothing: the SDF made of it is.)
       bakedIn.length ? `Cut${bakedIn.length === 1 ? '' : 's'} of ${listed(bakedIn)} baked in` : '',
       cutters.length ? `${listed(cutters)} ${subject.sources.length ? `still ${cut}` : `${cut} now`}` : '',
-      raised ? `Wall raised to ${formatLength(wall, units)}: two voxels, the thinnest this detail holds` : '',
+      raised ? `Wall raised to ${formatLength(wall)}: two voxels, the thinnest this detail holds` : '',
       // (The finest one grid of the whole form can be: bakeVoxelSize.)
       lowered && held ? `Detail lowered to voxels of ${exact(voxel)} (${held.name} holds ${exact(held.voxel)})` : '',
       subject.walled ? 'Its wall is now part of the form' : '',
@@ -2359,7 +2358,7 @@ async function main() {
     const preset = VOLUME_DETAIL_PRESETS.find(entry => entry.id === volumeDetailId(Math.max(box.x, box.y, box.z), normalizeVolumeSettings(mesh.userData.volume)));
     // (Hidden by an earlier edit, the Hollower's Bake mesh: this one's Undo leaves them hidden.)
     return [...first, `Bake SDF · ${mesh.name}`, ...(group ? [hid ? `originals hidden in "${group.name}" (Undo restores)` : `originals already hidden in "${group.name}"`] : []),
-      wall ? `${formatLength(wall, units)} wall` : 'solid', preset?.label ?? `voxels of ${exact(voxel)}`, 'Wall and Detail: Inspector'].join(' · ');
+      wall ? `${formatLength(wall)} wall` : 'solid', preset?.label ?? `voxels of ${exact(voxel)}`, 'Wall and Detail: Inspector'].join(' · ');
   }
   // Why the Bake SDF command cannot take a form, by what it holds, before
   // anything is meshed; null when it can. (The Hollower shows a form first,
@@ -2477,7 +2476,6 @@ async function main() {
     },
     cancelBake,
     report,
-    units: () => environment.units,
     clipping: on => { renderer.localClippingEnabled = on; },
   });
   document.querySelector<HTMLButtonElement>('#hollower')!.onclick = () => { void hollower.open(); };
@@ -3108,12 +3106,12 @@ async function main() {
   channels = createChannels({ getTargets: () => componentTargets().length ? componentTargets() : selected,
     getObjects: () => objects, onStart: beginTransform,
     onChange: () => { applyComponents(); modifiers.update(); tools.sync(); syncPaletteSoon(); }, onEnd: endTransform,
-    isBusy: () => isInteracting() || placementActive(), units: () => environment.units,
+    isBusy: () => isInteracting() || placementActive(),
     // Shift+middle-drag on a channel scrubs a copy, as Shift+drag on a handle does.
     duplicate: () => duplicateForDrag(false),
     abandonDuplicate: duplicate => abandonDuplicate(duplicate as NonNullable<ReturnType<typeof duplicateForDrag>>) });
   // Every number field takes arithmetic, units and relative changes.
-  upgradeNumberInputs(document, () => environment.units);
+  upgradeNumberInputs(document);
   objectOptions = createOptions({ getSelected: () => selected, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => history?.begin(),
     onChange: (mesh, patch) => {
       if (mesh.userData.kind === 'radial') mesh.userData.radial = normalizeRadial({ ...mesh.userData.radial, ...patch });
@@ -3231,10 +3229,6 @@ async function main() {
     }
     if (!settingsApplied || previous.cameraNear !== state.cameraNear || previous.cameraFar !== state.cameraFar) view.setClipping(state.cameraNear, state.cameraFar);
     history?.setLimit(state.undoLimit); settingsApplied = true;
-    document.querySelector('#scene-units')!.textContent = `Units: ${state.units === 'units' ? 'scene' : state.units}`;
-    // (Of these settings the project keeps only the units: a change of them is saved for recovery as an edit is,
-    // or Restore would bring back the units before it. Only once the recovery is this session's: project-session.ts.)
-    if (previous.units !== state.units) projectSession?.scheduleSettingRecovery();
   }
   applySettings(settings.state);
   meshingBusy = () => hasActiveGesture() || sliderDragging();
@@ -3267,13 +3261,12 @@ async function main() {
     isBusy: () => sceneBusy || hasActiveGesture(),
   });
   projectSession = createProjectSession({
-    capture: () => ({ scene: captureScene(), extras: { workplane: { position: workplane.position.toArray(), orientation: workplane.orientation.toArray() }, meshing: sdf.meshing, units: environment.units, images: boards?.extras(), hiddenRule: 1,
+    capture: () => ({ scene: captureScene(), extras: { workplane: { position: workplane.position.toArray(), orientation: workplane.orientation.toArray() }, meshing: sdf.meshing, images: boards?.extras(), hiddenRule: 1,
       ...(hasPins(matrixPins) ? { matrix: normalizePins(matrixPins) } : {}) } }),
     restore: async document => {
       // (A project of its own: an undo across this opening brings back the settings of the one it replaces.)
       history?.begin(); leaveProject(); project = ++projects; restoreScene(document.scene);
       if (document.extras.workplane) workplane.restore(document.extras.workplane.position, document.extras.workplane.orientation);
-      if (document.extras.units) settings.setState({ units: document.extras.units });
       if (document.extras.meshing) sdf.setMeshing(document.extras.meshing);
       boards?.restore(document.extras.images);
       matrixPins = normalizePins(document.extras.matrix); matrixPinsChanged(true);
@@ -3332,8 +3325,6 @@ async function main() {
   let matrixRunner: ReturnType<typeof createSDFWorker> | null = null;
   // (As the display draws: Add shapes isolated out are left out, cutters, and a cutting group's shapes, still cut: sdfFormParts.)
   const matrixParts = () => sdfFormParts(objects);
-  // (Unitless: 0, and the worker takes the form as 200 mm across.)
-  const MILLIMETRES: Record<string, number> = { mm: 1, cm: .1, m: .001, in: 1 / 25.4, units: 0 };
   const matrixPreview = createMatrixPreview({
     runner: {
       // (Its worker's own helpers, as many as Settings → Performance gives the mesher: they share each check.)
@@ -3350,9 +3341,10 @@ async function main() {
     },
     // (With none of the form's shapes on view: whether they are hidden or isolated out of view, for the line.)
     outOfView: () => sdfFormOutOfView(objects),
-    signature: () => `${sdfFormSignature(matrixParts(), objects)}#${JSON.stringify(sdf.meshing)}#${environment.units}`,
-    millimetre: () => MILLIMETRES[environment.units] ?? 1,
-    units: () => environment.units,
+    signature: () => `${sdfFormSignature(matrixParts(), objects)}#${JSON.stringify(sdf.meshing)}`,
+    // (Esper is millimetres: a scene unit is a millimetre.)
+    millimetre: () => 1,
+    units: () => 'mm',
     detail: () => matrixCheck.detail,
     seams: () => matrixCheck.seams,
     joggle: () => matrixCheck.joggle,
@@ -3930,7 +3922,7 @@ async function main() {
   // What Stats → Display says of Matrix's look along a pull at each pixel (the View panel's tick; sdf-raymarch.ts matrixHeld).
   const MATRIX_RAY_SAID: Record<string, string> = { ready: ', the piece that is out looked along at each pixel',
     waiting: ', its look at each pixel being got ready (the check\'s cells meanwhile)', unavailable: ', its look at each pixel not to be had here (the check\'s cells)' };
-  const hud = createHUD({ viewport, button: document.querySelector<HTMLButtonElement>('#hud-toggle')!, units: () => environment.units,
+  const hud = createHUD({ viewport, button: document.querySelector<HTMLButtonElement>('#hud-toggle')!,
     // (The size basis changed: the Matrix line says the mother mould's size at the mould's size, so it is said again.)
     basisChanged: () => matrixPreview.sizeChanged(),
     models: () => objects.filter(mesh => mesh.visible && isObjectVisible(mesh, objects) && !isLocator(mesh) && !isModifier(mesh) && mesh.userData.kind !== 'null'),

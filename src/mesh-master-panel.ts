@@ -41,7 +41,7 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
       <div class="mm-target" id="mm-target" hidden>
         <label for="mm-count">Triangles</label><input id="mm-count" type="number" min="4" step="1" aria-label="Target triangles">
         <input id="mm-slider" type="range" min="0" max="${RANGE}" step="1" value="0" aria-label="Fewer triangles" title="Fewer triangles to the right">
-        <span id="mm-share"></span><span id="mm-error" title="How far the surface has moved, at most, as the decimation estimates it (scene units)"></span>
+        <span id="mm-share"></span><span id="mm-error" title="How far the surface has moved, at most, as the decimation estimates it (millimetres)"></span>
       </div>
       <p class="mm-report" id="mm-report" data-state="busy" role="status"></p>
       <label class="check"><input id="mm-wire" type="checkbox" checked> Edges</label>
@@ -133,7 +133,7 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
     s.step = step;
     count.value = String(p.counts[step]);
     share.textContent = `${(100 * p.counts[step] / most).toFixed(p.counts[step] < most / 100 ? 2 : 1)}% of ${number(most)}`;
-    error.textContent = `Moved ≤ ${p.errors[step].toPrecision(2)}`;
+    error.textContent = `Moved ≤ ${p.errors[step].toPrecision(2)} mm`;
     void fetchStep(step);
     if (settle) void checkStep(step);
     else if (s.checked?.step !== step) { setReport('busy', 'Let go to check it for printing.'); syncButtons(); }

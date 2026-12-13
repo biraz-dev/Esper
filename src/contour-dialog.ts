@@ -14,7 +14,7 @@ export function createContourDialog(options: { onCreate: (settings: ContourOptio
       <option value="extrusion">Solid extrusion</option><option value="cutter">Cookie cutter (wall)</option></select></label>
     <label>Height <input id="contour-height" type="number" min="0.000001" max="1000000" step="0.1" aria-label="Contour height"></label>
     <label id="contour-wall-label">Wall <input id="contour-wall" type="number" min="0.000001" max="1000000" step="0.01" aria-label="Cookie cutter wall" title="Grows outward from the outline, so the inside fits snugly around the form"></label>
-    <label>Offset <input id="contour-offset" type="number" min="-1000000" max="1000000" step="0.01" aria-label="Contour offset" title="Grow (positive) or shrink (negative) the outline, e.g. for clearance"></label>
+    <label>Offset <input id="contour-offset" type="number" min="-1000000" max="1000000" step="0.01" data-step="0.1" aria-label="Contour offset" title="Grow (positive) or shrink (negative) the outline, e.g. for clearance"></label>
     <label>Detail <select id="contour-detail" aria-label="Contour detail">
       <option value="200">Draft</option><option value="400">Fine</option><option value="800">Finest</option></select></label>
     <p id="contour-message" role="status"></p>

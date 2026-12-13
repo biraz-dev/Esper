@@ -86,7 +86,7 @@ export function createProjectSession(options: {
     flush = () => { clearTimeout(timer); void run(); };
     timer = window.setTimeout(run, 600);
   }
-  // A change of a setting the project keeps that no edit records (main.ts: the scene units, the mesh detail):
+  // A change of a setting the project keeps that no edit records (main.ts: the mesh detail):
   // saved as an edit is once the recovery is this session's own, or while a save waits (it may have read the
   // scene before the change). Before then, after a reload with Restore offered, it would save the start-up
   // scene over the earlier visit's work.

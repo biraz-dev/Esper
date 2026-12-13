@@ -2284,12 +2284,7 @@ impl<'j> Reader<'_, 'j> {
             out.number(decimation);
             out.raw("}");
         }
-        let units = data.get("units", doc);
-        if !units.undefined() {
-            let units = self.choice(units, &["units", "mm", "cm", "m", "in"], "scene units")?;
-            out.key(&mut first, "units");
-            let _ = write!(out.0, "\"{units}\"");
-        }
+        // (Esper is millimetres: a project keeps no unit. One written before is left out.)
         let images = data.get("images", doc);
         if !images.undefined() && !images.nullish() {
             out.key(&mut first, "images");

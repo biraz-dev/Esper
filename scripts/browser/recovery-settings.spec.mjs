@@ -1,9 +1,9 @@
-import { clickControl, revealControl, selectControl, closeWorkspaceSheets } from './workspace-actions.mjs';
+import { clickControl, revealControl, closeWorkspaceSheets } from './workspace-actions.mjs';
 import { test as base, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
-// The browser recovery keeps the scene units and the mesh detail with the
-// scene (main.ts, the project session's capture). A change of either alone,
+// The browser recovery keeps the mesh detail with the scene (main.ts, the
+// project session's capture; Esper is millimetres, so no unit). A change of it alone,
 // with no edit after it, must still be what Restore recovery brings back
 // after a reload, as an edit is. But only once the recovery is this visit's
 // own: after a reload, until Restore is pressed, it is the earlier visit's
@@ -68,18 +68,16 @@ const changeMeshing = async (page, selector, change) => (await revealControl(pag
   return document.querySelector('#restore-project-recovery').getAttribute('aria-busy');
 }, change);
 
-test('scene units set after the last edit come back with Restore recovery', async ({ page }) => {
+// Esper is millimetres: Settings offers no unit, the footer says so, and a project keeps none.
+test('a scene is in millimetres: no unit to choose, and none kept with the project or its recovery', async ({ page }) => {
   await start(page); await edit(page, 'channel-px', 2); await recoverySaved(page);
-  await selectControl(page, '#settings-units', 'mm');
   await expect(page.locator('#scene-units')).toHaveText('Units: mm');
-  await recoverySaved(page);
-  // (Reloaded, the page's own settings already say mm: Restore must not take them back.)
+  await expect(page.locator('#settings-units')).toHaveCount(0);
   await start(page); await expect(page.locator('#channel-px')).toHaveValue('0');
-  await expect(page.locator('#scene-units')).toHaveText('Units: mm');
   await restoreRecovery(page, () => expect(page.locator('#channel-px')).toHaveValue('2'));
   await expect(page.locator('#scene-units')).toHaveText('Units: mm');
-  await expect(page.locator('#settings-units')).toHaveValue('mm');
-  expect((await savedProject(page)).extras.units).toBe('mm');
+  const saved = await savedProject(page);
+  expect(saved.extras).not.toHaveProperty('units'); expect((await storedRecovery(page)).extras).not.toHaveProperty('units');
 });
 
 test('mesh detail set after the last edit comes back with Restore recovery', async ({ page }) => {
@@ -97,14 +95,11 @@ test('mesh detail set after the last edit comes back with Restore recovery', asy
   expect((await savedProject(page)).extras.meshing.resolution).toBe(1);
 });
 
-test('units and mesh detail changed after a reload, before Restore, leave the work for Restore', async ({ page }) => {
+test('mesh detail changed after a reload, before Restore, leaves the work for Restore', async ({ page }) => {
   await start(page); await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
   await expect(page.locator('#object-count')).toHaveText('2 objects'); await recoverySaved(page);
-  // Reloaded: the start-up scene, with Restore offered. The units and the detail are changed before it is pressed.
+  // Reloaded: the start-up scene, with Restore offered. The detail is changed before it is pressed.
   await start(page); await expect(page.locator('#object-count')).toHaveText('1 object'); await recoverySaved(page);
-  await expect(page.locator('#scene-units')).toHaveText('Units: scene');
-  await selectControl(page, '#settings-units', 'mm');
-  await expect(page.locator('#scene-units')).toHaveText('Units: mm'); await closeWorkspaceSheets(page);
   await expect(page.locator('#sdf-resolution')).toHaveText('Medium');
   await clickControl(page, '#sdf-resolution-down'); await idle(page);
   await expect(page.locator('#sdf-resolution')).toHaveText('Low');
@@ -112,10 +107,9 @@ test('units and mesh detail changed after a reload, before Restore, leave the wo
   await page.waitForTimeout(1500); await recoverySaved(page);
   await restoreRecovery(page, () => expect(page.locator('#object-count')).toHaveText('2 objects'));
   // With the settings it was saved with.
-  await expect(page.locator('#scene-units')).toHaveText('Units: scene');
   await expect(page.locator('#sdf-resolution')).toHaveText('Medium');
   const saved = await savedProject(page);
-  expect(saved.extras.units).toBe('units'); expect(saved.extras.meshing.resolution).toBe(2);
+  expect(saved.extras.meshing.resolution).toBe(2);
 });
 
 test('Fast drag, which a project does not keep, saves no recovery; decimation, which it keeps, does', async ({ page }) => {
