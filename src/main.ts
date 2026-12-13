@@ -103,7 +103,7 @@ import { prepareVolumeConversion } from './volume-conversion';
 import { VOLUME_DETAIL_PRESETS, volumeDetailId } from './volume-quality';
 import { gridCountedAt, gridCounts, heldVolumeGrid, sourceShadedSmooth, sourceSmoothPieces, storedVolumeSettings, volumeCrisp, volumeDescriptor, volumeSourcePositions } from './volume-source';
 import { createVolumeTextures, crispKey } from './volume-textures';
-import { bakeSDFPiece, cutParts, sliceRefusal, sliceSDFAsync, sliceTargets } from './sdf-slice';
+import { bakeSDFPiece, cutParts, sliceLeftOut, sliceRefusal, sliceSDFAsync, sliceTargets } from './sdf-slice';
 import { setupSDFGuide, updateSDFGuide, colorSDFGuide, disposeSDFGuide, syncSDFGuidesShown, setSDFGuideRelease } from './sdf-guide';
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
@@ -1157,6 +1157,8 @@ async function main() {
     workplane.cancel(); finishDrawing();
     const cutter = selected[selected.length - 1];
     const targets = sliceTargets(selected, objects);
+    // (Selected hidden targets beside shown ones take no part, and the line says so.)
+    const leftOut = sliceLeftOut(selected, objects);
     const cutting = cuttingSDFs();
     const constraints = objects.filter(mesh => cutting.has(mesh) && mesh !== cutter && !targets.includes(mesh));
     slicing = true; setSceneBusy(true);
@@ -1188,7 +1190,7 @@ async function main() {
       for (const mesh of pieces) registerObject(mesh, false, mesh.name, false);
       updateObjectCount();
       modifiers.update(); selection.select(pieces); commitEdit();
-      report('Slice · Two independent mesh objects created · Undo restores the editable SDF sources');
+      report(`Slice · Two independent mesh objects created${leftOut ? ` · ${leftOut}` : ''} · Undo restores the editable SDF sources`);
     } catch (error) { report((error as Error)?.name === 'AbortError' ? 'Slice cancelled · Original objects preserved'
       : `Slice: ${error instanceof Error ? error.message : String(error)}`); }
     finally { slicing = false; setSceneBusy(false); }

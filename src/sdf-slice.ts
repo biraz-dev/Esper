@@ -68,9 +68,24 @@ export function sliceRefusal(selected: readonly THREE.Mesh[], objects: THREE.Mes
   const chosen = selected.slice(0, -1);
   if (!chosen.length || chosen.some(mesh => !isObjectHidden(mesh, objects))) return null;
   const names = chosen.map(mesh => hiddenWhere(mesh, objects));
-  const listed = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  const listed = listNames(names);
   return names.length === 1 ? `${listed} is hidden, and hidden shapes take no part · Show it to slice it`
     : `${listed} are hidden, and hidden shapes take no part · Show them to slice them`;
+}
+
+/** The hidden targets a Slice of `selected` (the cutter last) leaves out
+ * beside shown ones, named for the line that says it is done, or null.
+ * Only those selected: with the cutter alone selected the whole scene is
+ * sliced, and the hidden shapes in it are not listed. */
+export function sliceLeftOut(selected: readonly THREE.Mesh[], objects: THREE.Mesh[]): string | null {
+  const names = selected.slice(0, -1).filter(mesh => isObjectHidden(mesh, objects)).map(mesh => hiddenWhere(mesh, objects));
+  if (!names.length) return null;
+  return `${listNames(names)} ${names.length === 1 ? 'is hidden and was' : 'are hidden and were'} left out`;
+}
+
+// "A", "A and B", "A, B and C".
+function listNames(names: string[]): string {
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
 // A hidden object's name, with the closed group that hides it where its own eye is open.

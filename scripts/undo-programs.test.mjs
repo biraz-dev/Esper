@@ -36,7 +36,7 @@ const { applyObjectVisibility, isObjectHidden } = await load('object-visibility'
 const { parentOf, dropFromList } = await load('hierarchy');
 const { isInstance, resolveInstanceSources } = await load('instances');
 const { isSDF, sdfSeed, normalizeSDF } = await load('sdf');
-const { sliceRefusal, sliceTargets } = await load('sdf-slice');
+const { sliceLeftOut, sliceRefusal, sliceTargets } = await load('sdf-slice');
 const { sdfAssemblies } = await load('sdf-scope');
 
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
@@ -110,7 +110,7 @@ function studio({ instances = false } = {}) {
     latticeHandles: null, curveEditor: null, polygonEditor: null, pivotEditor: null,
     updateObjectCount() {}, drawCeramicPins() {}, invalidate() {}, syncPalette: () => meshModifiers.update(), swatch: () => ({}), isInteracting: () => false,
     history: { begin: () => history.begin() }, commitEdit: () => history.commit(),
-    sliceRefusal, sliceTargets, sliceSDFAsync: async () => slices(), sdfAssemblies, normalizeSDF, isObjectHidden, registerObject: register,
+    sliceLeftOut, sliceRefusal, sliceTargets, sliceSDFAsync: async () => slices(), sdfAssemblies, normalizeSDF, isObjectHidden, registerObject: register,
     workplane: { cancel() {} }, finishDrawing() {}, setSceneBusy() {}, report() {}, sdfWorker: null,
   };
   // (The selection as selection.ts keeps it for the scene: which models are chosen, and their guides' colours.)
