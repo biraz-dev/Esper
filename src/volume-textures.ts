@@ -17,7 +17,13 @@ const BYTES_LIMIT = 256 * 1024 * 1024, UNUSED_KEPT = 4;
 const LEAST_TEXELS = 262_144;
 
 type Message = { type: 'result'; id: number; data: VolumeTextureData; parts?: Float32Array; stored?: boolean } | { type: 'error'; id: number; error: string };
-type Entry = { volume?: PreviewVolume; bytes: number; used: number; pending?: { id: number; cap: number; voxel: number }; failed?: number;
+// `near` (an entry's, and a build's): how far outside and inside its surface its near texture holds exact
+// distances, as asked (`widths`); none (0) where it holds them to its band only.
+type Near = readonly [number, number];
+type Build = { cap: number; voxel: number; near: Near };
+type Entry = { volume?: PreviewVolume; near?: Near; bytes: number; used: number; pending?: Build & { id: number }; failed?: number;
+  /** Asked for while another was being built: sent once that one is done (`ask`). */
+  next?: Build & { send: () => void };
   /** Told once nothing is being built for it any more (`built`). */
   waiting?: (() => void)[] };
 
@@ -54,7 +60,8 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
   }
   // Whether `near` is the lattice `volume`'s near texture holds: the same
   // grid's, whose texels do not depend on how far the far texture reaches.
-  const sameNear = (volume: PreviewVolume, near: GridTexture) => volume.nearSpacing === near.spacing && volume.band === near.band
+  const sameNear = (volume: PreviewVolume, near: GridTexture & { reach?: [number, number] }) => volume.nearSpacing === near.spacing && volume.band === near.band
+    && volume.reach?.[0] === near.reach?.[0] && volume.reach?.[1] === near.reach?.[1]
     && near.origin.every((value, axis) => value === volume.nearOrigin.getComponent(axis)) && near.counts.every((count, axis) => count === volume.nearCounts.getComponent(axis));
   // `kept`: the entry's textures so far, where the new near texture would be
   // the one they have: that one stays, and only the far one is sent again.
@@ -64,7 +71,9 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       near: kept?.near ?? texture(entry, near.texels, near.counts, near.channels), far: texture(entry, far.texels, far.counts),
       nearOrigin: new THREE.Vector3(...near.origin), nearSpacing: near.spacing, nearCounts: new THREE.Vector3(...near.counts),
       farOrigin: new THREE.Vector3(...far.origin), farSpacing: far.spacing, farCounts: new THREE.Vector3(...far.counts),
-      band: near.band, threshold: Math.max(0, near.band - near.spacing), cap: far.cap, stride: Math.max(1, Math.round(near.spacing / voxel)),
+      // (Widened, its hand-over is a texel short of the farther of its reaches: the far texture answers alone only past that.)
+      band: near.band, threshold: Math.max(0, Math.max(near.band, ...near.reach ?? []) - near.spacing), cap: far.cap, stride: Math.max(1, Math.round(near.spacing / voxel)),
+      ...(near.reach ? { reach: [...near.reach] as [number, number] } : {}),
       ...(parts?.length ? { parts } : {}),
       ...((kept ? kept.crisp : near.channels === 2) ? { crisp: true } : {}),
     };
@@ -90,9 +99,9 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
     instance.onmessage = ({ data }: MessageEvent<Message>) => {
       const found = [...entries].find(([, entry]) => entry.pending?.id === data.id);
       if (!found) return;
-      const [, entry] = found, { cap, voxel } = entry.pending!;
+      const [, entry] = found, { cap, voxel, near } = entry.pending!;
       entry.pending = undefined;
-      if (data.type === 'error') { entry.failed = cap; console.warn(`Volume display: ${data.error}`); settle(entry); return; }
+      if (data.type === 'error') { entry.failed = cap; entry.next = undefined; console.warn(`Volume display: ${data.error}`); settle(entry); return; }
       if (data.stored) counts.stored++; else counts.built++;
       // Textures that reach farther (a blend or a wall grew) hold the same
       // near texture, at a fine detail many times the far one's size: it is
@@ -100,9 +109,13 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       const kept = entry.volume && sameNear(entry.volume, data.data.near) ? entry.volume : undefined;
       if (kept) kept.far.dispose(); else release(entry);
       // (Its boxes with it: the worker sends none for a near texture it was told the page holds.)
-      entry.volume = upload(entry, data.data, voxel, kept, data.parts ?? kept?.parts);
+      entry.volume = upload(entry, data.data, voxel, kept, data.parts ?? kept?.parts); entry.near = near;
       entry.bytes = data.data.near.texels.byteLength + data.data.far.texels.byteLength;
-      settle(entry); evict(); onReady();
+      // (Those asked for meanwhile are built next; a bake waits for them.)
+      const next = entry.next;
+      entry.next = undefined;
+      if (next) next.send(); else settle(entry);
+      evict(); onReady();
     };
     // A worker that cannot run leaves what it was building to its mesh, and
     // is let go: it answers nothing more, so what is asked for later goes to
@@ -114,7 +127,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       event.preventDefault?.();
       if (instance !== failed) return;
       failed.terminate(); instance = undefined;
-      for (const entry of entries.values()) if (entry.pending) { entry.failed = entry.pending.cap; entry.pending = undefined; settle(entry); }
+      for (const entry of entries.values()) if (entry.pending) { entry.failed = entry.pending.cap; entry.pending = entry.next = undefined; settle(entry); }
     };
     return instance;
   }
@@ -126,6 +139,38 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
   function extent(reach: number, voxel: number, band: number) {
     const needed = Math.max(reach, band + 2 * voxel);
     return { needed: needed * (1 - 1e-9), cap: voxel * 2 ** Math.ceil(Math.log2(needed / voxel)) };
+  }
+  // How far outside and inside its surface a near texture is asked to hold exact distances (`near`, as `get`
+  // takes it), as it is built: none where its band holds them (two texels short of the reach: volume-texture.ts
+  // widen), else rounded up to a quarter of an octave of voxels, so that a little more blend does not build it
+  // again (a power of two cost a sixth more of the build's time for the owner's sculpt).
+  function widths(near: Near | undefined, voxel: number, band: number): Near {
+    const width = (reach: number) => !(reach > 0) || reach + 2 * voxel <= band ? 0 : voxel * 2 ** (Math.ceil(4 * Math.log2(reach / voxel) - 1e-9) / 4);
+    return near ? [width(near[0]), width(near[1])] : [0, 0];
+  }
+  // Whether a near texture built for `held` holds what `asked` asks: as far each way, or farther.
+  const covers = (held: Near | undefined, asked: Near) => asked[0] <= (held?.[0] ?? 0) && asked[1] <= (held?.[1] ?? 0);
+  // Whether `build` holds what is asked: a far texture reaching `cap`, a near one as wide as `wide`.
+  const serves = (build: Build | undefined, cap: number, wide: Near) => !!build && build.cap >= cap && covers(build.near, wide);
+  // Asks the worker for an entry's textures (reaching `cap`, `wide`) unless they are being built: at once, or,
+  // while others are being built for it, once those are done (in place of any asked for meanwhile, which they
+  // cover). One build at a time for each source: a slider dragged across many reaches builds few, and the
+  // worker does not build textures no longer wanted. As far and as wide as those held or being built.
+  function ask(entry: Entry, builder: Worker, grid: Uint8Array, triangles: Float32Array, cap: number, wide: Near, voxel: number, crisp: boolean) {
+    const most = (builds: (Build | undefined)[]): Build => ({ voxel, cap: Math.max(cap, ...builds.map(build => build?.cap ?? 0)),
+      near: [0, 1].map(side => Math.max(wide[side], ...builds.map(build => build?.near[side] ?? 0))) as unknown as Near });
+    const send = (build: Build) => {
+      const id = ++serial;
+      entry.pending = { ...build, id };
+      // (`have`: the near texture held, where it has its boxes, so that the worker need not work them out again.)
+      const held = entry.volume?.parts ? entry.volume : undefined;
+      builder.postMessage({ type: 'build', id, grid, triangles, cap: build.cap, maxCount, ...(build.near[0] || build.near[1] ? { near: build.near } : {}),
+        ...(nearTexels !== undefined ? { nearTexels } : {}), ...(store() ? { store: true } : {}), ...(crisp ? { crisp: true } : {}),
+        ...(held ? { have: { spacing: held.nearSpacing, band: held.band, origin: held.nearOrigin.toArray(), counts: held.nearCounts.toArray() } } : {}) });
+    };
+    if (!entry.pending) { send(most([entry.volume && { cap: entry.volume.cap, voxel, near: entry.near ?? [0, 0] }])); return; }
+    const build = most([entry.next]);
+    entry.next = { ...build, send: () => send(most([build, entry.volume && { cap: entry.volume.cap, voxel, near: entry.near ?? [0, 0] }])) };
   }
   // An entry's textures, about to be drawn.
   function draw(entry: Entry) { entry.used = frame; return entry.volume!; }
@@ -148,25 +193,22 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
      * another grid (before a new detail or band), are drawn; null when it
      * has none. `crisp`: they are built with Crisp edges (volume-texture.ts);
      * such textures are another source to this file, under a `key` of their
-     * own (`crispKey`), so those without stand in while they are built. */
-    get(owner: string, key: string, grid: Uint8Array | undefined, triangles: Float32Array, reach: number, voxel: number, band: number, crisp = false): PreviewVolume | null {
-      const { needed, cap } = extent(reach, voxel, band);
+     * own (`crispKey`), so those without stand in while they are built.
+     * `near`: how far outside and inside its surface its near texture must
+     * hold exact distances (where a group's blends are wide; sdf.ts
+     * volumeReach): textures whose near texture holds them as far stand in
+     * while it is built, and a near texture that holds them farther serves. */
+    get(owner: string, key: string, grid: Uint8Array | undefined, triangles: Float32Array, reach: number, voxel: number, band: number, crisp = false, near?: Near): PreviewVolume | null {
+      const { needed, cap } = extent(reach, voxel, band), wide = widths(near, voxel, band);
       let entry = entries.get(key);
       if (!entry) entries.set(key, entry = { bytes: 0, used: frame });
       entry.used = frame;
-      if (entry.volume && entry.volume.cap >= needed) { shown.set(owner, key); return draw(entry); }
-      if (grid && triangles.length && !(entry.pending && entry.pending.cap >= cap) && !(entry.failed !== undefined && entry.failed >= cap)) {
+      if (entry.volume && entry.volume.cap >= needed && covers(entry.near, wide)) { shown.set(owner, key); return draw(entry); }
+      if (grid && triangles.length && !serves(entry.pending, cap, wide) && !serves(entry.next, cap, wide) && !(entry.failed !== undefined && entry.failed >= cap)) {
         const builder = start();
         // (No worker can be started: left to its mesh, as by a worker that fails.)
         if (!builder) entry.failed = cap;
-        else {
-          const id = ++serial;
-          entry.pending = { id, cap, voxel };
-          // (`have`: the near texture held, where it has its boxes, so that the worker need not work them out again.)
-          const held = entry.volume?.parts ? entry.volume : undefined;
-          builder.postMessage({ type: 'build', id, grid, triangles, cap, maxCount, ...(nearTexels !== undefined ? { nearTexels } : {}), ...(store() ? { store: true } : {}), ...(crisp ? { crisp: true } : {}),
-            ...(held ? { have: { spacing: held.nearSpacing, band: held.band, origin: held.nearOrigin.toArray(), counts: held.nearCounts.toArray() } } : {}) });
-        }
+        else ask(entry, builder, grid, triangles, cap, wide, voxel, crisp);
       }
       if (entry.volume) return draw(entry);
       const before = shown.get(owner), held = before !== undefined && before !== key ? entries.get(before) : undefined;
@@ -176,10 +218,10 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
      * as asked (`reach`, `voxel` and `band` as `get` takes them): nothing
      * ('ready'), a build under way ('building'), a build that failed and is
      * not tried again ('failed'), or a grid to build them from ('wanted'). */
-    state(key: string, reach: number, voxel: number, band: number): 'ready' | 'building' | 'failed' | 'wanted' {
-      const { needed, cap } = extent(reach, voxel, band), entry = entries.get(key);
-      if (entry?.volume && entry.volume.cap >= needed) return 'ready';
-      if (entry?.pending && entry.pending.cap >= cap) return 'building';
+    state(key: string, reach: number, voxel: number, band: number, near?: Near): 'ready' | 'building' | 'failed' | 'wanted' {
+      const { needed, cap } = extent(reach, voxel, band), wide = widths(near, voxel, band), entry = entries.get(key);
+      if (entry?.volume && entry.volume.cap >= needed && covers(entry.near, wide)) return 'ready';
+      if (serves(entry?.pending, cap, wide) || serves(entry?.next, cap, wide)) return 'building';
       return entry?.failed !== undefined && entry.failed >= cap ? 'failed' : 'wanted';
     },
     /** Whether textures for the source `key` are being built (`get` asked). */

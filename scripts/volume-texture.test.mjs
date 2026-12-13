@@ -186,9 +186,9 @@ class TextureWorker {
   postMessage(message) { if (message.type === 'build') this.builds.push(message); if (message.type === 'prepare') this.prepared.push(message.triangles); }
   terminate() {}
   finish(index) {
-    const { id, grid, triangles, cap, maxCount, nearTexels, have, crisp } = this.builds[index];
+    const { id, grid, triangles, cap, maxCount, nearTexels, have, crisp, near } = this.builds[index];
     // (As the worker answers: the textures, and the boxes about the solid from the near texels, volume-texture-worker.ts.)
-    const data = volumeTextureData(nano, grid, triangles, cap, maxCount, nearTexels, undefined, crisp === true);
+    const data = volumeTextureData(nano, grid, triangles, cap, maxCount, nearTexels, undefined, crisp === true, near);
     // (And none for a near texture the page says it holds: the same lattice, as the worker tells it.)
     const same = have && have.spacing === data.near.spacing && have.band === data.near.band && [0, 1, 2].every(axis => have.origin[axis] === data.near.origin[axis] && have.counts[axis] === data.near.counts[axis]);
     this.sentParts = !same;
@@ -272,6 +272,57 @@ test('a converted mesh is drawn with the textures it has while new ones are buil
   assert.equal(send(second), 'near far', 'another grid: both are new');
   // A mesh drawn with none before has none to fall back on.
   assert.equal(textures.get('another', 'other', undefined, positions, 0, voxel, 4 * voxel), null);
+  textures.dispose();
+});
+
+// Where a group's blends are wide its near texture is asked to hold exact
+// distances farther out (sdf.ts volumeReach, volume-texture.ts widen): the
+// textures it has stand in while it is built; one held that holds them as far
+// or farther serves; and while one is built, those asked for meanwhile wait
+// for it, and only the last of them is built.
+test('a near texture asked to hold exact distances farther out is built once at a time, the ones it had standing in, and serves narrower asks', async () => {
+  const { createVolumeTextures } = await textureCache();
+  let worker, ready = 0;
+  const textures = createVolumeTextures(new Uint8Array(8), () => { ready++; }, 256, () => (worker = new TextureWorker()));
+  const band = 4 * voxel, draw = near => { textures.frame(); return textures.get('mesh', 'detail', grid, positions, .2, voxel, band, false, near); };
+  draw(); worker.finish(0);
+  const plain = draw(), send = sender();
+  assert.equal('near' in worker.builds[0], false, 'none asked: the request it always sent');
+  assert.equal(plain.reach, undefined); send(plain);
+  // Its band holds them two texels short of a reach: nothing more is built.
+  assert.equal(draw([2 * voxel, voxel]), plain); assert.equal(textures.state('detail', .2, voxel, band, [2 * voxel, voxel]), 'ready');
+  assert.equal(worker.builds.length, 1);
+  // Farther: the ones it had, while one reaching farther is built, each reach rounded up to a quarter octave of voxels.
+  assert.equal(draw([6 * voxel, 3 * voxel]), plain);
+  assert.equal(worker.builds.length, 2);
+  const quarter = v => voxel * 2 ** (Math.ceil(4 * Math.log2(v)) / 4);
+  assert.deepEqual(worker.builds[1].near, [quarter(6), quarter(3)]);
+  assert.ok(worker.builds[1].cap >= plain.cap, 'its far texture reaching as far as the one held');
+  // Asked farther while it builds: nothing more is sent until it is done, and then only the last.
+  assert.equal(draw([8 * voxel, 3 * voxel]), plain); assert.equal(draw([10 * voxel, 3 * voxel]), plain);
+  assert.equal(worker.builds.length, 2, 'one build at a time');
+  assert.equal(textures.state('detail', .2, voxel, band, [10 * voxel, 3 * voxel]), 'building');
+  let settled = false; void textures.built('detail').then(() => { settled = true; });
+  worker.finish(1);
+  assert.equal(worker.builds.length, 3, 'the last asked, sent once the first is done');
+  assert.deepEqual(worker.builds[2].near, [quarter(10), quarter(3)]);
+  const first = draw([6 * voxel, 3 * voxel]);
+  assert.ok(first !== plain && first.reach, 'the first, drawn meanwhile');
+  [quarter(6), quarter(3)].forEach((reach, side) => assert.ok(Math.abs(first.reach[side] - reach - 2 * first.nearSpacing) < 1e-12, `each reach and two texels more: ${first.reach}`));
+  assert.ok(Math.abs(first.threshold - (first.reach[0] - first.nearSpacing)) < 1e-12, 'its hand-over a texel short of its farther reach');
+  assert.equal(send(first), 'near far', 'another near texture');
+  await Promise.resolve(); assert.equal(settled, false, 'a bake waits for the last');
+  worker.finish(2);
+  await Promise.resolve(); assert.equal(settled, true);
+  const last = draw([10 * voxel, 3 * voxel]);
+  assert.ok(last !== first && last.reach[0] > first.reach[0]);
+  // It serves every narrower ask, none too.
+  for (const near of [undefined, [0, 0], [6 * voxel, 3 * voxel], [10 * voxel, 2 * voxel]]) assert.equal(draw(near), last);
+  assert.equal(worker.builds.length, 3, 'nothing built again');
+  // Farther inside only: built as far outside as it holds.
+  draw([2 * voxel, 5 * voxel]);
+  assert.deepEqual(worker.builds[3].near, [quarter(10), quarter(5)]);
+  assert.ok(ready >= 3);
   textures.dispose();
 });
 
