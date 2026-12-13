@@ -130,7 +130,7 @@ test('a chunk mesh too large for a buffer to take it fails cleanly and releases 
     nv_mesh_chunk_take: pointer => calls.push(['nv_mesh_chunk_take', pointer]),
     nv_error: () => 0,
   };
-  assert.throws(() => meshChunk(wasm, { values: new Float32Array(4), params: new Float64Array(16) }), /memory/i);
+  assert.throws(() => meshChunk(wasm, { values: new Float32Array(4), params: new Float64Array(17) }), /memory/i);
   assert.deepEqual(calls.map(([name, pointer]) => name === 'nv_mesh_chunk_take' ? `${name}(${pointer})` : name),
     ['nv_alloc', 'nv_mesh_chunk', 'nv_free', 'nv_alloc', 'nv_mesh_chunk_take(0)'], 'the take only releases the mesh');
 });

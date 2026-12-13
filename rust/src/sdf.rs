@@ -19,6 +19,9 @@ const MAX_FLOATS: usize = 14_000_000;
 // changing the existing analytic primitive mesher's limits.
 const MAX_SAMPLED_CELLS: usize = 8_000_000;
 const MAX_SAMPLED_FLOATS: usize = 56_000_000;
+/// Where a hard cut crosses a stored volume, how near zero a sample may lie,
+/// in steps (see `triangulate_with`'s `cut`).
+const CUT_NUDGE: f32 = 1e-2;
 type Point = [f32; 3];
 
 #[derive(Clone, Copy)]
@@ -1468,6 +1471,7 @@ impl<'a, 'b> Build<'a, 'b> {
             [[0, self.cells[0]], [0, self.cells[1]], layers],
             true,
             true,
+            false,
         )
     }
 
@@ -1485,10 +1489,11 @@ impl<'a, 'b> Build<'a, 'b> {
 
     /// How sharpening reads this field (never an estimate) and orders its
     /// decisions (slab by slab, so a spread build can split them).
-    const SHARP: crate::sharp::Options = crate::sharp::Options {
+    const SHARP: crate::sharp::Options<'static> = crate::sharp::Options {
         probe: false,
         pins: false,
         slabs: true,
+        cut: None,
     };
 
     /// The exact field as sharpening reads it: never an estimate.
@@ -1683,7 +1688,18 @@ pub(crate) fn mesh_lattice(
     lattice: Lattice,
     own: [[usize; 2]; 3],
 ) -> Option<Vec<f32>> {
-    mesh_lattice_with(values, dims, lattice, own, true)
+    mesh_lattice_with(values, dims, lattice, own, true, false)
+}
+
+/// `mesh_lattice` where a hard cut crosses a stored volume (field.rs
+/// `Plan::cuts_volume`): see `triangulate_with`'s `cut`.
+pub(crate) fn mesh_lattice_cut(
+    values: &[f32],
+    dims: [usize; 3],
+    lattice: Lattice,
+    own: [[usize; 2]; 3],
+) -> Option<Vec<f32>> {
+    mesh_lattice_with(values, dims, lattice, own, true, true)
 }
 
 /// `mesh_lattice` without the field's normals at the corners (each takes
@@ -1695,7 +1711,7 @@ pub(crate) fn mesh_lattice_faces(
     lattice: Lattice,
     own: [[usize; 2]; 3],
 ) -> Option<Vec<f32>> {
-    mesh_lattice_with(values, dims, lattice, own, false)
+    mesh_lattice_with(values, dims, lattice, own, false, false)
 }
 
 fn mesh_lattice_with(
@@ -1704,6 +1720,7 @@ fn mesh_lattice_with(
     lattice: Lattice,
     own: [[usize; 2]; 3],
     normals: bool,
+    cut: bool,
 ) -> Option<Vec<f32>> {
     if !lattice.step.is_finite()
         || lattice.step <= 0.
@@ -1736,6 +1753,7 @@ fn mesh_lattice_with(
         own,
         false,
         normals,
+        cut,
     )
 }
 
@@ -1761,11 +1779,32 @@ fn triangulate(
         own,
         exact,
         true,
+        false,
     )
 }
 
 // Both analytic primitives and imported volumes use this exact topology and
 // edge cache. The latter supplies already evaluated CPU distance samples.
+//
+// `cut`: a hard cut crosses a stored volume, and its edge runs through cells
+// whose corners the volume's estimate and the cut's exact plane decide.
+// Two things the six tetrahedra do there leave triangles no clean-up can
+// mend (Mesh Master's print check finds them as slivers and crossings):
+// - A cell whose body diagonal's two ends lie on one side and its other six
+//   corners on the other joins the two ends by a thin tube along the
+//   diagonal, a tunnel through a thin wedge of wall. Where the cell's own
+//   middle (the mean of its corners, the trilinear value there) lies with
+//   the six, the cell is cut into twelve tetrahedra about its middle
+//   instead: each face keeps its diagonal, so its neighbours still meet it.
+// - A sample a hair from zero puts the vertices of every edge it ends on
+//   almost onto it: specks too small to collapse. Such a sample is moved
+//   out to a hundredth of a step (`CUT_NUDGE`), keeping its sign, so every
+//   cell keeps its topology and a vertex moves a hundredth of a step at most.
+//   A sample of exactly zero counts as outside, and is moved out the same
+//   unless it lies in a plane of zeros (three or more of its six neighbours
+//   zero): a grid-aligned cut face keeps its requested coordinates.
+// Both hold across the whole field, not only beside the cut, as the
+// specks come from the volume's samples anywhere (field.rs `meshes_cut`).
 #[allow(clippy::too_many_arguments)]
 fn triangulate_with(
     sample: &impl Fn(Point) -> (f32, usize),
@@ -1778,6 +1817,7 @@ fn triangulate_with(
     own: [[usize; 2]; 3],
     exact: bool,
     normals: bool,
+    cut: bool,
 ) -> Option<Vec<f32>> {
     if samples.iter().all(|value| *value < 0.) || samples.iter().all(|value| *value >= 0.) {
         return Some(Vec::new());
@@ -1815,6 +1855,22 @@ fn triangulate_with(
         [0, 7, 4, 6],
         [0, 4, 5, 6],
     ];
+    // A tunnel cell's twelve: each face's two triangles (on the diagonal
+    // TETS give it) with the middle, 8.
+    const SPLIT: [[usize; 4]; 12] = [
+        [0, 1, 2, 8],
+        [0, 2, 3, 8],
+        [0, 3, 7, 8],
+        [0, 7, 4, 8],
+        [0, 5, 1, 8],
+        [0, 4, 5, 8],
+        [4, 5, 6, 8],
+        [4, 6, 7, 8],
+        [5, 1, 6, 8],
+        [1, 2, 6, 8],
+        [2, 3, 6, 8],
+        [3, 7, 6, 8],
+    ];
     // Match the shading footprint to the sampled surface. An infinitesimal
     // derivative switches abruptly across a cone rim inside one grid cell.
     // Normals by central differences. An exact field takes a short step, so a
@@ -1827,9 +1883,13 @@ fn triangulate_with(
     // edge. Resolve its tie below the sampling spacing; leave zero planes
     // exact so grid-aligned cut faces retain their requested coordinates.
     let zero_tie = spacing.iter().copied().fold(f32::INFINITY, f32::min) * 1e-5;
+    let nudge = spacing.iter().copied().fold(f32::INFINITY, f32::min) * CUT_NUDGE;
     let tied_sample = |i: usize| {
         if samples[i] != 0. {
-            return samples[i];
+            return match samples[i] {
+                value if cut && value.abs() < nudge => nudge.copysign(value),
+                value => value,
+            };
         }
         let strides = [1, dims[0], dims[0] * dims[1]];
         let coordinates = [
@@ -1846,7 +1906,9 @@ fn triangulate_with(
                 zeros += 1;
             }
         }
-        if (1..=2).contains(&zeros) {
+        if cut && zeros <= 2 {
+            nudge
+        } else if (1..=2).contains(&zeros) {
             zero_tie
         } else {
             0.
@@ -1965,13 +2027,48 @@ fn triangulate_with(
                     vertices.push(vertex);
                     Some(vertex)
                 };
-                for tet in TETS {
+                // A tunnel cell (see `cut` above) about its middle, corner 8.
+                let middle = distances.iter().sum::<f32>() / 8.;
+                let ends = distances[0] < 0.;
+                let tunnel = cut
+                    && (distances[6] < 0.) == ends
+                    && [1, 2, 3, 4, 5, 7]
+                        .iter()
+                        .all(|&i| (distances[i] < 0.) != ends)
+                    && (middle < 0.) != ends;
+                let middle_at =
+                    || crate::axes(|axis| (positions[0][axis] + positions[6][axis]) / 2.);
+                let corner_at = |i: usize| if i == 8 { middle_at() } else { positions[i] };
+                let value_at = |i: usize| if i == 8 { middle } else { distances[i] };
+                // An edge to the middle lies in this cell alone: no slot.
+                let mut edge = |a: usize, b: usize| -> Option<Vertex> {
+                    if a != 8 && b != 8 {
+                        return edge(a, b);
+                    }
+                    let a = a.min(b);
+                    let t = (distances[a] / (distances[a] - middle)).clamp(0., 1.);
+                    let to = middle_at();
+                    let position = crate::axes(|axis| {
+                        positions[a][axis] + (to[axis] - positions[a][axis]) * t
+                    });
+                    let normal = if normals {
+                        gradient(sample, position, epsilon)
+                    } else {
+                        [0.; 3]
+                    };
+                    Some(Vertex {
+                        position,
+                        normal: unit(normal).unwrap_or([0.; 3]),
+                    })
+                };
+                let tets: &[[usize; 4]] = if tunnel { &SPLIT } else { &TETS };
+                for &tet in tets {
                     let mut inside = [0; 4];
                     let mut outside = [0; 4];
                     let mut ni = 0;
                     let mut no = 0;
                     for vertex in tet {
-                        if distances[vertex] < 0. {
+                        if value_at(vertex) < 0. {
                             inside[ni] = vertex;
                             ni += 1;
                         } else {
@@ -1982,12 +2079,12 @@ fn triangulate_with(
                     let outward = crate::axes(|axis| {
                         outside[..no]
                             .iter()
-                            .map(|&i| positions[i][axis])
+                            .map(|&i| corner_at(i)[axis])
                             .sum::<f32>()
                             * ni as f32
                             - inside[..ni]
                                 .iter()
-                                .map(|&i| positions[i][axis])
+                                .map(|&i| corner_at(i)[axis])
                                 .sum::<f32>()
                                 * no as f32
                     });

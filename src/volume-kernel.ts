@@ -62,21 +62,23 @@ export type FieldOwner = { inverse: ArrayLike<number>; normal: ArrayLike<number>
 export type FinishedField = { sampled: number; kept: number; outputs: { vertices: Float32Array; index: Uint32Array | null }[];
   /** Finer where detailed's work (rust/src/adaptive.rs), when it was asked for. */
   refined?: { marked: number; cells: number; before: number; after: number } };
-/** A chunk of a field to mesh: its samples and 16 parameters (rust/src/field.rs, nv_field_mesh_job). */
+/** A chunk of a field to mesh: its samples and CHUNK_PARAMS parameters (rust/src/field.rs, nv_field_mesh_job). */
 export type ChunkJob = { values: Float32Array; params: Float64Array };
+/** How many numbers a chunk job takes: rust/src/field.rs CHUNK_PARAMS. */
+export const CHUNK_PARAMS = 17;
 
 /** Mesh one chunk on any instance of the module: owner-tagged triangles. */
 export function meshChunk(wasm: VolumeKernel, job: ChunkJob): Float32Array {
   // The parameters are doubles: they start on the multiple of eight after the
   // samples, and the block asked for holds that padding too (after an odd
   // number of samples their last four bytes once lay past it).
-  const offset = Math.max(8, (job.values.byteLength + 7) & ~7), bytes = offset + 128, pointer = wasm.nv_alloc(bytes);
+  const offset = Math.max(8, (job.values.byteLength + 7) & ~7), bytes = offset + CHUNK_PARAMS * 8, pointer = wasm.nv_alloc(bytes);
   if (!pointer) throw new Error('Volume memory allocation failed. Lower detail or use a smaller mesh.');
   let count: number;
   try {
     const params = pointer + offset;
     new Float32Array(wasm.memory.buffer, pointer, job.values.length).set(job.values);
-    new Float64Array(wasm.memory.buffer, params, 16).set(job.params);
+    new Float64Array(wasm.memory.buffer, params, CHUNK_PARAMS).set(job.params);
     count = wasm.nv_mesh_chunk!(pointer, job.values.length, params);
   } finally { wasm.nv_free(pointer, bytes); }
   if (count < 0) {
@@ -327,9 +329,9 @@ export function createVolumeKernel(wasm: VolumeKernel) {
         if (wasm.nv_field_mesh_plan!(chunk, pointer)) throw error();
         return new Uint32Array(wasm.memory.buffer, pointer, 1)[0];
       });
-      return Array.from({ length: count }, (_, i) => call(128, paramsPointer => {
+      return Array.from({ length: count }, (_, i) => call(CHUNK_PARAMS * 8, paramsPointer => {
         if (wasm.nv_field_mesh_job!(i, 0, paramsPointer)) throw error();
-        const params = new Float64Array(wasm.memory.buffer, paramsPointer, 16).slice();
+        const params = new Float64Array(wasm.memory.buffer, paramsPointer, CHUNK_PARAMS).slice();
         const length = params[0] * params[1] * params[2];
         const values = call(Math.max(4, length * 4), pointer => {
           if (wasm.nv_field_mesh_job!(i, pointer, paramsPointer)) throw error();

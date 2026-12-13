@@ -2,7 +2,46 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 13 December: `main.ts` in ten files (live time to follow)
+## 13 December: hard cuts through a converted shape print, and the forehead seam (live time to follow)
+
+You played on the live site and reported four things, each with a screenshot and its project. Two are fixed here. The other two, and your five answers of the same day, are the next batch.
+
+- **What you reported, and what each turned out to be**:
+  1. **The ridge under the cut bowl.** Mostly real and right: it is the face of a steep cut. Line cut 2 meets the 2 mm wall 53 to 60 degrees from square, so its face is about 4 mm wide. But beside the cut edges the export had teeth up to 0.24 mm high. Farther than 1 mm from a cut every corner lay within 0.008 mm of the true wall. Not a fault of millimetres: a copy scaled down 25 times meshed the same to within 2 triangles.
+  2. **Mesh Master's "Not print ready"** on the bowl (27 sliver triangles, 5 self-intersections) and on the hollowed Suzanne with a Line cut (6 and 2): the same cause as the teeth. The funky slice's other side failed it too when measured here (8 and 18).
+  3. **The crack across Suzanne's forehead** where she blends into a ball: the display only. Her exported mesh is smooth.
+  4. **The funky slice**: the exported piece is right; the display draws it wrongly. Not in this batch.
+- **Hard cuts through a converted shape.** Where a hard cut (a Line cut, or a slice with Hard edge) crosses a converted shape, the cells along the cut have some corners placed from the shape's stored grid, which is an estimate, and others from the cut's exact plane. Four things went wrong there: corners placed from the grid were never checked against the true surface (the teeth); crease points a few thousandths of a step apart were joined into crossing triangles; cells the cut tunnels through gave needle-thin tubes; and samples a hair from zero gave specks. All four are cured in the mesher and in the step that sharpens edges, and only for forms where a hard cut meets a converted shape.
+- **Measured on your projects** (as exported, then after Mesh Master's clean-up):
+  - The bowl: 1,441 slivers and 95 crossing triangles before, 995 and 12 now; after the clean-up 27 and 5 before, **print ready** now (76,056 triangles).
+  - The hollowed Suzanne with a Line cut: 11,157 and 707 before, 7,498 and 68 now; after the clean-up 6 and 4 before, **print ready** now, also at the 34,844 triangles you had chosen.
+  - The funky slice's other side: **print ready** now.
+  - The worst corner 0.5 to 1 mm from a cut: 0.178 mm before, 0.027 mm now. Export time is unchanged (the bowl about 3 s, Suzanne about 6 s).
+  - Five exports with no hard cut on a converted shape are the same to the byte as before.
+- **The forehead seam.** A converted shape's display keeps a fine texture close to its surface and a coarse one farther out. A wide blend (hers is 16.5 mm) pulls the drawn surface out to where the display went from one to the other in a single step, and the step drew as a crack. For groups whose blends reach that far, the fine texture now goes over to the coarse one gradually across its last texel. Every other group is drawn by the old code. No further texture reads, and the same memory (18.2 MB before and after on her). The new browser test counts pixels standing off the surface: 154 before, 92 of them in one line across her forehead; 35 now, in clumps of 10 at most.
+- **How it was checked**: every Rust and Node test passes (166 and 2,091); the browser suite's result is in the pull request. Two reviews before the pull request:
+  - **The first** (one reviewer) raised eight points. Fixed, each after a test failed first: the check of grid-placed corners is asked only where a hard cut decides the surface (298 of 58,455 corners along an ordinary blend seam moved before, none now); the list of crease neighbours is rebuilt after triangles are flipped or split; a sample exactly on zero is moved off unless it lies in a whole plane of zeros; the gradual hand-over never reads less than the coarse texture's floor; a grouped cutter's blend counts, and a shell's wall counts only over the mesh it hollows.
+  - **The second**, in four parts, was cut off when the computer ran out of memory (too many helpers at once; see the last known limit). Its display part finished: nothing serious; three small gaps in when the gradual hand-over is chosen go to the next batch. The other three parts had not reported, and their measurements were recovered from their records: they are the first three known limits below.
+- **Known limits**:
+  - **Not every cut prints yet.** The reviewers cut a hollowed ball with one to three hard cuts placed at random, 547 scenes. On the live site before this change 462 fail the print check after Mesh Master's clean-up; with it, 153. Most of what is left comes from the step that sharpens the cut's edge (without it 22 fail). Your own Line cut 1 on the bowl, moved 0.3 to 1.3 mm to either side, fails in five positions of five; Line cuts 2 and 6 moved the same way pass in six of six. This is the first job of the next batch.
+  - **Two random cuts in 71 give an export that is not closed** (one doubled triangle), which Mesh Master refuses. It is older than this change: the live site before it does the same on both.
+  - **Mesh Master's clean-up is still needed.** As exported, a cut edge still carries slivers and a few crossing triangles (the numbers above).
+  - In 4 of 12 variants of your scenes a few corners stay 0.10 to 0.20 mm off beside a cut (the tip of a wedge within half a grid step of a 30 degree crease).
+  - **Finer where detailed** exports are meshed as before: the cure is off there.
+  - **The mark on Suzanne's brow** stays. It has another cause (a narrow crease the fine texture cannot hold), and is your pick A below.
+  - **The frame cost of the gradual hand-over is not measured on real hardware.** It reads nothing more, and in the software renderer a group that takes it drew about 8% slower, within the noise. Your Stats will say.
+  - Plain shapes with a hard cut, and converted shapes with no cut, are untouched (your answers 3 and 4).
+  - **The computer ran out of memory three times while this was built** (13:16, 14:27 and 14:38 local time), from too many helpers building and testing at once. Each time the system closed the session, and once Blender with it. Heavy jobs run one at a time now, each under a memory limit of its own.
+  - The browser tests run in Chromium. Your Stats while playing read as Firefox reports ("Radeon R9 200 Series, or similar"; GPU work "not reported by this browser"), which the tests do not cover.
+- **Your five answers of 13 December** ("1. A., 2. Yes., 3. Yes, and go with your criteria. 4. Yes. 5. Your pick pls."), all in hand as the next batch, none of them in this one:
+  1. **The brow mark, option A**: the fine texture holds exact distances farther out where blends are wide (about 6 s more preparation, no more memory).
+  2. **The funky slice's display** is to be fixed.
+  3. **The cut cure for plain shapes**: only if a test shows them failing the print check today.
+  4. **The same care for converted shapes with no cut**: every converted export moves by a hundredth of a grid step at most.
+  5. **One rule for a new wall**: a twentieth of the form, to the nearest half millimetre, for Shell and the Hollower alike (2.5 mm for a new ball; they started at 3 and 2).
+- **What to try** (hard refresh first): open the bowl, run Mesh Master, and read its line. Open the Suzanne blended into the ball and look at her forehead; turn her with Stats open and read Frames. Then cut a hollowed form anywhere with a Line cut: if Mesh Master says not print ready, that is the first known limit, and the project would help.
+
+## 13 December: `main.ts` in ten files (live 09:58 UTC 13 December)
 
 The split of [`main-ts-split.md`](main-ts-split.md), on its five picks ("I'll go on your instincts"). **Nothing you see changes**: it moves code, it doesn't rewrite it.
 
@@ -10,6 +49,7 @@ The split of [`main-ts-split.md`](main-ts-split.md), on its five picks ("I'll go
 - **Why 2,073 and not about 1,650**: a few pieces stayed where they are. Motion quality is read and written by the frame loop. The shading helpers are used by everything that adds a model. Also kept: the soft-shading sliders, Change parent, and the Pick's Escape key, so keys are heard in the same order. Moving any of them would have meant rewriting, not moving.
 - **How it was checked**: before any code moved, a comparison script drove the old build and the new one through the same work. It covered 45 steps, every command list, Stats, six STL exports compared to the byte, and Undo 12 back and 12 forward. Every run said "Identical". All the Node and browser tests pass, apart from the two known local timing failures.
 - **Your five-minute check** (hard refresh first): Drop to Floor. Delete, Ctrl+C / Ctrl+V, G, P, H, and Escape while something is working. Q to cycle the selection, and both pens. The material and Wireframe buttons, Light, Clay & glaze, Render. Search, the marking menu, Customise. Stats open while turning the view.
+- **Your check passed** (13 December, on the live site): Drop to Floor; delete, copy and paste; Q; the materials; Search in the panel and from the spacebar; the marking menu and its editor ("I really like the 'X' flick style, its fast and intuitive").
 - **Then nothing more** until you've played and said what you found.
 
 ## 13 December: Esper is millimetres (live 06:34 UTC 13 December)

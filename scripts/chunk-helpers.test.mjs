@@ -212,6 +212,11 @@ test('a conversion is shared with the helpers its mesh leaves room for: one for 
 });
 
 test('a chunk\'s samples and its parameters lie inside the block asked for, whatever the number of samples', () => {
+  // Seventeen parameters, the last whether a hard cut crosses a volume: as
+  // many as rust/src/field.rs reads (CHUNK_PARAMS there).
+  const PARAMS = 17;
+  assert.equal(kernelModule.CHUNK_PARAMS, PARAMS);
+  assert.match(readFileSync(new URL('../rust/src/field.rs', import.meta.url), 'utf8'), new RegExp(`const CHUNK_PARAMS: usize = ${PARAMS};`));
   // The module's allocator rounds a block up, which hid four bytes written
   // past an odd number of samples. This stand-in gives exactly what is asked.
   const memory = new WebAssembly.Memory({ initial: 1 });
@@ -220,18 +225,19 @@ test('a chunk\'s samples and its parameters lie inside the block asked for, what
     nv_alloc(bytes) { block ??= { pointer: 1024, bytes }; return 1024; },
     nv_free() {},
     nv_mesh_chunk(values, count, params) {
-      seen = { values, count, params, samples: new Float32Array(memory.buffer, values, count).slice(), parameters: new Float64Array(memory.buffer, params, 16).slice() };
+      seen = { values, count, params, samples: new Float32Array(memory.buffer, values, count).slice(), parameters: new Float64Array(memory.buffer, params, PARAMS).slice() };
       return 0;
     },
     nv_mesh_chunk_take() {} };
   for (const count of [1, 2, 3, 27, 64, 125]) {
     block = seen = undefined;
-    const values = Float32Array.from({ length: count }, (_, i) => i + .5), params = Float64Array.from({ length: 16 }, (_, i) => -i - .25);
+    const values = Float32Array.from({ length: count }, (_, i) => i + .5), params = Float64Array.from({ length: PARAMS }, (_, i) => -i - .25);
     assert.equal(kernelModule.meshChunk(wasm, { values, params }).length, 0);
     assert.equal(seen.values, block.pointer);
     assert(seen.params >= block.pointer + values.byteLength, `${count} samples: the parameters follow the samples`);
     assert.equal(seen.params % 8, 0, `${count} samples: the parameters are doubles, on a multiple of eight`);
-    assert(seen.params + 128 <= block.pointer + block.bytes, `${count} samples: the parameters end ${seen.params + 128 - block.pointer} bytes into a block of ${block.bytes}`);
+    const end = seen.params + PARAMS * 8;
+    assert(end <= block.pointer + block.bytes, `${count} samples: the parameters end ${end - block.pointer} bytes into a block of ${block.bytes}`);
     assert.deepEqual(seen.samples, values); assert.deepEqual(seen.parameters, params);
   }
 });

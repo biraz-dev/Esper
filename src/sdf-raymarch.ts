@@ -188,6 +188,11 @@ export type PreviewGroup = {
   /** The least distance, in world units, its normals are taken over: a
    * converted mesh's grid spacing (none without one). */
   normalStep: number;
+  /** For each of its converted meshes' texture slots, 1 where its surface can
+   * lie as far from that mesh as the mesh's near texture hands over to its far
+   * one (PreviewVolume threshold), by its blends or its shells' walls: the
+   * hand-over is then gradual (volumeDistances); else 0, as it always was. */
+  volumeWide: number[];
   /** Its deformers (sdf-warp.ts), whether they bend its finished surface,
    * and the box its warps cover. */
   deformers: PreviewDeformers | null; whole: boolean; warpBounds: THREE.Box3;
@@ -406,7 +411,7 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
     count: shapes.length, large, head: new Float32Array(room * 4), inverses: new Float32Array(room * 16),
     sizes: new Float32Array(room * 4), radii: new Float32Array(room * 4), extras: new Float32Array(room * 4),
     program: new Float32Array((large ? PREVIEW_STEPS_MORE : PREVIEW_STEPS) * 4), steps: program.length / 4, contour: Float32Array.from(source.contour),
-    materials, bounds: new THREE.Box3(), lipschitz: 1, solids: solids.map(shape => shape.mesh), volumes, normalStep: 0, shapes: shapes.map(shape => shape.mesh),
+    materials, bounds: new THREE.Box3(), lipschitz: 1, solids: solids.map(shape => shape.mesh), volumes, normalStep: 0, volumeWide: volumes.map(() => 0), shapes: shapes.map(shape => shape.mesh),
     deformers, whole: !!deformers && source.whole === true, warpBounds: new THREE.Box3(),
     mirrorCount: mirrors.length, mirrorInverses: new Float32Array(PREVIEW_MIRRORS * 16), mirrorFrames: new Float32Array(PREVIEW_MIRRORS * 16),
     cullCount: 0, cullLow: new Float32Array(cullRoom * 4), cullHigh: new Float32Array(cullRoom * 4), partCulls: 0,
@@ -463,6 +468,33 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
   rounded &&= shapes.some(shape => shape.row[RECORD_BLEND] > 0);
   group.lipschitz = Math.max(lipschitz, 1e-6) * (volumes.length ? 1.25 : 1) * (deformers ? 1.5 : 1) * (rounded ? Math.SQRT2 * (1 + 1e-6) : 1);
   for (const shape of shapes) if (shape.volume) group.normalStep = Math.max(group.normalStep, .75 * shape.volume.nearSpacing * shape.row[RECORD_SCALE]);
+  // How far from a solid its group's surface can lie where that solid's value
+  // still moves it: a smooth union, or a cut, of blend k at most moves the
+  // surface where the two values are within k of one another and the lesser
+  // within k / 4 of it (rust/src/sdf.rs smooth_min), so up to 1.25 k from
+  // either; a shell's wall lays its inner surface that deep under the shapes
+  // it hollows. A converted mesh whose near texture hands over nearer than
+  // that (its threshold, in its own units) is drawn across the hand-over
+  // gradually. The blends are its shapes' (a shape alone meets none, whatever
+  // its own) and its assemblies' (a grouped cutter's, the w of the step that
+  // closes it, 4); the walls only the shells over the mesh, the program's
+  // shell steps (5) of a group it is in, nested or not.
+  let blends = shapes.length > 1 ? Math.max(0, ...shapes.map(shape => shape.row[RECORD_BLEND])) : 0;
+  const open: Set<PreviewVolume>[] = [], walls = new Map<PreviewVolume, number>();
+  for (let step = 0; step < group.steps; step++) {
+    const op = Math.round(group.program[step * 4]), w = group.program[step * 4 + 3];
+    const volume = shapes[Math.round(group.program[step * 4 + 1])]?.volume;
+    if (op === 0) open.push(new Set());
+    else if (op === 1 && volume) open.at(-1)?.add(volume);
+    else if (op === 2 || op === 4) {
+      // An inner group's meshes are the outer one's too; an assembly's only cut it.
+      const inner = open.pop();
+      if (op === 2) for (const held of inner ?? []) open.at(-1)?.add(held);
+      else blends = Math.max(blends, w);
+    } else if (op === 5) for (const held of open.at(-1) ?? []) walls.set(held, Math.max(walls.get(held) ?? 0, w));
+  }
+  group.volumeWide = volumes.map(volume => shapes.some(shape => shape.volume === volume
+    && Math.max(1.25 * blends, walls.get(volume) ?? 0) > volume.threshold * shape.row[RECORD_SCALE]) ? 1 : 0);
   // A smooth union reaches at most its largest blend beyond the solids;
   // primitives' exact distances tell how much less (blendReach). Converted
   // meshes' interpolated distances, and bent shapes', keep all of it.
@@ -552,6 +584,25 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
 // it there; nearer the surface, the near texture decides. The same values,
 // with one lookup in empty space rather than two, where most ray steps are.
 //
+// Between the two, past the band less a texel (range.y), the near texture's
+// values are no longer sure (a texel beyond is held at the band), and the far
+// texture's value is taken, at least range.y. That switch is a step: the far
+// lattice is coarser (on a converted Suzanne five voxels a texel), so there its
+// values differ from the near ones, by a tenth to a quarter of a voxel above
+// her brow. Where a group's surface lies nearer its converted mesh than that,
+// as without a blend, the step is never drawn. A blend wide against the band
+// (range.w, PreviewGroup volumeWide) lays the surface across it, and there it
+// was a seam: where the far value is the larger, the field leapt from outside
+// the surface to inside with no surface between, and rays found none (a crack
+// across a blended Suzanne's forehead); where the smaller, a flat a ray
+// stalled on. For such a group the near value goes over to the far one across
+// that last texel of the band instead, from the same two reads, and to no less
+// than range.y as before: past the band the far value alone is left, and in a
+// narrow hollow (between an ear and the head, a crease) the coarse lattice can
+// read far less than the distance, even across the surface, which drew
+// surfaces a fraction of a millimetre out of place. For any other group the
+// switch is what it always was, to the letter.
+//
 // volumeBound: how far the point is from the grid's box, which holds the
 // surface: no nearer than the distance can be, without a lookup.
 //
@@ -576,7 +627,9 @@ const volumeDistances = (crisp = 0) => Array.from({ length: PREVIEW_VOLUMES }, (
     float stored = range.x * min(max(faces.x, faces.y - 1.0), faces.y + 1.0);` : `
     float stored = range.x * textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).r;`}
     if (abs(stored) < range.y) return stored;
-    return (stored < 0.0 ? -1.0 : 1.0) * max(range.y, abs(extended));
+    if (range.w < 0.5) return (stored < 0.0 ? -1.0 : 1.0) * max(range.y, abs(extended));
+    float own = abs(stored), toward = min((own - range.y) / max(range.x - range.y, 1e-6), 1.0);
+    return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(range.y, abs(extended)), toward);
   }
   float volumeBound${slot}(vec3 p) {
     vec4 near = volumeNearFrame${slot};
@@ -916,8 +969,9 @@ const fragmentShader = (run: string, crisp = 0, smooth = 0) => /* glsl */ `
   // Converted meshes (kind 6; their first size the slot): each slot's near
   // and far textures (PreviewVolume), where their first texels are (xyz)
   // and their spacing (w), their texel counts (xyz), and the band, the value
-  // past which the far texture answers, and the cap (xyz). Uniforms of their
-  // own, not arrays a slot indexes (volumeDistances).
+  // past which the far texture answers, and the cap (xyz), and 1 where the
+  // group's surface can lie that far out (w: PreviewGroup volumeWide).
+  // Uniforms of their own, not arrays a slot indexes (volumeDistances).
 ${Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => `  uniform highp sampler3D volumeNear${slot};
   uniform highp sampler3D volumeFar${slot};
   uniform vec4 volumeNearFrame${slot};
@@ -2686,7 +2740,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
           (u[`volumeNearCounts${slot}`].value as THREE.Vector4).set(volume.nearCounts.x, volume.nearCounts.y, volume.nearCounts.z, 0);
           (u[`volumeFarFrame${slot}`].value as THREE.Vector4).set(volume.farOrigin.x, volume.farOrigin.y, volume.farOrigin.z, volume.farSpacing);
           (u[`volumeFarCounts${slot}`].value as THREE.Vector4).set(volume.farCounts.x, volume.farCounts.y, volume.farCounts.z, 0);
-          (u[`volumeRange${slot}`].value as THREE.Vector4).set(volume.band, volume.threshold, volume.cap, 0);
+          (u[`volumeRange${slot}`].value as THREE.Vector4).set(volume.band, volume.threshold, volume.cap, group.volumeWide[slot] ?? 0);
         });
         for (let slot = group.volumes.length; slot < PREVIEW_VOLUMES; slot++) { u[`volumeNear${slot}`].value = null; u[`volumeFar${slot}`].value = null; }
         // Bent shapes: the lattices' offsets, and each stack's warp, solved
