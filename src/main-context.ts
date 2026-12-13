@@ -8,6 +8,7 @@
 import type * as THREE from 'three';
 import type { createDisplaySnapshots } from './display-snapshots';
 import type { createHistory } from './history';
+import type { createMaterials } from './materials';
 import type { createOutliner } from './outliner';
 import type { createProgramKeeper } from './program-keeper';
 import type { createProgressiveSDF } from './progressive-sdf';
@@ -45,6 +46,9 @@ export interface Work {
 
 /** What the Create buttons for meshes and nulls add (main.ts's `geometries`). */
 export type Primitive = 'sphere' | 'cube' | 'cylinder' | 'suzanne' | 'null';
+
+/** A look's matcap (main.ts's `Matcap`: the names of its `materials`). */
+export type Matcap = keyof ReturnType<typeof createMaterials>;
 
 /** Undo's record of the scene (history.ts), as main.ts makes it. */
 export type History = ReturnType<typeof createHistory<unknown>>;

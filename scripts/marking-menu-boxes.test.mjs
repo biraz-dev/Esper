@@ -81,10 +81,13 @@ const idle = { isInteracting: () => false, placementActive: () => false, documen
 
 // The menu as a right-click leaves it: open, until a click, Escape or a choice.
 const menu = createMarkingMenu({ getTree: () => [], getKey: () => 'X', canvas, getCommands: () => [], canOpen: () => true, restoreFocus() {} });
+// (Search and Customise, main-commands.ts's, given main.ts's state as main.ts hands it over.)
 const search = mainPart('  const commandSearch = createCommandSearch({', '\n  // Right-click the viewport', {
-  ...idle, createCommandSearch, sceneCommands: [], buttonCommands: () => [], workspaceUI: null, panelLayout: null, markingMenu: menu }, 'commandSearch');
+  ...idle, createCommandSearch, sceneCommands: [], buttonCommands: () => [], getWorkspaceUI: () => null, getPanelLayout: () => null, getMarkingMenu: () => menu },
+  'commandSearch', undefined, 'main-commands.ts');
 const customize = mainPart('  const customize = createCustomize({', '\n  layoutEditor.onEditingChange(', {
-  ...idle, createCustomize, allCommands: () => [], report() {}, layoutEditor: { setEditing() {}, editing: false }, markingMenu: menu }, 'customize');
+  ...idle, createCustomize, allCommands: () => [], report() {}, layoutEditor: { setEditing() {}, editing: false }, getMarkingMenu: () => menu },
+  'customize', undefined, 'main-commands.ts');
 const sheet = made.find(e => e.id === 'cheatsheet');
 
 test('the cheatsheet\'s key (Shift+?) over the open marking menu opens nothing, and Escape closes the menu; with the menu shut it opens the sheet, as before', () => {
@@ -135,8 +138,8 @@ test('Rename Selection run over the open marking menu (its pin, reached by Tab a
   const renamed = [];
   // (Its entry among the scene's commands, which Search, the menu's items and the pins run.)
   const entry = mainPart("    { id: 'rename-selection', label: 'Rename Selection'", '\n', {
-    objectSelection: () => true, selected: [{ name: 'Sphere' }], outliner: { renameSelection: () => renamed.push('rename') }, markingMenu: menu,
-  }, 'entry', line => `const entry = [${line}][0];`);
+    objectSelection: () => true, getSelected: () => [{ name: 'Sphere' }], outliner: { renameSelection: () => renamed.push('rename') }, getMarkingMenu: () => menu,
+  }, 'entry', line => `const entry = [${line}][0];`, 'main-commands.ts');
   menu.open(600, 450);
   entry.run();
   assert.deepEqual(renamed, [], 'no rename box over the menu');
@@ -155,16 +158,16 @@ test('the marking menu shuts before it runs the item chosen: Contour, Emboss and
   const tree = [{ id: 'category-0', label: 'Make', icon: '', children: ['contour', 'emboss', 'rename-selection'].map(id => ({ id, command: id, label: id, icon: '' })) }];
   // (Its own key, M: the first menu above has X.)
   const chooser = createMarkingMenu({ getTree: () => tree, getKey: () => 'M', canvas, getCommands: () => commands, canOpen: () => true, restoreFocus() {} });
-  const selection = { objectSelection: () => true, selected: [{ name: 'Sphere' }] };
+  const selection = { objectSelection: () => true, getSelected: () => [{ name: 'Sphere' }] };
   const contourDialog = mainPart('  const contourDialog = createContourDialog(', '\n', { ...idle, createContourDialog, createContour() {}, getMarkingMenu: () => chooser }, 'contourDialog', undefined, 'main-create.ts');
   const reliefDialog = mainPart('  const reliefDialog = createReliefDialog(', '\n', { ...idle, createReliefDialog, createRelief() {}, getMarkingMenu: () => chooser }, 'reliefDialog', undefined, 'main-create.ts');
   const contourBox = made.findLast(e => e.id === 'contour-dialog'), reliefBox = made.findLast(e => e.id === 'relief-dialog');
   // (Their entries among the scene's commands, which the menu's items run.)
   const entry = text => `const entry = [${text}][0];`;
   commands.push(
-    mainPart("    { id: 'contour', label:", "\n    { id: 'parent-selection'", { ...selection, contourDialog }, 'entry', entry),
-    mainPart("    { id: 'emboss', label:", "\n    { id: 'form-only'", { ...selection, reliefDialog }, 'entry', entry),
-    mainPart("    { id: 'rename-selection', label: 'Rename Selection'", '\n', { ...selection, outliner: { renameSelection: () => renamed.push('rename') }, markingMenu: chooser }, 'entry', entry));
+    mainPart("    { id: 'contour', label:", "\n    { id: 'parent-selection'", { ...selection, contourDialog }, 'entry', entry, 'main-commands.ts'),
+    mainPart("    { id: 'emboss', label:", "\n    { id: 'form-only'", { ...selection, reliefDialog }, 'entry', entry, 'main-commands.ts'),
+    mainPart("    { id: 'rename-selection', label: 'Rename Selection'", '\n', { ...selection, outliner: { renameSelection: () => renamed.push('rename') }, getMarkingMenu: () => chooser }, 'entry', entry, 'main-commands.ts'));
   // The pointer over an item: its place on the arc, out from the middle of the menu (it opens about the window's).
   const pointer = (type, x, y) => {
     const event = { type, clientX: x, clientY: y, button: 0, buttons: type === 'pointerdown' ? 1 : 0, pointerId: 1, target: canvas,

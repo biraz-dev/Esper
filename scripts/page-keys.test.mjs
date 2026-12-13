@@ -119,7 +119,7 @@ test('a key bound in Hotkeys to another command (Shift+C, Add SDF Cube) on the p
   const p = page(), ran = [];
   const cube = { id: 'add-sdf-cube', label: 'Add SDF Cube', run: () => ran.push('cube') };
   new Function('window', 'document', 'boxHoldsPage', 'Element', 'commandFor', 'HANDLED_COMMANDS', 'allCommands', 'isInteracting', 'placementActive', 'report', 'syncPalette',
-    passage('main.ts', '  // Keys bound to other commands (Settings → Interface → Hotkeys) run them here.', "\n  document.querySelector<HTMLButtonElement>('#open-command-search')"))(
+    passage('main-commands.ts', '  // Keys bound to other commands (Settings → Interface → Hotkeys) run them here.', "\n  document.querySelector<HTMLButtonElement>('#open-command-search')"))(
     p.window, p.document, p.boxHoldsPage, Object, commandFor, HANDLED_COMMANDS, () => [cube], () => false, () => false, text => ran.push(`said ${text}`), () => ran.push('sync'));
   // Shift+C just bound to Add SDF Cube in Hotkeys (its rows redrawn, the focus fallen to the page), and tried there.
   setKeymap({ ...DEFAULT_KEYMAP, 'add-sdf-cube': ['Shift+C'] });
@@ -234,9 +234,9 @@ function renamePage({ selected = 1 } = {}) {
     `let renaming = null;\n${js(raw('outliner.ts', '  function beginRename(object: Mesh) {', '\n  return {'))}\nreturn beginRename;`)(
     showBox, name, dialog, objects, (object, text) => { renamed.push(text); object.name = text; }, document, view);
   const outliner = { renameSelection() { if (chosen.length === 1) beginRename(chosen[0]); } };
-  // Rename Selection as Search, the menu's items and the pins run it (its entry among main.ts's scene commands).
-  const entry = new Function('objectSelection', 'selected', 'outliner', 'markingMenu',
-    `return ${js(`[${raw('main.ts', "    { id: 'rename-selection', label: 'Rename Selection'", '\n')}][0]`)};`)(() => true, chosen, outliner, null);
+  // Rename Selection as Search, the menu's items and the pins run it (its entry among main-commands.ts's scene commands).
+  const entry = new Function('objectSelection', 'getSelected', 'outliner', 'getMarkingMenu',
+    `return ${js(`[${raw('main-commands.ts', "    { id: 'rename-selection', label: 'Rename Selection'", '\n')}][0]`)};`)(() => true, () => chosen, outliner, () => null);
   const send = (type, key, more = {}) => {
     const target = focused ?? document.body;
     const event = { type, key, code: key, target, repeat: false, isComposing: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
@@ -396,7 +396,7 @@ test('keys bound to other commands: a key bound to none, or to one the page hand
   const p = counted(), ran = [];
   const cube = { id: 'add-sdf-cube', label: 'Add SDF Cube', run: () => ran.push('cube') };
   new Function('window', 'document', 'boxHoldsPage', 'Element', 'commandFor', 'HANDLED_COMMANDS', 'allCommands', 'isInteracting', 'placementActive', 'report', 'syncPalette',
-    passage('main.ts', '  // Keys bound to other commands (Settings → Interface → Hotkeys) run them here.', "\n  document.querySelector<HTMLButtonElement>('#open-command-search')"))(
+    passage('main-commands.ts', '  // Keys bound to other commands (Settings → Interface → Hotkeys) run them here.', "\n  document.querySelector<HTMLButtonElement>('#open-command-search')"))(
     p.window, p.document, p.boxHoldsPage, Object, commandFor, HANDLED_COMMANDS, () => { ran.push('listed'); return [cube]; }, () => false, () => false, text => ran.push(`said ${text}`), () => ran.push('sync'));
   setKeymap({ ...DEFAULT_KEYMAP, 'add-sdf-cube': ['Shift+C'] });
   try {

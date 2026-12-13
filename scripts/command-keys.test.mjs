@@ -92,11 +92,12 @@ test('Search shows no key beside a command whose keys were taken away', () => {
 });
 
 // The toolbar's Undo and Redo, the Selection sheet's buttons and the Search
-// button, as main.ts keeps their tooltips.
-const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const syncStart = mainSource.indexOf('  syncActions = () => {'), syncEnd = mainSource.indexOf('  for (const button of actionButtons) button.onclick = () => {', syncStart);
-assert.ok(syncStart >= 0 && syncEnd > syncStart, 'main.ts still keeps the buttons\' tooltips in syncActions');
-const syncActionsJS = ts.transpileModule(mainSource.slice(syncStart, syncEnd), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+// button, as main-commands.ts keeps their tooltips (handing syncActions to main.ts, its setter stood in here).
+const commandsSource = readFileSync(new URL('../src/main-commands.ts', import.meta.url), 'utf8');
+const syncStart = commandsSource.indexOf('  setSyncActions(() => {'), syncEnd = commandsSource.indexOf('  for (const button of actionButtons) button.onclick = () => {', syncStart);
+assert.ok(syncStart >= 0 && syncEnd > syncStart, 'main-commands.ts still keeps the buttons\' tooltips in syncActions');
+const syncActionsJS = 'const setSyncActions = value => { syncActions = value; }, getPanelLayout = () => panelLayout;\n'
+  + ts.transpileModule(commandsSource.slice(syncStart, syncEnd), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 test('the scene buttons and the Search button name the keys that run them now', () => {
   const undo = element('button'), copy = element('button'), searchButton = element('button');
@@ -199,7 +200,8 @@ test('Customize → Hotkeys offers no fifth key: a command keeps four, so its + 
 
 test('as shipped, each command shows the key it always showed: its own shortcut is its first key', async () => {
   const { buttonCommands } = await load('commands');
-  const scene = [...mainSource.matchAll(/\{ id: '([^']+)', label: '[^']*'(?:, keywords: '[^']*')?, shortcut: '([^']+)'/g)]
+  // (The scene commands, main-commands.ts.)
+  const scene = [...commandsSource.matchAll(/\{ id: '([^']+)', label: '[^']*'(?:, keywords: '[^']*')?, shortcut: '([^']+)'/g)]
     .map(([, id, shortcut]) => ({ id, shortcut }));
   assert.ok(scene.length >= 14, 'the scene commands with keys are found');
   for (const command of [...buttonCommands().filter(command => command.shortcut), ...scene]) {

@@ -15,7 +15,7 @@ import { createProgramKeeper } from './program-keeper';
 import { createCeramicLibrary, ceramicOf } from './ceramic-materials';
 import { createCeramicPainter, createCheckedPainter } from './ceramic-gpu';
 import { createPointerFrames, keyWantsFrame } from './pointer-frames';
-import { CERAMIC_PRESETS, DEFAULT_CERAMIC, MATCAP_STAND_INS, bakeCeramic, ceramicBase, ceramicKey, parseCeramic, type CeramicSettings, type LitMatcap } from './ceramic';
+import { DEFAULT_CERAMIC, MATCAP_STAND_INS, bakeCeramic, ceramicBase, ceramicKey, parseCeramic, type CeramicSettings, type LitMatcap } from './ceramic';
 import { createCeramicControls, drawCeramicSwatch } from './ceramic-controls';
 import { createMatcapTransform } from './light';
 import { suzanneGeometry } from './models';
@@ -87,14 +87,8 @@ import { createGeometryResources } from './geometry-resources';
 import { createRenderLoop } from './render-loop';
 import { guidesShown, hideGuideObjects, setGuidesShown } from './guides-view';
 import { createProjectSession } from './project-session';
-import { commandKeys, createCommandSearch, type Command } from './command-search';
 import { createMarkingMenu } from './marking-menu';
-import { commandFor, HANDLED_COMMANDS, heldKey, keysFor } from './hotkeys';
-import { getInterfaceConfig, loadInterfaceConfig } from './interface-config';
-import { createLayoutEditor } from './layout-editor';
-import { createCustomize } from './customize';
-import { buildMarkingMenu } from './marking-menu-items';
-import { buttonCommands } from './commands';
+import { loadInterfaceConfig } from './interface-config';
 import { createWorkspace } from './workspace';
 import { decorateCreationTiles } from './creation-icons';
 import { createInspector } from './inspector';
@@ -104,7 +98,7 @@ import { createLightControls } from './light-controls';
 import { createEnvironments } from './environments';
 import { createEnvironmentReader } from './environment-reader';
 import { LINE_DETAILS, createRenderBar, createRenderMode } from './render-mode';
-import { boardHistoryKey, boardHistoryMemory, createImageBoards, viewOfDirection, type BoardHistory, type References } from './image-boards';
+import { boardHistoryKey, boardHistoryMemory, createImageBoards, type BoardHistory, type References } from './image-boards';
 import { createImagePanel } from './image-panel';
 import { renderPictureKey, renderRecord } from './render-record';
 import { GLAZED_WHITE, createLightPins, shownMatcaps } from './light-pins';
@@ -117,6 +111,7 @@ import { createFiles } from './main-files';
 import { createCreate } from './main-create';
 import { createArrange } from './main-arrange';
 import { createMainTools } from './main-tools';
+import { createCommands } from './main-commands';
 
 // Whether a display surface draws triangles this frame (visible, not left
 // to the GPU display, with geometry): what the screen-space occlusion sees.
@@ -1837,196 +1832,20 @@ async function main() {
     aoButton.setAttribute('aria-pressed', String(enabled));
     aoButton.textContent = `AO: ${enabled ? 'on' : 'off'}`;
   };
-  const objectSelection = () => !!selected.length && !componentTargets().length;
   // Whether Make Panels can run: for its command below and the Inspector's own button (options.ts).
   function makePanelsReady() { return !isInteracting() && !getPanelling() && objects.some(mesh => isPanelNull(mesh) && isObjectVisible(mesh, objects)); }
-  const sceneCommands: Command[] = [
-    { id: 'undo', label: 'Undo', shortcut: 'Ctrl+Z', enabled: () => !!history?.canUndo, run: () => { history?.undo(); } },
-    { id: 'redo', label: 'Redo', shortcut: 'Ctrl+Shift+Z', enabled: () => !!history?.canRedo, run: () => { history?.redo(); } },
-    { id: 'select-all', label: 'Select All', shortcut: 'Ctrl+A', enabled: () => !!objects.length, run: () => selectAll() },
-    { id: 'deselect-all', label: 'Deselect All', keywords: 'clear selection', enabled: () => !!selected.length, run: () => selection.select(null) },
-    // (Its pin, reached by Tab over the open marking menu and pressed, opens no rename box on top of the menu.)
-    { id: 'rename-selection', label: 'Rename Selection', shortcut: 'Enter', enabled: () => objectSelection() && selected.length === 1, run: () => { if (!markingMenu?.isOpen) outliner.renameSelection(); } },
-    // (Framing all leaves the mood board out: with only the board, nothing is framed unless it is selected.)
-    { id: 'frame-selection', label: 'Frame Selection', keywords: 'focus selected zoom fit', shortcut: 'F', enabled: () => !!selected.length || !!framedAll().length,
-      run: () => frameDisplayed(selected.length ? withDescendants(selected, objects) : framedAll()) },
-    { id: 'frame-all', label: 'Frame All', keywords: 'focus scene zoom fit', enabled: () => !!framedAll().length, run: () => frameDisplayed(framedAll()) },
-    { id: 'copy-selection', label: 'Copy Selection', shortcut: 'Ctrl+C', enabled: objectSelection, run: copySelection },
-    { id: 'paste', label: 'Paste', keywords: 'duplicate clipboard', shortcut: 'Ctrl+V', enabled: () => !!getClipboard().length && !componentTargets().length, run: pasteSelection },
-    { id: 'delete-selection', label: 'Delete Selection', keywords: 'remove objects', shortcut: 'Delete', enabled: objectSelection, run: deleteSelection },
-    { id: 'emboss', label: 'Emboss / Relief', keywords: 'relief bas heightmap stamp deboss engrave plaque plate', enabled: objectSelection,
-      run: () => reliefDialog.open() },
-    { id: 'form-only', label: 'Form Only (hide the grid and guides)', keywords: 'form only clean view hide show grid guides helpers wireframes nulls cutters negative overlays clutter', shortcut: 'H',
-      run: () => { toggleFormOnly(); } },
-    { id: 'toggle-free-tumble', label: 'Free Tumble On/Off (turn the view past the poles)', keywords: 'orbit tumble trackball turntable gimbal lock poles rotate view camera roll free zbrush',
-      run: () => { view.setTumble(!view.tumble); report(view.tumble ? 'Free tumble: the view turns about the screen, with no poles · a view button sets it level again' : 'Turntable: the view turns about the upright'); } },
-    { id: 'toggle-guides', label: 'Show/Hide Guides', keywords: 'guides helpers wireframes nulls cutters negative lattice cage overlays', run: () => setGuides(!guidesShown()) },
-    { id: 'toggle-board', label: 'Show/Hide Mood Board', keywords: 'mood board reference images pictures inspiration hide show', shortcut: 'B',
-      enabled: () => !!boards?.present, run: () => boards?.toggle() },
-    { id: 'add-board-images', label: 'Add Images to Mood Board', keywords: 'mood board reference images pictures inspiration photos drop', run: () => imagePanel?.pick('board') },
-    { id: 'reference-image', label: 'Reference Image for This View', keywords: 'reference image blueprint front side top orthographic background plane',
-      enabled: () => !!viewOfDirection(snappedDirection), reason: () => 'snap the view to Front, Back, Left, Right, Top or Bottom first', run: () => imagePanel?.pick('reference') },
-    { id: 'toggle-light', label: 'Light On/Off', keywords: 'light shadows sun lamp matcap turn disable off on', enabled: () => !!light,
-      run: () => { if (!light) return; light.setOn(!light.settings.on); report(`Light ${light.settings.on ? 'on' : 'off'}`); } },
-    { id: 'render-mode', label: 'Render', keywords: 'render passes antialias aa bpr depth normals occlusion shadow lines matte comp export',
-      enabled: () => !renderToggle?.disabled, run: () => renderMode.setActive(!renderMode.active) },
-    { id: 'mesh-master', label: 'Mesh Master', keywords: 'decimate reduce simplify fewer triangles polygons low poly print check 3d print watertight manifold clean slivers',
-      enabled: () => !!objects.length && !componentTargets().length,
-      reason: () => componentTargets().length ? 'Finish point editing for object actions.' : 'Add an object first.', run: () => { void meshMaster.open(); } },
-    { id: 'hollower', label: 'Hollower', keywords: 'hollow shell wall thickness vessel pot cavity inside ceramic clay print offset inner surface',
-      enabled: () => !!objects.length && !componentTargets().length,
-      reason: () => componentTargets().length ? 'Finish point editing for object actions.' : 'Add an object first.', run: () => { void hollower.open(); } },
-    { id: 'contour', label: 'Contour / Cookie Cutter', keywords: 'outline silhouette flatten extrude footprint projection cookie cutter', enabled: objectSelection,
-      run: () => contourDialog.open() },
-    { id: 'parent-selection', label: 'Parent Selection', keywords: 'hierarchy child', shortcut: 'P', enabled: () => objectSelection() && selected.length > 1,
-      run: () => changeParent(selected.slice(0, -1), selected[selected.length - 1]) },
-    { id: 'unparent-selection', label: 'Unparent Selection', keywords: 'hierarchy root', shortcut: 'Shift+P',
-      enabled: () => objectSelection() && selected.some(mesh => !!parentOf(mesh, objects)), run: () => changeParent(selected, null) },
-    { id: 'group-selection', label: 'Group Selection', keywords: 'hierarchy null locator collect assembly', shortcut: 'G',
-      enabled: objectSelection, run: groupSelection },
-    { id: 'ungroup-selection', label: 'Ungroup', keywords: 'hierarchy null locator dissolve explode', shortcut: 'Alt+G',
-      enabled: () => objectSelection() && selected.some(isLocator),
-      reason: () => componentTargets().length ? 'Finish point editing for object actions.' : 'Select a group (a null) first.', run: ungroupSelection },
-    { id: 'shell-selection', label: 'Shell Selection', keywords: 'hollow wall thickness vessel ceramic sdf onion',
-      enabled: () => !isInteracting() && objects.some(isSDF), run: shellCommand },
-    { id: 'bake-sdf', label: 'Bake SDF (shapes into one SDF object)', keywords: 'freeze merge join flatten combine one object voxel grid volume hollower',
-      enabled: () => !isInteracting() && !componentTargets().length && objects.some(isSDF),
-      reason: () => componentTargets().length ? 'Finish point editing for object actions.' : 'Add an SDF shape first (To SDF makes one of a mesh).', run: () => { void bakeSDFCommand(); } },
-    { id: 'add-panel-cut', label: 'Add Panel Cut', keywords: 'plane section split piece panel print assemble ceramic key joint',
-      enabled: () => !isInteracting(), run: addPanelCut },
-    // (Only a shown Panel cut cuts: Make Panels hides its cuts with the form.)
-    { id: 'make-panels', label: 'Make Panels', keywords: 'cut split sections pieces print assemble keys joints ceramic',
-      enabled: makePanelsReady, run: () => { void makePanels(); } },
-    ...(['outliner', 'inspector', 'settings'] as const).flatMap(id => (['show', 'hide'] as const).map(action => ({
-      id: `${action}-${id}`, label: `${action === 'show' ? 'Show' : 'Hide'} ${id === 'outliner' ? 'Outliner' : id === 'inspector' ? 'Inspector' : 'Settings'}`,
-      keywords: id === 'inspector' ? 'channels options properties window panel' : 'window panel',
-      enabled: () => !!document.querySelector<HTMLElement>(`#${id}`) && document.querySelector<HTMLElement>(`#${id}`)!.hidden === (action === 'show'),
-      reason: () => action === 'show' ? 'This panel is already open.' : 'This panel is already hidden.',
-      run: () => { if (action === 'show') panelLayout?.show(id); else panelLayout?.hide(id); },
-    }))),
-    { id: 'reset-workspace', label: 'Reset Workspace', keywords: 'panels layout restore default windows', run: () => { panelLayout?.reset(); } },
-  ];
-  workspaceUI = createWorkspace({ canvas: renderer.domElement, canOpen: () => !isInteracting() && !placementActive(),
-    onOpen: () => panelLayout?.closeFloating() });
-  const actions = new Map(sceneCommands.map(command => [command.id, command]));
-  for (const id of ['undo', 'redo']) document.querySelector<HTMLElement>(`#${id}`)!.dataset.sceneCommand = id;
-  const actionButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-scene-command]'));
-  const unavailableReasons: Record<string, string> = {
-    undo: 'No earlier edit to undo.', redo: 'No later edit to redo.', paste: 'Copy an object first, then paste it in place.',
-    'parent-selection': 'Select two or more objects. The last selected object becomes the parent.',
-    'unparent-selection': 'Select an object that has a parent.',
-    'rename-selection': 'Select one object to rename.',
-    'select-all': 'Add an object first.', 'frame-all': 'Add an object first.', 'frame-selection': 'Add an object first.',
-    // (As each says when run.)
-    'shell-selection': 'No SDF shapes to hollow: an SDF shell hollows SDF shapes (To SDF makes one of a mesh).',
-    'make-panels': 'Add a Panel cut first (Create, Panel cut) and place it across the form.',
-  };
-  const unavailableReason = (id: string) => unavailableReasons[id] ?? (componentTargets().length ? 'Finish point editing for object actions.' : 'Select an object first.');
-  for (const command of sceneCommands) command.reason ??= () => unavailableReason(command.id);
-  syncActions = () => {
-    for (const button of actionButtons) {
-      const command = actions.get(button.dataset.sceneCommand!);
-      const allowed = !!command && !isInteracting() && !placementActive() && (command.enabled?.() ?? true), key = command && commandKeys(command)[0];
-      button.disabled = !allowed;
-      button.title = allowed ? `${command!.label}${key ? ` · ${key}` : ''}`
-        : isInteracting() || placementActive() ? 'Finish or cancel the current action first.' : command?.reason?.() ?? unavailableReason(command?.id ?? '');
-      button.setAttribute('aria-description', button.title);
-    }
-    const searchButton = document.querySelector<HTMLButtonElement>('#open-command-search');
-    if (searchButton) {
-      searchButton.disabled = isInteracting() || placementActive();
-      const key = keysFor('command-search')[0];
-      searchButton.title = searchButton.disabled ? 'Finish or cancel the current action first.' : `Search commands${key ? ` · ${key}` : ''}`;
-      searchButton.setAttribute('aria-description', searchButton.title);
-    }
-    panelLayout?.sync();
-  };
-  for (const button of actionButtons) button.onclick = () => {
-    const command = actions.get(button.dataset.sceneCommand!);
-    if (!command || isInteracting() || placementActive() || command.enabled && !command.enabled()) return;
-    workspaceUI?.close(); renderer.domElement.focus({ preventScroll: true }); command.run(); syncPalette();
-  };
-  const commandSearch = createCommandSearch({
-    getCommands: () => [...sceneCommands, ...buttonCommands()],
-    // (Nor over the open marking menu, as it does not open over Search: a box would open from Search on top of it.)
-    canOpen: () => !isInteracting() && !placementActive() && !markingMenu?.isOpen && !document.querySelector('dialog[open]:not(#command-search):not(#settings)'),
-    restoreFocus: () => renderer.domElement.focus({ preventScroll: true }),
-    onOpen: () => { workspaceUI?.close(); panelLayout?.closeFloating(); },
+  // The scene commands, Search, the marking menu, Customise and the keys bound to commands (main-commands.ts).
+  createCommands({
+    getSelected: () => selected, componentTargets, beginEdit: () => history?.begin(), getHistory: () => history, objects, selectAll, selection,
+    getMarkingMenu: () => markingMenu, setMarkingMenu: value => { markingMenu = value; }, outliner, framedAll, frameDisplayed, copySelection,
+    getClipboard, pasteSelection, deleteSelection, reliefDialog, toggleFormOnly, view, report, setGuides, getBoards: () => boards,
+    getImagePanel: () => imagePanel, getSnappedDirection: () => snappedDirection, getLight: () => light, renderToggle, renderMode, meshMaster,
+    hollower, contourDialog, changeParent, groupSelection, ungroupSelection, isInteracting, shellCommand, bakeSDFCommand, addPanelCut,
+    makePanelsReady, makePanels, getPanelLayout: () => panelLayout, getWorkspaceUI: () => workspaceUI,
+    setWorkspaceUI: value => { workspaceUI = value; }, renderer, placementActive, getSyncActions: () => syncActions,
+    setSyncActions: value => { syncActions = value; }, syncPalette, lightPins, getActiveCeramic: () => activeCeramic, ceramicPins,
+    getPinsShow: () => pinsShow, setPinsShow: value => { pinsShow = value; }, materials, swatch,
   });
-  // Right-click the viewport, or hold its key (X) and flick: the marking menu,
-  // as configured in Settings → Interface.
-  const allCommands = () => [...sceneCommands, ...buttonCommands()];
-  markingMenu = createMarkingMenu({
-    canvas: renderer.domElement,
-    getTree: () => {
-      const commands = allCommands();
-      return buildMarkingMenu(getInterfaceConfig().markingMenu, id => commands.find(command => command.id === id)?.label);
-    },
-    getKey: () => heldKey('marking-menu'),
-    rightClick: () => getInterfaceConfig().markingMenu.rightClick,
-    getCommands: allCommands,
-    canOpen: () => !isInteracting() && !placementActive() && !commandSearch.isOpen && !document.querySelector('dialog[open]:not(#settings)'),
-    restoreFocus: () => renderer.domElement.focus({ preventScroll: true }),
-    onOpen: () => { workspaceUI?.close(); panelLayout?.closeFloating(); },
-    onUnavailable: text => { document.querySelector('#status')!.textContent = text; },
-  });
-  // Layout edit mode and the Customize dialogs (Settings → Interface).
-  const shortcutCommands = () => [
-    { id: 'command-search', label: 'Search commands', run: () => { renderer.domElement.focus({ preventScroll: true }); commandSearch.open(); } },
-    { id: 'cheatsheet', label: 'Hotkey cheatsheet', run: () => customize.openCheatsheet() },
-    ...allCommands(),
-  ];
-  const layoutEditor = createLayoutEditor({ getCommands: shortcutCommands, viewport: document.querySelector<HTMLElement>('#viewport')!,
-    report, canRun: () => !isInteracting() && !placementActive(),
-    decorate: (command, face) => {
-      // Light & environment: a glazed ball in the studio's light, its sheet opening and closing from the pin.
-      if (command === 'light') {
-        const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = 72; canvas.setAttribute('aria-hidden', 'true');
-        // (Drawn now: the pin joins the page after.)
-        lightPins.add(canvas); face.append(canvas);
-        face.closest<HTMLElement>('.floating-shortcut')?.setAttribute('data-opens-sheet', 'light-sheet');
-        return true;
-      }
-      // Clay & glaze: the ceramic new models take, its sheet opening and closing from the pin.
-      const preset = CERAMIC_PRESETS.find(entry => command === `ceramic-${entry.id}`);
-      if (command === 'ceramic' || preset) {
-        const canvas = document.createElement('canvas');
-        canvas.setAttribute('aria-hidden', 'true');
-        drawCeramicSwatch(canvas, preset ?? activeCeramic, 72);
-        if (!preset) { ceramicPins.add(canvas); pinsShow = ceramicKey(activeCeramic); face.closest<HTMLElement>('.floating-shortcut')?.setAttribute('data-opens-sheet', 'ceramic-sheet'); }
-        face.append(canvas); return true;
-      }
-      const shading = command.startsWith('material-') ? command.slice('material-'.length) as Matcap : null;
-      // (Esper's own materials only: every object has a toString, but "material-toString" names no material.)
-      if (!shading || !Object.hasOwn(materials, shading)) return false;
-      face.append(swatch(shading)); return true;
-    } });
-  // (The cheatsheet's key opens nothing over the open marking menu.)
-  const customize = createCustomize({ getCommands: allCommands, settingsContent: document.querySelector<HTMLElement>('#settings-content')!,
-    canOpen: () => !isInteracting() && !placementActive() && !markingMenu?.isOpen, restoreFocus: () => renderer.domElement.focus({ preventScroll: true }), report,
-    setLayoutEditing: on => layoutEditor.setEditing(on), isLayoutEditing: () => layoutEditor.editing });
-  layoutEditor.onEditingChange(() => customize.syncToggle());
-  // Keys bound to other commands (Settings → Interface → Hotkeys) run them here. (Not typed in a field or a box, nor
-  // while a box that holds the page is open, though the focus has fallen from it to the page, as it does when Hotkeys
-  // redraws its rows: a key just bound and tried there is the box's.)
-  window.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.repeat || event.isComposing) return;
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('input, select, textarea, dialog, [contenteditable]:not([contenteditable="false"])')) return;
-    const id = commandFor(event);
-    // (The page is asked for a box only by a key bound to one of these commands: every other key passes without.)
-    if (!id || HANDLED_COMMANDS.has(id) || boxHoldsPage()) return;
-    const command = allCommands().find(entry => entry.id === id);
-    if (!command) return;
-    event.preventDefault();
-    if (isInteracting() || placementActive()) { report('Finish or cancel the current action first.'); return; }
-    if (command.enabled && !command.enabled()) { report(`${command.label}: ${command.reason?.() ?? 'not available now'}`); return; }
-    command.run(); syncPalette();
-  });
-  document.querySelector<HTMLButtonElement>('#open-command-search')!.onclick = () => {
-    workspaceUI?.close(); panelLayout?.closeFloating(); renderer.domElement.focus({ preventScroll: true }); commandSearch.open();
-  };
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-sheet], #show-settings'))) {
     button.addEventListener('click', () => { if (button.id === 'show-settings') workspaceUI?.close(); else panelLayout?.closeFloating(); }, true);
   }

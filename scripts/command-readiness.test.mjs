@@ -226,8 +226,12 @@ function between(from, to, file = 'main.ts') {
   assert.ok(start >= 0 && end > start, `${file} still holds "${from.trim()}", then "${to.trim()}"`);
   return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
-const sceneCommandsJS = between('  const objectSelection = () =>', '  workspaceUI = createWorkspace(')
-  + between('  const unavailableReasons: Record<string, string> = {', '  syncActions = () => {');
+// (main-commands.ts's, given main.ts's state as main.ts hands it over.)
+const sceneCommandsJS = `const getHistory = () => history, getMarkingMenu = () => markingMenu, getBoards = () => boards, getImagePanel = () => imagePanel,
+  getSnappedDirection = () => snappedDirection, getLight = () => light, getPanelLayout = () => panelLayout;\n`
+  + between('  // Whether Make Panels can run', '  // The scene commands, Search, the marking menu')
+  + between('  const objectSelection = () =>', '  setWorkspaceUI(createWorkspace(', 'main-commands.ts')
+  + between('  const unavailableReasons: Record<string, string> = {', '  setSyncActions(() => {', 'main-commands.ts');
 const ran = (js, name, scope) => new Function(...Object.keys(scope), `${js}; return ${name};`)(...Object.values(scope));
 function sceneOf(objects, selected = [], extra = {}) {
   const said = [], scope = { objects, selected, getSelected: () => selected, componentTargets: () => [], isInteracting: () => false, panelling: false, getPanelling: () => false,
