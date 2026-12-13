@@ -29,7 +29,8 @@ import { createOutliner } from './outliner';
 import { parentOf, reparent, withDescendants, reorderObject, dropFromList } from './hierarchy';
 import { isPanelNull, normalizePanelSDF, normalizeShellSDF, PANEL_JOINTS, sdfAddingSolids, sdfAssemblies, sdfAssemblyReaches, sdfAssemblyScope, sdfScopeGroups, sdfScopeReaches, sdfShells } from './sdf-scope';
 import { bendReach, panelDefaults, panelKeys, panelPieces, panelPlane, pieceCutters, pieceNames, planeCrosses, samePlane, type FieldAt } from './panel-cuts';
-import { downloadSTL, stlRefusal, stlSurfaces, stlTriangles, type STLSurface } from './stl';
+import { downloadSTL, stlSurfaces, stlTriangles, type STLSurface } from './stl';
+import { meshFileName, meshFileRefusal, meshFormat } from './mesh-import';
 import { createMeshMasterPanel } from './mesh-master-panel';
 import { createHollowerPanel } from './hollower-panel';
 import { bakeFailure, bakeTriangleRefusal, bakeVoxelSize, bakeWall, BAKE_WALL_VOXELS, formatLength, hollowVoxelSize, MESHER_LIMIT } from './hollower';
@@ -1912,13 +1913,15 @@ async function main() {
         cancelFileRead = () => reject(Object.assign(new Error('Import cancelled'), { name: 'AbortError' }));
       });
       // Too large a file or too many triangles is told from its size and
-      // header, before a hundred megabytes of it are read.
-      const refusal = stlRefusal(file.size, await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]));
+      // header, before a hundred megabytes of it are read. An STL, an OBJ
+      // and a 3MF all become the same imported mesh, its surface only.
+      const format = meshFormat(file.name);
+      const refusal = meshFileRefusal(format, file.size, await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]));
       if (refusal) throw new Error(refusal);
       const bytes = await Promise.race([file.arrayBuffer(), cancelled]);
       cancelFileRead = undefined;
       if (version !== ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
-      const data = await meshWorker.import(bytes);
+      const { data, note } = await meshWorker.import(bytes, format);
       if (version !== ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
       const geometry = geometryFromMeshData(data);
       const material = modelMaterial();
@@ -1927,13 +1930,13 @@ async function main() {
       mesh.position.copy(workplane.position);
       mesh.quaternion.copy(workplane.orientation);
       history?.begin();
-      registerObject(mesh, false, file.name.replace(/\.stl$/i, '') || 'Imported STL');
+      registerObject(mesh, false, meshFileName(file.name) || `Imported ${format.toUpperCase()}`);
       commitEdit();
       frameDisplayed([mesh]);
-      status.textContent = `Imported ${file.name}`;
+      status.textContent = `Imported ${file.name}${note ? ` · ${note}` : ''}`;
       warmConversion();
     } catch (error) {
-      status.textContent = (error as Error)?.name === 'AbortError' ? 'STL import cancelled'
+      status.textContent = (error as Error)?.name === 'AbortError' ? 'Import cancelled'
         : `Unable to import: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
       fileInput.value = ''; // Allow choosing the same file again.

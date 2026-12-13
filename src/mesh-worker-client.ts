@@ -3,6 +3,7 @@ import { executeMeshTask, type MeshTask, type MeshResult } from './mesh-job';
 import type { MeshData, MeshInput } from './mesh-data';
 import type { MeshRepairReport } from './mesh-repair';
 import type { STLSurface } from './stl';
+import type { MeshFormat } from './mesh-import';
 
 type Reply = { type: 'ready' } | ({ type: 'result'; id: number } & MeshResult) | { type: 'error'; id: number; error: string };
 type Pending = { id: number; task: MeshTask; resolve: (result: MeshResult) => void; reject: (error: Error) => void };
@@ -65,7 +66,11 @@ export function createMeshWorker(report: (message: string) => void = message => 
     return result;
   };
   return {
-    async import(bytes: ArrayBuffer): Promise<MeshData> { return meshData(await run({ kind: 'import', bytes })).data; },
+    /** A mesh file's surface (an STL unless `format` says otherwise), and what was done to its size. */
+    async import(bytes: ArrayBuffer, format: MeshFormat = 'stl'): Promise<{ data: MeshData; note?: string }> {
+      const { data, note } = meshData(await run({ kind: 'import', bytes, format }));
+      return note ? { data, note } : { data };
+    },
     async repair(data: MeshInput): Promise<{ data: MeshData; report: MeshRepairReport }> {
       const result = meshData(await run({ kind: 'repair', data }));
       if (!result.report) throw new Error('The mesh worker returned no repair report.');

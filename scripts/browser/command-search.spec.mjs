@@ -113,7 +113,7 @@ test('search respects selection availability and dispatches visibility, material
   await run(page, 'Hide Outliner'); await expect(page.locator('#outliner')).toBeHidden();
   await run(page, 'Show Outliner'); await expect(page.locator('#outliner')).toBeVisible();
   const choosing = page.waitForEvent('filechooser');
-  await run(page, 'Import STL'); await (await choosing).setFiles([]);
+  await run(page, 'Import STL, OBJ or 3MF'); await (await choosing).setFiles([]);
   await expect(page.locator('#object-count')).toHaveText('1 object');
 });
 

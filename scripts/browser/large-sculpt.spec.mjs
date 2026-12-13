@@ -4,6 +4,7 @@ import { closeSync, ftruncateSync, openSync, rmSync, writeSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { binarySTL, meshStatistics, stlTriangles } from '../volume-experiment-fixtures.mjs';
 import { sculptSTL } from '../sculpt-fixture.mjs';
+import { boxObject, modelXML, threeMF, twoBoxOBJ } from '../mesh-import-fixtures.mjs';
 import { asFirstOpened } from '../../playwright.config.mjs';
 
 // One large sculpt: what is too large is refused with its numbers before it
@@ -61,6 +62,40 @@ test('an STL of more triangles than Esper takes, or too large a file, is refused
     await expect(page.locator('#object-list button[data-object-id]')).toHaveCount(0);
     await expect(page.locator('#import-stl')).toBeEnabled();
   } finally { for (const path of paths) rmSync(path, { force: true }); }
+});
+
+// The owner's scans come as OBJ and 3MF: each is imported as an STL is, its
+// shape only, and goes on as one does (Export STL, To SDF).
+test('an OBJ and a 3MF are imported as an STL is: their shape only, a 3MF in millimetres, a damaged one refused saying where', async ({ page }) => {
+  test.setTimeout(300_000);
+  await start(page);
+  await expect(page.locator('#import-stl')).toHaveText('Import STL, OBJ or 3MF');
+  expect((await page.locator('#stl-file').getAttribute('accept')).split(',')).toEqual(expect.arrayContaining(['.stl', '.obj', '.3mf']));
+  // Two boxes 2 across, 5 apart, in quads with textures and materials.
+  await page.locator('#stl-file').setInputFiles({ name: 'Two boxes.obj', mimeType: 'model/obj', buffer: Buffer.from(twoBoxOBJ()) });
+  await expect(page.locator('#status')).toHaveText('Imported Two boxes.obj', { timeout: 120_000 }); await idle(page);
+  await expect(page.locator('#object-list button[data-object-id]')).toHaveText(['Two boxes']);
+  const boxes = meshStatistics(stlTriangles(await download(page, 'export-stl')), 1e-6);
+  expect([boxes.triangles, boxes.nonManifoldEdges, Math.round(boxes.signedVolume * 1e4) / 1e4]).toEqual([24, 0, 16]);
+  expect(boxes.dimensions.map(size => Math.round(size * 1e4) / 1e4)).toEqual([7, 2, 2]);
+  // A box 2 cm across placed in centimetres: 20 mm across, as a slicer reads it.
+  await canvas(page).focus(); await page.keyboard.press('Control+a'); await page.keyboard.press('Delete'); await idle(page);
+  const centimetres = threeMF(modelXML('centimeter', boxObject(1, 2, ' pid="9" p1="0"'), '<item objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 1"/>'));
+  await page.locator('#stl-file').setInputFiles({ name: 'Bust.3mf', mimeType: 'model/3mf', buffer: centimetres });
+  await expect(page.locator('#status')).toHaveText('Imported Bust.3mf · converted from centimetres to millimetres', { timeout: 120_000 }); await idle(page);
+  await expect(page.locator('#object-list button[data-object-id]')).toHaveText(['Bust']);
+  const bust = meshStatistics(stlTriangles(await download(page, 'export-stl')), 1e-6);
+  expect([bust.triangles, bust.nonManifoldEdges, Math.round(bust.signedVolume)]).toEqual([12, 0, 8000]);
+  expect([...bust.min, ...bust.max].map(value => Math.round(value * 1e4) / 1e4)).toEqual([-10, -10, 0, 10, 10, 20]);
+  await clickControl(page, '#convert-volume');
+  await expect(page.locator('#status')).toContainText('Volume · Converted', { timeout: 180_000 }); await idle(page);
+  // A damaged one changes nothing, and says where.
+  await page.locator('#stl-file').setInputFiles({ name: 'Broken.obj', mimeType: 'model/obj', buffer: Buffer.from('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 4\n') });
+  await expect(page.locator('#status')).toHaveText('Unable to import: This OBJ\'s face on line 4 uses point 4, but only 3 points come before it. ' +
+    'The file may be damaged: export it again from the program that made it.');
+  await idle(page);
+  await expect(page.locator('#object-list button[data-object-id]')).toHaveCount(1);
+  await expect(page.locator('#import-stl')).toBeEnabled();
 });
 
 // A sphere of 2 * around * (rings - 1) triangles, wound outwards.
