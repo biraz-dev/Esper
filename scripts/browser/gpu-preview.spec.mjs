@@ -187,7 +187,11 @@ const scenes = {
   'a sphere shelled and opened by a cylinder': async page => {
     await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
     await command(page, 'Shell Selection');
+    // (The wall and the cylinder this scene had, at 25 times: 0.1 then, so 2.5 mm, where a new ball's would be
+    // 3; the cylinder 0.75 in radius, so 18.75, where a new one is 20.)
+    await edit(page, 'sdf-shell-wall', 2.5);
     await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page); await clickControl(page, '#sdf-subtract'); await idle(page);
+    for (const radius of ['topRadius', 'bottomRadius']) await edit(page, `sdf-${radius}`, 18.75);
     await edit(page, 'channel-px', 20); await edit(page, 'channel-rz', 90);
     await row(page, 'SDF Sphere 1').click(); await idle(page);
   },
@@ -1111,8 +1115,8 @@ comparison('the pure SDF display draws a mirrored shape whole, as its finished m
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
   await clickControl(page, '#add-symmetry'); await idle(page);
   await row(page, 'SDF Sphere').first().click(); await idle(page);
-  // Across the mirror's plane: the halves meet in a crease.
-  await edit(page, 'channel-px', 0.4);
+  // Across the mirror's plane: the halves meet in a crease. (In millimetres: 25 times the plain units this was.)
+  await edit(page, 'channel-px', 10);
   const meshed = await canvas(page).screenshot();
   await pure(page, true);
   expect(await previews(page), 'drawn on the GPU, both halves').toBe('1');
@@ -1446,7 +1450,8 @@ async function convert(page) {
 comparison('the pure SDF display draws a converted mesh from its grid as its finished mesh shows it, alone, blended and bent', async ({ page }, testInfo) => {
   test.setTimeout(600_000);
   await start(page, false);
-  await page.locator('#stl-file').setInputFiles({ name: 'Dense sphere.stl', mimeType: 'model/stl', buffer: binarySTL(icosphereTriangles(1, 5)) });
+  // (In millimetres: an STL is read in millimetres, and every length here is 25 times the plain units it was.)
+  await page.locator('#stl-file').setInputFiles({ name: 'Dense sphere.stl', mimeType: 'model/stl', buffer: binarySTL(icosphereTriangles(25, 5)) });
   await idle(page);
   await convert(page);
   await closeWorkspaceSheets(page);
@@ -1455,15 +1460,15 @@ comparison('the pure SDF display draws a converted mesh from its grid as its fin
   const compare = name => drawnAsMeshed(page, testInfo, name);
   await compare('a converted sphere');
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  await edit(page, 'channel-px', 1.1); await edit(page, 'channel-sx', .5); await edit(page, 'channel-sy', .5); await edit(page, 'channel-sz', .5);
-  await edit(page, 'sdf-blend', .4);
+  await edit(page, 'channel-px', 27.5); await edit(page, 'channel-sx', .5); await edit(page, 'channel-sy', .5); await edit(page, 'channel-sz', .5);
+  await edit(page, 'sdf-blend', 10);
   await key(page, 'Control+a'); await key(page, 'f');
   await compare('a converted sphere blended into an SDF sphere');
   // Pushed by a Field instead: drawn from its grid at its rest points
   // (sdf-warp.ts), as the mesher bends its surface and samples it again.
   await row(page, 'SDF Sphere 1').click(); await key(page, 'Delete');
   await row(page, 'Dense sphere').click(); await clickControl(page, '#add-field'); await idle(page);
-  await edit(page, 'field-ty', .3);
+  await edit(page, 'field-ty', 7.5);
   await key(page, 'Control+a'); await key(page, 'f');
   await compare('a converted sphere pushed by a Field');
 });
@@ -1475,13 +1480,14 @@ comparison('the pure SDF display draws a converted mesh from its grid as its fin
 comparison('the pure SDF display draws two converted meshes in one group from their own textures, compiled and through the general shader', async ({ page }, testInfo) => {
   test.setTimeout(600_000);
   await start(page, false);
-  await page.locator('#stl-file').setInputFiles({ name: 'Dense sphere.stl', mimeType: 'model/stl', buffer: binarySTL(icosphereTriangles(1, 5)) });
+  // (In millimetres: an STL is read in millimetres, and every length here is 25 times the plain units it was.)
+  await page.locator('#stl-file').setInputFiles({ name: 'Dense sphere.stl', mimeType: 'model/stl', buffer: binarySTL(icosphereTriangles(25, 5)) });
   await idle(page); await convert(page);
-  await page.locator('#stl-file').setInputFiles({ name: 'Torus.stl', mimeType: 'model/stl', buffer: binarySTL(torusTriangles(1, .35, 96, 32)) });
+  await page.locator('#stl-file').setInputFiles({ name: 'Torus.stl', mimeType: 'model/stl', buffer: binarySTL(torusTriangles(25, 8.75, 96, 32)) });
   await idle(page);
-  await edit(page, 'channel-px', 1.2);
+  await edit(page, 'channel-px', 30);
   await convert(page);
-  await edit(page, 'sdf-blend', .2);
+  await edit(page, 'sdf-blend', 5);
   await closeWorkspaceSheets(page);
   await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click');
   await key(page, 'Control+a'); await key(page, 'f');
@@ -1845,7 +1851,8 @@ comparison('ray-traced, the pure SDF display\'s groups occlude each other', asyn
   await revealControl(page, strength);
   await strength.evaluate(input => { input.value = '100'; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); });
   await closeWorkspaceSheets(page);
-  for (const x of [0, 2.3]) {
+  // (In millimetres: 25 times the plain units this scene was written in.)
+  for (const x of [0, 57.5]) {
     await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
     await edit(page, 'sdf-blend', 0); await edit(page, 'channel-px', x);
   }
