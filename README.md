@@ -97,8 +97,9 @@ running tests:
 4. The workflow uploads **only `dist/`** as the Pages artifact and deploys it with
    the official GitHub Pages actions. Source files, dependencies, credentials,
    compiler downloads, and Rust build caches are not published. The compiled
-   site includes Three.js's MIT license at `licenses/three.txt` and the Rust
-   standard library notice at `licenses/rust-std.html`. The minified bundle
+   site includes Three.js's MIT license at `licenses/three.txt`, that of fflate
+   (the unpacker Three.js bundles, used for 3MF import) at `licenses/fflate.txt`,
+   and the Rust standard library notice at `licenses/rust-std.html`. The minified bundle
    drops Three.js's own license comment, so these files carry the notices; the
    single-file preview embeds the same texts as an inert `text/plain` block.
 
@@ -995,9 +996,13 @@ cutters keep their cuts (see Grouped cutters), and a group set to Subtract cuts
 with everything inside it (see Subtracting groups).
 
 
-**Import STL** opens a local ASCII or binary `.stl` file as one new object. The
-filename becomes its name. Its coordinates and size are preserved, and the camera
-frames it automatically. Imported objects support selection, materials, transforms,
+**Import STL, OBJ or 3MF** opens a local ASCII or binary `.stl`, an `.obj` or a
+`.3mf` file as one new object, its shape only: colours, textures, materials and
+texture coordinates are left behind. An OBJ's polygons are cut into triangles and
+all its objects and groups become one mesh; a 3MF's parts are placed as its build
+list places them (print supports left out) and its sizes are converted to
+millimetres from its own unit, the line saying so. The filename becomes its name.
+Its coordinates and size are preserved, and the camera frames it automatically. Imported objects support selection, materials, transforms,
 parenting, copy/paste, renaming, deletion, and undo/redo like primitives.
 
 **Export STL** downloads one binary `esper.stl`: exactly the selected objects,
@@ -1116,7 +1121,9 @@ resolve general self-intersections, remesh large scans, or guarantee printabilit
 Complex damage may still require a dedicated repair application. Repair is bounded
 by a 200,000-triangle ceiling and a conservative 128 MiB topology estimate; complex
 meshes can reach the estimate earlier. STL import has separate limits of 128 MiB
-and 2,000,000 triangles, checked before parsing allocates geometry.
+and 2,000,000 triangles, checked before parsing allocates geometry; OBJ and 3MF
+files may be 256 MiB (a 3MF's model parts may unpack to 512 MiB), with the same
+triangle limit. A damaged file is refused, saying what is wrong and where.
 
 **Escape** cancels repair, import, volume conversion, a bake or a pending export rebuild.
 Cancelled or outdated worker results cannot modify the scene. Import and repair

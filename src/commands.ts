@@ -55,7 +55,7 @@ export function buttonCommands(): Command[] {
     button('sdf-slice', 'Split into Two', '#sdf-slice', 'sdf slice cut split bake two meshes'),
     button('sdf-resolution-up', 'Increase SDF Resolution', '#sdf-resolution-up', 'mesher detail quality finer sharper'),
     button('sdf-resolution-down', 'Decrease SDF Resolution', '#sdf-resolution-down', 'mesher detail quality coarser faster'),
-    button('import-stl', 'Import STL', '#import-stl', 'open load mesh file'),
+    button('import-stl', 'Import STL, OBJ or 3MF', '#import-stl', 'open load mesh file stl obj 3mf scan'),
     button('repair-mesh', 'Repair Mesh', '#repair-mesh', 'fix closed holes topology winding STL'),
     button('convert-volume', 'Convert to SDF', '#convert-volume', 'mesh nanovdb volume voxel signed distance field'),
     button('export-stl', 'Export STL', '#export-stl', 'save download mesh print'),

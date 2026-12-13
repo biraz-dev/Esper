@@ -1,12 +1,15 @@
 import * as THREE from 'three';
-import { importSTL, writeSTL, type STLSurface } from './stl';
+import { writeSTL, type STLSurface } from './stl';
+import { importMeshFile, type MeshFormat } from './mesh-import';
 import { repairMesh, type MeshRepairReport } from './mesh-repair';
 import type { MeshData, MeshInput } from './mesh-data';
 
-/** `stl`: Export STL's file of surfaces already gathered (stl.ts stlSurfaces). */
-export type MeshTask = { kind: 'import'; bytes: ArrayBuffer } | { kind: 'repair'; data: MeshInput }
+/** `import`: a mesh file's bytes, an STL unless `format` says otherwise.
+ * `stl`: Export STL's file of surfaces already gathered (stl.ts stlSurfaces). */
+export type MeshTask = { kind: 'import'; bytes: ArrayBuffer; format?: MeshFormat } | { kind: 'repair'; data: MeshInput }
   | { kind: 'stl'; surfaces: STLSurface[]; memoryLimitMB: number };
-export type MeshResult = { data: MeshData; report?: MeshRepairReport } | { stl: DataView<ArrayBuffer> };
+/** `note`: what an import did to the file's size (a 3MF in centimetres made millimetres). */
+export type MeshResult = { data: MeshData; report?: MeshRepairReport; note?: string } | { stl: DataView<ArrayBuffer> };
 
 // Preserve existing smooth/hard shading on unchanged faces. Caps get geometric
 // normals; the lookup uses bounded typed arrays instead of per-face strings.
@@ -64,8 +67,8 @@ function preserveNormals(input: MeshInput, positions: Float32Array, normals: Flo
 // Shared by the CPU worker and the explicitly reported compatibility fallback.
 export function executeMeshTask(task: MeshTask): MeshResult {
   if (task.kind === 'stl') return { stl: writeSTL(task.surfaces, task.memoryLimitMB) };
-  let geometry: THREE.BufferGeometry, report: MeshRepairReport | undefined;
-  if (task.kind === 'import') geometry = importSTL(task.bytes);
+  let geometry: THREE.BufferGeometry, report: MeshRepairReport | undefined, note: string | undefined;
+  if (task.kind === 'import') ({ geometry, note } = importMeshFile(task.format ?? 'stl', task.bytes));
   else {
     const repaired = repairMesh(task.data); report = repaired.report;
     geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(repaired.positions, 3));
@@ -82,6 +85,6 @@ export function executeMeshTask(task: MeshTask): MeshResult {
       data.bounds = [...box.min.toArray(), ...box.max.toArray()];
       data.sphere = [...sphere.center.toArray(), sphere.radius];
     }
-    return { data, report };
+    return note ? { data, report, note } : { data, report };
   } finally { geometry.dispose(); }
 }
