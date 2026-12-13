@@ -90,7 +90,43 @@ pub(crate) struct Options {
     /// Patches are decided slab by slab (see the module's notes); otherwise
     /// in cell order.
     pub(crate) slabs: bool,
+    /// A hard cut crosses a stored volume (field.rs `Plan::cuts_volume`):
+    /// the cut's edge runs through cells whose corners different terms
+    /// decide. A vertex the volume decides is probed too, where its lattice
+    /// edge reaches a corner another term decides (see `hermite`); crease
+    /// points closer than `CUT_APART` of a step count as one; and a vertex
+    /// moved onto a crease a cell missed must leave its triangles facing
+    /// out where they lie.
+    pub(crate) cut: bool,
 }
+
+/// Whether a crease point among the corners of triangles `around` (indices
+/// into `live`) lies within `CUT_APART` of `at`.
+fn near_crease(
+    around: &[u32],
+    live: &[([u32; 3], f32, bool, bool)],
+    positions: &[V3],
+    crease: &[bool],
+    at: V3,
+    step: f64,
+) -> bool {
+    around.iter().any(|&t| {
+        live[t as usize].0.iter().any(|&u| {
+            let gap = sub(positions[u as usize], at);
+            crease[u as usize] && dot(gap, gap) < (CUT_APART * step).powi(2)
+        })
+    })
+}
+
+/// How close two fan centres on one crease may come, in steps, where a hard
+/// cut crosses a stored volume (`Options::cut`): two cells beside the cut's
+/// edge put theirs a few thousandths of a step apart (the volume's estimate
+/// and the cut's exact plane meet there at a slant), and the second fan
+/// folded back across the first, a self-intersection the print check finds.
+/// The same holds for a point put on the crease later (a split, a vertex
+/// moved onto it). A twentieth of a step is under 0.02 mm at a fine
+/// export's step, far below what a printer resolves.
+const CUT_APART: f64 = 5e-2;
 
 /// The sampling lattice: cell (i, j, k) spans `min + i * step` onward.
 pub(crate) struct Cells {
@@ -766,7 +802,9 @@ pub(crate) fn ahead(
     options: Options,
     layers: [usize; 2],
 ) -> Vec<u32> {
-    let Options { probe, pins, .. } = options;
+    let Options {
+        probe, pins, cut, ..
+    } = options;
     let field_and_pin = field;
     let pinned = |p: V3| pins && field(p).1;
     let field = &|p: V3| field(p).0;
@@ -797,7 +835,8 @@ pub(crate) fn ahead(
             && [0, 7, 14].iter().any(|&c| {
                 let p = [k[c] as f64, k[c + 1] as f64, k[c + 2] as f64];
                 let (value, estimate) = field_and_pin(p);
-                !estimate && value.abs() > PROBE_FRACTION * min_step
+                let mixed = || edge_of(p, cells).is_some_and(|(a, b)| !(pinned(a) && pinned(b)));
+                value.abs() > PROBE_FRACTION * min_step && (!estimate || cut && mixed())
             });
         // A cell's triangles come together: it is a candidate once for them.
         if (rough || strays) && candidates.last() != Some(&cell) {
@@ -1033,7 +1072,12 @@ pub(crate) fn sharpened(
     options: Options,
     known: &Known,
 ) -> Option<Vec<f32>> {
-    let Options { probe, pins, slabs } = options;
+    let Options {
+        probe,
+        pins,
+        slabs,
+        cut,
+    } = options;
     let field_and_pin = field;
     let pinned = |p: V3| pins && field(p).1;
     let field = &|p: V3| field(p).0;
@@ -1079,7 +1123,15 @@ pub(crate) fn sharpened(
                 if new {
                     let p = [k[c] as f64, k[c + 1] as f64, k[c + 2] as f64];
                     let (value, estimate) = field_and_pin(p);
-                    verdicts.push(!estimate && value.abs() > PROBE_FRACTION * probe_step);
+                    let off = value.abs() > PROBE_FRACTION * probe_step;
+                    // Beside a hard cut, a vertex a volume decides strays
+                    // like any other when an end of its lattice edge lies
+                    // under the cut: the mesher's straight line between
+                    // the two terms' values lands on neither's surface (a
+                    // tooth along the cut's edge). `hermite` takes its zero.
+                    let mixed =
+                        || edge_of(p, cells).is_some_and(|(a, b)| !(pinned(a) && pinned(b)));
+                    verdicts.push(off && (!estimate || cut && mixed()));
                 }
                 verdicts[id as usize]
             });
@@ -1860,7 +1912,7 @@ pub(crate) fn sharpened(
         // Two cells beside one crease can find the same point on it (or one
         // a hair away): the second fan would fold back on the first across
         // the edge they share. The cell stays as the mesher made it.
-        let apart = (min_step * 1e-4).powi(2);
+        let apart = (min_step * if cut { CUT_APART } else { 1e-4 }).powi(2);
         if centre.is_none()
             && ring.iter().any(|v| {
                 centres_at.get(v).is_some_and(|list| {
@@ -2086,6 +2138,11 @@ pub(crate) fn sharpened(
         options.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         for &(_, v, target) in options.iter().take(4) {
             let around = around_live(v);
+            // A crease point beside it already there: the two would fold
+            // the triangles between them (see `CUT_APART`).
+            if cut && near_crease(around, &live, &positions, &crease, target, min_step) {
+                continue;
+            }
             let old: Vec<V3> = around
                 .iter()
                 .map(|&i| face(live[i as usize].0, &positions))
@@ -2095,7 +2152,13 @@ pub(crate) fn sharpened(
             let holds = around.iter().zip(&old).all(|(&i, &o)| {
                 let tri = live[i as usize].0;
                 let [p, q, r] = crate::map3(tri, |u| positions[u as usize]);
-                sturdy(p, q, r, min_step) && dot(face(tri, &positions), o) > 0.
+                let new = face(tri, &positions);
+                // Beside a cut, a triangle may keep its own facing and still
+                // fold over its neighbour: it must face out where it lies.
+                let out = || {
+                    normal_of(scale(add(add(p, q), r), 1. / 3.)).is_some_and(|n| dot(new, n) > 0.)
+                };
+                sturdy(p, q, r, min_step) && dot(new, o) > 0. && (!cut || out())
             });
             if !holds {
                 positions[v as usize] = before;
@@ -2111,7 +2174,6 @@ pub(crate) fn sharpened(
             break;
         }
     }
-    drop((around_start, around_list));
     // Flip each edge between two fans to join their feature points.
     // Triangles a split adds are visited too, so a crease crossing several
     // edges between two crease points is followed edge by edge.
@@ -2184,6 +2246,16 @@ pub(crate) fn sharpened(
                     break;
                 }
                 m = sub(m, scale(n, value));
+            }
+            // Where the crease passes a hair from a crease point already
+            // beside this edge, the split would put a second point on top of
+            // it, and the triangles between them fold (see `CUT_APART`).
+            if cut
+                && [a, b]
+                    .iter()
+                    .any(|&v| near_crease(around_live(v), &live, &positions, &crease, m, min_step))
+            {
+                continue;
             }
             let id = positions.len() as u32;
             positions.push(m);
@@ -2523,9 +2595,12 @@ pub(crate) fn sharpened(
         let old = faces(&positions);
         positions[v as usize] = target;
         let new = faces(&positions);
-        let degenerate = around.iter().any(|&i| {
+        let degenerate = around.iter().zip(&new).any(|(&i, &n)| {
             let [p, q, r] = live[i as usize].0.map(|u| positions[u as usize]);
-            !sturdy(p, q, r, min_step)
+            // Beside a cut, as for a vertex moved onto a missed crease.
+            let out =
+                || normal_of(scale(add(add(p, q), r), 1. / 3.)).is_some_and(|m| dot(n, m) > 0.);
+            !sturdy(p, q, r, min_step) || cut && !out()
         });
         if degenerate
             || old

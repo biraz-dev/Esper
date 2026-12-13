@@ -39,6 +39,9 @@ pub struct Volume {
 /// `Plan::exact_near`). Beyond it the trilinear estimate decides nothing the
 /// mesher sees: surface crossings lie between samples within one step.
 const EXACT_NEAR_STEPS: f64 = 1.5;
+/// The numbers a chunk job takes (`nv_field_mesh_job`, `nv_mesh_chunk`;
+/// src/volume-kernel.ts CHUNK_PARAMS).
+const CHUNK_PARAMS: usize = 17;
 
 thread_local! {
     static VOLUMES: RefCell<HashMap<u32, Volume>> = RefCell::new(HashMap::new());
@@ -319,6 +322,25 @@ enum Role {
 }
 
 impl Plan {
+    /// Whether a hard cut (or a Hard edge) meets a stored volume here: the
+    /// cut's edge then runs through cells whose corners the volume's
+    /// estimate and the cut's exact plane decide, which the mesher and
+    /// sharpening take more care over (`sdf::mesh_lattice_cut`,
+    /// `sharp::Options::cut`). Every other field meshes as it always did.
+    fn cuts_volume(&self) -> bool {
+        let mut shapes = self
+            .component
+            .iter()
+            .chain(&self.applicable)
+            .chain(&self.cutter);
+        shapes.clone().any(Operand::is_volume) && shapes.any(Operand::hard)
+    }
+    /// Whether the mesher takes that care: not when the mesh is refined
+    /// where detailed (adaptive.rs remeshes a cell as the six tetrahedra
+    /// meshed it, bit for bit).
+    fn meshes_cut(&self) -> bool {
+        self.cuts_volume() && !(self.exact_near && self.refine >= 2)
+    }
     fn operand(&self, role: Role) -> &Operand {
         match role {
             Role::Component(i) => &self.component[i],
@@ -1878,6 +1900,8 @@ struct ChunkJob {
     dims: [usize; 3],
     lattice: crate::sdf::Lattice,
     own: [[usize; 2]; 3],
+    /// Meshed with `sdf::mesh_lattice_cut` (`Plan::meshes_cut`).
+    cut: bool,
 }
 enum Piece {
     Cached(std::rc::Rc<Vec<f32>>),
@@ -1960,7 +1984,14 @@ fn plan_chunks(dynamic: &Dynamic, chunk: i64) -> Result<ChunkPlan, Error> {
             list
         })
         .collect();
-    let lattice = format!("{:?}:{:?}", dynamic.step[0], dynamic.offset);
+    let cut = dynamic.plan.meshes_cut();
+    // A chunk meshed for a cut is not the same chunk meshed without one.
+    let lattice = format!(
+        "{:?}:{:?}{}",
+        dynamic.step[0],
+        dynamic.offset,
+        if cut { ":cut" } else { "" }
+    );
     let mut plan = ChunkPlan::default();
     CHUNKS.with(|cache| -> Result<(), Error> {
         let cache = cache.borrow();
@@ -2041,6 +2072,7 @@ fn plan_chunks(dynamic: &Dynamic, chunk: i64) -> Result<ChunkPlan, Error> {
                         dims,
                         lattice,
                         own,
+                        cut,
                     });
                 }
             }
@@ -2057,8 +2089,14 @@ fn mesh_chunk(
     dims: [usize; 3],
     lattice: crate::sdf::Lattice,
     own: [[usize; 2]; 3],
+    cut: bool,
 ) -> Result<Vec<f32>, Error> {
-    crate::sdf::mesh_lattice(values, dims, lattice, own).ok_or(error(
+    let mesh = if cut {
+        crate::sdf::mesh_lattice_cut
+    } else {
+        crate::sdf::mesh_lattice
+    };
+    mesh(values, dims, lattice, own).ok_or(error(
         2,
         "The volume exceeds the meshing limit. Choose lower output detail.",
     ))
@@ -2169,6 +2207,7 @@ fn assemble_chunks(dynamic: &Dynamic, plan: ChunkPlan) -> Result<Vec<f32>, Error
                 },
                 &|p| dynamic.plan.evaluate_at(&volumes, p, None),
                 crate::sharp::Options {
+                    cut: dynamic.plan.cuts_volume(),
                     // Only an exact operand can show a crease the lattice missed.
                     probe: dynamic
                         .plan
@@ -2419,7 +2458,13 @@ fn transfer_source_normals(
 fn mesh_field(dynamic: &Dynamic, chunk: i64) -> Result<Vec<f32>, Error> {
     let mut plan = plan_chunks(dynamic, chunk)?;
     for (job, result) in plan.jobs.iter().zip(plan.results.iter_mut()) {
-        *result = Some(mesh_chunk(&job.sub, job.dims, job.lattice, job.own)?);
+        *result = Some(mesh_chunk(
+            &job.sub,
+            job.dims,
+            job.lattice,
+            job.own,
+            job.cut,
+        )?);
     }
     assemble_chunks(dynamic, plan)
 }
@@ -3071,12 +3116,13 @@ pub unsafe extern "C" fn nv_field_mesh_plan(chunk: f64, jobs: *mut usize) -> i32
     }
 }
 
-/// Write planned chunk `i`'s 16 parameters (sample dims, lattice origin,
-/// offset and step, then owned cell ranges x0 x1 y0 y1 z0 z1) and, when
-/// `values` is not null, its samples (the product of the dims).
+/// Write planned chunk `i`'s 17 parameters (sample dims, lattice origin,
+/// offset and step, owned cell ranges x0 x1 y0 y1 z0 z1, then 1 when it is
+/// meshed for a cut, `Plan::meshes_cut`) and, when `values` is not null,
+/// its samples (the product of the dims).
 ///
 /// # Safety
-/// `params` must hold 16 doubles and `values` the sample count.
+/// `params` must hold 17 doubles and `values` the sample count.
 #[no_mangle]
 pub unsafe extern "C" fn nv_field_mesh_job(i: usize, values: *mut f32, params: *mut f64) -> i32 {
     PLAN.with(|stored| {
@@ -3084,7 +3130,7 @@ pub unsafe extern "C" fn nv_field_mesh_job(i: usize, values: *mut f32, params: *
         let Some(job) = stored.as_ref().and_then(|plan| plan.jobs.get(i)) else {
             return crate::volume::report_error(error(1, "No such volume chunk."));
         };
-        let p = std::slice::from_raw_parts_mut(params, 16);
+        let p = std::slice::from_raw_parts_mut(params, CHUNK_PARAMS);
         for a in 0..3 {
             p[a] = job.dims[a] as f64;
             p[3 + a] = job.lattice.origin[a] as f64;
@@ -3093,6 +3139,7 @@ pub unsafe extern "C" fn nv_field_mesh_job(i: usize, values: *mut f32, params: *
             p[11 + 2 * a] = job.own[a][1] as f64;
         }
         p[9] = job.lattice.step;
+        p[16] = job.cut as u8 as f64;
         if !values.is_null() {
             std::ptr::copy_nonoverlapping(job.sub.as_ptr(), values, job.sub.len());
         }
@@ -3105,7 +3152,7 @@ pub unsafe extern "C" fn nv_field_mesh_job(i: usize, values: *mut f32, params: *
 /// `nv_mesh_chunk_take`, or -1 (message from `nv_error`).
 ///
 /// # Safety
-/// `values` must hold `count` floats and `params` 16 doubles.
+/// `values` must hold `count` floats and `params` 17 doubles.
 #[no_mangle]
 pub unsafe extern "C" fn nv_mesh_chunk(
     values: *const f32,
@@ -3113,10 +3160,11 @@ pub unsafe extern "C" fn nv_mesh_chunk(
     params: *const f64,
 ) -> isize {
     crate::volume::clear_error();
-    let p = std::slice::from_raw_parts(params, 16);
+    let p = std::slice::from_raw_parts(params, CHUNK_PARAMS);
     let whole = |value: f64| value >= 0. && value.fract() == 0. && value < 1e9;
     if !p[..3].iter().chain(&p[10..]).copied().all(whole)
         || !p[3..6].iter().all(|v| v.fract() == 0. && v.abs() < 9e15)
+        || p[16] > 1.
     {
         crate::volume::report_error(error(1, "Invalid volume chunk parameters."));
         return -1;
@@ -3133,6 +3181,7 @@ pub unsafe extern "C" fn nv_mesh_chunk(
         dims,
         lattice,
         own,
+        p[16] == 1.,
     ) {
         Ok(triangles) => {
             let length = triangles.len() as isize;
@@ -3411,6 +3460,200 @@ mod tests {
         assert!(at(&solid, &points, f64::NAN).is_err() && at(&solid, &points, -1.).is_err());
         drop_volume(id);
         assert!(at(&solid, &points, 0.).is_err(), "a dropped volume");
+    }
+
+    /// A converted ball hollowed to a wall and cut by hard planes, as the
+    /// owner made it (13 December): a ball of radius 25 converted at a
+    /// voxel of 0.39, a Shell of 2, and three hard Line cuts at a slant to
+    /// the lattice and to each other (one meets the inner wall at about
+    /// 30 degrees). The export carried a saw-tooth along each cut's edge and
+    /// went to Mesh Master with crossings and slivers it could not clean.
+    #[test]
+    fn hard_cuts_through_a_hollowed_volume_export_print_ready() {
+        // A UV sphere about the origin, placed with its centre at y = 25.
+        let (radius, wall, centre) = (25f64, 2f64, [0., 25., 0.]);
+        let (around, rings) = (256, 128);
+        let point = |i: usize, j: usize| -> [f32; 3] {
+            let (u, v) = (
+                (i % around) as f64 / around as f64 * std::f64::consts::TAU,
+                j as f64 / rings as f64 * std::f64::consts::PI,
+            );
+            match j {
+                0 => [0., radius as f32, 0.],
+                _ if j == rings => [0., -radius as f32, 0.],
+                _ => [
+                    (radius * v.sin() * u.cos()) as f32,
+                    (radius * v.cos()) as f32,
+                    (radius * v.sin() * u.sin()) as f32,
+                ],
+            }
+        };
+        let mut mesh = Vec::new();
+        for i in 0..around {
+            for j in 0..rings {
+                let (a, b, c, d) = (
+                    point(i, j),
+                    point(i + 1, j),
+                    point(i + 1, j + 1),
+                    point(i, j + 1),
+                );
+                if j > 0 {
+                    mesh.extend([a, b, d].concat());
+                }
+                if j + 1 < rings {
+                    mesh.extend([b, c, d].concat());
+                }
+            }
+        }
+        let step = 0.390625;
+        let grid = crate::volume::grid_from_mesh(&mesh, step as f32, 9, 1 << 28, true).unwrap();
+        let id = add_volume(&grid, &mesh, true).unwrap();
+        let meta = Grid::read(&grid).unwrap().meta();
+        let threshold = (meta[7] - meta[6]) as f64;
+        // The plan src/volume.ts gave the owner's export: the ball's
+        // lattice, its slack and block margin, an export job with exact
+        // distances near the surface, the ball in a Shell (group 1).
+        let mut data = vec![-67., -3., -67., 134., 134., 134.];
+        // src/volume-types.ts LATTICE_OFFSET.
+        data.extend([0.173, 0.319, 0.437]);
+        data.extend([step; 3]);
+        data.extend([
+            0.,
+            0.,
+            3f64.sqrt() * step,
+            7.142725886145281,
+            0.,
+            3.,
+            1.,
+            3.,
+            0.,
+        ]);
+        let mut row = vec![0.; 38];
+        row[1] = id as f64;
+        row[2..18].copy_from_slice(&[
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., -centre[0], -centre[1], -centre[2], 1.,
+        ]);
+        row[18] = 1.;
+        row[22] = threshold;
+        row[23] = threshold;
+        row[36] = 1.;
+        data.extend(row);
+        // Each cut: a box twice 173 mm across beyond a plane, its normal
+        // (unit) and its distance from the ball's centre; what lies beyond
+        // is cut away.
+        let cuts: [([f64; 3], f64); 3] = [
+            ([-0.16568, -0.88336, -0.43843], -11.8529),
+            ([0.50445, 0.7841, 0.36155], 20.0121),
+            ([-0.15739, 0.97373, -0.16457], 12.9864),
+        ];
+        let size = 173.20457860601732;
+        let unit = |v: [f64; 3]| {
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            v.map(|c| c / l)
+        };
+        let cross = |a: [f64; 3], b: [f64; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let cuts = cuts.map(|(n, d)| (unit(n), d));
+        for &(n, d) in &cuts {
+            let side = unit(cross(
+                n,
+                if n[0].abs() < 0.9 {
+                    [1., 0., 0.]
+                } else {
+                    [0., 1., 0.]
+                },
+            ));
+            let axes = [n, side, cross(n, side)];
+            let middle = [0, 1, 2].map(|a| centre[a] + n[a] * (d + size));
+            let mut inverse = [0.; 16];
+            for (r, axis) in axes.iter().enumerate() {
+                for c in 0..3 {
+                    inverse[c * 4 + r] = axis[c] / size;
+                }
+                inverse[12 + r] = -dot(*axis, middle) / size;
+            }
+            inverse[15] = 1.;
+            let mut row = vec![2., 0.];
+            row.extend(inverse);
+            row.extend([
+                size, 0., 1., 1., 0., 0., 0., 0., 1., 2., 2., 2., 0.75, 0.75, 0.7, 0.25,
+            ]);
+            row.extend([0., 360., 0., 0.]);
+            data.extend(row);
+        }
+        data.extend([1., 1., 0., 4., wall]);
+        let plan = decode(&data, &[]).unwrap();
+        assert!(plan.cuts_volume() && plan.meshes_cut());
+        let field = compute(&plan, 1e10).unwrap();
+        let dynamic = Dynamic {
+            field,
+            index: plan.lattice.index,
+            dims: plan.lattice.dims,
+            offset: plan.lattice.offset,
+            step: plan.lattice.step,
+            plan,
+            transient: true,
+            triangles: None,
+            finished: None,
+        };
+        let parts = mesh_field(&dynamic, 32).unwrap();
+        drop_volume(id);
+        let positions: Vec<f32> = parts
+            .as_chunks::<7>()
+            .0
+            .iter()
+            .flat_map(|c| [c[0], c[1], c[2]])
+            .collect();
+        // Mesh Master's print check on what it cleaned, at the tolerance it
+        // checks with: closed, manifold, no sliver, no crossing.
+        let cleaned =
+            crate::meshmaster::cleaned(&positions, None, crate::meshmaster::Options::default())
+                .unwrap();
+        assert_eq!(cleaned.tangled, 0, "crossings it could not undo");
+        let (points, index) = cleaned.mesh(cleaned.base);
+        let report =
+            crate::printcheck::check_at(&points, Some(&index), 1., Some(cleaned.tolerance))
+                .unwrap();
+        assert!(report.passes(), "{:?}", report.counts);
+        // Along the cuts' edges, the corners lie on the true surfaces: the
+        // shell's two spheres and the planes. Within a step of a plane a
+        // cell can straddle the tip of a thin wedge (the 30 degree one) and
+        // the lattice cannot resolve it. Out to a cell's diagonal, a lattice
+        // edge can still end beyond the plane, where the cut decides its
+        // value and the volume the other end's: such corners are held to a
+        // quarter of a step (under 0.1 mm; the saw-tooth stood 0.22 mm off
+        // there). Beyond, every edge lies under one term, and its corners
+        // to a sixteenth of a step, as on the rest of the ball (0.008 mm).
+        let diagonal = 3f64.sqrt() * step;
+        let mut worst = [(0f64, [0f64; 3]); 2];
+        for p in positions.as_chunks::<3>().0 {
+            let p = p.map(|c| c as f64);
+            let r = (0..3)
+                .map(|a| (p[a] - centre[a]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            let (mut value, mut nearest) = ((r - radius).max(radius - wall - r), f64::INFINITY);
+            for &(n, d) in &cuts {
+                let beyond = dot(n, [0, 1, 2].map(|a| p[a] - centre[a])) - d;
+                value = value.max(beyond);
+                nearest = nearest.min(beyond.abs());
+            }
+            if nearest > step {
+                let tier = &mut worst[(nearest > diagonal) as usize];
+                if value.abs() > tier.0 {
+                    *tier = (value.abs(), p);
+                }
+            }
+        }
+        for ((off, at), limit) in worst.into_iter().zip([step / 4., step / 16.]) {
+            assert!(off < limit, "a corner {off:.3} mm off at {at:?}");
+        }
     }
 
     /// Replays a volume job dumped from the app (its plan, keys and
