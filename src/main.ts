@@ -29,13 +29,8 @@ import { createOutliner } from './outliner';
 import { parentOf, reparent, withDescendants, reorderObject, dropFromList } from './hierarchy';
 import { isPanelNull, normalizePanelSDF, normalizeShellSDF, PANEL_JOINTS, sdfAddingSolids, sdfAssemblies, sdfAssemblyScope, sdfScopeGroups } from './sdf-scope';
 import { panelDefaults } from './panel-cuts';
-import { downloadSTL, stlSurfaces, type STLSurface } from './stl';
-import { meshFileName, meshFileRefusal, meshFormat } from './mesh-import';
 import { formatLength } from './hollower';
 import { createMeshWorker } from './mesh-worker-client';
-import { dataFromGeometry, geometryFromMeshData } from './mesh-data';
-import { markRepairedGeometry } from './mesh-repair-source';
-import type { MeshRepairReport } from './mesh-repair';
 import { dropToFloor, notDropped } from './floor';
 import { createWorkplane } from './workplane';
 import { configureAffineBounds } from './affine-bounds';
@@ -83,11 +78,11 @@ import { mouldScale } from './matrix-kept';
 import { DEFAULT_SETTINGS, type EnvironmentSettings } from './settings-math';
 import { DEFAULT_FIELD, normalizeField, patchField } from './field';
 import { isInstance, isInstanceSource, resolveInstanceSources } from './instances';
-import { defaultShellWall, exportObjects, exportSDFSources, meshExportSDFs, shellForm } from './export-selection';
+import { defaultShellWall, shellForm } from './export-selection';
 import { modifierFit } from './object-extent';
 import { createWireOverlay, loadWire, nextWireDisplay, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
-import { convertSDFVolumes, isSDF, NEW_SDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
+import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFShape, type SDFWasm } from './sdf';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
@@ -95,10 +90,9 @@ import { watchShaderErrors } from './shader-errors';
 import { createGPUTimer } from './gpu-timer';
 import { deformers } from './sdf-deformation';
 import { createSDFWorker } from './sdf-worker-client';
-import { defaultVolumeSettings, normalizeVolumeSettings, volumeAllowanceMB, MAX_VOLUME_MEMORY_MB, type VolumeMetrics } from './volume-types';
-import { softenedNote, softenedSaid, thinShapeSaid } from './thin-shape';
-import { prepareVolumeConversion } from './volume-conversion';
-import { gridCountedAt, gridCounts, heldVolumeGrid, sourceShadedSmooth, sourceSmoothPieces, storedVolumeSettings, volumeCrisp, volumeDescriptor, volumeSourcePositions } from './volume-source';
+import { defaultVolumeSettings, normalizeVolumeSettings, volumeAllowanceMB } from './volume-types';
+import { softenedSaid, thinShapeSaid } from './thin-shape';
+import { gridCountedAt, gridCounts, heldVolumeGrid, sourceSmoothPieces, storedVolumeSettings, volumeCrisp, volumeDescriptor, volumeSourcePositions } from './volume-source';
 import { createVolumeTextures, crispKey } from './volume-textures';
 import { cutParts, sliceLeftOut, sliceRefusal, sliceSDFAsync, sliceTargets } from './sdf-slice';
 import { setupSDFGuide, updateSDFGuide, colorSDFGuide, disposeSDFGuide, syncSDFGuidesShown, setSDFGuideRelease } from './sdf-guide';
@@ -134,6 +128,7 @@ import { boxHoldsPage } from './box-presses';
 import type { SphereWasm, Work } from './main-context';
 import { createMakeCommands } from './main-make';
 import { createBake } from './main-bake';
+import { createFiles } from './main-files';
 
 // Whether a display surface draws triangles this frame (visible, not left
 // to the GPU display, with geometry): what the screen-space occlusion sees.
@@ -142,15 +137,6 @@ function drawsSurface(proxy: THREE.Object3D): boolean {
   if (!mesh.isMesh || !mesh.visible || mesh.layers.mask === 0) return false;
   const geometry = mesh.geometry;
   return (geometry.index ? geometry.index.count : geometry.attributes.position?.count ?? 0) > 0;
-}
-
-function repairSummary(repair: MeshRepairReport): string {
-  const removed = repair.removedInvalid + repair.removedDegenerate + repair.removedDuplicates;
-  const changes = [repair.weldedVertices ? `Welded ${repair.weldedVertices} vertices` : '',
-    removed ? `Removed ${removed} faces` : '', repair.flippedFaces ? `Oriented ${repair.flippedFaces} faces` : '',
-    repair.filledHoles ? `Filled ${repair.filledHoles} holes` : ''].filter(Boolean);
-  const nearPlanar = repair.warnings.some(warning => warning.startsWith('Near-planar'));
-  return `Mesh repaired · ${changes.join(' · ')} · Original retained (Undo)${nearPlanar ? ' · Near-planar caps; inspect shape' : ''}`;
 }
 
 async function main() {
@@ -1684,215 +1670,12 @@ async function main() {
         : notDropped(branches, workplane, objects, selected.length > 0, found.measured);
     }, withDescendants(selected.length ? selected : objects, objects).filter(mesh => mesh.visible && isObjectVisible(mesh, objects)));
   };
-  const fileInput = document.querySelector<HTMLInputElement>('#stl-file')!;
-  const importButton = document.querySelector<HTMLButtonElement>('#import-stl')!;
-  const exportButton = document.querySelector<HTMLButtonElement>('#export-stl')!;
-  importButton.disabled = exportButton.disabled = false;
-  importButton.onclick = () => { if (!isInteracting()) fileInput.click(); };
-  fileInput.onchange = async () => {
-    const file = fileInput.files?.[0];
-    if (!file) return;
-    if (isInteracting()) { fileInput.value = ''; return; }
-    workplane.cancel(); finishDrawing();
-    const version = ++work.ioVersion;
-    work.meshOperation = 'import'; setSceneBusy(true);
-    status.textContent = `Importing ${file.name} · Escape cancels`;
-    try {
-      const cancelled = new Promise<never>((_resolve, reject) => {
-        work.cancelFileRead = () => reject(Object.assign(new Error('Import cancelled'), { name: 'AbortError' }));
-      });
-      // Too large a file or too many triangles is told from its size and
-      // header, before a hundred megabytes of it are read. An STL, an OBJ
-      // and a 3MF all become the same imported mesh, its surface only.
-      const format = meshFormat(file.name);
-      const refusal = meshFileRefusal(format, file.size, await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]));
-      if (refusal) throw new Error(refusal);
-      const bytes = await Promise.race([file.arrayBuffer(), cancelled]);
-      work.cancelFileRead = undefined;
-      if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
-      const { data, note } = await meshWorker.import(bytes, format);
-      if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
-      const geometry = geometryFromMeshData(data);
-      const material = modelMaterial();
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.userData = { kind: 'stl', shading: activeShading };
-      mesh.position.copy(workplane.position);
-      mesh.quaternion.copy(workplane.orientation);
-      history?.begin();
-      registerObject(mesh, false, meshFileName(file.name) || `Imported ${format.toUpperCase()}`);
-      commitEdit();
-      frameDisplayed([mesh]);
-      status.textContent = `Imported ${file.name}${note ? ` · ${note}` : ''}`;
-      warmConversion();
-    } catch (error) {
-      status.textContent = (error as Error)?.name === 'AbortError' ? 'Import cancelled'
-        : `Unable to import: ${error instanceof Error ? error.message : String(error)}`;
-    } finally {
-      fileInput.value = ''; // Allow choosing the same file again.
-      work.cancelFileRead = undefined;
-      work.meshOperation = null; setSceneBusy(false);
-    }
-  };
-  document.querySelector<HTMLButtonElement>('#repair-mesh')!.onclick = async () => {
-    if (isInteracting() || selected.length !== 1) return;
-    const mesh = selected[0];
-    if (!['stl', 'sphere', 'cube', 'cylinder', 'suzanne'].includes(mesh.userData.kind)) return;
-    workplane.cancel(); finishDrawing();
-    const source = sourceGeometry(mesh), version = ++work.ioVersion;
-    work.meshOperation = 'repair'; setSceneBusy(true);
-    report('Repairing mesh on the CPU · Escape cancels');
-    try {
-      const result = await meshWorker.repair(dataFromGeometry(source));
-      if (version !== work.ioVersion) throw Object.assign(new Error('Repair cancelled'), { name: 'AbortError' });
-      const repair = result.report;
-      if (!repair.closed) {
-        const issues = [repair.boundaryEdges ? `${repair.boundaryEdges} boundary edges` : '',
-          repair.nonManifoldEdges ? `${repair.nonManifoldEdges} nonmanifold edges` : '',
-          repair.inconsistentEdges ? `${repair.inconsistentEdges} inconsistent edges` : ''].filter(Boolean);
-        const reason = repair.warnings.find(warning => warning.startsWith('Opening skipped:'))
-          ?? repair.warnings.find(warning => !warning.startsWith('Self-intersections'));
-        const remaining = issues.length ? `${issues.join(' · ')} remain after the attempted repair` : 'No reliable solid';
-        report(`Repair incomplete · ${remaining}${reason ? ` · ${reason}` : ''} · Original mesh preserved`);
-        return;
-      }
-      if (!repair.changed) { report('Mesh already closed · No repair needed'); return; }
-      const geometry = geometryFromMeshData(result.data);
-      markRepairedGeometry(geometry, source, repair);
-      history?.begin(); mesh.geometry = geometry;
-      modifiers.update(); tools.sync(); selection.invalidateSurfaceHover(); commitEdit();
-      report(repairSummary(repair));
-    } catch (error) {
-      report((error as Error)?.name === 'AbortError' ? 'Mesh repair cancelled · Original mesh preserved'
-        : `Unable to repair: ${error instanceof Error ? error.message : String(error)} · Original mesh preserved`);
-    } finally { work.meshOperation = null; setSceneBusy(false); }
-  };
-  document.querySelector<HTMLButtonElement>('#convert-volume')!.onclick = async () => {
-    if (isInteracting() || selected.length !== 1) return;
-    const mesh = selected[0];
-    if (!['stl', 'sphere', 'cube', 'cylinder', 'suzanne'].includes(mesh.userData.kind)) return;
-    workplane.cancel(); finishDrawing();
-    work.volumeConversionKey = `convert:${mesh.uuid}`;
-    setSceneBusy(true);
-    report('Volume · Checking and converting the source mesh on the CPU · Escape cancels');
-    const version = ++work.ioVersion, original = mesh.geometry;
-    let repaired: THREE.BufferGeometry | null = null, repairNote = '';
-    // A mesh that was shaded smooth (Suzanne) relied on its normals to look
-    // smooth: it is rounded first (smooth-source.ts; Smooth in the Inspector
-    // turns that off). One that was not (an STL, a mesh decimated for flat
-    // faces) is converted as modelled, and Smooth turns it on.
-    const smooth = sourceShadedSmooth(mesh);
-    // The GPU display's far texture needs the source's tree: its worker
-    // builds it while the grid is made.
-    if (sdfDisplayOn()) volumeTextures.prepare(volumeSourcePositions(mesh, smooth));
-    try {
-      let converted;
-      try { converted = await prepareVolumeConversion(mesh, objects, sdf.meshing, sdfWorker, work.volumeConversionKey, { smooth }); }
-      catch (error) {
-        // An open, inconsistently wound or degenerate mesh (Suzanne's eye
-        // holes) is repaired, as Repair Mesh would, and converted again; one
-        // Undo restores the original. A valid mesh never pays for the repair.
-        if (!/closed and consistently wound|degenerate triangle|no reliable enclosed volume/.test(error instanceof Error ? error.message : '')) throw error;
-        if (version !== work.ioVersion) throw Object.assign(new Error('Conversion cancelled'), { name: 'AbortError' });
-        const source = sourceGeometry(mesh);
-        report('Volume · The mesh is open; repairing a copy before converting · Escape cancels');
-        work.conversionRepairing = true;
-        let checked;
-        try { checked = await meshWorker.repair(dataFromGeometry(source)); }
-        finally { work.conversionRepairing = false; }
-        if (version !== work.ioVersion) throw Object.assign(new Error('Conversion cancelled'), { name: 'AbortError' });
-        if (!checked.report.closed || !checked.report.changed) throw new Error('Mesh must be closed and consistently wound, and the automatic repair could not close it. Try Repair Mesh for details');
-        repaired = geometryFromMeshData(checked.data);
-        markRepairedGeometry(repaired, source, checked.report);
-        repairNote = repairSummary(checked.report).replace(/^Mesh repaired · /, 'Repaired first: ').replace(/ · Original retained \(Undo\)/, '');
-        mesh.geometry = repaired;
-        if (sdfDisplayOn()) volumeTextures.prepare(volumeSourcePositions(mesh, smooth));
-        try { converted = await prepareVolumeConversion(mesh, objects, sdf.meshing, sdfWorker, work.volumeConversionKey, { smooth }); }
-        finally { mesh.geometry = original; }
-      }
-      history?.begin();
-      // Commit only a validated source; original buffers and graph identity stay.
-      if (repaired) mesh.geometry = repaired;
-      mesh.userData.kind = 'sdf-volume';
-      // An SDF now: drawn from its volume, it shows no edges (undo restores them).
-      setWireDisplay(mesh.material, 'off');
-      mesh.userData.volume = converted.settings; mesh.userData.volumeMetrics = converted.metrics;
-      mesh.userData.sdf = { blend: 0, operation: 'union' };
-      setupSDFGuide(mesh, renderer.domElement);
-      modifiers.update(); commitEdit();
-      report(`Volume · Converted${repairNote ? ` · ${repairNote}` : ''}${converted.settings.smooth && sourceSmoothPieces(mesh) > 1 ? ' · Smoothed first, as it was shaded (Smooth in the Inspector)' : ''} · Undo restores the mesh · Detail is in Options`);
-    } catch (error) {
-      if (repaired && mesh.geometry === repaired) mesh.geometry = original;
-      report((error as Error)?.name === 'AbortError' ? 'Volume conversion cancelled'
-        : `Unable to convert: ${error instanceof Error ? error.message : String(error)} · Original mesh preserved`);
-    } finally { work.volumeConversionKey = null; setSceneBusy(false); }
-  };
-  // What Export STL writes for the selection (nothing selected: the scene);
-  // Mesh Master starts from the same triangles. A bake gives the selection
-  // it read (`chosen`), its own mesh detail (`meshing`) and the cutters it
-  // leaves cutting (`spared`: bakeSubject).
-  async function selectionSTL(chosen: readonly ModelMesh[] = selected, meshing: Partial<SDFMeshing> = sdf.meshing, spared?: ReadonlySet<THREE.Mesh>): Promise<DataView<ArrayBuffer>> {
-    // Export only the requested dependencies. An unrelated failed volume must
-    // not block an ordinary mesh or a valid selected SDF component.
-    modifiers.update();
-    const meshes = exportObjects(chosen, objects);
-    // Remesh a selected SDF subset on its own, so it exports a complete union
-    // rather than open ownership fragments from its unselected neighbors.
-    const sdfSelection = exportSDFSources(meshes, objects, isSDF);
-    // The file is written in the mesh worker: a large one would hold up the
-    // page for a second or more (STLExporter, then the clean-up of SDF surfaces).
-    if (!sdfSelection.length) return meshWorker.stl(stlSurfaces(meshes, MAX_VOLUME_MEMORY_MB), MAX_VOLUME_MEMORY_MB);
-    // Include operator constraints even when only an additive target is
-    // selected. They define that target's current solid, not extra exports.
-    const cutting = cuttingSDFs(), constraints = objects.filter(mesh => cutting.has(mesh) && !sdfSelection.includes(mesh) && !spared?.has(mesh));
-    const surfaces = await meshExportSDFs(meshes, sdfSelection, constraints, objects.filter(mesh => cutting.has(mesh) && !spared?.has(mesh)), objects,
-      models => meshSDFAsync(models, meshing, undefined, sdfWorker, false, 'export', 'export', objects, 0, true));
-    const proxies = objects.map(object => {
-      const proxy = object.clone(false); proxy.uuid = object.uuid;
-      proxy.geometry = sourceGeometry(object); proxy.material = object.material.clone();
-      return proxy;
-    });
-    const evaluator = createModifiers(proxies, report, proxy => {
-      const original = objects.find(mesh => mesh.uuid === proxy.uuid)!;
-      return surfaces.get(original) ?? sdf.geometry(original);
-    });
-    let parts: STLSurface[];
-    try {
-      evaluator.update();
-      // Baked Slice pieces can accompany live SDFs. Keep their STL cleanup
-      // allowance consistent with exporting the same pieces on their own.
-      parts = stlSurfaces(proxies.filter(proxy => meshes.some(mesh => mesh.uuid === proxy.uuid)), MAX_VOLUME_MEMORY_MB);
-    } finally {
-      proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();
-      surfaces.forEach(geometry => geometry.dispose());
-    }
-    return meshWorker.stl(parts, MAX_VOLUME_MEMORY_MB);
-  }
-  exportButton.onclick = async () => {
-    if (isInteracting()) return;
-    workplane.cancel(); finishDrawing();
-    work.exporting = true; setSceneBusy(true);
-    try {
-      downloadSTL(await selectionSTL());
-      const meshes = exportObjects(selected, objects);
-      // A volume scene too large for its RAM allowance, or for the mesher, at
-      // the chosen detail was exported more coarsely; say so, and how to get
-      // full detail where an allowance gives it.
-      const exported = objects.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' && (mesh.userData.volumeMetrics.coarsened ?? 1) > 1
-        ? [mesh.userData.volumeMetrics as VolumeMetrics] : []);
-      const coarsened = Math.max(1, ...exported.map(metrics => metrics.coarsened ?? 1)), cells = exported.some(metrics => metrics.coarsenedFor === 'cells');
-      // Thin shapes that were given fewer steps than they asked for, so that the form beside them could be exported at all.
-      const softened = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).softened] : []).find(Boolean);
-      // Finer where detailed: how much of the form it meshed finer (rust/src/adaptive.rs).
-      const refined = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).refined ?? []].flat() : []);
-      const finerNote = refined.length ? ` · Finer where detailed: ${refined.reduce((sum, r) => sum + r.cells, 0).toLocaleString()} cells meshed twice as finely, ${refined.reduce((sum, r) => sum + r.before, 0).toLocaleString()} triangles became ${refined.reduce((sum, r) => sum + r.after, 0).toLocaleString()}` : '';
-      status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${coarsened > 1
-        ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
-          : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${softenedNote(softened, nameOf, sceneLength)}${finerNote}`;
-    } catch (error) {
-      status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
-        : `Unable to export: ${error instanceof Error ? error.message : String(error)}`;
-    } finally { work.exporting = false; setSceneBusy(false); }
-  };
+  // Import, Repair, To SDF and Export STL (main-files.ts).
+  const { selectionSTL } = createFiles({
+    isInteracting, workplane, finishDrawing, work, setSceneBusy, status, meshWorker, modelMaterial, getActiveShading: () => activeShading,
+    beginEdit: () => history?.begin(), registerObject, commitEdit, frameDisplayed, warmConversion, getSelected: () => selected, report, modifiers,
+    tools, selection, sdfDisplayOn: () => sdfDisplayOn(), volumeTextures, objects, sdf, sdfWorker, renderer, cuttingSDFs, nameOf, sceneLength,
+  });
   // Cutters that cut whatever they meet at the scene's root: with no group
   // of their own, or in a cutting null with none (sdf-scope.ts).
   function rootCutters() {

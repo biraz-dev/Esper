@@ -112,7 +112,7 @@ const { createSDF, sdfSeed } = await load('sdf');
 const { createModifiers } = await load('modifiers');
 const wasm = (await WebAssembly.instantiate(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).instance.exports;
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const dropPassage = ts.transpileModule(mainSource.slice(mainSource.indexOf('  floorButton.onclick ='), mainSource.indexOf('  const fileInput =')),
+const dropPassage = ts.transpileModule(mainSource.slice(mainSource.indexOf('  floorButton.onclick ='), mainSource.indexOf('  // Import, Repair, To SDF and Export STL (main-files.ts).')),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function dropButton(objects, selected, standIns = {}) {
   const system = createSDF(wasm, objects), modifiers = createModifiers(objects, () => {}, system.geometry);

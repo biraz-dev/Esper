@@ -89,7 +89,7 @@ test('actual Drop to Floor handler declares selected visible branch dependencies
   cube.position.y = 5;
   const plane = { position: new THREE.Vector3(), orientation: new THREE.Quaternion() };
   const adapter = mainAdapter(s, selected, plane, reports); let pending, begins = 0, commits = 0;
-  const source = mainSource.slice(mainSource.indexOf('  floorButton.onclick ='), mainSource.indexOf('  const fileInput ='));
+  const source = mainSource.slice(mainSource.indexOf('  floorButton.onclick ='), mainSource.indexOf('  // Import, Repair, To SDF and Export STL (main-files.ts).'));
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const dependencies = { floorButton, withCurrentGeometry(label, action, required) {
     assert.deepEqual(required, [cube]); pending = adapter(label, action, required); return pending;

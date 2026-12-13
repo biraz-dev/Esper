@@ -24,6 +24,13 @@ function mainPart(from, to) {
   assert.ok(start >= 0 && end > start, `main.ts still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
   return ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
+// The same from one of the pieces cut out of main.ts (docs/main-ts-split.md).
+function piecePart(file, from, to) {
+  const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${file} still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
+  return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+}
 
 /** A stand-in page. `written`: every write to an element since it was last cleared, as [element, what]: an attribute or
  * a property set, a `data-` entry set or taken away, a style set, children put in, taken out or replaced. */
@@ -99,7 +106,7 @@ const unlike = (a, b) => few(Object.keys({ ...a, ...b }).filter(name => JSON.str
 
 /** A scene of `groups` groups, each holding `inside` SDF spheres, `empty` nulls that hold nothing (the first at the
  * scene's root, the rest in the first group) and a mesh named Box at the scene's root, in the Scene list as main.ts
- * makes it; over it main.ts's own To SDF command (the #convert-volume button), the Inspector's settings as main.ts
+ * makes it; over it main-files.ts's own To SDF command (the #convert-volume button), the Inspector's settings as main.ts
  * takes them (objectOptions' onStart, onChange and onEnd), commitEdit, setSceneBusy and syncPalette. */
 function page(groups = 1, inside = 2, empty = 0) {
   const { written, document, clear, ...counts } = standIn();
@@ -141,7 +148,9 @@ function page(groups = 1, inside = 2, empty = 0) {
     mainPart('  let matrixPins: MatrixPins = NO_PINS', '  let geometryCommand'), mainPart('  function setSceneBusy(', '  function beginTransform('),
     // (The list made, and what main.ts sets as it is made.)
     mainPart('  const outliner = createOutliner(', '  function changeVisibility('),
-    mainPart('  document.querySelector<HTMLButtonElement>(\'#convert-volume\')!.onclick = async () => {', '  // What Export STL writes for the selection'),
+    // (main-files.ts's To SDF, given the selection and the edit's start as main.ts hands them over.)
+    'const getSelected = () => selected, beginEdit = () => history?.begin();',
+    piecePart('main-files.ts', '  document.querySelector<HTMLButtonElement>(\'#convert-volume\')!.onclick = async () => {', '  // What Export STL writes for the selection'),
     mainPart('  objectOptions = createOptions({', '  pivotEditor = createPivotEditor(')].join('\n');
   Object.assign(globalThis, { document, window: { addEventListener() {}, innerWidth: 1200, innerHeight: 800 } });
   // (The selection stands in for selection.ts's, whose select() tells main.ts at once; main.ts's callback then

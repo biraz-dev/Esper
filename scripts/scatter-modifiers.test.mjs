@@ -75,7 +75,7 @@ function sdfSphere() {
 }
 
 test('a picked surface listed below the pieces is covered in one update, as Export STL evaluates once', () => {
-  // Export STL's stand-ins (src/main.ts selectionSTL) start from each
+  // Export STL's stand-ins (src/main-files.ts selectionSTL) start from each
   // shape's seed and evaluate once, in Scene list order; the sphere's mesh
   // comes from the mesher.
   const sphere = sdfSphere(), scatter = scatterOf({ count: 10, overlap: 1, targetId: sphere.uuid });
