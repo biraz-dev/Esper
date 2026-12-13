@@ -81,9 +81,10 @@ export function nearValues(near: Pick<GridTexture, 'texels' | 'channels'>): Uint
  * (Crisp edges); without it the textures are as they always were.
  * `wide`: how far outside and inside its surface the near texture must hold
  * exact distances where a group's blends are wide (widen); none (0), as
- * it always was. */
+ * it always was. `from`: a near texture widened before from the same grid
+ * and triangles, whose exact distances short of its reach are kept. */
 export function volumeTextureData(kernel: VolumeCPU, grid: Uint8Array, triangles: Float32Array, cap: number, maxCount = 256,
-  nearTexels = NEAR_TEXELS, farTexels = FAR_TEXELS, crisp = false, wide: readonly [number, number] = [0, 0]): VolumeTextureData {
+  nearTexels = NEAR_TEXELS, farTexels = FAR_TEXELS, crisp = false, wide: readonly [number, number] = [0, 0], from?: VolumeTextureData['near']): VolumeTextureData {
   if (!(cap > 0)) throw new Error('A volume texture needs a positive reach.');
   const near = crisp ? kernel.crispTexture(grid, nearTexels, maxCount, triangles, CRISP_DEGREES) : kernel.texture(grid, nearTexels, maxCount);
   const { origin: low, spacing, counts } = farLattice(near, cap, maxCount, farTexels), [nx, ny, nz] = counts, count = nx * ny * nz;
@@ -98,7 +99,7 @@ export function volumeTextureData(kernel: VolumeCPU, grid: Uint8Array, triangles
   for (let i = 0; i < count; i++) texels[i] = DataUtils.toHalfFloat(Math.max(-1, Math.min(1, values[i] / cap)));
   const far = { origin: low, spacing, counts, cap, texels };
   const reach = [0, 1].map(side => wide[side] > 0 ? Math.max(near.band, wide[side] + 2 * near.spacing) : near.band) as [number, number];
-  return { near: reach[0] > near.band || reach[1] > near.band ? widen(kernel, grid, triangles, near, reach, far, values) : near, far };
+  return { near: reach[0] > near.band || reach[1] > near.band ? widen(kernel, grid, triangles, near, reach, far, values, from) : near, far };
 }
 
 // The far texture's lattice gives every point a distance it cannot be under:
@@ -127,7 +128,10 @@ function farFloor(far: Pick<VolumeTextureData['far'], 'origin' | 'spacing' | 'co
  * it: rust/src/volume/crisp.rs). Texels the far texture's exact distances
  * hold past the reach (farFloor) are the reach without a search. */
 function widen(kernel: VolumeCPU, grid: Uint8Array, triangles: Float32Array, near: GridTexture, reach: [number, number],
-  far: Pick<VolumeTextureData['far'], 'origin' | 'spacing' | 'counts'>, values: Float32Array): VolumeTextureData['near'] {
+  far: Pick<VolumeTextureData['far'], 'origin' | 'spacing' | 'counts'>, values: Float32Array, from?: VolumeTextureData['near']): VolumeTextureData['near'] {
+  // (A texel of one widened before, on the same lattice, short of its reach holds the exact distance: kept.)
+  const before = from?.reach && from.spacing === near.spacing && from.band === near.band && (from.channels ?? 1) === (near.channels ?? 1)
+    && [0, 1, 2].every(axis => from.origin[axis] === near.origin[axis] && from.counts[axis] === near.counts[axis]) ? from : undefined;
   // (Past the band less the grid's voxel, as the kernel extends its values: rust/src/volume.rs extend.)
   const channels = near.channels ?? 1, [nx, ny, nz] = near.counts, s = near.spacing, band = near.band, past = band - kernel.meta(grid)[6];
   const halves = new Float32Array(65536);
@@ -136,6 +140,15 @@ function widen(kernel: VolumeCPU, grid: Uint8Array, triangles: Float32Array, nea
   for (let z = 0, t = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, t++) {
     const value = halves[texels[t * channels]] * band, side = value < 0 ? 1 : 0;
     if (Math.abs(value) < past || reach[side] <= band) continue;
+    if (before && Math.sign(halves[before.texels[t * channels]]) === Math.sign(value)) {
+      // (Its exact distance, or past its reach where that was as far as this one's: either way this one's at most.)
+      const kept = halves[before.texels[t * channels]] * band, exact = Math.abs(kept) < before.reach![side] * (1 - 1e-3);
+      if (exact || before.reach![side] >= reach[side]) {
+        const bits = exact && Math.abs(kept) <= reach[side] ? before.texels[t * channels] : DataUtils.toHalfFloat((side ? -reach[1] : reach[0]) / band);
+        for (let c = 0; c < channels; c++) texels[t * channels + c] = bits;
+        continue;
+      }
+    }
     const at = [near.origin[0] + x * s, near.origin[1] + y * s, near.origin[2] + z * s];
     if (farFloor(far, values, at[0], at[1], at[2]) >= reach[side]) {
       const bits = DataUtils.toHalfFloat((side ? -reach[1] : reach[0]) / band);

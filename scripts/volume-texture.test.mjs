@@ -114,6 +114,28 @@ test('where asked, the near texture holds exact distances out to a reach past it
   }
   assert.ok(farError > voxel / 2, `the far texture reads the slot's middle ${farError.toFixed(4)} off`);
   assert.ok(nearError < voxel / 8, `the widened near texture ${nearError.toFixed(4)} off`);
+  // None asked: the textures they always were, byte for byte.
+  assert.deepEqual(volumeTextureData(nano, slotGrid, slot, cap, undefined, undefined, undefined, false, [0, 0]), plain);
+  // Widened again from one widened before, farther or less far, the same texels as built afresh, its search only past
+  // the reach it had (a kernel that counts the points it is asked about).
+  let points = 0;
+  const counting = { ...nano, texture: (...given) => nano.texture(...given), meta: (...given) => nano.meta(...given),
+    sampleExtended: (...given) => { points += given[1].length / 3; return nano.sampleExtended(...given); } };
+  // (Less the far texture's, which every build asks.)
+  volumeTextureData(counting, slotGrid, slot, cap);
+  const far = points; points = 0;
+  const fresh = volumeTextureData(counting, slotGrid, slot, cap, undefined, undefined, undefined, false, [16 * voxel, 9 * voxel]), afresh = points - far;
+  for (const [given, asked] of [[near, [16 * voxel, 9 * voxel]], [fresh.near, [10 * voxel, 6 * voxel]]]) {
+    points = 0;
+    const again = volumeTextureData(counting, slotGrid, slot, cap, undefined, undefined, undefined, false, asked, given);
+    const expected = given === near ? fresh : wide;
+    assert.deepEqual(again.near.reach, expected.near.reach);
+    let differ = 0;
+    for (let t = 0; t < again.near.texels.length; t++) if (again.near.texels[t] !== expected.near.texels[t]) differ++;
+    assert.equal(differ, 0, `the same texels as built afresh (${asked.map(v => (v / voxel).toFixed(0))} voxels)`);
+    if (given === near) assert.ok(points - far < afresh * .7, `searched ${points - far} points, against ${afresh} afresh`);
+    else assert.equal(points - far, 0, 'and none at all for less');
+  }
 });
 
 test('a smaller GPU or budget takes a coarser near texture; each axis keeps to the GPU\'s size', () => {
