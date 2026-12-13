@@ -158,11 +158,43 @@ export function roundLength(value: number): number {
   return Number(value.toPrecision(leading < 2 ? 2 : 1));
 }
 
-/** The wall a form `extent` in size starts with: a twentieth of its smallest
- * side, about 5 mm for a 10 cm pot, rounded for people. The Hollower's
- * slider starts there (within what it can reach), and a new Shell. */
+/** The wall with nothing to size it by, in millimetres: a new ball's. */
+export const UNSIZED_WALL = 2.5;
+/** The step a wall is rounded to where a twentieth of the form is that or more: half a millimetre. */
+const WALL_STEP = 0.5;
+/** How far short of a half-way size a measured one may fall and still count as on it: a thousandth of it
+ * (a mesh's corners lie just inside its form: a ball or a cylinder as meshed measures up to 0.004% short),
+ * and never as much as a twentieth of a step, so that it moves no size that is nowhere near half-way,
+ * however large the form. */
+const HAIR = 1e-3, MOST_HAIR = 0.05;
+
+/**
+ * The wall a new hollow form starts with, in millimetres, for a form `extent`
+ * in size: the one rule (the owner's pick of 13 December), read by a new
+ * Shell (export-selection.ts defaultShellWall: the Shell command, and a null
+ * set to Shell in the Inspector) and by the Hollower's slider (thicknessRange,
+ * within what it can reach). Only for a new shell or hollow: a wall that is
+ * set is never worked out again.
+ * - A twentieth of the smallest side, to the nearest half millimetre: 2.5 for
+ *   a ball 50 mm across, 3 at 60, 3.5 at 70, 5 for a 10 cm pot, 15 at 300.
+ *   A size half-way between two goes up (45 mm: 2.5), and so does one
+ *   measured a hair short of it (HAIR), so a form sized by its own box and by
+ *   its mesh starts at one wall. (To one significant figure, as it was, a new
+ *   ball began at 3 mm through Shell, its own 2.5 rounded up, and at 2 mm
+ *   through the Hollower, whose mesh measures a hair under 50.)
+ * - Where that twentieth is under half a millimetre (a form under 10 mm in
+ *   its smallest side), as it was: to one significant figure (roundLength),
+ *   so a tiny form still gets a wall in proportion, never none.
+ * - With nothing to size it by (no side, or a smallest side that is no size:
+ *   nothing, less than nothing, endless or no number), UNSIZED_WALL.
+ * So never 0, never negative and never NaN.
+ */
 export function defaultWall(extent: readonly number[]): number {
-  return roundLength(Math.min(...extent) / 20);
+  const twentieth = Math.min(...extent) / 20;
+  if (!(twentieth > 0) || !Number.isFinite(twentieth)) return UNSIZED_WALL;
+  if (twentieth < WALL_STEP) return roundLength(twentieth);
+  const steps = twentieth / WALL_STEP;
+  return Math.floor(steps + 0.5 + Math.min(steps * HAIR, MOST_HAIR)) * WALL_STEP;
 }
 
 /** The thickness the slider can reach, and where it starts (defaultWall). */

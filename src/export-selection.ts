@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { parentOf, withDescendants } from './hierarchy';
-import { defaultWall } from './hollower';
+import { defaultWall, UNSIZED_WALL } from './hollower';
 import { isSDF, normalizeSDF, sdfGroups } from './sdf';
 import { isCuttingNull, sdfAssemblies } from './sdf-scope';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
@@ -104,9 +104,12 @@ export function shellForm<T extends THREE.Mesh>(selected: readonly T[], objects:
 }
 
 /**
- * A new shell's wall (main.ts: Shell, and a null set to Shell): a twentieth
- * of the smallest side of the SDFs set to Add that `group` holds (as the
- * Hollower starts), or 0.1 with none. `bounds`: a shape's world box. Those
+ * A new shell's wall (main-arrange.ts: Shell; main-tools.ts: a null set to
+ * Shell in the Inspector, while it has no wall yet): what the one rule gives
+ * (hollower.ts defaultWall, as the Hollower starts: a twentieth of the
+ * smallest side, to the nearest half millimetre; under 10 mm of smallest
+ * side, to one significant figure) for the box of the SDFs set to Add that
+ * `group` holds, or 2.5 mm with none. `bounds`: a shape's world box. Those
  * that add to the form (a shape in a null set to Subtract or Intersect below
  * `group` is set to Add too, but only bites, and a large bite made the wall
  * many times as thick), or with none adding, all of them. Only a cutting
@@ -131,7 +134,7 @@ export function defaultShellWall<T extends THREE.Mesh>(group: T, objects: T[], b
   };
   const shown = boxOf(shapes.filter(mesh => !isObjectHidden(mesh, objects)));
   const box = shown.isEmpty() ? boxOf(shapes) : shown;
-  // (No shapes to size it by: 2.5 mm, as the twentieth of a new ball.)
-  if (box.isEmpty()) return 2.5;
-  return defaultWall(box.getSize(new THREE.Vector3()).toArray()) || 2.5;
+  // (No shapes to size it by: 2.5 mm, a new ball's wall. The rule gives the same for shapes with no thickness.)
+  if (box.isEmpty()) return UNSIZED_WALL;
+  return defaultWall(box.getSize(new THREE.Vector3()).toArray());
 }

@@ -265,23 +265,25 @@ test('isolating a shape does not change the keys a null set to Panel is given', 
 });
 
 test('a new Shell\'s wall is sized by the shapes it holds that are shown', () => {
-  // main.ts: Shell and a null set to Shell start the wall at a twentieth of the smallest side of what it holds.
+  // Shell and a null set to Shell start the wall by the smallest side of what it holds (hollower.ts defaultWall: a
+  // twentieth of it, to the nearest half millimetre from 10 mm up, to one significant figure under that).
   const bounds = mesh => { mesh.updateWorldMatrix(true, false); return primitiveBounds(mesh.userData.kind, mesh.userData.sdf).applyMatrix4(mesh.matrixWorld); };
   const shell = group({ operation: 'shell' }), vase = model('sphere'); vase.userData.parentId = shell.uuid;
   const alone = defaultShellWall(shell, [shell, vase], bounds);
-  // A large shape hidden in it, beside the vase: it sized the vase's wall six times as thick.
+  // A large shape hidden in it, beside the vase: it sized the vase's wall many times as thick.
   const block = model('cube'); block.scale.setScalar(10); block.updateMatrixWorld(); block.userData.parentId = shell.uuid; block.userData.hidden = true;
   const objects = [shell, vase, block];
   assert.equal(alone, .1);
   assert.equal(defaultShellWall(shell, objects, bounds), alone);
-  // Shown, or isolated out of view, it is held as before.
+  // Shown, or isolated out of view, it is held as before: the block's wall (11.5 across, so 0.5; it was 0.6 while
+  // a twentieth was rounded to one figure whatever the size).
   block.userData.hidden = false;
-  assert.equal(defaultShellWall(shell, objects, bounds), .6);
+  assert.equal(defaultShellWall(shell, objects, bounds), .5);
   block.userData.isolatedOut = true;
-  assert.equal(defaultShellWall(shell, objects, bounds), .6);
+  assert.equal(defaultShellWall(shell, objects, bounds), .5);
   delete block.userData.isolatedOut;
   // Nothing shown in it (the group hidden): sized by all it holds, as before.
   shell.userData.hidden = true;
-  assert.equal(defaultShellWall(shell, objects, bounds), .6);
+  assert.equal(defaultShellWall(shell, objects, bounds), .5);
   objects.forEach(object => { object.geometry.dispose(); object.material.dispose(); });
 });
