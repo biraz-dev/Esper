@@ -705,18 +705,25 @@ function volumeLacks(meshes: THREE.Mesh[], objects: THREE.Mesh[]): string {
  * units are stretched too: that is not counted. The textures reach at least
  * as far as they always did (every blend of the group, and every wall), so
  * that a form whose reach is the same builds the textures it always built. */
-function volumeReach(group: Shape[], entry: Shape): { surface: number; textures: number } {
+function volumeReach(group: Shape[], entry: Shape): { surface: number; textures: number; near: [number, number] } {
   const met = group.length > 1 ? Math.max(0, ...group.map(other => other.blend), ...group.flatMap(other => (other.assemblies ?? []).map(assembly => assembly.blend))) : 0;
   const wall = Math.max(0, ...(entry.shells ?? []).map(shell => shell.wall));
   const always = Math.max(0, ...group.map(other => other.blend), ...group.flatMap(other => (other.shells ?? []).map(shell => shell.wall)));
-  return { surface: (1.25 * met + wall) / entry.scale, textures: Math.max(always, met + wall) / entry.scale };
+  // And `near`: how far outside and inside it its near texture must hold exact distances (volume-texture.ts
+  // widen), where its value moves the surface most: a quarter of the blends it meets, where its value is the
+  // lesser (beyond, the other shape's moves it more). Inside only where the surface can lie inside it: past a
+  // wall over it, where a blended cutter cuts it, or where it cuts as an intersection does.
+  const cut = wall > 0 || entry.operation !== 0 || group.some(other => other !== entry && other.operation !== 0 && other.blend > 0)
+    || group.some(other => other.assemblies?.some(assembly => assembly.blend > 0));
+  const near: [number, number] = met > 0 ? [met / 4 / entry.scale, cut ? (wall + met / 4) / entry.scale : 0] : [0, 0];
+  return { surface: (1.25 * met + wall) / entry.scale, textures: Math.max(always, met + wall) / entry.scale, near };
 }
 
 /** A converted mesh's GPU textures (volume-textures.ts) holding distances
  * `reach` beyond its surface (its local units); undefined while they are
  * being made, null when it cannot have them (a deformer the display cannot
  * apply bends it, or they could not be made). */
-export type PreviewVolumes = (mesh: THREE.Mesh, reach: number) => PreviewVolume | null | undefined;
+export type PreviewVolumes = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => PreviewVolume | null | undefined;
 
 /** The primitive groups holding any of `moving`, as the GPU drag preview
  * draws them (sdf-raymarch.ts): grouped as meshSDF groups them, but with
@@ -742,8 +749,8 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
       // its lookup goes over to the far texture gradually (volumeReach).
       const reaches = new Map(group.filter(entry => entry.mesh.userData.kind === 'sdf-volume').map(entry => [entry.mesh, volumeReach(group, entry)]));
       const textures = new Map<THREE.Mesh, PreviewVolume>(), coming = new Set<THREE.Mesh>();
-      for (const [mesh, { textures: reach }] of reaches) {
-        const found = volumes ? volumes(mesh, reach) : null;
+      for (const [mesh, { textures: reach, near }] of reaches) {
+        const found = volumes ? volumes(mesh, reach, near) : null;
         if (found) textures.set(mesh, found); else if (found === undefined) coming.add(mesh);
       }
       // Every shape mirrored alike, or the group's mesh is not one surface mirrored.
@@ -787,8 +794,9 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
             entry.inverse.elements, contour.length / 2, encoded.masks[i]);
           contour.push(...packed.contour);
           const warp = warpOf.get(entry.mesh);
-          // (Gradually where the group's surface can lie as far from it as its near texture hands over.)
-          const gradual = volume && reaches.get(entry.mesh)!.surface > volume.threshold;
+          // (Gradually where the group's surface can lie as far from it as its near texture hands over, and
+          // always from a near texture that holds exact distances past its band.)
+          const gradual = volume && (reaches.get(entry.mesh)!.surface > volume.threshold || !!volume.reach);
           return { mesh: entry.mesh, bounds: entry.bounds, localBounds: entry.localBounds, row: packed.row, solid: solid(entry),
             ...(volume ? { volume } : {}), ...(gradual ? { gradual: true } : {}), ...(volume && entry.mesh.userData.volume?.smoothShading === true ? { shaded: true } : {}), ...(warp !== undefined ? { warp } : {}) };
         });

@@ -405,7 +405,8 @@ async function main() {
   // were drawn coarser than they are stored.
   const volumesShown = new Map<string, { volume: PreviewVolume; own: boolean }>();
   let volumesWaiting = false, volumesCoarse = '';
-  const volumeFor = (mesh: THREE.Mesh, reach: number) => {
+  // (`near`: how far outside and inside its surface its near texture must hold exact distances, sdf.ts volumeReach.)
+  const volumeFor = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {
     const descriptor = volumeDescriptor(mesh, objects);
     // A Field bends it as any shape (sdf-warp.ts); a deformer the mesher
     // cannot apply to it keeps its mesh.
@@ -423,21 +424,21 @@ async function main() {
     if (descriptor.source.grid) displayConversions.delete(own);
     // Its own textures, kept (after an undo, say): drawn at once, and nothing
     // more is needed, its grid neither.
-    if (volumeTextures.state(shown, reach, voxelSize, band) === 'ready') {
+    if (volumeTextures.state(shown, reach, voxelSize, band, near) === 'ready') {
       volumesHeld.delete(mesh.uuid);
-      return { volume: volumeTextures.get(owner, shown, descriptor.source.grid, descriptor.source.positions, reach, voxelSize, band, crisp)!, own: true };
+      return { volume: volumeTextures.get(owner, shown, descriptor.source.grid, descriptor.source.positions, reach, voxelSize, band, crisp, near)!, own: true };
     }
     // While its grid is made again for a new band (a shell's wall changed),
     // the one held still draws it. (`volumesHeld`: for tests.)
     const held = descriptor.source.grid ? undefined : heldVolumeGrid(mesh);
     const { key, grid, bandVoxels } = held ?? { key: own, grid: descriptor.source.grid, bandVoxels: descriptor.settings.bandVoxels };
-    const textures = volumeTextures.get(owner, crispKey(key, crisp), grid, descriptor.source.positions, reach, voxelSize, bandVoxels * voxelSize, crisp);
+    const textures = volumeTextures.get(owner, crispKey(key, crisp), grid, descriptor.source.positions, reach, voxelSize, bandVoxels * voxelSize, crisp, near);
     if (held) volumesHeld.add(mesh.uuid); else volumesHeld.delete(mesh.uuid);
     const standIn = textures ? { volume: textures, own: false } : undefined;
     // From its grid its textures are being built (the ones it has are drawn
     // meanwhile, or its mesh), or they could not be (null: its mesh shows it).
     if (descriptor.source.grid) return volumeTextures.building(shown) ? standIn : null;
-    const state = volumeTextures.state(shown, reach, voxelSize, band);
+    const state = volumeTextures.state(shown, reach, voxelSize, band, near);
     if (state === 'failed') return null;
     if (state === 'wanted') {
       // Its grid could not be made: its mesh shows it and the mesher says
@@ -475,8 +476,8 @@ async function main() {
       return gl.getTexParameter(gl.TEXTURE_3D, gl.TEXTURE_IMMUTABLE_FORMAT) === false;
     });
   };
-  const previewVolume = (mesh: THREE.Mesh, reach: number) => {
-    const found = volumeFor(mesh, reach);
+  const previewVolume = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {
+    const found = volumeFor(mesh, reach, near);
     if (found) volumesShown.set(mesh.uuid, found); else volumesShown.delete(mesh.uuid);
     if (found === undefined) volumesWaiting = true;
     return found ? found.volume : found;

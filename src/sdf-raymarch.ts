@@ -123,6 +123,12 @@ export type PreviewVolume = {
    * rust/src/volume/crisp.rs), which its lookup joins after its one read
    * (volumeDistances). */
   crisp?: boolean;
+  /** How far outside and inside its surface its near texture holds exact
+   * distances, where it was widened past its band for a group's wide blends
+   * (volume-texture.ts widen; `threshold` is then the farther of the two
+   * hand-overs, a texel short of each); none: its band both ways. Its
+   * lookup then always goes over gradually (PreviewGroup volumeWide). */
+  reach?: [number, number];
 };
 
 /** One shape of a group as the preview draws it: its record (primitiveRecord,
@@ -586,6 +592,17 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
 // (the flag errs the other way: a mesh's own blend flags it when only hard
 // cutters meet it, which changes nothing that is drawn).
 //
+// The gradual hand-over still crossed a narrow crease (above a blended
+// Suzanne's brow), where the far lattice reads the distance low, and left a
+// mark. So where a group's blends are wide the near texture holds exact
+// distances farther out (volume-texture.ts widen: a quarter of the blends,
+// where the mesh's value moves the surface most, and inside as far again
+// past a wall or under a blended cutter), and the hand-over lies a texel short
+// of that reach on each side (volumeNearCounts.w outside, volumeFarCounts.w
+// inside; its band where not widened, as range.x). Past the near texture's
+// box (a widened reach can pass its border) it goes over across its last
+// texel. Such a slot always goes over gradually.
+//
 // volumeBound: how far the point is from the grid's box, which holds the
 // surface: no nearer than the distance can be, without a lookup.
 //
@@ -608,7 +625,7 @@ const volumeDistances = (crisp = 0) => Array.from({ length: PREVIEW_VOLUMES }, (
     vec4 near = volumeNearFrame${slot};${crisp >> slot & 1 ? `
     vec2 faces = textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).rg;
     float stored = range.x * min(max(faces.x, faces.y - 1.0), faces.y + 1.0);` : `
-    float stored = range.x * textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).r;`}${VOLUME_HAND_OVER_GLSL}
+    float stored = range.x * textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).r;`}${VOLUME_HAND_OVER_GLSL(slot)}
   }
   float volumeBound${slot}(vec3 p) {
     vec4 near = volumeNearFrame${slot};
@@ -619,20 +636,33 @@ const volumeDistances = (crisp = 0) => Array.from({ length: PREVIEW_VOLUMES }, (
  * not answered alone, line for line as the shader takes it (the test holds
  * the two together): the near texture's value `stored`, the far one's
  * `extended`, the slot's range (`band`, the hand-over `threshold`, and `wide`,
- * its w). For tests and measures. */
-export function volumeHandOver(stored: number, extended: number, band: number, threshold: number, wide: number): number {
-  if (Math.abs(stored) < threshold) return stored;
+ * its w); and for a flagged slot, how far outside and inside its surface its
+ * near texture holds exact distances (`reach`: its band, or farther where it
+ * was widened, volume-texture.ts widen), its texels' `spacing`, and how far
+ * inside the near texture's box the point is (`edge`, in texels from its
+ * outermost texels' middles; under 0 outside it). For tests and measures. */
+export function volumeHandOver(stored: number, extended: number, band: number, threshold: number, wide: number,
+  reach: readonly [number, number] = [band, band], spacing = band - threshold, edge = Infinity): number {
   const sign = stored < 0 ? -1 : 1;
-  if (wide < .5) return sign * Math.max(threshold, Math.abs(extended));
-  const own = Math.abs(stored), toward = Math.min((own - threshold) / Math.max(band - threshold, 1e-6), 1);
-  return sign * (own + (Math.max(threshold, Math.abs(extended)) - own) * toward);
+  if (wide < .5) {
+    if (Math.abs(stored) < threshold) return stored;
+    return sign * Math.max(threshold, Math.abs(extended));
+  }
+  const own = Math.abs(stored), top = stored < 0 ? reach[1] : reach[0], hand = Math.max(top - spacing, 0);
+  const toward = Math.min(Math.max(Math.max((own - hand) / Math.max(top - hand, 1e-6), 1 - edge), 0), 1);
+  return sign * (own + (Math.max(Math.min(own, hand), Math.abs(extended)) - own) * toward);
 }
-/** The shader's lines volumeHandOver follows. */
-export const VOLUME_HAND_OVER_GLSL = `
-    if (abs(stored) < range.y) return stored;
-    if (range.w < 0.5) return (stored < 0.0 ? -1.0 : 1.0) * max(range.y, abs(extended));
-    float own = abs(stored), toward = min((own - range.y) / max(range.x - range.y, 1e-6), 1.0);
-    return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(range.y, abs(extended)), toward);`;
+/** The shader's lines volumeHandOver follows, in slot `slot`'s lookup. */
+export const VOLUME_HAND_OVER_GLSL = (slot: number) => `
+    if (range.w < 0.5) {
+      if (abs(stored) < range.y) return stored;
+      return (stored < 0.0 ? -1.0 : 1.0) * max(range.y, abs(extended));
+    }
+    vec3 c = (p - near.xyz) / near.w, last = volumeNearCounts${slot}.xyz - 1.0;
+    float edge = min(min(min(c.x, c.y), c.z), min(min(last.x - c.x, last.y - c.y), last.z - c.z));
+    float own = abs(stored), top = stored < 0.0 ? volumeFarCounts${slot}.w : volumeNearCounts${slot}.w, hand = max(top - near.w, 0.0);
+    float toward = clamp(max((own - hand) / max(top - hand, 1e-6), 1.0 - edge), 0.0, 1.0);
+    return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(min(own, hand), abs(extended)), toward);`;
 // The interpreter's: the shape's slot (its first size, the same for every
 // pixel) picks its lookup. A group's own program calls its slot's directly.
 const volumeDispatch = Array.from({ length: PREVIEW_VOLUMES }, (_, slot) =>
@@ -2734,9 +2764,10 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         group.volumes.forEach((volume, slot) => {
           u[`volumeNear${slot}`].value = volume.near; u[`volumeFar${slot}`].value = volume.far;
           (u[`volumeNearFrame${slot}`].value as THREE.Vector4).set(volume.nearOrigin.x, volume.nearOrigin.y, volume.nearOrigin.z, volume.nearSpacing);
-          (u[`volumeNearCounts${slot}`].value as THREE.Vector4).set(volume.nearCounts.x, volume.nearCounts.y, volume.nearCounts.z, 0);
+          // (w: how far outside its surface its near texture holds exact distances, and in the far one's how far inside.)
+          (u[`volumeNearCounts${slot}`].value as THREE.Vector4).set(volume.nearCounts.x, volume.nearCounts.y, volume.nearCounts.z, volume.reach?.[0] ?? volume.band);
           (u[`volumeFarFrame${slot}`].value as THREE.Vector4).set(volume.farOrigin.x, volume.farOrigin.y, volume.farOrigin.z, volume.farSpacing);
-          (u[`volumeFarCounts${slot}`].value as THREE.Vector4).set(volume.farCounts.x, volume.farCounts.y, volume.farCounts.z, 0);
+          (u[`volumeFarCounts${slot}`].value as THREE.Vector4).set(volume.farCounts.x, volume.farCounts.y, volume.farCounts.z, volume.reach?.[1] ?? volume.band);
           (u[`volumeRange${slot}`].value as THREE.Vector4).set(volume.band, volume.threshold, volume.cap, group.volumeWide[slot] ?? 0);
         });
         for (let slot = group.volumes.length; slot < PREVIEW_VOLUMES; slot++) { u[`volumeNear${slot}`].value = null; u[`volumeFar${slot}`].value = null; }
