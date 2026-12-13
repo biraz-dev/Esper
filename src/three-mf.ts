@@ -82,6 +82,11 @@ function transformOf(attributes: string): Transform {
   return numbers;
 }
 
+// A number as written, or NaN: an empty or blank one is no number (Number('') is 0).
+function numberOf(text: string | undefined): number {
+  return text === undefined || !text.trim() ? NaN : Number(text);
+}
+
 /** One model part's objects and build list, with its unit. Colours,
  * materials, textures and the rest are not read. */
 function readModel(bytes: Uint8Array, part: string, budget: { triangles: number }): Model {
@@ -94,8 +99,8 @@ function readModel(bytes: Uint8Array, part: string, budget: { triangles: number 
       if (closing) { if (name === 'object') object = null; continue; }
       if (name === 'vertex' && object) {
         const usual = VERTEX.exec(attributes);
-        const x = Number(usual ? usual[1] : attribute(attributes, 'x')), y = Number(usual ? usual[2] : attribute(attributes, 'y'));
-        const z = Number(usual ? usual[3] : attribute(attributes, 'z'));
+        const x = numberOf(usual ? usual[1] : attribute(attributes, 'x')), y = numberOf(usual ? usual[2] : attribute(attributes, 'y'));
+        const z = numberOf(usual ? usual[3] : attribute(attributes, 'z'));
         if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z))
           throw new Error(`This 3MF's object ${object.id} has a corner that is not three numbers. ${DAMAGED}`);
         object.vertices = grown(object.vertices, (object.vertexCount + 1) * 3);
@@ -106,9 +111,9 @@ function readModel(bytes: Uint8Array, part: string, budget: { triangles: number 
         if (++budget.triangles > VOLUME_TRIANGLE_LIMIT) throw new Error(tooManyTriangles('This 3MF', VOLUME_TRIANGLE_LIMIT, 'Esper', true));
         object.triangles = grown(object.triangles, (object.triangleCount + 1) * 3);
         for (let k = 0; k < 3; k++) {
-          const corner = Number(corners[k] ?? NaN);
+          const corner = numberOf(corners[k]);
           if (!Number.isInteger(corner) || corner < 0 || corner >= object.vertexCount)
-            throw new Error(`This 3MF's object ${object.id}, triangle ${count(object.triangleCount + 1)} uses corner ${corners[k] ?? '(none)'}, ` +
+            throw new Error(`This 3MF's object ${object.id}, triangle ${count(object.triangleCount + 1)} uses corner ${corners[k]?.trim() || '(none)'}, ` +
               `but the object has ${count(object.vertexCount)} corner${object.vertexCount === 1 ? '' : 's'}. ${DAMAGED}`);
           object.triangles[object.triangleCount * 3 + k] = corner;
         }
@@ -212,7 +217,8 @@ export function import3MF(bytes: ArrayBuffer): { geometry: THREE.BufferGeometry;
   const positions = new Float32Array(total * 9);
   let written = 0;
   const write = (object: ModelObject, placement: Transform) => {
-    if (object.support) return;
+    // (A part with no triangles, its own or its parts', is not walked: one fanned out many times over is quick.)
+    if (object.support || !counted.get(object)) return;
     // A mirroring placement turns the surface inside out: its triangles are turned back.
     const mirrored = determinant(placement) < 0, m = placement;
     for (let t = 0; t < object.triangleCount; t++) for (let k = 0; k < 3; k++) {

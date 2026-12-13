@@ -151,6 +151,10 @@ test('a damaged 3MF is refused, saying what', () => {
   refused(zip([['3D/3dmodel.model', Buffer.alloc(20, 0xff), { packed: true, claimed: 1000 }]]), /^Error: This 3MF cannot be unpacked \(.+\)\. The file may be damaged/);
   refused(threeMF(modelXML('millimeter', box.replace('v3="7"/>', 'v3="8"/>'), item)), /^Error: This 3MF's object 1, triangle 4 uses corner 8, but the object has 8 corners\. The file may be damaged/);
   refused(threeMF(modelXML('millimeter', box.replace('<vertex x="1"', '<vertex x="one"'), item)), /^Error: This 3MF's object 1 has a corner that is not three numbers/);
+  // An empty number is no number (Number('') is 0): a corner or a triangle's corner left blank is refused, not read as 0.
+  refused(threeMF(modelXML('millimeter', box.replace('<vertex x="1"', '<vertex x=""'), item)), /^Error: This 3MF's object 1 has a corner that is not three numbers/);
+  refused(threeMF(modelXML('millimeter', box.replace(/z="1"\/>/, 'z=" "/>'), item)), /^Error: This 3MF's object 1 has a corner that is not three numbers/);
+  refused(threeMF(modelXML('millimeter', box.replace('v3="7"/>', 'v3=""/>'), item)), /^Error: This 3MF's object 1, triangle 4 uses corner \(none\), but the object has 8 corners/);
   refused(threeMF(modelXML('millimeter', box, '<item objectid="7"/>')), /^Error: This 3MF refers to object 7, which it does not hold\. The file may be damaged/);
   refused(threeMF(modelXML('millimeter', `${box}<object id="2"><components><component objectid="1" p:path="/3D/gone.model"/></components></object>`, '<item objectid="2"/>')),
     /^Error: This 3MF refers to a model file \(3d\/gone\.model\) that it does not hold/);
@@ -200,4 +204,13 @@ test('a large file is read in pieces that never split a line, a carried-on line 
     assert.equal(tags.join(''), source);
     for (const piece of tags.slice(0, -1)) assert(piece.endsWith('>'), JSON.stringify(piece));
   }
+});
+
+test('a 3MF whose parts fan out many times over to an empty part is written at once, not walked branch by branch', { timeout: 5000 }, () => {
+  // 200 parts of 200 parts of 200 parts of 200 parts of nothing: no triangles, so nothing to walk (1.6 billion branches otherwise).
+  const fan = (id, of) => `<object id="${id}" type="model"><components>${`<component objectid="${of}"/>`.repeat(200)}</components></object>`;
+  const file = threeMF(modelXML('millimeter', `${boxObject(1)}<object id="9" type="model"/>${fan(8, 9)}${fan(7, 8)}${fan(6, 7)}${fan(5, 6)}`,
+    '<item objectid="5"/><item objectid="1"/>'));
+  const { geometry } = import3MF(asBuffer(file));
+  assert.equal(geometry.getAttribute('position').count, 36, 'the box alone');
 });

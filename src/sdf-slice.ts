@@ -66,7 +66,13 @@ export function sliceRefusal(selected: readonly THREE.Mesh[], objects: THREE.Mes
   if (!cutter) return null;
   if (isObjectHidden(cutter, objects)) return `${hiddenWhere(cutter, objects)} is hidden, and a hidden cutter cuts nothing · Show it, or select a shown cutter last`;
   const chosen = selected.slice(0, -1);
-  if (!chosen.length || chosen.some(mesh => !isObjectHidden(mesh, objects))) return null;
+  if (!chosen.length) {
+    // The cutter alone slices every other shape: all of them hidden, that is why nothing would be cut.
+    const others = objects.filter(mesh => isSDF(mesh) && mesh !== cutter);
+    return others.length && others.every(mesh => isObjectHidden(mesh, objects))
+      ? 'every other shape is hidden, and hidden shapes take no part · Show one to slice it' : null;
+  }
+  if (chosen.some(mesh => !isObjectHidden(mesh, objects))) return null;
   const names = chosen.map(mesh => hiddenWhere(mesh, objects));
   const listed = listNames(names);
   return names.length === 1 ? `${listed} is hidden, and hidden shapes take no part · Show it to slice it`

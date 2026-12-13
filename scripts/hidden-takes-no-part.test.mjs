@@ -81,6 +81,10 @@ test('Slice refuses a hidden cutter selected last, and names it: a hidden cutter
   cutter.userData.hidden = true;
   assert.equal(sliceRefusal([sphere, cutter], objects), 'Saw is hidden, and a hidden cutter cuts nothing · Show it, or select a shown cutter last');
   assert.equal(sliceRefusal([cutter], objects), 'Saw is hidden, and a hidden cutter cuts nothing · Show it, or select a shown cutter last');
+  // The cutter alone selected slices every other shape: all of them hidden, that is said.
+  cutter.userData.hidden = false; sphere.userData.hidden = true;
+  assert.equal(sliceRefusal([cutter], objects), 'every other shape is hidden, and hidden shapes take no part · Show one to slice it');
+  sphere.userData.hidden = false; cutter.userData.hidden = true;
   // Hidden by a closed group: the group is named, as its eye is the one to open.
   cutter.userData.hidden = false;
   const folder = group(); folder.name = 'Tools'; folder.userData.hidden = true; cutter.userData.parentId = folder.uuid;

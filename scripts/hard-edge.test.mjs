@@ -64,6 +64,8 @@ const meshed = objects => meshSDF(wasm, objects, { resolution: 3 });
 test('Hard edge is kept by normalizeSDF only when ticked, as true', () => {
   assert.equal(normalizeSDF({ operation: 'intersect', blend: 0, hardEdge: true }).hardEdge, true);
   for (const value of [false, 1, 'true', undefined]) assert.equal('hardEdge' in normalizeSDF({ operation: 'intersect', blend: 0, hardEdge: value }), false, String(value));
+  // Hard edge belongs to an Intersect: on any other operation it is not kept, so it cannot come back out of sight.
+  for (const operation of ['union', 'subtract']) assert.equal('hardEdge' in normalizeSDF({ operation, blend: 0, hardEdge: true }), false, operation);
 });
 
 test('a ticked Intersect keeps exactly what is inside it, with no blend at the cut; unticked it rounds the rim as before', () => {
@@ -208,4 +210,10 @@ test('in the Inspector, Hard edge ticks and unticks a cutter; a Blend set on it 
   options.onChange(keeps, { hardEdge: 1 }); options.onChange(keeps, { blend: .1 });
   assert.equal('hardEdge' in keeps.userData.sdf, false, 'the blend asked for shows at once');
   assert.equal(keeps.userData.sdf.blend, .1);
+  // Ticked, then set to Subtract and back to Intersect: the tick, out of sight meanwhile, does not return.
+  options.onChange(keeps, { blend: 0 }); options.onChange(keeps, { hardEdge: 1 });
+  options.onChange(keeps, { operation: SDF_OPERATIONS.indexOf('subtract') });
+  assert.equal('hardEdge' in keeps.userData.sdf, false);
+  options.onChange(keeps, { operation: SDF_OPERATIONS.indexOf('intersect') });
+  assert.equal('hardEdge' in keeps.userData.sdf, false);
 });

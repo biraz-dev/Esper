@@ -66,7 +66,7 @@ export function normalizeSDF(value: Partial<SDFParameters> = {}): SDFParameters 
     ? Math.min(MAX_SHELL_WALL, Math.max(MIN_SCOPE_LENGTH, value.wall)) : 0;
   return { blend: Number.isFinite(value.blend) ? THREE.MathUtils.clamp(value.blend!, 0, 1000) : DEFAULT_SDF.blend,
     operation,
-    ...normalizePrimitiveParameters(value), ...(value.hardCut === true ? { hardCut: true } : {}), ...(value.hardEdge === true ? { hardEdge: true } : {}),
+    ...normalizePrimitiveParameters(value), ...(value.hardCut === true ? { hardCut: true } : {}), ...(value.hardEdge === true && operation === 'intersect' ? { hardEdge: true } : {}),
     ...(wall ? { wall } : {}) };
 }
 export function sdfSeed(): THREE.BufferGeometry {
