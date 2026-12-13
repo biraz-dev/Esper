@@ -56,7 +56,7 @@ What "good" looks like today, from their Stats: **60 fps while turning** (16.7 m
 
 ## Where things live
 
-- `src/main.ts`: wires the page together (large; splitting it further waits on the user).
+- `src/main.ts`: wires the page together: start-up, the shared state, undo and projects, the scene's helpers, Settings, the GPU display's plumbing, the motion quality and the frame loop. The rest is cut into pieces (`docs/main-ts-split.md`), each a factory main() calls where its code stood, given what it may reach (`src/main-context.ts`, types only): `main-make.ts` (Make Panels, Make blocks), `main-bake.ts` (Bake SDF, Mesh Master's and the Hollower's host), `main-files.ts` (Import, Repair, To SDF, Export STL), `main-create.ts` (Create, Slice, Contour, Emboss), `main-arrange.ts` (copy, group, Shell, delete, visibility, Drop to Floor, the object keys and the Escape that stops work), `main-tools.ts` (cut tools, On surface, the point editors, Options and the other tools), `main-commands.ts` (scene commands, Search, marking menu, Customise), `main-look.ts` (swatches and shading buttons; light, Clay & glaze, Render) and `main-stats.ts` (Stats, resize). `scripts/main-split.test.mjs` keeps the pieces from running anything on import.
 - `src/sdf.ts`: the form logic (shapes, `connected()` components, cutters and scopes). `rust/src/sdf.rs`: distances and the mesher; `rust/src/sharp.rs`: crisp edges; `rust/src/scope.rs`: grouped cutters.
 - `src/sdf-raymarch.ts`: the GPU display (ray-marched shapes and volumes, occlusion, shadows). `src/render-loop.ts`: the frame loop.
 - `src/volume-*.ts` and `rust/src/volume.rs`: converted meshes (distance grids, display textures). `src/smooth-source.ts`: the Smooth option.
