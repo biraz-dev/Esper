@@ -472,6 +472,8 @@ test('a converted mesh is drawn across the hand-over to its far texture graduall
   const alone = volumeMesh([0, 0, 0], .3), joined = volumeMesh(), hard = volumeMesh();
   assert.deepEqual(near([alone], alone), [0, 0], 'alone: none, whatever its own blend');
   assert.deepEqual(near([hard, ball(0)], hard), [0, 0], 'joined hard: none');
+  const ownBlend = volumeMesh([0, 0, 0], .3);
+  assert.deepEqual(near([ownBlend, sdf('cube', { position: [.3, 0, 0], blend: 0, operation: 'subtract', extra: { hardCut: true } })], ownBlend), [0, 0], 'its own blend, cut hard: none');
   assert.deepEqual(near([joined, ball(.2)], joined), [.05, 0], 'a blend of .2 met: .05 out, none in');
   assert.deepEqual(near([hollow, sdf('sphere', { scale: [.2, .2, .2], blend: .1 })], hollow), [.025, .125], 'a wall of .1 under a blend of .1: and .125 in');
   assert.deepEqual(near([cut, ...assembly(.2)], cut), [.05, .05], 'a grouped cutter\'s blend of .2: .05 out and in');

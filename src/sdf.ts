@@ -712,10 +712,14 @@ function volumeReach(group: Shape[], entry: Shape): { surface: number; textures:
   // And `near`: how far outside and inside it its near texture must hold exact distances (volume-texture.ts
   // widen), where its value moves the surface most: a quarter of the blends it meets, where its value is the
   // lesser (beyond, the other shape's moves it more). Inside only where the surface can lie inside it: past a
-  // wall over it, where a blended cutter cuts it, or where it cuts as an intersection does.
+  // wall over it, where a blended cutter cuts it, or where it cuts as an intersection does. None where only
+  // hard cuts meet it (Subtract with a hard cut, Intersect with a hard edge: sdfOperationCode 3 and 4), which
+  // blend nothing: its near texture is not widened for its own blend alone (a build of seconds).
+  const soft = group.some(other => other !== entry && other.operation !== 3 && other.operation !== 4)
+    || group.some(other => other.assemblies?.some(assembly => assembly.blend > 0));
   const cut = wall > 0 || entry.operation !== 0 || group.some(other => other !== entry && other.operation !== 0 && other.blend > 0)
     || group.some(other => other.assemblies?.some(assembly => assembly.blend > 0));
-  const near: [number, number] = met > 0 ? [met / 4 / entry.scale, cut ? (wall + met / 4) / entry.scale : 0] : [0, 0];
+  const near: [number, number] = met > 0 && soft ? [met / 4 / entry.scale, cut ? (wall + met / 4) / entry.scale : 0] : [0, 0];
   return { surface: (1.25 * met + wall) / entry.scale, textures: Math.max(always, met + wall) / entry.scale, near };
 }
 
