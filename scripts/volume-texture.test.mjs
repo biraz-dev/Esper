@@ -320,6 +320,9 @@ test('a near texture asked to hold exact distances farther out is built once at 
   assert.ok(Math.abs(first.threshold - (first.reach[0] - first.nearSpacing)) < 1e-12, 'its hand-over a texel short of its farther reach');
   // Its far texture reaches as far as the one it had: that one stays, and only the near one is sent.
   assert.equal(first.far, plain.far); assert.equal(send(first), 'near', 'another near texture, and the far one it had');
+  // Its boxes about the solid, which a near texture's values past its band do not move, come with it (the worker
+  // sends none for a near texture on the lattice the page holds).
+  assert.ok(plain.parts?.length); assert.equal(worker.sentParts, false); assert.deepEqual(first.parts, plain.parts);
   // Asked farther while one builds (a slider dragged): nothing more is sent until it is done, and then only the
   // last; the one done meanwhile is not sent to the GPU (a newer is on its way), and those held stand in.
   assert.equal(draw([7 * voxel, 3 * voxel]), first); assert.equal(worker.builds.length, 3);

@@ -60,9 +60,11 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
   }
   // Whether `near` is the lattice `volume`'s near texture holds: the same
   // grid's, whose texels do not depend on how far the far texture reaches.
-  const sameNear = (volume: PreviewVolume, near: GridTexture & { reach?: [number, number] }) => volume.nearSpacing === near.spacing && volume.band === near.band
-    && volume.reach?.[0] === near.reach?.[0] && volume.reach?.[1] === near.reach?.[1]
+  const sameLattice = (volume: PreviewVolume, near: GridTexture) => volume.nearSpacing === near.spacing && volume.band === near.band
     && near.origin.every((value, axis) => value === volume.nearOrigin.getComponent(axis)) && near.counts.every((count, axis) => count === volume.nearCounts.getComponent(axis));
+  // (And widened as far: volume-texture.ts widen.)
+  const sameNear = (volume: PreviewVolume, near: GridTexture & { reach?: [number, number] }) => sameLattice(volume, near)
+    && volume.reach?.[0] === near.reach?.[0] && volume.reach?.[1] === near.reach?.[1];
   // Whether `far` is the far texture `volume` holds: the same lattice and reach (the same grid's, whose texels
   // do not depend on how far its near texture was widened).
   const sameFar = (volume: PreviewVolume, far: VolumeTextureData['far']) => volume.cap === far.cap && volume.farSpacing === far.spacing
@@ -118,9 +120,11 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       // So too a far texture reaching as far, with a near one widened farther.
       const kept = entry.volume && sameNear(entry.volume, data.data.near) ? entry.volume : undefined;
       const keptFar = !kept && entry.volume && sameFar(entry.volume, data.data.far) ? entry.volume : undefined;
+      // (Its boxes with it: the worker sends none for a near texture on the lattice it was told the page holds,
+      // widened or not, whose values past its band do not move them.)
+      const parts = data.parts ?? (entry.volume && sameLattice(entry.volume, data.data.near) ? entry.volume.parts : undefined);
       if (kept) kept.far.dispose(); else if (keptFar) keptFar.near.dispose(); else release(entry);
-      // (Its boxes with it: the worker sends none for a near texture it was told the page holds.)
-      entry.volume = upload(entry, data.data, voxel, kept, data.parts ?? kept?.parts, keptFar); entry.near = near;
+      entry.volume = upload(entry, data.data, voxel, kept, parts, keptFar); entry.near = near;
       entry.bytes = data.data.near.texels.byteLength + data.data.far.texels.byteLength;
       settle(entry); evict(); onReady();
     };
