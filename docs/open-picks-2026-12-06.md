@@ -6,18 +6,19 @@ Counts: build 80, option 14, keep 17, done 13, user-only 27 (151 in all).
 
 ## Decided by the owner, 12 December
 
-Six of the user-only questions, answered. Each now joins the build list; none is built yet.
+Seven of the user-only questions, answered. Each now joins the build list; none is built yet.
 
 | id | decision |
 |---|---|
 | 27Nov-am-q5 | **Refuse and say why.** A hidden cutter selected last cuts nothing, as everywhere else ("hidden shapes take no part"), and Slice names the hidden cutter or hidden target in its line instead of the general 'Select additive SDF targets…'. |
 | claude-pivots-on-surface | **A choice on the On surface tool**: Centre (today's, and the default, so nothing changes) or Base on the surface. |
 | claude-hard-keep-inside | **Yes, as a setting on the cutter** ("hard edge"), off to begin with, so a Circle or Poly slice of a blended primitive can give a square plug. Read and written in `rust/src/project.rs`; old projects open as before. |
+| github-review-key | **Settled**: the review and the coder use the owner's subscription (a `claude setup-token` token in the `CLAUDE_CODE_OAUTH_TOKEN` secret), not an API key. |
 | claude-actions-budget | **Settled**: the repository is public (renamed Esper), so Actions minutes are free. |
 | 16Nov-3mf-obj-import | **Both 3MF and OBJ**, imported as an STL is today: geometry only (colours, textures and materials ignored). |
 | claude-main-ts-split | **Yes, design note first**: a short note in `docs/` proposing how `src/main.ts` is split, for the owner's approval; then one batched pull request (no visible change; outputs identical). |
 
-Still with the owner: the remaining 21 (the review key before 31 December first, the four feature words, and those needing their eye, Stats or a cast).
+Still with the owner: the remaining 20 (the four feature words, and those needing their eye, Stats or a cast).
 
 ## Build (the pick puts right what the question describes)
 
