@@ -184,6 +184,28 @@ fn solid(a: V3, b: V3, c: V3, step: f64) -> bool {
     area > 0. && area.is_finite()
 }
 
+/// Whether a triangle is a needle: an angle under `FAULT_DEGREES` and an
+/// edge shorter than `NEEDLE` of a cell (`step`). Mesh Master's cleaning
+/// collapses most thin triangles, but not one like this beside a crease or
+/// a cut, where the collapse would move the surface or turn a neighbour:
+/// its print check finds it as a sliver.
+fn needle(p: [V3; 3], step: f64) -> bool {
+    let short = NEEDLE * step;
+    let cosine = FAULT_DEGREES.to_radians().cos();
+    let shortest = (0..3)
+        .map(|k| {
+            let e = sub(p[(k + 1) % 3], p[k]);
+            dot(e, e).sqrt()
+        })
+        .fold(f64::INFINITY, f64::min);
+    shortest < short
+        && (0..3).any(|k| {
+            let (u, w) = (sub(p[(k + 1) % 3], p[k]), sub(p[(k + 2) % 3], p[k]));
+            let (lu, lw) = (dot(u, u).sqrt(), dot(w, w).sqrt());
+            !(lu > 0. && lw > 0.) || dot(u, w) > cosine * lu * lw
+        })
+}
+
 /// `solid`, and no needle: a triangle this method makes stands at least a
 /// ten-thousandth of a cell tall, so rounding cannot turn it over later.
 fn sturdy(a: V3, b: V3, c: V3, step: f64) -> bool {
@@ -1075,6 +1097,17 @@ pub(crate) fn sharpen(
 }
 
 /// `sharpen`, into a new soup; None when nothing changes.
+///
+/// Every triangle sharpening changed is checked at the end as the print
+/// check would see it (`faults`): one that crosses another, or a needle.
+/// Each check is local and cannot see everything a later step does beside
+/// it, so this one looks at the result. Where it finds a fault, the cells
+/// about it are held (`HOLD_REACH`) and sharpening runs again, leaving the
+/// mesher's triangles there as they were: a crease a little less crisp in
+/// that spot is better than an export the print check refuses. At most
+/// `HOLD_ROUNDS` runs; the last one's result stands. Only on a field
+/// lattice with stored volumes (`Options::pins`): a primitive's exact field
+/// is sharpened once, as before.
 pub(crate) fn sharpened(
     soup: &[f32],
     cells: &Cells,
@@ -1082,6 +1115,49 @@ pub(crate) fn sharpened(
     options: Options<'_>,
     known: &Known,
 ) -> Option<Vec<f32>> {
+    let mut held = crate::fasthash::FastSet::<[i64; 3]>::default();
+    for round in 1.. {
+        let (output, faults) = sharpened_holding(soup, cells, field, options, known, &held)?;
+        let before = held.len();
+        for cell in faults {
+            for dz in -HOLD_REACH..=HOLD_REACH {
+                for dy in -HOLD_REACH..=HOLD_REACH {
+                    for dx in -HOLD_REACH..=HOLD_REACH {
+                        held.insert([cell[0] + dx, cell[1] + dy, cell[2] + dz]);
+                    }
+                }
+            }
+        }
+        if held.len() == before || round == HOLD_ROUNDS {
+            return Some(output);
+        }
+    }
+    None
+}
+
+/// How many cells about a fault are held, each way (see `sharpened`).
+const HOLD_REACH: i64 = 1;
+/// How many times sharpening runs at most (see `sharpened`).
+const HOLD_ROUNDS: usize = 4;
+/// A needle's smallest angle is under this, in degrees (see `needle`): Mesh
+/// Master's print check finds a triangle under it as a sliver.
+const FAULT_DEGREES: f64 = 1.;
+/// A needle's shortest edge is under this, in cells (see `needle`).
+const NEEDLE: f64 = 0.05;
+
+/// `sharpened`, holding the cells `held` as the mesher made them: none is
+/// rebuilt, and no vertex of their triangles moves but a stray onto its
+/// exact zero (which mends a ledge). Also the cells of the triangles it
+/// changed that are faults (see `faults`; none on a primitive's exact
+/// field, `Options::pins` off, which is left as it was).
+fn sharpened_holding(
+    soup: &[f32],
+    cells: &Cells,
+    field: &dyn Fn(V3) -> (f64, bool),
+    options: Options<'_>,
+    known: &Known,
+    held: &crate::fasthash::FastSet<[i64; 3]>,
+) -> Option<(Vec<f32>, Vec<[i64; 3]>)> {
     let Options {
         probe,
         pins,
@@ -1201,6 +1277,24 @@ pub(crate) fn sharpened(
     }
     drop(candidates);
     let min_step = cells.step.iter().copied().fold(f64::INFINITY, f64::min);
+    // Beside a hard cut through a stored volume (a corner of the cell about
+    // the triangle's centre decided by a hard operand), a needle is a fault:
+    // Mesh Master's cleaning cannot take one away there. Elsewhere it may be.
+    let beside_cut = |p: [V3; 3]| {
+        hard.is_some_and(|hard| {
+            let centre = scale(add(add(p[0], p[1]), p[2]), 1. / 3.);
+            let low = [0, 1, 2].map(|a| ((centre[a] - cells.min[a]) / cells.step[a]).floor());
+            (0..8).any(|k: usize| {
+                hard(
+                    [0, 1, 2]
+                        .map(|a| cells.min[a] + (low[a] + ((k >> a) & 1) as f64) * cells.step[a]),
+                )
+            })
+        })
+    };
+    let strict = |p: [V3; 3]| needle(p, min_step) && beside_cut(p);
+    // `sturdy`, and no needle beside a cut.
+    let sound = |a: V3, b: V3, c: V3| sturdy(a, b, c, min_step) && !strict([a, b, c]);
     // A cell next to a crease whose patch strays from the true surface: one
     // face clips its corner without crossing any of its lattice edges, so
     // its vertices all agree. It is examined too (from its first triangle
@@ -1293,6 +1387,18 @@ pub(crate) fn sharpened(
             k
         })
         .collect();
+    // Vertices of held cells' triangles never move.
+    let mut frozen = vec![false; if held.is_empty() { 0 } else { positions.len() }];
+    if !held.is_empty() {
+        for (r, cell) in tri_cells.iter().enumerate() {
+            if held.contains(cell) {
+                for v in triangles[r] {
+                    frozen[v as usize] = true;
+                }
+            }
+        }
+    }
+    let frozen = |v: u32| frozen.get(v as usize).copied().unwrap_or(false);
     drop(tri_cells);
     let mut at = 0;
     for start in &mut cell_start {
@@ -1530,6 +1636,10 @@ pub(crate) fn sharpened(
         }
         // A stored volume's grid bends its gradient at every cell face; only
         // an exact term (a primitive, a cut) can show a true crease.
+        // A held cell keeps the mesher's patch (its strays are still taken).
+        if patch_cells.iter().any(|c| held.contains(c)) {
+            continue;
+        }
         if planes.iter().all(|p| p.2) {
             continue;
         }
@@ -1807,7 +1917,7 @@ pub(crate) fn sharpened(
                 && tris.iter().all(|tri| {
                     let [pa, pb, pc] = crate::map3(*tri, |v| at(v, centre_at));
                     let face = cross(sub(pb, pa), sub(pc, pa));
-                    sturdy(pa, pb, pc, min_step)
+                    sound(pa, pb, pc)
                         && (dot(face, face).sqrt() < 1e-4 * min_step * min_step
                             || tri
                                 .iter()
@@ -1950,19 +2060,21 @@ pub(crate) fn sharpened(
             }
         };
         let neighbours_hold = ring.iter().all(|&v| {
-            incident[offsets[v as usize]..offsets[v as usize + 1]]
-                .iter()
-                .all(|&r| {
-                    let r = r as usize;
-                    if removed[r] || group.binary_search(&r).is_ok() {
-                        return true;
-                    }
-                    let tri = triangles[r];
-                    let [a, b, c] = crate::map3(tri, moved);
-                    let [p, q, s] = crate::map3(tri, |u| positions[u as usize]);
-                    solid(a, b, c, min_step)
-                        && dot(cross(sub(b, a), sub(c, a)), cross(sub(q, p), sub(s, p))) > 0.
-                })
+            !frozen(v)
+                && incident[offsets[v as usize]..offsets[v as usize + 1]]
+                    .iter()
+                    .all(|&r| {
+                        let r = r as usize;
+                        if removed[r] || group.binary_search(&r).is_ok() {
+                            return true;
+                        }
+                        let tri = triangles[r];
+                        let [a, b, c] = crate::map3(tri, moved);
+                        let [p, q, s] = crate::map3(tri, |u| positions[u as usize]);
+                        solid(a, b, c, min_step)
+                            && (!strict([a, b, c]) || needle([p, q, s], min_step))
+                            && dot(cross(sub(b, a), sub(c, a)), cross(sub(q, p), sub(s, p))) > 0.
+                    })
         });
         // Moving the ring to its exact zeros would spoil a neighbour (a sliver
         // turning over). Where the ring already sits on the surface, within a
@@ -1981,7 +2093,7 @@ pub(crate) fn sharpened(
                     }
                 });
                 let face = cross(sub(pb, pa), sub(pc, pa));
-                sturdy(pa, pb, pc, min_step)
+                sound(pa, pb, pc)
                     && (dot(face, face).sqrt() < 1e-4 * min_step * min_step
                         || tri
                             .iter()
@@ -2070,7 +2182,36 @@ pub(crate) fn sharpened(
     // sturdy and keeps its facing, or comes to face out along the surface
     // beneath it (a ledge the mesher left under a cut's edge turns into the
     // wall it should have been). A rebuilt cell's ring has taken its own.
+    // Beside a cut, not onto a lattice point's doorstep: a sample a hair from
+    // zero there was moved off it by the mesher (`sdf::triangulate_with`'s
+    // `cut`), and the exact zero beside it would bring back the speck of
+    // needles that care removed. A held cell's strays are taken too: they
+    // mend a ledge, and leaving them would leave a tooth.
+    let doorstep = |p: V3| {
+        let gap = crate::axes(|a| {
+            let u = (p[a] - cells.min[a]) / cells.step[a];
+            (u - u.round()) * cells.step[a]
+        });
+        dot(gap, gap).sqrt() < NEEDLE * min_step
+    };
     for &(v, root, normal) in &strays {
+        // On a lattice point's doorstep beside a cut, the vertex stops at its
+        // edge (a twentieth of a cell out, along its lattice edge).
+        let root = match edge_of(root, cells) {
+            Some((a, b)) if doorstep(root) && beside_cut([root; 3]) => {
+                let (node, other) =
+                    if dot(sub(root, a), sub(root, a)) <= dot(sub(root, b), sub(root, b)) {
+                        (a, b)
+                    } else {
+                        (b, a)
+                    };
+                match unit(sub(other, node)) {
+                    Some(d) => add(node, scale(d, NEEDLE * min_step)),
+                    None => root,
+                }
+            }
+            _ => root,
+        };
         if improved[v as usize] || positions[v as usize] == root {
             continue;
         }
@@ -2124,7 +2265,7 @@ pub(crate) fn sharpened(
         let mut options: Vec<(f64, u32, V3)> = pool
             .iter()
             .copied()
-            .filter(|&v| !crease[v as usize] && !around_live(v).is_empty())
+            .filter(|&v| !crease[v as usize] && !frozen(v) && !around_live(v).is_empty())
             .map(|v| {
                 let p = positions[v as usize];
                 let t = target_of(p);
@@ -2182,7 +2323,7 @@ pub(crate) fn sharpened(
                 let out = || {
                     normal_of(scale(add(add(p, q), r), 1. / 3.)).is_some_and(|n| dot(new, n) > 0.)
                 };
-                sturdy(p, q, r, min_step) && dot(new, o) > 0. && (!cut || out())
+                sound(p, q, r) && dot(new, o) > 0. && (!cut || out())
             });
             if !holds {
                 positions[v as usize] = before;
@@ -2224,6 +2365,9 @@ pub(crate) fn sharpened(
             continue;
         };
         let g = twin[(c + 2) % 3];
+        if [a, b, g].into_iter().any(frozen) {
+            continue;
+        }
         if !crease[g as usize] {
             // The neighbour across this edge has no crease point: put one
             // where the crease crosses the edge, splitting both triangles.
@@ -2296,7 +2440,7 @@ pub(crate) fn sharpened(
             let tris = [[a, id, f], [id, b, f], [g, b, id], [a, g, id]];
             let checks = tris.iter().zip([na, nb, nb, na]).all(|(tri, n)| {
                 let [p, q, r] = crate::map3(*tri, |u| positions[u as usize]);
-                sturdy(p, q, r, min_step) && dot(face(*tri, &positions), n) > 0.
+                sound(p, q, r) && dot(face(*tri, &positions), n) > 0.
             });
             if !checks {
                 positions.pop();
@@ -2359,7 +2503,7 @@ pub(crate) fn sharpened(
         let two = [g, b, f];
         let corners = |t: [u32; 3]| crate::map3(t, |u| positions[u as usize]);
         let ([p1, q1, r1], [p2, q2, r2]) = (corners(one), corners(two));
-        if !sturdy(p1, q1, r1, min_step) || !sturdy(p2, q2, r2, min_step) {
+        if !sound(p1, q1, r1) || !sound(p2, q2, r2) {
             continue;
         }
         if !(dot(face(one, &positions), na) > 0. && dot(face(two, &positions), nb) > 0.) {
@@ -2498,7 +2642,7 @@ pub(crate) fn sharpened(
                                     sub(positions[v as usize], corner),
                                     sub(positions[v as usize], corner),
                                 );
-                                if gap.sqrt() <= 0.9 * min_step {
+                                if gap.sqrt() <= 0.9 * min_step && !frozen(v) {
                                     options.push((gap, v));
                                 }
                             }
@@ -2523,7 +2667,7 @@ pub(crate) fn sharpened(
                     let holds = ring.iter().zip(&old).all(|(&i, &o)| {
                         let tri = live[i as usize].0;
                         let [p, q, r] = crate::map3(tri, |u| positions[u as usize]);
-                        sturdy(p, q, r, min_step) && dot(face(tri, &positions), o) > 0.
+                        sound(p, q, r) && dot(face(tri, &positions), o) > 0.
                     });
                     if !holds {
                         positions[v as usize] = before;
@@ -2554,7 +2698,7 @@ pub(crate) fn sharpened(
     let mut snapped = vec![false; positions.len()];
     for v in 0..first_feature {
         let around = live_around(v);
-        if crease[v as usize] || !improved[v as usize] || around.is_empty() {
+        if crease[v as usize] || !improved[v as usize] || around.is_empty() || frozen(v) {
             continue;
         }
         let mut features: Vec<u32> = around
@@ -2638,7 +2782,7 @@ pub(crate) fn sharpened(
             // Beside a cut, as for a vertex moved onto a missed crease.
             let out =
                 || normal_of(scale(add(add(p, q), r), 1. / 3.)).is_some_and(|m| dot(n, m) > 0.);
-            !sturdy(p, q, r, min_step) || cut && !out()
+            !sound(p, q, r) || cut && !out()
         });
         if degenerate
             || old
@@ -2655,6 +2799,20 @@ pub(crate) fn sharpened(
         }
     }
     drop_fins(&mut live, &positions);
+    // Each region triangle's corners as the mesher made them.
+    let made = |r: usize| {
+        let t = origin[r] as usize;
+        [0, 7, 14].map(|c| {
+            let k = &soup[t * FLOATS + c..t * FLOATS + c + 3];
+            [k[0] as f64, k[1] as f64, k[2] as f64]
+        })
+    };
+    // A primitive's exact field (`pins` off) is left as it was.
+    let faults = if pins {
+        faults(&live, &positions, cells, first_added, &made, &strict)
+    } else {
+        Vec::new()
+    };
     // Write back in the original order: untouched triangles exactly as they
     // were; changed ones take each vertex's normal, and the face's own normal
     // at a crease point; the fans follow.
@@ -2701,7 +2859,122 @@ pub(crate) fn sharpened(
             &normal_of,
         );
     }
-    Some(output)
+    Some((output, faults))
+}
+
+/// The cells of the triangles sharpening changed that the print check would
+/// find fault with, as written (in f32): one crossing another triangle
+/// (`printcheck::intersects`, at its tolerance for these coordinates), or
+/// a `needle` beside a cut (`strict`) where the mesher's triangle was
+/// none. Only triangles of the region can meet a changed one: every change
+/// lies a cell or more inside it.
+fn faults(
+    live: &[([u32; 3], f32, bool, bool)],
+    positions: &[V3],
+    cells: &Cells,
+    region: usize,
+    made: &dyn Fn(usize) -> [V3; 3],
+    strict: &dyn Fn([V3; 3]) -> bool,
+) -> Vec<[i64; 3]> {
+    let written = |v: u32| positions[v as usize].map(|x| x as f32 as f64);
+    let corners = |tri: [u32; 3]| crate::map3(tri, written);
+    // Corners as the print check welds them: by their written position (two
+    // vertices can be written to one point, a fan's centre onto a corner).
+    let mut welded: FastMap<[u32; 3], u32> = FastMap::default();
+    let mut weld = vec![NONE; positions.len()];
+    for entry in live.iter().filter(|entry| entry.3) {
+        for v in entry.0 {
+            if weld[v as usize] == NONE {
+                let key = written(v).map(|x| if x == 0. { 0 } else { (x as f32).to_bits() });
+                let next = welded.len() as u32;
+                weld[v as usize] = *welded.entry(key).or_insert(next);
+            }
+        }
+    }
+    let ids = |tri: [u32; 3]| tri.map(|v| weld[v as usize]);
+    let largest = live
+        .iter()
+        .filter(|entry| entry.3)
+        .flat_map(|entry| entry.0)
+        .map(|v| written(v).iter().fold(0f64, |m, x| m.max(x.abs())))
+        .fold(0f64, f64::max);
+    let near = crate::printcheck::tolerance(largest);
+    let cell_of = |p: V3| [0, 1, 2].map(|a| ((p[a] - cells.min[a]) / cells.step[a]).floor() as i64);
+    // Each live triangle under every cell its box (padded) touches.
+    let mut grid: FastMap<[i64; 3], Vec<u32>> = FastMap::default();
+    let reach = |tri: [u32; 3]| {
+        let (low, high) = crate::printcheck::bounds(&corners(tri), 2. * near);
+        (cell_of(low), cell_of(high))
+    };
+    for (i, entry) in live.iter().enumerate() {
+        if !entry.3 {
+            continue;
+        }
+        let (low, high) = reach(entry.0);
+        if (0..3).any(|a| high[a] - low[a] > 4) {
+            continue;
+        }
+        for z in low[2]..=high[2] {
+            for y in low[1]..=high[1] {
+                for x in low[0]..=high[0] {
+                    grid.entry([x, y, z]).or_default().push(i as u32);
+                }
+            }
+        }
+    }
+    let min_step = cells.step.iter().copied().fold(f64::INFINITY, f64::min);
+    let mut found = Vec::new();
+    let mut seen: crate::fasthash::FastSet<(u32, u32)> = Default::default();
+    for (i, entry) in live.iter().enumerate() {
+        if !(entry.2 && entry.3) {
+            continue;
+        }
+        let p = corners(entry.0);
+        let centre = cell_of(scale(add(add(p[0], p[1]), p[2]), 1. / 3.));
+        // A needle where the mesher's triangle was none (Mesh Master
+        // cleans the mesher's own).
+        let thin = strict(p) && (i >= region || !needle(made(i), min_step));
+        if thin {
+            found.push(centre);
+            continue;
+        }
+        let (low, high) = reach(entry.0);
+        let mut crossed = false;
+        'cells: for z in low[2]..=high[2] {
+            for y in low[1]..=high[1] {
+                for x in low[0]..=high[0] {
+                    for &j in grid.get(&[x, y, z]).map(Vec::as_slice).unwrap_or_default() {
+                        if j as usize == i {
+                            continue;
+                        }
+                        let pair = (j.min(i as u32), j.max(i as u32));
+                        if !seen.insert(pair) {
+                            continue;
+                        }
+                        let other = live[j as usize].0;
+                        if crate::printcheck::intersects(
+                            ids(entry.0),
+                            p,
+                            ids(other),
+                            corners(other),
+                            near,
+                        ) {
+                            let q = corners(other);
+                            found.push(cell_of(scale(add(add(q[0], q[1]), q[2]), 1. / 3.)));
+                            crossed = true;
+                            break 'cells;
+                        }
+                    }
+                }
+            }
+        }
+        if crossed {
+            found.push(centre);
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 /// Two neighbouring cells rebuilt about one crease can each close their

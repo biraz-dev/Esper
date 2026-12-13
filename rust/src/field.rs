@@ -1900,6 +1900,29 @@ struct Dynamic {
     finished: Option<crate::post::Finished>,
 }
 
+impl Dynamic {
+    /// A computed field ready to mesh.
+    fn new(plan: Plan, field: Field) -> Self {
+        let Lattice {
+            index,
+            dims,
+            offset,
+            step,
+        } = plan.lattice;
+        Dynamic {
+            field,
+            transient: plan.transient,
+            plan,
+            index,
+            dims,
+            offset,
+            step,
+            triangles: None,
+            finished: None,
+        }
+    }
+}
+
 // --------------------------------------------------------------------------
 // Chunked meshing
 
@@ -2679,26 +2702,7 @@ unsafe fn store_field(plan: Plan, field: Field, metrics: *mut f64) {
         field.skipped as f64,
         field.stencil.is_some() as u8 as f64,
     ]);
-    let Lattice {
-        index,
-        dims,
-        offset,
-        step,
-    } = plan.lattice;
-    let transient = plan.transient;
-    DYNAMIC.with(|dynamic| {
-        *dynamic.borrow_mut() = Some(Dynamic {
-            field,
-            plan,
-            transient,
-            index,
-            dims,
-            offset,
-            step,
-            triangles: None,
-            finished: None,
-        })
-    });
+    DYNAMIC.with(|dynamic| *dynamic.borrow_mut() = Some(Dynamic::new(plan, field)));
 }
 
 unsafe fn plan_from(
@@ -3607,17 +3611,7 @@ mod tests {
     /// mesh it: positions, three to a corner.
     fn export(plan: Plan) -> Vec<f32> {
         let field = compute(&plan, 1e10).unwrap();
-        let dynamic = Dynamic {
-            field,
-            index: plan.lattice.index,
-            dims: plan.lattice.dims,
-            offset: plan.lattice.offset,
-            step: plan.lattice.step,
-            plan,
-            transient: true,
-            triangles: None,
-            finished: None,
-        };
+        let dynamic = Dynamic::new(plan, field);
         mesh_field(&dynamic, 32)
             .unwrap()
             .as_chunks::<7>()
@@ -3758,17 +3752,7 @@ mod tests {
         let plan = decode(&data, &[]).unwrap();
         assert!(plan.cuts_volume() && plan.meshes_cut());
         let field = compute(&plan, 1e10).unwrap();
-        let mut dynamic = Dynamic {
-            field,
-            index: plan.lattice.index,
-            dims: plan.lattice.dims,
-            offset: plan.lattice.offset,
-            step: plan.lattice.step,
-            plan,
-            transient: true,
-            triangles: None,
-            finished: None,
-        };
+        let mut dynamic = Dynamic::new(plan, field);
         // Meshed as the export meshes it, before sharpening.
         dynamic.plan.exact_near = false;
         let meshed = mesh_field(&dynamic, 32).unwrap();
@@ -3887,10 +3871,25 @@ mod tests {
     /// exported at it) cut by one to three hard Line cuts placed at random
     /// by `seed`: the plan, and each cut's unit normal and distance.
     fn cut_ball_scene(seed: u64, id: u32, threshold: f64) -> (Vec<f64>, Vec<([f64; 3], f64)>) {
-        let (radius, wall, centre, step) = (25f64, 2f64, [0., 25., 0.], 0.390625);
+        cut_scene(seed, id, threshold, 25., 0.390625, 2.)
+    }
+
+    /// `cut_ball_scene` for a converted ball of `radius` (a whole number of
+    /// `step`s) resting on the floor, hollowed to `wall`.
+    fn cut_scene(
+        seed: u64,
+        id: u32,
+        threshold: f64,
+        radius: f64,
+        step: f64,
+        wall: f64,
+    ) -> (Vec<f64>, Vec<([f64; 3], f64)>) {
+        let centre = [0., radius, 0.];
+        let reach = (radius / step).ceil() + 3.;
         let mut rng = SearchRng::new(seed);
         let count = 1 + (rng.next() % 3) as usize;
-        let mut data = vec![-67., -3., -67., 134., 134., 134.];
+        let mut data = vec![-reach, (radius / step).round() - reach, -reach];
+        data.extend([2. * reach; 3]);
         data.extend([0.173, 0.319, 0.437]);
         data.extend([step; 3]);
         data.extend([0., 0., 3f64.sqrt() * step, 7.142725886145281, 0., 3., 1.]);
@@ -3907,14 +3906,20 @@ mod tests {
         (data, cuts)
     }
 
-    /// The owner's ball as converted for `cut_ball_scene`: its volume id
-    /// and threshold.
-    fn owner_ball() -> (u32, f64) {
-        let mesh = uv_sphere(25., 256, 128);
-        let grid = crate::volume::grid_from_mesh(&mesh, 0.390625, 9, 1 << 28, true).unwrap();
+    /// A UV sphere of `radius` (`around` by `rings` facets) converted at
+    /// `step`: its volume id and threshold.
+    fn converted_ball(radius: f64, step: f64, around: usize, rings: usize) -> (u32, f64) {
+        let mesh = uv_sphere(radius, around, rings);
+        let grid = crate::volume::grid_from_mesh(&mesh, step as f32, 9, 1 << 28, true).unwrap();
         let id = add_volume(&grid, &mesh, true).unwrap();
         let meta = Grid::read(&grid).unwrap().meta();
         (id, (meta[7] - meta[6]) as f64)
+    }
+
+    /// The owner's ball as converted for `cut_ball_scene`: its volume id
+    /// and threshold.
+    fn owner_ball() -> (u32, f64) {
+        converted_ball(25., 0.390625, 256, 128)
     }
 
     /// Triangles as Export STL writes them: welded and cleaned (stl.rs).
@@ -3955,6 +3960,58 @@ mod tests {
         } else {
             Err(format!("tangled {} {:?}", cleaned.tangled, report.counts))
         }
+    }
+
+    /// One to three hard Line cuts, placed by seed, through a small
+    /// hollowed converted ball: each export closed and print ready as Mesh
+    /// Master judges it. The quick search, for every test run, in two halves
+    /// that run side by side; the owner's ball has the long one
+    /// (`search_hard_cuts_through_a_hollowed_volume`). Before sharpening
+    /// held its faults and refused needles beside a cut (sharp.rs
+    /// `sharpened`, `needle`), seeds 6, 12 and 13 failed.
+    fn small_search(seeds: std::ops::Range<u64>) {
+        let (radius, step) = (10., 0.3125);
+        let (id, threshold) = converted_ball(radius, step, 96, 48);
+        let failures: Vec<String> = seeds
+            .filter_map(|seed| {
+                let (data, cuts) = cut_scene(seed, id, threshold, radius, step, 2.);
+                let positions = as_written(export(decode(&data, &[]).unwrap()));
+                // Cuts that leave nothing (a few seeds) export nothing.
+                if positions.is_empty() {
+                    return None;
+                }
+                let verdict = closed(&positions).and_then(|()| print_ready(&positions));
+                verdict
+                    .err()
+                    .map(|e| format!("seed {seed}, cuts {cuts:?}: {e}"))
+            })
+            .collect();
+        drop_volume(id);
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn hard_cuts_through_small_hollowed_volumes_export_print_ready() {
+        small_search(0..7);
+    }
+
+    #[test]
+    fn more_hard_cuts_through_small_hollowed_volumes_export_print_ready() {
+        small_search(7..14);
+    }
+
+    /// `small_search` over seeds ESPER_FROM..ESPER_TO (0..200 by default):
+    /// `cargo test --release small_search_long -- --ignored`.
+    #[test]
+    #[ignore]
+    fn small_search_long() {
+        let env = |name: &str, default: u64| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        small_search(env("ESPER_FROM", 0)..env("ESPER_TO", 200));
     }
 
     /// The random search of `cut_ball_scene`, seeds ESPER_FROM..ESPER_TO
