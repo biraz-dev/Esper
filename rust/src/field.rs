@@ -322,11 +322,15 @@ enum Role {
 }
 
 impl Plan {
-    /// Whether a hard cut (or a Hard edge) meets a stored volume here: the
-    /// cut's edge then runs through cells whose corners the volume's
-    /// estimate and the cut's exact plane decide, which the mesher and
-    /// sharpening take more care over (`sdf::mesh_lattice_cut`,
-    /// `sharp::Options::cut`). Every other field meshes as it always did.
+    /// Whether a hard cut (or a Hard edge) and a stored volume are both in
+    /// this plan: the cut's edge may then run through cells whose corners
+    /// the volume's estimate and the cut's exact plane decide, which the
+    /// mesher and sharpening take more care over (`sdf::mesh_lattice_cut`,
+    /// `sharp::Options::cut`). The plan decides it as a whole, not where
+    /// the cut reaches (nor its group, scope.rs): the mesher's care and
+    /// sharpening's at creases hold across the whole field; only the probe
+    /// of a vertex the volume decides looks for a hard operand's corner.
+    /// Every other field meshes as it always did.
     fn cuts_volume(&self) -> bool {
         let mut shapes = self
             .component
@@ -962,9 +966,28 @@ impl Plan {
         p: [f64; 3],
         reach: Option<f64>,
     ) -> (f64, bool) {
+        self.evaluate(volumes, p, reach, true)
+    }
+
+    /// Whether a hard operand (a hard cut, a Hard edge) decides the field at
+    /// `p`: the value differs from the field's without them. Sharpening
+    /// probes a vertex a volume decides when its lattice edge reaches such
+    /// a corner (sharp.rs `Options::cut`).
+    fn hard_decides(&self, volumes: &HashMap<u32, Volume>, p: [f64; 3]) -> bool {
+        self.evaluate(volumes, p, None, true).0 != self.evaluate(volumes, p, None, false).0
+    }
+
+    /// `evaluate_at`, with the hard operands or without them (`hard`).
+    fn evaluate(
+        &self,
+        volumes: &HashMap<u32, Volume>,
+        p: [f64; 3],
+        reach: Option<f64>,
+        hard: bool,
+    ) -> (f64, bool) {
         let (mut value, mut pinned) = match &self.scopes {
             Some(tree) => self
-                .evaluate_group(tree, 0, volumes, p, reach)
+                .evaluate_group(tree, 0, volumes, p, reach, hard)
                 .map_or((1., false), |(value, pinned, _)| (value, pinned)),
             None => {
                 let (mut value, mut pinned, mut accumulated) = (0f64, false, 0f64);
@@ -987,11 +1010,12 @@ impl Plan {
                     &mut value,
                     &mut pinned,
                     None,
+                    hard,
                 );
                 (value, pinned)
             }
         };
-        if let Some(cutter) = &self.cutter {
+        if let Some(cutter) = self.cutter.as_ref().filter(|cutter| hard || !cutter.hard()) {
             let (sampled, pin) = self.operand_at(cutter, volumes, p, reach);
             let sign = if self.inside { 1. } else { -1. };
             if sampled * sign > value {
@@ -1002,7 +1026,8 @@ impl Plan {
     }
 
     /// Operators (indices into `applicable`) at one point, in `combine`'s
-    /// order: soft subtractions, soft intersections, then the hard cuts.
+    /// order: soft subtractions, soft intersections, then the hard cuts
+    /// (left out without `hard`).
     #[allow(clippy::too_many_arguments)]
     fn cut_at(
         &self,
@@ -1014,9 +1039,10 @@ impl Plan {
         value: &mut f64,
         pinned: &mut bool,
         assemblies: Option<(&crate::scope::Tree, usize)>,
+        hard: bool,
     ) {
         let rim = assemblies.and_then(|(tree, index)| tree.groups[index].rim);
-        for final_hard in [false, true] {
+        for final_hard in [false, true].into_iter().filter(|&h| hard || !h) {
             for operation in [Operation::Subtract, Operation::Intersect] {
                 for shape in operators.iter().map(|&i| &self.applicable[i]) {
                     if shape.operation != operation || shape.hard() != final_hard {
@@ -1048,7 +1074,7 @@ impl Plan {
                         continue;
                     }
                     let Some((sampled, pin, _)) =
-                        self.evaluate_group(tree, inner, volumes, p, reach)
+                        self.evaluate_group(tree, inner, volumes, p, reach, hard)
                     else {
                         continue;
                     };
@@ -1078,6 +1104,7 @@ impl Plan {
         volumes: &HashMap<u32, Volume>,
         p: [f64; 3],
         reach: Option<f64>,
+        hard: bool,
     ) -> Option<(f64, bool, f64)> {
         let group = &tree.groups[index];
         let mut current: Option<(f64, bool, f64)> = None;
@@ -1095,7 +1122,7 @@ impl Plan {
                     (sampled, pin, shape.blend)
                 }
                 crate::scope::Item::Group(inner) => {
-                    match self.evaluate_group(tree, inner, volumes, p, reach) {
+                    match self.evaluate_group(tree, inner, volumes, p, reach, hard) {
                         Some(value) => value,
                         None => continue,
                     }
@@ -1127,6 +1154,7 @@ impl Plan {
             &mut value,
             &mut pinned,
             Some((tree, index)),
+            hard,
         );
         Some((value, pinned, accumulated))
     }
@@ -2199,30 +2227,7 @@ fn assemble_chunks(dynamic: &Dynamic, plan: ChunkPlan) -> Result<Vec<f32>, Error
     if dynamic.plan.exact_near {
         VOLUMES.with(|volumes| {
             let volumes = volumes.borrow();
-            crate::sharp::sharpen(
-                &mut parts,
-                &crate::sharp::Cells {
-                    min: minimum,
-                    step: dynamic.step,
-                },
-                &|p| dynamic.plan.evaluate_at(&volumes, p, None),
-                crate::sharp::Options {
-                    cut: dynamic.plan.cuts_volume(),
-                    // Only an exact operand can show a crease the lattice missed.
-                    probe: dynamic
-                        .plan
-                        .component
-                        .iter()
-                        .chain(&dynamic.plan.applicable)
-                        .chain(&dynamic.plan.cutter)
-                        .any(|shape| !shape.is_volume()),
-                    // A stored volume's values are estimates.
-                    pins: true,
-                    // Decided on one worker, in cell order.
-                    slabs: false,
-                },
-                &crate::sharp::Known::default(),
-            );
+            sharpen_export(dynamic, &volumes, &mut parts, dynamic.plan.cuts_volume());
             if refine {
                 // Finer where the mesh strays from the true surface (adaptive.rs).
                 let reach = 2. * dynamic.step[0];
@@ -2275,6 +2280,44 @@ fn assemble_chunks(dynamic: &Dynamic, plan: ChunkPlan) -> Result<Vec<f32>, Error
         });
     }
     Ok(parts)
+}
+
+/// Crisp creases and corners on an export's triangles (see sharp.rs), with
+/// the care a hard cut through a stored volume takes (`cut`, see
+/// `Plan::cuts_volume`; tests compare without it).
+fn sharpen_export(
+    dynamic: &Dynamic,
+    volumes: &HashMap<u32, Volume>,
+    parts: &mut Vec<f32>,
+    cut: bool,
+) {
+    let minimum =
+        [0, 1, 2].map(|a| (dynamic.index[a] as f64 + dynamic.offset[a]) * dynamic.step[a]);
+    let hard = |p: [f64; 3]| dynamic.plan.hard_decides(volumes, p);
+    crate::sharp::sharpen(
+        parts,
+        &crate::sharp::Cells {
+            min: minimum,
+            step: dynamic.step,
+        },
+        &|p| dynamic.plan.evaluate_at(volumes, p, None),
+        crate::sharp::Options {
+            cut: cut.then_some(&hard),
+            // Only an exact operand can show a crease the lattice missed.
+            probe: dynamic
+                .plan
+                .component
+                .iter()
+                .chain(&dynamic.plan.applicable)
+                .chain(&dynamic.plan.cutter)
+                .any(|shape| !shape.is_volume()),
+            // A stored volume's values are estimates.
+            pins: true,
+            // Decided on one worker, in cell order.
+            slabs: false,
+        },
+        &crate::sharp::Known::default(),
+    );
 }
 
 /// A converted mesh's surface shades as its source did: each corner on a
@@ -3462,17 +3505,8 @@ mod tests {
         assert!(at(&solid, &points, 0.).is_err(), "a dropped volume");
     }
 
-    /// A converted ball hollowed to a wall and cut by hard planes, as the
-    /// owner made it (13 December): a ball of radius 25 converted at a
-    /// voxel of 0.39, a Shell of 2, and three hard Line cuts at a slant to
-    /// the lattice and to each other (one meets the inner wall at about
-    /// 30 degrees). The export carried a saw-tooth along each cut's edge and
-    /// went to Mesh Master with crossings and slivers it could not clean.
-    #[test]
-    fn hard_cuts_through_a_hollowed_volume_export_print_ready() {
-        // A UV sphere about the origin, placed with its centre at y = 25.
-        let (radius, wall, centre) = (25f64, 2f64, [0., 25., 0.]);
-        let (around, rings) = (256, 128);
+    /// A UV sphere of `radius` about the origin, as triangle soup.
+    fn uv_sphere(radius: f64, around: usize, rings: usize) -> Vec<f32> {
         let point = |i: usize, j: usize| -> [f32; 3] {
             let (u, v) = (
                 (i % around) as f64 / around as f64 * std::f64::consts::TAU,
@@ -3505,6 +3539,105 @@ mod tests {
                 }
             }
         }
+        mesh
+    }
+
+    fn unit(v: [f64; 3]) -> [f64; 3] {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        v.map(|c| c / l)
+    }
+
+    fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    /// A converted volume's plan row, placed at `centre`, with a blend.
+    fn volume_row(id: u32, centre: [f64; 3], threshold: f64, blend: f64, scope: f64) -> Vec<f64> {
+        let mut row = vec![0.; 38];
+        row[1] = id as f64;
+        row[2..18].copy_from_slice(&[
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., -centre[0], -centre[1], -centre[2], 1.,
+        ]);
+        row[18] = 1.;
+        row[19] = blend;
+        row[22] = threshold;
+        row[23] = threshold;
+        row[36] = scope;
+        row
+    }
+
+    /// A hard Line cut's plan row: a box `size` across beyond the plane of
+    /// unit normal `n` at `d` from `centre`; what lies beyond is cut away.
+    fn cut_row(centre: [f64; 3], n: [f64; 3], d: f64, size: f64) -> Vec<f64> {
+        let cross = |a: [f64; 3], b: [f64; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let side = unit(cross(
+            n,
+            if n[0].abs() < 0.9 {
+                [1., 0., 0.]
+            } else {
+                [0., 1., 0.]
+            },
+        ));
+        let axes = [n, side, cross(n, side)];
+        let middle = [0, 1, 2].map(|a| centre[a] + n[a] * (d + size));
+        let mut inverse = [0.; 16];
+        for (r, axis) in axes.iter().enumerate() {
+            for c in 0..3 {
+                inverse[c * 4 + r] = axis[c] / size;
+            }
+            inverse[12 + r] = -dot(*axis, middle) / size;
+        }
+        inverse[15] = 1.;
+        let mut row = vec![2., 0.];
+        row.extend(inverse);
+        row.extend([
+            size, 0., 1., 1., 0., 0., 0., 0., 1., 2., 2., 2., 0.75, 0.75, 0.7, 0.25,
+        ]);
+        row.extend([0., 360., 0., 0.]);
+        row
+    }
+
+    /// The export's triangles for a plan, as `nv_field` and its helpers
+    /// mesh it: positions, three to a corner.
+    fn export(plan: Plan) -> Vec<f32> {
+        let field = compute(&plan, 1e10).unwrap();
+        let dynamic = Dynamic {
+            field,
+            index: plan.lattice.index,
+            dims: plan.lattice.dims,
+            offset: plan.lattice.offset,
+            step: plan.lattice.step,
+            plan,
+            transient: true,
+            triangles: None,
+            finished: None,
+        };
+        mesh_field(&dynamic, 32)
+            .unwrap()
+            .as_chunks::<7>()
+            .0
+            .iter()
+            .flat_map(|c| [c[0], c[1], c[2]])
+            .collect()
+    }
+
+    /// A converted ball hollowed to a wall and cut by hard planes, as the
+    /// owner made it (13 December): a ball of radius 25 converted at a
+    /// voxel of 0.39, a Shell of 2, and three hard Line cuts at a slant to
+    /// the lattice and to each other (one meets the inner wall at about
+    /// 30 degrees). The export carried a saw-tooth along each cut's edge and
+    /// went to Mesh Master with crossings and slivers it could not clean.
+    #[test]
+    fn hard_cuts_through_a_hollowed_volume_export_print_ready() {
+        // A UV sphere about the origin, placed with its centre at y = 25.
+        let (radius, wall, centre) = (25f64, 2f64, [0., 25., 0.]);
+        let mesh = uv_sphere(radius, 256, 128);
         let step = 0.390625;
         let grid = crate::volume::grid_from_mesh(&mesh, step as f32, 9, 1 << 28, true).unwrap();
         let id = add_volume(&grid, &mesh, true).unwrap();
@@ -3528,16 +3661,7 @@ mod tests {
             3.,
             0.,
         ]);
-        let mut row = vec![0.; 38];
-        row[1] = id as f64;
-        row[2..18].copy_from_slice(&[
-            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., -centre[0], -centre[1], -centre[2], 1.,
-        ]);
-        row[18] = 1.;
-        row[22] = threshold;
-        row[23] = threshold;
-        row[36] = 1.;
-        data.extend(row);
+        data.extend(volume_row(id, centre, threshold, 0., 1.));
         // Each cut: a box twice 173 mm across beyond a plane, its normal
         // (unit) and its distance from the ball's centre; what lies beyond
         // is cut away.
@@ -3547,69 +3671,15 @@ mod tests {
             ([-0.15739, 0.97373, -0.16457], 12.9864),
         ];
         let size = 173.20457860601732;
-        let unit = |v: [f64; 3]| {
-            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-            v.map(|c| c / l)
-        };
-        let cross = |a: [f64; 3], b: [f64; 3]| {
-            [
-                a[1] * b[2] - a[2] * b[1],
-                a[2] * b[0] - a[0] * b[2],
-                a[0] * b[1] - a[1] * b[0],
-            ]
-        };
-        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         let cuts = cuts.map(|(n, d)| (unit(n), d));
         for &(n, d) in &cuts {
-            let side = unit(cross(
-                n,
-                if n[0].abs() < 0.9 {
-                    [1., 0., 0.]
-                } else {
-                    [0., 1., 0.]
-                },
-            ));
-            let axes = [n, side, cross(n, side)];
-            let middle = [0, 1, 2].map(|a| centre[a] + n[a] * (d + size));
-            let mut inverse = [0.; 16];
-            for (r, axis) in axes.iter().enumerate() {
-                for c in 0..3 {
-                    inverse[c * 4 + r] = axis[c] / size;
-                }
-                inverse[12 + r] = -dot(*axis, middle) / size;
-            }
-            inverse[15] = 1.;
-            let mut row = vec![2., 0.];
-            row.extend(inverse);
-            row.extend([
-                size, 0., 1., 1., 0., 0., 0., 0., 1., 2., 2., 2., 0.75, 0.75, 0.7, 0.25,
-            ]);
-            row.extend([0., 360., 0., 0.]);
-            data.extend(row);
+            data.extend(cut_row(centre, n, d, size));
         }
         data.extend([1., 1., 0., 4., wall]);
         let plan = decode(&data, &[]).unwrap();
         assert!(plan.cuts_volume() && plan.meshes_cut());
-        let field = compute(&plan, 1e10).unwrap();
-        let dynamic = Dynamic {
-            field,
-            index: plan.lattice.index,
-            dims: plan.lattice.dims,
-            offset: plan.lattice.offset,
-            step: plan.lattice.step,
-            plan,
-            transient: true,
-            triangles: None,
-            finished: None,
-        };
-        let parts = mesh_field(&dynamic, 32).unwrap();
+        let positions = export(plan);
         drop_volume(id);
-        let positions: Vec<f32> = parts
-            .as_chunks::<7>()
-            .0
-            .iter()
-            .flat_map(|c| [c[0], c[1], c[2]])
-            .collect();
         // Mesh Master's print check on what it cleaned, at the tolerance it
         // checks with: closed, manifold, no sliver, no crossing.
         let cleaned =
@@ -3654,6 +3724,87 @@ mod tests {
         for ((off, at), limit) in worst.into_iter().zip([step / 4., step / 16.]) {
             assert!(off < limit, "a corner {off:.3} mm off at {at:?}");
         }
+    }
+
+    /// A converted ball blended (soft) with a primitive sphere, and a hard
+    /// cut through the ball's far side. Sharpening probes a vertex the
+    /// volume decides where its lattice edge reaches a corner a hard cut
+    /// decides (sharp.rs `Options::cut`); along the blend's seam, far from
+    /// the cut, a corner the sphere decides leaves its vertices as they were
+    /// without that care. (The mesher's care for near-zero samples,
+    /// `sdf::mesh_lattice_cut`, holds across the whole field: the triangles
+    /// are meshed once here and sharpened both ways.)
+    #[test]
+    fn a_hard_cut_leaves_a_blend_seam_elsewhere_as_it_was() {
+        let (radius, step, blend) = (12f64, 0.25, 1f64);
+        let mesh = uv_sphere(radius, 128, 64);
+        let grid = crate::volume::grid_from_mesh(&mesh, step as f32, 9, 1 << 28, true).unwrap();
+        let id = add_volume(&grid, &mesh, true).unwrap();
+        let meta = Grid::read(&grid).unwrap().meta();
+        let threshold = (meta[7] - meta[6]) as f64;
+        // The primitive: a sphere of 7 at x = 16, its seam with the ball
+        // about x = 10 to 12. The cut: what lies beyond a plane 6 mm out
+        // from the ball's centre on its other side.
+        let (cut, d) = (unit([-1., -0.4, 0.2]), 6.);
+        let mut data = vec![-64., -64., -64., 168., 128., 128.];
+        data.extend([0.173, 0.319, 0.437]);
+        data.extend([step; 3]);
+        data.extend([blend, 0., 3f64.sqrt() * step, 4., 0., 3., 2., 1., 0.]);
+        data.extend(volume_row(id, [0.; 3], threshold, blend, 0.));
+        let mut sphere = sphere(7., 16., 0., 0.);
+        sphere[19] = blend;
+        data.extend(sphere);
+        data.extend(cut_row([0.; 3], cut, d, 100.));
+        let plan = decode(&data, &[]).unwrap();
+        assert!(plan.cuts_volume() && plan.meshes_cut());
+        let field = compute(&plan, 1e10).unwrap();
+        let mut dynamic = Dynamic {
+            field,
+            index: plan.lattice.index,
+            dims: plan.lattice.dims,
+            offset: plan.lattice.offset,
+            step: plan.lattice.step,
+            plan,
+            transient: true,
+            triangles: None,
+            finished: None,
+        };
+        // Meshed as the export meshes it, before sharpening.
+        dynamic.plan.exact_near = false;
+        let meshed = mesh_field(&dynamic, 32).unwrap();
+        dynamic.plan.exact_near = true;
+        let [with_cut, without] = [true, false].map(|care| {
+            let mut parts = meshed.clone();
+            VOLUMES.with(|volumes| sharpen_export(&dynamic, &volumes.borrow(), &mut parts, care));
+            parts
+        });
+        drop_volume(id);
+        // The seam's corners: beyond x = 7, 8 mm and more from the plane.
+        let seam = |parts: &[f32]| -> Vec<[u32; 3]> {
+            let mut corners: Vec<[u32; 3]> = parts
+                .as_chunks::<7>()
+                .0
+                .iter()
+                .map(|c| [c[0], c[1], c[2]])
+                .filter(|p| p[0] > 7. && dot(cut, p.map(|c| c as f64)) - d < -8.)
+                .map(|p| p.map(f32::to_bits))
+                .collect();
+            corners.sort_unstable();
+            corners.dedup();
+            corners
+        };
+        let (a, b) = (seam(&with_cut), seam(&without));
+        assert!(b.len() > 10000, "{} corners on the seam's side", b.len());
+        let plain: std::collections::HashSet<_> = b.iter().collect();
+        let moved = a.iter().filter(|p| !plain.contains(p)).count();
+        assert!(
+            moved == 0 && a.len() == b.len(),
+            "{moved} of {} corners moved ({} without the care)",
+            a.len(),
+            b.len()
+        );
+        // Beside the cut, the care is taken.
+        assert_ne!(with_cut, without);
     }
 
     /// Replays a volume job dumped from the app (its plan, keys and

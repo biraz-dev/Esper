@@ -1489,11 +1489,11 @@ impl<'a, 'b> Build<'a, 'b> {
 
     /// How sharpening reads this field (never an estimate) and orders its
     /// decisions (slab by slab, so a spread build can split them).
-    const SHARP: crate::sharp::Options = crate::sharp::Options {
+    const SHARP: crate::sharp::Options<'static> = crate::sharp::Options {
         probe: false,
         pins: false,
         slabs: true,
-        cut: false,
+        cut: None,
     };
 
     /// The exact field as sharpening reads it: never an estimate.
@@ -1800,6 +1800,11 @@ fn triangulate(
 //   almost onto it: specks too small to collapse. Such a sample is moved
 //   out to a hundredth of a step (`CUT_NUDGE`), keeping its sign, so every
 //   cell keeps its topology and a vertex moves a hundredth of a step at most.
+//   A sample of exactly zero counts as outside, and is moved out the same
+//   unless it lies in a plane of zeros (three or more of its six neighbours
+//   zero): a grid-aligned cut face keeps its requested coordinates.
+// Both hold across the whole field, not only beside the cut, as the
+// specks come from the volume's samples anywhere (field.rs `meshes_cut`).
 #[allow(clippy::too_many_arguments)]
 fn triangulate_with(
     sample: &impl Fn(Point) -> (f32, usize),
@@ -1901,7 +1906,9 @@ fn triangulate_with(
                 zeros += 1;
             }
         }
-        if (1..=2).contains(&zeros) {
+        if cut && zeros <= 2 {
+            nudge
+        } else if (1..=2).contains(&zeros) {
             zero_tie
         } else {
             0.
