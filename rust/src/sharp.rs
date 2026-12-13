@@ -1293,6 +1293,30 @@ fn sharpened_holding(
         })
     };
     let strict = |p: [V3; 3]| needle(p, min_step) && beside_cut(p);
+    // A zero on a lattice point's doorstep beside a cut (within a needle's
+    // edge of it) stops at its edge's needle length out from the point.
+    // The mesher moved a sample a hair from zero there off it
+    // (`sdf::triangulate_with`'s `cut`); the exact zero would bring back the
+    // speck of needles that care removed: two vertices on edges from one
+    // point, a hair apart, and every triangle joining them to a third.
+    let settle = |root: V3| -> V3 {
+        let gap = crate::axes(|a| {
+            let u = (root[a] - cells.min[a]) / cells.step[a];
+            (u - u.round()) * cells.step[a]
+        });
+        if dot(gap, gap).sqrt() >= NEEDLE * min_step || !beside_cut([root; 3]) {
+            return root;
+        }
+        let Some((a, b)) = edge_of(root, cells) else {
+            return root;
+        };
+        let (node, other) = if dot(sub(root, a), sub(root, a)) <= dot(sub(root, b), sub(root, b)) {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        unit(sub(other, node)).map_or(root, |d| add(node, scale(d, NEEDLE * min_step)))
+    };
     // `sturdy`, and no needle beside a cut.
     let sound = |a: V3, b: V3, c: V3| sturdy(a, b, c, min_step) && !strict([a, b, c]);
     // A cell next to a crease whose patch strays from the true surface: one
@@ -1802,7 +1826,7 @@ fn sharpened_holding(
             continue;
         }
         roots.clear();
-        roots.extend(planes.iter().map(|p| p.0));
+        roots.extend(planes.iter().map(|p| settle(p.0)));
         // At a corner the third face may lend only a vertex or two: keep its
         // direction in the fit, so the point lands on the corner itself.
         let (on_crease, free) = fit(
@@ -2182,36 +2206,11 @@ fn sharpened_holding(
     // sturdy and keeps its facing, or comes to face out along the surface
     // beneath it (a ledge the mesher left under a cut's edge turns into the
     // wall it should have been). A rebuilt cell's ring has taken its own.
-    // Beside a cut, not onto a lattice point's doorstep: a sample a hair from
-    // zero there was moved off it by the mesher (`sdf::triangulate_with`'s
-    // `cut`), and the exact zero beside it would bring back the speck of
-    // needles that care removed. A held cell's strays are taken too: they
-    // mend a ledge, and leaving them would leave a tooth.
-    let doorstep = |p: V3| {
-        let gap = crate::axes(|a| {
-            let u = (p[a] - cells.min[a]) / cells.step[a];
-            (u - u.round()) * cells.step[a]
-        });
-        dot(gap, gap).sqrt() < NEEDLE * min_step
-    };
+    // Beside a cut, not onto a lattice point's doorstep (`settle`). A held
+    // cell's strays are taken too: they mend a ledge, and leaving them would
+    // leave a tooth.
     for &(v, root, normal) in &strays {
-        // On a lattice point's doorstep beside a cut, the vertex stops at its
-        // edge (a twentieth of a cell out, along its lattice edge).
-        let root = match edge_of(root, cells) {
-            Some((a, b)) if doorstep(root) && beside_cut([root; 3]) => {
-                let (node, other) =
-                    if dot(sub(root, a), sub(root, a)) <= dot(sub(root, b), sub(root, b)) {
-                        (a, b)
-                    } else {
-                        (b, a)
-                    };
-                match unit(sub(other, node)) {
-                    Some(d) => add(node, scale(d, NEEDLE * min_step)),
-                    None => root,
-                }
-            }
-            _ => root,
-        };
+        let root = settle(root);
         if improved[v as usize] || positions[v as usize] == root {
             continue;
         }
