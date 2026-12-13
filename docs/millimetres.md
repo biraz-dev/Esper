@@ -2,7 +2,7 @@
 
 *12 December 2026. For the owner's approval; nothing here is built. It follows the owner's decision of 12 December: "everything in Esper should be in millimetres — this is the universal standard. But sometimes, we need to work in other units, so I like the idea of using math in the fields to modify this millimetre amount. Like if I know I need to add 10 inches to a number, I should be able to add +10in next to 100 mm to get the combined mm amount." It answers open items 27Nov-later-q1 and 27Nov-later-q1-line (units on export), 27Nov-q18 (lengths in Settings and other fields) and 27Nov-q5 (the size limit on nulls and the mood board), all in `docs/open-picks-2026-12-06.md`.*
 
-*Line numbers are from the 12 December batch (branch `esper-batch` at `2b3f270`, which adds the 3MF and OBJ import); on `main`, lines in `src/main.ts` past about line 1100 sit up to 50 lines earlier.*
+*Line numbers are as of 12 December, with that day's batch (3MF and OBJ import, Hard edge) in.
 
 ## In short
 
