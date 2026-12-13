@@ -19,9 +19,9 @@ The project is **Esper** now, public under Apache-2.0 (code) and CC BY 4.0 (docs
   1. **Should new Circle and Poly slices tick Hard edge from the start**, since today's rounded plug loses material? Recommended: yes, new slices only.
   2. **A Blend set on a ticked cutter** unticks it (built, as Blend already clears the hidden hard cut). The alternative: grey Blend out while ticked. Recommended: keep as built.
   3. **The tick on Subtract cutters too**, showing the hidden hard cut the cut tools set? Recommended: later, if wanted.
-  4. **3MF sizes in millimetres**, or in the scene's unit setting? Recommended: millimetres.
-  5. **The wording** of the new lines and labels is ours: change any.
-  6. The five questions of the `main.ts` note.
+  4. **The wording** of the new lines and labels is ours: change any.
+  5. The five questions of the `main.ts` note.
+- **Settled**: 3MF sizes stay in millimetres, whatever the scene's unit setting (your word, 12 December).
 
 ## 6 December: Finer where detailed, step 1 of the adaptive export (live time to follow)
 
