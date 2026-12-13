@@ -689,6 +689,29 @@ function volumeLacks(meshes: THREE.Mesh[], objects: THREE.Mesh[]): string {
     : 'a converted mesh in it has no textures on this graphics card';
 }
 
+/** For the converted mesh `entry` of a group the GPU display draws, in its
+ * own units: how far from it the group's surface can lie where its value
+ * still moves that surface (`surface`), and how far its textures must hold
+ * distances (`textures`). A smooth union, or a cut, of blend k moves the
+ * surface only where the two values are within k of one another and the
+ * lesser within k / 4 of it (rust/src/sdf.rs smooth_min), so up to 1.25 k
+ * from either; a shell's wall lays its inner surface that deep, and a shape
+ * blended into the hollow moves that surface deeper by as much again. The
+ * blends it meets are every shape's of a group of more than one (a shape
+ * alone meets none, whatever its own; and its own counts though only hard
+ * cutters meet it, which errs toward the gradual hand-over), and the grouped
+ * cutters' (their assemblies'). The walls are the shells' over it (its own,
+ * and its groups'). Where its own Field or Lattice stretches it, its own
+ * units are stretched too: that is not counted. The textures reach at least
+ * as far as they always did (every blend of the group, and every wall), so
+ * that a form whose reach is the same builds the textures it always built. */
+function volumeReach(group: Shape[], entry: Shape): { surface: number; textures: number } {
+  const met = group.length > 1 ? Math.max(0, ...group.map(other => other.blend), ...group.flatMap(other => (other.assemblies ?? []).map(assembly => assembly.blend))) : 0;
+  const wall = Math.max(0, ...(entry.shells ?? []).map(shell => shell.wall));
+  const always = Math.max(0, ...group.map(other => other.blend), ...group.flatMap(other => (other.shells ?? []).map(shell => shell.wall)));
+  return { surface: (1.25 * met + wall) / entry.scale, textures: Math.max(always, met + wall) / entry.scale };
+}
+
 /** A converted mesh's GPU textures (volume-textures.ts) holding distances
  * `reach` beyond its surface (its local units); undefined while they are
  * being made, null when it cannot have them (a deformer the display cannot
@@ -715,14 +738,13 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
     const displayed = models.filter(mesh => isObjectVisible(mesh, objects) || operators.includes(mesh));
     const whole = sdfBentWhole(displayed, objects);
     return sdfGroups(displayed, objects, objects, true, true).filter(group => group.some(entry => moving.has(entry.mesh))).map(group => {
-      // A converted mesh's distances matter as far from it as the group's
-      // blends reach, and as deep inside as its shells' walls.
-      const reach = Math.max(0, ...group.map(entry => entry.blend), ...group.flatMap(entry => (entry.shells ?? []).map(shell => shell.wall)));
+      // For each converted mesh, how far its textures must reach and whether
+      // its lookup goes over to the far texture gradually (volumeReach).
+      const reaches = new Map(group.filter(entry => entry.mesh.userData.kind === 'sdf-volume').map(entry => [entry.mesh, volumeReach(group, entry)]));
       const textures = new Map<THREE.Mesh, PreviewVolume>(), coming = new Set<THREE.Mesh>();
-      for (const entry of group) {
-        if (entry.mesh.userData.kind !== 'sdf-volume') continue;
-        const found = volumes ? volumes(entry.mesh, reach / entry.scale) : null;
-        if (found) textures.set(entry.mesh, found); else if (found === undefined) coming.add(entry.mesh);
+      for (const [mesh, { textures: reach }] of reaches) {
+        const found = volumes ? volumes(mesh, reach) : null;
+        if (found) textures.set(mesh, found); else if (found === undefined) coming.add(mesh);
       }
       // Every shape mirrored alike, or the group's mesh is not one surface mirrored.
       const mirrored = group.map(entry => previewMirrors(entry.mesh, objects)), mirrors = mirrored[0];
@@ -765,8 +787,10 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
             entry.inverse.elements, contour.length / 2, encoded.masks[i]);
           contour.push(...packed.contour);
           const warp = warpOf.get(entry.mesh);
+          // (Gradually where the group's surface can lie as far from it as its near texture hands over.)
+          const gradual = volume && reaches.get(entry.mesh)!.surface > volume.threshold;
           return { mesh: entry.mesh, bounds: entry.bounds, localBounds: entry.localBounds, row: packed.row, solid: solid(entry),
-            ...(volume ? { volume } : {}), ...(volume && entry.mesh.userData.volume?.smoothShading === true ? { shaded: true } : {}), ...(warp !== undefined ? { warp } : {}) };
+            ...(volume ? { volume } : {}), ...(gradual ? { gradual: true } : {}), ...(volume && entry.mesh.userData.volume?.smoothShading === true ? { shaded: true } : {}), ...(warp !== undefined ? { warp } : {}) };
         });
         return { shapes, contour, assemblies: encoded.assemblies, ...(warps.length ? { warps, whole: bentWhole } : {}),
           ...(mirrors?.length ? { mirrors: [...mirrors].reverse().map(mirror => mirror.matrixWorld.toArray()) } : {}) };

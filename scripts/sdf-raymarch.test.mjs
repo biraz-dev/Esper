@@ -424,14 +424,17 @@ test('a converted mesh is drawn from its textures: in its own component, kind 6 
 // Past the band less a texel a converted mesh's near texture hands over to its
 // far one (volumeDistances), whose coarser lattice reads a little differently
 // there. A group whose surface can lie that far from the mesh (a blend's 1.25
-// times its width, a grouped cutter's too; the wall of a shell over it) is
-// drawn across the hand-over gradually (its slot's range w is 1): a blended
-// Suzanne showed the step as a crack across her forehead. Any other is drawn
-// as it always was (w 0): a mesh alone, whatever its own blend, one whose
-// blends reach less far than its hand-over, in its own units, and one beside
-// a shell that does not hold it.
-test('a converted mesh is drawn across the hand-over to its far texture gradually where its group\'s blends or walls reach it, and as before elsewhere', () => {
-  const textures = new Map(), held = mesh => {
+// times its width, a grouped cutter's too; the wall of a shell over it, and a
+// blend into its hollow deeper still) is drawn across the hand-over gradually
+// (its slot's range w is 1): a blended Suzanne showed the step as a crack
+// across her forehead. The flag errs toward that (sdf.ts volumeReach); these are
+// drawn as they always were (w 0): a mesh alone, whatever its own blend, one
+// whose blends reach less far than its hand-over, in its own units, and one
+// beside a shell that does not hold it. The same place works out how far its
+// textures must reach.
+test('a converted mesh is drawn across the hand-over to its far texture gradually where its group\'s blends or walls reach it, and its textures reach as far', () => {
+  const textures = new Map(), asked = new Map(), held = (mesh, reach) => {
+    asked.set(mesh, reach);
     if (!textures.has(mesh)) textures.set(mesh, { near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8),
       farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band: .2, threshold: .15, cap: 1, stride: 1 });
     return textures.get(mesh);
@@ -454,6 +457,14 @@ test('a converted mesh is drawn across the hand-over to its far texture graduall
     return [cutter, ...[[.6, 0], [.6, .3]].map(([x, y]) => sdf('sphere', { position: [x, y, 0], blend: 0, parent: cutter }))]; };
   assert.deepEqual(wide([volumeMesh(), ...assembly(.2)]), [1], 'a grouped cutter\'s blend of .2, its shapes\' none');
   assert.deepEqual(wide([volumeMesh(), ...assembly(.1)]), [0], 'and of .1');
+  // Where a shape blends into a hollow from inside, the surface runs as deep in the mesh as its wall and the blend
+  // together; and its textures must reach that far, and as far as a grouped cutter's blend.
+  const hollow = volumeMesh(); hollow.userData.sdf.wall = .1;
+  assert.deepEqual(wide([hollow, sdf('sphere', { scale: [.2, .2, .2], blend: .1 })]), [1], 'a wall of .1 and a blend of .1, past the hand-over together');
+  assert(Math.abs(asked.get(hollow) - .2) < 1e-9, `textures asked to reach the wall and the blend: ${asked.get(hollow)}`);
+  const cut = volumeMesh();
+  wide([cut, ...assembly(.2)]);
+  assert(Math.abs(asked.get(cut) - .2) < 1e-9, `and a grouped cutter's blend: ${asked.get(cut)}`);
   // The slot's range says so to the shader, w beside the band, the hand-over and the cap.
   const objects = [volumeMesh(), ball(.2)], [source] = sdfPreviewShapes(objects, new Set(objects), undefined, held);
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);

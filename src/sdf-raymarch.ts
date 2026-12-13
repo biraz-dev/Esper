@@ -135,6 +135,10 @@ export type PreviewVolume = {
 export type PreviewShape = { mesh: THREE.Mesh; row: number[]; bounds: THREE.Box3; solid: boolean; volume?: PreviewVolume; warp?: number;
   /** A converted mesh shaded smooth (its Smooth shading tick: volume-shading.ts). */
   shaded?: boolean;
+  /** A converted mesh the group's surface can lie as far from as its near
+   * texture hands over to its far one (sdf.ts volumeReach): its slot's
+   * lookup goes over gradually (PreviewGroup volumeWide). */
+  gradual?: boolean;
   /** Its bounds in its own space (unbent), which `bounds` is the world box of. */
   localBounds?: THREE.Box3 };
 /** A group the preview can draw: its shapes in the mesher's order, the
@@ -190,8 +194,9 @@ export type PreviewGroup = {
   normalStep: number;
   /** For each of its converted meshes' texture slots, 1 where its surface can
    * lie as far from that mesh as the mesh's near texture hands over to its far
-   * one (PreviewVolume threshold), by its blends or its shells' walls: the
-   * hand-over is then gradual (volumeDistances); else 0, as it always was. */
+   * one (PreviewVolume threshold), by its blends or its shells' walls (sdf.ts
+   * volumeReach, which errs toward 1): the hand-over is then gradual
+   * (volumeDistances); else 0, as it always was. */
   volumeWide: number[];
   /** Its deformers (sdf-warp.ts), whether they bend its finished surface,
    * and the box its warps cover. */
@@ -468,33 +473,9 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
   rounded &&= shapes.some(shape => shape.row[RECORD_BLEND] > 0);
   group.lipschitz = Math.max(lipschitz, 1e-6) * (volumes.length ? 1.25 : 1) * (deformers ? 1.5 : 1) * (rounded ? Math.SQRT2 * (1 + 1e-6) : 1);
   for (const shape of shapes) if (shape.volume) group.normalStep = Math.max(group.normalStep, .75 * shape.volume.nearSpacing * shape.row[RECORD_SCALE]);
-  // How far from a solid its group's surface can lie where that solid's value
-  // still moves it: a smooth union, or a cut, of blend k at most moves the
-  // surface where the two values are within k of one another and the lesser
-  // within k / 4 of it (rust/src/sdf.rs smooth_min), so up to 1.25 k from
-  // either; a shell's wall lays its inner surface that deep under the shapes
-  // it hollows. A converted mesh whose near texture hands over nearer than
-  // that (its threshold, in its own units) is drawn across the hand-over
-  // gradually. The blends are its shapes' (a shape alone meets none, whatever
-  // its own) and its assemblies' (a grouped cutter's, the w of the step that
-  // closes it, 4); the walls only the shells over the mesh, the program's
-  // shell steps (5) of a group it is in, nested or not.
-  let blends = shapes.length > 1 ? Math.max(0, ...shapes.map(shape => shape.row[RECORD_BLEND])) : 0;
-  const open: Set<PreviewVolume>[] = [], walls = new Map<PreviewVolume, number>();
-  for (let step = 0; step < group.steps; step++) {
-    const op = Math.round(group.program[step * 4]), w = group.program[step * 4 + 3];
-    const volume = shapes[Math.round(group.program[step * 4 + 1])]?.volume;
-    if (op === 0) open.push(new Set());
-    else if (op === 1 && volume) open.at(-1)?.add(volume);
-    else if (op === 2 || op === 4) {
-      // An inner group's meshes are the outer one's too; an assembly's only cut it.
-      const inner = open.pop();
-      if (op === 2) for (const held of inner ?? []) open.at(-1)?.add(held);
-      else blends = Math.max(blends, w);
-    } else if (op === 5) for (const held of open.at(-1) ?? []) walls.set(held, Math.max(walls.get(held) ?? 0, w));
-  }
-  group.volumeWide = volumes.map(volume => shapes.some(shape => shape.volume === volume
-    && Math.max(1.25 * blends, walls.get(volume) ?? 0) > volume.threshold * shape.row[RECORD_SCALE]) ? 1 : 0);
+  // Gradually where the group's surface can lie that far from the mesh (sdf.ts volumeReach, which works out
+  // its textures' reach in the same place).
+  group.volumeWide = volumes.map(volume => shapes.some(shape => shape.volume === volume && shape.gradual) ? 1 : 0);
   // A smooth union reaches at most its largest blend beyond the solids;
   // primitives' exact distances tell how much less (blendReach). Converted
   // meshes' interpolated distances, and bent shapes', keep all of it.
@@ -600,8 +581,10 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
 // than range.y as before: past the band the far value alone is left, and in a
 // narrow hollow (between an ear and the head, a crease) the coarse lattice can
 // read far less than the distance, even across the surface, which drew
-// surfaces a fraction of a millimetre out of place. For any other group the
-// switch is what it always was, to the letter.
+// surfaces a fraction of a millimetre out of place. Where the group's surface
+// cannot reach the hand-over the switch is what it always was, to the letter
+// (the flag errs the other way: a mesh's own blend flags it when only hard
+// cutters meet it, which changes nothing that is drawn).
 //
 // volumeBound: how far the point is from the grid's box, which holds the
 // surface: no nearer than the distance can be, without a lookup.
