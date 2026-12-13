@@ -174,8 +174,9 @@ test('large volume preserves a distant small primitive and reports an unresolved
   const volumeId = await row(page, 'Large volume').getAttribute('data-object-id');
   await clickControl(page, '#convert-volume'); await idle(page); await expectSurface(page, volumeId);
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
-  // (A small ball beside it: Radius 1, as one was made before Esper was millimetres.)
-  await edit(page, 'sdf-radius', 1);
+  // (A small ball beside it: Radius 1 and Blend 0.25, as one was made before Esper was millimetres. A new ball's
+  // Blend of 6 would reach the volume from where it is put first, 6 mm off its side.)
+  await edit(page, 'sdf-radius', 1); await edit(page, 'sdf-blend', .25);
   const sphereId = await row(page, 'SDF Sphere 1').getAttribute('data-object-id');
   await edit(page, 'channel-px', 57);
   await expectSurface(page, sphereId); await expectSurface(page, volumeId);

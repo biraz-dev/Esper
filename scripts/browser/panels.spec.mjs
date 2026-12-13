@@ -63,8 +63,11 @@ test('a shelled sphere cut by a Panel cut makes two panels with keys; Undo bring
   await canvas(page).focus(); await page.keyboard.press('Control+a'); await page.keyboard.press('Delete'); await settled(page);
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
   await command(page, 'Shell Selection');
-  // A Panel cut through the middle, level: its joint and sizes in the Inspector.
+  // (In millimetres: 25 times the plain units this scene was written in. The wall the shell was given then, 0.1,
+  // is 2.5 mm; a twentieth of a new ball, rounded to one figure, would be 3.)
   await row(page, 'Shell').click(); await settled(page);
+  await edit(page, 'sdf-shell-wall', 2.5);
+  // A Panel cut through the middle, level: its joint and sizes in the Inspector.
   await clickControl(page, '#add-panel-cut'); await settled(page);
   await expect(row(page, 'Panel Cut 1')).toHaveCount(1);
   await expect(page.locator('#sdf-panel')).toHaveAttribute('aria-pressed', 'true');
@@ -73,6 +76,8 @@ test('a shelled sphere cut by a Panel cut makes two panels with keys; Undo bring
   await edit(page, 'channel-py', 2.5);
   await edit(page, 'panel-key', 1.5);
   await edit(page, 'panel-spacing', 12.5);
+  // (The clearance the 0.1 wall gave then, 0.004, at 25 times.)
+  await edit(page, 'panel-clearance', .1);
   await clickControl(page, '#make-panels');
   await expect(page.locator('#status')).toContainText('Make Panels · 2 panels', { timeout: 240_000 });
   await settled(page);
