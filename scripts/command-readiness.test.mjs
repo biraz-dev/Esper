@@ -218,16 +218,18 @@ const { isSDF, normalizeSDF } = await load('sdf');
 const { isLocator } = await load('locator');
 const { isModifier } = await load('modifier-objects');
 const { shellForm } = await load('export-selection');
-function between(from, to) {
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts still holds "${from.trim()}", then "${to.trim()}"`);
-  return ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+// (`file`: main.ts, or one of the pieces cut out of it, docs/main-ts-split.md.)
+function between(from, to, file = 'main.ts') {
+  const source = file === 'main.ts' ? mainSource : readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${file} still holds "${from.trim()}", then "${to.trim()}"`);
+  return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 const sceneCommandsJS = between('  const objectSelection = () =>', '  workspaceUI = createWorkspace(')
   + between('  const unavailableReasons: Record<string, string> = {', '  syncActions = () => {');
 const ran = (js, name, scope) => new Function(...Object.keys(scope), `${js}; return ${name};`)(...Object.values(scope));
 function sceneOf(objects, selected = [], extra = {}) {
-  const said = [], scope = { objects, selected, componentTargets: () => [], isInteracting: () => false, panelling: false,
+  const said = [], scope = { objects, selected, getSelected: () => selected, componentTargets: () => [], isInteracting: () => false, panelling: false, getPanelling: () => false,
     isPanelNull, isObjectVisible, isObjectHidden, isSDF, isLocator, isModifier, parentOf, withDescendants, shellForm, sdfAddingSolids, normalizeSDF,
     report: text => said.push(text), copySelection() {}, pasteSelection() {}, deleteSelection() {}, groupSelection() {},
     ungroupSelection() {}, shellCommand() {}, addPanelCut() {}, ...extra };
@@ -239,7 +241,7 @@ const item = (uuid, kind, more = {}) => ({ uuid, name: uuid, userData: { kind, .
 test('Make Panels is ready only while a Panel cut is shown, as it cuts only along shown ones', async () => {
   // Make Panels itself: past its refusal, it would go on to find the form's cutters.
   const proceeded = new Error('past the refusal');
-  const makePanelsJS = between('  async function makePanels() {', '  // Make blocks (docs/matrix-blocks.md');
+  const makePanelsJS = between('  async function makePanels() {', '  // Make blocks (docs/matrix-blocks.md', 'main-make.ts');
   const acts = async scene => {
     const makePanels = ran(makePanelsJS, 'makePanels', { ...scene.scope, cuttingSDFs: () => { throw proceeded; } });
     try { await makePanels(); } catch (error) { if (error === proceeded) return true; throw error; }

@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
 
-// Make Panels as the page runs it: main.ts's makePanels and the Escape that stops it, cut out and run without WebGL
+// Make Panels as the page runs it: main-make.ts's makePanels and main.ts's Escape that stops it, cut out and run without WebGL
 // (as command-readiness.test.mjs and tool-undo-steps.test.mjs run main.ts's commands), with the real searches for the
 // pieces and keys (panel-cuts.ts) over the real field, and a stand-in for the worker that meshes each piece. The
 // pieces' meshes are tested in panel-cuts.test.mjs; here, what the command does and says.
@@ -26,18 +26,20 @@ const wasm = (await WebAssembly.instantiate(bytes)).instance.exports;
 const nano = createVolumeKernel(await instantiateVolumeKernel(bytes));
 
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-function mainPart(from, to) {
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
-  return mainSource.slice(start, end);
+const makeSource = readFileSync(new URL('../src/main-make.ts', import.meta.url), 'utf8');
+function makePart(from, to) {
+  const start = makeSource.indexOf(from), end = makeSource.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `main-make.ts still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
+  return makeSource.slice(start, end);
 }
 const js = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const makePanelsJS = js(mainPart('  // Make Panels: the form cut along every Panel cut', '  // Make blocks (docs/matrix-blocks.md'));
+// (With what main-make.ts's factory hands main.ts for the Escape: `getStopPanels`.)
+const makePanelsJS = js(`${makePart('  // Make Panels: the form cut along every Panel cut', '  // Make blocks (docs/matrix-blocks.md')}\nconst getStopPanels = () => stopPanels;`);
 // The window's keydown handler, from its first line up to where it turns to the keymap: its Escape cases.
 function escapeCases() {
   const opening = "  window.addEventListener('keydown', event => {\n", end = '    const target = event.target as HTMLElement;';
   const start = mainSource.lastIndexOf(opening, mainSource.indexOf('geometryCommand.abort();')), to = mainSource.indexOf(end, start);
-  assert.ok(start >= 0 && to > start && mainSource.slice(start, to).includes('stopPanels();'), 'main.ts still opens a keydown handler with the Escape that stops the work under way');
+  assert.ok(start >= 0 && to > start && mainSource.slice(start, to).includes('getStopPanels()!();'), 'main.ts still opens a keydown handler with the Escape that stops the work under way');
   return mainSource.slice(start + opening.length, to);
 }
 const escapeJS = js(`function escapeKey(event) {\n${escapeCases()}}`);
@@ -101,7 +103,7 @@ function panelsPage(objects, { hold = false, holdField = false, meshed = false, 
     cancel(key) { cancelled.push(key); waiting.get(key)?.(); waiting.delete(key); },
   };
   const dependencies = {
-    THREE, objects, report: text => said.push(text), isInteracting: () => false, selected: [],
+    THREE, objects, report: text => said.push(text), isInteracting: () => false, getSelected: () => [],
     isPanelNull, isObjectVisible, isSDF, withDescendants, parentOf, cuttingSDFs: () => new Set(), sdfBentWhole, sdfFieldAt, wasm,
     normalizePanelSDF, sdfFieldAtAsync, sdfWorker, sdf: { meshing: { resolution } }, workplane: { cancel() {} }, finishDrawing() {},
     setSceneBusy: value => busy.push(value), sdfSolidBounds, sdfShells, ...panelCuts,
@@ -111,7 +113,7 @@ function panelsPage(objects, { hold = false, holdField = false, meshed = false, 
       if (!bakes(baked++)) return null;
       const geometry = new THREE.BoxGeometry(.2, .2, .2); geometry.computeBoundingBox(); return geometry;
     },
-    setWireDisplay() {}, arrivingWire() {}, history: null, selection: { select() {} },
+    setWireDisplay() {}, arrivingWire() {}, beginEdit() {}, selection: { select() {} },
     setObjectsHidden: (meshes, value) => { hidden.push(...meshes.map(mesh => [mesh.name, value])); },
     registerObject: (mesh, _, name) => { mesh.name = name; objects.push(mesh); },
     applyObjectVisibility() {}, updateObjectCount() {}, modifiers: { update() {} }, commitEdit() {},
@@ -186,7 +188,7 @@ test('Escape while Make Panels finds the pieces stops it before any piece is mes
 function escapePage(under, dom = standInPage()) {
   const done = [];
   const dependencies = {
-    geometryCommand: null, matrixPreview: { making: false }, stopPanels: null, volumeConversionKey: null, meshOperation: null,
+    geometryCommand: null, matrixPreview: { making: false }, getStopPanels: () => null, volumeConversionKey: null, meshOperation: null,
     exporting: false, slicing: false, conversionRepairing: false, baking: null, ioVersion: 0,
     cancelBake: () => done.push('cancelBake'), cancelFileRead: () => done.push('cancelFileRead'),
     meshWorker: { cancel: () => done.push('meshWorker.cancel') }, sdfWorker: { cancel: key => done.push(`sdfWorker.cancel ${key}`) },
@@ -202,7 +204,7 @@ const jobs = [
   { name: 'a command waiting for current geometry', under: done => ({ geometryCommand: { abort: () => done.push('abort') } }), stops: ['abort'] },
   { name: 'Make blocks', under: done => ({ matrixPreview: { making: true, cancelMake: () => done.push('cancelMake') } }),
     stops: ['cancelMake', 'said Make blocks cancelled · nothing was added'] },
-  { name: 'Make Panels', under: done => ({ stopPanels: () => done.push('stopPanels') }), stops: ['stopPanels'] },
+  { name: 'Make Panels', under: done => ({ getStopPanels: () => () => done.push('stopPanels') }), stops: ['stopPanels'] },
   { name: 'Bake SDF meshing the form', under: () => ({ baking: { cancelled: false, panel: false }, exporting: true }), stops: ['cancelBake', 'sdfWorker.cancel export'] },
   { name: 'Bake SDF converting it', under: () => ({ baking: { cancelled: false, panel: false }, volumeConversionKey: 'convert:baked' }),
     stops: ['cancelBake', 'sdfWorker.cancel convert:baked'] },

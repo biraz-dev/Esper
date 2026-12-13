@@ -28,7 +28,7 @@ import { createMovingResolution, createPageWork, flatMovingScale, flatSceneKey, 
 import { createOutliner } from './outliner';
 import { parentOf, reparent, withDescendants, reorderObject, dropFromList } from './hierarchy';
 import { isPanelNull, normalizePanelSDF, normalizeShellSDF, PANEL_JOINTS, sdfAddingSolids, sdfAssemblies, sdfAssemblyReaches, sdfAssemblyScope, sdfScopeGroups, sdfScopeReaches, sdfShells } from './sdf-scope';
-import { bendReach, panelDefaults, panelKeys, panelPieces, panelPlane, pieceCutters, pieceNames, planeCrosses, samePlane, type FieldAt } from './panel-cuts';
+import { panelDefaults } from './panel-cuts';
 import { downloadSTL, stlSurfaces, stlTriangles, type STLSurface } from './stl';
 import { meshFileName, meshFileRefusal, meshFormat } from './mesh-import';
 import { createMeshMasterPanel } from './mesh-master-panel';
@@ -46,7 +46,7 @@ import { createSurfaceAnalysisControls } from './surface-analysis-controls';
 import { createMatrixPreview } from './matrix-preview';
 import { hasPins, normalizePins, pinsKey, NO_PINS, type MatrixPins } from './matrix-pins';
 import { colorLocator, createLocatorGeometry, getLocatorDisplayScale, isLocator, setupLocator } from './locator';
-import { createCylinderGeometry, DEFAULT_CYLINDER, getCylinderParameters, normalizeCylinderParameters, type CylinderParameters, type CylinderWasm } from './cylinder';
+import { createCylinderGeometry, DEFAULT_CYLINDER, getCylinderParameters, normalizeCylinderParameters, type CylinderParameters } from './cylinder';
 import { createCylinderControls } from './cylinder-controls';
 import { createCylinderHandles } from './cylinder-handles';
 import { createModifiers, sourceGeometry } from './modifiers';
@@ -81,7 +81,7 @@ import { createContourDialog } from './contour-dialog';
 import { reliefGeometry, type ReliefOptions } from './relief';
 import { createReliefDialog } from './relief-dialog';
 import { createHUD, STANDARD_104 } from './hud';
-import { addKeptWhenFree, keptNamed, keptSaid, keptSet, mouldScale } from './matrix-kept';
+import { mouldScale } from './matrix-kept';
 import { DEFAULT_SETTINGS, type EnvironmentSettings } from './settings-math';
 import { DEFAULT_FIELD, normalizeField, patchField } from './field';
 import { instanceModels, isInstance, isInstanceSource, resolveInstanceSources } from './instances';
@@ -89,7 +89,7 @@ import { defaultShellWall, exportObjects, exportSDFSources, meshExportSDFs, shel
 import { modifierFit } from './object-extent';
 import { createWireOverlay, loadWire, nextWireDisplay, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
-import { convertSDFVolumes, isSDF, NEW_SDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfBentWhole, sdfFieldAt, sdfFieldAtAsync, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfOperationCode, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
+import { convertSDFVolumes, isSDF, NEW_SDF, meshSDFAsync, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfOperationCode, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFMeshing, type SDFShape, type SDFWasm } from './sdf';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
@@ -103,7 +103,7 @@ import { prepareVolumeConversion } from './volume-conversion';
 import { VOLUME_DETAIL_PRESETS, volumeDetailId } from './volume-quality';
 import { gridCountedAt, gridCounts, heldVolumeGrid, sourceShadedSmooth, sourceSmoothPieces, storedVolumeSettings, volumeCrisp, volumeDescriptor, volumeSourcePositions } from './volume-source';
 import { createVolumeTextures, crispKey } from './volume-textures';
-import { bakeSDFPiece, cutParts, sliceLeftOut, sliceRefusal, sliceSDFAsync, sliceTargets } from './sdf-slice';
+import { cutParts, sliceLeftOut, sliceRefusal, sliceSDFAsync, sliceTargets } from './sdf-slice';
 import { setupSDFGuide, updateSDFGuide, colorSDFGuide, disposeSDFGuide, syncSDFGuidesShown, setSDFGuideRelease } from './sdf-guide';
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
@@ -134,13 +134,8 @@ import { renderPictureKey, renderRecord } from './render-record';
 import { GLAZED_WHITE, createLightPins, shownMatcaps } from './light-pins';
 import type { OcclusionStage } from './occlusion-pass';
 import { boxHoldsPage } from './box-presses';
-
-// Rust exports a small C-style interface, avoiding a Wasm binding dependency.
-interface SphereWasm extends CylinderWasm, SDFWasm {
-  primitive_float_count(kind: number): number;
-  primitive_create(kind: number): number;
-  primitive_free(pointer: number, kind: number): void;
-}
+import type { SphereWasm } from './main-context';
+import { createMakeCommands } from './main-make';
 
 // Whether a display surface draws triangles this frame (visible, not left
 // to the GPU display, with geometry): what the screen-space occlusion sees.
@@ -1539,224 +1534,13 @@ async function main() {
     modifiers.update(); selection.select(cut); updateObjectCount(); commitEdit();
     report('Panel cut · Move and rotate it to where the form should part (W, E); add more for more pieces; Make Panels (Inspector) cuts them all');
   }
-  // Make Panels: the form cut along every Panel cut (panel-cuts.ts), each
-  // piece a mesh of its own with the cuts' joints, spread a little apart to
-  // show them; the form and the cuts are hidden, and one Undo brings them
-  // back. The form: the selected SDFs (the cuts aside), or the scene's.
-  // While it runs, Escape (keydown below) stops it: `stopPanels`.
-  let panelling = false, stopPanels: (() => void) | null = null;
-  async function makePanels() {
-    if (isInteracting() || panelling) return;
-    const cuts = objects.filter(mesh => isPanelNull(mesh) && isObjectVisible(mesh, objects));
-    if (!cuts.length) { report('Make Panels · Add a Panel cut first (Create, Panel cut) and place it across the form'); return; }
-    const chosen = selected.filter(mesh => !isPanelNull(mesh));
-    const cutting = cuttingSDFs();
-    const targets = (chosen.length ? withDescendants(chosen, objects) : objects)
-      .filter(mesh => isSDF(mesh) && !cutting.has(mesh) && isObjectVisible(mesh, objects));
-    if (!targets.length) { report('Make Panels · No SDF form to cut: select one, or nothing for the scene'); return; }
-    const constraints = objects.filter(mesh => cutting.has(mesh)), parts = [...targets, ...constraints];
-    // A lattice that bends the finished surface leaves no field to cut where it shows.
-    if (sdfBentWhole(parts, objects).size) { report('Make Panels · A lattice bends the finished surface of this form: its pieces would not lie where it shows (Split into Two can cut one in two)'); return; }
-    // Primitives' field here; with converted meshes or bent primitives, the worker's.
-    // (Its shapes are packed here, which refuses what the mesher only reports, such as more groups with their own
-    // cutters than can meet: said as this command's own message, not as an unexpected error.)
-    let primitive: ReturnType<typeof sdfFieldAt>;
-    try { primitive = sdfFieldAt(wasm as unknown as SDFWasm, parts, objects); }
-    catch (error) { report(`Make Panels · ${error instanceof Error ? error.message : String(error)}`); return; }
-    // Those mesh on one lattice across the form, which small keys would make
-    // finer than any RAM allowance holds (key size / 28 everywhere).
-    const keyed = cuts.filter(cut => normalizePanelSDF(cut.userData.sdf)?.joint === 'keys');
-    if (!primitive && keyed.length) {
-      report(`Make Panels · Keys need finer sampling than a form holding a converted mesh or a bent shape can be meshed at yet: set ${keyed.map(cut => cut.name).join(', ')} to Butt to cut it into pieces`);
-      return;
-    }
-    const formField: FieldAt = primitive ?? sdfFieldAtAsync(parts, objects, sdfWorker, sdf.meshing);
-    workplane.cancel(); finishDrawing();
-    panelling = true; setSceneBusy(true);
-    // Escape: the piece being meshed is cancelled at once; the search stops at its next request for the field.
-    let cancelled = false, meshing = '';
-    stopPanels = () => { cancelled = true; if (meshing) sdfWorker.cancel?.(meshing); };
-    const stopped = () => { if (cancelled) throw Object.assign(new Error('Make Panels cancelled'), { name: 'AbortError' }); };
-    const field: FieldAt = (points, reach) => { stopped(); return formField(points, reach); };
-    report('Make Panels · Finding the pieces and their keys… · Escape cancels');
-    try {
-      const planes = cuts.map(cut => panelPlane(cut, normalizePanelSDF(cut.userData.sdf)!));
-      const bounds = sdfSolidBounds(targets), size = bounds.getSize(new THREE.Vector3());
-      const walls = [...sdfShells(targets, objects).values()].flat().map(shell => shell.wall);
-      const step = Math.min(walls.length ? Math.min(...walls) / 2 : Infinity, Math.max(size.x, size.y, size.z) / 64);
-      const padded = bounds.clone().expandByScalar(step);
-      // (Where the form reaches past its shapes' box, searched on as far as a Field or lattice can pull it.)
-      const pieces = await panelPieces(planes, field, padded, step, bendReach(targets, objects));
-      if (pieces.length < 2) throw new Error('the Panel cuts do not cross the form: move them through it');
-      const keys = await panelKeys(planes, field, padded), reach = 4 * size.length() + 1;
-      const formCentre = bounds.getCenter(new THREE.Vector3());
-      // (`kept`: the sides of the pieces that meshed, beside their geometries.)
-      const geometries: THREE.BufferGeometry[] = [], kept: typeof pieces = [];
-      try {
-        for (const [i, sides] of pieces.entries()) {
-          stopped();
-          report(`Make Panels · Meshing piece ${i + 1} of ${pieces.length}… · Escape cancels`);
-          const { shapes, nulls } = pieceCutters(planes, keys, sides, reach, formCentre);
-          meshing = `panels-${i}`;
-          const surfaces = await meshSDFAsync([...parts, ...shapes], sdf.meshing, undefined, sdfWorker, false,
-            meshing, 'export', [...objects, ...nulls, ...shapes]);
-          const geometry = bakeSDFPiece(surfaces, targets, objects);
-          if (geometry) { geometries.push(geometry); kept.push(sides); }
-        }
-      } catch (error) { geometries.forEach(geometry => geometry.dispose()); throw error; }
-      const named = (plane: typeof planes[number]) => objects.find(mesh => mesh.uuid === plane.id)?.name ?? 'a cut';
-      // A piece found but meshed to nothing (the cap a cut just below the top of a form takes off, or the slab between
-      // two cuts close together, thinner than the mesher's cells) is lost. The cuts that cut it off are named: one it
-      // meets a piece made across, or one whose pieces on a side all came to nothing. They do not miss the form, and
-      // smaller keys would not bring it back; a finer mesh detail may (the mesher's grid is set by the form, not the
-      // cut, and the thinnest caps make nothing at any detail), and moving the cut does. The line speaks of the pieces
-      // made, and counts the pieces lost.
-      const lost = pieces.filter(sides => !kept.includes(sides));
-      const thin = planes.filter((_, index) => (planeCrosses(pieces, index) && !planeCrosses(kept, index))
-        || lost.some(sides => kept.some(other => other.every((above, k) => (above === sides[k]) === (k !== index))))).map(named);
-      const them = lost.length === 1 ? 'it' : 'them', moved = thin.length === 1 ? 'the cut' : 'the cuts';
-      const tooThin = `${thin.join(', ')} ${thin.length === 1 ? 'cuts' : 'cut'} off ${lost.length === 1 ? 'a piece' : 'pieces'} too thin to make `
-        + (targets.some(mesh => mesh.userData.kind === 'sdf-volume') ? `at this detail: a finer Detail on the converted mesh (Inspector) may keep ${them}, or move ${moved}`
-          : sdf.meshing.resolution >= 4 ? `even at the highest Primitive mesh detail (View): move ${moved}`
-          : `at this Primitive mesh detail (View): a higher one may keep ${them}, or move ${moved}`);
-      if (geometries.length < 2) {
-        geometries.forEach(geometry => geometry.dispose());
-        throw new Error(thin.length ? tooThin : 'the Panel cuts do not cross the form: move them through it');
-      }
-      const source = targets[0], form = parentOf(source, objects)?.name ?? source.name;
-      const center = bounds.getCenter(new THREE.Vector3()), gap = Math.max(size.x, size.y, size.z) * .08;
-      const names = pieceNames(geometries.length);
-      const made = geometries.map(geometry => {
-        const middle = geometry.boundingBox!.getCenter(new THREE.Vector3());
-        geometry.translate(-middle.x, -middle.y, -middle.z);
-        const mesh = new THREE.Mesh(geometry, source.material.clone());
-        setWireDisplay(mesh.material, arrivingWire(source.userData.shading as Shading));
-        mesh.userData = { kind: 'stl', shading: source.userData.shading };
-        const away = middle.clone().sub(center);
-        if (away.lengthSq() > 1e-12) away.setLength(gap);
-        mesh.position.copy(middle).add(away);
-        return mesh;
-      });
-      history?.begin(); selection.select(null);
-      setObjectsHidden([...targets, ...cuts], true);
-      for (const [index, mesh] of made.entries()) registerObject(mesh, false, `${form} · ${names[index]}`, false);
-      applyObjectVisibility(objects);
-      updateObjectCount(); modifiers.update(); selection.select(made); commitEdit();
-      const keyed = planes.filter(plane => plane.settings.joint === 'keys');
-      // (A cut that misses the form has no keys either, but smaller keys would not help it.)
-      const missing = planes.filter((_, index) => !planeCrosses(pieces, index)).map(named);
-      // (Nor one on another cut, which keeps its keys off both: a cut on an earlier one, where either has keys.)
-      const stacked = planes.flatMap((plane, index) => {
-        const under = planes.find((other, k) => k < index && samePlane(other, plane));
-        return under && planeCrosses(kept, index) && (keyed.includes(plane) || keyed.includes(under)) ? [[plane, under]] : [];
-      });
-      const roomless = keyed.filter(plane => planeCrosses(kept, planes.indexOf(plane)) && !keys.some(key => planes[key.plane] === plane)
-        && !stacked.some(pair => pair.includes(plane))).map(named);
-      report(`Make Panels · ${made.length} panels${keyed.length ? `, ${keys.length} ${keys.length === 1 ? 'key' : 'keys'}` : ''}, spread a little apart · the form and its cuts are hidden; Undo brings them back · Mesh Master each panel before printing`
-        + (roomless.length ? ` · No room for keys at ${roomless.join(', ')}: smaller keys fit a thinner wall` : '')
-        + (stacked.length ? ` · ${stacked.map(([plane, under]) => `${named(plane)} lies on ${named(under)}`).join(', ')}: move or turn ${stacked.length === 1 ? 'it' : 'them'}` : '')
-        + (thin.length ? ` · ${tooThin}` : '')
-        + (missing.length ? ` · ${missing.join(', ')} ${missing.length === 1 ? 'misses' : 'miss'} the form and cut nothing` : ''));
-    } catch (error) {
-      report((error as Error)?.name === 'AbortError' ? 'Make Panels cancelled · the form is as it was'
-        : `Make Panels · ${error instanceof Error ? error.message : String(error)}`);
-    } finally { panelling = false; stopPanels = null; setSceneBusy(false); }
-  }
-  // Make blocks (docs/matrix-blocks.md, step 5): the blocks or the pieces with their backs that Matrix's Wall shows,
-  // made on Matrix's worker as closed solids (matrix-make.ts) and added under a new group named for the form, one
-  // object a piece, at the mould's size (Stats' size basis and the clay's shrinkage), beside the form (matrix-kept.ts).
-  // The form stays as it is: it is not hidden, grouped or changed. One Undo takes the set away. A press while they
-  // are made stops it, as Escape does; nothing is added then. Pieces in doubt ask for a second press first. With the
-  // Mother tick and pieces with backs, the mother mould's halves come too, each section an object in the same group
-  // (docs/matrix-mother.md, step 5).
-  let makeAsked = '', makeWaiting = false;
-  async function makeBlocks() {
-    if (matrixPreview.making) { matrixPreview.cancelMake(); report('Make blocks cancelled · nothing was added'); return; }
-    if (makeWaiting) { report('Make blocks · The set just made waits to be added until what is under way is finished'); return; }
-    if (isInteracting()) return;
-    const state = matrixPreview.makeState();
-    if (!state.ready) { report(`Make blocks · ${state.why}`); return; }
-    if (state.doubt.length && makeAsked !== state.key) {
-      makeAsked = state.key;
-      const grouped = new Map<string, number[]>();
-      for (const { piece, words } of state.doubt) grouped.set(words, [...(grouped.get(words) ?? []), piece + 1]);
-      const said = [...grouped].map(([words, pieces]) => `${pieces.length === 1 ? `piece ${pieces[0]}` : `pieces ${pieces.slice(0, -1).join(', ')} and ${pieces.at(-1)}`} (${words})`).join('; ');
-      report(`Make blocks · In doubt: ${said}. Press Make blocks again to make them anyway: the doubt goes into their names`);
-      return;
-    }
-    makeAsked = '';
-    const started = performance.now();
-    report('Make blocks · Checking the form once more, then closing each piece… press Cancel (or Escape) to stop');
-    try {
-      // (The preview passes on only this press's progress, and none once it has stopped: a late word never covers "cancelled".)
-      const { made, signature, scale: madeAt, cut, as: madeAs } = await matrixPreview.make((done, total) => report(`Make blocks · ${done} of ${total} made… press Cancel (or Escape) to stop`));
-      if ('refused' in made) { report(`Make blocks · Nothing made: ${made.refused}`); return; }
-      if (!made.solids.some(solid => !solid.failed && solid.triangles > 0)) {
-        report(`Make blocks · Nothing added: ${made.solids.map(solid => `piece ${solid.piece + 1}: ${solid.failed || 'nothing of it was meshed'}`).join('; ')}`);
-        return;
-      }
-      const parts = sdfAddingParts(matrixParts(), objects);
-      const bounds = sdfSolidBounds(parts);
-      // (With the mother mould's halves, the pieces and halves together at the size the halves were cut and checked for
-      // the printer at, the press's (pick 51): the preview refuses them only where Stats' size basis changed meanwhile
-      // and the halves would be cut otherwise at the size it gives now.)
-      const scale = made.mother && 'sections' in made.mother ? madeAt : mouldScale(hud.basis, STANDARD_104.shrinkage);
-      // (Named for the form: the one group its shapes are all in, or its one shape; otherwise "Form".)
-      const roots = [...new Set(parts.map(mesh => { let root: ModelMesh = mesh; for (let up = parentOf(root, objects) as ModelMesh | null; up; up = parentOf(up, objects) as ModelMesh | null) root = up; return root; }))];
-      const form = roots.length === 1 ? roots[0].name : 'Form';
-      // (Clear of the form by a wall's thickness: 25 mm.)
-      const gap = 25;
-      // (Pressed again, past those of the sets already made from this form that stand in its way, each where it stands
-      // now, clear of each by the same gap (pick 44): a set is known by its group's name, as keptSet names it; hidden, it
-      // still counts. A group with no pieces under it, only groups or nothing (its pieces deleted, the group kept),
-      // stands in no one's way: an empty box, which still counts in the new set's number.)
-      const before = objects.filter(mesh => isLocator(mesh) && keptNamed(mesh.name, form)).map(group => {
-        const held = withDescendants([group], objects);
-        return { name: group.name, bounds: held.some(mesh => !isLocator(mesh)) ? held.reduce((box, mesh) => box.union(worldBounds(mesh)), new THREE.Box3()) : new THREE.Box3() };
-      });
-      const set = keptSet(made, form, bounds, gap, scale, before);
-      // (Added only once nothing else is under way: a drag or a stroke begun while the blocks were made has its own undo
-      // step, and the set never joins it. Waited for a frame at a time; if the form changed meanwhile, nothing is added.)
-      if (isInteracting() || history?.editing) report('Make blocks · Made: added as soon as what is under way is finished');
-      makeWaiting = true;
-      // (The step begins with the selection there was, which Undo puts back, and ends with the set selected, which Redo
-      // selects again.)
-      let keptGroup: ModelMesh | null = null;
-      const added = await addKeptWhenFree<ModelMesh>(set, {
-        busy: () => isInteracting() || !!history?.editing || matrixPreview.dragging,
-        // (A set with the mother mould's halves: also the Mother tick and Stats' size basis as at the press, where the
-        // halves would be cut otherwise; said in words. And for any set, the pieces slider, the buttons' and joggle's
-        // sizes and the Wall and Mother ticks as at the press, said in words too.)
-        stale: () => !matrixPreview.stillShows(signature) || matrixPreview.halvesStale(cut, madeAt) || matrixPreview.madeUnlike(madeAs),
-        wait: () => new Promise(resolve => requestAnimationFrame(() => resolve())),
-        begin: () => { history?.begin(); selection.select(null); },
-        group: (name, position) => {
-          const group = new THREE.Mesh(geometries.null, shadingMaterial());
-          group.userData = { kind: 'null', shading: activeShading, parentId: null, displayScale: [NULL_SIZE * spawnScale, NULL_SIZE * spawnScale, NULL_SIZE * spawnScale] };
-          group.position.copy(position);
-          registerObject(group, false, name, false);
-          keptGroup = group;
-          return group;
-        },
-        piece: (piece, group, name) => {
-          const mesh = new THREE.Mesh(piece.geometry, modelMaterial());
-          mesh.userData = { kind: 'stl', shading: activeShading, parentId: group.uuid };
-          mesh.position.copy(piece.position);
-          registerObject(mesh, false, name, false);
-          return mesh;
-        },
-        commit: () => { applyObjectVisibility(objects); updateObjectCount(); modifiers.update(); if (keptGroup) selection.select(keptGroup); commitEdit(); },
-      });
-      makeWaiting = false;
-      if ('refused' in added) { for (const piece of set.pieces) piece.geometry.dispose(); report(`Make blocks · ${added.refused}`); return; }
-      report(keptSaid(set, made, 'mm', (performance.now() - started) / 1000));
-    } catch (error) {
-      makeWaiting = false;
-      const message = error instanceof Error ? error.message.replace(/^Matrix: /, '') : String(error);
-      report((error as Error)?.name === 'AbortError' ? (/changed/.test(message) ? `Make blocks stopped · ${message}; nothing was added` : 'Make blocks cancelled · nothing was added')
-        : `Make blocks · ${message}`);
-    }
-  }
+  // Make Panels and Make blocks (main-make.ts).
+  const { getStopPanels, makeBlocks, makePanels, getPanelling } = createMakeCommands({
+    isInteracting, objects, report, getSelected: () => selected, cuttingSDFs, wasm, sdfWorker, sdf, workplane, finishDrawing, setSceneBusy,
+    arrivingWire, beginEdit: () => history?.begin(), getHistory: () => history, selection, registerObject, updateObjectCount, modifiers, commitEdit,
+    getMatrixPreview: () => matrixPreview, matrixParts: () => matrixParts(), getHud: () => hud, worldBounds, geometries, shadingMaterial,
+    getActiveShading: () => activeShading, NULL_SIZE, getSpawnScale: () => spawnScale, modelMaterial,
+  });
   // Alt+G: selected nulls go away; what they held moves up a level, unchanged.
   function ungroupSelection() {
     const groups = selected.filter(isLocator);
@@ -1793,7 +1577,7 @@ async function main() {
     // (Make blocks under way: stopped, and nothing is added.)
     if (stops && matrixPreview.making) { event.preventDefault(); matrixPreview.cancelMake(); report('Make blocks cancelled · nothing was added'); return; }
     // (Make Panels under way: stopped, and the form is as it was.)
-    if (stops && stopPanels) { event.preventDefault(); stopPanels(); return; }
+    if (stops && getStopPanels()) { event.preventDefault(); getStopPanels()!(); return; }
     // (The Hollower's bake is cancelled by its closing, which Escape does: hollower-panel.ts.)
     if (stops && (volumeConversionKey || meshOperation || exporting || slicing) && !baking?.panel) {
       event.preventDefault();
@@ -3669,7 +3453,7 @@ async function main() {
   };
   const objectSelection = () => !!selected.length && !componentTargets().length;
   // Whether Make Panels can run: for its command below and the Inspector's own button (options.ts).
-  function makePanelsReady() { return !isInteracting() && !panelling && objects.some(mesh => isPanelNull(mesh) && isObjectVisible(mesh, objects)); }
+  function makePanelsReady() { return !isInteracting() && !getPanelling() && objects.some(mesh => isPanelNull(mesh) && isObjectVisible(mesh, objects)); }
   const sceneCommands: Command[] = [
     { id: 'undo', label: 'Undo', shortcut: 'Ctrl+Z', enabled: () => !!history?.canUndo, run: () => { history?.undo(); } },
     { id: 'redo', label: 'Redo', shortcut: 'Ctrl+Shift+Z', enabled: () => !!history?.canRedo, run: () => { history?.redo(); } },
