@@ -51,6 +51,13 @@ export type Primitive = 'sphere' | 'cube' | 'cylinder' | 'suzanne' | 'null';
 /** A look's matcap (main.ts's `Matcap`: the names of its `materials`). */
 export type Matcap = keyof ReturnType<typeof createMaterials>;
 
+/** What the last project opened took, step by step (main.ts's `opening`, shown in Stats → Last project opened). */
+export type Opening = { start: number; read?: number; decoded?: number; opened?: number; grid?: number; textures?: number; drawn?: number;
+  before: { stored: number; converted: number; texturesStored: number; texturesBuilt: number }; fence?: WebGLSync | null;
+  /** The session's grids and textures as its first whole frame was drawn, and when its last grid came: what came
+   * after is not the opening's. */
+  after?: { grids: { stored: number; converted: number }; textures: { stored: number; built: number }; gridAt: number } };
+
 /** Undo's record of the scene (history.ts), as main.ts makes it. */
 export type History = ReturnType<typeof createHistory<unknown>>;
 
