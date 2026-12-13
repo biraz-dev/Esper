@@ -96,14 +96,19 @@ test('a Shell inside a cutting group, or a cutting group set straight to Shell, 
   }
 });
 
-// The Inspector, run from main.ts as it is: a null set to Shell in its Options (operation 3), its wall worked out from
+// The Inspector, run from main-tools.ts as it is: a null set to Shell in its Options (operation 3), its wall worked out from
 // what it holds, by defaultShellWall, before the new settings are written.
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+const toolsSource = readFileSync(new URL('../src/main-tools.ts', import.meta.url), 'utf8');
 function inspector(objects) {
-  const from = '  objectOptions = createOptions({', to = '  pivotEditor = createPivotEditor(';
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts still holds "${from.trim()}", then "${to.trim()}"`);
-  const js = ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const from = '  setObjectOptions(createOptions({', to = '  setPivotEditor(createPivotEditor(';
+  const start = toolsSource.indexOf(from), end = toolsSource.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `main-tools.ts still holds "${from.trim()}", then "${to.trim()}"`);
+  // (With main.ts's setter for the panel and the getters, as main.ts hands them to main-tools.ts.)
+  const handed = `const setObjectOptions = value => { objectOptions = value; }, beginEdit = () => history?.begin(), getSelected = () => selected,
+    getLatticeHandles = () => latticeHandles, getPickingInstance = () => pickingInstance, setPickingInstance = value => { pickingInstance = value; },
+    getProjectSession = () => projectSession;\n`;
+  const js = handed + ts.transpileModule(toolsSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   let options = null;
   const scope = { objects, selected: [], objectOptions: null, createOptions: given => { options = given; return {}; },
     isSDF, isLocator, normalizeShellSDF, defaultShellWall, shellShapeBounds: bounds, SDF_OPERATIONS, THREE,

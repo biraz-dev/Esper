@@ -225,11 +225,11 @@ test('a second finger landing on a curve\'s or a polygon\'s dot takes no point a
 
 // The polygon pen as main.ts sets it up (its options and its footer lines, cut out of main.ts).
 const MAIN = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-// (`source`: main.ts, or main-arrange.ts, cut out of it, docs/main-ts-split.md.)
-const ARRANGE = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
+// (`source`: main.ts, or main-arrange.ts or main-tools.ts, cut out of it, docs/main-ts-split.md.)
+const ARRANGE = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8'), TOOLS = readFileSync(new URL('../src/main-tools.ts', import.meta.url), 'utf8');
 function passage(from, to, source = MAIN) {
   const start = source.indexOf(from), end = source.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `${source === MAIN ? 'main.ts' : 'main-arrange.ts'} holds "${from.trim()}"`);
+  assert.ok(start >= 0 && end > start, `${source === MAIN ? 'main.ts' : source === ARRANGE ? 'main-arrange.ts' : 'main-tools.ts'} holds "${from.trim()}"`);
   return ts.transpileModule(source.slice(start, end + to.length), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 const nothing = () => {};
@@ -252,8 +252,11 @@ function polygonPen() {
     gizmoSuspended: () => false, selectionModes: null, sceneBusy: false, placementActive: () => false, projectSession: null,
     syncPalette: nothing, outliner: { sync: nothing }, invalidate: nothing, curveEditor: null, screenCut: null,
   };
-  const js = passage('  polygonEditor = createPolygonEditor({', '\n  });\n');
-  const editor = new Function(...Object.keys(scope), `let polygonEditor = null;\n${js}\nreturn polygonEditor;`)(...Object.values(scope));
+  // (main-tools.ts's, with main.ts's setter for the pen and the getters, as main.ts hands them over.)
+  const js = passage('  setPolygonEditor(createPolygonEditor({', '\n  }));\n', TOOLS);
+  const handed = `const setPolygonEditor = value => { polygonEditor = value; }, getSelected = () => selected, getCurveEditor = () => curveEditor,
+    getScreenCut = () => screenCut, getSelectionModes = () => selectionModes, getProjectSession = () => projectSession, isSceneBusy = () => sceneBusy;`;
+  const editor = new Function(...Object.keys(scope), `let polygonEditor = null;\n${handed}\n${js}\nreturn polygonEditor;`)(...Object.values(scope));
   const [down] = viewport.listeners.pointerdown;
   const click = (x, z) => down({ button: 0, altKey: false, isPrimary: true, pointerId: 1, target: canvas, ...screen(x, z), preventDefault() {}, stopImmediatePropagation() {} });
   return { editor, status, made, selected, click };
@@ -348,8 +351,12 @@ function curvePen() {
     removeObjects: meshes => { for (const mesh of meshes) objects.splice(objects.indexOf(mesh), 1); },
     polygonEditor: null, screenCut: null,
   };
-  const js = passage('  curveEditor = createCurveEditor({', '\n  });\n');
-  const editor = new Function(...Object.keys(scope), `let curveEditor = null, curvePenMark = null;\n${js}\nreturn curveEditor;`)(...Object.values(scope));
+  // (main-tools.ts's, with main.ts's setters for the pen and its mark and the getters, as main.ts hands them over.)
+  const js = passage('  setCurveEditor(createCurveEditor({', '\n  }));\n', TOOLS);
+  const handed = `const setCurveEditor = value => { curveEditor = value; }, getCurvePenMark = () => curvePenMark, setCurvePenMark = value => { curvePenMark = value; },
+    getSelected = () => selected, beginEdit = () => history?.begin(), getHistory = () => history, getPolygonEditor = () => polygonEditor,
+    getScreenCut = () => screenCut, getSelectionModes = () => selectionModes, getProjectSession = () => projectSession, isSceneBusy = () => sceneBusy;`;
+  const editor = new Function(...Object.keys(scope), `let curveEditor = null, curvePenMark = null;\n${handed}\n${js}\nreturn curveEditor;`)(...Object.values(scope));
   const [down] = viewport.listeners.pointerdown;
   /** A click on the floor: a knot, its handles not pulled. */
   const click = (x, z) => {

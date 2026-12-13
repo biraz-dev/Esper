@@ -104,7 +104,7 @@ test('the page\'s shortcuts (Delete, Ctrl+Z, Ctrl+A, G, P, H, B, F, Ctrl+C, Ctrl
 test('Q (Select, and its modes in turn) on the page while a box that holds the page is open is the box\'s; with none open, it cycles the selection as before', () => {
   const p = page(), cycled = [];
   new Function('window', 'document', 'boxHoldsPage', 'matches', 'cycleSelection',
-    passage('main.ts', "  window.addEventListener('keydown', event => {\n    const target = event.target as HTMLElement;\n    if (!matches(event, 'tool-select')", '\n  channels = createChannels('))(
+    passage('main-tools.ts', "  window.addEventListener('keydown', event => {\n    const target = event.target as HTMLElement;\n    if (!matches(event, 'tool-select')", '\n  setChannels(createChannels('))(
     p.window, p.document, p.boxHoldsPage, matches, () => cycled.push('cycle'));
   p.boxes.holding = { open: true };
   assert.deepEqual(p.key('q'), { prevented: 0, stopped: 0 }, 'Q reaches the box');
@@ -143,7 +143,9 @@ test('Ctrl+Shift held while a box that holds the page is open (recording Ctrl+Sh
     setTimeout: run => { later = run; return 1; }, clearTimeout: () => { later = null; },
     isInteracting: () => false, placementActive: () => false, surfaceDraw: null, startCut: (shape, held) => started.push([shape, held]),
   };
-  new Function(...Object.keys(scope), passage('main.ts', '  const typing = () =>', "  window.addEventListener('keyup', event => { if (event.key === 'Control'"))(...Object.values(scope));
+  // (main.ts's own, as it hands them to main-tools.ts.)
+  const handed = 'const getScreenCut = () => screenCut, getSurfaceDraw = () => surfaceDraw;\n';
+  new Function(...Object.keys(scope), handed + passage('main-tools.ts', '  const typing = () =>', "  window.addEventListener('keyup', event => { if (event.key === 'Control'"))(...Object.values(scope));
   // + Key pressed in Hotkeys (the focus on that button, in the box), then Ctrl and Shift held a moment before the K.
   p.boxes.holding = { open: true };
   p.key('Control', { ctrlKey: true }); p.key('Shift', { ctrlKey: true, shiftKey: true });

@@ -27,8 +27,7 @@ import { createMotionQuality, type MotionMode } from './motion-quality';
 import { createMovingResolution, createPageWork, flatMovingScale, flatSceneKey, LOWER_ABOVE } from './moving-resolution';
 import { createOutliner } from './outliner';
 import { parentOf, reparent, withDescendants, reorderObject, dropFromList } from './hierarchy';
-import { isPanelNull, normalizePanelSDF, normalizeShellSDF, PANEL_JOINTS, sdfAssemblies, sdfAssemblyScope, sdfScopeGroups } from './sdf-scope';
-import { panelDefaults } from './panel-cuts';
+import { isPanelNull, sdfAssemblies, sdfScopeGroups } from './sdf-scope';
 import { formatLength } from './hollower';
 import { createMeshWorker } from './mesh-worker-client';
 import { createWorkplane } from './workplane';
@@ -37,45 +36,39 @@ import { createSurfaceAnalysis } from './surface-analysis';
 import { createSurfaceAnalysisControls } from './surface-analysis-controls';
 import { createMatrixPreview } from './matrix-preview';
 import { hasPins, normalizePins, pinsKey, NO_PINS, type MatrixPins } from './matrix-pins';
-import { colorLocator, createLocatorGeometry, getLocatorDisplayScale, isLocator, setupLocator } from './locator';
-import { createCylinderGeometry, DEFAULT_CYLINDER, getCylinderParameters, normalizeCylinderParameters, type CylinderParameters } from './cylinder';
+import { createLocatorGeometry, getLocatorDisplayScale, isLocator, setupLocator } from './locator';
+import { createCylinderGeometry, DEFAULT_CYLINDER, getCylinderParameters, type CylinderParameters } from './cylinder';
 import { createCylinderControls } from './cylinder-controls';
 import { createCylinderHandles } from './cylinder-handles';
 import { createModifiers, sourceGeometry } from './modifiers';
-import { disposeModifierDisplay, isCurve, isModifier, latticeCount, latticeDivisions, latticePoint, resizeLattice, setupModifier, updateModifierDisplay, type LatticeData } from './modifier-objects';
+import { disposeModifierDisplay, isCurve, isModifier, latticeCount, latticeDivisions, latticePoint, setupModifier } from './modifier-objects';
 import { createLatticeHandles } from './lattice-handles';
 import { createSelectionModes } from './selection-modes';
-import { installMatrixBar, matrixCheck } from './matrix-bar';
-import { mergeWeightedSelection } from './selection-math';
-import { circleData } from './curve-geometry';
+import { matrixCheck } from './matrix-bar';
 import { createCurveEditor } from './curve-editor';
 import { createPolygonEditor } from './polygon-editor';
-import { NEW_PRIMITIVE_SIZES, primitiveBounds, scaledPrimitiveSizes } from './sdf-primitives';
+import { NEW_PRIMITIVE_SIZES, primitiveBounds } from './sdf-primitives';
 import { createAlignmentControls } from './alignment-controls';
-import { createScreenCut, cutSolidReaches, type CutShape } from './screen-cut';
-import { createSurfaceDraw, createSurfaceRestChoice, surfacePosition } from './surface-draw';
+import { createScreenCut } from './screen-cut';
+import { createSurfaceDraw } from './surface-draw';
 import { leaveIsolationBehind, relinkCopies } from './object-copies';
 import { applyObjectVisibility, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects } from './object-visibility';
 import { createChannels } from './channels';
 import { createPanels } from './panels';
 import { createOptions } from './options';
-import { normalizeRadial } from './radial';
 import { createSnapping } from './snapping';
 import { createPivotEditor } from './pivot-editor';
 import { createSettings } from './settings';
 import { helpersFor, storedCompiledSDF, storedHelpers, storedKeepGrids, storeCompiledSDF, storeHelpers, storeKeepGrids, storedPureSDF, storePureSDF, storedSharperMoving, storeSharperMoving, storedTightVolumes, storeTightVolumes } from './performance-choices';
 import { forgetGrids } from './grid-store';
-import { upgradeNumberInputs } from './number-input';
-import { copiedModels, normalizeScatter } from './scatter';
+import { copiedModels } from './scatter';
 import { createHUD, STANDARD_104 } from './hud';
 import { mouldScale } from './matrix-kept';
 import { DEFAULT_SETTINGS, type EnvironmentSettings } from './settings-math';
-import { patchField } from './field';
 import { isInstance, resolveInstanceSources } from './instances';
-import { defaultShellWall } from './export-selection';
 import { createWireOverlay, loadWire, nextWireDisplay, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
-import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, SDF_OPERATIONS, type SDFShape, type SDFWasm } from './sdf';
+import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, type SDFShape, type SDFWasm } from './sdf';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
@@ -83,12 +76,11 @@ import { watchShaderErrors } from './shader-errors';
 import { createGPUTimer } from './gpu-timer';
 import { deformers } from './sdf-deformation';
 import { createSDFWorker } from './sdf-worker-client';
-import { defaultVolumeSettings, normalizeVolumeSettings, volumeAllowanceMB } from './volume-types';
+import { defaultVolumeSettings } from './volume-types';
 import { softenedSaid, thinShapeSaid } from './thin-shape';
-import { gridCountedAt, gridCounts, heldVolumeGrid, sourceSmoothPieces, storedVolumeSettings, volumeCrisp, volumeDescriptor, volumeSourcePositions } from './volume-source';
+import { gridCountedAt, gridCounts, heldVolumeGrid, volumeCrisp, volumeDescriptor } from './volume-source';
 import { createVolumeTextures, crispKey } from './volume-textures';
-import { cutParts } from './sdf-slice';
-import { setupSDFGuide, updateSDFGuide, colorSDFGuide, disposeSDFGuide, syncSDFGuidesShown, setSDFGuideRelease } from './sdf-guide';
+import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, setSDFGuideRelease } from './sdf-guide';
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { createGeometryResources } from './geometry-resources';
@@ -97,7 +89,7 @@ import { guidesShown, hideGuideObjects, setGuidesShown } from './guides-view';
 import { createProjectSession } from './project-session';
 import { commandKeys, createCommandSearch, type Command } from './command-search';
 import { createMarkingMenu } from './marking-menu';
-import { commandFor, HANDLED_COMMANDS, heldKey, keysFor, matches } from './hotkeys';
+import { commandFor, HANDLED_COMMANDS, heldKey, keysFor } from './hotkeys';
 import { getInterfaceConfig, loadInterfaceConfig } from './interface-config';
 import { createLayoutEditor } from './layout-editor';
 import { createCustomize } from './customize';
@@ -124,6 +116,7 @@ import { createBake } from './main-bake';
 import { createFiles } from './main-files';
 import { createCreate } from './main-create';
 import { createArrange } from './main-arrange';
+import { createMainTools } from './main-tools';
 
 // Whether a display surface draws triangles this frame (visible, not left
 // to the GPU display, with geometry): what the screen-space occlusion sees.
@@ -1280,7 +1273,7 @@ async function main() {
     commitEdit, report, outOfView, modelMaterial, getActiveShading: () => activeShading, getSelected: () => selected, objects, cuttingSDFs, work,
     setSceneBusy, sdf, sdfWorker, arrivingWire, selection, letGo, updateObjectCount, withCurrentGeometry, shadingMaterial, groupUnder,
     getCreatingCurve: () => creatingCurve, setCreatingCurve: value => { creatingCurve = value; }, syncPalette, addObject,
-    getSurfaceDraw: () => surfaceDraw, getCurveEditor: () => curveEditor, getPolygonEditor: () => polygonEditor, chooseDrawShape, placementActive,
+    getSurfaceDraw: () => surfaceDraw, getCurveEditor: () => curveEditor, getPolygonEditor: () => polygonEditor, chooseDrawShape: shape => chooseDrawShape(shape), placementActive,
     getMarkingMenu: () => markingMenu, clipboardEntries, placeCopies,
   });
   // A material's actual matcap as a little sphere; no extra WebGL views.
@@ -1370,469 +1363,28 @@ async function main() {
     tools.sync();
     if (!sliding) commitEdit();
   };
-
-  function changeCylinder(mesh: ModelMesh, patch: Partial<CylinderParameters>) {
-    const before = getCylinderParameters(mesh);
-    if (!before) return;
-    const parameters = normalizeCylinderParameters({ ...before, ...patch });
-    if (JSON.stringify(parameters) === JSON.stringify(before)) return;
-    const previous = sourceGeometry(mesh);
-    mesh.geometry = createCylinderGeometry(wasm, parameters);
-    mesh.userData.cylinder = parameters;
-    // Free GPU buffers, retaining immutable CPU arrays for history and copies.
-    if (previous !== geometries.cylinder) previous.dispose();
-    syncPalette();
-  }
-  cylinderControls = createCylinderControls({
-    onStart: () => history?.begin(),
-    onChange: patch => { const mesh = editableCylinder(); if (mesh) changeCylinder(mesh, patch); },
-    onEnd: commitEdit,
-    isBusy: () => isInteracting() || workplane.placing,
+  // The modelling tools, from the cylinder handles to snapping (main-tools.ts).
+  const { chooseDrawShape } = createMainTools({
+    wasm, geometries, syncPalette, getCylinderControls: () => cylinderControls, setCylinderControls: value => { cylinderControls = value; },
+    beginEdit: () => history?.begin(), getHistory: () => history, editableCylinder, commitEdit, isInteracting, workplane,
+    getCylinderHandles: () => cylinderHandles, setCylinderHandles: value => { cylinderHandles = value; }, renderer, view,
+    isSceneBusy: () => sceneBusy, tools, placementActive, getSelectionModes: () => selectionModes,
+    setSelectionModes: value => { selectionModes = value; }, getLatticeHandles: () => latticeHandles,
+    setLatticeHandles: value => { latticeHandles = value; }, getSelected: () => selected, beginTransform, modifiers, selection, syncPaletteSoon,
+    endTransform, visibleSelected, componentTargets, getCurveEditor: () => curveEditor, setCurveEditor: value => { curveEditor = value; }, addCurve,
+    getCurvePenMark: () => curvePenMark, setCurvePenMark: value => { curvePenMark = value; }, gizmoSuspended, getProjectSession: () => projectSession,
+    outliner, removeObjects, report, getPolygonEditor: () => polygonEditor, setPolygonEditor: value => { polygonEditor = value; },
+    getScreenCut: () => screenCut, setScreenCut: value => { screenCut = value; }, addPolygon, invalidate, cuttingSDFs, objects, finishDrawing,
+    getSurfaceDraw: () => surfaceDraw, setSurfaceDraw: value => { surfaceDraw = value; }, hasActiveGesture, groupUnder, shadingMaterial,
+    getActiveShading: () => activeShading, registerObject, objectNumbers, clipboardEntries, placeCopies, updateObjectCount, display, newSDF,
+    getSpawnScale: () => spawnScale, getAlignmentControls: () => alignmentControls, setAlignmentControls: value => { alignmentControls = value; },
+    withCurrentGeometry, addPanelCut, getMatrixPreview: () => matrixPreview, makeBlocks, sdf, worldBounds, getChannels: () => channels,
+    setChannels: value => { channels = value; }, applyComponents, duplicateForDrag, abandonDuplicate, getObjectOptions: () => objectOptions,
+    setObjectOptions: value => { objectOptions = value; }, meshModifiers, volumesShown, shellShapeBounds, cutSDF, makePanels, makePanelsReady,
+    getPickingInstance: () => pickingInstance, setPickingInstance: value => { pickingInstance = value; }, setScatterTarget, setInstanceSource,
+    getPivotEditor: () => pivotEditor, setPivotEditor: value => { pivotEditor = value; }, getSnapping: () => snapping,
+    setSnapping: value => { snapping = value; }, getEnvironment: () => environment,
   });
-  cylinderHandles = createCylinderHandles(renderer.domElement, () => view.camera,
-    editableCylinder, getCylinderParameters,
-    () => { (document.activeElement as HTMLElement)?.blur(); history?.begin(); },
-    (mesh, patch) => changeCylinder(mesh as ModelMesh, patch),
-    () => { commitEdit(); syncPalette(); },
-    view.setNavigationEnabled, () => !sceneBusy && !tools.interacting && !placementActive() && !selectionModes?.interacting, () => !workplane.placing);
-  latticeHandles = createLatticeHandles(renderer.domElement, () => view.camera,
-    () => selected.length === 1 && selected[0].visible && selected[0].userData.kind === 'lattice' ? selected[0] : null,
-    beginTransform, () => { modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); syncPaletteSoon(); },
-    endTransform, view.setNavigationEnabled,
-    () => !sceneBusy && !tools.interacting && !placementActive() && !selectionModes?.interacting, () => !workplane.placing,
-    () => { const points = latticeHandles?.targets ?? []; tools.setSelected(points.length ? points : visibleSelected()); syncPalette(); });
-
-  function syncComponentTools() { const points = componentTargets(); tools.setSelected(points.length ? points : visibleSelected()); syncPalette(); }
-  curveEditor = createCurveEditor({
-    canvas: renderer.domElement, getCamera: () => view.camera,
-    getSelected: () => selected.length === 1 && selected[0].visible && isCurve(selected[0]) ? selected[0] : null,
-    getWorkplane: () => workplane, onCreate: data => addCurve(data),
-    onStart: beginTransform, onChange: () => { modifiers.update(); tools.sync(); syncPaletteSoon(); }, onEnd: endTransform,
-    onSelectionChange: syncComponentTools,
-    onDrawingChange: (drawing, curve) => {
-      if (drawing) curvePenMark = history?.mark() ?? null;
-      tools.setSuspended(gizmoSuspended()); selectionModes?.setActive(!sceneBusy && !placementActive() && tools.tool === 'select');
-      projectSession?.syncBusy();
-      syncPalette(); outliner.sync(selected);
-      document.querySelector('#add-curve')!.setAttribute('aria-pressed', String(drawing));
-      document.querySelector('#status')!.textContent = drawing ? 'Bézier · Click to add a knot · Drag to pull handles · Enter finishes · Escape ends the pen'
-        : curve ? 'Curve · Select knots or handles · W/E/R transforms selection · Child curves repeat their parent 8 times'
-        : 'Curve cancelled.';
-    },
-    onDiscard: draft => {
-      // Back to where history stood as the pen began; should it no longer
-      // hold that, the draft goes as an edit of its own.
-      const mark = curvePenMark; curvePenMark = null;
-      if (mark !== null && history?.rollback(mark)) syncPalette();
-      else { history?.begin(); selection.select(null); removeObjects([draft as ModelMesh]); commitEdit(); }
-      // (The draft gone and no curve left to edit, by getSelected's test above: the pen made nothing.)
-      if (!(selected.length === 1 && selected[0].visible && isCurve(selected[0]))) report('Curve cancelled.');
-    },
-    setNavigation: view.setNavigationEnabled, canEdit: () => !sceneBusy && !tools.interacting && !workplane.placing && !selectionModes?.interacting && !polygonEditor?.drawing && !screenCut?.active,
-  });
-  polygonEditor = createPolygonEditor({
-    canvas: renderer.domElement, getCamera: () => view.camera,
-    getSelected: () => selected.length === 1 && selected[0].visible && selected[0].userData.kind === 'sdf-polygon' ? selected[0] : null,
-    getWorkplane: () => workplane, onCreate: addPolygon,
-    onStart: beginTransform, onChange: () => { modifiers.update(); tools.sync(); syncPaletteSoon(); }, onEnd: endTransform,
-    onSelectionChange: syncComponentTools, onError: report,
-    onDrawingChange: (drawing, polygon) => {
-      tools.setSuspended(gizmoSuspended());
-      selectionModes?.setActive(!sceneBusy && !placementActive() && tools.tool === 'select');
-      projectSession?.syncBusy();
-      syncPalette(); outliner.sync(selected);
-      document.querySelector('[data-add-sdf="polygon"]')!.setAttribute('aria-pressed', String(drawing));
-      report(drawing ? 'Polygon · Click points · Click the first point or Enter to close · Escape cancels'
-        : polygon ? 'Polygon · Select points or handles · Right-click a point to toggle Bézier handles · Extrusion height and bevel in Options'
-        : 'Polygon cancelled.');
-      invalidate();
-    },
-    setNavigation: view.setNavigationEnabled,
-    canEdit: () => !sceneBusy && !tools.interacting && !workplane.placing && !selectionModes?.interacting && !curveEditor?.drawing && !screenCut?.active,
-  });
-  const cutButtons: Record<CutShape, HTMLButtonElement> = { line: document.querySelector<HTMLButtonElement>('#screen-cut')!,
-    circle: document.querySelector<HTMLButtonElement>('#screen-cut-circle')!, polygon: document.querySelector<HTMLButtonElement>('#screen-cut-polygon')! };
-  const lineCutModels = () => { const cutting = cuttingSDFs(); return objects.filter(mesh => mesh.visible && isSDF(mesh) && !cutting.has(mesh)); };
-  // What a line cut cuts: the selected solids (a selected group stands for
-  // what it holds) when there are any, otherwise every visible solid.
-  const lineCutTargets = () => {
-    const models = lineCutModels(), chosen = new Set(withDescendants(selected, objects));
-    const picked = models.filter(mesh => chosen.has(mesh));
-    return picked.length ? picked : models;
-  };
-  function lineCutBounds(mesh: THREE.Mesh) {
-    mesh.updateWorldMatrix(true, false);
-    const geometry = mesh.geometry.getAttribute('position')?.count ? mesh.geometry : sourceGeometry(mesh);
-    if (!geometry.boundingBox) geometry.computeBoundingBox();
-    const bounds = geometry.boundingBox && !geometry.boundingBox.isEmpty() ? geometry.boundingBox.clone()
-      : mesh.userData.kind === 'sdf-volume' ? new THREE.Box3() : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
-    return bounds.applyMatrix4(mesh.matrixWorld);
-  }
-  // The cut tools (screen-cut.ts): a line (a box takes one side), a circle (a
-  // cylinder through it) or a polygon (a prism through it), drawn on the
-  // screen. They start at once: what they need of the solids is their boxes,
-  // which shapes have without meshes.
-  // Ctrl+Shift held (below) takes the tool out for as long as they are held.
-  const cutHold = { timer: null as ReturnType<typeof setTimeout> | null, held: false };
-  let sliceMode = false;
-  function startCut(shape: CutShape, held = false) {
-    if (screenCut?.active) { if (!held) screenCut.begin(shape); return; }
-    if (isInteracting()) return;
-    workplane.cancel(); finishDrawing(); surfaceDraw?.cancel(); screenCut?.begin(shape, held);
-  }
-  screenCut = createScreenCut({ canvas: renderer.domElement, buttons: cutButtons, getCamera: () => view.camera,
-    getBounds: () => lineCutTargets().reduce((bounds, mesh) => bounds.union(lineCutBounds(mesh)), new THREE.Box3()),
-    canStart: () => !sceneBusy && !hasActiveGesture() && !placementActive(), setNavigation: view.setNavigationEnabled, report,
-    // (The gizmo's own press handler has run by then: tools.ts listens first.)
-    yields: () => tools.interacting, slicing: () => sliceMode,
-    onActiveChange: () => { tools.setSuspended(gizmoSuspended()); selectionModes?.setActive(!sceneBusy && !placementActive() && tools.tool === 'select'); projectSession?.syncBusy(); syncPalette(); outliner.sync(selected); invalidate(); },
-    onCommit: cut => {
-      const name = cut.shape === 'line' ? 'Line cut' : cut.shape === 'circle' ? 'Circle cut' : 'Polygon cut';
-      const reached = (mesh: THREE.Mesh) => {
-        const bounds = lineCutBounds(mesh);
-        if (bounds.isEmpty()) return false;
-        return cut.shape === 'line' ? bounds.intersectsPlane(cut.plane) || cut.plane.distanceToPoint(bounds.getCenter(new THREE.Vector3())) > 0 : cutSolidReaches(cut, bounds);
-      };
-      // (Still held: out again for the next cut, whatever became of this one.)
-      const again = () => { if (cutHold.held) startCut(cut.shape, true); };
-      const affected = lineCutTargets().filter(reached);
-      const target = [...selected].reverse().find(mesh => affected.includes(mesh)) ?? affected[0];
-      if (!target) { report(`${name} · ${cut.shape === 'line' ? 'The line' : 'It'} missed the solids to cut`); again(); return; }
-      // A cutter with a parent cuts only that parent's branch (sdf-scope.ts).
-      // One cut object keeps the cutter beneath it. Several go into a group
-      // with the cutter, as the lattice does: the group they already share
-      // when nothing else in it is in reach, else a new one.
-      const roots = affected.filter(mesh => !affected.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
-      const shared = roots.every(mesh => parentOf(mesh, objects) === parentOf(roots[0], objects)) ? parentOf(roots[0], objects) : null;
-      const reuse = roots.length > 1 && !!shared && isLocator(shared)
-        && withDescendants([shared], objects).every(mesh => !lineCutModels().includes(mesh) || affected.includes(mesh) || !reached(mesh));
-      // A Slice makes two pieces only where what its cutter will cut lies on
-      // each side of it, not where the cut passes all that by within its box.
-      // That is the cut solids with all they hold, or all of the group they
-      // share when the cutter goes in there: every shape there that adds,
-      // isolated out of view or not; a hidden one takes no part.
-      if (sliceMode) {
-        const cutting = cuttingSDFs(), solids = withDescendants(reuse ? [shared!] : roots, objects)
-          .filter(mesh => isSDF(mesh) && !cutting.has(mesh) && !isObjectHidden(mesh, objects));
-        if (!cutParts(wasm as unknown as SDFWasm, solids, objects, cut)) {
-          report(`${name} · ${cut.shape === 'line' ? 'The line' : 'It'} does not cross the solids: nothing to part`); again(); return;
-        }
-      }
-      const keepSelected = selected.filter(mesh => affected.includes(mesh));
-      history?.begin();
-      const parent = roots.length === 1 ? roots[0] : reuse ? shared! : groupUnder(roots);
-      const mesh = new THREE.Mesh(sdfSeed(), shadingMaterial());
-      // Shown, so that it cuts (a hidden cutter takes no part); a hard
-      // cutter's guide draws only while it is selected (sdf-guide.ts).
-      const kind = cut.shape === 'line' ? 'sdf-cube' : cut.kind;
-      mesh.userData = { kind, shading: activeShading, parentId: parent?.uuid ?? null,
-        sdf: { blend: 0, operation: 'subtract', hardCut: true, ...(cut.shape === 'line' ? { width: 2, height: 2, depth: 2 } : cut.sdf) },
-        // (A line's box: its manipulator on the cutting face, within the model's view.)
-        ...(cut.shape === 'line' ? { pivot: { position: [-1, 0, 0], rotation: [0, 0, 0, 1] } } : {}) };
-      mesh.position.copy(cut.position); mesh.quaternion.copy(cut.orientation); mesh.scale.setScalar(cut.shape === 'line' ? cut.size : cut.scale);
-      registerObject(mesh, false, `${name} ${objectNumbers[kind] + 1}`, false);
-      // A slice separates: what was cut is copied whole, cutter and all, and
-      // the copy's cutter keeps what the first removes. Both sides stay, each
-      // a piece of its own, live SDFs as before; what is drawn reaches right
-      // through the form, so they are always apart. The copy stands beside
-      // the original in the hierarchy.
-      // A line's copy is cut by the same box on the line's other side: a hard
-      // cut too, so the two faces are the same plane whatever the form's
-      // blend. A circle's or a polygon's keeps what is inside it (Intersect),
-      // with Hard edge ticked, so the plug is square like its hole and the two
-      // pieces add up to the form (the owner's word, 12 December; unticked,
-      // the plug follows the form's blend and is rounded on a blended
-      // primitive, falling short of its hole).
-      if (sliceMode) {
-        const entries = clipboardEntries([parent]), copies = placeCopies(entries);
-        for (const entry of entries) entry.material.dispose();
-        const piece = copies.find(copy => copy.userData.sourceId === parent.uuid)!, twin = copies.find(copy => copy.userData.sourceId === mesh.uuid)!;
-        if (cut.shape === 'line') {
-          twin.position.copy(mesh.position).addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion), -2 * cut.size);
-          twin.userData.pivot = { position: [1, 0, 0], rotation: [0, 0, 0, 1] };
-        } else twin.userData.sdf = { ...twin.userData.sdf, operation: 'intersect', hardEdge: true };
-        piece.userData.parentId = parent.userData.parentId ?? null;
-        // A Field or lattice beside it that bends what was cut by name bends
-        // its other side too, so that the two still meet (its copy bends the copy).
-        const branch = new Set(withDescendants([parent], objects));
-        for (const object of objects) if (!branch.has(object) && !copies.includes(object)) {
-          const lattice = object.userData.lattice as LatticeData | undefined;
-          if (lattice?.targets?.includes(parent.uuid)) object.userData.lattice = { ...lattice, targets: [...lattice.targets, piece.uuid] };
-          if (object.userData.fieldTargets?.includes(parent.uuid)) object.userData.fieldTargets = [...object.userData.fieldTargets, piece.uuid];
-        }
-        const named = (base: string) => { let candidate = base; for (let n = 2; objects.some(object => object !== piece && object !== twin && object.name === candidate); n++) candidate = `${base} ${n}`; return candidate; };
-        piece.name = named(`${parent.name} · ${cut.shape === 'line' ? 'other side' : 'inside'}`); twin.name = named(`${mesh.name} · ${cut.shape === 'line' ? 'other side' : 'keeps'}`);
-        selection.select(piece); updateObjectCount();
-        modifiers.update(); commitEdit();
-        report(`Slice · ${parent.name} is two pieces now: ${piece.name} is selected, W moves it away · Each keeps its own cutter (Scene list) · Undo joins them again`);
-        again(); return;
-      }
-      selection.select(keepSelected.length ? keepSelected : target); updateObjectCount();
-      modifiers.update(); commitEdit();
-      report(`${name} · Cutter added ${roots.length === 1 ? `beneath ${parent.name}` : reuse ? `to ${parent.name}, with the cut solids` : `to ${parent.name}, a new group holding the cut solids`} · It cuts only there · Select it in the Scene list to move it; its eye turns the cut off`);
-      again();
-    },
-  });
-  for (const shape of ['line', 'circle', 'polygon'] as const) { cutButtons[shape].disabled = false; cutButtons[shape].onclick = () => startCut(shape); }
-  // Slice: a switch for the cut tools. On, a cut separates (onCommit above) instead of removing.
-  const sliceButton = document.querySelector<HTMLButtonElement>('#screen-cut-slice')!;
-  sliceButton.disabled = false;
-  sliceButton.onclick = () => {
-    sliceMode = !sliceMode; sliceButton.setAttribute('aria-pressed', String(sliceMode));
-    // (With a cut tool out, its label on the view says at once what becomes of what is red.)
-    if (screenCut?.active) screenCut.relabel();
-    report(sliceMode ? 'Slice is on · A cut now separates: both sides stay, as two pieces · Pick Line, Circle or Poly cut, or hold Ctrl+Shift' : 'Slice is off · A cut removes again');
-  };
-  // Ctrl+Shift held a moment (not on the way to a chord: Ctrl+Shift+Z) takes
-  // the cut tool out, with the shape it was last out with, until they are
-  // let go; a cut being drawn then is finished first.
-  const typing = () => { const focus = document.activeElement as HTMLElement | null; return !!focus && (focus.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(focus.tagName)); };
-  const dropCutHold = () => {
-    if (cutHold.timer !== null) { clearTimeout(cutHold.timer); cutHold.timer = null; }
-    if (!cutHold.held) return;
-    cutHold.held = false;
-    if (screenCut?.momentary && !screenCut.drawing) screenCut.cancel();
-  };
-  window.addEventListener('keydown', event => {
-    if (event.repeat) return;
-    if ((event.key === 'Control' || event.key === 'Shift') && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey) {
-      if (cutHold.held || cutHold.timer !== null || typing() || screenCut?.active) return;
-      cutHold.timer = setTimeout(() => {
-        cutHold.timer = null;
-        // (Not over another tool that is out: a curve being drawn, a workplane being placed, Draw on surface. Those stay.
-        // Nor while a box that holds the page is open: the keys are its own, as Ctrl+Shift+K being recorded in Hotkeys.)
-        if (typing() || isInteracting() || placementActive() || surfaceDraw?.active || boxHoldsPage()) return;
-        cutHold.held = true; startCut(screenCut?.shape ?? 'line', true);
-      }, 150);
-    } else if (!(screenCut?.active && (event.key === 'Escape' || event.key === ' ' || event.code === 'Space' || event.key === 'Enter' || event.key === 'Backspace'))) dropCutHold();
-  }, true);
-  window.addEventListener('keyup', event => { if (event.key === 'Control' || event.key === 'Shift') dropCutHold(); }, true);
-  window.addEventListener('blur', dropCutHold);
-  // Draw on surface (surface-draw.ts): while its button is on, a press on a
-  // surface puts the shape chosen there, turned to the surface (its +Y the
-  // surface's normal, as the workplane is set), its middle on the surface
-  // (Centre, the default) or its base on it (Base, chosen beside the tool);
-  // the drag from the press sizes it. Beside what it was drawn on in the
-  // hierarchy, so that it joins that form. A shape picked in Create while
-  // the tool is out is the shape drawn, not one more at the origin.
-  let drawShape: SDFShape = 'sphere';
-  const drawButton = document.querySelector<HTMLButtonElement>('#draw-on-surface')!;
-  const drawTiles = () => { for (const tile of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add-sdf]'))) if (tile.dataset.addSdf !== 'polygon') tile.setAttribute('aria-pressed', String(!!surfaceDraw?.active && tile.dataset.addSdf === drawShape)); };
-  const surfaceRest = createSurfaceRestChoice({ container: document.querySelector('#tool-context'), report });
-  const drawHint = () => `Draw on surface · SDF ${drawShape[0].toUpperCase()}${drawShape.slice(1)}${surfaceRest.rest === 'base' ? ' · Base on the surface' : ''} · Press on a surface and drag for its size · A press on nothing turns the view · Create picks another shape · Escape puts the tool away`;
-  function chooseDrawShape(shape: SDFShape) { drawShape = shape; drawTiles(); report(drawHint()); }
-  surfaceDraw = createSurfaceDraw({ canvas: renderer.domElement, button: drawButton, getCamera: () => view.camera,
-    surfaceAt: (x, y) => selection.surfaceAt(x, y),
-    canStart: () => !isInteracting() && !placementActive(), setNavigation: view.setNavigationEnabled, report,
-    onActiveChange: active => { surfaceRest.setShown(active); tools.setSuspended(gizmoSuspended()); drawTiles(); syncPalette(); invalidate(); if (active) report(drawHint()); },
-    place: (frame, size, on) => {
-      const before = [...selected], under = display.model(on) as ModelMesh;
-      history?.begin();
-      const mesh = newSDF(drawShape) as ModelMesh;
-      mesh.userData.parentId = under?.userData.parentId ?? null;
-      // (Base: how far the shape's own box reaches below its middle, at its new size, lifted clear of the surface as it is sized.)
-      const rest = surfaceRest.rest, bottom = rest === 'base' ? primitiveBounds(mesh.userData.kind, mesh.userData.sdf).min.y : 0;
-      // The drag's length is the size as a ball's radius: while it lasts the shape is scaled to it, and as it ends
-      // that scale goes into its sizes (Scale 1, sizes that read true in millimetres).
-      const unit = NEW_PRIMITIVE_SIZES.sphere.radius!, made = { ...mesh.userData.sdf }, shape = drawShape;
-      const sized = (value: number) => {
-        mesh.scale.setScalar(value / unit); mesh.position.copy(surfacePosition(frame, value / unit, bottom, rest)); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate();
-      };
-      mesh.quaternion.copy(frame.orientation); sized(size);
-      registerObject(mesh, false); modifiers.update();
-      return {
-        resize: sized,
-        commit: value => {
-          sized(value ?? unit * spawnScale);
-          // (The panels follow at once: the drag's own sync, while it lasted, showed the scale.)
-          mesh.userData.sdf = { ...made, ...scaledPrimitiveSizes(NEW_PRIMITIVE_SIZES[shape], mesh.scale.x) }; mesh.scale.setScalar(1); mesh.updateMatrixWorld();
-          modifiers.update(); commitEdit(); syncPaletteSoon();
-          report(`${mesh.name} · Drawn on ${under?.name ?? 'the surface'}${value === null ? ' at the usual size (drag for another)' : ''} · Press again for the next · Escape puts the tool away`);
-        },
-        cancel: () => { selection.select(before.filter(mesh => objects.includes(mesh))); removeObjects([mesh]); modifiers.update(); commitEdit(); },
-      };
-    } });
-  drawButton.disabled = false;
-  drawButton.onclick = () => {
-    if (surfaceDraw!.active) { surfaceDraw!.cancel(); report('Draw on surface is off.'); return; }
-    if (isInteracting()) return;
-    workplane.cancel(); finishDrawing(); screenCut?.cancel(); surfaceDraw!.begin();
-  };
-  // A press on the view cube, the lens or Reset view while a tool is out leaves the tool's own line in the footer (view.ts).
-  view.setToolOut(() => placementActive() || !!surfaceDraw?.active);
-  alignmentControls = createAlignmentControls({ getSelected: () => selected, getObjects: () => objects,
-    isBusy: () => isInteracting() || placementActive() || !!componentTargets().length,
-    onStart: () => history?.begin(), onChange: () => { modifiers.update(); tools.sync(); syncPalette(); outliner.sync(selected); }, onEnd: commitEdit, report,
-    withGeometry: action => { void withCurrentGeometry('Align', action, selected); } });
-  document.querySelector<HTMLButtonElement>('#add-curve')!.onclick = () => { if (!isInteracting()) { workplane.cancel(); surfaceDraw?.cancel(); polygonEditor?.finishDrawing(); curveEditor!.beginDrawing(); } };
-  document.querySelector<HTMLButtonElement>('#add-panel-cut')!.onclick = addPanelCut;
-  document.querySelector<HTMLButtonElement>('#add-circle')!.onclick = () => {
-    if (isInteracting()) return;
-    workplane.cancel(); finishDrawing();
-    history?.begin(); addCurve(circleData(), 'circle'); commitEdit();
-  };
-  installMatrixBar(document.querySelector('#tool-context'), () => renderer.domElement.focus({ preventScroll: true }), invalidate,
-    // (Detail changed on the bar: the form is checked again at the new fineness.)
-    () => matrixPreview.detailChanged(),
-    // (The Seams tick: the ribbons are shown or put away, and worked out if the answer on show has none.)
-    () => matrixPreview.seamsChanged(),
-    // (A size of the joggle: the waves are laid and drawn again from the answer on show.)
-    () => matrixPreview.joggleChanged(),
-    // (The Explode slider: the pieces' patches slide off, or are put away at rest.)
-    () => matrixPreview.explodeChanged(),
-    // (The Wall tick: the exploded pieces are drawn as shells, or as skins again.)
-    () => matrixPreview.wallChanged(),
-    // (A size of the buttons: the backs are asked for again at the new size.)
-    () => matrixPreview.buttonsChanged(),
-    // (Make blocks: the blocks or backs on show made solids in the Scene list; pressed again while making, stopped.)
-    () => { void makeBlocks(); });
-  selectionModes = createSelectionModes(renderer.domElement, () => view.camera, {
-    getCandidates: () => {
-      const object = selected.length === 1 && selected[0].visible ? selected[0] : null;
-      if (object?.userData.kind === 'lattice') {
-        object.updateWorldMatrix(true, false);
-        return Array.from({ length: latticeCount(object) }, (_, i) => ({ id: String(i), position: latticePoint(object, i).applyMatrix4(object.matrixWorld) }));
-      }
-      if (object && isCurve(object)) return curveEditor!.candidates();
-      if (object?.userData.kind === 'sdf-polygon') return polygonEditor!.candidates();
-      // A shape drawn without a mesh is found by its own extent.
-      return objects.filter(mesh => mesh.visible).map(mesh => sdf.drawn.has(mesh)
-        ? { id: mesh.uuid, position: new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld), bounds: worldBounds(mesh) } : display.selectionCandidate(mesh));
-    },
-    onSelect: (hits, operation) => {
-      if (sceneBusy) return;
-      const object = selected.length === 1 && selected[0].visible ? selected[0] : null;
-      if (object?.userData.kind === 'lattice') {
-        const current = latticeHandles!.targets.map(point => ({ id: String(point.userData.latticePoint), weight: point.userData.selectionWeight ?? 1 }));
-        const next = mergeWeightedSelection(current, hits, operation);
-        latticeHandles!.selectPoints(next.map(point => Number(point.id)), next.map(point => point.weight));
-      } else if (object && isCurve(object)) {
-        const current = curveEditor!.targets.map(point => ({ id: String(point.userData.curvePoint), weight: point.userData.selectionWeight ?? 1 }));
-        const next = mergeWeightedSelection(current, hits, operation);
-        curveEditor!.selectPoints(next.map(point => point.id), next.map(point => point.weight));
-      } else if (object?.userData.kind === 'sdf-polygon') {
-        const current = polygonEditor!.targets.map(point => ({ id: String(point.userData.polygonPoint), weight: point.userData.selectionWeight ?? 1 }));
-        const next = mergeWeightedSelection(current, hits, operation);
-        polygonEditor!.selectPoints(next.map(point => point.id), next.map(point => point.weight));
-      } else {
-        const next = mergeWeightedSelection(visibleSelected().map(mesh => ({ id: mesh.uuid, weight: 1 })), hits, operation);
-        selection.select(next.map(point => objects.find(mesh => mesh.uuid === point.id)!).filter(Boolean));
-      }
-    },
-    canSelect: () => tools.tool === 'select' && !isInteracting() && !placementActive(),
-    setNavigation: view.setNavigationEnabled,
-  });
-  function cycleSelection() {
-    if (screenCut?.active) screenCut.cancel();
-    if (isInteracting()) return;
-    if (tools.tool === 'select') selectionModes!.cycle();
-    tools.setTool('select');
-    selectionModes!.setActive(!sceneBusy && !placementActive());
-  }
-  document.querySelector<HTMLButtonElement>('[data-tool="select"]')!.onclick = cycleSelection;
-  // (Not typed in a field or a box, nor while a box that holds the page is open, though the focus has fallen from it to
-  // the page, as it does when Hotkeys redraws its rows: that key is the box's.)
-  window.addEventListener('keydown', event => {
-    const target = event.target as HTMLElement;
-    if (!matches(event, 'tool-select') || event.repeat || target.isContentEditable || target.closest('input, select, textarea, dialog') ||
-      boxHoldsPage()) return;
-    event.preventDefault(); event.stopImmediatePropagation(); cycleSelection();
-  }, true);
-  channels = createChannels({ getTargets: () => componentTargets().length ? componentTargets() : selected,
-    getObjects: () => objects, onStart: beginTransform,
-    onChange: () => { applyComponents(); modifiers.update(); tools.sync(); syncPaletteSoon(); }, onEnd: endTransform,
-    isBusy: () => isInteracting() || placementActive(),
-    // Shift+middle-drag on a channel scrubs a copy, as Shift+drag on a handle does.
-    duplicate: () => duplicateForDrag(false),
-    abandonDuplicate: duplicate => abandonDuplicate(duplicate as NonNullable<ReturnType<typeof duplicateForDrag>>) });
-  // Every number field takes arithmetic, units and relative changes.
-  upgradeNumberInputs(document);
-  objectOptions = createOptions({ getSelected: () => selected, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => history?.begin(),
-    onChange: (mesh, patch) => {
-      if (mesh.userData.kind === 'radial') mesh.userData.radial = normalizeRadial({ ...mesh.userData.radial, ...patch });
-      else if (mesh.userData.kind === 'scatter') mesh.userData.scatter = normalizeScatter({ ...mesh.userData.scatter, ...patch });
-      else if (mesh.userData.kind === 'field') mesh.userData.field = patchField(mesh.userData.field, patch);
-      else if (mesh.userData.kind === 'sdf-volume' && Object.keys(patch).some(key => key in mesh.userData.volume || key === 'smooth' || key === 'crisp' || key === 'smoothShading' || key === 'finer')) {
-        // (Smooth, Crisp edges, Smooth shading and Finer where detailed are flags, there only while they are on.)
-        mesh.userData.volume = normalizeVolumeSettings({ ...mesh.userData.volume, ...patch, ...('smooth' in patch ? { smooth: !!patch.smooth } : {}), ...('crisp' in patch ? { crisp: !!patch.crisp } : {}),
-          ...('smoothShading' in patch ? { smoothShading: !!patch.smoothShading } : {}), ...('finer' in patch ? { finer: !!patch.finer } : {}) });
-        // Smooth makes several times the triangles: the allowance is for those converted.
-        if (patch.smooth) mesh.userData.volume.memoryLimitMB = volumeAllowanceMB(volumeSourcePositions(mesh, true).length / 9, mesh.userData.volume.memoryLimitMB);
-      }
-      else if (isSDF(mesh)) {
-        const operation = patch.operation === undefined ? mesh.userData.sdf?.operation : SDF_OPERATIONS[patch.operation];
-        // A Blend set on a cutter is what it asks for: it clears a hard cut, and unticks Hard edge.
-        mesh.userData.sdf = normalizeSDF({ ...mesh.userData.sdf, ...patch, operation,
-          ...(patch.hardEdge !== undefined ? { hardEdge: !!patch.hardEdge } : {}),
-          ...(patch.blend !== undefined ? { hardCut: false, hardEdge: false } : {}) });
-        updateSDFGuide(mesh); colorSDFGuide(mesh, selected.some(object => object === mesh), mesh === selected[selected.length - 1]);
-      }
-      else if (isLocator(mesh) && ['operation', 'blend', 'wall', 'joint', 'key', 'spacing', 'clearance'].some(key => patch[key] !== undefined)) {
-        // A null set to Subtract or Intersect: its SDFs cut as one; set to
-        // Shell: they are hollowed to its wall; set to Panel: a cutting
-        // plane for Make Panels (sdf-scope.ts).
-        const current = mesh.userData.sdf as Record<string, unknown> | undefined;
-        const operation = patch.operation === undefined ? current?.operation as string ?? 'union'
-          : patch.operation === 3 ? 'shell' : patch.operation === 4 ? 'panel' : SDF_OPERATIONS[patch.operation] ?? 'union';
-        if (operation === 'shell') mesh.userData.sdf = normalizeShellSDF({ operation, wall: patch.wall ?? current?.wall }, defaultShellWall(mesh, objects, shellShapeBounds));
-        else if (operation === 'panel') {
-          const { joint, ...sizes } = patch;
-          mesh.userData.sdf = normalizePanelSDF({ ...current, ...sizes, operation, ...(joint !== undefined ? { joint: PANEL_JOINTS[joint] } : {}) },
-            panelDefaults(objects, objects));
-        }
-        else {
-          const blend = THREE.MathUtils.clamp(patch.blend ?? (current?.blend as number | undefined) ?? 0, 0, 1000);
-          mesh.userData.sdf = { blend: Number.isFinite(blend) ? blend : 0, operation };
-        }
-        colorLocator(mesh, selected.some(object => object === mesh), mesh === selected[selected.length - 1]);
-        outliner.sync(selected);
-      }
-      else if (isCurve(mesh)) mesh.userData.curve.copies = THREE.MathUtils.clamp(Math.round(patch.copies), 1, 64);
-      // A new size renumbers the points: the point selection goes back to the cage.
-      else if (mesh.userData.kind === 'lattice' && resizeLattice(mesh, [patch.latticeX, patch.latticeY, patch.latticeZ])) latticeHandles?.clearSelection();
-      updateModifierDisplay(mesh); modifiers.update(); syncPalette();
-    }, onEnd: commitEdit,
-    isBusy: () => isInteracting() || placementActive(),
-    onSlice: cutSDF,
-    onMakePanels: () => { void makePanels(); }, canMakePanels: makePanelsReady,
-    getMeshing: () => ({ ...sdf.meshing, triangles: sdf.triangles, limited: sdf.limited, limitReason: sdf.limitReason, volumeScene: selected.some(mesh => mesh.userData.kind === 'sdf-volume'),
-      drawn: sdf.drawn.size }),
-    onPickInstanceSource: instance => { pickingInstance = pickingInstance ? null : instance as ModelMesh;
-      document.querySelector('#status')!.textContent = !pickingInstance ? ''
-        : instance.userData.kind === 'scatter' ? 'Click the surface to scatter over · Esc cancels' : 'Click the object or group to instance · Esc cancels'; },
-    onClearInstanceSource: instance => instance.userData.kind === 'scatter' ? setScatterTarget(instance as ModelMesh, null) : setInstanceSource(instance as ModelMesh, null),
-    isPickingInstanceSource: () => !!pickingInstance,
-    objectName: id => { const object = objects.find(mesh => mesh.uuid === id); return object ? object.name || object.userData.kind : undefined; },
-    cutterGroup: mesh => {
-      const id = sdfScopeGroups([mesh], objects).get(mesh)?.[0], group = id ? objects.find(object => object.uuid === id) : undefined;
-      return group ? group.name || group.userData.kind : null;
-    },
-    assemblyOf: mesh => {
-      const outermost = sdfAssemblies([mesh], objects).get(mesh)?.[0], node = outermost && objects.find(object => object.uuid === outermost.id);
-      return node ? node.name || 'its group' : null;
-    },
-    assemblyReach: mesh => {
-      const group = sdfAssemblyScope(mesh, objects);
-      return { group: group ? group.name || group.userData.kind : null, shapes: withDescendants([mesh], objects).filter(isSDF).length };
-    },
-    onMeshingChange: patch => {
-      const before = sdf.meshing;
-      sdf.setMeshing(patch);
-      try { localStorage.setItem('esper-sdf-meshing-v1', JSON.stringify(sdf.meshing)); } catch { /* Optional browser preference. */ }
-      // (A project keeps the detail and the decimation, not Fast drag (rust/src/project.rs): a change of either is
-      // saved for recovery as an edit is, or Restore would bring back the one before it. Only once the recovery is
-      // this session's: project-session.ts.)
-      const after = sdf.meshing;
-      if (after.resolution !== before.resolution || after.decimation !== before.decimation) projectSession?.scheduleSettingRecovery();
-      modifiers.update(); syncPalette();
-    } });
-  pivotEditor = createPivotEditor({ getSelected: visibleSelected,
-    canEdit: () => !isInteracting() && !placementActive() && !latticeHandles?.targets.length && !curveEditor?.targets.length && !polygonEditor?.targets.length,
-    onSelectionChange: () => { syncComponentTools(); if (pivotEditor?.editing && (tools.tool === 'select' || tools.tool === 'scale')) tools.setTool('translate'); },
-    onStart: beginTransform, onEnd: endTransform, withGeometry: action => { void withCurrentGeometry('Center pivot', action, selected); } });
-  snapping = createSnapping({ canvas: renderer.domElement, getCamera: () => view.camera,
-    getObjects: () => objects, displaySurface: display.surface, getWorkplane: () => workplane,
-    getMoving: () => pivotEditor?.editing ? [] : withDescendants(selected, objects), getGridSpacing: () => environment.gridSpacing });
   let settingsApplied = false;
   const settings = createSettings({ onChange: applySettings, isBusy: () => isInteracting() || placementActive(),
     orbit: { tumble: () => view.tumble, setTumble: on => view.setTumble(on) }, performance: {
@@ -1869,7 +1421,7 @@ async function main() {
   meshingBusy = () => hasActiveGesture() || sliderDragging();
   inspector = createInspector({ getSelected: () => selected, getTargets: () => componentTargets().length ? componentTargets() : selected,
     isBusy: () => isInteracting() || placementActive(), getTool: () => tools.tool });
-  panelLayout = createPanels(); channels.sync(); objectOptions.sync(); pivotEditor.sync(); inspector.sync();
+  panelLayout = createPanels(); channels!.sync(); objectOptions!.sync(); pivotEditor!.sync(); inspector.sync();
   toolContext = createToolContext({
     getTool: () => tools.tool,
     getTargetLabel: () => {
@@ -2642,11 +2194,11 @@ async function main() {
     selection.update();
     workplane.update(view.camera);
     tools.update();
-    cylinderHandles.update();
-    latticeHandles.update();
-    curveEditor.update();
-    polygonEditor.update();
-    selectionModes.setActive(!sceneBusy && tools.tool === 'select' && !placementActive());
+    cylinderHandles!.update();
+    latticeHandles!.update();
+    curveEditor!.update();
+    polygonEditor!.update();
+    selectionModes!.setActive(!sceneBusy && tools.tool === 'select' && !placementActive());
     toolContext?.sync();
     geometryResources.sync(objects);
     // A moving view may be drawn at a lower resolution; once still, a full frame.

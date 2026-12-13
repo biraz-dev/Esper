@@ -401,7 +401,10 @@ test('Shell with nothing selected and every SDF shape hidden says they are hidde
 // the scene's commands, on a stand-in for the page: each element it looks up
 // is made as it is asked for, once.
 const { createOptions } = await load('options');
-const optionsJS = between('  objectOptions = createOptions({', '  pivotEditor = createPivotEditor(');
+// (main-tools.ts's, with main.ts's setter for the panel and the getters, as main.ts hands them over.)
+const optionsJS = `const setObjectOptions = value => { objectOptions = value; }, beginEdit = () => history?.begin(), getLatticeHandles = () => latticeHandles,
+  getPickingInstance = () => pickingInstance, setPickingInstance = value => { pickingInstance = value; }, getProjectSession = () => projectSession;\n`
+  + between('  setObjectOptions(createOptions({', '  setPivotEditor(createPivotEditor(', 'main-tools.ts');
 function standInPage() {
   class Element {
     constructor() { Object.assign(this, { dataset: {}, style: {}, attributes: {}, hidden: false, disabled: false, textContent: '', value: '', title: '' }); }

@@ -81,7 +81,7 @@ export interface Edits {
 export interface Chosen {
   getSelected(): ModelMesh[];
   visibleSelected(): ModelMesh[];
-  componentTargets(): THREE.Object3D[];
+  componentTargets(): THREE.Mesh[];
 }
 
 /** What is under way. */

@@ -151,7 +151,10 @@ function page(groups = 1, inside = 2, empty = 0) {
     // (main-files.ts's To SDF, given the selection and the edit's start as main.ts hands them over.)
     'const getSelected = () => selected, beginEdit = () => history?.begin();',
     piecePart('main-files.ts', '  document.querySelector<HTMLButtonElement>(\'#convert-volume\')!.onclick = async () => {', '  // What Export STL writes for the selection'),
-    mainPart('  objectOptions = createOptions({', '  pivotEditor = createPivotEditor(')].join('\n');
+    // (main-tools.ts's Options, with main.ts's setter for the panel and the getters, as main.ts hands them over.)
+    `const setObjectOptions = value => { objectOptions = value; }, getLatticeHandles = () => latticeHandles, getPickingInstance = () => pickingInstance,
+      setPickingInstance = value => { pickingInstance = value; }, getProjectSession = () => projectSession;`,
+    piecePart('main-tools.ts', '  setObjectOptions(createOptions({', '  setPivotEditor(createPivotEditor(')].join('\n');
   Object.assign(globalThis, { document, window: { addEventListener() {}, innerWidth: 1200, innerHeight: 800 } });
   // (The selection stands in for selection.ts's, whose select() tells main.ts at once; main.ts's callback then
   // refreshes the panels and the list, as here.)

@@ -30,10 +30,12 @@ const sliceModule = await load('sdf-slice');
 const wasm = (await WebAssembly.instantiate(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).instance.exports;
 
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const between = (from, to) => {
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts holds "${from.trim()}"`);
-  return mainSource.slice(start, end);
+// (`file`: main.ts, or one of the pieces cut out of it, docs/main-ts-split.md.)
+const between = (from, to, file = 'main.ts') => {
+  const source = file === 'main.ts' ? mainSource : readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${file} holds "${from.trim()}"`);
+  return source.slice(start, end);
 };
 const sliceJS = ts.transpileModule([
   between('  function registerObject(', '  // A new object out of view says so'),
@@ -41,7 +43,11 @@ const sliceJS = ts.transpileModule([
   between('  function clipboardEntries(', '  // Registers copies of clipboard-style entries'),
   between('  function placeCopies(', '  function removeObjects('),
   between('  function worldBounds(', '  // Make Panels and Make blocks (main-make.ts).'),
-  between('  const cutButtons: Record<CutShape', '  // Ctrl+Shift held a moment'),
+  // (main.ts's own, as it hands them to main-tools.ts.)
+  `const getSelected = () => selected, beginEdit = () => history?.begin(), getActiveShading = () => activeShading, getProjectSession = () => projectSession,
+    getScreenCut = () => screenCut, setScreenCut = value => { screenCut = value; }, getSelectionModes = () => selectionModes, getSurfaceDraw = () => surfaceDraw,
+    isSceneBusy = () => sceneBusy;`,
+  between('  const cutButtons: Record<CutShape', '  // Ctrl+Shift held a moment', 'main-tools.ts'),
 ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 const OBJECT_KINDS = ['sphere', 'cube', 'cylinder', 'suzanne', 'null', 'stl', 'lattice', 'symmetry', 'curve', 'circle', 'radial', 'field', 'scatter', 'instance',

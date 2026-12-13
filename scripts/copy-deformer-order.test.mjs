@@ -199,7 +199,12 @@ for (const [how, copied] of [['pasted', tools => { tools.copy(); tools.paste(); 
 // screen-slice.test.mjs runs it.
 const sliceJS = transpiled([between('  function cuttingSDFs() {', '  // Escape ends a waiting Pick'), between('  function clipboardEntries(', '  // Registers copies of clipboard-style entries'),
   between('  function placeCopies(', '  function removeObjects('), between('  function worldBounds(', '  // Make Panels and Make blocks (main-make.ts).'),
-  between('  const cutButtons: Record<CutShape', '  // Ctrl+Shift held a moment')].join('\n'));
+  // (main.ts's own, as it hands them to main-tools.ts.)
+  `const getSelected = () => selected, beginEdit = () => history?.begin(), getActiveShading = () => activeShading, getProjectSession = () => projectSession,
+    getScreenCut = () => screenCut, setScreenCut = value => { screenCut = value; }, getSelectionModes = () => selectionModes, getSurfaceDraw = () => surfaceDraw,
+    isSceneBusy = () => sceneBusy;`,
+  between('  const cutButtons: Record<CutShape', '  // Ctrl+Shift held a moment', 'main-tools.ts'),
+].join('\n'));
 /** The page around the cut tools, Slice on, over a scene of `objects`: `cut(start, end)` draws a line between two points of the world (front view). */
 function slicePage(objects) {
   const reports = [], buttons = new Map();
