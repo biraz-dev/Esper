@@ -3026,8 +3026,9 @@ async function main() {
         resize: sized,
         commit: value => {
           sized(value ?? unit * spawnScale);
+          // (The panels follow at once: the drag's own sync, while it lasted, showed the scale.)
           mesh.userData.sdf = { ...made, ...scaledPrimitiveSizes(NEW_PRIMITIVE_SIZES[shape], mesh.scale.x) }; mesh.scale.setScalar(1); mesh.updateMatrixWorld();
-          modifiers.update(); commitEdit();
+          modifiers.update(); commitEdit(); syncPaletteSoon();
           report(`${mesh.name} · Drawn on ${under?.name ?? 'the surface'}${value === null ? ' at the usual size (drag for another)' : ''} · Press again for the next · Escape puts the tool away`);
         },
         cancel: () => { selection.select(before.filter(mesh => objects.includes(mesh))); removeObjects([mesh]); modifiers.update(); commitEdit(); },
