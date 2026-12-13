@@ -28,7 +28,7 @@ function piecePart(file, from, to) {
 }
 
 // The page's selection and a Scatter's (or an instance's) waiting Pick, with Create → SDF shape: main.ts's selection
-// callback, setScatterTarget, registerObject and addSDF. The selection stands in for selection.ts's, whose select()
+// callback, main-create.ts's setScatterTarget, main.ts's registerObject and main-create.ts's addSDF. The selection stands in for selection.ts's, whose select()
 // tells main at once, as this one does.
 function pickingPage() {
   const objects = [], reports = [], keydown = [];
@@ -46,14 +46,17 @@ function pickingPage() {
     window: { addEventListener: (type, listener) => { if (type === 'keydown') keydown.push(listener); } },
     objectNumbers: { 'sdf-sphere': 0 }, isSDF: mesh => String(mesh.userData.kind).startsWith('sdf-'),
     configureAffineBounds() {}, setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, applyObjectVisibility() {},
-    updateObjectCount() {}, frameDisplayed() {}, framedAll() {}, spawnScale: 1, NULL_SIZE: 25, outOfView: () => false,
+    updateObjectCount() {}, frameDisplayed() {}, framedAll() {}, spawnScale: 1, getSpawnScale: () => 1, NULL_SIZE: 25, outOfView: () => false,
     newSDF: shape => { const mesh = new THREE.Mesh(); mesh.userData = { kind: `sdf-${shape}`, sdf: {} }; return mesh; },
   };
   const js = [mainPart('  // Picking an instance\'s source:', '  const outliner = createOutliner('),
-    mainPart('  function setInstanceSource(', '  function addInstance() {'),
+    piecePart('main-create.ts', '  function setInstanceSource(', '  function addInstance() {'),
+    mainPart('  // Escape ends a waiting Pick', '  // An in-app clipboard snapshots'),
     mainPart('  function registerObject(', '  // A new object out of view says so'),
-    mainPart('  function addSDF(shape: SDFShape) {', '  function addPolygon(')].join('\n');
+    piecePart('main-create.ts', '  function addSDF(shape: SDFShape) {', '  function addPolygon(')].join('\n');
   const page = new Function(...Object.keys(dependencies), `let selected = [], history = null, creatingCurve = false;
+    // (As main.ts hands it to main-create.ts.)
+    const beginEdit = () => history?.begin();
     function visibleSelected() { return selected.filter(mesh => mesh.visible); }
     function commitEdit() { history?.commit(); }
     ${js}

@@ -37,7 +37,7 @@ const between = (from, to) => {
 };
 const sliceJS = ts.transpileModule([
   between('  function registerObject(', '  // A new object out of view says so'),
-  between('  function cuttingSDFs() {', '  async function cutSDF() {'),
+  between('  function cuttingSDFs() {', '  // Escape ends a waiting Pick'),
   between('  function clipboardEntries(', '  function copySelection() {'),
   between('  function placeCopies(', '  function pasteSelection() {'),
   between('  function worldBounds(', '  // G: the selection goes into'),

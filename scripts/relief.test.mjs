@@ -145,17 +145,17 @@ test('nothing on the plane gives no relief', () => {
   assert.equal(reliefGeometry([edgeOn], new THREE.Matrix4(), options()), null);
 });
 
-// Emboss by squashing is a private function of main.ts: run the actual one
+// Emboss by squashing is a private function of main-create.ts: run the actual one
 // (as command-readiness.test.mjs runs main's command adapter), without WebGL.
 // The design's meshes stand for SDF shapes; no copies are made of them here.
-const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const squashJS = ts.transpileModule(mainSource.slice(mainSource.indexOf('  function squashEmboss('), mainSource.indexOf('  const reliefDialog =')),
+const createSource = readFileSync(new URL('../src/main-create.ts', import.meta.url), 'utf8');
+const squashJS = ts.transpileModule(createSource.slice(createSource.indexOf('  function squashEmboss('), createSource.indexOf('  const reliefDialog =')),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function squashEmboss(sources, settings = {}) {
   const blocks = [], reports = [];
-  const dependencies = { THREE, selected: sources, objects: sources, withDescendants, isSDF: () => true, isInstance: () => false,
+  const dependencies = { THREE, getSelected: () => sources, objects: sources, withDescendants, isSDF: () => true, isInstance: () => false,
     workplane: { position: new THREE.Vector3(), orientation: new THREE.Quaternion() }, report: text => reports.push(text),
-    withCurrentGeometry: (label, action) => action(), contourPolygons, normalizeSDF, history: null,
+    withCurrentGeometry: (label, action) => action(), contourPolygons, normalizeSDF, beginEdit() {},
     addPolygon(contour, frame) {
       const block = new THREE.Mesh(sdfSeed());
       block.userData = { kind: 'sdf-polygon', sdf: { ...DEFAULT_SDF, contour } };
@@ -227,9 +227,9 @@ async function squashScene(selected, sources, objects, settings) {
   const { reparent } = await load('hierarchy');
   const blocks = [];
   const copyOf = mesh => { const copy = mesh.clone(false); copy.userData = structuredClone(mesh.userData); copy.material = { dispose() {} }; return copy; };
-  const dependencies = { THREE, selected, objects, withDescendants, isSDF, isInstance: () => false,
+  const dependencies = { THREE, getSelected: () => selected, objects, withDescendants, isSDF, isInstance: () => false,
     workplane: { position: new THREE.Vector3(), orientation: new THREE.Quaternion() }, report() {},
-    withCurrentGeometry: (label, action) => action(), contourPolygons, normalizeSDF, history: null,
+    withCurrentGeometry: (label, action) => action(), contourPolygons, normalizeSDF, beginEdit() {},
     addPolygon(contour, frame) {
       const block = new THREE.Mesh(sdfSeed());
       block.userData = { kind: 'sdf-polygon', sdf: { ...DEFAULT_SDF, contour } };

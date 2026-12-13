@@ -98,7 +98,7 @@ test('all non-surface helper kinds are excluded even if they accidentally have m
   assert.equal(isInstanceSource(emptyVolume), true, 'pending or fully cut NanoVDB sources retain their links');
 });
 
-// Add Instance and Alt+Shift+drag (src/main.ts addInstance and instancesForDrag, the actual ones run without
+// Add Instance and Alt+Shift+drag (src/main-create.ts addInstance and src/main.ts instancesForDrag, the actual ones run without
 // WebGL, as relief.test.mjs runs Emboss): a new instance sits on its source, drawn where the source is drawn.
 const { readFileSync } = await import('node:fs');
 const { default: ts } = await import('typescript');
@@ -106,18 +106,20 @@ const { createModifiers } = await load('modifiers');
 const { applyTransform, captureTransform } = await load('group-transform');
 const { createLocatorGeometry } = await load('locator');
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const cut = (from, to) => ts.transpileModule(mainSource.slice(mainSource.indexOf(from), mainSource.indexOf(to)),
+// (`source`: main.ts, or one of the pieces cut out of it, docs/main-ts-split.md.)
+const createSource = readFileSync(new URL('../src/main-create.ts', import.meta.url), 'utf8');
+const cut = (from, to, source = mainSource) => ts.transpileModule(source.slice(source.indexOf(from), source.indexOf(to)),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const instancingJS = cut('  function addInstance() {', '  // An in-app clipboard snapshots')
+const instancingJS = cut('  function addInstance() {', "  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add]'))) {", createSource)
   + cut('  function instancesForDrag() {', '  // A Shift+click on a handle that never moved');
 /** The two commands on a scene of `objects` with `selected` selected, each giving the instances it made once the
  * page has drawn them (the mesh modifiers lend each its source's surface, and the renderer updates the matrices). */
 function instancing(selected, objects) {
   const scene = new THREE.Scene(), modifiers = createModifiers(objects);
   for (const mesh of objects) scene.add(mesh);
-  const dependencies = { THREE, selected, objects, withDescendants, isInstanceSource, createLocatorGeometry,
-    shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', isInteracting: () => false, finishDrawing() {},
-    workplane: { cancel() {}, position: new THREE.Vector3(), orientation: new THREE.Quaternion() }, history: null,
+  const dependencies = { THREE, selected, getSelected: () => selected, objects, withDescendants, isInstanceSource, createLocatorGeometry,
+    shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', getActiveShading: () => 'white', isInteracting: () => false, finishDrawing() {},
+    workplane: { cancel() {}, position: new THREE.Vector3(), orientation: new THREE.Quaternion() }, history: null, beginEdit() {},
     registerObject: mesh => { objects.push(mesh); scene.add(mesh); }, modifiers, syncPalette() {}, commitEdit() {},
     selection: { select() {} }, document: { querySelector: () => ({}) } };
   const commands = new Function(...Object.keys(dependencies), `${instancingJS}; return { addInstance, instancesForDrag };`)(...Object.values(dependencies));

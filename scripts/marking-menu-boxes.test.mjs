@@ -69,10 +69,12 @@ const { createReliefDialog } = await load('relief-dialog');
 // main.ts's own wiring, cut from it: each passage runs with `scope` and gives back what it made (`result`). `wrap`
 // makes a passage that is not a statement of its own into one.
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-function mainPart(from, to, scope, result, wrap = source => source) {
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start + from.length);
-  assert.ok(start >= 0 && end > start, `main.ts still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
-  const js = ts.transpileModule(wrap(mainSource.slice(start, end)), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+// (`file`: main.ts, or one of the pieces cut out of it, docs/main-ts-split.md.)
+function mainPart(from, to, scope, result, wrap = source => source, file = 'main.ts') {
+  const source = file === 'main.ts' ? mainSource : readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf(to, start + from.length);
+  assert.ok(start >= 0 && end > start, `${file} still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
+  const js = ts.transpileModule(wrap(source.slice(start, end)), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   return new Function(...Object.keys(scope), `${js}\nreturn ${result};`)(...Object.values(scope));
 }
 const idle = { isInteracting: () => false, placementActive: () => false, document, renderer: { domElement: canvas } };
@@ -115,7 +117,7 @@ for (const [name, factory, create, onCreate, variable, id] of [
   ['Emboss', 'createReliefDialog', createReliefDialog, 'createRelief', 'reliefDialog', 'relief-dialog'],
 ]) {
   test(`${name}, run over the open marking menu (by a key given to it in Hotkeys), opens nothing; with the menu shut its box opens, as before`, () => {
-    const box = mainPart(`  const ${variable} = ${factory}(`, '\n', { ...idle, [factory]: create, [onCreate]() {}, markingMenu: menu }, variable);
+    const box = mainPart(`  const ${variable} = ${factory}(`, '\n', { ...idle, [factory]: create, [onCreate]() {}, getMarkingMenu: () => menu }, variable, undefined, 'main-create.ts');
     const dialog = made.findLast(e => e.id === id);
     menu.open(600, 450);
     // (What the key runs: the command's run, as main.ts's keys bound to other commands do.)
@@ -154,8 +156,8 @@ test('the marking menu shuts before it runs the item chosen: Contour, Emboss and
   // (Its own key, M: the first menu above has X.)
   const chooser = createMarkingMenu({ getTree: () => tree, getKey: () => 'M', canvas, getCommands: () => commands, canOpen: () => true, restoreFocus() {} });
   const selection = { objectSelection: () => true, selected: [{ name: 'Sphere' }] };
-  const contourDialog = mainPart('  const contourDialog = createContourDialog(', '\n', { ...idle, createContourDialog, createContour() {}, markingMenu: chooser }, 'contourDialog');
-  const reliefDialog = mainPart('  const reliefDialog = createReliefDialog(', '\n', { ...idle, createReliefDialog, createRelief() {}, markingMenu: chooser }, 'reliefDialog');
+  const contourDialog = mainPart('  const contourDialog = createContourDialog(', '\n', { ...idle, createContourDialog, createContour() {}, getMarkingMenu: () => chooser }, 'contourDialog', undefined, 'main-create.ts');
+  const reliefDialog = mainPart('  const reliefDialog = createReliefDialog(', '\n', { ...idle, createReliefDialog, createRelief() {}, getMarkingMenu: () => chooser }, 'reliefDialog', undefined, 'main-create.ts');
   const contourBox = made.findLast(e => e.id === 'contour-dialog'), reliefBox = made.findLast(e => e.id === 'relief-dialog');
   // (Their entries among the scene's commands, which the menu's items run.)
   const entry = text => `const entry = [${text}][0];`;

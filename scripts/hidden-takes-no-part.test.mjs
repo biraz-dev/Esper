@@ -125,16 +125,16 @@ test('Slice with only hidden targets beside its cutter names them, instead of th
   [pot, lid, cutter, third, folder].forEach(object => { object.geometry.dispose(); object.material.dispose(); });
 });
 
-test('Slice (main.ts cutSDF) asks sliceRefusal before it prepares anything, and says its words', () => {
-  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+test('Slice (main-create.ts cutSDF) asks sliceRefusal before it prepares anything, and says its words', () => {
+  const main = readFileSync(new URL('../src/main-create.ts', import.meta.url), 'utf8');
   const start = main.indexOf('  async function cutSDF() {'), end = main.indexOf('sliceSDFAsync(', start);
-  assert.ok(start >= 0 && end > start, 'main.ts still holds cutSDF, which calls sliceSDFAsync');
+  assert.ok(start >= 0 && end > start, 'main-create.ts still holds cutSDF, which calls sliceSDFAsync');
   const before = main.slice(start, end);
-  assert.match(before, /const refusal = sliceRefusal\(selected, objects\);\s*if \(refusal\) \{ report\(`Slice: \$\{refusal\}`\); return; \}/);
+  assert.match(before, /const refusal = sliceRefusal\(getSelected\(\), objects\);\s*if \(refusal\) \{ report\(`Slice: \$\{refusal\}`\); return; \}/);
   assert.ok(before.indexOf('sliceRefusal(') < before.indexOf('workplane.cancel()'), 'refused before the workplane or a drawing is touched');
   // The selected hidden targets left out are named in the line that says the Slice is done, read before the selection moves to the pieces.
   const body = main.slice(start, main.indexOf('\n  }\n', start));
-  assert.match(body, /const leftOut = sliceLeftOut\(selected, objects\);/);
+  assert.match(body, /const leftOut = sliceLeftOut\(getSelected\(\), objects\);/);
   assert.ok(body.indexOf('sliceLeftOut(') < body.indexOf('selection.select('), 'read before the selection changes');
   assert.match(body, /report\(`Slice · Two independent mesh objects created\$\{leftOut \? ` · \$\{leftOut\}` : ''\} · Undo restores the editable SDF sources`\)/);
 });

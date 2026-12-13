@@ -48,10 +48,10 @@ import { createLatticeHandles } from './lattice-handles';
 import { createSelectionModes } from './selection-modes';
 import { installMatrixBar, matrixCheck } from './matrix-bar';
 import { mergeWeightedSelection } from './selection-math';
-import { circleData, type CurveData } from './curve-geometry';
+import { circleData } from './curve-geometry';
 import { createCurveEditor } from './curve-editor';
 import { createPolygonEditor } from './polygon-editor';
-import { NEW_PRIMITIVE_SIZES, primitiveBounds, scaledPrimitiveSizes, type ContourPoint } from './sdf-primitives';
+import { NEW_PRIMITIVE_SIZES, primitiveBounds, scaledPrimitiveSizes } from './sdf-primitives';
 import { createAlignmentControls } from './alignment-controls';
 import { createScreenCut, cutSolidReaches, type CutShape } from './screen-cut';
 import { createSurfaceDraw, createSurfaceRestChoice, surfacePosition } from './surface-draw';
@@ -60,26 +60,20 @@ import { applyObjectVisibility, isObjectHidden, isObjectVisible, setObjectsHidde
 import { createChannels } from './channels';
 import { createPanels } from './panels';
 import { createOptions } from './options';
-import { DEFAULT_RADIAL, normalizeRadial } from './radial';
+import { normalizeRadial } from './radial';
 import { createSnapping } from './snapping';
 import { createPivotEditor } from './pivot-editor';
 import { createSettings } from './settings';
 import { helpersFor, storedCompiledSDF, storedHelpers, storedKeepGrids, storeCompiledSDF, storeHelpers, storeKeepGrids, storedPureSDF, storePureSDF, storedSharperMoving, storeSharperMoving, storedTightVolumes, storeTightVolumes } from './performance-choices';
 import { forgetGrids } from './grid-store';
 import { upgradeNumberInputs } from './number-input';
-import { copiedModels, DEFAULT_SCATTER, normalizeScatter } from './scatter';
-import { contourGeometry, contourPolygons, type ContourOptions } from './contour';
-import { applyTransform, captureTransform } from './group-transform';
-import { createContourDialog } from './contour-dialog';
-import { reliefGeometry, type ReliefOptions } from './relief';
-import { createReliefDialog } from './relief-dialog';
+import { copiedModels, normalizeScatter } from './scatter';
 import { createHUD, STANDARD_104 } from './hud';
 import { mouldScale } from './matrix-kept';
 import { DEFAULT_SETTINGS, type EnvironmentSettings } from './settings-math';
-import { DEFAULT_FIELD, normalizeField, patchField } from './field';
-import { isInstance, isInstanceSource, resolveInstanceSources } from './instances';
+import { patchField } from './field';
+import { isInstance, resolveInstanceSources } from './instances';
 import { defaultShellWall, shellForm } from './export-selection';
-import { modifierFit } from './object-extent';
 import { createWireOverlay, loadWire, nextWireDisplay, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
 import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, sdfSolidBounds, SDF_OPERATIONS, type SDFShape, type SDFWasm } from './sdf';
@@ -94,7 +88,7 @@ import { defaultVolumeSettings, normalizeVolumeSettings, volumeAllowanceMB } fro
 import { softenedSaid, thinShapeSaid } from './thin-shape';
 import { gridCountedAt, gridCounts, heldVolumeGrid, sourceSmoothPieces, storedVolumeSettings, volumeCrisp, volumeDescriptor, volumeSourcePositions } from './volume-source';
 import { createVolumeTextures, crispKey } from './volume-textures';
-import { cutParts, sliceLeftOut, sliceRefusal, sliceSDFAsync, sliceTargets } from './sdf-slice';
+import { cutParts } from './sdf-slice';
 import { setupSDFGuide, updateSDFGuide, colorSDFGuide, disposeSDFGuide, syncSDFGuidesShown, setSDFGuideRelease } from './sdf-guide';
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
@@ -129,6 +123,7 @@ import type { SphereWasm, Work } from './main-context';
 import { createMakeCommands } from './main-make';
 import { createBake } from './main-bake';
 import { createFiles } from './main-files';
+import { createCreate } from './main-create';
 
 // Whether a display surface draws triangles this frame (visible, not left
 // to the GPU display, with geometry): what the screen-space occlusion sees.
@@ -1107,24 +1102,6 @@ async function main() {
     mesh.userData = { kind: `sdf-${shape}`, shading: activeShading, sdf: { ...NEW_SDF, ...NEW_PRIMITIVE_SIZES[shape] } };
     return mesh;
   }
-  function addSDF(shape: SDFShape) {
-    if (isInteracting()) return;
-    finishDrawing(); workplane.cancel(); history?.begin();
-    const mesh = newSDF(shape);
-    // (The size Scale gives new objects with nothing selected goes into its sizes: Scale 1, sizes that read true.)
-    if (spawnScale !== 1) mesh.userData.sdf = { ...mesh.userData.sdf, ...scaledPrimitiveSizes(NEW_PRIMITIVE_SIZES[shape], spawnScale) };
-    mesh.position.copy(workplane.position); mesh.quaternion.copy(workplane.orientation);
-    registerObject(mesh, false); modifiers.update(); commitEdit();
-    report(outOfView(mesh) ? `${mesh.name} is out of view · F frames it`
-      : 'SDF · Move primitives together to merge · Adjust Blend in Options · Buried shapes remain in the Outliner');
-  }
-  function addPolygon(contour: ContourPoint[], frame: { position: THREE.Vector3; orientation: THREE.Quaternion }): ModelMesh {
-    const material = modelMaterial(false);
-    const mesh = new THREE.Mesh(sdfSeed(), material);
-    mesh.userData = { kind: 'sdf-polygon', shading: activeShading, sdf: { ...NEW_SDF, ...NEW_PRIMITIVE_SIZES.polygon, contour } };
-    mesh.position.copy(frame.position); mesh.quaternion.copy(frame.orientation);
-    registerObject(mesh, false); modifiers.update(); return mesh;
-  }
   // A shape's world box for a new shell's wall (defaultShellWall): a shape drawn without a mesh by its own extent.
   function shellShapeBounds(mesh: THREE.Mesh) { return sdf.drawn.has(mesh) ? worldBounds(mesh) : new THREE.Box3().setFromObject(mesh); }
   // SDFs that only cut: cutters, and the shapes inside a null set to
@@ -1134,152 +1111,12 @@ async function main() {
     const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
     return new Set(models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || held.has(mesh)) && !isObjectHidden(mesh, objects)));
   }
-  async function cutSDF() {
-    if (isInteracting() || !selected.length || !selected.every(isSDF)) return;
-    // (A hidden cutter cuts nothing; hidden targets take no part: said, and nothing touched.)
-    const refusal = sliceRefusal(selected, objects); if (refusal) { report(`Slice: ${refusal}`); return; }
-    workplane.cancel(); finishDrawing();
-    const cutter = selected[selected.length - 1];
-    const targets = sliceTargets(selected, objects);
-    // (Selected hidden targets beside shown ones take no part, and the line says so.)
-    const leftOut = sliceLeftOut(selected, objects);
-    const cutting = cuttingSDFs();
-    const constraints = objects.filter(mesh => cutting.has(mesh) && mesh !== cutter && !targets.includes(mesh));
-    work.slicing = true; setSceneBusy(true);
-    report('Slice · Preparing both pieces on the CPU · Escape cancels');
-    try {
-      // Validate and prepare both pieces before changing the live scene.
-      const geometry = await sliceSDFAsync([...targets, ...constraints], cutter, objects, sdf.meshing, sdfWorker, 'slice');
-      const materialSource = targets.find(mesh => !cutting.has(mesh)) ?? targets[0];
-      const pieces = geometry.map((geometry, index) => {
-        const center = geometry.boundingBox!.getCenter(new THREE.Vector3());
-        geometry.translate(-center.x, -center.y, -center.z);
-        const mesh = new THREE.Mesh(geometry, materialSource.material.clone());
-        // Meshes now, so they arrive with their edges on, as any new mesh.
-        setWireDisplay(mesh.material, arrivingWire(materialSource.userData.shading as Shading));
-        mesh.userData = { kind: 'stl', shading: materialSource.userData.shading }; mesh.position.copy(center);
-        mesh.name = `${materialSource.name} · ${index ? 'inside' : 'outside'}`;
-        return mesh;
-      });
-      history?.begin(); selection.select(null);
-      const removed = new Set([...targets, cutter]);
-      for (const mesh of objects) if (!removed.has(mesh) && removed.has(parentOf(mesh, objects) as ModelMesh)) {
-        // Baked helpers remain available at scene root without applying twice.
-        // Model children/linked copies follow the outside piece.
-        mesh.userData.parentId = isModifier(mesh) ? null : pieces[0].uuid;
-      }
-      for (const mesh of removed) {
-        objects.splice(objects.indexOf(mesh), 1); selection.release(mesh); mesh.removeFromParent(); disposeSDFGuide(mesh); letGo(mesh.material);
-      }
-      for (const mesh of pieces) registerObject(mesh, false, mesh.name, false);
-      updateObjectCount();
-      modifiers.update(); selection.select(pieces); commitEdit();
-      report(`Slice · Two independent mesh objects created${leftOut ? ` · ${leftOut}` : ''} · Undo restores the editable SDF sources`);
-    } catch (error) { report((error as Error)?.name === 'AbortError' ? 'Slice cancelled · Original objects preserved'
-      : `Slice: ${error instanceof Error ? error.message : String(error)}`); }
-    finally { work.slicing = false; setSceneBusy(false); }
-  }
-  function addModifier(kind: 'lattice' | 'symmetry' | 'radial' | 'field' | 'scatter') {
-    if (isInteracting() || (kind === 'lattice' && !selected.length)) return;
-    finishDrawing();
-    workplane.cancel();
-    void withCurrentGeometry('Add modifier', () => {
-      const targets = selected.filter(mesh => mesh.userData.kind !== 'lattice' && mesh.userData.kind !== 'field');
-      if (kind === 'lattice' && !targets.length) return;
-      const roots = targets.filter(mesh => !targets.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
-      modifiers.update();
-      history?.begin();
-      const mesh = new THREE.Mesh(createLocatorGeometry(), shadingMaterial());
-      mesh.userData = { kind, shading: activeShading };
-      mesh.quaternion.copy(workplane.orientation);
-      const parent = roots.length && roots.every(object => parentOf(object, objects) === parentOf(roots[0], objects))
-        ? parentOf(roots[0], objects) : null;
-      mesh.userData.parentId = parent?.uuid ?? null;
-      const orientationInverse = new THREE.Matrix4().makeRotationFromQuaternion(mesh.quaternion).invert();
-      // (Each model's own extent, the cutters left out: modifierFit.)
-      const { bounds, blend } = modifierFit(roots, objects, orientationInverse);
-      // A smooth join can bulge past its shapes by a quarter of the blend.
-      if (!bounds.isEmpty()) bounds.expandByScalar(blend / 4);
-      if (bounds.isEmpty()) bounds.setFromCenterAndSize(workplane.position.clone().applyMatrix4(orientationInverse), new THREE.Vector3(50, 50, 50));
-      const size = bounds.getSize(new THREE.Vector3()).max(new THREE.Vector3(2.5, 2.5, 2.5));
-      if (kind === 'lattice' || kind === 'field') {
-        mesh.position.copy(bounds.getCenter(new THREE.Vector3()).applyQuaternion(mesh.quaternion));
-        if (kind === 'lattice') {
-          mesh.scale.copy(size.multiplyScalar(1.04));
-          // It bends its parent's branch: the one selected object, or a new
-          // group holding the selection and the lattice (its siblings).
-          mesh.userData.lattice = { offsets: Array(81).fill(0), targets: null } satisfies LatticeData;
-          if (roots.length > 1) mesh.userData.parentId = groupUnder(roots, 'Lattice group').uuid;
-        } else {
-          mesh.userData.field = normalizeField({ ...DEFAULT_FIELD, radius: Math.max(2.5, size.length() / 2) });
-          mesh.userData.fieldTargets = targets.length <= 1 ? null : roots.map(object => object.uuid);
-        }
-        if (targets.length === 1) mesh.userData.parentId = targets[0].uuid;
-        else if (kind === 'lattice' && roots.length === 1) mesh.userData.parentId = roots[0].uuid;
-      } else {
-        mesh.position.copy(roots.length ? roots.reduce((sum, object) => sum.add(object.position), new THREE.Vector3()).divideScalar(roots.length) : workplane.position);
-        mesh.userData.symmetrySize = Math.max(size.y, size.z) * .6;
-        if (kind === 'radial') mesh.userData.radial = { ...DEFAULT_RADIAL };
-        if (kind === 'scatter') mesh.userData.scatter = { ...DEFAULT_SCATTER };
-      }
-      registerObject(mesh, false);
-      if (kind !== 'lattice' && kind !== 'field' && roots.length) reparent(roots, mesh, objects);
-      modifiers.update();
-      selection.select(mesh);
-      commitEdit();
-      document.querySelector('#status')!.textContent = kind === 'lattice'
-        ? `Lattice${roots.length > 1 ? ' · Grouped with the selection under Lattice group: it bends its siblings' : ''} · Click or Shift-click points · W/E/R transforms selected points · Escape returns to the cage`
-        : kind === 'field' ? 'Field · Assign a transform in Options, then move/rotate/scale its influence sphere'
-        : kind === 'radial' ? 'Radial · Children repeat around local Y · Count and radius are in Options'
-        : kind === 'scatter' ? 'Scatter · Its children are the pieces · Pick the surface to cover in Options (or parent the Scatter to it)'
-        : 'Symmetry · Children use local +X mirrored across YZ · Delete keeps the children';
-    });
-  }
-  function addCurve(data: CurveData, kind: 'curve' | 'circle' = 'curve') {
-    const parent = selected.length === 1 && !isModifier(selected[0]) && !isLocator(selected[0]) ? selected[0] : null;
-    const mesh = new THREE.Mesh(createLocatorGeometry(), shadingMaterial());
-    mesh.userData = { kind, shading: activeShading, parentId: parent?.uuid ?? null, curve: data };
-    mesh.position.copy(workplane.position);
-    mesh.quaternion.copy(workplane.orientation);
-    if (kind === 'circle' && parent) mesh.position.copy(parent.position);
-    creatingCurve = true;
-    try { registerObject(mesh, false); }
-    finally { creatingCurve = false; }
-    modifiers.update();
-    return mesh;
-  }
-  function setInstanceSource(instance: ModelMesh, id: string | null) {
-    history?.begin();
-    if (id) instance.userData.instanceSourceId = id; else delete instance.userData.instanceSourceId;
-    modifiers.update(); syncPalette(); commitEdit();
-    document.querySelector('#status')!.textContent = instance.userData.instanceStatus;
-  }
-  function setScatterTarget(scatter: ModelMesh, id: string | null) {
-    history?.begin();
-    scatter.userData.scatter = normalizeScatter({ ...scatter.userData.scatter, targetId: id });
-    modifiers.update(); syncPalette(); commitEdit();
-  }
   // Escape ends a waiting Pick, but not while a box that holds the page is open (the rename box, which Enter opens for
   // the instance, or Hotkeys): that Escape is the box's, which closes it (or ends the key Hotkeys records), and the Pick
   // waits on.
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && pickingInstance && !boxHoldsPage()) { pickingInstance = null; syncPalette(); event.stopImmediatePropagation(); }
   }, true);
-  function addInstance() {
-    if (isInteracting()) return;
-    workplane.cancel(); finishDrawing(); history?.begin();
-    const source = selected.length === 1 && isInstanceSource(selected[0]) ? selected[0] : null;
-    const mesh = new THREE.Mesh(createLocatorGeometry(), shadingMaterial());
-    mesh.userData = { kind: 'instance', shading: activeShading, parentId: source?.uuid ?? null };
-    mesh.position.copy(source?.position ?? workplane.position);
-    mesh.quaternion.copy(source?.quaternion ?? workplane.orientation);
-    if (source) mesh.scale.copy(source.scale);
-    // A source kept as its exact matrix (a turned shape squashed along another axis, group-transform.ts) is drawn
-    // from that matrix, not its fields: the instance keeps it too, as a duplicate does, so it sits on its source.
-    if (source && !source.matrixAutoUpdate) { mesh.matrixAutoUpdate = false; mesh.matrix.copy(source.matrix); mesh.matrixWorldNeedsUpdate = true; }
-    registerObject(mesh, false); modifiers.update(); syncPalette(); commitEdit();
-    document.querySelector('#status')!.textContent = mesh.userData.instanceStatus;
-  }
   // An in-app clipboard snapshots the object, not its outline/manipulator.
   // Geometry/textures are immutable and shared; transforms/materials are copied.
   let clipboard: ModelMesh[] = [];
@@ -1696,181 +1533,15 @@ async function main() {
     updateObjectCount, commitEdit, work, sdfWorker, sdfDisplayOn: () => sdfDisplayOn(), volumeTextures, sdf, renderer, cuttingSDFs, report, module,
     activeMatcap, scene, invalidate,
   });
-  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add]'))) {
-    button.disabled = false;
-    button.onclick = () => addObject(button.dataset.add as Primitive);
-  }
-  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add-sdf]'))) {
-    button.disabled = false; button.onclick = () => {
-      if (button.dataset.addSdf === 'polygon') {
-        if (isInteracting()) return;
-        workplane.cancel(); surfaceDraw?.cancel(); curveEditor?.finishDrawing(); polygonEditor?.beginDrawing();
-      } else if (surfaceDraw?.active) chooseDrawShape(button.dataset.addSdf as SDFShape);
-      else addSDF(button.dataset.addSdf as SDFShape);
-    };
-  }
-  document.querySelector<HTMLButtonElement>('#add-lattice')!.onclick = () => addModifier('lattice');
-  const symmetryButton = document.querySelector<HTMLButtonElement>('#add-symmetry')!;
-  symmetryButton.disabled = false;
-  symmetryButton.onclick = () => addModifier('symmetry');
-  document.querySelector<HTMLButtonElement>('#add-radial')!.onclick = () => addModifier('radial');
-  document.querySelector<HTMLButtonElement>('#add-field')!.onclick = () => addModifier('field');
-  document.querySelector<HTMLButtonElement>('#add-scatter')!.onclick = () => addModifier('scatter');
-  // Contour: the selection's outline on the workplane, extruded solid or as a
-  // cookie cutter's wall. The originals stay as they are.
-  function createContour(settings: ContourOptions) {
-    const sources = withDescendants(selected, objects).filter(mesh => mesh.visible && !isModifier(mesh) && !isLocator(mesh)
-      && mesh.geometry.getAttribute('position')?.count);
-    if (!sources.length) { report('Contour: select the objects to outline first'); return; }
-    void withCurrentGeometry('Contour', () => {
-      const plane = new THREE.Matrix4().compose(workplane.position, workplane.orientation, new THREE.Vector3(1, 1, 1));
-      const geometry = contourGeometry(sources, plane, settings);
-      if (!geometry) { report('Contour: the selection has no outline on the workplane (seen edge-on, or too large at this detail)'); return; }
-      // The object's origin sits on the plane at the outline's centre.
-      const centre = geometry.boundingBox!.getCenter(new THREE.Vector3()).setY(0);
-      geometry.translate(-centre.x, 0, -centre.z);
-      geometry.computeBoundingBox(); geometry.computeBoundingSphere();
-      const material = modelMaterial();
-      const mesh = new THREE.Mesh(geometry, material) as ModelMesh;
-      mesh.userData = { kind: 'stl', shading: activeShading };
-      mesh.position.copy(centre.applyMatrix4(plane));
-      mesh.quaternion.copy(workplane.orientation);
-      history?.begin();
-      registerObject(mesh, false, settings.mode === 'cutter' ? 'Cookie cutter' : 'Contour');
-      selection.select(mesh);
-      commitEdit();
-      report(`${mesh.name} · ${settings.mode === 'cutter' ? 'Wall' : 'Outline'} of ${sources.length} object${sources.length === 1 ? '' : 's'} on the workplane`);
-    }, selected);
-  }
-  // (Nor over the open marking menu, run by a key given to it in Hotkeys: the menu's own item runs once it has closed.)
-  const contourDialog = createContourDialog({ onCreate: createContour, isBusy: () => isInteracting() || placementActive() || !!markingMenu?.isOpen });
-  // Emboss: a relief of the selection's heights on a plate on the workplane.
-  function createRelief(settings: ReliefOptions) {
-    const sources = withDescendants(selected, objects).filter(mesh => mesh.visible && !isModifier(mesh) && !isLocator(mesh)
-      && mesh.geometry.getAttribute('position')?.count);
-    if (!sources.length) { report('Emboss: select the design to emboss first'); return; }
-    if (settings.method === 'squash') { squashEmboss(settings, sources); return; }
-    void withCurrentGeometry('Emboss', () => {
-      const plane = new THREE.Matrix4().compose(workplane.position, workplane.orientation, new THREE.Vector3(1, 1, 1));
-      const geometry = reliefGeometry(sources, plane, settings);
-      if (!geometry) { report('Emboss: the selection has no area seen from the workplane (seen edge-on, or too large at this detail)'); return; }
-      const centre = geometry.boundingBox!.getCenter(new THREE.Vector3()).setY(0);
-      geometry.translate(-centre.x, 0, -centre.z);
-      geometry.computeBoundingBox(); geometry.computeBoundingSphere();
-      const material = modelMaterial();
-      const mesh = new THREE.Mesh(geometry, material) as ModelMesh;
-      mesh.userData = { kind: 'stl', shading: activeShading };
-      mesh.position.copy(centre.applyMatrix4(plane));
-      mesh.quaternion.copy(workplane.orientation);
-      history?.begin();
-      registerObject(mesh, false, settings.invert ? 'Deboss' : 'Relief');
-      selection.select(mesh);
-      commitEdit();
-      report(`${mesh.name} · ${sources.length} object${sources.length === 1 ? '' : 's'} on the workplane${settings.mirror ? ' · mirrored' : ''}`);
-    }, selected);
-  }
-  // Emboss by squashing: an SDF block of the design's outline, beside the
-  // original, with a copy of the design squashed along the workplane normal
-  // into it: added on top (emboss), or flipped face down and subtracted
-  // (press in). Everything stays live SDF, so every part remains editable.
-  function squashEmboss(settings: ReliefOptions, sources: ModelMesh[]) {
-    const meshes = sources.filter(mesh => !isSDF(mesh) && !isInstance(mesh));
-    if (meshes.length) {
-      report(`Emboss (squashed SDF) needs SDF objects: convert ${meshes.map(mesh => mesh.name).join(', ')} with Convert to SDF, or use the Height map method`);
-      return;
-    }
-    const roots = selected.filter(mesh => !selected.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
-    void withCurrentGeometry('Emboss', () => {
-      const plane = new THREE.Matrix4().compose(workplane.position, workplane.orientation, new THREE.Vector3(1, 1, 1));
-      const toPlane = plane.clone().invert(), point = new THREE.Vector3(), box = new THREE.Box3();
-      for (const mesh of sources) {
-        const position = mesh.geometry.getAttribute('position');
-        mesh.updateWorldMatrix(true, false);
-        const matrix = toPlane.clone().multiply(mesh.matrixWorld);
-        for (let i = 0; i < position.count; i++) box.expandByPoint(point.fromBufferAttribute(position, i).applyMatrix4(matrix));
-      }
-      const height = box.max.y - box.min.y;
-      const { polygons: outlines, dropped } = contourPolygons(sources, plane, settings.margin);
-      // An outline no polygon can follow (at a polygon's 64 points it would
-      // cross itself, or it is over 2000 units across) has no block: make
-      // nothing, rather than part of an emboss or a block that cannot be
-      // drawn or saved.
-      if (dropped) {
-        report('Emboss (squashed SDF): the outline is too intricate or too large for a block (a polygon of 64 points, 2000 units across at most): use the Height map method');
-        return;
-      }
-      if (!outlines.length || !(height > 0)) { report('Emboss: the selection has no area seen from the workplane'); return; }
-      const squash = Math.max(settings.depth, 1e-6) / height;
-      // Beside the original, so the subtraction never touches it.
-      const shift = (box.max.x - box.min.x) + settings.margin * 2 + (box.max.x - box.min.x) * .25;
-      const top = settings.invert ? settings.base + settings.depth : settings.base;
-      history?.begin();
-      // Each block's origin is its own outline's centre, moved beside the
-      // design: its points stay as small as the outline, however far the
-      // design lies from the workplane's origin.
-      const blocks = outlines.map(({ centre, contour }) => {
-        const block = addPolygon(contour, { position: new THREE.Vector3(centre[0] + shift, top / 2, centre[1]).applyMatrix4(plane), orientation: workplane.orientation.clone() });
-        block.userData.sdf = normalizeSDF({ ...block.userData.sdf, height: top, blend: 0 });
-        block.name = 'Emboss block';
-        return block;
-      });
-      // The copy: squashed to the depth (flipped face down to press in), its
-      // base resting a little into the block's top so they join.
-      const entries = clipboardEntries(roots), copies = placeCopies(entries);
-      for (const entry of entries) entry.material.dispose();
-      const overlap = settings.invert ? -settings.depth * .02 : settings.depth * .05;
-      // In the plane's frame: squash (flipped to press in) from the design's
-      // base, mirror about its own centre, then set it on the block beside it.
-      const centre = (box.min.x + box.max.x) / 2;
-      const local = new THREE.Matrix4().makeTranslation(shift, top - overlap, 0);
-      if (settings.mirror) local.multiply(new THREE.Matrix4().makeTranslation(centre, 0, 0))
-        .multiply(new THREE.Matrix4().makeScale(-1, 1, 1)).multiply(new THREE.Matrix4().makeTranslation(-centre, 0, 0));
-      local.multiply(new THREE.Matrix4().makeScale(1, settings.invert ? -squash : squash, 1))
-        .multiply(new THREE.Matrix4().makeTranslation(0, -box.min.y, 0));
-      const delta = plane.clone().multiply(local).multiply(toPlane);
-      // A blend wider than the relief would round it away.
-      const blend = settings.depth * .25;
-      // Pressed in, a copied group (a null) cuts as one, set to Subtract: the
-      // shapes in it keep their own settings. Shapes set to Subtract under a
-      // plain group would cut only inside that group, never the block.
-      // (A shell or a panel cut keeps its own setting, and its shapes are set to Subtract as before.)
-      const byId = new Map(copies.map(copy => [copy.uuid, copy]));
-      const cutsAsOne = (copy: ModelMesh) => copy.userData.kind === 'null' && [undefined, 'union', 'subtract'].includes(copy.userData.sdf?.operation);
-      const inCopiedGroup = (copy: ModelMesh) => {
-        for (let above = byId.get(copy.userData.parentId); above; above = byId.get(above.userData.parentId)) if (cutsAsOne(above)) return true;
-        return false;
-      };
-      for (const copy of copies) {
-        applyTransform(captureTransform(copy), delta);
-        const grouped = settings.invert && inCopiedGroup(copy);
-        if (settings.invert && cutsAsOne(copy) && !grouped) copy.userData.sdf = { ...copy.userData.sdf, blend: 0, operation: 'subtract' };
-        if (!isSDF(copy)) continue;
-        const sdf = normalizeSDF(copy.userData.sdf);
-        copy.userData.sdf = normalizeSDF({ ...sdf, blend: Math.min(sdf.blend, blend), ...(settings.invert && !grouped ? { operation: 'subtract' as const, blend: 0 } : {}) });
-      }
-      const copyRoots = copies.filter(copy => !copies.some(other => other.uuid === copy.userData.parentId));
-      // Pressed in, one emboss: the other outlines' blocks sit under the
-      // first, with the copy, so what is pressed in cuts every block, not
-      // only the first. (Raised, the blocks stay as they were.)
-      if (settings.invert) reparent(blocks.slice(1), blocks[0], objects);
-      reparent(copyRoots, blocks[0], objects);
-      modifiers.update();
-      selection.select(blocks);
-      commitEdit();
-      report(`Emboss · ${settings.invert ? 'Pressed into' : 'Raised on'} a block of the outline${settings.mirror ? ' · mirrored' : ''} · All parts stay editable SDF`);
-    }, selected);
-  }
-  // (Nor over the open marking menu, as Contour.)
-  const reliefDialog = createReliefDialog({ onCreate: createRelief, isBusy: () => isInteracting() || placementActive() || !!markingMenu?.isOpen });
-  document.querySelector<HTMLButtonElement>('#add-relief')!.onclick = () => {
-    if (!selected.length) { report('Emboss: select the design to emboss first'); return; }
-    reliefDialog.open();
-  };
-  document.querySelector<HTMLButtonElement>('#add-contour')!.onclick = () => {
-    if (!selected.length) { report('Contour: select the objects to outline first'); return; }
-    contourDialog.open();
-  };
-  document.querySelector<HTMLButtonElement>('#add-instance')!.onclick = addInstance;
+  // Create: shapes, modifiers, curves, instances, Slice, Contour, Emboss and the Create buttons (main-create.ts).
+  const { setScatterTarget, setInstanceSource, addCurve, addPolygon, cutSDF, reliefDialog, contourDialog } = createCreate({
+    isInteracting, finishDrawing, workplane, beginEdit: () => history?.begin(), newSDF, getSpawnScale: () => spawnScale, registerObject, modifiers,
+    commitEdit, report, outOfView, modelMaterial, getActiveShading: () => activeShading, getSelected: () => selected, objects, cuttingSDFs, work,
+    setSceneBusy, sdf, sdfWorker, arrivingWire, selection, letGo, updateObjectCount, withCurrentGeometry, shadingMaterial, groupUnder,
+    getCreatingCurve: () => creatingCurve, setCreatingCurve: value => { creatingCurve = value; }, syncPalette, addObject,
+    getSurfaceDraw: () => surfaceDraw, getCurveEditor: () => curveEditor, getPolygonEditor: () => polygonEditor, chooseDrawShape, placementActive,
+    getMarkingMenu: () => markingMenu, clipboardEntries, placeCopies,
+  });
   // A material's actual matcap as a little sphere; no extra WebGL views.
   const matcapSwatches = new Map<HTMLCanvasElement, Matcap>();
   function drawSwatch(icon: HTMLCanvasElement, shading: Matcap) {

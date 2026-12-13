@@ -43,6 +43,9 @@ export interface Work {
   cancelFileRead: (() => void) | undefined;
 }
 
+/** What the Create buttons for meshes and nulls add (main.ts's `geometries`). */
+export type Primitive = 'sphere' | 'cube' | 'cylinder' | 'suzanne' | 'null';
+
 /** Undo's record of the scene (history.ts), as main.ts makes it. */
 export type History = ReturnType<typeof createHistory<unknown>>;
 

@@ -40,17 +40,22 @@ const { sliceLeftOut, sliceRefusal, sliceTargets } = await load('sdf-slice');
 const { sdfAssemblies } = await load('sdf-scope');
 
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-function between(from, to) {
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
-  return ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+// (`file`: main.ts, or one of the pieces cut out of it, docs/main-ts-split.md.)
+function between(from, to, file = 'main.ts') {
+  const source = file === 'main.ts' ? mainSource : readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${file} still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
+  return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
-// main.ts's own passages, as they are: the looks a model takes, the scene kept and made again, the Slice command,
+// main.ts's own passages (and main-create.ts's Slice), as they are: the looks a model takes, the scene kept and made again, the Slice command,
 // Delete, a glaze, and the material buttons.
 const pageJS = [
   between('  function shadingModels() {', '  // Only meshes have triangles worth showing'),
   between('  const arrivingWire = (shading: Shading)', '  /** A new material in a shading'),
-  between('  function cuttingSDFs() {', '  function addModifier('),
+  between('  function cuttingSDFs() {', '  // Escape ends a waiting Pick'),
+  // (main-create.ts's Slice, given the selection and the edit's start as main.ts hands them over.)
+  'const getSelected = () => selected, beginEdit = () => history?.begin();',
+  between('  async function cutSDF() {', '  function addModifier(', 'main-create.ts'),
   between('  const shadingMaterial = (shading: Shading = activeShading', '  /** The matcap new models show'),
   between('  const pruneCeramics = () =>', '  /**\n   * Shows a ceramic on the selected models'),
   between('  function applyCeramic(', '  /** A new model\'s material:'),

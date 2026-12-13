@@ -38,10 +38,12 @@ const wasmBytes = readFileSync(new URL('../src/generated/sphere.wasm', import.me
 const wasm = (await WebAssembly.instantiate(wasmBytes)).instance.exports, nano = createVolumeKernel(await instantiateVolumeKernel(wasmBytes));
 
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const between = (from, to) => {
-  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main.ts holds "${from.trim()}"`);
-  return mainSource.slice(start, end);
+// (`file`: main.ts, or one of the pieces cut out of it, docs/main-ts-split.md.)
+const between = (from, to, file = 'main.ts') => {
+  const source = file === 'main.ts' ? mainSource : readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${file} holds "${from.trim()}"`);
+  return source.slice(start, end);
 };
 const transpiled = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const registerJS = transpiled(between('  function registerObject(', '  // A new object out of view says so'));
@@ -191,7 +193,7 @@ for (const [how, copied] of [['pasted', tools => { tools.copy(); tools.paste(); 
 
 // A Slice copies what it cuts whole, cutter and all: its other side is such a copy. The cut tools' own code, as
 // screen-slice.test.mjs runs it.
-const sliceJS = transpiled([between('  function cuttingSDFs() {', '  async function cutSDF() {'), between('  function clipboardEntries(', '  function copySelection() {'),
+const sliceJS = transpiled([between('  function cuttingSDFs() {', '  // Escape ends a waiting Pick'), between('  function clipboardEntries(', '  function copySelection() {'),
   between('  function placeCopies(', '  function pasteSelection() {'), between('  function worldBounds(', '  // G: the selection goes into'),
   between('  const cutButtons: Record<CutShape', '  // Ctrl+Shift held a moment')].join('\n'));
 /** The page around the cut tools, Slice on, over a scene of `objects`: `cut(start, end)` draws a line between two points of the world (front view). */
@@ -242,9 +244,9 @@ test('a Slice through two balls of a group, the group bent by a Field and one ba
   });
 });
 
-// Emboss (squashed) copies the design and squashes the copy onto a block: main.ts's own, as relief.test.mjs runs it,
+// Emboss (squashed) copies the design and squashes the copy onto a block: main-create.ts's own, as relief.test.mjs runs it,
 // here with the page's own copying. (The squash itself is left out: the copy stays where its original stands.)
-const squashJS = transpiled(between('  function squashEmboss(', '  const reliefDialog ='));
+const squashJS = transpiled(between('  function squashEmboss(', '  const reliefDialog =', 'main-create.ts'));
 test('Emboss\'s copy of a design of groups in groups is bent in the order the design is', () => {
   seeded(11, () => {
     const { set, ball, objects } = nested('inner'), originals = [...objects], blocks = [], reports = [];
@@ -261,6 +263,8 @@ test('Emboss\'s copy of a design of groups in groups is bent in the order the de
     new Function(...Object.keys(dependencies), `
       let selected = [], clipboard = [];
       const selection = { select(chosen) { selected = !chosen ? [] : Array.isArray(chosen) ? [...chosen] : [chosen]; }, release() {} };
+      // (As main.ts hands them to main-create.ts.)
+      const getSelected = () => selected, beginEdit = () => history?.begin();
       ${registerJS}
       ${entriesJS}
       ${placeJS}
