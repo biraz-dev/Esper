@@ -1564,6 +1564,8 @@ test('a converted mesh blended into a sphere by a wide blend draws no seam where
   await pure(page, true); await deselect();
   // (Its textures are built in a worker: drawn once they arrive.)
   await expect.poll(() => previews(page), { timeout: 60_000, message: 'drawn on the GPU' }).toBe('1');
+  // (And from her own near texture, which holds exact distances a quarter of the blend out from her, volume-texture.ts widen.)
+  await expect.poll(() => page.locator('#viewport').getAttribute('data-volume-wide'), { timeout: 120_000, message: 'from her widened near texture' }).toBe('1');
   await idle(page);
   const drawn = await canvas(page).screenshot();
   await pure(page, false);

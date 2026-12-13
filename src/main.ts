@@ -1934,6 +1934,10 @@ async function main() {
     // (How many converted meshes are drawn from their own textures with Crisp edges, two values a texel: for tests.)
     const crispDrawn = String([...volumesShown.values()].filter(shown => shown.own && shown.volume.crisp).length);
     if (viewport.dataset.volumeCrisp !== crispDrawn) viewport.dataset.volumeCrisp = crispDrawn;
+    // (And how many from their own near textures widened past their band for a group's wide blends,
+    // volume-texture.ts widen: for tests.)
+    const wideDrawn = String([...volumesShown.values()].filter(shown => shown.own && shown.volume.reach).length);
+    if (viewport.dataset.volumeWide !== wideDrawn) viewport.dataset.volumeWide = wideDrawn;
     // (How many converted meshes are shaded smooth by the graphics card, their Smooth shading tick: for tests.)
     let smoothCount = 0;
     for (const group of previewed) for (let i = 0; i < group.count; i++) if (group.head[i * 4] >= 6 && group.sizes[i * 4 + 1] > .5) smoothCount++;
