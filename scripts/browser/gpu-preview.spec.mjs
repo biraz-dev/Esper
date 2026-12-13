@@ -1575,8 +1575,12 @@ test('a converted mesh blended into a sphere by a wide blend draws no seam where
   console.log('a blended Suzanne', JSON.stringify({ form, lines, clump }));
   expect(form, 'the form fills part of the view').toBeGreaterThan(50_000);
   // (Measured here: the step drew 154 such pixels, 92 of them in one line across her forehead; drawn across
-  // gradually, 35, in clumps of 10 at most, along the guides and her eyelids, which the mesh draws a pixel off.)
+  // gradually, 35, in clumps of 10 at most; with her near texture holding exact distances a quarter of the
+  // blend out (volume-texture.ts widen), where her far texture reads a crease above her brow low and marked it
+  // (seen from the owner's own view: 14 such pixels there, none after), 18, in clumps of 5 at most, along the
+  // guides and her eyelids, which the mesh draws a pixel off.)
   expect(clump, 'no seam: nothing but stray pixels stands off the surface').toBeLessThanOrEqual(16);
+  expect(lines, 'and no mark above her brow').toBeLessThanOrEqual(24);
 });
 
 // Two pictures of one view, pixel by pixel: how many pixels show the form (lit, in either), how many are

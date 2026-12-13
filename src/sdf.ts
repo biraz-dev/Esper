@@ -701,8 +701,10 @@ function volumeLacks(meshes: THREE.Mesh[], objects: THREE.Mesh[]): string {
  * alone meets none, whatever its own; and its own counts though only hard
  * cutters meet it, which errs toward the gradual hand-over), and the grouped
  * cutters' (their assemblies'). The walls are the shells' over it (its own,
- * and its groups'). Where its own Field or Lattice stretches it, its own
- * units are stretched too: that is not counted. The textures reach at least
+ * and its groups'); a converted mesh that cuts, in a group nested under a
+ * Shell, is not counted under that Shell's wall, though the shell's inner
+ * skin lies that far from its cut face (a known gap, left as it was). Where its own Field or
+ * Lattice stretches it, its own units are stretched too: that is not counted. The textures reach at least
  * as far as they always did (every blend of the group, and every wall), so
  * that a form whose reach is the same builds the textures it always built. */
 function volumeReach(group: Shape[], entry: Shape): { surface: number; textures: number; near: [number, number] } {
