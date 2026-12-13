@@ -2911,9 +2911,11 @@ async function main() {
       // the original in the hierarchy.
       // A line's copy is cut by the same box on the line's other side: a hard
       // cut too, so the two faces are the same plane whatever the form's
-      // blend. A circle's or a polygon's keeps what is inside it (Intersect,
-      // which follows the form's blend: square on a converted mesh, whose
-      // blend is none, rounded on a blended primitive).
+      // blend. A circle's or a polygon's keeps what is inside it (Intersect),
+      // with Hard edge ticked, so the plug is square like its hole and the two
+      // pieces add up to the form (the owner's word, 12 December; unticked,
+      // the plug follows the form's blend and is rounded on a blended
+      // primitive, falling short of its hole).
       if (sliceMode) {
         const entries = clipboardEntries([parent]), copies = placeCopies(entries);
         for (const entry of entries) entry.material.dispose();
@@ -2921,7 +2923,7 @@ async function main() {
         if (cut.shape === 'line') {
           twin.position.copy(mesh.position).addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion), -2 * cut.size);
           twin.userData.pivot = { position: [1, 0, 0], rotation: [0, 0, 0, 1] };
-        } else twin.userData.sdf = { ...twin.userData.sdf, operation: 'intersect' };
+        } else twin.userData.sdf = { ...twin.userData.sdf, operation: 'intersect', hardEdge: true };
         piece.userData.parentId = parent.userData.parentId ?? null;
         // A Field or lattice beside it that bends what was cut by name bends
         // its other side too, so that the two still meet (its copy bends the copy).

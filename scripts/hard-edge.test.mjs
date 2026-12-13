@@ -217,3 +217,7 @@ test('in the Inspector, Hard edge ticks and unticks a cutter; a Blend set on it 
   options.onChange(keeps, { operation: SDF_OPERATIONS.indexOf('intersect') });
   assert.equal('hardEdge' in keeps.userData.sdf, false);
 });
+
+test('a new Circle or Poly slice ticks Hard edge on its plug cutter (the owner\'s word, 12 December); a line\'s copy is unchanged', () => {
+  assert.match(mainSource, /\} else twin\.userData\.sdf = \{ \.\.\.twin\.userData\.sdf, operation: 'intersect', hardEdge: true \};/);
+});
