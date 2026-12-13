@@ -6,10 +6,11 @@ import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
 
 // The wall a new Shell starts with (src/export-selection.ts defaultShellWall;
-// main.ts: Shell, and a null set to Shell in the Inspector): a twentieth of
-// the smallest side of the shapes that add to the form it holds. A shape in a
-// null set to Subtract or Intersect below it is set to Add too, but it only
-// bites.
+// main-arrange.ts: Shell, and main-tools.ts: a null set to Shell in the
+// Inspector): what the one rule gives (src/hollower.ts defaultWall, tested in
+// starting-wall.test.mjs) for the smallest side of the shapes that add to the
+// form it holds. A shape in a null set to Subtract or Intersect below it is
+// set to Add too, but it only bites.
 const { defaultShellWall, shellForm } = await load('export-selection');
 const { sdfSeed, isSDF, normalizeSDF, sdfAddingParts, SDF_OPERATIONS } = await load('sdf');
 const { primitiveBounds } = await load('sdf-primitives');
