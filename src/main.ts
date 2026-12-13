@@ -60,7 +60,7 @@ import { createPolygonEditor } from './polygon-editor';
 import { primitiveBounds, type ContourPoint } from './sdf-primitives';
 import { createAlignmentControls } from './alignment-controls';
 import { createScreenCut, cutSolidReaches, type CutShape } from './screen-cut';
-import { createSurfaceDraw } from './surface-draw';
+import { createSurfaceDraw, createSurfaceRestChoice, surfacePosition } from './surface-draw';
 import { leaveIsolationBehind, relinkCopies } from './object-copies';
 import { applyObjectVisibility, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects, isolateSelection, showAll, exitIsolation } from './object-visibility';
 import { createChannels } from './channels';
@@ -2976,27 +2976,33 @@ async function main() {
   window.addEventListener('blur', dropCutHold);
   // Draw on surface (surface-draw.ts): while its button is on, a press on a
   // surface puts the shape chosen there, turned to the surface (its +Y the
-  // surface's normal, as the workplane is set), its middle on the surface;
+  // surface's normal, as the workplane is set), its middle on the surface
+  // (Centre, the default) or its base on it (Base, chosen beside the tool);
   // the drag from the press sizes it. Beside what it was drawn on in the
   // hierarchy, so that it joins that form. A shape picked in Create while
   // the tool is out is the shape drawn, not one more at the origin.
   let drawShape: SDFShape = 'sphere';
   const drawButton = document.querySelector<HTMLButtonElement>('#draw-on-surface')!;
   const drawTiles = () => { for (const tile of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add-sdf]'))) if (tile.dataset.addSdf !== 'polygon') tile.setAttribute('aria-pressed', String(!!surfaceDraw?.active && tile.dataset.addSdf === drawShape)); };
-  const drawHint = () => `Draw on surface · SDF ${drawShape[0].toUpperCase()}${drawShape.slice(1)} · Press on a surface and drag for its size · A press on nothing turns the view · Create picks another shape · Escape puts the tool away`;
+  const surfaceRest = createSurfaceRestChoice({ container: document.querySelector('#tool-context'), report });
+  const drawHint = () => `Draw on surface · SDF ${drawShape[0].toUpperCase()}${drawShape.slice(1)}${surfaceRest.rest === 'base' ? ' · Base on the surface' : ''} · Press on a surface and drag for its size · A press on nothing turns the view · Create picks another shape · Escape puts the tool away`;
   function chooseDrawShape(shape: SDFShape) { drawShape = shape; drawTiles(); report(drawHint()); }
   surfaceDraw = createSurfaceDraw({ canvas: renderer.domElement, button: drawButton, getCamera: () => view.camera,
     surfaceAt: (x, y) => selection.surfaceAt(x, y),
     canStart: () => !isInteracting() && !placementActive(), setNavigation: view.setNavigationEnabled, report,
-    onActiveChange: active => { tools.setSuspended(gizmoSuspended()); drawTiles(); syncPalette(); invalidate(); if (active) report(drawHint()); },
+    onActiveChange: active => { surfaceRest.setShown(active); tools.setSuspended(gizmoSuspended()); drawTiles(); syncPalette(); invalidate(); if (active) report(drawHint()); },
     place: (frame, size, on) => {
       const before = [...selected], under = display.model(on) as ModelMesh;
       history?.begin();
       const mesh = newSDF(drawShape) as ModelMesh;
       mesh.userData.parentId = under?.userData.parentId ?? null;
-      mesh.position.copy(frame.position); mesh.quaternion.copy(frame.orientation); mesh.scale.setScalar(size);
+      // (Base: how far the shape's own box reaches below its middle, at size 1, lifted clear of the surface as it is sized.)
+      const rest = surfaceRest.rest, bottom = rest === 'base' ? primitiveBounds(mesh.userData.kind, mesh.userData.sdf).min.y : 0;
+      mesh.position.copy(surfacePosition(frame, size, bottom, rest)); mesh.quaternion.copy(frame.orientation); mesh.scale.setScalar(size);
       registerObject(mesh, false); modifiers.update();
-      const sized = (value: number) => { mesh.scale.setScalar(value); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate(); };
+      const sized = (value: number) => {
+        mesh.scale.setScalar(value); mesh.position.copy(surfacePosition(frame, value, bottom, rest)); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate();
+      };
       return {
         resize: sized,
         commit: value => {

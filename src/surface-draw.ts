@@ -15,6 +15,65 @@ export type SurfaceDrawn = {
   cancel(): void;
 };
 
+/** How a shape drawn on a surface sits there: its middle on the surface,
+ * half sunk in (Centre, as it always has, and the default), or standing on
+ * it (Base). */
+export type SurfaceRest = 'centre' | 'base';
+/** Where the choice is kept between visits. */
+export const SURFACE_REST_KEY = 'esper-surface-draw-rest-v1';
+
+/** Where a shape of `size` drawn at `frame` stands. Centre: at the press.
+ * Base: lifted along the surface's normal, which is the shape's own +Y (the
+ * frame turns it so), by as much as its own box reaches below its middle,
+ * `bottom` (the box's least y at size 1, negative), so the lowest side of
+ * that box touches the surface: a ball on its bottom, a box or a cylinder
+ * on a flat face, a cone on its round base, a ring lying flat. */
+export function surfacePosition(frame: SurfaceFrame, size: number, bottom: number, rest: SurfaceRest): THREE.Vector3 {
+  const position = frame.position.clone();
+  if (rest !== 'base' || !Number.isFinite(bottom)) return position;
+  return position.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(frame.orientation), -bottom * size);
+}
+
+type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void };
+
+/** The Centre / Base choice beside the tool, in `container` (the view's
+ * tool bar), shown only while the tool is out (setShown) and remembered in
+ * `storage` (the browser's, where it may be had). */
+export function createSurfaceRestChoice(options: { container: Element | null; report: (message: string) => void; storage?: Storage | null }) {
+  const storage = options.storage !== undefined ? options.storage : (() => { try { return localStorage; } catch { return null; } })();
+  let rest: SurfaceRest = 'centre';
+  try { if (storage?.getItem(SURFACE_REST_KEY) === 'base') rest = 'base'; } catch { /* (No storage: Centre.) */ }
+  const group = document.createElement('div');
+  group.id = 'surface-draw-rest'; group.className = 'surface-draw-rest';
+  group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How a shape drawn on a surface sits there');
+  group.hidden = true;
+  const label = document.createElement('span'); label.className = 'tool-target'; label.textContent = 'On surface';
+  const made = new Map<SurfaceRest, HTMLButtonElement>();
+  for (const [value, text, title, said] of [
+    ['centre', 'Centre', 'Centre · Each shape drawn has its middle on the surface, half sunk in',
+      'Draw on surface · Centre: each shape drawn has its middle on the surface, half sunk in'],
+    ['base', 'Base', 'Base · Each shape drawn sits on the surface, its base touching it',
+      'Draw on surface · Base: each shape drawn sits on the surface, its base touching it'],
+  ] as const) {
+    const button = document.createElement('button'); button.type = 'button'; button.id = `surface-draw-${value}`;
+    button.textContent = text; button.title = title;
+    button.onclick = () => {
+      rest = value; sync();
+      try { storage?.setItem(SURFACE_REST_KEY, value); } catch { /* (Not kept, then.) */ }
+      options.report(said);
+    };
+    made.set(value, button);
+  }
+  group.append(label, ...made.values());
+  options.container?.append(group);
+  function sync() { for (const [value, button] of made) button.setAttribute('aria-pressed', String(value === rest)); }
+  sync();
+  return {
+    get rest() { return rest; },
+    setShown(shown: boolean) { group.hidden = !shown; },
+  };
+}
+
 /** World units a screen pixel spans at `point` (as far from the eye as it is). */
 export function unitsPerPixel(camera: THREE.Camera, point: THREE.Vector3, viewportHeight: number): number {
   const height = Math.max(viewportHeight, 1);
