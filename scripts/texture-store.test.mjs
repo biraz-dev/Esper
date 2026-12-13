@@ -94,6 +94,27 @@ test('textures built with Crisp edges are kept apart from those without, and rea
   assert.equal(withTick, `${without}:crisp60`);
 });
 
+// A near texture widened past its band (volume-texture.ts widen, where a
+// group's blends are wide) is kept under a key of its own, and read back
+// whole; a narrow one is never taken for a wide one, nor a wide for a narrow.
+test('a near texture widened past its band is kept apart, and read back only for a build asking as far', async () => {
+  const wide = [.3, .2], built2 = volumeTextureData(nano, grid, positions, cap, 256, NEAR_TEXELS, undefined, false, wide);
+  assert.ok(built2.near.reach);
+  const packed = packTextures(built2), back = unpackTextures(packed, cap, 256, NEAR_TEXELS, false, wide);
+  assert.ok(back); assert.deepEqual(back.near.reach, built2.near.reach); assert.deepEqual(back.near.texels, built2.near.texels);
+  assert.equal(unpackTextures(packed, cap, 256, NEAR_TEXELS), undefined, 'not what a build asking for none makes');
+  assert.equal(unpackTextures(packed, cap, 256, NEAR_TEXELS, false, [.5, .2]), undefined, 'nor one asking farther outside');
+  assert.equal(unpackTextures(packed, cap, 256, NEAR_TEXELS, false, [.3, .4]), undefined, 'or inside');
+  assert.equal(unpackTextures(packed, cap, 256, NEAR_TEXELS, false, [.3, 0]), undefined, 'or none inside');
+  assert.equal(unpackTextures(packTextures(built), cap, 256, NEAR_TEXELS, false, wide), undefined, 'a narrow one is not taken for a wide one');
+  assert.equal(new TextDecoder().decode(packTextures(built).subarray(4, 200)).includes('reach'), false, 'a narrow one packed as it always was');
+  const without = await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel');
+  assert.equal(await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel', false, [0, 0]), without, 'none asked: the key it always had');
+  const keys = [without, await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel', false, wide), await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel', false, [.3, 0]),
+    await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel', false, [.2, .3]), await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel', true, wide)];
+  assert.equal(new Set(keys).size, keys.length, 'and a key for each reach');
+});
+
 // What volume-texture.ts and the kernel make of this grid and these triangles
 // today. Where this fails because the kernel changed them, set the digest
 // here (the key holds the kernel's own digest: old records are not read).

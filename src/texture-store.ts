@@ -19,11 +19,14 @@ const bits = (value: number) => new Uint32Array(new Float32Array([value]).buffer
  * an axis and in the near texture, the kernel that reads the grid and
  * measures the distances, this code's own layout number, and whether they
  * were built with Crisp edges (the angle of a crease then too; without, the
- * key is what it always was). Null where the page may not hash. */
-export async function textureKey(grid: Uint8Array, triangles: Float32Array, cap: number, maxCount: number, nearTexels: number, kernel: string, crisp = false): Promise<string | null> {
+ * key is what it always was), and how far its near texture holds exact
+ * distances where asked (`near`: volume-texture.ts widen; none, the key is
+ * what it always was). Null where the page may not hash. */
+export async function textureKey(grid: Uint8Array, triangles: Float32Array, cap: number, maxCount: number, nearTexels: number, kernel: string, crisp = false,
+  near?: readonly [number, number]): Promise<string | null> {
   const [gridDigest, triangleDigest] = await Promise.all([contentDigest(grid), contentDigest(triangles)]);
   if (!gridDigest || !triangleDigest) return null;
-  return `t:${gridDigest}:${triangleDigest}:${bits(cap)}:${maxCount}:${nearTexels}:${kernel}:${TEXTURE_FORMAT}${crisp ? `:crisp${CRISP_DEGREES}` : ''}`;
+  return `t:${gridDigest}:${triangleDigest}:${bits(cap)}:${maxCount}:${nearTexels}:${kernel}:${TEXTURE_FORMAT}${crisp ? `:crisp${CRISP_DEGREES}` : ''}${near && (near[0] || near[1]) ? `:near${bits(near[0])},${bits(near[1])}` : ''}`;
 }
 
 type Header = { near: Omit<VolumeTextureData['near'], 'texels'>; far: Omit<VolumeTextureData['far'], 'texels'> };
@@ -32,7 +35,8 @@ type Header = { near: Omit<VolumeTextureData['near'], 'texels'>; far: Omit<Volum
  * the textures say of themselves but their texels, as JSON, padded to an
  * even length), the near texels, the far texels. */
 export function packTextures({ near, far }: VolumeTextureData): Uint8Array {
-  const header: Header = { near: { origin: near.origin, spacing: near.spacing, counts: near.counts, band: near.band, ...(near.channels === 2 ? { channels: 2 } : {}) },
+  const header: Header = { near: { origin: near.origin, spacing: near.spacing, counts: near.counts, band: near.band, ...(near.channels === 2 ? { channels: 2 } : {}),
+    ...(near.reach ? { reach: near.reach } : {}) },
     far: { origin: far.origin, spacing: far.spacing, counts: far.counts, cap: far.cap } };
   let text = new TextEncoder().encode(JSON.stringify(header));
   if (text.length % 2) text = new TextEncoder().encode(`${JSON.stringify(header)} `);
@@ -51,18 +55,25 @@ const lattice = (value: unknown): value is { origin: number[]; spacing: number; 
 };
 
 /** The textures of a record, if it is whole and is what a build asked as
- * this one was (`cap`, `maxCount`, `nearTexels`, `crisp`) would make as far
+ * this one was (`cap`, `maxCount`, `nearTexels`, `crisp`, `wide`: textureKey's `near`) would make as far
  * as it tells: texels for every node of both lattices and no more (two a
  * node in a near texture that says so, which only a build with Crisp edges
- * makes), lattices within the limits, the reach asked, and the far lattice
- * this code lays out for that near one. Nothing otherwise. */
-export function unpackTextures(packed: Uint8Array, cap: number, maxCount: number, nearTexels: number, crisp = false): VolumeTextureData | undefined {
+ * makes), lattices within the limits, the reach asked, a near texture
+ * widened as far as asked (volume-texture.ts widen) or, none asked, not
+ * widened, and the far lattice this code lays out for that near one.
+ * Nothing otherwise. */
+export function unpackTextures(packed: Uint8Array, cap: number, maxCount: number, nearTexels: number, crisp = false,
+  wide?: readonly [number, number]): VolumeTextureData | undefined {
   try {
     if (packed.byteLength < 4) return undefined;
     const length = new DataView(packed.buffer, packed.byteOffset, packed.byteLength).getUint32(0, true);
     if (length % 2 || 4 + length > packed.byteLength) return undefined;
     const { near, far } = JSON.parse(new TextDecoder().decode(packed.subarray(4, 4 + length))) as Header;
     if (!lattice(near) || !lattice(far) || !Number.isFinite(near.band) || far.cap !== cap) return undefined;
+    // (Widened as asked, two texels past each reach at least: volumeTextureData.)
+    const asked = wide && (wide[0] > 0 || wide[1] > 0) ? wide : undefined, reach = near.reach;
+    if (asked ? !Array.isArray(reach) || reach.length !== 2 || !reach.every((value, side) => Number.isFinite(value) && value >= near.band && (asked[side] > 0 ? value > asked[side] : value === near.band))
+      : reach !== undefined) return undefined;
     if (near.channels !== undefined && (near.channels !== 2 || !crisp)) return undefined;
     const nodes = (counts: number[]) => counts[0] * counts[1] * counts[2];
     if (Math.max(...near.counts, ...far.counts) > maxCount || nodes(near.counts) > nearTexels) return undefined;

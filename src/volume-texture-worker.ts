@@ -1,6 +1,6 @@
 import { instantiateVolumeKernel } from './volume-wasi';
 import { createVolumeKernel, type VolumeCPU } from './volume-kernel';
-import { NEAR_TEXELS, nearValues, volumeTextureData } from './volume-texture';
+import { NEAR_TEXELS, nearValues, volumeTextureData, type VolumeTextureData } from './volume-texture';
 import { contentDigest, createGridStore, type GridStore } from './grid-store';
 import { packTextures, textureKey, unpackTextures } from './texture-store';
 import { volumeParts } from './volume-parts';
@@ -18,8 +18,11 @@ import { volumeParts } from './volume-parts';
 // the near texture's texels: once for each set of textures, never on the page.
 // `crisp`: the near texture keeps the source's creases crisp (Crisp edges,
 // rust/src/volume/crisp.rs): two values a texel, kept under a key of their own.
+// `near`: how far outside and inside its surface the near texture holds exact
+// distances (volume-texture.ts widen), where a group's blends are wide; a
+// source's near texture widened last is kept, and widened again from.
 type Request = { type: 'init'; bytes: ArrayBuffer } | { type: 'prepare'; triangles: Float32Array }
-  | { type: 'build'; id: number; grid: Uint8Array; triangles: Float32Array; cap: number; maxCount: number; nearTexels?: number; store?: boolean; have?: NearHeld; crisp?: boolean };
+  | { type: 'build'; id: number; grid: Uint8Array; triangles: Float32Array; cap: number; maxCount: number; nearTexels?: number; store?: boolean; have?: NearHeld; crisp?: boolean; near?: [number, number] };
 // The near texture the page holds for this source, with its boxes: where the one built is the same lattice (its
 // texels do not depend on how far the far texture reaches), the boxes are not worked out again (up to 0.3 s at
 // the finest detail), and none are sent. As volume-textures.ts tells a near texture it may keep (sameNear).
@@ -31,6 +34,14 @@ const partsOf = (near: Parameters<typeof nearValues>[0] & Parameters<typeof volu
 const scope = self as unknown as { onmessage: (event: MessageEvent<Request>) => void; postMessage(message: unknown, transfer?: Transferable[]): void };
 let bytes: ArrayBuffer | undefined, kernel: Promise<VolumeCPU> | undefined;
 let store: GridStore | undefined, digest: Promise<string | null> | undefined;
+// The near texture widened last, with the grid and triangles it was widened from.
+let widened: { grid: Uint8Array; triangles: Float32Array; near: VolumeTextureData['near'] } | undefined;
+const same = (a: ArrayBufferView, b: ArrayBufferView) => {
+  if (a.byteLength !== b.byteLength) return false;
+  const x = new Uint8Array(a.buffer, a.byteOffset, a.byteLength), y = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
+};
 scope.onmessage = async ({ data: request }) => {
   if (request.type === 'init') { bytes = request.bytes; return; }
   // A source's textures are built again for each new reach or band: its
@@ -49,9 +60,9 @@ scope.onmessage = async ({ data: request }) => {
       try {
         store ??= createGridStore();
         const module = await (digest ??= contentDigest(bytes));
-        if (module && !store.off) key = await textureKey(request.grid, request.triangles, request.cap, request.maxCount, request.nearTexels ?? NEAR_TEXELS, module, request.crisp === true);
+        if (module && !store.off) key = await textureKey(request.grid, request.triangles, request.cap, request.maxCount, request.nearTexels ?? NEAR_TEXELS, module, request.crisp === true, request.near);
         const packed = key ? await store.get(key) : undefined;
-        const kept = packed && unpackTextures(packed, request.cap, request.maxCount, request.nearTexels ?? NEAR_TEXELS, request.crisp === true);
+        const kept = packed && unpackTextures(packed, request.cap, request.maxCount, request.nearTexels ?? NEAR_TEXELS, request.crisp === true, request.near);
         if (kept) {
           const parts = held(request.have, kept.near) ? undefined : partsOf(kept.near);
           scope.postMessage({ type: 'result', id: request.id, data: kept, ...(parts ? { parts } : {}), stored: true }, [kept.near.texels.buffer, kept.far.texels.buffer, ...(parts ? [parts.buffer] : [])]);
@@ -60,7 +71,10 @@ scope.onmessage = async ({ data: request }) => {
         if (packed && key) void store.remove(key);
       } catch { key = null; }
     }
-    const data = volumeTextureData(await ready(), request.grid, request.triangles, request.cap, request.maxCount, request.nearTexels, undefined, request.crisp === true);
+    const from = request.near && widened && same(widened.grid, request.grid) && same(widened.triangles, request.triangles) ? widened.near : undefined;
+    const data = volumeTextureData(await ready(), request.grid, request.triangles, request.cap, request.maxCount, request.nearTexels, undefined, request.crisp === true, request.near, from);
+    // (A copy: the texels are handed on to the page.)
+    if (data.near.reach) widened = { grid: request.grid, triangles: request.triangles, near: { ...data.near, texels: data.near.texels.slice() } };
     // (Kept before they are handed on: the store copies what it is given at once.)
     if (key && store) { try { void store.put(key, packTextures(data)); } catch { /* Built again next time. */ } }
     const parts = held(request.have, data.near) ? undefined : partsOf(data.near);
