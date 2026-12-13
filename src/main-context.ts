@@ -1,7 +1,8 @@
 // What main.ts hands to the pieces cut out of it (docs/main-ts-split.md): types only, nothing that runs.
-// main.ts keeps owning the page's shared state. Each piece exports one factory, `createX(deps)`, called inside main()
-// exactly where its code stood, and its `deps` type is built from the few small interfaces here, using only the
-// parts it needs (`Pick<Stage, 'objects' | 'sdf'> & Edits & …`): TypeScript then refuses any name it was not given.
+// main.ts keeps owning the page's shared state. Each piece exports one factory, `createX(deps)` (main-look.ts two, as
+// its code stood in two places), called inside main() exactly where its code stood, and its `deps` type is built from
+// the few small interfaces here, using only the parts it needs (`Pick<Stage, 'objects' | 'sdf'> & Edits & …`):
+// TypeScript then refuses any name it was not given.
 // State main.ts reassigns is reached through getters with new names (`selected` is `getSelected()`, `history?.begin()`
 // is `beginEdit()`, `sceneBusy` is `isSceneBusy()`), so a name left behind in moved code fails to compile. A part made
 // later than the piece is reached through a function too (`() => matrixPreview`), never handed over by value.

@@ -62,7 +62,7 @@ const { createMaterials } = await load('materials');
 const { CERAMIC_PRESETS, DEFAULT_CERAMIC, ceramicKey } = await load('ceramic');
 
 // The pins' faces as the page draws them: main-commands.ts's decorate, and the material
-// swatches it draws with (main.ts's drawSwatch and swatch), over Esper's own materials.
+// swatches it draws with (main-look.ts's drawSwatch and swatch), over Esper's own materials.
 // (`file`: main.ts, or one of the pieces cut out of it, docs/main-ts-split.md.)
 function cut(from, to, file = 'main.ts') {
   const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
@@ -71,7 +71,7 @@ function cut(from, to, file = 'main.ts') {
   return source.slice(start, end);
 }
 const js = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const swatchJS = js(cut('  const matcapSwatches = new Map<HTMLCanvasElement, Matcap>();', '  /** The matcaps\' little spheres drawn again'));
+const swatchJS = js(cut('  const matcapSwatches = new Map<HTMLCanvasElement, Matcap>();', '  /** The matcaps\' little spheres drawn again', 'main-look.ts'));
 const decorateJS = js(`const decorate = ${cut('    decorate: (command, face) => {', '    } });\n', 'main-commands.ts').trim().slice('decorate: '.length)}};`);
 const materials = createMaterials();
 function mainDecorate() {

@@ -48,7 +48,7 @@ function between(from, to, file = 'main.ts') {
   return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 // main.ts's own passages (and main-create.ts's Slice), as they are: the looks a model takes, the scene kept and made again, the Slice command,
-// Delete, a glaze, and the material buttons.
+// Delete, a glaze, and the material buttons (main-look.ts).
 const pageJS = [
   between('  function shadingModels() {', '  // Only meshes have triangles worth showing'),
   between('  const arrivingWire = (shading: Shading)', '  /** A new material in a shading'),
@@ -61,7 +61,9 @@ const pageJS = [
   between('  function applyCeramic(', '  /** A new model\'s material:'),
   between('  function captureScene() {', '  function updateObjectCount() {'),
   between('  function removeObjects(removed: ModelMesh[]) {', '  // An object\'s extent in world space'),
-  between('  for (const button of shadingButtons) {\n    button.append(swatch(', '  wireframe.disabled = false;'),
+  // (main-look.ts's material buttons, given the look as main.ts hands it over.)
+  'const getActiveShading = () => activeShading, setActiveShading = value => { activeShading = value; };',
+  between('  for (const button of shadingButtons) {\n    button.append(swatch(', '  wireframe.disabled = false;', 'main-look.ts'),
 ].join('\n');
 
 const preset = id => CERAMIC_PRESETS.find(entry => entry.id === id);
