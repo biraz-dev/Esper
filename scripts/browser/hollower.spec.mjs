@@ -76,14 +76,14 @@ test('the Hollower shows a wall of the thickness asked, simpler on request, and 
   await expect(page.locator('#hw-controls')).toBeVisible({ timeout: 120_000 });
   await shown(page);
   await expect(page.locator('#hw-source')).toContainText('SDF Sphere 1');
-  // The size, in millimetres. (These scenes are 25 times the plain units they were written in; a new ball's
-  // wall, a twentieth of its smallest side as measured (just under 50 mm) rounded to one figure, is 2 mm: its
-  // 0.099 unit rounded up to 0.1, its 2.47 mm rounds down.)
+  // The size, in millimetres. (These scenes are 25 times the plain units they were written in.)
   await expect(page.locator('#hw-size')).toContainText('Size 50 × 50 × 50 mm');
   await expect(page.locator('#viewport')).toHaveAttribute('data-hollower', '1');
-  // A twentieth of the smallest side to start.
-  await expect(page.locator('#hw-thickness')).toHaveValue('2');
-  await expect(report(page)).toContainText('Wall at least 2 mm');
+  // A twentieth of the smallest side to start, to the nearest half millimetre: 2.5 mm for a new ball, as through
+  // Shell. (It was 2 mm while a twentieth was rounded to one figure: the ball measures just under 50 mm as meshed,
+  // and its 2.47 mm rounded down.)
+  await expect(page.locator('#hw-thickness')).toHaveValue('2.5');
+  await expect(report(page)).toContainText('Wall at least 2.5 mm');
   await expect(page.locator('#hw-bake')).toBeEnabled();
   // The same value again changes nothing, and leaves nothing waiting.
   await page.locator('#hw-thickness').press('Enter');
@@ -310,7 +310,7 @@ test('the Hollower\'s Bake SDF makes what it shows: a cutter that cuts the form 
   expect(await meshings()).toBe(exported + 1);
   await page.locator('#hw-bake-sdf').click();
   await expect(page.locator('#hollower-panel')).toBeHidden({ timeout: 120_000 });
-  await expect(page.locator('#status')).toHaveText(/^Cut of SDF Cylinder 1 baked in · Bake SDF · SDF Sphere 1 · hollow · originals hidden in "SDF Sphere 1 · originals" \(Undo restores\) · 2 mm wall · Fine · /);
+  await expect(page.locator('#status')).toHaveText(/^Cut of SDF Cylinder 1 baked in · Bake SDF · SDF Sphere 1 · hollow · originals hidden in "SDF Sphere 1 · originals" \(Undo restores\) · 2\.5 mm wall · Fine · /);
   expect(await meshings()).toBe(exported + 1);
   await settled(page, 240_000);
   // The cutter went with what the form was made of: left cutting, it would cut the baked wall again.
@@ -337,7 +337,7 @@ test('the Hollower\'s Bake SDF makes what it shows: a cutter that cuts the form 
   await expect(page.locator('#hw-source')).toContainText('SDF Cylinder 1 will cut what Bake SDF makes of this form, as it cuts every SDF it reaches (hide it first to keep the form whole)');
   await page.locator('#hw-bake-sdf').click();
   await expect(page.locator('#hollower-panel')).toBeHidden({ timeout: 120_000 });
-  await expect(page.locator('#status')).toHaveText(/^SDF Cylinder 1 cuts it now · Bake SDF · Block · hollow · originals hidden in "Block · originals" \(Undo restores\) · 3 mm wall · Fine · /);
+  await expect(page.locator('#status')).toHaveText(/^SDF Cylinder 1 cuts it now · Bake SDF · Block · hollow · originals hidden in "Block · originals" \(Undo restores\) · 2\.5 mm wall · Fine · /);
   await settled(page, 240_000);
 });
 
@@ -429,11 +429,11 @@ test('Bake mesh, then Bake SDF in the same opening: an SDF of the form, what it 
   await page.locator('#hw-bake-sdf').click();
   await expect(page.locator('#hollower-panel')).toBeHidden({ timeout: 120_000 });
   // (Hidden by the mesh's bake, not this one: so not "Undo restores".)
-  await expect(page.locator('#status')).toHaveText('Bake SDF · SDF Sphere 1 · hollow · originals already hidden in "SDF Sphere 1 · originals" · 2 mm wall · Fine · Wall and Detail: Inspector');
+  await expect(page.locator('#status')).toHaveText('Bake SDF · SDF Sphere 1 · hollow · originals already hidden in "SDF Sphere 1 · originals" · 2.5 mm wall · Fine · Wall and Detail: Inspector');
   await settled(page);
   const rows = page.locator('#object-list button[data-object-id]');
-  await expect(rows).toHaveText(['SDF Sphere 1 · originals', 'SDF Sphere 1', 'SDF Sphere 1 · hollow, 2 mm wall', 'SDF Sphere 1 · hollow']);
-  await expect(await revealControl(page, '#sdf-shell-wall')).toHaveValue('2');
+  await expect(rows).toHaveText(['SDF Sphere 1 · originals', 'SDF Sphere 1', 'SDF Sphere 1 · hollow, 2.5 mm wall', 'SDF Sphere 1 · hollow']);
+  await expect(await revealControl(page, '#sdf-shell-wall')).toHaveValue('2.5');
   expect(shells(await download(page)), 'the SDF alone is selected: its outside and its cavity').toBe(2);
   await page.locator('#viewport > canvas').focus();
   for (let i = 0; i < 2; i++) { await page.keyboard.press('Control+z'); await settled(page); }
@@ -453,9 +453,9 @@ test('Bake mesh, then Bake SDF in the same opening: an SDF of the form, what it 
   await expect(report(page)).toContainText('Baked', { timeout: 120_000 });
   await page.locator('#hw-bake-sdf').click();
   await expect(page.locator('#hollower-panel')).toBeHidden({ timeout: 120_000 });
-  await expect(page.locator('#status')).toHaveText('Cut of SDF Cylinder 1 baked in · Bake SDF · SDF Sphere 1 · hollow · originals already hidden in "SDF Sphere 1 · originals" · 2 mm wall · Fine · Wall and Detail: Inspector');
+  await expect(page.locator('#status')).toHaveText('Cut of SDF Cylinder 1 baked in · Bake SDF · SDF Sphere 1 · hollow · originals already hidden in "SDF Sphere 1 · originals" · 2.5 mm wall · Fine · Wall and Detail: Inspector');
   await settled(page);
-  await expect(rows).toHaveText(['SDF Sphere 1 · originals', 'SDF Sphere 1', 'SDF Cylinder 1', 'SDF Sphere 1 · hollow, 2 mm wall', 'SDF Sphere 1 · hollow']);
+  await expect(rows).toHaveText(['SDF Sphere 1 · originals', 'SDF Sphere 1', 'SDF Cylinder 1', 'SDF Sphere 1 · hollow, 2.5 mm wall', 'SDF Sphere 1 · hollow']);
   await expect(row(page, 'SDF Cylinder 1')).toHaveAttribute('data-visible', 'false');
   expect(shells(await download(page)), 'its outside with the well, and its cavity').toBe(2);
 });
