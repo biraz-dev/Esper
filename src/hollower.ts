@@ -163,7 +163,8 @@ export const UNSIZED_WALL = 2.5;
 /** The step a wall is rounded to where a twentieth of the form is that or more: half a millimetre. */
 const WALL_STEP = 0.5;
 /** How far short of a half-way size a measured one may fall and still count as on it: a thousandth of it
- * (a mesh's corners lie just inside its form: a ball or a cylinder as meshed measures up to 0.004% short),
+ * (a mesh's corners lie just inside its form: a ball or a cylinder as meshed, and as the Hollower then
+ * measures it, comes out up to about 0.005% short, a twentieth of this allowance),
  * and never as much as a twentieth of a step, so that it moves no size that is nowhere near half-way,
  * however large the form. */
 const HAIR = 1e-3, MOST_HAIR = 0.05;
