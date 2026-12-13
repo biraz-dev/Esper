@@ -108,6 +108,10 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       entry.pending = undefined;
       if (data.type === 'error') { entry.failed = cap; entry.next = undefined; console.warn(`Volume display: ${data.error}`); settle(entry); return; }
       if (data.stored) counts.stored++; else counts.built++;
+      // Textures asked for since are built in their place, from these (the worker keeps them): these are not sent
+      // to the GPU, a texture as large as the near one is a hitch on the page's thread, and those held stand in.
+      const next = entry.next;
+      if (next) { entry.next = undefined; next.send(); return; }
       // Textures that reach farther (a blend or a wall grew) hold the same
       // near texture, at a fine detail many times the far one's size: it is
       // not sent again.
@@ -118,11 +122,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       // (Its boxes with it: the worker sends none for a near texture it was told the page holds.)
       entry.volume = upload(entry, data.data, voxel, kept, data.parts ?? kept?.parts, keptFar); entry.near = near;
       entry.bytes = data.data.near.texels.byteLength + data.data.far.texels.byteLength;
-      // (Those asked for meanwhile are built next; a bake waits for them.)
-      const next = entry.next;
-      entry.next = undefined;
-      if (next) next.send(); else settle(entry);
-      evict(); onReady();
+      settle(entry); evict(); onReady();
     };
     // A worker that cannot run leaves what it was building to its mesh, and
     // is let go: it answers nothing more, so what is asked for later goes to
