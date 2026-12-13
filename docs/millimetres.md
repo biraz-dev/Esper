@@ -9,7 +9,7 @@
 The owner has **no saved projects** ("Esper is still in dev"), so nothing old needs to open: this replaces the note's compatibility parts and settles its questions.
 
 - **Esper is millimetres, full stop.** Every scene, size box, readout, export and import is in millimetres. Plain units, centimetres and inches go as scene settings; **the Units setting is removed** (question 1). Other units are typed only through maths in the boxes (`100 + 10in`, `+2 ft`, `1/4"`), which no longer refuses a unit.
-- **Starting sizes: the owner's own** (question 2, "B"): the grid is the bed of their Bambu Lab H2S, **340 x 320 mm** (340 mm tall), in **10 mm squares**; new shapes about **50 mm** (a ball 50 mm across). Every other absolute default scales with them.
+- **Starting sizes: the owner's own** (question 2, "B"): a **300 mm grid** ("a pretty standard size for a grid"), in **10 mm squares**; new shapes about **50 mm** (a ball 50 mm across). Every other absolute default scales with them. (Their printer, a Bambu Lab H2S, prints 340 x 320 x 340 mm.)
 - **New shapes are made at Scale 1 with true sizes** (question 3); arrow keys step 1 mm, 10 mm with Shift (question 10); the crease shading and other fixed distances are set for millimetres.
 - **No compatibility work** (questions 4 to 9 fall away): no plain-units mode, no old-file paths. CLAUDE.md's "old project files must always open" is relaxed until the first real project is kept.
 - **Order: millimetres first**, then the `main.ts` split (question 11).
