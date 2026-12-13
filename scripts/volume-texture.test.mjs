@@ -73,6 +73,49 @@ test('the far texture is built with room for the tree of a mesh of the most tria
   assert.ok(asked.memoryLimitMB * 1024 ** 2 >= needed + 16 * 1024 ** 2, `${asked.memoryLimitMB} MB for ${Math.ceil(needed / 1024 ** 2)} MB and the grid of a large sculpt`);
 });
 
+// Two boxes with a slot between them as wide as the band and three voxels
+// more each side: along its middle the distance folds (a crease of the field),
+// which the far texture's coarse lattice blends away and reads low. That was
+// the mark on a blended Suzanne's brow. Where a group's blends are wide, the
+// near texture holds exact distances that far out instead (and inside, where asked).
+test('where asked, the near texture holds exact distances out to a reach past its band, and the same bytes short of it', () => {
+  const half = .15, gap = 2 * (4 + 3) * voxel, offsets = [-(half + gap / 2), half + gap / 2];
+  const slot = new Float32Array(offsets.flatMap(x => Array.from(boxTriangles(2 * half, .4, .4), (v, i) => i % 3 === 0 ? v + x : v)));
+  const slotGrid = nano.convert(slot, { voxelSize: voxel, previewVoxelSize: voxel * 2, exportVoxelSize: voxel * 2, bandVoxels: 4, memoryLimitMB: 1024 }, true);
+  const exact = p => Math.min(...offsets.map(x => { const q = [Math.abs(p[0] - x) - half, Math.abs(p[1]) - .2, Math.abs(p[2]) - .2];
+    return Math.hypot(...q.map(v => Math.max(v, 0))) + Math.min(Math.max(...q), 0); }));
+  const cap = .25, plain = volumeTextureData(nano, slotGrid, slot, cap), outside = 10 * voxel, inside = 6 * voxel;
+  const wide = volumeTextureData(nano, slotGrid, slot, cap, undefined, undefined, undefined, false, [outside, inside]);
+  const { near } = wide, band = near.band, reach = [outside + 2 * near.spacing, inside + 2 * near.spacing];
+  assert.deepEqual(near.reach, reach, 'each side\'s reach, and two texels more');
+  assert.deepEqual([near.origin, near.spacing, near.counts, near.band], [plain.near.origin, plain.near.spacing, plain.near.counts, plain.near.band], 'the same lattice: the same GPU memory');
+  assert.deepEqual(wide.far, plain.far, 'the same far texture');
+  let checked = 0, middle = 0;
+  for (let k = 0; k < near.counts[2]; k++) for (let j = 0; j < near.counts[1]; j++) for (let i = 0; i < near.counts[0]; i++) {
+    const t = (k * near.counts[1] + j) * near.counts[0] + i, before = texel(plain.near, i, j, k) * band, value = texel(near, i, j, k) * band;
+    if (near.texels[t] !== plain.near.texels[t]) assert.ok(Math.abs(before) >= band - voxel - 1e-6, 'short of the band less a voxel, the same bytes');
+    if (Math.abs(before) < band - voxel + 1e-6) continue;
+    const p = at(near, i, j, k), d = exact(p), expected = Math.max(-reach[1], Math.min(reach[0], d));
+    assert.ok(Math.abs(value - expected) <= Math.abs(expected) / 1024 + 1e-6, `at ${p.map(v => v.toFixed(3))}: ${value} against ${expected}`);
+    checked++; if (Math.abs(p[0]) < voxel / 2 && Math.abs(p[1]) < .15 && Math.abs(p[2]) < .15) middle++;
+  }
+  assert.ok(checked > 1000 && middle > 100, `${checked} texels past the band checked, ${middle} on the slot's middle`);
+  // Along the slot's middle the far texture reads the distance low; the near texture now holds it.
+  const sample = (texture, scale, p) => {
+    const c = p.map((v, axis) => (v - texture.origin[axis]) / texture.spacing), b = c.map(Math.floor), f = c.map((v, axis) => v - b[axis]);
+    let value = 0;
+    for (let n = 0; n < 8; n++) { const o = [n & 1, n >> 1 & 1, n >> 2 & 1]; value += o.reduce((w, bit, axis) => w * (bit ? f[axis] : 1 - f[axis]), 1) * texel(texture, b[0] + o[0], b[1] + o[1], b[2] + o[2]); }
+    return value * scale;
+  };
+  let farError = 0, nearError = 0;
+  for (let y = -.12; y <= .12; y += .013) for (let z = -.12; z <= .12; z += .017) {
+    const p = [voxel * .3, y, z], d = exact(p);
+    farError = Math.max(farError, Math.abs(sample(plain.far, cap, p) - d)); nearError = Math.max(nearError, Math.abs(sample(near, band, p) - d));
+  }
+  assert.ok(farError > voxel / 2, `the far texture reads the slot's middle ${farError.toFixed(4)} off`);
+  assert.ok(nearError < voxel / 8, `the widened near texture ${nearError.toFixed(4)} off`);
+});
+
 test('a smaller GPU or budget takes a coarser near texture; each axis keeps to the GPU\'s size', () => {
   const full = volumeTextureData(nano, grid, positions, .1).near;
   const small = volumeTextureData(nano, grid, positions, .1, 24).near;
