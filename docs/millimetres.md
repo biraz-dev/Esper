@@ -100,11 +100,11 @@ A sweep of every part that measures something found that nearly all of it is rel
 - **To SDF.**
   - Detail is the longest side over 96, and the presets are 64 to 256 samples across (`src/volume-types.ts:137-141`, `src/volume-quality.ts:3-25`).
   - Smooth is 96 cells across (`src/smooth-source.ts:30, 86-87`).
-- **Shell.** A new Shell's wall is a twentieth of the smallest side, rounded (`src/hollower.ts:165-167`, `src/export-selection.ts:121-134`): 2 mm on the first 40 mm ball, as 0.1 on today's 2-unit ball. *(Since 13 December, the owner's pick: one rule for Shell and the Hollower, `defaultWall` in `src/hollower.ts`. A twentieth of the smallest side to the nearest half millimetre, so 2.5 mm on a new 50 mm ball through either; under 10 mm of smallest side to one significant figure, as it was; 2.5 mm with nothing to size it by.)*
+- **Shell.** A new Shell's wall is a twentieth of the smallest side, rounded (`defaultWall` in `src/hollower.ts`, `defaultShellWall` in `src/export-selection.ts`): 2 mm on the first 40 mm ball, as 0.1 on today's 2-unit ball. *(Since 13 December, the owner's pick: one rule for Shell and the Hollower, `defaultWall` in `src/hollower.ts`. A twentieth of the smallest side to the nearest half millimetre, so 2.5 mm on a new 50 mm ball through either; under 10 mm of smallest side to one significant figure, as it was; 2.5 mm with nothing to size it by.)*
 - **Panels.** Key 0.6, spacing 5 and clearance 0.04 times the wall (`src/panel-cuts.ts:50-62`). The search steps and gaps are shares of the size (`src/main.ts:1576, 1617`).
 - **The Hollower.**
   - Its starting wall is the same twentieth *(and since 13 December the same rule, rounding and all: see Shell above)*.
-  - Its slider range, grid and bake cell are shares of the form (`src/hollower.ts:170-202`).
+  - Its slider range, grid and bake cell are shares of the form (`thicknessRange`, `hollowVoxelSize` and `bakeVoxelSize` in `src/hollower.ts`).
   - Its Rust margins are in cells.
 - **Mesh Master, the print check and the weld.**
   - Clean-up is 5% of a triangle's longest edge (`rust/src/meshmaster.rs:68`).
