@@ -199,12 +199,10 @@ test('the texture worker widens from the near texture it kept only for the same 
   assert.deepEqual(again.near.texels, volumeTextureData(nano, grid, narrower, cap, 256, undefined, undefined, false, [14 * voxel, 8 * voxel]).near.texels);
 });
 
-// Textures built are kept in the browser (texture-store.ts) only once the page has drawn them: a build it drops for
-// the next (a Blend dragged) is not written, so it does not push out grids, which cost more to make again.
-test('the texture worker keeps in the browser only the builds the page draws', async () => {
-  const { scope: worker, told } = await runWorker();
-  // An IndexedDB as far as the store uses one (as grid-store.test.mjs's): records kept in a map.
-  const records = new Map(), facts = new Map();
+// (An IndexedDB as far as the store uses one, as grid-store.test.mjs's: records kept in a map, one for the file, as the
+// worker keeps the store it opened. `restore` takes it away.)
+const records = new Map(), facts = new Map();
+function browserStore() {
   const request = run => { const handle = {}; setTimeout(() => { handle.result = run(); handle.onsuccess?.(); }, 0); return handle; };
   const db = { objectStoreNames: { contains: () => true }, close() {}, transaction() {
     const tx = { error: null };
@@ -217,7 +215,17 @@ test('the texture worker keeps in the browser only the builds the page draws', a
   const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
   globalThis.indexedDB = { open() { const handle = { result: db }; setTimeout(() => handle.onsuccess?.(), 0); return handle; } };
   Object.defineProperty(navigator, 'storage', { value: { estimate: async () => ({ quota: 64 * 1024 ** 3, usage: 0 }) }, configurable: true });
-  const settled = () => new Promise(resolve => setTimeout(resolve, 50));
+  return { records, restore() {
+    delete globalThis.indexedDB;
+    if (storage) Object.defineProperty(navigator, 'storage', storage); else delete navigator.storage;
+  } };
+}
+const settled = () => new Promise(resolve => setTimeout(resolve, 50));
+
+// Textures built are kept in the browser (texture-store.ts) only once the page has drawn them: a build it drops for
+// the next (a Blend dragged) is not written, so it does not push out grids, which cost more to make again.
+test('the texture worker keeps in the browser only the builds the page draws', async () => {
+  const { scope: worker, told } = await runWorker(), { records, restore } = browserStore();
   try {
     const build = async (id, cap) => {
       const at = told.length;
@@ -231,13 +239,45 @@ test('the texture worker keeps in the browser only the builds the page draws', a
     await build(21, .2);
     worker.onmessage({ data: { type: 'drop', id: 21 } }); await settled();
     assert.equal(records.size, 1, 'a build dropped is not kept');
+    // (What it packed is let go once answered: an answer again keeps nothing.)
+    worker.onmessage({ data: { type: 'keep', id: 21 } }); await settled();
+    assert.equal(records.size, 1, 'let go once answered');
     // (And the one kept is read back.)
     await build(22, .1);
     assert.equal(told.at(-1).stored, true);
-  } finally {
-    delete globalThis.indexedDB;
-    if (storage) Object.defineProperty(navigator, 'storage', storage); else delete navigator.storage;
-  }
+  } finally { restore(); }
+});
+
+// The near texture the worker keeps to widen from is one read back from the browser too, and it widens the next
+// from it; told to forget, it does not. (A texel of the record read back is marked, a half float's last place
+// off its exact distance: it shows in a build widened from that copy, and in none afresh.)
+test('the texture worker widens from a near texture read back from the browser, until it is told to forget', async () => {
+  const { packTextures, unpackTextures } = await load('texture-store');
+  const { NEAR_TEXELS } = await load('volume-texture');
+  const { scope: worker, told } = await runWorker(), { records, restore } = browserStore();
+  const cap = .1, asked = [10 * voxel, 6 * voxel], farther = [14 * voxel, 8 * voxel];
+  const build = async (id, near, store) => {
+    const at = told.length;
+    await worker.onmessage({ data: { type: 'build', id, grid: grid.slice(), triangles: positions.slice(), cap, maxCount: 256, near, ...(store ? { store: true } : {}) } });
+    assert.equal(told[at]?.type, 'result', told[at]?.error);
+    return told[at];
+  };
+  try {
+    worker.onmessage({ data: { type: 'forget' } });
+    await build(30, asked, true); worker.onmessage({ data: { type: 'keep', id: 30 } }); await settled();
+    const [key, kept] = [...records].map(([key, packed]) => [key, unpackTextures(new Uint8Array(packed), cap, 256, NEAR_TEXELS, false, asked)]).find(([, kept]) => kept) ?? [];
+    assert.ok(kept, 'kept in the browser');
+    const { band, reach, texels } = kept.near, past = band - nano.meta(grid)[6];
+    const t = texels.findIndex(bits => { const v = THREE.DataUtils.fromHalfFloat(bits) * band; return v > past && v < reach[0] * .9; });
+    assert.ok(t >= 0);
+    const marked = texels[t] + 1;
+    texels[t] = marked; records.set(key, packTextures(kept).slice().buffer);
+    worker.onmessage({ data: { type: 'forget' } });
+    assert.equal((await build(31, asked, true)).stored, true, 'read back');
+    assert.equal((await build(32, farther)).data.near.texels[t], marked, 'widened farther from the copy read back');
+    worker.onmessage({ data: { type: 'forget' } });
+    assert.notEqual((await build(33, farther)).data.near.texels[t], marked, 'once told to forget, afresh');
+  } finally { restore(); }
 });
 
 // The boxes about the solid (volume-parts.ts) are worked out from the near texels; the page keeps those of the
@@ -753,6 +793,25 @@ test('the worker lets go of the near texture it kept once its source is not draw
   // A plain source not drawn: nothing to let go.
   draw('wide'); draw('wide');
   assert.equal(worker.forgotten, 2);
+  textures.dispose();
+});
+
+// Not while a build for that source is under way: the worker widens it from the copy it keeps, and keeps that build
+// in its place. Once it is done, and the source still not drawn, it is let go.
+test('the worker is not told to let go of the near texture it kept while that source is being built', async () => {
+  const { createVolumeTextures } = await textureCache();
+  const band = 4 * voxel;
+  let worker;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  const draw = (wide, ...keys) => { textures.frame(); for (const key of keys) textures.get(key, key, grid, positions, .2, voxel, band, false, key === 'wide' ? wide : undefined); };
+  draw([6 * voxel, 0], 'wide', 'plain'); worker.finish(0); worker.finish(1);
+  draw([9 * voxel, 0], 'wide', 'plain');
+  assert.equal(worker.builds.length, 3, 'widened farther: under way');
+  for (let n = 0; n < 3; n++) draw(undefined, 'plain');
+  assert.equal(worker.forgotten, undefined, 'not drawn, but being built: kept');
+  worker.finish(2);
+  draw(undefined, 'plain'); draw(undefined, 'plain');
+  assert.equal(worker.forgotten, 1, 'let go once built');
   textures.dispose();
 });
 
