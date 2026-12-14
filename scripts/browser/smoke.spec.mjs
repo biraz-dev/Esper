@@ -191,6 +191,31 @@ test('editable project files and recovery preserve parameters, hierarchy, and sc
   await expect(page.locator('#object-count')).toHaveText('3 objects');
 });
 
+// Stats left open is remembered, so after a reload its lines are written while
+// the page is still starting: they may reach only for what start-up has made
+// by then. (Its Performance list said "Cannot access … before initialization"
+// until the view next changed.)
+test('Stats left open shows its Performance lines from the first moment after a reload', async ({ page }) => {
+  // Everything the Performance list says, from the moment it is in the page.
+  await page.addInitScript(() => {
+    window.__performanceSaid = [];
+    new MutationObserver(() => {
+      const text = document.querySelector('#hud-performance')?.textContent;
+      if (text && window.__performanceSaid.at(-1) !== text) window.__performanceSaid.push(text);
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await start(page);
+  await clickControl(page, '#hud-toggle'); await closeWorkspaceSheets(page);
+  await expect(page.locator('#hud-performance')).toContainText('Helper threads');
+  await page.reload(); await expect(page.locator('#scale')).toBeEnabled(); await settled(page);
+  const said = await page.evaluate(() => window.__performanceSaid);
+  expect(said.length, 'the list was written as the page started').toBeGreaterThan(0);
+  for (const text of said) {
+    expect(text, 'no line is an error').not.toMatch(/Cannot access|before initialization|is not defined/);
+    expect(text).toContain('Helper threads');
+  }
+});
+
 test('standalone preview embeds its application and starts its SDF worker without asset downloads', async ({ page }) => {
   await page.addInitScript(() => {
     window.__esperWorkers = 0;

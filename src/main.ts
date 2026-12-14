@@ -1703,6 +1703,10 @@ async function main() {
   };
   window.addEventListener('keydown', syncAfterInput);
   window.addEventListener('click', syncAfterInput);
+  // Frames while moving, for the Stats readout: the time between consecutive
+  // moving frames and this thread's script time in each. (Made before Stats:
+  // left open, it writes its Performance lines as it is created.)
+  const frameTimes: { interval: number; script: number }[] = [];
   // The view's resize and the Stats panel (main-stats.ts).
   const { hud } = createStats({
     viewport, renderer, ambientOcclusion, view, invalidate, sharper, getFlatShown: () => flatShown, volumesShown, volumeTextures, nearTexels, gpuAxis,
@@ -1720,9 +1724,6 @@ async function main() {
   const flatFollowed = { climbs: false, script: 0 };
   // Frames drawn at rest since the last moving one, while flat colours are shown (for tests).
   let restFrames = 0;
-  // Frames while moving, for the Stats readout: the time between consecutive
-  // moving frames and this thread's script time in each.
-  const frameTimes: { interval: number; script: number }[] = [];
   let lastMovingFrame: number | null = null;
   renderLoop = createRenderLoop(time => {
     const frameStarted = performance.now();
