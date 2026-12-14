@@ -1,0 +1,135 @@
+# Sliced pieces stay apart: the two pieces of a Slice never blend with each other
+
+Decided by the owner on 13 December: **"other pieces blend as before but the two that were sliced dont. Option 1."**, and on the picks proposed with it, **"Go ahead on your picks, note first"**. This is that note: what the rule means, what you will see, what is still to pick, and how it will be proved before it ships. Nothing is built yet, and nothing in it has been run: where it says "to measure", it has only been read from the code.
+
+## What you reported, and what it was
+
+You sliced a hollowed converted form (the funky slice) and saw a shelf across it at the cut.
+
+- A Slice leaves two pieces in the same place, each a live form with its own cutter. The engine took them for two shapes that touch and blended them into one, with the form's own Blend. Yours is 16.5 mm (Bake SDF gives a baked form the largest Blend of its shapes).
+- A blend between two faces that touch raises a welt along the cut, a quarter of the Blend high (4.1 mm here), and a collar inside the hollow. The exported mesh has it too.
+- Measured on your project: the pieces alone hold 4,330 and 12,956 mm³, 17,286 together, exactly the form before the Slice. Shown together they measured 28,943 mm³.
+- Either piece shown alone is right. It needs neither a converted mesh nor a wall: any blended form whose two pieces stay in place gets the welt. It is the item "sliced pieces should not blend with each other", open since Slice was built on 13 November.
+- The display drawing the funky slice's other piece wrongly is another fault, in hand on its own; this note does not cover it.
+
+## The rule
+
+- **A Slice marks its pieces as belonging together.** Nothing shows the mark: no new row in the Scene list, no new setting.
+- **Pieces of one Slice never blend with each other**, wherever they stand. Where they touch or overlap they join plainly, with no rounding between them.
+- **Each piece still blends with every other shape exactly as before.**
+- **Slice a piece again** and the new piece carries the same mark: all the pieces of the original stay apart from one another.
+- **It lives in the Slice**, not in a general "don't blend" group. Add, Subtract, Intersect and groups stay as they are. A general "keep these apart" group could still come later.
+- **No more work per frame than today.** The engine joins the pieces plainly first, then blends that with the rest: the same shapes are read, and one blend fewer is worked out.
+
+## What you will see and do
+
+- Slice as now. Straight after, the form looks as it did before the Slice: no welt, no collar. This has been tried on your project by setting both pieces' Blend to 0, which joins the two exactly as the rule will: the welt is gone, and the two together measure 17,284 mm³ against the form's 17,286. Where the other 2 mm³ went is the first thing to measure.
+- W pulls the selected piece away, and each shows a clean cut face. Push it back and it closes with no ridge, at any distance (today the welt returns as soon as the two are within a Blend of each other).
+- A third shape that blends into both pieces blends as before.
+- **In place, everything on the outside is the form before the Slice. Two things that work on the inside see two pieces**, as they will once one is pulled away: a Shell group that holds both, and a cutter with a Blend that crosses the cut (picks 5 and 6).
+
+## The picks
+
+| | What | State |
+|---|---|---|
+| 1 | **Copies.** Copy both pieces together and the copies stay apart from each other, but blend with the originals like any other shape. | decided |
+| 2 | **Slices made before this ships** are not marked. Slice again, or set Blend to 0. | decided |
+| 3 | **A tick to let a piece blend with its other side again**: not until asked for. Until then, a copy of one piece pasted alone is an ordinary shape: paste it and delete the piece. | decided |
+| 4 | **Exporting both pieces together while they touch.** Today: one solid, with the welt and the collar. With the rule: **one solid, the form before the Slice**, and the export line says so ("two sliced pieces touch and are written as one solid · move one away, or export each alone, for two"). See "What changes in exports". | found, with a pick |
+| 5 | **A Shell group that holds both pieces** hollows each as a solid of its own: each gets its wall across its cut face, and in place the two walls stand back to back across the hollow. It is so today wherever the Blend is under four times the wall. Pick: **leave it**; it is what you get once a piece is pulled away. A form hollowed first (a shape with a wall of its own, as the Hollower's Bake SDF gives; a hollow baked into a converted mesh; a Shell group of several shapes sliced whole) shows the open ring at the cut and its hollow runs through. | new, with a pick |
+| 6 | **A cutter with a Blend that crosses the cut** rounds each piece's own edge, so a fine V runs along the cut inside its fillet. Hard cuts (everything the cut tools make) leave none. Pick: **leave it**, for the same reason. | new, with a pick |
+| 7 | **A piece moved a hair, turned or scaled**: the two are plain solids. A gap shows as a gap, an overlap joins with a crisp edge, no welt at any distance. | new, follows from the rule |
+| 8 | **A piece hidden or deleted**: the other is alone, exactly as today. Its mark stays and does nothing; Undo brings the pair back. | new, follows from the rule |
+| 9 | **Grouped (G)**, alone or with its other side: stays apart. A piece dragged into a Shell group, or a group with a cutter of its own, that its other side is not in counts as part of that group, and the group blends with the other side like any shape. Ungroup a group a Slice made and its shapes are ordinary again (and its cutter cuts everything at that level, as today). Pick: **leave all three**. | new, with a pick |
+| 10 | **Bake SDF** of both makes one form as it looks, whole, with no mark. The **Slice command** that bakes two meshes and **Make Panels** make meshes, which never blend. A **later Line cut across both** holds them in one group, where they stay apart. A **Field or Lattice** bends both as today. | new, nothing to pick |
+| 11 | **A fine line where the cut meets the surface** may show, on screen and in the mesh: the shading and the mesher both look a hair inside the surface there. To measure first. Pick: **none in the export** (the mesher is given the care it needs before this ships); on screen it is yours to judge once seen. | new, with a pick |
+
+## What changes in exports
+
+Read from the code, not yet run: sure of the first three, less sure of the fourth.
+
+- **One piece selected**: as today, to the byte. Export meshes a selection on its own, and a piece alone never meets the new rule.
+- **Both selected, or nothing selected with both shown, while they touch**: today one job meshes them as one form, so the file holds one solid with the welt and the collar (your 28,943 mm³). With the rule it holds one solid, the form before the Slice. Mesh Master starts from the same triangles.
+- **Both, pulled apart**: two solids, each as it exports alone. Today they bridge until they are a Blend apart.
+- **Two solids in one file while they touch** would be the other choice for pick 4: each closed across its cut, the two faces lying on each other. Slicers and the print check take such faces badly, so it is not the pick. Today's mesher could give exactly that by accident, where one of its samples lands on the cut itself (it counts a zero as outside): the rule counts the join as inside there.
+- **Scenes with no marked Slice**: the same to the byte.
+
+## How this differs from the Slice rule that failed in November
+
+- **November's rule judged what the copy holds.** It left shapes out of the copy where it judged them beyond the cutters' reach, from boxes, blends, bends and stretches. It failed review seven times, each time on such a judgement wrong in one scene: a Field or cutter left out with the shape beneath it; a far shape joining copied shapes of different blends; a stretched or turned shape whose blend reaches farther than its box; Smooth's rounding past a mesh's box; last, a small ball a Field carries across the line. A wrong judgement loses or adds material.
+- **This rule judges nothing and leaves nothing out.** Both pieces hold what they hold today, and a piece alone is worked out exactly as today. One thing changes: two marked pieces join without a blend instead of with one. It reads a mark, not a distance.
+- **A side effect to confirm**: what lies beyond the cutters' reach is in both pieces (the second saucer). In place today the two saucers blend into one a quarter of the Blend fatter; with the rule they are one saucer. Pulled apart there are still two, the lesser fault, unchanged.
+- **Which of the failing scenes bear on it**: those with a Field or Lattice (bent shapes are worked out by the helper workers, which must apply the rule exactly as the other evaluators do); a group shared with far shapes (the mark sits on the group); shapes of different blends (the joined pieces carry the largest Blend inside them, and stand in the fold where the first piece stood); a shape with a wall of its own, and a Shell (pick 5). The scenes about reach do not bear on it, as nothing is judged by reach; they go into the search all the same.
+
+## For the next session
+
+### Where the mark is stored
+
+- **`sliceId`**, an id, the same on every piece of one Slice, on each piece's top object: the shape or group Slice puts its cutter beneath (`parent` and `piece` in the cut tools' `onCommit`, `src/main-tools.ts`). It sits in `userData` beside `parentId`, not in the SDF settings: the top object is sometimes a group, which has none.
+- A piece that already has one keeps it and hands it to its new other side. Slice's own copy keeps the marks inside it as they are. Every other copy (paste, Shift+drag, Emboss) deals fresh ones, one for each old one, in `relinkCopies` (`src/object-copies.ts`): pick 1.
+- Read and written like `instanceSourceId`: `src/scene-state.ts` (capture and restore, so Undo and its key take it), `src/project.ts` (the row's type), `rust/src/project.rs` (an id, written only when present; without this, saving drops the mark and the welt is back on opening), and the two lists of settings that count as a change of scene (`src/preview-memo.ts`, `src/progressive-sdf.ts`).
+
+### How the engine reads it
+
+- **`sdfScopeGroups`** (`src/sdf-scope.ts`): a marked object is a group, and its set is one more group around it in each shape's path, under a made-up id for each set and each group the pieces sit in (so pieces under different groups are never taken for one set). The path already goes everywhere: descriptors to the workers, the workers' copies, cache keys.
+- **`sdfScopeEncode`**: where two pieces or more of a set take part in one evaluation, the set gets a bit and a row (bit, 0, 5, 0), as a Shell is a row with operation 4. With fewer than two it gets nothing, and neither does a piece that is a group only by its mark: the masks and rows are today's.
+- **`connected()`** (`src/sdf.ts`) and **`components()`** (`src/volume.ts`): unchanged. They still put pieces that touch into one form, so a third shape can blend with both, and one grid and one display group serve. Pieces in different forms already join plainly (the least of the forms).
+- **The Rust plan**: `rust/src/scope.rs` reads operation 5 as a group whose members fold with no blend. It is a member of the group around it like any other: it stands where its first piece stands and carries the largest Blend inside it. The folds change by a line each: `scoped_group` in `rust/src/sdf.rs` (mesher, field queries), `evaluate_group` and `combine_members` in `rust/src/field.rs` (helper workers). `plan_group` should stay valid as it is (it never leaves out an inner group, and its floor is cautious); its tests are extended to show it.
+- **The display's program**: `preview_program` (`rust/src/sdf.rs`) gets one new step, "close with no blend". `src/sdf-raymarch.ts` runs it in each group's compiled code (`specializedProgram`, whose key already tells steps apart) and in a second interpreter used only by groups that hold a set, so every other group's shader text is the same, character for character. `blendReach` and the hand-over walk in `previewGroup` learn the step.
+- **Limits**: a set takes one of the 24 groups a form can hold, and one of the display's 8 levels.
+
+### Why it holds, and where it stops
+
+- **Joining first equals each piece blending on its own.** Esper's blend (`smooth_min`, the same polynomial in `sdf.rs`, `field.rs` and the shader) never falls when an input rises: its slopes are h and 1 − h, both from 0 to 1, and beyond a Blend apart it is the plain lesser. So smin(min(p1, p2), o) is min(smin(p1, o), smin(p2, o)), through every later fold and through cuts, soft and rounded ones too. It stops at a Shell that holds both, whose wall rule is not monotone: the Shell hollows the join as one thing (pick 5).
+- **Two pieces in place**: min(max(f, −c), max(f, c)) is max(f, −|c|). Wherever f is at least −|c|, which is everywhere outside and on the surface, that is f itself, bit for bit. Inside it is not: it is 0 on the cut face, a sheet of zeros with no change of sign. Everything that reads inside values or zeros:
+
+| What reads there | What happens with the two in place | What the rule does |
+|---|---|---|
+| The surface, blends with other shapes, shadows, occlusion | All outside: the unsliced form's | Nothing |
+| A Shell group holding both | The wall follows the sheet: two walls back to back | Left, and said (pick 5) |
+| A cutter with a Blend, or a soft cutting group, across the cut | Its fillet follows the sheet: a V along the cut | Left, and said (pick 6) |
+| A sample exactly on the cut | The mesher counts 0 as outside: two faces lying on each other | Where both pieces are at 0 the join is taken as just inside |
+| A Line slice's two boxes | Each is worked out in its own frame: on the cut they can disagree in the last bit | Measure. If they do, the cure is the same box set to Intersect with Hard edge, as Circle and Poly slices have: a change to Slice, asked first |
+| The mesher on plain shapes | Its search along a cell edge stops wherever the value is within a hundred-thousandth of a step of 0, which the sheet is; and sharpening may take the cut line for a crease | Measure. Care only in forms that hold a set, as the cut cure is only for hard cuts through a converted shape |
+| The mesher on converted shapes | Corners just inside, near the cut, read shallow, and a vertex is placed between corners: a groove a cell wide at most. The 2 mm³ may be this | Measure, then the same care |
+| The display's shading | It samples half a pixel round the surface, about a voxel on a converted mesh, and some of those samples lie inside: a hairline along the cut | Measure (pick 11) |
+| The display's march | Rays start outside and stop at the surface | Nothing |
+| Matrix, draft Analysis, Stats' volume | Read the surface or the mesh | Nothing |
+
+### Two other meanings, set beside this one
+
+- **Whole while untouched**: while the pieces are exact complements in place, work out the unsliced form. A Shell round both and a soft cutter across the cut would then see one form too. But it needs a test of "untouched and complementary" over every shape a Slice can take (sliced twice, grouped, edited), and where that test is wrong material is lost or added: November's kind of rule. Not recommended now. It can be laid over this rule later if picks 5 and 6 get in the way, since its failure then falls back to this rule.
+- **Separate forms**: pieces of a set never share a form. Each then meshes closed, but a third shape cannot blend with two forms without being drawn twice, so this rule would be needed as well, and exports would hold faces lying on each other. Not recommended.
+
+### Files to change
+
+`src/main-tools.ts`, `src/object-copies.ts`, `src/scene-state.ts`, `src/project.ts`, `src/preview-memo.ts`, `src/progressive-sdf.ts`, `src/sdf-scope.ts`, `src/sdf-raymarch.ts`, `src/main-files.ts` (the export line); `rust/src/project.rs`, `rust/src/scope.rs`, `rust/src/sdf.rs`, `rust/src/field.rs`. `src/sdf.ts` and `src/volume.ts` only pass on what rides in the paths.
+
+### How it will be proved
+
+1. **The meaning written once more, in the test**, in plain arithmetic, and every evaluator compared with it bit for bit: the mesher's field, the helper workers' field, the display's program.
+2. **A broad random search**, made through Slice's own code (the harness of `scripts/screen-slice.test.mjs`): forms of one to four shapes of random kinds, sizes, poses and Blends; solid, with a wall of their own, or in a Shell group; plain, converted, or bent by a Field; in groups, with cutters and cutting groups; sliced by a random Line, Circle or Poly; some sliced twice, a piece alone or across both; some with a third shape of another Blend blending into both pieces; the pieces in place, moved a hair, moved far, hidden.
+3. **Three things must hold at every sample of every scene, with nothing allowed for noise**:
+   - the pieces alone hold exactly the form's material: a sample inside the sliced form is inside exactly one piece, never both, never neither;
+   - the pieces together hold exactly the form's material: where the form's value is 0 or more the joined value is the same bits, and where it is less the joined value is less than 0 (scenes with a Shell round both or a soft cutter across the cut, picks 5 and 6, are held to the meaning written in the test instead);
+   - scenes with no marked Slice, and a piece alone, give the same meshes, helper-worker meshes, shader text and saved project text to the byte, by hashes taken before the change (as `scripts/hard-edge.test.mjs` pins them).
+
+   "The form" there is the first piece with its slice cutter moved far off, which keeps its place in the fold. Two kinds of sample are counted and reported apart, not passed over: one exactly on the cut, and one in a far shape of a shared group that lies beyond the cutters' reach, which is in both pieces today (the second saucer).
+4. **Then the meshes**: both pieces in place against the unsliced form, the cut line included, and Mesh Master's print check over a random search of cuts (the lesson of 13 December).
+5. **Then the display**: its distances against the mesher's at the cut (the lesson of the forehead seam), and the GPU display comparison.
+
+### To measure first, in this order
+
+1. With both Blends at 0, on a sliced blended ball and on your funky slice (today's build gives the rule's own field for a lone pair): where the 2 mm³ goes; the mesh against the unsliced form's at the cut line; Mesh Master's verdict on the two together; the display at the cut, and its distances against the mesher's there.
+2. A cut laid exactly on the mesher's samples: one solid, or two faces lying on each other.
+3. A Line slice's two boxes: how many samples of the search they disagree on.
+4. Pictures for picks 5 and 6, as they are today at Blend 0, for you to judge.
+5. The doubled far shape: that it swells today and will not.
+6. A piece that meets two other shapes of different blends: whether its surface moves when its other side comes and goes (the join stands where the first piece stood, not where each stood).
+7. Stats while turning a sliced form, before and after, and the wait for the new program after a Slice.
+8. How many slices deep before the display runs out of levels or converted meshes (three to a form) and draws from the mesh.
+
+## Questions for the owner
+
+1. **Both pieces exported together while they touch: one solid, or two?** Recommended: **one solid, the form before the Slice**, with the export line saying so; for two, move one away or export each alone (pick 4).
+2. **A Shell group round both pieces, and a cutter with a Blend across the cut, see two pieces even while they touch** (picks 5 and 6). Recommended: **accept it**. The way round it is the "whole while untouched" meaning above, which can lose material where it judges wrongly.
