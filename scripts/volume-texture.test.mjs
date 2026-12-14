@@ -674,15 +674,18 @@ test('a widened build that fails falls back to plain textures, held or built, ne
   try {
     for (const how of ['error', 'lost']) for (const first of [true, false]) {
       const name = `${how}, ${first ? 'its first build' : 'plain ones held'}`;
-      let worker;
-      const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+      let worker, frames = 0;
+      const textures = createVolumeTextures(new Uint8Array(8), () => { frames++; }, 256, () => (worker = new TextureWorker()));
       const draw = near => { textures.frame(); return textures.get('mesh', 'source', grid, positions, .2, voxel, band, false, near); };
       if (!first) { draw(undefined); worker.finish(0); }
       const plain = first ? null : draw(undefined);
       draw(wide);
       const failing = worker, at = failing.builds.length - 1;
       assert.ok(failing.builds[at].near, `${name}: a widened build`);
+      const before = frames;
       if (how === 'error') failing.fail(at); else failing.onerror({ message: 'Worker script failed', preventDefault() {} });
+      // (A frame is asked for, so that the plain ones are asked, or drawn, with the page at rest.)
+      assert.ok(frames > before, `${name}: a frame asked for`);
       const after = draw(wide);
       if (first) {
         // (Built plain, by a fresh worker where the last was lost.)

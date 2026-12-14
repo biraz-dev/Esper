@@ -119,7 +119,8 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       if (!found) { answer('drop'); return; }
       const [, entry] = found, { cap, voxel, near } = entry.pending!;
       entry.pending = undefined;
-      if (data.type === 'error') { failure(entry, { cap, voxel, near }); entry.next = undefined; console.warn(`Volume display: ${data.error}`); settle(entry); return; }
+      // (A frame asked for: what stands in, plain textures held or built, is drawn or asked with the page at rest.)
+      if (data.type === 'error') { failure(entry, { cap, voxel, near }); entry.next = undefined; console.warn(`Volume display: ${data.error}`); settle(entry); onReady(); return; }
       if (data.stored) counts.stored++; else counts.built++;
       if (data.data.near.reach) keptWide = entry;
       // Textures asked for since are built in their place, from these (the worker keeps them): these are not sent
@@ -156,6 +157,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       if (instance !== failed) return;
       failed.terminate(); instance = undefined;
       for (const entry of entries.values()) if (entry.pending) { failure(entry, entry.pending); entry.pending = entry.next = undefined; settle(entry); }
+      onReady();
     };
     return instance;
   }
