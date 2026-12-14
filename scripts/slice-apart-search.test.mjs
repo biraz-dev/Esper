@@ -37,6 +37,14 @@ import { makeScene, whole, samples, own, sdfFieldAt, sdfFormParts, JUST_INSIDE }
 //     of the first Slice's pieces into a new group (Slice groups the shapes it reaches, not the groups that hold
 //     them): the first Slice is undone for those shapes, all of them or some. A fault of Slice as it is, with this
 //     rule or without it; nothing else is judged in such a scene.
+//   - scenes where a piece was grouped alone, away from the Field beside it that bends it by name: a Field bends its
+//     parent and the shapes beside it, so the piece springs back unbent. The grouping's doing, with this rule or
+//     without it (the same scene with the piece left where it was is judged, and holds); nothing else is judged.
+//   - alone only: scenes where the pieces cannot be set beside the form one at a time. A later Slice that took a
+//     Shell group whole, the pieces of an earlier Slice inside it: alone in that Shell each is hollowed as a solid
+//     of its own, with a wall across its cut where the form is hollow (the note's pick 5). And a later Slice of one
+//     shape inside a piece that holds other shapes too: either of its pieces, taken alone, comes with those
+//     neighbours, so a sample in a neighbour is in both. Together and plainly, such scenes are judged like any other.
 const nano = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
 
 /** How near a Line slice's cut a sample must lie for its two boxes' disagreement to count as "on the cut", in scene
@@ -86,6 +94,12 @@ export function judge(scene, { count = 300, pairs = 30 } = {}) {
     return [...slice.held[k]].some(id => !now.has(id) && objects.some(object => object.uuid === id));
   }));
   if (taken) { add('scenes where a second Slice took shapes out of the first Slice\'s pieces'); add(`scenes where a second Slice took shapes out of the first Slice's pieces, ${kinds}`); return { tally, faults, kinds, pick: null }; }
+  // A piece grouped alone, away from the Field beside it that bends it by name (see the top of the file).
+  const unbent = ['grouped alone', 'in a Shell alone'].includes(scene.after) && objects.some(field => field.userData.kind === 'field' && (field.userData.fieldTargets ?? []).some(id => {
+    const target = objects.find(object => object.uuid === id), holder = target && objects.find(object => object.uuid === target.userData.parentId);
+    return !!holder && ['Group of one', 'Shell of one'].includes(holder.name) && field.userData.parentId !== target.userData.parentId;
+  }));
+  if (unbent) { add('scenes where a piece was grouped away from the Field that bends it'); return { tally, faults, kinds, pick: null }; }
   // Where a sample stands to each Slice's cut: exactly on it, beyond a Line slice's boxes, or neither.
   const cuts = scene.slices.map(slice => ({ kind: slice.kind, one: own(slice.cutter, points), two: slice.kind === 'line' ? own(slice.twin, points) : null }));
   let widest = 0;
@@ -116,8 +130,15 @@ export function judge(scene, { count = 300, pairs = 30 } = {}) {
   const inPlace = !['a hair', 'far', 'hidden', 'sliced again, the first piece hidden'].includes(scene.after);
   const joined = fieldOf(scene, objects, points);
 
+  // Scenes whose pieces cannot be set beside the form one at a time (see the top of the file).
+  const within = top => leaves.filter(entry => entry.top === top);
+  const shellInside = tops.some(top => branch(top).some(object => object.userData.sdf?.operation === 'shell' && within(top).filter(({ leaf }) => leaf === object || above(leaf).includes(object)).length >= 2));
+  const neighbours = tops.some(top => within(top).length >= 2 && branch(top).some(object => solid(object) && !within(top).some(({ leaf }) => branch(leaf).includes(object))));
+  const notAlone = shellInside ? 'a Shell group inside a piece holds two pieces: pick 5' : neighbours ? 'a later Slice cut one shape of a piece that holds others' : null;
+  if (inPlace && notAlone) add(`alone: scenes not judged (${notAlone})`);
+
   // alone: each piece by itself (its top's branch without the other pieces) against the sliced form by itself.
-  if (inPlace) {
+  if (inPlace && !notAlone) {
     const lone = ({ leaf, top }) => { const others = new Set(leaves.filter(other => other.leaf !== leaf).flatMap(other => branch(other.leaf))); return branch(top).filter(object => !others.has(object)); };
     const first = leaves.find(({ leaf }) => leaf === scene.slices[0].first) ?? leaves[0];
     const form = whole(scene, kept => fieldOf(scene, lone(first).filter(object => kept.includes(object)), points));
