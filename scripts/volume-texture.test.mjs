@@ -299,32 +299,41 @@ test('with Crisp edges, a widened near texture keeps what each texel\'s second v
   };
   const exact = p => { let best = Infinity; for (let t = 0; t < triangles.length; t += 3) best = Math.min(best, toTriangle(p, triangles[t], triangles[t + 1], triangles[t + 2])); return best; };
   const half = bits => THREE.DataUtils.fromHalfFloat(bits), cap = .25;
-  const plain = volumeTextureData(nano, prismGrid, prism, cap, undefined, undefined, undefined, true);
+  const build = nearTexels => {
+    const plain = volumeTextureData(nano, prismGrid, prism, cap, undefined, nearTexels, undefined, true);
+    const wide = volumeTextureData(nano, prismGrid, prism, cap, undefined, nearTexels, undefined, true, [10 * voxel, 6 * voxel]);
+    const again = volumeTextureData(nano, prismGrid, prism, cap, undefined, nearTexels, undefined, true, [14 * voxel, 8 * voxel], wide.near);
+    const afresh = volumeTextureData(nano, prismGrid, prism, cap, undefined, nearTexels, undefined, true, [14 * voxel, 8 * voxel]);
+    return { plain, wide, again, afresh };
+  };
+  const everyNode = build(undefined), { plain, wide, again } = everyNode;
   assert.equal(plain.near.channels, 2, 'two values a texel');
-  const wide = volumeTextureData(nano, prismGrid, prism, cap, undefined, undefined, undefined, true, [10 * voxel, 6 * voxel]);
-  const again = volumeTextureData(nano, prismGrid, prism, cap, undefined, undefined, undefined, true, [14 * voxel, 8 * voxel], wide.near);
-  const afresh = volumeTextureData(nano, prismGrid, prism, cap, undefined, undefined, undefined, true, [14 * voxel, 8 * voxel]);
   const { counts: [nx, ny, nz], band, spacing, origin } = plain.near, count = nx * ny * nz;
   // (Beside a crease: the second value the first a band up or down, rounded towards nought as crisp.rs rounds.)
   const besideOf = (first, second) => { const kind = Math.sign(half(second) - half(first)); return Math.abs(Math.abs(half(second) - half(first)) - 1) < 4e-3 ? kind : 0; };
-  let two = 0, besides = 0, widened = 0;
-  for (let t = 0; t < count; t++) {
-    const [first, second] = [plain.near.texels[t * 2], plain.near.texels[t * 2 + 1]];
-    if (first === second) continue;
-    two++;
-    const kind = besideOf(first, second);
-    for (const [name, texture] of [['afresh', wide], ['again', again], ['afresh, farther', afresh]]) {
-      const [f, s] = [texture.near.texels[t * 2], texture.near.texels[t * 2 + 1]];
-      if (!kind) { assert.deepEqual([f, s], [first, second], `${name}: a crease's own node as crisp.rs gave it`); continue; }
-      // (To a half float's last place: crisp.rs and three.js round towards nought from a sum each works out its own way.)
-      assert.ok(Math.abs(s - THREE.DataUtils.toHalfFloat(half(f) + kind)) <= 1, `${name}: beside a crease, its first value a band ${kind > 0 ? 'up' : 'down'} (${s}, ${f})`);
-      if (texture === wide && f !== first) widened++;
+  // At every node, and at every second node (a texture too large for every node: more of the nodes beside a
+  // crease sit at the band in the plain texture, and are widened).
+  for (const [every, { plain, wide, again, afresh }] of [[1, everyNode], [2, build(Math.ceil(count / 4))]]) {
+    assert.equal(Math.round(plain.near.spacing / voxel), every, `every ${every} nodes`);
+    let two = 0, besides = 0, widened = 0;
+    for (let t = 0; t < plain.near.texels.length / 2; t++) {
+      const [first, second] = [plain.near.texels[t * 2], plain.near.texels[t * 2 + 1]];
+      if (first === second) continue;
+      two++;
+      const kind = besideOf(first, second);
+      for (const [name, texture] of [['afresh', wide], ['again', again], ['afresh, farther', afresh]]) {
+        const [f, s] = [texture.near.texels[t * 2], texture.near.texels[t * 2 + 1]];
+        if (!kind) { assert.deepEqual([f, s], [first, second], `every ${every}, ${name}: a crease's own node as crisp.rs gave it`); continue; }
+        // (To a half float's last place: crisp.rs and three.js round towards nought from a sum each works out its own way.)
+        assert.ok(Math.abs(s - THREE.DataUtils.toHalfFloat(half(f) + kind)) <= 1, `every ${every}, ${name}: beside a crease, its first value a band ${kind > 0 ? 'up' : 'down'} (${s}, ${f})`);
+        if (texture === wide && f !== first) widened++;
+      }
+      if (kind) besides++;
     }
-    if (kind) besides++;
+    assert.ok(two > 10_000 / every ** 3 && besides > 1000 / every ** 3, `every ${every}: ${two} texels of two values, ${besides} beside creases`);
+    assert.ok(widened > 0, `every ${every}: some beside a crease widened`);
+    assert.deepEqual(again.near.texels, afresh.near.texels, `every ${every}: widened again from the one before: as built afresh`);
   }
-  assert.ok(two > 10_000 && besides > 1000, `${two} texels of two values, ${besides} beside creases`);
-  assert.ok(widened > 0, 'some beside a crease widened');
-  assert.deepEqual(again.near.texels, afresh.near.texels, 'widened again from the one before: as built afresh');
   // Read as the display reads it, about the two-valued texels.
   const read = (near, c) => {
     const b = c.map(Math.floor), f = c.map((v, axis) => v - b[axis]), out = [0, 0];
