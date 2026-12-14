@@ -1199,11 +1199,25 @@ impl Mesh {
         let (_, cost) = self.plan(a, b, choice);
         heap.push(Entry { cost, a, b, choice });
     }
+    /// Lists the edge a–b as blocked at both its ends, once at each. An end's
+    /// list never holds an edge twice: an edge queued again from one end's
+    /// list is still in the other's, and listed there a second time when it
+    /// is blocked again it would be queued twice from there, then listed
+    /// three times here, and so on, doubling at every change beside an edge
+    /// that stays blocked (a small handle's edges did, and filled the memory).
     fn block(&mut self, a: u32, b: u32) {
         for (x, y) in [(a, b), (b, a)] {
-            let entry = self.blocked.len() as u32;
-            self.blocked.push((y, self.blocked_head[x as usize]));
-            self.blocked_head[x as usize] = entry;
+            // (The list holds what was blocked since x's fan last changed:
+            // edges of x, each once.)
+            let mut entry = self.blocked_head[x as usize];
+            while entry != DEAD && self.blocked[entry as usize].0 != y {
+                entry = self.blocked[entry as usize].1;
+            }
+            if entry == DEAD {
+                let entry = self.blocked.len() as u32;
+                self.blocked.push((y, self.blocked_head[x as usize]));
+                self.blocked_head[x as usize] = entry;
+            }
         }
     }
     /// Queues again the edges at `x` found blocked (its fan has changed).
@@ -1841,6 +1855,70 @@ mod tests {
         (p, i)
     }
 
+    /// A sphere with a small handle on it: one face is replaced by a torus
+    /// three edges round each way (nine vertices), less the triangle it is
+    /// joined by. A hole goes through the solid there, and no edge of the
+    /// handle can be collapsed without pinching the surface.
+    fn sphere_with_a_handle(levels: usize) -> (Vec<f32>, Vec<u32>) {
+        let (mut p, index) = icosphere(levels);
+        let at = |p: &[f32], v: u32| -> V3 { [0, 1, 2].map(|k| p[v as usize * 3 + k] as f64) };
+        let (a, b, c) = (index[0], index[1], index[2]);
+        let (pa, pb, pc) = (at(&p, a), at(&p, b), at(&p, c));
+        let torus = |i: usize, j: usize| -> V3 {
+            let (ring, tube) = (
+                std::f64::consts::TAU * i as f64 / 3.,
+                std::f64::consts::TAU * j as f64 / 3.,
+            );
+            let r = 2. + tube.cos();
+            [r * ring.cos(), r * ring.sin(), tube.sin()]
+        };
+        // The torus's triangle (0,0), (1,0), (1,1) goes onto a, c, b (wound
+        // against the sphere's face, so the two make one surface), and the
+        // rest of the torus, all of it behind that triangle, to the outside
+        // of the sphere: each point by its share of the triangle's two edges
+        // and of its normal.
+        let (t0, t1, t2) = (torus(0, 0), torus(1, 0), torus(1, 1));
+        let (u, v) = (sub(t1, t0), sub(t2, t0));
+        let w = cross(u, v);
+        let w = scale(w, 1. / length(w));
+        let det = dot(u, cross(v, w));
+        let out = cross(sub(pb, pa), sub(pc, pa));
+        let out = scale(out, 0.3 * length(sub(pb, pa)) / length(out));
+        let mut ids = [[0u32; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                ids[i][j] = match (i, j) {
+                    (0, 0) => a,
+                    (1, 0) => c,
+                    (1, 1) => b,
+                    _ => {
+                        let d = sub(torus(i, j), t0);
+                        let along =
+                            [cross(v, w), cross(w, u), cross(u, v)].map(|n| dot(d, n) / det);
+                        let x = add(
+                            add(pa, scale(sub(pc, pa), along[0])),
+                            add(scale(sub(pb, pa), along[1]), scale(out, -along[2])),
+                        );
+                        p.extend(x.map(|v| v as f32));
+                        (p.len() / 3 - 1) as u32
+                    }
+                };
+            }
+        }
+        let mut faces: Vec<u32> = Vec::new();
+        for i in 0..3 {
+            for j in 0..3 {
+                let (i1, j1) = ((i + 1) % 3, (j + 1) % 3);
+                if (i, j) != (0, 0) {
+                    faces.extend([ids[i][j], ids[i1][j], ids[i1][j1]]);
+                }
+                faces.extend([ids[i][j], ids[i1][j1], ids[i][j1]]);
+            }
+        }
+        faces.extend(&index[3..]);
+        (p, faces)
+    }
+
     /// Checks the mesh after `step` passes the print check.
     fn legal(d: &Decimation, step: u32, sliver: f64) -> printcheck::Report {
         let (p, i) = d.mesh(step);
@@ -2063,6 +2141,44 @@ mod tests {
             prepare(&p, Some(&[0, 1, 99999]), Options::default()).err(),
             Some(Refusal::Unreadable)
         );
+    }
+
+    #[test]
+    fn a_small_handle_does_not_fill_the_queue() {
+        // Meshing can leave a handle a few triangles round (a pin-sized hole
+        // through the surface, where a cut passes close by a hollow). No
+        // collapse may close such a hole, so its edges stay blocked to the
+        // end while the surface beside them goes on being decimated, and
+        // every change there queues them again.
+        // Listed once more at each end each time, an edge came back twice,
+        // then four times: an export of 172,670 triangles held one edge 4.7
+        // million times with 124 triangles left, and preparation ran out of
+        // memory. The steps are taken one at a time here, within a budget.
+        let (p, i) = sphere_with_a_handle(3);
+        let mut mesh = build(&p, Some(&i), Options::default()).unwrap();
+        let mut s = Scratch::default();
+        mesh.clean(&mut s);
+        mesh.untangle(&mut s);
+        let triangles = mesh.live as usize;
+        let mut queue = mesh.queued();
+        let mut asked = 0;
+        while mesh.decimate_next(&mut s, &mut queue) {
+            asked += 1;
+            let held = queue.len() + mesh.blocked.len();
+            assert!(
+                asked <= 20 * triangles && held <= 20 * triangles,
+                "{asked} edges asked about and {held} held, for {triangles} triangles ({} left)",
+                mesh.live
+            );
+        }
+        // Decimated as far as a handle goes, and still a handle: as many
+        // vertices as half its triangles (a sphere has two more).
+        let vertices = mesh.vc.iter().filter(|&&c| c != DEAD).count();
+        assert!((mesh.live as usize) < triangles / 4, "{}", mesh.live);
+        assert_eq!(2 * vertices, mesh.live as usize);
+        // The steps taken here are the steps `prepare` takes.
+        let d = prepare(&p, Some(&i), Options::default()).unwrap();
+        assert!(d.counts == mesh.counts && d.corners == mesh.tri);
     }
 
     #[test]
