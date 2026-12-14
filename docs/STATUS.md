@@ -2,7 +2,7 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 13 December: hard cuts through a converted shape print, and the forehead seam (live time to follow)
+## 13 December: hard cuts through a converted shape print, and the forehead seam (live 22:19 UTC 13 December)
 
 You played on the live site and reported four things, each with a screenshot and its project. Two are fixed here. The other two, and your five answers of the same day, are the next batch.
 
@@ -62,7 +62,7 @@ Your word of 12 December: "everything in Esper should be in millimetres", with o
 - **Matrix and Stats** read in millimetres, once (before, a scene without units was taken as a form 200 mm across).
 - **Old projects**: not converted, at your word (there are none). The rule "old project files must always open" is relaxed until the first real project is kept (in `CLAUDE.md`).
 - **Found and fixed on the way**: after a drag with On surface, the Inspector showed the drag's scale until something else refreshed it. The drawn shape shows Scale 1 and its true sizes now.
-- **Known, for later**: Shell Selection starts a new ball's wall at 3 mm, the Hollower at 2 mm (rounding of a twentieth of the size; worth one rule). Make blocks' gap is a fixed 25 mm (it was an eighth of the form). With an opened shell at a new ball's own sizes, the display's compiled program and its interpreter draw the rim a little differently (at the old sizes they match exactly); not explained yet. A Matrix test scene's two holes tied for the best parting and the tie fell differently in millimetres: its top hole is a little narrower now, so the answer is clear.
+- **Known, for later**: (Shell Selection started a new ball's wall at 3 mm and the Hollower at 2 mm: one rule since 13 December, 2.5 mm for both; see the entry above.) Make blocks' gap is a fixed 25 mm (it was an eighth of the form). With an opened shell at a new ball's own sizes, the display's compiled program and its interpreter draw the rim a little differently (at the old sizes they match exactly); not explained yet. A Matrix test scene's two holes tied for the best parting and the tie fell differently in millimetres: its top hole is a little narrower now, so the answer is clear.
 - **Your answers of 12 December** ("I'll go on your instincts"): a Blend set on a ticked Hard edge cutter unticks it, as built; the tick on Subtract cutters waits until you ask; the wording stays until you've played; the `main.ts` split goes ahead on its five picks (nine files, the frame loop left alone, one pull request, after millimetres, a five-minute check by you), and comes next. Then nothing more until you've played and said what you found.
 - **What to try** (hard refresh first): add a ball and read its Inspector (Radius 25, Size 50). Type `+10in` after a size and press Enter. Export the ball as STL and import it again. Turn Matrix on and read its line.
 
