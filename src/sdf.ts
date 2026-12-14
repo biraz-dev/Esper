@@ -16,7 +16,7 @@ import { isCurve } from './modifier-objects';
 import type { CurveData } from './curve-geometry';
 import { deformationDescriptor, deformers, latticeReach, scopedModifiers } from './sdf-deformation';
 import { SDF_SHAPES, absorbedPrimitive, primitiveBounds, primitiveRecord, SDF_SHAPE_RECORD, normalizePrimitiveParameters, type PlacedParameters, type SDFPrimitiveParameters } from './sdf-primitives';
-import { MAX_SHELL_WALL, MIN_SCOPE_LENGTH, sdfAssemblies, sdfAssemblyReaches, sdfScopeEncode, sdfScopeGroups, sdfScopeReaches, sdfShells, type SDFAssembly, type SDFShell } from './sdf-scope';
+import { MAX_SHELL_WALL, MIN_SCOPE_LENGTH, sdfAssemblies, sdfAssemblyReaches, sdfPiecesApart, sdfScopeEncode, sdfScopeGroups, sdfScopeReaches, sdfShells, type SDFAssembly, type SDFShell } from './sdf-scope';
 import { inUpdatePass, passMemo } from './update-pass';
 import { buildLayers, canSpread, finishLayers, joinFinished, latticeCells, layerWork, LIMIT_MESSAGE, setAssemblies, splitLayers, SPREAD_CELLS, type LayerHelpers,
   type LayersRequest } from './sdf-layers';
@@ -174,7 +174,10 @@ function cuts(cutting: Shape, member: Shape) {
 // grouped cutter only the components holding part of its group, an
 // assembly's shapes those its assembly reaches). Cutting shapes never create
 // a huge empty sampling grid or connect otherwise distant solids.
-function connected(shapes: Shape[]): Shape[][] {
+// `piecesApart`: two pieces of one Slice are not joined by touching each
+// other, only through another shape that touches both (what Export STL
+// writes as solids of their own: export-selection.ts).
+function connected(shapes: Shape[], piecesApart = false): Shape[][] {
   const cutting = shapes.filter(entry => !solid(entry)), solids = shapes.filter(solid);
   // Each shape's bounds grown by a blend, built once rather than per pair tested.
   const grown = new Map<Shape, Map<number, THREE.Box3>>();
@@ -202,7 +205,7 @@ function connected(shapes: Shape[]): Shape[][] {
     for (const j of active) {
       const other = boxes[j];
       if (other.max.y < box.min.y || box.max.y < other.min.y || other.max.z < box.min.z || box.max.z < other.min.z) continue;
-      if (find(i) !== find(j) && touch(solids[i], solids[j])) root[find(i)] = find(j);
+      if (find(i) !== find(j) && touch(solids[i], solids[j]) && !(piecesApart && sdfPiecesApart(solids[i].groups, solids[j].groups))) root[find(i)] = find(j);
     }
     active.push(i);
   }
@@ -404,15 +407,17 @@ export function sdfBentWhole(models: THREE.Mesh[], context: THREE.Mesh[], hierar
 // components as any shape does (the GPU display's groups), rather than
 // sending everything as one request the worker partitions. `bentApart`
 // does the same for bent shapes, by their bounds grown as far as their
-// deformers can move them (the GPU display's groups too).
+// deformers can move them (the GPU display's groups too). `piecesApart`:
+// the pieces of a Slice that touch only each other are groups of their own
+// (connected).
 export function sdfGroups(objects: THREE.Mesh[], context: THREE.Mesh[] = objects, hierarchy: THREE.Mesh[] = context, volumesApart = false,
-  bentApart = false): Shape[][] {
+  bentApart = false, piecesApart = false): Shape[][] {
   const shapes = shapesOf(objects, hierarchy);
   if (bentApart) for (const entry of shapes) {
     const reach = (deformationDescriptor(entry.mesh, context) ?? []).reduce((sum, deformation) => sum + deformationReach(deformation), 0);
     if (reach > 0) { entry.reach = reach; entry.bounds = entry.bounds.clone().expandByScalar(reach); }
   }
-  const components = connected(shapes);
+  const components = connected(shapes, piecesApart);
   if (bentApart) return components;
   const bent = bentWhole(components, shapes, context);
   const apart = new Set(bent.flatMap(entry => entry.members)), whole = new Set([...apart].map(entry => entry.mesh));

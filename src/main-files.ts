@@ -9,7 +9,7 @@ import { markRepairedGeometry } from './mesh-repair-source';
 import { isLocator } from './locator';
 import { sourceGeometry, createModifiers } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { exportObjects, exportSDFSources, meshExportSDFs } from './export-selection';
+import { exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, type SlicedExport } from './export-selection';
 import { setWireDisplay } from './wire-display';
 import { type SDFMeshing, isSDF, meshSDFAsync } from './sdf';
 import { MAX_VOLUME_MEMORY_MB, type VolumeMetrics } from './volume-types';
@@ -205,7 +205,11 @@ export function createFiles(deps: FilesDeps) {
   // Mesh Master starts from the same triangles. A bake gives the selection
   // it read (`chosen`), its own mesh detail (`meshing`) and the cutters it
   // leaves cutting (`spared`: bakeSubject).
-  async function selectionSTL(chosen: readonly ModelMesh[] = getSelected(), meshing: Partial<SDFMeshing> = sdf.meshing, spared?: ReadonlySet<THREE.Mesh>): Promise<DataView<ArrayBuffer>> {
+  // `told`: the pieces of a Slice exported together are written as solids
+  // of their own, and it is filled with what was done (export-selection.ts
+  // SlicedExport); without it, the form as drawn.
+  async function selectionSTL(chosen: readonly ModelMesh[] = getSelected(), meshing: Partial<SDFMeshing> = sdf.meshing, spared?: ReadonlySet<THREE.Mesh>,
+    told?: SlicedExport): Promise<DataView<ArrayBuffer>> {
     // Export only the requested dependencies. An unrelated failed volume must
     // not block an ordinary mesh or a valid selected SDF component.
     modifiers.update();
@@ -220,7 +224,7 @@ export function createFiles(deps: FilesDeps) {
     // selected. They define that target's current solid, not extra exports.
     const cutting = cuttingSDFs(), constraints = objects.filter(mesh => cutting.has(mesh) && !sdfSelection.includes(mesh) && !spared?.has(mesh));
     const surfaces = await meshExportSDFs(meshes, sdfSelection, constraints, objects.filter(mesh => cutting.has(mesh) && !spared?.has(mesh)), objects,
-      models => meshSDFAsync(models, meshing, undefined, sdfWorker, false, 'export', 'export', objects, 0, true));
+      models => meshSDFAsync(models, meshing, undefined, sdfWorker, false, 'export', 'export', objects, 0, true), told);
     const proxies = objects.map(object => {
       const proxy = object.clone(false); proxy.uuid = object.uuid;
       proxy.geometry = sourceGeometry(object); proxy.material = object.material.clone();
@@ -235,7 +239,7 @@ export function createFiles(deps: FilesDeps) {
       evaluator.update();
       // Baked Slice pieces can accompany live SDFs. Keep their STL cleanup
       // allowance consistent with exporting the same pieces on their own.
-      parts = stlSurfaces(proxies.filter(proxy => meshes.some(mesh => mesh.uuid === proxy.uuid)), MAX_VOLUME_MEMORY_MB);
+      parts = stlSurfaces(proxies.filter(proxy => meshes.some(mesh => mesh.uuid === proxy.uuid)), MAX_VOLUME_MEMORY_MB, told?.solids ? proxy => told.parts.get(proxy.uuid) : undefined);
     } finally {
       proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();
       surfaces.forEach(geometry => geometry.dispose());
@@ -247,7 +251,8 @@ export function createFiles(deps: FilesDeps) {
     workplane.cancel(); finishDrawing();
     work.exporting = true; setSceneBusy(true);
     try {
-      downloadSTL(await selectionSTL());
+      const told = slicedExport();
+      downloadSTL(await selectionSTL(getSelected(), sdf.meshing, undefined, told));
       const meshes = exportObjects(getSelected(), objects);
       // A volume scene too large for its RAM allowance, or for the mesher, at
       // the chosen detail was exported more coarsely; say so, and how to get
@@ -262,7 +267,7 @@ export function createFiles(deps: FilesDeps) {
       const finerNote = refined.length ? ` · Finer where detailed: ${refined.reduce((sum, r) => sum + r.cells, 0).toLocaleString()} cells meshed twice as finely, ${refined.reduce((sum, r) => sum + r.before, 0).toLocaleString()} triangles became ${refined.reduce((sum, r) => sum + r.after, 0).toLocaleString()}` : '';
       status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${coarsened > 1
         ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
-          : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${softenedNote(softened, nameOf, sceneLength)}${finerNote}`;
+          : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${softenedNote(softened, nameOf, sceneLength)}${finerNote}${slicedExportNote(told)}`;
     } catch (error) {
       status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
         : `Unable to export: ${error instanceof Error ? error.message : String(error)}`;

@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { parentOf, withDescendants } from './hierarchy';
 import { defaultWall, UNSIZED_WALL } from './hollower';
 import { isSDF, normalizeSDF, sdfGroups } from './sdf';
-import { isCuttingNull, sdfAssemblies } from './sdf-scope';
+import { isCuttingNull, sdfAssemblies, sdfPiecesApart } from './sdf-scope';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { isLocator } from './locator';
 import { isModifier } from './modifier-objects';
 import { isObjectHidden } from './object-visibility';
+import { SOLIDS_BACK } from './solids-apart';
 
 /**
  * What Export STL writes for a selection: each selected object, and for a
@@ -34,6 +35,19 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
   return [...new Set(meshes.flatMap(mesh => instanceModels(mesh, objects, links).filter(isSDF)))];
 }
 
+/** What an export says of sliced pieces written together: `solids`, how many
+ * were written as solids of their own; `joined`, how many forms hold pieces
+ * that another shape joins (each written as one solid, as drawn); `parts`,
+ * for the writer, each such solid's shapes by id (solids numbered from 1). */
+export type SlicedExport = { solids: number; joined: number; parts: Map<string, number> };
+export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map() });
+/** What the export line adds for sliced pieces written together (nothing where there are none). */
+export function slicedExportNote(told: SlicedExport | undefined): string {
+  if (!told) return '';
+  return `${told.solids ? ` · ${told.solids} sliced pieces written as ${told.solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
+    told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}`;
+}
+
 /**
  * Export's surfaces for `sources` (exportSDFSources of the exported
  * `meshes`) and the cutters that constrain them (`constraints`), meshed by
@@ -52,19 +66,65 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
  * child Knob, instanced, exported with the Body: the Knob meshed apart
  * made the instance's copy a whole Body and a whole Knob overlapping).
  * Otherwise all go to the mesher in one job, as ever.
+ *
+ * With `told` (Export STL: SlicedExport), the pieces of a Slice exported
+ * together are solids of their own: pieces that touch only each other (the
+ * mesher's groups with and without sdfGroups' `piecesApart`) are meshed in
+ * a job each, the first with everything else, so each comes out exactly as
+ * it does exported alone, closed across its cut; `told.parts` gives the
+ * writer each one's shapes (stl.ts writeSTL keeps their corners apart).
+ * Pieces another shape joins (its box reaches both) stay one form, as
+ * drawn, and so do pieces one exported instance shows together (its copy
+ * of them is one surface, which the clean-up would join).
  */
 export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[], sources: T[], constraints: T[], cutters: T[], objects: T[],
-  mesh: (models: T[]) => Promise<Map<THREE.Mesh, THREE.BufferGeometry>>): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
+  mesh: (models: T[]) => Promise<Map<THREE.Mesh, THREE.BufferGeometry>>, told?: SlicedExport): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
   const exported = new Set<THREE.Mesh>(meshes), cutting = new Set<THREE.Mesh>(cutters), joined = new Set<THREE.Mesh>();
   const isBrought = (model: THREE.Mesh) => !exported.has(model) && !cutting.has(model) && !joined.has(model);
+  const links = sources.some(isBrought) || told && meshes.some(isInstance) ? resolveInstanceSources(objects) : undefined;
   // The shown models of an instance exported that shows a model exported itself.
   if (sources.some(isBrought)) {
-    const links = resolveInstanceSources(objects);
     for (const instance of meshes.filter(isInstance)) {
       const models = instanceModels(instance, objects, links);
       if (models.some(model => exported.has(model))) for (const model of models) if (!isObjectHidden(model, objects)) joined.add(model);
     }
   }
+  // `models` meshed: in one job, or with the pieces of a Slice that touch only each other in a job each.
+  const sliced = !!told && objects.some(object => typeof object.userData.sliceId === 'string');
+  const run = async (models: T[]) => {
+    // (No Slice's mark in the scene: nothing to part, and nothing worked out for it.)
+    if (!told || !sliced) return mesh(models);
+    const solidsOf = (group: { mesh: THREE.Mesh; operation: number; assemblies?: unknown[] }[]) => group.filter(entry => entry.operation === 0 && !entry.assemblies?.length);
+    const drawn = sdfGroups(models, objects, objects, true, true), apart = sdfGroups(models, objects, objects, true, true, true);
+    for (const group of apart) {
+      const solids = solidsOf(group) as typeof group;
+      if (solids.some((entry, i) => solids.slice(i + 1).some(other => sdfPiecesApart(entry.groups, other.groups)))) told.joined++;
+    }
+    if (apart.length === drawn.length) return mesh(models);
+    const shown = links ? meshes.filter(isInstance).map(instance => new Set<THREE.Mesh>(instanceModels(instance, objects, links))) : [];
+    const later: Set<THREE.Mesh>[] = [];
+    for (const group of drawn) {
+      const members = new Set(solidsOf(group).map(entry => entry.mesh));
+      const pieces = apart.map(part => solidsOf(part).map(entry => entry.mesh)).filter(part => part.length && members.has(part[0]));
+      if (pieces.length < 2 || shown.some(models => pieces.filter(part => part.some(model => models.has(model))).length > 1)) continue;
+      pieces.forEach((part, k) => {
+        const number = ++told.solids;
+        for (const model of part) { told.parts.set(model.uuid, number); if (k) (later[k - 1] ??= new Set()).add(model); }
+      });
+    }
+    if (!later.length) return mesh(models);
+    // The first job: everything but the later pieces. A later job: its pieces, with every cutter and every cutting
+    // group's shape (those cut what they reach, as in the first).
+    const held = new Set<THREE.Mesh>(later.flatMap(pieces => [...pieces])), solids = new Set<THREE.Mesh>(drawn.flatMap(group => solidsOf(group).map(entry => entry.mesh)));
+    const made = await mesh(models.filter(model => !held.has(model)));
+    try {
+      for (const own of later) {
+        const more = await mesh(models.filter(model => own.has(model) || !solids.has(model)));
+        for (const [model, geometry] of more) if (own.has(model)) made.set(model, geometry); else geometry.dispose();
+      }
+      return made;
+    } catch (error) { made.forEach(geometry => geometry.dispose()); throw error; }
+  };
   const brought = new Set<THREE.Mesh>(sources.filter(isBrought));
   // (A group of the mesher's holding one brought in and a solid meshed with
   // the shapes exported: grouped as the display draws them, with converted
@@ -74,10 +134,10 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
   // instanced tile cut the tile.)
   const meets = brought.size > 0 && sdfGroups([...sources, ...constraints], objects, objects, true, true).some(group =>
     group.some(entry => brought.has(entry.mesh)) && group.some(entry => !brought.has(entry.mesh) && entry.operation === 0 && !entry.assemblies?.length));
-  if (!meets) return mesh([...sources, ...constraints]);
-  const shown = await mesh([...sources.filter(model => !brought.has(model)), ...constraints]);
+  if (!meets) return run([...sources, ...constraints]);
+  const shown = await run([...sources.filter(model => !brought.has(model)), ...constraints]);
   try {
-    const apart = await mesh([...sources.filter(model => brought.has(model)), ...cutters]);
+    const apart = await run([...sources.filter(model => brought.has(model)), ...cutters]);
     for (const [model, geometry] of apart) if (brought.has(model)) shown.set(model, geometry); else geometry.dispose();
     return shown;
   } catch (error) { shown.forEach(geometry => geometry.dispose()); throw error; }

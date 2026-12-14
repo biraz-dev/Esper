@@ -305,6 +305,13 @@ export function sdfScopeGroups(models: THREE.Mesh[], hierarchy: THREE.Object3D[]
   return result;
 }
 
+/** Whether two shapes (by their paths) stand in different pieces of one set of sliced pieces. */
+export function sdfPiecesApart(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (!a || !b) return false;
+  for (let i = 0; i + 1 < a.length && i + 1 < b.length && a[i] === b[i]; i++) if (a[i].startsWith(SLICED_SET) && a[i + 1] !== b[i + 1]) return true;
+  return false;
+}
+
 /** Whether a grouped cutter (path `operator`) reaches an additive SDF (path `additive`). */
 export function sdfScopeReaches(operator: readonly string[] | undefined, additive: readonly string[] | undefined): boolean {
   return !operator?.length || !!additive?.includes(operator[0]);
