@@ -1433,6 +1433,14 @@ impl<'j> Reader<'_, 'j> {
         } else {
             Some(self.id(picked, "instance source")?)
         };
+        // A Slice's mark on its pieces (absent on every other object): pieces
+        // that share one never blend with each other (scope.rs).
+        let marked = row.get("sliceId", doc);
+        let slice = if marked.nullish() {
+            None
+        } else {
+            Some(self.id(marked, "slice mark")?)
+        };
 
         out.raw("{");
         let mut first = true;
@@ -1498,6 +1506,10 @@ impl<'j> Reader<'_, 'j> {
         if let Some(source) = &instance_source {
             out.key(&mut first, "instanceSourceId");
             let _ = write!(out.0, "\"{source}\"");
+        }
+        if let Some(mark) = &slice {
+            out.key(&mut first, "sliceId");
+            let _ = write!(out.0, "\"{mark}\"");
         }
 
         // cylinder

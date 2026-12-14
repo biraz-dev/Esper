@@ -311,6 +311,16 @@ export function createMainTools(deps: ToolsDeps) {
           twin.userData.pivot = { position: [1, 0, 0], rotation: [0, 0, 0, 1] };
         } else twin.userData.sdf = { ...twin.userData.sdf, operation: 'intersect', hardEdge: true };
         piece.userData.parentId = parent.userData.parentId ?? null;
+        // The two pieces belong together: marked so, they never blend with each other (sdf-scope.ts), while each
+        // still blends with every other shape. Nothing shows the mark. A piece sliced again hands its mark on,
+        // so all the pieces of the original stay apart from one another. The copy keeps the marks inside it as its
+        // original has them (any other copy is dealt fresh ones, object-copies.ts): the pieces of an earlier Slice
+        // held in this one are still that Slice's pieces, in both.
+        for (const copy of copies) {
+          const mark: unknown = objects.find(object => object.uuid === copy.userData.sourceId)?.userData.sliceId;
+          if (typeof mark === 'string') copy.userData.sliceId = mark; else delete copy.userData.sliceId;
+        }
+        parent.userData.sliceId = piece.userData.sliceId = typeof parent.userData.sliceId === 'string' ? parent.userData.sliceId : parent.uuid;
         // A Field or lattice beside it that bends what was cut by name bends
         // its other side too, so that the two still meet (its copy bends the copy).
         const branch = new Set(withDescendants([parent], objects));
