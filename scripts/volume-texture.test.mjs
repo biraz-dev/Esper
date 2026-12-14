@@ -589,6 +589,82 @@ test('two copies of one source whose asks neither holds come to be drawn from on
   }
 });
 
+// The parts of that rule, each on its own (volume-textures.ts: the worker's answer, and `ask`). Two copies, one
+// asking wide outside and one wide inside: the build under way for the first is drawn when it is done, though
+// the next waits (it serves an ask those held do not); the next is sent at once; and a bake waiting is told
+// only when that one is done too.
+test('a finished build that serves a copy\'s ask is drawn though another waits, the next is sent at once, and a bake is told only at the end', async () => {
+  const { createVolumeTextures } = await textureCache();
+  const band = 4 * voxel, outside = [6 * voxel, 0], inside = [0, 6 * voxel];
+  let worker, told = false;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  textures.frame();
+  textures.get('a', 'source', grid, positions, .2, voxel, band, false, outside); textures.get('b', 'source', grid, positions, .2, voxel, band, false, inside);
+  assert.equal(worker.builds.length, 1, 'one build at a time');
+  void textures.built('source').then(() => { told = true; });
+  worker.finish(0);
+  assert.equal(textures.state('source', .2, voxel, band, outside), 'ready', 'the first copy drawn from the build done');
+  assert.equal(worker.builds.length, 2, 'the next sent at once, with no frame drawn');
+  assert.deepEqual(worker.builds[1].near.map(v => v > 0), [true, true], 'holding both');
+  await Promise.resolve(); assert.equal(told, false, 'a bake not told while the next is under way');
+  worker.finish(1);
+  await Promise.resolve(); assert.equal(told, true, 'and told once it is done');
+  assert.equal(textures.state('source', .2, voxel, band, inside), 'ready');
+  textures.dispose();
+});
+
+// A copy no longer drawn (hidden, or out of the group) asks nothing after a frame: the build under way for it is
+// not sent to the GPU when another waits; and the next holds what that one was built for (`ask` takes the build
+// under way into it), so the copy shown again is drawn from it with no further build.
+test('a build for a copy no longer drawn is dropped, and the next holds it for when the copy is drawn again', async () => {
+  const { createVolumeTextures } = await textureCache();
+  const band = 4 * voxel, outside = [6 * voxel, 0], inside = [0, 6 * voxel];
+  let worker;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  textures.frame();
+  textures.get('a', 'source', grid, positions, .2, voxel, band, false, outside); textures.get('b', 'source', grid, positions, .2, voxel, band, false, inside);
+  // The first copy hidden: only the second drawn, two frames.
+  for (let n = 0; n < 2; n++) { textures.frame(); textures.get('b', 'source', grid, positions, .2, voxel, band, false, inside); }
+  worker.finish(0);
+  assert.equal(worker.answers.get(worker.builds[0].id), 'drop', 'the build for the hidden copy not drawn');
+  assert.equal(worker.builds.length, 2);
+  worker.finish(1);
+  assert.equal(worker.answers.get(worker.builds[1].id), 'keep');
+  textures.frame(); textures.get('b', 'source', grid, positions, .2, voxel, band, false, inside);
+  textures.get('a', 'source', grid, positions, .2, voxel, band, false, outside);
+  assert.equal(textures.state('source', .2, voxel, band, outside), 'ready', 'shown again: drawn from the build that followed');
+  assert.equal(worker.builds.length, 2, 'with no further build');
+  textures.dispose();
+  // Both copies hidden while the build is under way (the source not asked for at all): their asks go stale all the same.
+  const hidden = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  hidden.frame();
+  hidden.get('a', 'source', grid, positions, .2, voxel, band, false, outside); hidden.get('b', 'source', grid, positions, .2, voxel, band, false, inside);
+  hidden.frame(); hidden.frame();
+  worker.finish(0);
+  assert.equal(worker.answers.get(worker.builds[0].id), 'drop', 'nothing drawn: not sent to the GPU');
+  assert.equal(worker.builds.length, 2, 'the next sent');
+  hidden.dispose();
+});
+
+// A copy at rest whose textures are held, beside one whose Blend is dragged: a build overtaken by the next serves
+// only the copy at rest, which has what it asks already. It is not sent to the GPU.
+test('a build overtaken by the next is not drawn for a copy that has what it asks already', async () => {
+  const { createVolumeTextures } = await textureCache();
+  const band = 4 * voxel;
+  let worker;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  textures.frame(); textures.get('rest', 'source', grid, positions, .2, voxel, band); worker.finish(0);
+  for (const near of [[6 * voxel, 0], [9 * voxel, 0]]) {
+    textures.frame(); textures.get('rest', 'source', grid, positions, .2, voxel, band); textures.get('dragged', 'source', grid, positions, .2, voxel, band, false, near);
+  }
+  assert.equal(worker.builds.length, 2);
+  worker.finish(1);
+  assert.equal(worker.answers.get(worker.builds[1].id), 'drop', 'overtaken, and serving only what is held');
+  worker.finish(2);
+  assert.equal(textures.state('source', .2, voxel, band, [9 * voxel, 0]), 'ready');
+  textures.dispose();
+});
+
 // A widened build that fails (no memory for its search, or the worker lost) is not the end of the GPU display:
 // the plain textures draw it, those held or else built plain, as on the live site.
 test('a widened build that fails falls back to plain textures, held or built, never to none', async () => {
