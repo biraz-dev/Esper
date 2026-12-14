@@ -653,6 +653,22 @@ test('Slice: with it on, a line cut keeps both sides as two pieces and selects t
   // The new piece is the one selected (an export is of the selection): a part of the ball, more than a sliver.
   const piece = await exported(page);
   expect(piece.signedVolume).toBeLessThan(full.signedVolume * .9); expect(piece.signedVolume).toBeGreaterThan(full.signedVolume * .1);
+  // Both pieces handed to Mesh Master together: it takes one at a time, and says so in its panel (the owner, 14 December).
+  await row(page, 'SDF Sphere 1').first().click({ modifiers: ['Shift'] }); await idle(page);
+  await clickControl(page, '#mesh-master');
+  await expect(page.locator('#mm-report')).toContainText('Mesh Master takes one sliced piece at a time, and 2 sliced pieces are here together.', { timeout: 60_000 });
+  await expect(page.locator('#mm-report')).toContainText('Select one piece and open Mesh Master again.');
+  await page.locator('#mm-close').click();
+  // And so does the Hollower.
+  await clickControl(page, '#hollower');
+  await expect(page.locator('#hw-report')).toContainText('The Hollower takes one sliced piece at a time, and 2 sliced pieces are here together.', { timeout: 60_000 });
+  await expect(page.locator('#hw-report')).toContainText('Select one piece and open the Hollower again.');
+  await page.locator('#hw-close').click();
+  // Exported together they are two solids in the one file, no edge of one shared with the other, and the line says so.
+  const both = await exported(page);
+  await expect(page.locator('#status')).toContainText('2 sliced pieces written as 2 separate solids, set 0.01 mm apart at the cut');
+  expect(both.signedVolume).toBeGreaterThan(full.signedVolume * .97); expect(both.signedVolume).toBeLessThan(full.signedVolume * 1.03);
+  await row(page, 'SDF Sphere 1 · other side').click(); await idle(page);
   // Deleted, the other piece is left; and nothing was lost: the two together are the ball.
   await key(page, 'Delete'); await idle(page);
   await expect(count).toHaveText('2 objects');

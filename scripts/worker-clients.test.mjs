@@ -272,7 +272,7 @@ function installPanelPage() {
   } };
   return page;
 }
-const { describePrintReport } = await load('print-check'), { trianglesSTL } = await load('stl');
+const { describePrintReport } = await load('print-check'), { trianglesSTL } = await load('stl'), { panelRefused, panelRefusal } = await load('panel-refusal');
 const panels = [
   {
     name: 'hollower-panel', create: 'createHollowerPanel', client: clients[0], report: '#hw-report', refused: 'The Hollower cannot take this: not closed',
@@ -297,7 +297,7 @@ for (const p of panels) {
   // while the worker is still starting, or (a cancel as it was) once it works.
   async function closedWhile(page, working) {
     const { module: client, workers } = await loadClient(p.client.name, p.client.worker);
-    const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, boxHoldsPage: () => !!page.holding, ...await p.imports() });
+    const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...await p.imports() });
     const said = { released: 0, reports: [] };
     const panel = code[p.create]({
       module, collect: async () => ({ positions: selection.slice(), label: 'Box' }), hold: () => true, release: () => { said.released++; },
@@ -314,6 +314,29 @@ for (const p of panels) {
     const report = page.dialogs.at(-1).querySelector(p.report);
     return { panel, workers, ended, report, shown: { state: report.dataset.state, text: report.textContent, ...said } };
   }
+
+  // Sliced pieces handed over together are refused before anything is meshed (main-bake.ts collectExport): the panel
+  // shows the refusal as worded, with what to do beneath it; anything else that goes wrong is still a stop.
+  test(`${p.name}: a refusal worded for the panel is shown as worded, and anything else thrown is still a stop`, async () => {
+    const page = installPanelPage();
+    try {
+      const shown = [];
+      for (const failure of [panelRefusal('Taken one piece at a time.', 'Select one piece.'), new Error('broken')]) {
+        const { module: client } = await loadClient(p.client.name, p.client.worker);
+        const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...await p.imports() });
+        const panel = code[p.create]({
+          module, collect: async () => { throw failure; }, hold: () => true, release() {},
+          bake() {}, bakeSDF: async () => ({}), cancelBake() {}, download() {}, matcap: () => null, background: () => null,
+          units: () => 'mm', report() {}, clipping() {}, invalidate() {},
+        });
+        await outcome(panel.open());
+        const report = page.dialogs.at(-1).querySelector(p.report);
+        shown.push(`${report.dataset.state}: ${report.textContent}`);
+        panel.close();
+      }
+      assert.deepEqual(shown, ['fail: Taken one piece at a time.Select one piece.', `fail: ${p.refused.replace(' cannot take this: not closed', ' stopped: broken')}`]);
+    } finally { page.restore(); }
+  });
 
   test(`${p.name}: closed while its worker is still starting, it says no more than a cancel did, and opens again`, async () => {
     const page = installPanelPage();
@@ -342,7 +365,7 @@ for (const p of panels) {
     const page = installPanelPage();
     try {
       const { module: client } = await loadClient(p.client.name, p.client.worker);
-      const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, boxHoldsPage: () => !!page.holding, ...await p.imports() });
+      const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...await p.imports() });
       // (The selection still being meshed: the panel is open, its form to come.)
       const panel = code[p.create]({
         module, collect: () => new Promise(() => {}), hold: () => true, release() {},
@@ -387,7 +410,7 @@ for (const p of panels) {
         if (toolOut && event.key === 'Escape' && !page.holding) { toolOut = false; event.preventDefault(); event.stopImmediatePropagation(); }
       }, true);
       const { module: client } = await loadClient(p.client.name, p.client.worker);
-      const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, boxHoldsPage: () => !!page.holding, ...await p.imports() });
+      const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...await p.imports() });
       const panel = code[p.create]({
         module, collect: () => new Promise(() => {}), hold: () => true, release() {},
         bake() {}, bakeSDF: async () => ({}), cancelBake() {}, download() {}, matcap: () => null, background: () => null,

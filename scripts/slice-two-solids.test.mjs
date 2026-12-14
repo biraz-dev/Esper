@@ -176,3 +176,31 @@ test('where the later solid is thin at the rim of the cut, its rim slides along 
   }
   assert.equal(openEdges(wedge), 0);
 });
+
+// Mesh Master and the Hollower take the pieces of a Slice one at a time (the owner, 14 December). Handed two together
+// they used to be given the form as drawn, the cut healed: neither piece. Now the panel says so and takes nothing.
+test('Mesh Master and the Hollower are told how many sliced pieces are handed to them, before anything is meshed', async () => {
+  const { slicedSolids } = await import('./slice-export-kit.mjs');
+  const scene = sliced('line'); enlarged(scene.objects, SIZE);
+  assert.equal(await slicedSolids(scene.objects), 2, 'nothing selected: both pieces');
+  assert.equal(await slicedSolids(scene.objects, [scene.first, scene.other]), 2, 'both selected');
+  assert.equal(await slicedSolids(scene.objects, [scene.other]), 0, 'one piece: taken as ever');
+  for (const object of withDescendants([scene.other], scene.objects)) { object.position.x += 200; object.updateMatrixWorld(true); }
+  assert.equal(await slicedSolids(scene.objects), 0, 'pieces well apart: taken as ever');
+  // Pieces another shape joins are one form, written as one solid: taken as ever.
+  const held = sliced('line'), third = sphere(.3, 'Third', .5);
+  third.position.set(.27, .13, .8); third.userData.sdf.blend = .2; third.updateMatrixWorld();
+  held.objects.push(third);
+  enlarged(held.objects, SIZE); third.userData.sdf.blend *= SIZE;
+  assert.equal(await slicedSolids(held.objects), 0, 'joined by a third shape: one solid, taken as ever');
+});
+
+test('the sentence a panel shows when sliced pieces are handed over together', async () => {
+  const { onePieceAtATime } = await load('export-selection'), { panelRefused, panelRefusal } = await load('panel-refusal');
+  assert.deepEqual(panelRefused(onePieceAtATime(2, 'Mesh Master')), { message: 'Mesh Master takes one sliced piece at a time, and 2 sliced pieces are here together.',
+    detail: 'Select one piece and open Mesh Master again. Export STL writes them together, as separate solids.' });
+  assert.deepEqual(panelRefused(onePieceAtATime(3, 'The Hollower')), { message: 'The Hollower takes one sliced piece at a time, and 3 sliced pieces are here together.',
+    detail: 'Select one piece and open the Hollower again. Export STL writes them together, as separate solids.' });
+  assert.equal(panelRefused(new Error('anything else')), null, 'what went wrong is still a stop');
+  assert.deepEqual(panelRefused(panelRefusal('No.')), { message: 'No.', detail: '' });
+});

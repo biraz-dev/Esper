@@ -14,7 +14,7 @@ import { sourceGeometry } from './modifiers';
 import { isModifier } from './modifier-objects';
 import { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
 import { resolveInstanceSources, instanceModels } from './instances';
-import { exportObjects, shellForm, exportSDFSources } from './export-selection';
+import { exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
 import { setWireDisplay } from './wire-display';
 import { isSDF, normalizeSDF, sdfOperationCode, volumeAsk, type SDFMeshing } from './sdf';
 import { scopedModifiers } from './sdf-deformation';
@@ -35,6 +35,7 @@ export type BakeDeps =
   Pick<Busy, 'isInteracting' | 'finishDrawing' | 'setSceneBusy'> &
   Pick<Registry, 'rootCutters' | 'cuttersNear' | 'worldBounds' | 'groupUnder' | 'registerObject' | 'updateObjectCount' | 'cuttingSDFs'> & {
   selectionSTL: (chosen?: readonly ModelMesh[], meshing?: Partial<SDFMeshing>, spared?: ReadonlySet<THREE.Mesh>) => Promise<DataView<ArrayBuffer>>;
+  slicedSolids: (chosen?: readonly ModelMesh[]) => Promise<number>;
   modelMaterial: (mesh?: boolean) => THREE.MeshMatcapMaterial;
   getActiveShading(): Shading;
   work: Work;
@@ -47,7 +48,7 @@ export type BakeDeps =
 
 export function createBake(deps: BakeDeps) {
   const {
-    getSelected, objects, rootCutters, selectionSTL, cuttersNear, worldBounds, isInteracting, workplane, finishDrawing, setSceneBusy, modelMaterial,
+    getSelected, objects, rootCutters, selectionSTL, slicedSolids, cuttersNear, worldBounds, isInteracting, workplane, finishDrawing, setSceneBusy, modelMaterial,
     getActiveShading, groupUnder, beginEdit, registerObject, selection, modifiers, updateObjectCount, commitEdit, work, sdfWorker, sdfDisplayOn,
     volumeTextures, sdf, renderer, cuttingSDFs, report, module, activeMatcap, scene, invalidate,
   } = deps;
@@ -104,6 +105,10 @@ export function createBake(deps: BakeDeps) {
   async function collectExport(hollowing = false) {
     const subject = bakeSubject();
     if (hollowing) { panelSubject = subject; panelStowed = null; panelOwn = []; }
+    // The pieces of a Slice go in one at a time (the owner, 14 December): handed over together they would be the form
+    // as drawn, cut healed, which is neither piece. Said in the panel, before anything is meshed.
+    const pieces = await slicedSolids(subject.chosen);
+    if (pieces) throw onePieceAtATime(pieces, hollowing ? 'The Hollower' : 'Mesh Master');
     const positions = stlTriangles(await selectionSTL(subject.chosen));
     if (!hollowing || !subject.spared.length) return { positions, label: subject.label };
     // (Those that reach the form as collected, with a voxel's slack: a cut face lies on its cutter's own surface.)

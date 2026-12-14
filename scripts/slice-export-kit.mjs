@@ -12,7 +12,7 @@ const { executeSDFJob } = await load('sdf-job-executor');
 const { executeVolumeJob } = await load('volume');
 const { instantiateVolumeKernel } = await load('volume-wasi');
 const { createVolumeKernel } = await load('volume-kernel');
-const { exportObjects, exportSDFSources, meshExportSDFs, slicedExport } = await load('export-selection');
+const { exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedSolidCount } = await load('export-selection');
 const { prepareDecimation } = await load('mesh-master');
 const { isObjectHidden } = await load('object-visibility');
 const { createModifiers } = await load('modifiers');
@@ -53,6 +53,16 @@ export async function exportedSTL(objects, chosen = [], { resolution = 1, apart 
     proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();
     surfaces.forEach(geometry => geometry.dispose());
   }
+}
+
+/** How many solids Export STL would write the sliced pieces of `chosen` as, with nothing meshed (src/main-files.ts
+ * slicedSolids): what Mesh Master and the Hollower ask before they take a form. */
+export async function slicedSolids(objects, chosen = []) {
+  const meshes = exportObjects(chosen, objects), sources = exportSDFSources(meshes, objects, isSDF);
+  // (The cutters main.ts hands Export, as exportedSTL takes them.)
+  const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
+  const cutters = models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || held.has(mesh)) && !isObjectHidden(mesh, objects));
+  return slicedSolidCount(meshes, sources, cutters.filter(mesh => !sources.includes(mesh)), cutters, objects);
 }
 
 /** Mesh Master's verdict on triangles (nine numbers each), come to as its panel comes to it: cleaned as it cleans what

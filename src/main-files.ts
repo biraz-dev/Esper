@@ -9,7 +9,7 @@ import { markRepairedGeometry } from './mesh-repair-source';
 import { isLocator } from './locator';
 import { sourceGeometry, createModifiers } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, type SlicedExport } from './export-selection';
+import { exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, slicedSolidCount, type SlicedExport } from './export-selection';
 import { setWireDisplay } from './wire-display';
 import { type SDFMeshing, isSDF, meshSDFAsync } from './sdf';
 import { MAX_VOLUME_MEMORY_MB, type VolumeMetrics } from './volume-types';
@@ -246,6 +246,13 @@ export function createFiles(deps: FilesDeps) {
     }
     return meshWorker.stl(parts, MAX_VOLUME_MEMORY_MB);
   }
+  // How many solids Export STL would write the sliced pieces of `chosen` as (none parted: 0), worked out as the
+  // export works it out but with nothing meshed. Mesh Master and the Hollower ask before they mesh: they take one
+  // piece at a time.
+  async function slicedSolids(chosen: readonly ModelMesh[] = getSelected()): Promise<number> {
+    const meshes = exportObjects(chosen, objects), sdfSelection = exportSDFSources(meshes, objects, isSDF), cutting = cuttingSDFs();
+    return slicedSolidCount(meshes, sdfSelection, objects.filter(mesh => cutting.has(mesh) && !sdfSelection.includes(mesh)), objects.filter(mesh => cutting.has(mesh)), objects);
+  }
   exportButton.onclick = async () => {
     if (isInteracting()) return;
     workplane.cancel(); finishDrawing();
@@ -273,5 +280,5 @@ export function createFiles(deps: FilesDeps) {
         : `Unable to export: ${error instanceof Error ? error.message : String(error)}`;
     } finally { work.exporting = false; setSceneBusy(false); }
   };
-  return { selectionSTL };
+  return { selectionSTL, slicedSolids };
 }

@@ -7,6 +7,7 @@ import { instanceModels, isInstance, resolveInstanceSources } from './instances'
 import { isLocator } from './locator';
 import { isModifier } from './modifier-objects';
 import { isObjectHidden } from './object-visibility';
+import { panelRefusal } from './panel-refusal';
 import { SOLIDS_BACK } from './solids-apart';
 
 /**
@@ -46,6 +47,23 @@ export function slicedExportNote(told: SlicedExport | undefined): string {
   if (!told) return '';
   return `${told.solids ? ` · ${told.solids} sliced pieces written as ${told.solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
     told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}`;
+}
+
+/** What Mesh Master and the Hollower say when the pieces of a Slice are handed to them together (`count`: how many
+ * solids Export STL would write them as): they take one piece at a time (panel-refusal.ts). */
+export function onePieceAtATime(count: number, panel: 'Mesh Master' | 'The Hollower'): Error & { detail: string } {
+  return panelRefusal(`${panel} takes one sliced piece at a time, and ${count} sliced pieces are here together.`,
+    `Select one piece and open ${panel === 'The Hollower' ? 'the Hollower' : panel} again. Export STL writes them together, as separate solids.`);
+}
+
+/** How many solids Export STL would write the sliced pieces among `sources` as (none parted: 0), worked out by
+ * meshExportSDFs's own parting with nothing meshed (the arguments are its own). Mesh Master and the Hollower ask it
+ * before they take a form. */
+export async function slicedSolidCount<T extends THREE.Mesh>(meshes: readonly T[], sources: T[], constraints: T[], cutters: T[], objects: T[]): Promise<number> {
+  if (!sources.length) return 0;
+  const told = slicedExport();
+  await meshExportSDFs(meshes, sources, constraints, cutters, objects, async () => new Map(), told);
+  return told.solids;
 }
 
 /**
