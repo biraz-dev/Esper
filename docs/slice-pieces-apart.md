@@ -1,6 +1,6 @@
 # Sliced pieces stay apart: the two pieces of a Slice never blend with each other
 
-Decided by the owner on 13 December: **"other pieces blend as before but the two that were sliced dont. Option 1."**, and on the picks proposed with it, **"Go ahead on your picks, note first"**. This is that note: what the rule means, what you will see, what is still to pick, and how it will be proved before it ships. Nothing is built yet, and nothing in it has been run: where it says "to measure", it has only been read from the code.
+Decided by the owner on 13 December: **"other pieces blend as before but the two that were sliced dont. Option 1."**, and on the picks proposed with it, **"Go ahead on your picks, note first"**. On 14 December they settled the open pick on exports: **"keep the two pieces seperate. As longs as the verticies don't weld, I can seperate them in printing slicer"** (pick 4, below). This is that note: what the rule means, what you will see, what is still to pick, and how it will be proved before it ships. Nothing is built yet, and nothing in it has been run: where it says "to measure", it has only been read from the code.
 
 ## What you reported, and what it was
 
@@ -35,8 +35,8 @@ You sliced a hollowed converted form (the funky slice) and saw a shelf across it
 | 1 | **Copies.** Copy both pieces together and the copies stay apart from each other, but blend with the originals like any other shape. | decided |
 | 2 | **Slices made before this ships** are not marked. Slice again, or set Blend to 0. | decided |
 | 3 | **A tick to let a piece blend with its other side again**: not until asked for. Until then, a copy of one piece pasted alone is an ordinary shape: paste it and delete the piece. | decided |
-| 4 | **Exporting both pieces together while they touch.** Today: one solid, with the welt and the collar. With the rule: **one solid, the form before the Slice**, and the export line says so ("two sliced pieces touch and are written as one solid · move one away, or export each alone, for two"). See "What changes in exports". | found, with a pick |
-| 5 | **A Shell group that holds both pieces** hollows each as a solid of its own: each gets its wall across its cut face, and in place the two walls stand back to back across the hollow. It is so today wherever the Blend is under four times the wall. Pick: **leave it**; it is what you get once a piece is pulled away. A form hollowed first (a shape with a wall of its own, as the Hollower's Bake SDF gives; a hollow baked into a converted mesh; a Shell group of several shapes sliced whole) shows the open ring at the cut and its hollow runs through. | new, with a pick |
+| 4 | **Exporting both pieces together while they touch.** Today: one solid, with the welt and the collar. With the rule: **two solids in the one file, each closed across its cut, and no corner of one joined to the other**, so a slicer can take them apart (the owner, 14 December; the note had recommended one solid). The export line says so ("two sliced pieces touch and are written as two solids"). See "What changes in exports". | decided |
+| 5 | **A Shell group that holds both pieces** hollows each as a solid of its own: each gets its wall across its cut face, and in place the two walls stand back to back across the hollow. It is so today wherever the Blend is under four times the wall. Pick: **leave it**; it is what you get once a piece is pulled away, and it agrees with the owner's "keep the two pieces seperate" (taken as accepted with pick 6; theirs to change). A form hollowed first (a shape with a wall of its own, as the Hollower's Bake SDF gives; a hollow baked into a converted mesh; a Shell group of several shapes sliced whole) shows the open ring at the cut and its hollow runs through. | new, with a pick |
 | 6 | **A cutter with a Blend that crosses the cut** rounds each piece's own edge, so a fine V runs along the cut inside its fillet. Hard cuts (everything the cut tools make) leave none. Pick: **leave it**, for the same reason. | new, with a pick |
 | 7 | **A piece moved a hair, turned or scaled**: the two are plain solids. A gap shows as a gap, an overlap joins with a crisp edge, no welt at any distance. | new, follows from the rule |
 | 8 | **A piece hidden or deleted**: the other is alone, exactly as today. Its mark stays and does nothing; Undo brings the pair back. | new, follows from the rule |
@@ -49,9 +49,14 @@ You sliced a hollowed converted form (the funky slice) and saw a shelf across it
 Read from the code, not yet run: sure of the first three, less sure of the fourth.
 
 - **One piece selected**: as today, to the byte. Export meshes a selection on its own, and a piece alone never meets the new rule.
-- **Both selected, or nothing selected with both shown, while they touch**: today one job meshes them as one form, so the file holds one solid with the welt and the collar (your 28,943 mm³). With the rule it holds one solid, the form before the Slice. Mesh Master starts from the same triangles.
+- **Both selected, or nothing selected with both shown, while they touch**: today one job meshes them as one form, so the file holds one solid with the welt and the collar (your 28,943 mm³). With the rule it holds **two solids, each exactly as it exports alone**, one after the other, their cut faces lying on each other (pick 4, decided). What that asks of the export, none of it built:
+  - **Each piece of a set is meshed on its own**, as a selection of one is today, and the results are written one after the other. The proof is simple and strict: the file is the two single exports joined, to the byte.
+  - **Nothing may join a corner of one piece to a corner of the other.** An STL holds no shared corners, but Esper's own steps join corners that lie in the same place: the clean-up before writing (`stitchTriangleSeams`), Mesh Master's cleaning and decimation, the Hollower, and Bake SDF, which all start from the export. Each must take the pieces one at a time. To measure first: which of them join across two solids today.
+  - **The print check judges each solid on its own**, and Mesh Master's line says how many there are. Judged as one mesh, two faces lying on each other read as crossings.
+  - **Stats' volume** adds the two.
+  - **A third shape that blends into both pieces** makes them one form, which cannot be written as two: then the file holds one solid, as drawn, and the export line says so. This is a new pick, the session's, and the owner's to change.
 - **Both, pulled apart**: two solids, each as it exports alone. Today they bridge until they are a Blend apart.
-- **Two solids in one file while they touch** would be the other choice for pick 4: each closed across its cut, the two faces lying on each other. Slicers and the print check take such faces badly, so it is not the pick. Today's mesher could give exactly that by accident, where one of its samples lands on the cut itself (it counts a zero as outside): the rule counts the join as inside there.
+- **The display and everything inside Esper** still join the two pieces with no blend (the rule above); only what is written out keeps them as two.
 - **Scenes with no marked Slice**: the same to the byte.
 
 ## How this differs from the Slice rule that failed in November
@@ -131,5 +136,6 @@ Read from the code, not yet run: sure of the first three, less sure of the fourt
 
 ## Questions for the owner
 
-1. **Both pieces exported together while they touch: one solid, or two?** Recommended: **one solid, the form before the Slice**, with the export line saying so; for two, move one away or export each alone (pick 4).
-2. **A Shell group round both pieces, and a cutter with a Blend across the cut, see two pieces even while they touch** (picks 5 and 6). Recommended: **accept it**. The way round it is the "whole while untouched" meaning above, which can lose material where it judges wrongly.
+1. **Both pieces exported together while they touch: one solid, or two?** Answered 14 December: **two, with no corner joined**, so a slicer can take them apart (pick 4). The note had recommended one.
+2. **A Shell group round both pieces, and a cutter with a Blend across the cut, see two pieces even while they touch** (picks 5 and 6). Taken as accepted with the same answer ("keep the two pieces seperate"); say if it is not what you meant. The way round it is the "whole while untouched" meaning above, which can lose material where it judges wrongly.
+3. **New: a third shape blended into both pieces** makes them one form. Recommended: **one solid then, as drawn**, with the export line saying so.
