@@ -2182,6 +2182,41 @@ mod tests {
     }
 
     #[test]
+    fn a_blocked_edge_is_tried_again_when_the_surface_beside_it_changes() {
+        // A plate two hundred times as wide as it is thick. Many collapses
+        // are refused on the way down (a thin side would lose its shape, a
+        // face would turn over, the surface would pinch), and some can go
+        // once the surface beside them has been simplified: a refused edge
+        // is listed at both its ends and queued again when either end's
+        // surface changes. A list that loses an edge fails no other test
+        // here (the mesh it gives is another one, not a broken one), so
+        // where the plate ends and in how many steps is pinned as the
+        // working lists give it, and then its whole history. With no edge
+        // listed, or none queued again, or an edge listed at its first end
+        // only, 26 triangles are left; with an edge listed at both ends
+        // only when the first end's list lacks it, 12.
+        // (A change made to decimating on purpose moves these numbers: see
+        // that those four still fail before pinning the new ones.)
+        let plate = grid_box([4., 0.02, 4.], [0.; 3], 20);
+        let d = prepare(&plate.0, Some(&plate.1), Options::default()).unwrap();
+        let last = d.counts.len() - 1;
+        assert_eq!(
+            (d.counts[d.base as usize], d.counts[last], d.counts.len()),
+            (1604, 18, 3164),
+            "cleaned to, left, steps"
+        );
+        // The whole history: every triangle made, and the steps at which
+        // it came and went.
+        let mut history = 0xcbf29ce484222325u64;
+        for v in d.corners.iter().flatten().chain(&d.born).chain(&d.died) {
+            for byte in v.to_le_bytes() {
+                history = (history ^ byte as u64).wrapping_mul(0x100000001b3);
+            }
+        }
+        assert_eq!(history, 0x1f6c3a872db97bc0, "{history:#018x}");
+    }
+
+    #[test]
     #[ignore]
     fn probe_dumped_meshes() {
         let Ok(dir) = std::env::var("MESH_MASTER_PROBE") else {
