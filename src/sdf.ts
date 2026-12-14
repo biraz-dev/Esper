@@ -689,11 +689,68 @@ function volumeLacks(meshes: THREE.Mesh[], objects: THREE.Mesh[]): string {
     : 'a converted mesh in it has no textures on this graphics card';
 }
 
+/** How far outside and inside its surface a converted mesh's near texture is drawn as holding exact distances
+ * (PreviewShape reach): as far as its group asks now (`asked`, volumeReach's `near`), two texels past the ask as
+ * the texture is built (volume-texture.ts widen), at most as far as the texture holds; its band where nothing is
+ * asked past it, where the texture holds only that, and in a bent group (`bent`): software WebGL lost the page
+ * its graphics context drawing a widened lookup through the bent shader that stands in for a group's own
+ * program. Drawn short of what it holds, a texture's values to that reach are the same, and past it the far one
+ * is taken: a blend narrowed, or one copy blended wide and another not, draws what is asked now. */
+export function drawnReach(volume: Pick<PreviewVolume, 'reach' | 'band' | 'nearSpacing'>, asked: readonly [number, number] | undefined, bent = false): [number, number] {
+  const { reach, band } = volume;
+  if (bent || !reach || !asked) return [band, band];
+  return [0, 1].map(side => Math.min(reach[side], Math.max(band, asked[side] > 0 ? asked[side] + 2 * volume.nearSpacing : 0))) as [number, number];
+}
+
+/** For the converted mesh `entry` of a group the GPU display draws, in its
+ * own units: how far from it the group's surface can lie where its value
+ * still moves that surface (`surface`), and how far its textures must hold
+ * distances (`textures`). A smooth union, or a cut, of blend k moves the
+ * surface only where the two values are within k of one another and the
+ * lesser within k / 4 of it (rust/src/sdf.rs smooth_min), so up to 1.25 k
+ * from either; a shell's wall lays its inner surface that deep, and a shape
+ * blended into the hollow moves that surface deeper by as much again. The
+ * blends it meets are every shape's of a group of more than one (a shape
+ * alone meets none, whatever its own; and its own counts though only hard
+ * cutters meet it, which errs toward the gradual hand-over), and the grouped
+ * cutters' (their assemblies'). The walls are the shells' over it (its own,
+ * and its groups'); a converted mesh that cuts, in a group nested under a
+ * Shell, is not counted under that Shell's wall, though the shell's inner
+ * skin lies that far from its cut face (a known gap, left as it was). Where its own Field or
+ * Lattice stretches it, its own units are stretched too: that is not counted. The textures reach at least
+ * as far as they always did (every blend of the group, and every wall), so
+ * that a form whose reach is the same builds the textures it always built. */
+function volumeReach(group: Shape[], entry: Shape): { surface: number; textures: number; near: [number, number] } {
+  const met = group.length > 1 ? Math.max(0, ...group.map(other => other.blend), ...group.flatMap(other => (other.assemblies ?? []).map(assembly => assembly.blend))) : 0;
+  const wall = Math.max(0, ...(entry.shells ?? []).map(shell => shell.wall));
+  const always = Math.max(0, ...group.map(other => other.blend), ...group.flatMap(other => (other.shells ?? []).map(shell => shell.wall)));
+  // And `near`: how far outside and inside it its near texture must hold exact distances (volume-texture.ts
+  // widen), where its value moves the surface most: a quarter of the blends it meets, where its value is the
+  // lesser (beyond, the other shape's moves it more). Inside only where the surface can lie inside it: past a
+  // wall over it, where a blended cutter cuts it, or where it cuts as an intersection does. None where only
+  // hard cuts meet it (Subtract with a hard cut, Intersect with a hard edge: sdfOperationCode 3 and 4), which
+  // blend nothing: its near texture is not widened for its own blend alone (a build of seconds).
+  const soft = group.some(other => other !== entry && other.operation !== 3 && other.operation !== 4)
+    || group.some(other => other.assemblies?.some(assembly => assembly.blend > 0));
+  const cut = wall > 0 || entry.operation !== 0 || group.some(other => other !== entry && other.operation !== 0 && other.blend > 0)
+    || group.some(other => other.assemblies?.some(assembly => assembly.blend > 0));
+  const near: [number, number] = met > 0 && soft ? [met / 4 / entry.scale, cut ? (wall + met / 4) / entry.scale : 0] : [0, 0];
+  return { surface: (1.25 * met + wall) / entry.scale, textures: Math.max(always, met + wall) / entry.scale, near };
+}
+
 /** A converted mesh's GPU textures (volume-textures.ts) holding distances
  * `reach` beyond its surface (its local units); undefined while they are
  * being made, null when it cannot have them (a deformer the display cannot
  * apply bends it, or they could not be made). */
-export type PreviewVolumes = (mesh: THREE.Mesh, reach: number) => PreviewVolume | null | undefined;
+export type PreviewVolumes = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => PreviewVolume | null | undefined;
+/** What the GPU display asks of the converted mesh `mesh`'s textures when it draws `objects` (sdfPreviewShapes:
+ * how far they reach, and how far its near texture holds exact distances), or null where it is drawn in no group:
+ * for a bake (main-bake.ts), which waits for the textures its object's first frame draws. */
+export function volumeAsk(objects: THREE.Mesh[], mesh: THREE.Mesh): { reach: number; near: readonly [number, number] } | null {
+  let asked: { reach: number; near: readonly [number, number] } | null = null;
+  sdfPreviewShapes(objects, new Set([mesh]), undefined, (shape, reach, near) => { if (shape === mesh) asked = { reach, near: near ?? [0, 0] }; return null; });
+  return asked;
+}
 
 /** The primitive groups holding any of `moving`, as the GPU drag preview
  * draws them (sdf-raymarch.ts): grouped as meshSDF groups them, but with
@@ -715,14 +772,26 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
     const displayed = models.filter(mesh => isObjectVisible(mesh, objects) || operators.includes(mesh));
     const whole = sdfBentWhole(displayed, objects);
     return sdfGroups(displayed, objects, objects, true, true).filter(group => group.some(entry => moving.has(entry.mesh))).map(group => {
-      // A converted mesh's distances matter as far from it as the group's
-      // blends reach, and as deep inside as its shells' walls.
-      const reach = Math.max(0, ...group.map(entry => entry.blend), ...group.flatMap(entry => (entry.shells ?? []).map(shell => shell.wall)));
-      const textures = new Map<THREE.Mesh, PreviewVolume>(), coming = new Set<THREE.Mesh>();
+      // Each distinct stack of deformers, in the order they bend.
+      const stacks: string[] = [], warps: SDFDeformation[][] = [], warpOf = new Map<THREE.Mesh, number>();
       for (const entry of group) {
-        if (entry.mesh.userData.kind !== 'sdf-volume') continue;
-        const found = volumes ? volumes(entry.mesh, reach / entry.scale) : null;
-        if (found) textures.set(entry.mesh, found); else if (found === undefined) coming.add(entry.mesh);
+        const stack = deformationDescriptor(entry.mesh, objects);
+        if (!stack?.length) continue;
+        const key = stack.map(deformation => deformation.id).join(' ');
+        if (!stacks.includes(key)) { stacks.push(key); warps.push(stack); }
+        warpOf.set(entry.mesh, stacks.indexOf(key));
+      }
+      // For each converted mesh, how far its textures must reach and whether
+      // its lookup goes over to the far texture gradually (volumeReach). In a
+      // bent group its near texture is not widened (sdf-raymarch.ts
+      // widenedSlots: software WebGL lost the page its graphics context
+      // drawing such a lookup through the bent shader), and one widened
+      // already is drawn as one of its band.
+      const reaches = new Map(group.filter(entry => entry.mesh.userData.kind === 'sdf-volume').map(entry => [entry.mesh, volumeReach(group, entry)]));
+      const textures = new Map<THREE.Mesh, PreviewVolume>(), coming = new Set<THREE.Mesh>();
+      for (const [mesh, { textures: reach, near }] of reaches) {
+        const found = volumes ? volumes(mesh, reach, warps.length ? [0, 0] : near) : null;
+        if (found) textures.set(mesh, found); else if (found === undefined) coming.add(mesh);
       }
       // Every shape mirrored alike, or the group's mesh is not one surface mirrored.
       const mirrored = group.map(entry => previewMirrors(entry.mesh, objects)), mirrors = mirrored[0];
@@ -738,15 +807,6 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
           : group.some(entry => entry.mesh.userData.kind === 'sdf-volume') ? volumeLacks(group.filter(entry => !textures.has(entry.mesh)).map(entry => entry.mesh), objects)
           : 'a shape in it is of a kind the graphics card does not draw');
         return null;
-      }
-      // Each distinct stack of deformers, in the order they bend.
-      const stacks: string[] = [], warps: SDFDeformation[][] = [], warpOf = new Map<THREE.Mesh, number>();
-      for (const entry of group) {
-        const stack = deformationDescriptor(entry.mesh, objects);
-        if (!stack?.length) continue;
-        const key = stack.map(deformation => deformation.id).join(' ');
-        if (!stacks.includes(key)) { stacks.push(key); warps.push(stack); }
-        warpOf.set(entry.mesh, stacks.indexOf(key));
       }
       // One stack bending the finished surface: the group blends at rest, then bends.
       const bentWhole = warps.length === 1 && group.every(entry => whole.has(entry.mesh) && warpOf.get(entry.mesh) === 0);
@@ -765,8 +825,13 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
             entry.inverse.elements, contour.length / 2, encoded.masks[i]);
           contour.push(...packed.contour);
           const warp = warpOf.get(entry.mesh);
+          // (Gradually where the group's surface can lie as far from it as its near texture hands over, and
+          // always where it is drawn holding exact distances past its band.)
+          const reach = volume && drawnReach(volume, reaches.get(entry.mesh)!.near, warps.length > 0);
+          const widened = !!reach && (reach[0] > volume.band || reach[1] > volume.band);
+          const gradual = volume && (reaches.get(entry.mesh)!.surface > (volume.reach ? Math.max(0, volume.band - volume.nearSpacing) : volume.threshold) || widened);
           return { mesh: entry.mesh, bounds: entry.bounds, localBounds: entry.localBounds, row: packed.row, solid: solid(entry),
-            ...(volume ? { volume } : {}), ...(volume && entry.mesh.userData.volume?.smoothShading === true ? { shaded: true } : {}), ...(warp !== undefined ? { warp } : {}) };
+            ...(volume ? { volume } : {}), ...(gradual ? { gradual: true } : {}), ...(widened ? { reach } : {}), ...(volume && entry.mesh.userData.volume?.smoothShading === true ? { shaded: true } : {}), ...(warp !== undefined ? { warp } : {}) };
         });
         return { shapes, contour, assemblies: encoded.assemblies, ...(warps.length ? { warps, whole: bentWhole } : {}),
           ...(mirrors?.length ? { mirrors: [...mirrors].reverse().map(mirror => mirror.matrixWorld.toArray()) } : {}) };

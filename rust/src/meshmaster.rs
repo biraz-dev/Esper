@@ -1199,11 +1199,25 @@ impl Mesh {
         let (_, cost) = self.plan(a, b, choice);
         heap.push(Entry { cost, a, b, choice });
     }
+    /// Lists the edge a–b as blocked at both its ends, once at each. An end's
+    /// list never holds an edge twice: an edge queued again from one end's
+    /// list is still in the other's, and listed there a second time when it
+    /// is blocked again it would be queued twice from there, then listed
+    /// three times here, and so on, doubling at every change beside an edge
+    /// that stays blocked (a small handle's edges did, and filled the memory).
     fn block(&mut self, a: u32, b: u32) {
         for (x, y) in [(a, b), (b, a)] {
-            let entry = self.blocked.len() as u32;
-            self.blocked.push((y, self.blocked_head[x as usize]));
-            self.blocked_head[x as usize] = entry;
+            // (The list holds what was blocked since x's fan last changed:
+            // edges of x, each once.)
+            let mut entry = self.blocked_head[x as usize];
+            while entry != DEAD && self.blocked[entry as usize].0 != y {
+                entry = self.blocked[entry as usize].1;
+            }
+            if entry == DEAD {
+                let entry = self.blocked.len() as u32;
+                self.blocked.push((y, self.blocked_head[x as usize]));
+                self.blocked_head[x as usize] = entry;
+            }
         }
     }
     /// Queues again the edges at `x` found blocked (its fan has changed).
@@ -1255,7 +1269,8 @@ impl Mesh {
         }
         s.fan_v = fan;
     }
-    fn decimate(&mut self, s: &mut Scratch) {
+    /// Every edge of the mesh, queued for `decimate_next`.
+    fn queued(&self) -> BinaryHeap<Entry> {
         let mut heap = BinaryHeap::new();
         for t in 0..self.tri.len() as u32 {
             if self.died[t as usize] != DEAD {
@@ -1269,38 +1284,50 @@ impl Mesh {
                 }
             }
         }
-        let mut ring: Vec<u32> = Vec::new();
-        while let Some(Entry { a, b, choice, .. }) = heap.pop() {
-            if self.live <= 4 {
-                break;
-            }
-            if self.vc[a as usize] == DEAD || self.vc[b as usize] == DEAD {
-                continue;
-            }
-            let (x, _) = self.plan(a, b, choice);
-            let checked = self.check_collapse(s, a, b, x, None);
-            if let Err(why) = checked {
-                self.refused[1][why as usize] += 1;
-            }
-            if checked.is_ok() {
-                let q = self.q[a as usize].plus(&self.q[b as usize]);
-                let error = (q.at(self.local(x)) / q.area.max(1e-300)).sqrt();
-                let w = self.collapse(s, a, b, x, error);
-                self.improve(s, w, &mut heap);
-                self.fan(w, &mut ring);
-                for k in 0..ring.len() {
-                    let y = self.vertex(next(ring[k]));
-                    self.push(&mut heap, w, y, 0);
-                    self.unblock(&mut heap, y);
-                }
-            } else if matches!(checked, Err(Refused::Missing)) {
-                continue;
-            } else if choice < 2 && !matches!(checked, Err(Refused::Topology)) {
-                self.push(&mut heap, a, b, choice + 1);
-            } else {
-                self.block(a, b);
-            }
+        heap
+    }
+    /// Takes the next edge from the queue and collapses it if that is legal.
+    /// False once the queue is empty or four triangles are left.
+    fn decimate_next(&mut self, s: &mut Scratch, heap: &mut BinaryHeap<Entry>) -> bool {
+        let Some(Entry { a, b, choice, .. }) = heap.pop() else {
+            return false;
+        };
+        if self.live <= 4 {
+            return false;
         }
+        if self.vc[a as usize] == DEAD || self.vc[b as usize] == DEAD {
+            return true;
+        }
+        let (x, _) = self.plan(a, b, choice);
+        let checked = self.check_collapse(s, a, b, x, None);
+        if let Err(why) = checked {
+            self.refused[1][why as usize] += 1;
+        }
+        if checked.is_ok() {
+            let q = self.q[a as usize].plus(&self.q[b as usize]);
+            let error = (q.at(self.local(x)) / q.area.max(1e-300)).sqrt();
+            let w = self.collapse(s, a, b, x, error);
+            self.improve(s, w, heap);
+            let mut ring = std::mem::take(&mut s.fan_u);
+            self.fan(w, &mut ring);
+            for k in 0..ring.len() {
+                let y = self.vertex(next(ring[k]));
+                self.push(heap, w, y, 0);
+                self.unblock(heap, y);
+            }
+            s.fan_u = ring;
+        } else if matches!(checked, Err(Refused::Missing)) {
+            return true;
+        } else if choice < 2 && !matches!(checked, Err(Refused::Topology)) {
+            self.push(heap, a, b, choice + 1);
+        } else {
+            self.block(a, b);
+        }
+        true
+    }
+    fn decimate(&mut self, s: &mut Scratch) {
+        let mut heap = self.queued();
+        while self.decimate_next(s, &mut heap) {}
     }
 }
 
@@ -1828,6 +1855,70 @@ mod tests {
         (p, i)
     }
 
+    /// A sphere with a small handle on it: one face is replaced by a torus
+    /// three edges round each way (nine vertices), less the triangle it is
+    /// joined by. A hole goes through the solid there, and no edge of the
+    /// handle can be collapsed without pinching the surface.
+    fn sphere_with_a_handle(levels: usize) -> (Vec<f32>, Vec<u32>) {
+        let (mut p, index) = icosphere(levels);
+        let at = |p: &[f32], v: u32| -> V3 { [0, 1, 2].map(|k| p[v as usize * 3 + k] as f64) };
+        let (a, b, c) = (index[0], index[1], index[2]);
+        let (pa, pb, pc) = (at(&p, a), at(&p, b), at(&p, c));
+        let torus = |i: usize, j: usize| -> V3 {
+            let (ring, tube) = (
+                std::f64::consts::TAU * i as f64 / 3.,
+                std::f64::consts::TAU * j as f64 / 3.,
+            );
+            let r = 2. + tube.cos();
+            [r * ring.cos(), r * ring.sin(), tube.sin()]
+        };
+        // The torus's triangle (0,0), (1,0), (1,1) goes onto a, c, b (wound
+        // against the sphere's face, so the two make one surface), and the
+        // rest of the torus, all of it behind that triangle, to the outside
+        // of the sphere: each point by its share of the triangle's two edges
+        // and of its normal.
+        let (t0, t1, t2) = (torus(0, 0), torus(1, 0), torus(1, 1));
+        let (u, v) = (sub(t1, t0), sub(t2, t0));
+        let w = cross(u, v);
+        let w = scale(w, 1. / length(w));
+        let det = dot(u, cross(v, w));
+        let out = cross(sub(pb, pa), sub(pc, pa));
+        let out = scale(out, 0.3 * length(sub(pb, pa)) / length(out));
+        let mut ids = [[0u32; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                ids[i][j] = match (i, j) {
+                    (0, 0) => a,
+                    (1, 0) => c,
+                    (1, 1) => b,
+                    _ => {
+                        let d = sub(torus(i, j), t0);
+                        let along =
+                            [cross(v, w), cross(w, u), cross(u, v)].map(|n| dot(d, n) / det);
+                        let x = add(
+                            add(pa, scale(sub(pc, pa), along[0])),
+                            add(scale(sub(pb, pa), along[1]), scale(out, -along[2])),
+                        );
+                        p.extend(x.map(|v| v as f32));
+                        (p.len() / 3 - 1) as u32
+                    }
+                };
+            }
+        }
+        let mut faces: Vec<u32> = Vec::new();
+        for i in 0..3 {
+            for j in 0..3 {
+                let (i1, j1) = ((i + 1) % 3, (j + 1) % 3);
+                if (i, j) != (0, 0) {
+                    faces.extend([ids[i][j], ids[i1][j], ids[i1][j1]]);
+                }
+                faces.extend([ids[i][j], ids[i1][j1], ids[i][j1]]);
+            }
+        }
+        faces.extend(&index[3..]);
+        (p, faces)
+    }
+
     /// Checks the mesh after `step` passes the print check.
     fn legal(d: &Decimation, step: u32, sliver: f64) -> printcheck::Report {
         let (p, i) = d.mesh(step);
@@ -2050,6 +2141,79 @@ mod tests {
             prepare(&p, Some(&[0, 1, 99999]), Options::default()).err(),
             Some(Refusal::Unreadable)
         );
+    }
+
+    #[test]
+    fn a_small_handle_does_not_fill_the_queue() {
+        // Meshing can leave a handle a few triangles round (a pin-sized hole
+        // through the surface, where a cut passes close by a hollow). No
+        // collapse may close such a hole, so its edges stay blocked to the
+        // end while the surface beside them goes on being decimated, and
+        // every change there queues them again.
+        // Listed once more at each end each time, an edge came back twice,
+        // then four times: an export of 172,670 triangles held one edge 4.7
+        // million times with 124 triangles left, and preparation ran out of
+        // memory. The steps are taken one at a time here, within a budget.
+        let (p, i) = sphere_with_a_handle(3);
+        let mut mesh = build(&p, Some(&i), Options::default()).unwrap();
+        let mut s = Scratch::default();
+        mesh.clean(&mut s);
+        mesh.untangle(&mut s);
+        let triangles = mesh.live as usize;
+        let mut queue = mesh.queued();
+        let mut asked = 0;
+        while mesh.decimate_next(&mut s, &mut queue) {
+            asked += 1;
+            let held = queue.len() + mesh.blocked.len();
+            assert!(
+                asked <= 20 * triangles && held <= 20 * triangles,
+                "{asked} edges asked about and {held} held, for {triangles} triangles ({} left)",
+                mesh.live
+            );
+        }
+        // Decimated as far as a handle goes, and still a handle: as many
+        // vertices as half its triangles (a sphere has two more).
+        let vertices = mesh.vc.iter().filter(|&&c| c != DEAD).count();
+        assert!((mesh.live as usize) < triangles / 4, "{}", mesh.live);
+        assert_eq!(2 * vertices, mesh.live as usize);
+        // The steps taken here are the steps `prepare` takes.
+        let d = prepare(&p, Some(&i), Options::default()).unwrap();
+        assert!(d.counts == mesh.counts && d.corners == mesh.tri);
+    }
+
+    #[test]
+    fn a_blocked_edge_is_tried_again_when_the_surface_beside_it_changes() {
+        // A plate two hundred times as wide as it is thick. Many collapses
+        // are refused on the way down (a thin side would lose its shape, a
+        // face would turn over, the surface would pinch), and some can go
+        // once the surface beside them has been simplified: a refused edge
+        // is listed at both its ends and queued again when either end's
+        // surface changes. A list that loses an edge fails no other test
+        // here (the mesh it gives is another one, not a broken one), so
+        // where the plate ends and in how many steps is pinned as the
+        // working lists give it, and then its whole history. With no edge
+        // listed, or none queued again, or an edge listed at its first end
+        // only, 26 triangles are left; with an edge listed at both ends
+        // only when the first end's list lacks it, 12.
+        // (A change made to decimating on purpose moves these numbers: see
+        // that those four still fail before pinning the new ones.)
+        let plate = grid_box([4., 0.02, 4.], [0.; 3], 20);
+        let d = prepare(&plate.0, Some(&plate.1), Options::default()).unwrap();
+        let last = d.counts.len() - 1;
+        assert_eq!(
+            (d.counts[d.base as usize], d.counts[last], d.counts.len()),
+            (1604, 18, 3164),
+            "cleaned to, left, steps"
+        );
+        // The whole history: every triangle made, and the steps at which
+        // it came and went.
+        let mut history = 0xcbf29ce484222325u64;
+        for v in d.corners.iter().flatten().chain(&d.born).chain(&d.died) {
+            for byte in v.to_le_bytes() {
+                history = (history ^ byte as u64).wrapping_mul(0x100000001b3);
+            }
+        }
+        assert_eq!(history, 0x1f6c3a872db97bc0, "{history:#018x}");
     }
 
     #[test]

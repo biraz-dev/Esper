@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { load } from './load-typescript.mjs';
-import { icosphereTriangles } from './volume-experiment-fixtures.mjs';
+import { icosphereTriangles, boxTriangles } from './volume-experiment-fixtures.mjs';
 
 // Converted meshes' display textures kept in a browser (src/texture-store.ts):
 // a record read back is the textures that were built, to the last texel; one
@@ -94,14 +94,48 @@ test('textures built with Crisp edges are kept apart from those without, and rea
   assert.equal(withTick, `${without}:crisp60`);
 });
 
+// A near texture widened past its band (volume-texture.ts widen, where a
+// group's blends are wide) is kept under a key of its own, and read back
+// whole; a narrow one is never taken for a wide one, nor a wide for a narrow.
+test('a near texture widened past its band is kept apart, and read back only for a build asking as far', async () => {
+  const wide = [.3, .2], built2 = volumeTextureData(nano, grid, positions, cap, 256, NEAR_TEXELS, undefined, false, wide);
+  assert.ok(built2.near.reach);
+  const packed = packTextures(built2), back = unpackTextures(packed, cap, 256, NEAR_TEXELS, false, wide);
+  assert.ok(back); assert.deepEqual(back.near.reach, built2.near.reach); assert.deepEqual(back.near.texels, built2.near.texels);
+  assert.equal(unpackTextures(packed, cap, 256, NEAR_TEXELS), undefined, 'not what a build asking for none makes');
+  assert.equal(unpackTextures(packed, cap, 256, NEAR_TEXELS, false, [.5, .2]), undefined, 'nor one asking farther outside');
+  assert.equal(unpackTextures(packed, cap, 256, NEAR_TEXELS, false, [.3, .4]), undefined, 'or inside');
+  assert.equal(unpackTextures(packed, cap, 256, NEAR_TEXELS, false, [.3, 0]), undefined, 'or none inside');
+  assert.equal(unpackTextures(packTextures(built), cap, 256, NEAR_TEXELS, false, wide), undefined, 'a narrow one is not taken for a wide one');
+  assert.equal(new TextDecoder().decode(packTextures(built).subarray(4, 200)).includes('reach'), false, 'a narrow one packed as it always was');
+  const without = await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel');
+  assert.equal(await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel', false, [0, 0]), without, 'none asked: the key it always had');
+  const keys = [without, await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel', false, wide), await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel', false, [.3, 0]),
+    await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel', false, [.2, .3]), await textureKey(grid, positions, cap, 256, NEAR_TEXELS, 'kernel', true, wide)];
+  assert.equal(new Set(keys).size, keys.length, 'and a key for each reach');
+});
+
 // What volume-texture.ts and the kernel make of this grid and these triangles
 // today. Where this fails because the kernel changed them, set the digest
 // here (the key holds the kernel's own digest: old records are not read).
 // Where volume-texture.ts changed them, raise TEXTURE_FORMAT as well, or
 // textures kept by the build before would be read back as today's.
 const PINNED = '6a4a6610298a7e3e623734f2d8240b279284dd2ab41ccc9066bb6097ec868729679f8c7d26abb16f78730b884b35144955ae5a17ea735e550873d2bcb2e6af04d1263511f791dc913f0911d4b9c59c14ebb73cf9eb356032bc0d651508d7dbdb';
+// (2, 13 December: a widened near texture with Crisp edges lost its second values beside creases, and was kept
+// under the key a sound one has: none kept before is read.)
 test('the textures of one mesh are as they were when the format was numbered', () => {
-  assert.equal(TEXTURE_FORMAT, 1);
+  assert.equal(TEXTURE_FORMAT, 2);
   const { near, far } = built;
   assert.equal(sha(new Float64Array([...near.origin, near.spacing, ...near.counts, near.band, ...far.origin, far.spacing, ...far.counts, far.cap])) + sha(near.texels) + sha(far.texels), PINNED);
+});
+// The same for a near texture widened past its band (volume-texture.ts widen), plain and with Crisp edges (a
+// box: creases on every edge, two values a texel beside them): what widen writes is kept as well.
+const PINNED_WIDE = '006408257012584386571798c3c8d0910ca41379ab20142b444859f2c1f58664c0251bebb534b7697cf07d88787a2a487755dd121302023cd47ab1f079a0142f', PINNED_CRISP = '2272cc7dd69ea9778a4fa2793898bb633bb72605207a1876c0de013d73b9431c6584823fd2a1b6b35297451e9f56b3cbbd5989fffab22d144d3a251444beb05d';
+test('widened textures, plain and with Crisp edges, are as they were when the format was numbered', () => {
+  const digest = ({ near }) => sha(new Float64Array([...near.origin, near.spacing, ...near.counts, near.band, ...near.reach, near.channels ?? 1])) + sha(near.texels);
+  assert.equal(digest(volumeTextureData(nano, grid, positions, cap, 256, NEAR_TEXELS, undefined, false, [.3, .2])), PINNED_WIDE, 'widened');
+  const box = boxTriangles(1.2, .8, .6), boxGrid = nano.convert(box, { voxelSize: voxel, previewVoxelSize: voxel, exportVoxelSize: voxel, bandVoxels: 4, memoryLimitMB: 1024 }, true);
+  const crisp = volumeTextureData(nano, boxGrid, box, cap, 256, NEAR_TEXELS, undefined, true, [.3, .2]);
+  assert.equal(crisp.near.channels, 2);
+  assert.equal(digest(crisp), PINNED_CRISP, 'widened, with Crisp edges');
 });

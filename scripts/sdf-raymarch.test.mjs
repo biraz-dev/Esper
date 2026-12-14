@@ -424,14 +424,17 @@ test('a converted mesh is drawn from its textures: in its own component, kind 6 
 // Past the band less a texel a converted mesh's near texture hands over to its
 // far one (volumeDistances), whose coarser lattice reads a little differently
 // there. A group whose surface can lie that far from the mesh (a blend's 1.25
-// times its width, a grouped cutter's too; the wall of a shell over it) is
-// drawn across the hand-over gradually (its slot's range w is 1): a blended
-// Suzanne showed the step as a crack across her forehead. Any other is drawn
-// as it always was (w 0): a mesh alone, whatever its own blend, one whose
-// blends reach less far than its hand-over, in its own units, and one beside
-// a shell that does not hold it.
-test('a converted mesh is drawn across the hand-over to its far texture gradually where its group\'s blends or walls reach it, and as before elsewhere', () => {
-  const textures = new Map(), held = mesh => {
+// times its width, a grouped cutter's too; the wall of a shell over it, and a
+// blend into its hollow deeper still) is drawn across the hand-over gradually
+// (its slot's range w is 1): a blended Suzanne showed the step as a crack
+// across her forehead. The flag errs toward that (sdf.ts volumeReach); these are
+// drawn as they always were (w 0): a mesh alone, whatever its own blend, one
+// whose blends reach less far than its hand-over, in its own units, and one
+// beside a shell that does not hold it. The same place works out how far its
+// textures must reach.
+test('a converted mesh is drawn across the hand-over to its far texture gradually where its group\'s blends or walls reach it, and its textures reach as far', () => {
+  const textures = new Map(), asked = new Map(), nearAsked = new Map(), held = (mesh, reach, near) => {
+    asked.set(mesh, reach); nearAsked.set(mesh, near);
     if (!textures.has(mesh)) textures.set(mesh, { near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8),
       farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band: .2, threshold: .15, cap: 1, stride: 1 });
     return textures.get(mesh);
@@ -454,6 +457,35 @@ test('a converted mesh is drawn across the hand-over to its far texture graduall
     return [cutter, ...[[.6, 0], [.6, .3]].map(([x, y]) => sdf('sphere', { position: [x, y, 0], blend: 0, parent: cutter }))]; };
   assert.deepEqual(wide([volumeMesh(), ...assembly(.2)]), [1], 'a grouped cutter\'s blend of .2, its shapes\' none');
   assert.deepEqual(wide([volumeMesh(), ...assembly(.1)]), [0], 'and of .1');
+  // Where a shape blends into a hollow from inside, the surface runs as deep in the mesh as its wall and the blend
+  // together; and its textures must reach that far, and as far as a grouped cutter's blend.
+  const hollow = volumeMesh(); hollow.userData.sdf.wall = .1;
+  assert.deepEqual(wide([hollow, sdf('sphere', { scale: [.2, .2, .2], blend: .1 })]), [1], 'a wall of .1 and a blend of .1, past the hand-over together');
+  assert(Math.abs(asked.get(hollow) - .2) < 1e-9, `textures asked to reach the wall and the blend: ${asked.get(hollow)}`);
+  const cut = volumeMesh();
+  wide([cut, ...assembly(.2)]);
+  assert(Math.abs(asked.get(cut) - .2) < 1e-9, `and a grouped cutter's blend: ${asked.get(cut)}`);
+  // Its near texture is asked to hold exact distances a quarter of the blends it meets out from it (where its
+  // value is the lesser of the two blended, and so moves the surface most), and inside it as far again past a
+  // wall over it, or where a blended cutter cuts it (volume-texture.ts widen); none where no blend is met.
+  const near = (objects, mesh) => { wide(objects); return nearAsked.get(mesh).map(v => Math.round(v * 1e9) / 1e9); };
+  const alone = volumeMesh([0, 0, 0], .3), joined = volumeMesh(), hard = volumeMesh();
+  assert.deepEqual(near([alone], alone), [0, 0], 'alone: none, whatever its own blend');
+  assert.deepEqual(near([hard, ball(0)], hard), [0, 0], 'joined hard: none');
+  const ownBlend = volumeMesh([0, 0, 0], .3);
+  assert.deepEqual(near([ownBlend, sdf('cube', { position: [.3, 0, 0], blend: 0, operation: 'subtract', extra: { hardCut: true } })], ownBlend), [0, 0], 'its own blend, cut hard: none');
+  assert.deepEqual(near([joined, ball(.2)], joined), [.05, 0], 'a blend of .2 met: .05 out, none in');
+  assert.deepEqual(near([hollow, sdf('sphere', { scale: [.2, .2, .2], blend: .1 })], hollow), [.025, .125], 'a wall of .1 under a blend of .1: and .125 in');
+  assert.deepEqual(near([cut, ...assembly(.2)], cut), [.05, .05], 'a grouped cutter\'s blend of .2: .05 out and in');
+  const blendedCut = volumeMesh();
+  assert.deepEqual(near([blendedCut, sdf('sphere', { position: [.3, 0, 0], blend: .2, operation: 'subtract' })], blendedCut), [.05, .05], 'and a cutter\'s');
+  const bigger = volumeMesh(); bigger.scale.setScalar(2); bigger.updateMatrixWorld();
+  assert.deepEqual(near([bigger, ball(.2)], bigger), [.025, 0], 'in its own units');
+  // None in a bent group: software WebGL lost the page its graphics context drawing one's widened lookup.
+  const pushed = volumeMesh();
+  assert.deepEqual(near([pushed, ball(.2), deformer('field', pushed)], pushed), [0, 0], 'pushed by a Field: none');
+  const beside = volumeMesh(), bentBall = ball(.2);
+  assert.deepEqual(near([beside, bentBall, deformer('lattice', bentBall, { offsets: lifted(), position: [.6, 0, 0], scale: [2, 2, 2] })], beside), [0, 0], 'blended with a shape a Lattice bends: none');
   // The slot's range says so to the shader, w beside the band, the hand-over and the cap.
   const objects = [volumeMesh(), ball(.2)], [source] = sdfPreviewShapes(objects, new Set(objects), undefined, held);
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
@@ -464,7 +496,259 @@ test('a converted mesh is drawn across the hand-over to its far texture graduall
     const narrow = [volumeMesh(), ball(.1)], [other] = sdfPreviewShapes(narrow, new Set(narrow), undefined, held);
     preview.show([previewGroup(other, previewProgram(wasm, other))], 1e-3);
     assert.deepEqual(box.material.uniforms.volumeRange0.value.toArray(), [.2, .15, 1, 0]);
+    // How far its near texture holds exact distances, outside and inside: its band both ways, as the shader takes it.
+    assert.deepEqual([box.material.uniforms.volumeNearCounts0.value.w, box.material.uniforms.volumeFarCounts0.value.w], [.2, .2]);
+    // A near texture widened past its band (its hand-over then a texel short of the farther reach, as
+    // volume-textures.ts upload gives it) is drawn as far as its group asks now, two texels past the ask: gradual
+    // where that passes its band, its reaches beside its counts and its hand-over a texel short of them. One asked
+    // farther before (a blend tried wider) draws no farther; asked nothing, as one of its band.
+    const range = () => [box.material.uniforms.volumeRange0.value.toArray(), box.material.uniforms.volumeNearCounts0.value.w, box.material.uniforms.volumeFarCounts0.value.w]
+      .flat().map(v => Math.round(v * 1e9) / 1e9);
+    for (const [blend, expected] of [[.8, [.2, .25, 1, 1, .3, .2]], [1.2, [.2, .35, 1, 1, .4, .2]], [.1, [.2, .15, 1, 0, .2, .2]]]) {
+      const widened = [volumeMesh(), ball(blend)];
+      textures.set(widened[0], { ...held(widened[0]), reach: [.4, .3], threshold: .35 });
+      const [third] = sdfPreviewShapes(widened, new Set(widened), undefined, held);
+      preview.show([previewGroup(third, previewProgram(wasm, third))], 1e-3);
+      assert.deepEqual(range(), expected, `a blend of ${blend} met`);
+    }
   } finally { preview.dispose(); }
+});
+
+// The few GLSL statements a hand-over's lines are made of, run here: declarations of floats and vectors,
+// `if` with a block, `return`; arithmetic on floats and vectors (one float with a vector: each component), the
+// comparisons, `?:`, swizzles (.x, .xyz, .w), and abs, min, max, clamp, mix and step. Enough to run the lines
+// themselves against volumeHandOver, not a GLSL compiler: anything else throws.
+function runGLSL(code, variables) {
+  const tokens = code.match(/\d+\.\d*(?:e[-+]?\d+)?|\d+(?:e[-+]?\d+)?|[A-Za-z_]\w*|<=|>=|==|[-+*/<>?:(),;{}=.]/g), scope = { ...variables };
+  let at = 0, skipping = false;
+  const peek = () => tokens[at], take = expected => { const token = tokens[at++]; if (expected && token !== expected) throw new Error(`GLSL: ${expected} expected, ${token} found`); return token; };
+  // (Each component of the vectors among `given`, a float standing for every one.)
+  const each = (f, ...given) => { const vector = given.find(Array.isArray); return vector ? vector.map((_, i) => f(...given.map(a => Array.isArray(a) ? a[i] : a))) : f(...given); };
+  const functions = { abs: a => each(Math.abs, a), min: (a, b) => each(Math.min, a, b), max: (a, b) => each(Math.max, a, b),
+    clamp: (a, low, high) => each((x, l, h) => Math.min(Math.max(x, l), h), a, low, high), mix: (a, b, t) => each((x, y, w) => x + (y - x) * w, a, b, t),
+    step: (edge, a) => each((e, x) => x < e ? 0 : 1, edge, a) };
+  const binary = { '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b, '/': (a, b) => a / b, '<': (a, b) => a < b, '>': (a, b) => a > b, '<=': (a, b) => a <= b, '>=': (a, b) => a >= b };
+  const levels = [['<', '>', '<=', '>='], ['+', '-'], ['*', '/']];
+  const primary = () => {
+    const token = take();
+    let value;
+    if (token === '(') { value = expression(); take(')'); }
+    else if (token === '-') value = each(a => -a, primary());
+    else if (/^\d/.test(token)) value = Number(token);
+    else if (peek() === '(') {
+      take('('); const given = [];
+      while (peek() !== ')') { given.push(expression()); if (peek() === ',') take(','); }
+      take(')');
+      if (!functions[token]) throw new Error(`GLSL: no ${token}`);
+      value = functions[token](...given);
+    } else { if (!(token in scope) && !skipping) throw new Error(`GLSL: no ${token}`); value = scope[token] ?? 0; }
+    while (peek() === '.') { take('.'); const letters = take(); const picked = [...letters].map(letter => value['xyzw'.indexOf(letter)]); value = picked.length === 1 ? picked[0] : picked; }
+    return value;
+  };
+  const level = n => {
+    if (n === levels.length) return primary();
+    let value = level(n + 1);
+    while (levels[n].includes(peek())) { const op = take(); value = each(binary[op], value, level(n + 1)); }
+    return value;
+  };
+  const expression = () => { const value = level(0); if (peek() !== '?') return value; take('?'); const yes = expression(); take(':'); const no = expression(); return value ? yes : no; };
+  // One statement (`run` false: passed over); a `return` gives { value }.
+  const statement = (run = true) => {
+    const was = skipping;
+    skipping = !run;
+    try { return step(run); } finally { skipping = was; }
+  };
+  const step = run => {
+    const token = take();
+    if (token === '{') { let done = null; while (peek() !== '}') done = statement(run && !done) ?? done; take('}'); return done; }
+    if (token === 'if') { take('('); const condition = expression(); take(')'); return statement(run && !!condition); }
+    if (token === 'return') { const value = expression(); take(';'); return run ? { value } : null; }
+    if (!['float', 'vec2', 'vec3', 'vec4'].includes(token)) throw new Error(`GLSL: ${token}`);
+    do { const name = take(); take('='); const value = expression(); if (run) scope[name] = value; } while (peek() === ',' && take(','));
+    take(';');
+    return null;
+  };
+  const block = () => { let done = null; while (at < tokens.length) done = statement(!done) ?? done; return done; };
+  return block()?.value;
+}
+
+// What a converted mesh's lookup gives near its hand-over (volumeDistances), as
+// the shader's own lines give it: volumeHandOver follows them line for line,
+// and the shader is made of those lines.
+test('a converted mesh\'s hand-over to its far texture: the plain switch unflagged, and flagged no step, no value under the hand-over or over both reads', async () => {
+  const { volumeHandOver, VOLUME_HAND_OVER_GLSL } = await load('sdf-raymarch');
+  const band = .2, threshold = .15, reads = [-.3, -.17, -.12, -.05, 0, .05, .12, .149, .15, .17, .2, .3, .6];
+  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
+  try {
+    const objects = [volumeMesh(), sdf('sphere', { position: [.6, 0, 0], blend: .2 })];
+    const [source] = sdfPreviewShapes(objects, new Set(objects), undefined, () => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05,
+      nearCounts: new THREE.Vector3(8, 8, 8), farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band, threshold, cap: 1, stride: 1 }));
+    preview.show([previewGroup(source, previewProgram(wasm, source))], 1e-3);
+    const text = scene.children.find(child => child.userData.gpuPreview).material.fragmentShader;
+    for (let slot = 0; slot < PREVIEW_VOLUMES; slot++) {
+      const lookup = text.slice(text.indexOf(`float volumeDistance${slot}(`), text.indexOf(`float volumeBound${slot}(`));
+      assert(lookup.includes(`${VOLUME_HAND_OVER_GLSL(slot)}\n  }`), `slot ${slot}'s lookup ends with the lines volumeHandOver follows`);
+    }
+  } finally { preview.dispose(); }
+  for (const stored of [-.3, -.2, -.17, -.12, -.01, 0, .01, .12, .149, .15, .17, .2, .3]) for (const extended of reads) {
+    const plain = volumeHandOver(stored, extended, band, threshold, 0), flagged = volumeHandOver(stored, extended, band, threshold, 1);
+    const sign = stored < 0 ? -1 : 1, own = Math.abs(stored);
+    if (own < threshold) { assert.equal(plain, stored); assert.equal(flagged, stored, 'short of the hand-over, the near value'); continue; }
+    assert.equal(plain, sign * Math.max(threshold, Math.abs(extended)), 'unflagged, past the hand-over: the far value, at least the hand-over');
+    if (own >= band) assert.equal(flagged, plain, 'flagged, at the band: as unflagged');
+    assert(Math.abs(flagged) >= threshold - 1e-12, 'never under the hand-over');
+    assert(Math.abs(flagged) <= Math.max(own, Math.abs(extended)) + 1e-12, 'never over the larger of the two reads');
+    assert.equal(Math.sign(flagged) || 1, sign, 'the near value\'s side');
+  }
+  // No step: across the hand-over and up to the band, a near value moving by a hair moves it by about as much.
+  for (const extended of reads) for (let own = threshold - .01; own < band + .01; own += .0005) {
+    const step = Math.abs(volumeHandOver(own + 1e-5, extended, band, threshold, 1) - volumeHandOver(own, extended, band, threshold, 1));
+    assert(step < 1e-5 * (1 + Math.abs(Math.abs(extended) - threshold) / (band - threshold)) + 1e-12, `no step at ${own.toFixed(4)} beside a far value of ${extended}`);
+  }
+  assert(Math.abs(volumeHandOver(threshold - 1e-7, .3, band, threshold, 0) - volumeHandOver(threshold, .3, band, threshold, 0)) > .1, 'unflagged, the step it always had');
+  // The shader's lines themselves, run, give what volumeHandOver gives: unflagged, flagged, widened, inside and
+  // outside, within the near texture's box and past it (its outermost texels' middles at 0 and counts - 1).
+  let seed = 3;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let n = 0; n < 4000; n++) {
+    const bandAt = .1 + random() * .3, spacing = bandAt / (3 + Math.floor(random() * 6)), reachAt = [bandAt + random() * .4, bandAt + random() * .3];
+    const flagged = random() < .7 ? 1 : 0, wide = flagged && random() < .6, slot = Math.floor(random() * PREVIEW_VOLUMES);
+    const thresholdAt = wide ? Math.max(...reachAt) - spacing : bandAt - spacing;
+    const counts = [5 + Math.floor(random() * 20), 5 + Math.floor(random() * 20), 5 + Math.floor(random() * 20)], origin = [random() - .5, random() - .5, random() - .5];
+    const p = counts.map((count, axis) => origin[axis] + (random() * (count + 2) - 1.5) * spacing);
+    const stored = (random() * 2 - 1) * (wide ? Math.max(...reachAt) * 1.1 : bandAt), extended = (random() * 2 - 1) * .8;
+    const top = wide ? reachAt : [bandAt, bandAt], c = p.map((v, axis) => (v - origin[axis]) / spacing);
+    const edge = wide ? Math.min(...c.map((v, axis) => Math.min(v, counts[axis] - 1 - v))) : Infinity;
+    const expected = volumeHandOver(stored, extended, bandAt, thresholdAt, flagged, top, spacing, edge);
+    const got = runGLSL(VOLUME_HAND_OVER_GLSL(slot, wide), { stored, extended, p, near: [...origin, spacing], range: [bandAt, thresholdAt, 1, flagged],
+      [`volumeNearCounts${slot}`]: [...counts, top[0]], [`volumeFarCounts${slot}`]: [4, 4, 4, top[1]] });
+    assert(Math.abs(got - expected) < 1e-9, `the shader's lines give what volumeHandOver gives (${JSON.stringify({ stored, extended, flagged, wide, top, edge })}: ${got} against ${expected})`);
+  }
+  // A near texture holding exact distances past its band (volume-texture.ts widen), .5 outside and .3 inside:
+  // its own hand-over lies a texel short of each, and it is always flagged.
+  const spacing = .05, reach = [.5, .3], wide = (stored, extended, edge) => volumeHandOver(stored, extended, band, .45, 1, reach, spacing, edge);
+  for (const extended of reads) {
+    for (const stored of [.25, .4, .449, -.2, -.249]) assert.equal(wide(stored, extended), stored, `past the band, short of its own hand-over, the near value (${stored})`);
+    assert.equal(wide(.5, extended), Math.max(.45, Math.abs(extended)), 'at its reach outside, the far value, at least its hand-over');
+    assert.equal(wide(-.3, extended), -Math.max(.25, Math.abs(extended)), 'and inside, its own');
+    for (const top of [.5, -.3]) for (let own = Math.abs(top) - .06; own < Math.abs(top); own += .001) {
+      const stored = Math.sign(top) * own, step = Math.abs(wide(stored + Math.sign(top) * 1e-6, extended) - wide(stored, extended));
+      assert(step < 1e-4, `no step across its last texel (${stored}, ${extended})`);
+    }
+    // Its reach outside can pass its box (the band past the grid's domain): past the box, where it reads its
+    // outermost texels' exact distances at the box's face, the far value, at least that; within it as before,
+    // and no step across its outermost texel (`edge`: texels in from their middles).
+    for (const stored of [.21, .3, .44, .5]) {
+      assert.equal(wide(stored, extended, 0), Math.max(Math.min(stored, .45), Math.abs(extended)), `past its box (${stored}, ${extended})`);
+      assert.equal(wide(stored, extended, 1), wide(stored, extended), 'a texel in, as with no box');
+      for (let edge = -.5; edge < 1.5; edge += .01) {
+        const step = Math.abs(wide(stored, extended, edge + 1e-5) - wide(stored, extended, edge));
+        assert(step <= 1e-5 * Math.abs(wide(stored, extended, -1) - wide(stored, extended)) + 1e-12, `no step across its outermost texel (${stored}, ${extended}, ${edge.toFixed(2)})`);
+      }
+    }
+  }
+});
+
+// Only a slot whose near texture reaches past its band outside reads how far
+// inside its box the point is: every other draws by the lines it had.
+test('a widened converted mesh\'s lookup goes over to its far texture past its near texture\'s box; no other lookup changes', async () => {
+  const { VOLUME_HAND_OVER_GLSL } = await load('sdf-raymarch');
+  // (A blend of .8 asks it to hold exact distances .2 out, which with two texels passes its band.)
+  const band = .2, threshold = .15, objects = [volumeMesh(), sdf('sphere', { position: [.6, 0, 0], blend: .8 })];
+  // (Its hand-over as volume-textures.ts upload gives it: a texel short of the farther reach.)
+  const textures = reach => () => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8),
+    farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band, threshold: reach ? Math.max(band, ...reach) - .05 : threshold, cap: 1, stride: 1, ...(reach ? { reach } : {}) });
+  const shader = (reach, shapes = objects, uniforms) => {
+    const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
+    try {
+      const [source] = sdfPreviewShapes(shapes, new Set(shapes), undefined, textures(reach));
+      preview.show([previewGroup(source, previewProgram(wasm, source))], 1e-3);
+      const { material } = scene.children.find(child => child.userData.gpuPreview);
+      uniforms?.(material.uniforms);
+      return material.fragmentShader;
+    } finally { preview.dispose(); }
+  };
+  const lookup = (text, slot) => text.slice(text.indexOf(`float volumeDistance${slot}(`), text.indexOf(`float volumeBound${slot}(`));
+  const plain = shader(), inside = shader([band, .35]), outside = shader([.3, band]);
+  assert.notEqual(VOLUME_HAND_OVER_GLSL(0, true), VOLUME_HAND_OVER_GLSL(0));
+  assert.equal(inside, plain, 'widened inside alone: no box to pass, the same shader');
+  assert(lookup(outside, 0).includes(`${VOLUME_HAND_OVER_GLSL(0, true)}\n  }`), 'widened outside: its lookup reads its box');
+  for (let slot = 1; slot < PREVIEW_VOLUMES; slot++) assert.equal(lookup(outside, slot), lookup(plain, slot), `slot ${slot}'s as it was`);
+  assert.equal(outside.replace(lookup(outside, 0), ''), plain.replace(lookup(plain, 0), ''), 'and the rest of the shader');
+  // In a bent group (software WebGL lost the page its graphics context drawing those lines there, through the
+  // bent shader that stands in for its own program) a widened near texture is drawn as one of its band: its
+  // values to the band are the same, and past it the far one is taken, as it was.
+  const pushed = volumeMesh(), bent = [pushed, sdf('sphere', { position: [.6, 0, 0], blend: .8 }), deformer('field', pushed)];
+  let reaches;
+  const widened = shader([.3, .35], bent, uniforms => { reaches = [uniforms.volumeNearCounts0.value.w, uniforms.volumeFarCounts0.value.w, ...uniforms.volumeRange0.value.toArray().slice(1, 2), uniforms.volumeRange0.value.w]; });
+  assert.equal(lookup(widened, 0), lookup(shader(undefined, bent), 0), 'bent: its lookup as its band\'s');
+  assert.deepEqual(reaches.map(v => Math.round(v * 1e9) / 1e9), [band, band, threshold, 1], 'its band both ways, and its hand-over, gradually');
+});
+
+// A bake (main-bake.ts) waits for its object's textures before it is shown, so that its first frame draws it:
+// it asks through the same function that frame does (volumeAsk, sdfPreviewShapes and volumeReach), so no second
+// build follows. A wall with a blend, a blended cutter and a wide blend, as the first frame asks.
+test('a bake asks for its object\'s textures as its first frame does', async () => {
+  const { volumeAsk } = await load('sdf');
+  const frame = (objects, mesh) => { let asked = null; sdfPreviewShapes(objects, new Set(objects), undefined, (shape, reach, near) => { if (shape === mesh) asked = { reach, near: near ?? [0, 0] }; return null; }); return asked; };
+  const walled = volumeMesh([0, 0, 0], .06); walled.userData.sdf.wall = .12;
+  const cutter = sdf('cube', { position: [.3, 0, 0], blend: .2, operation: 'subtract' });
+  const wide = volumeMesh(), ball = sdf('sphere', { position: [.6, 0, 0], blend: .8 });
+  for (const [objects, mesh] of [[[walled], walled], [[walled, cutter], walled], [[wide, ball], wide], [[wide], wide]]) {
+    const asked = volumeAsk(objects, mesh);
+    assert.deepEqual(asked, frame(objects, mesh));
+    assert.ok(asked && asked.reach >= 0);
+  }
+  assert.ok(volumeAsk([wide, ball], wide).near[0] > 0, 'a wide blend: widened');
+});
+
+// The bake's own lines (main-bake.ts, from its first frame's ask to the textures it waits for), run here with the
+// scene as it stands before the bake: what they ask for is what the baked object's first frame asks once its form
+// is hidden and it is placed, a neighbour left live and blended with it included, and cutters left cutting it.
+test('the bake waits for the textures its object\'s first frame asks, with what is left live about it', async () => {
+  const { volumeAsk, normalizeSDF } = await load('sdf');
+  const { withDescendants } = await load('hierarchy');
+  const { shellForm } = await load('export-selection');
+  const ts = (await import('typescript')).default;
+  const source = readFileSync(new URL('../src/main-bake.ts', import.meta.url), 'utf8');
+  const from = source.indexOf('        // (As its first frame will ask for them'), to = source.indexOf('\n        if (job.cancelled) throw bakeCancelled();', from);
+  assert.ok(from > 0 && to > from, 'the bake\'s ask, in main-bake.ts');
+  const passage = ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const AsyncFunction = (async () => {}).constructor;
+  const bake = async (objects, form, cutters, blend) => {
+    const mesh = volumeMesh([0, 0, 0], blend), got = [];
+    // (`stowedOf` as main-bake.ts has it.)
+    const scope = { mesh, objects, cutters, wall: 0, blend, options: { stowing: () => form }, stowedOf: given => shellForm([], objects, given), withDescendants, volumeAsk, normalizeSDF,
+      volumeDescriptor: () => ({ settings: { voxelSize: .05, bandVoxels: 4 }, source: { key: 'baked', grid: new Uint8Array(1), positions: new Float32Array(9) } }),
+      volumeTextures: { get: (...given) => { got.push(given); return {}; }, built: async () => {} }, job: { cancelled: false }, bakeCancelled: () => new Error('cancelled') };
+    await new AsyncFunction(...Object.keys(scope), passage)(...Object.values(scope));
+    assert.equal(got.length, 1);
+    // (Then the bake hides its form and places it: its first frame's ask.)
+    for (const shape of form) shape.userData.hidden = true;
+    const after = [...objects, mesh];
+    let asked = null;
+    sdfPreviewShapes(after, new Set(after), undefined, (shape, reach, near) => { if (shape === mesh) asked = { reach, near: near ?? [0, 0] }; return null; });
+    for (const shape of form) delete shape.userData.hidden;
+    return { reach: got[0][4], near: got[0][8] ?? [0, 0], frame: asked };
+  };
+  const form = () => sdf('sphere', { blend: .8 }), neighbour = () => sdf('sphere', { position: [.6, 0, 0], blend: .8 });
+  // A neighbour not baked, left live, blended widely with it: widened, as its first frame asks.
+  const [a, b] = [form(), neighbour()], alongside = await bake([a, b], [a], [], .8);
+  assert.deepEqual({ reach: alongside.reach, near: alongside.near }, alongside.frame, 'a neighbour left live');
+  assert.ok(alongside.near[0] > 0, 'widened for the neighbour\'s blend');
+  // Both baked: nothing left to blend with, nothing widened.
+  const [c, d] = [form(), neighbour()], alone = await bake([c, d], [c, d], [], .8);
+  assert.deepEqual({ reach: alone.reach, near: alone.near }, alone.frame, 'both baked');
+  // A blended cutter left cutting it, and a hidden shape that takes no part.
+  const [e, f] = [form(), neighbour()], cutter = sdf('cube', { position: [.3, 0, 0], blend: .2, operation: 'subtract' }), hidden = neighbour();
+  hidden.userData.hidden = true;
+  const cut = await bake([e, f, cutter, hidden], [e, f], [cutter], .8);
+  assert.deepEqual({ reach: cut.reach, near: cut.near }, cut.frame, 'a cutter left live');
+  // A group baked, the shape in it blended widely, beside a neighbour blended narrowly: what is in the group
+  // goes with it.
+  const group = locator(), inside = sdf('sphere', { blend: .8, parent: group }), near = sdf('sphere', { position: [.6, 0, 0], blend: .1 });
+  const grouped = await bake([group, inside, near], [group], [], .1);
+  assert.deepEqual({ reach: grouped.reach, near: grouped.near }, grouped.frame, 'a group baked');
 });
 
 test('a converted mesh without textures yet, or a group with too many, is left to its meshes', () => {
@@ -482,7 +766,9 @@ test('a converted mesh without textures yet, or a group with too many, is left t
 // such mesh is drawn by the shader it always had, to the letter: the digests
 // below were taken from the source before Crisp edges existed (and taken again
 // on 13 December, when each slot's lookup gained its gradual hand-over to the
-// far texture, volumeDistances: those lines and a comment are all that changed).
+// far texture, volumeDistances: those lines and a comment are all that changed;
+// and again when that hand-over learnt of a near texture widened past its band:
+// those lines alone).
 test('a group with no Crisp edges is drawn by the shader it always had; one with them joins two values in that mesh\'s lookup alone, with no further read', async () => {
   const { createHash } = await import('node:crypto');
   const { specializedProgram, programKey, crispSlots } = await load('sdf-raymarch');
@@ -501,7 +787,7 @@ test('a group with no Crisp edges is drawn by the shader it always had; one with
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
   const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, text = before.fragmentShader;
-  assert.equal(text.length, 101599); assert.equal(sha(text), 'a691aa89ebda83e0fcc3136445e38e9f04c7e6838a364e44f341b260c397abed');
+  assert.equal(text.length, 101890); assert.equal(sha(text), '60209afe227189152ce80e9cf779482c3e3bf26f655ab8cda17c72fb64c76f8d');
   assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S '); assert.equal(sha(specializedProgram(plain).code), 'e69144cbfc9aa7e38df715ad687327fbd0e2c68158cfe992b928cf930a2499f3');
   assert.equal(crispSlots(plain.volumes), 0); assert.equal(text.includes('vec2 faces'), false);
   // With the tick on the second mesh: another material, whose shader differs in that slot's lookup alone.
@@ -547,7 +833,7 @@ test('a group with no Smooth shading is drawn by the shader it always had; one w
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
   const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, text = before.fragmentShader;
-  assert.equal(text.length, 101599); assert.equal(sha(text), 'a691aa89ebda83e0fcc3136445e38e9f04c7e6838a364e44f341b260c397abed');
+  assert.equal(text.length, 101890); assert.equal(sha(text), '60209afe227189152ce80e9cf779482c3e3bf26f655ab8cda17c72fb64c76f8d');
   assert.equal(smoothSlots(plain), 0); assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S ');
   assert.deepEqual([...plain.sizes.subarray(0, 8)], [0, 0, 0, 0, 1, 0, 0, 0]);
   // With the tick on the second mesh: its second size says so, and the group is drawn by another material.
@@ -598,7 +884,7 @@ test('converted meshes in groups left to their meshes are not among those the di
     assert.ok(start > 0 && end > start, `main.ts holds "${from.trim()}"`);
     return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   };
-  const lookup = cut('  const previewVolume = (mesh: THREE.Mesh, reach: number) => {', '  // A converted mesh drawn without a mesh, whose textures need a grid the');
+  const lookup = cut('  const previewVolume = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {', '  // A converted mesh drawn without a mesh, whose textures need a grid the');
   const grouping = cut('      const regroup = () => {', '      // What it cannot draw is meshed (meshlessModels), from the next frame,');
   const frame = objects => {
     const volumesShown = new Map();

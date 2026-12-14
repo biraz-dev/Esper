@@ -405,7 +405,8 @@ async function main() {
   // were drawn coarser than they are stored.
   const volumesShown = new Map<string, { volume: PreviewVolume; own: boolean }>();
   let volumesWaiting = false, volumesCoarse = '';
-  const volumeFor = (mesh: THREE.Mesh, reach: number) => {
+  // (`near`: how far outside and inside its surface its near texture must hold exact distances, sdf.ts volumeReach.)
+  const volumeFor = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {
     const descriptor = volumeDescriptor(mesh, objects);
     // A Field bends it as any shape (sdf-warp.ts); a deformer the mesher
     // cannot apply to it keeps its mesh.
@@ -423,21 +424,21 @@ async function main() {
     if (descriptor.source.grid) displayConversions.delete(own);
     // Its own textures, kept (after an undo, say): drawn at once, and nothing
     // more is needed, its grid neither.
-    if (volumeTextures.state(shown, reach, voxelSize, band) === 'ready') {
+    if (volumeTextures.state(shown, reach, voxelSize, band, near) === 'ready') {
       volumesHeld.delete(mesh.uuid);
-      return { volume: volumeTextures.get(owner, shown, descriptor.source.grid, descriptor.source.positions, reach, voxelSize, band, crisp)!, own: true };
+      return { volume: volumeTextures.get(owner, shown, descriptor.source.grid, descriptor.source.positions, reach, voxelSize, band, crisp, near)!, own: true };
     }
     // While its grid is made again for a new band (a shell's wall changed),
     // the one held still draws it. (`volumesHeld`: for tests.)
     const held = descriptor.source.grid ? undefined : heldVolumeGrid(mesh);
     const { key, grid, bandVoxels } = held ?? { key: own, grid: descriptor.source.grid, bandVoxels: descriptor.settings.bandVoxels };
-    const textures = volumeTextures.get(owner, crispKey(key, crisp), grid, descriptor.source.positions, reach, voxelSize, bandVoxels * voxelSize, crisp);
+    const textures = volumeTextures.get(owner, crispKey(key, crisp), grid, descriptor.source.positions, reach, voxelSize, bandVoxels * voxelSize, crisp, near);
     if (held) volumesHeld.add(mesh.uuid); else volumesHeld.delete(mesh.uuid);
     const standIn = textures ? { volume: textures, own: false } : undefined;
     // From its grid its textures are being built (the ones it has are drawn
     // meanwhile, or its mesh), or they could not be (null: its mesh shows it).
     if (descriptor.source.grid) return volumeTextures.building(shown) ? standIn : null;
-    const state = volumeTextures.state(shown, reach, voxelSize, band);
+    const state = volumeTextures.state(shown, reach, voxelSize, band, near);
     if (state === 'failed') return null;
     if (state === 'wanted') {
       // Its grid could not be made: its mesh shows it and the mesher says
@@ -475,8 +476,8 @@ async function main() {
       return gl.getTexParameter(gl.TEXTURE_3D, gl.TEXTURE_IMMUTABLE_FORMAT) === false;
     });
   };
-  const previewVolume = (mesh: THREE.Mesh, reach: number) => {
-    const found = volumeFor(mesh, reach);
+  const previewVolume = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {
+    const found = volumeFor(mesh, reach, near);
     if (found) volumesShown.set(mesh.uuid, found); else volumesShown.delete(mesh.uuid);
     if (found === undefined) volumesWaiting = true;
     return found ? found.volume : found;
@@ -1702,6 +1703,10 @@ async function main() {
   };
   window.addEventListener('keydown', syncAfterInput);
   window.addEventListener('click', syncAfterInput);
+  // Frames while moving, for the Stats readout: the time between consecutive
+  // moving frames and this thread's script time in each. (Made before Stats:
+  // left open, it writes its Performance lines as it is created.)
+  const frameTimes: { interval: number; script: number }[] = [];
   // The view's resize and the Stats panel (main-stats.ts).
   const { hud } = createStats({
     viewport, renderer, ambientOcclusion, view, invalidate, sharper, getFlatShown: () => flatShown, volumesShown, volumeTextures, nearTexels, gpuAxis,
@@ -1719,9 +1724,6 @@ async function main() {
   const flatFollowed = { climbs: false, script: 0 };
   // Frames drawn at rest since the last moving one, while flat colours are shown (for tests).
   let restFrames = 0;
-  // Frames while moving, for the Stats readout: the time between consecutive
-  // moving frames and this thread's script time in each.
-  const frameTimes: { interval: number; script: number }[] = [];
   let lastMovingFrame: number | null = null;
   renderLoop = createRenderLoop(time => {
     const frameStarted = performance.now();
@@ -1933,6 +1935,10 @@ async function main() {
     // (How many converted meshes are drawn from their own textures with Crisp edges, two values a texel: for tests.)
     const crispDrawn = String([...volumesShown.values()].filter(shown => shown.own && shown.volume.crisp).length);
     if (viewport.dataset.volumeCrisp !== crispDrawn) viewport.dataset.volumeCrisp = crispDrawn;
+    // (And how many are drawn from near textures widened past their band for a group's wide blends, as far as
+    // their groups ask now: volume-texture.ts widen, sdf.ts drawnReach. For tests.)
+    const wideDrawn = String(previewed.reduce((sum, group) => sum + group.volumeReach.filter((reach, slot) => Math.max(...reach) > group.volumes[slot].band).length, 0));
+    if (viewport.dataset.volumeWide !== wideDrawn) viewport.dataset.volumeWide = wideDrawn;
     // (How many converted meshes are shaded smooth by the graphics card, their Smooth shading tick: for tests.)
     let smoothCount = 0;
     for (const group of previewed) for (let i = 0; i < group.count; i++) if (group.head[i * 4] >= 6 && group.sizes[i * 4 + 1] > .5) smoothCount++;

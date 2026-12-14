@@ -1565,6 +1565,8 @@ test('a converted mesh blended into a sphere by a wide blend draws no seam where
   await pure(page, true); await deselect();
   // (Its textures are built in a worker: drawn once they arrive.)
   await expect.poll(() => previews(page), { timeout: 60_000, message: 'drawn on the GPU' }).toBe('1');
+  // (And from her own near texture, which holds exact distances a quarter of the blend out from her, volume-texture.ts widen.)
+  await expect.poll(() => page.locator('#viewport').getAttribute('data-volume-wide'), { timeout: 120_000, message: 'from her widened near texture' }).toBe('1');
   await idle(page);
   const drawn = await canvas(page).screenshot();
   await pure(page, false);
@@ -1574,8 +1576,112 @@ test('a converted mesh blended into a sphere by a wide blend draws no seam where
   console.log('a blended Suzanne', JSON.stringify({ form, lines, clump }));
   expect(form, 'the form fills part of the view').toBeGreaterThan(50_000);
   // (Measured here: the step drew 154 such pixels, 92 of them in one line across her forehead; drawn across
-  // gradually, 35, in clumps of 10 at most, along the guides and her eyelids, which the mesh draws a pixel off.)
+  // gradually, 35, in clumps of 10 at most; with her near texture holding exact distances a quarter of the
+  // blend out (volume-texture.ts widen), where her far texture reads a crease above her brow low and marked it
+  // (seen from the owner's own view: 14 such pixels there, none after), 18, in clumps of 5 at most, along the
+  // guides and her eyelids, which the mesh draws a pixel off.)
   expect(clump, 'no seam: nothing but stray pixels stands off the surface').toBeLessThanOrEqual(16);
+  expect(lines, 'and no mark above her brow').toBeLessThanOrEqual(24);
+});
+
+// A converted mesh whose near texture is widened outside for a wide blend reads how far inside the texture's
+// box the point is (sdf-raymarch.ts widenedSlots), in a shader of its own. Through a bent group's shader that
+// stands in for its own program, those lines lost the page its graphics context in software WebGL (as they
+// did drawing a lattice's bend when every slot had them): in a bent group the texture is drawn as one of its
+// band (drawnReach). Drawn widened, then bent, by that stand-in (?sdf-compiled=off keeps it) and by the
+// group's own program, the view turned under each: the context is never lost, nothing is drawn as meshes
+// instead, and no bent program has the lines. (And how long the graphics card took over each program's first
+// draw, the widened ones apart: logged.)
+// (A Lattice bends no converted mesh, sdf.ts volumeLacks: one bends the sphere blended into it, and the group
+// is drawn bent. A Field bends either.)
+const bends = {
+  'the sphere blended into it bent by a Lattice': async page => {
+    await row(page, 'SDF Sphere 1').click(); await idle(page); await clickControl(page, '#add-lattice'); await idle(page); await liftLattice(page, 70);
+  },
+  'its group pushed and turned by a Field': async page => {
+    await key(page, 'Control+a'); await clickControl(page, '#add-field'); await idle(page);
+    await edit(page, 'field-ty', 8.75); await edit(page, 'field-ry', 30);
+  },
+  'itself pushed by a Field of its own': async page => {
+    await row(page, 'Suzanne').first().click(); await idle(page); await clickControl(page, '#add-field'); await idle(page); await edit(page, 'field-ty', 7.5);
+  },
+};
+// (Measured here: 1.7, 1.7 and 1.4 minutes; at 1200 by 900 they took 12.8, 15.1 and 9.1, and on GitHub's runner,
+// about 2.6 times slower, two of them ran past half an hour. The view is small because a bent group's frames in
+// software WebGL are paid by the pixel, the stand-in's above all (its first bent frame 207 s at 1200 by 900, 40 s
+// here), and its compile, which is what lost the context, is not: drawn on the smallest desktop layout at a
+// quarter of its pixels each way (175 by 177), the same programs are made and drawn, and with drawnReach's bent
+// rule taken out each of the three still loses its context. A turn is three moves: twelve queued as many frames
+// of the stand-in. With the comparisons, which CI runs when asked for.)
+test.describe(() => {
+test.use({ viewport: { width: 1024, height: 768 }, deviceScaleFactor: .25 });
+for (const [name, bend] of Object.entries(bends)) {
+  comparison(`a converted mesh widened for a wide blend, then ${name}, is drawn on the GPU without losing its graphics context`, async ({ page }) => {
+    // (Each wait ends half a minute before the test's own limit at the latest, so that a slow runner is told what
+    // it was waiting for.)
+    test.setTimeout(420_000);
+    const end = Date.now() + 390_000, within = most => Math.max(1_000, Math.min(most, end - Date.now()));
+    await page.addInitScript(() => {
+      window.esperContextLost = 0; window.esperPrograms = [];
+      document.addEventListener('webglcontextlost', () => window.esperContextLost++, true);
+      const proto = WebGL2RenderingContext.prototype, linked = new Map();
+      const { linkProgram, useProgram } = proto;
+      proto.linkProgram = function (program) {
+        const source = (this.getAttachedShaders(program) ?? []).map(shader => this.getShaderSource(shader)).join('\n');
+        if (source.includes('float volumeDistance0(')) linked.set(program, { length: source.length, wide: source.includes('e = min(c, volumeNearCounts'), bent: source.includes('#define WARPED') });
+        return linkProgram.call(this, program);
+      };
+      // (A program is made at its first draw here: from its first use to the end of that frame.)
+      proto.useProgram = function (program) {
+        const record = linked.get(program);
+        if (record && record.took === undefined) {
+          record.took = null; window.esperPrograms.push(record);
+          const at = performance.now(); requestAnimationFrame(() => { record.took = Math.round(performance.now() - at); });
+        }
+        return useProgram.call(this, program);
+      };
+    });
+    const view = page.locator('#viewport');
+    const turn = async () => {
+      const box = await canvas(page).boundingBox(), x = box.x + box.width * .3, y = box.y + box.height * .7;
+      await page.keyboard.down('Alt'); await page.mouse.move(x, y); await page.mouse.down();
+      for (let i = 1; i <= 3; i++) await page.mouse.move(x + i * 32, y - i * 12, { steps: 1 });
+      await page.mouse.up(); await page.keyboard.up('Alt'); await idle(page);
+    };
+    const deselect = async () => { const box = await canvas(page).boundingBox(); await page.mouse.click(box.x + box.width - 200, box.y + box.height - 120); await idle(page); };
+    for (const compiled of [false, true]) {
+      await start(page, false, compiled ? '' : '?sdf-compiled=off');
+      await clickControl(page, '[data-add="suzanne"]'); await idle(page);
+      await convert(page);
+      for (const axis of ['sx', 'sy', 'sz']) await edit(page, `channel-${axis}`, 1.8193);
+      await edit(page, 'sdf-blend', 16.5);
+      await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+      await edit(page, 'channel-py', 40); await edit(page, 'channel-pz', -9.3); await edit(page, 'sdf-blend', 6);
+      await key(page, 'Control+a'); await key(page, 'f'); await deselect();
+      await pure(page, true);
+      await expect.poll(() => view.getAttribute('data-volume-wide'), { timeout: within(180_000), message: 'from its widened near texture' }).toBe('1');
+      await bend(page);
+      await key(page, 'Control+a'); await key(page, 'f'); await deselect();
+      // (A lost context stands the display down: the shapes are drawn as meshes, main.ts standDown.)
+      const drawn = async () => await page.evaluate(() => window.esperContextLost) ? 'its graphics context lost' : previews(page);
+      await expect.poll(drawn, { timeout: within(120_000), message: 'drawn bent on the GPU' }).toBe('1');
+      await expect.poll(() => view.getAttribute('data-gpu-compiled'), { timeout: within(240_000), message: compiled ? 'by its own program' : 'by the shader that stands in' }).toBe(compiled ? '1' : '0');
+      const facing = await page.locator('.view-cube-body').getAttribute('style');
+      await turn(); await turn();
+      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 2000))); await idle(page);
+      const programs = await page.evaluate(() => window.esperPrograms);
+      const pixels = await canvas(page).evaluate(element => `${element.width}x${element.height}`);
+      console.log(name, compiled ? 'compiled' : 'stand-in', pixels, JSON.stringify(programs));
+      expect(await page.locator('.view-cube-body').getAttribute('style'), 'the view turned').not.toBe(facing);
+      expect(await page.evaluate(() => window.esperContextLost), `${name}, ${compiled ? 'its own program' : 'the stand-in'}: the graphics context is never lost`).toBe(0);
+      expect(programs.some(record => record.wide && !record.bent), 'drawn widened before it was bent').toBe(true);
+      expect(programs.some(record => record.bent), 'and bent').toBe(true);
+      expect(programs.filter(record => record.bent && record.wide), 'no bent program with the widened lines').toEqual([]);
+      expect(await previews(page), 'still drawn on the GPU').toBe('1');
+      await expect(page.locator('#status')).not.toContainText('drawn as meshes for this session');
+    }
+  });
+}
 });
 
 // Two pictures of one view, pixel by pixel: how many pixels show the form (lit, in either), how many are
