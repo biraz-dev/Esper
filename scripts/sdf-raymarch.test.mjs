@@ -708,6 +708,7 @@ test('a bake asks for its object\'s textures as its first frame does', async () 
 test('the bake waits for the textures its object\'s first frame asks, with what is left live about it', async () => {
   const { volumeAsk, normalizeSDF } = await load('sdf');
   const { withDescendants } = await load('hierarchy');
+  const { shellForm } = await load('export-selection');
   const ts = (await import('typescript')).default;
   const source = readFileSync(new URL('../src/main-bake.ts', import.meta.url), 'utf8');
   const from = source.indexOf('        // (As its first frame will ask for them'), to = source.indexOf('\n        if (job.cancelled) throw bakeCancelled();', from);
@@ -716,7 +717,8 @@ test('the bake waits for the textures its object\'s first frame asks, with what 
   const AsyncFunction = (async () => {}).constructor;
   const bake = async (objects, form, cutters, blend) => {
     const mesh = volumeMesh([0, 0, 0], blend), got = [];
-    const scope = { mesh, objects, cutters, wall: 0, blend, options: { stowing: () => form }, withDescendants, volumeAsk, normalizeSDF,
+    // (`stowedOf` as main-bake.ts has it.)
+    const scope = { mesh, objects, cutters, wall: 0, blend, options: { stowing: () => form }, stowedOf: given => shellForm([], objects, given), withDescendants, volumeAsk, normalizeSDF,
       volumeDescriptor: () => ({ settings: { voxelSize: .05, bandVoxels: 4 }, source: { key: 'baked', grid: new Uint8Array(1), positions: new Float32Array(9) } }),
       volumeTextures: { get: (...given) => { got.push(given); return {}; }, built: async () => {} }, job: { cancelled: false }, bakeCancelled: () => new Error('cancelled') };
     await new AsyncFunction(...Object.keys(scope), passage)(...Object.values(scope));
@@ -742,6 +744,11 @@ test('the bake waits for the textures its object\'s first frame asks, with what 
   hidden.userData.hidden = true;
   const cut = await bake([e, f, cutter, hidden], [e, f], [cutter], .8);
   assert.deepEqual({ reach: cut.reach, near: cut.near }, cut.frame, 'a cutter left live');
+  // A group baked, the shape in it blended widely, beside a neighbour blended narrowly: what is in the group
+  // goes with it.
+  const group = locator(), inside = sdf('sphere', { blend: .8, parent: group }), near = sdf('sphere', { position: [.6, 0, 0], blend: .1 });
+  const grouped = await bake([group, inside, near], [group], [], .1);
+  assert.deepEqual({ reach: grouped.reach, near: grouped.near }, grouped.frame, 'a group baked');
 });
 
 test('a converted mesh without textures yet, or a group with too many, is left to its meshes', () => {
