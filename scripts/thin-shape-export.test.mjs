@@ -89,10 +89,13 @@ function cleanedCheck(stl) {
 const name = id => [figure, ...named].find(mesh => mesh.uuid === id)?.name, named = [];
 const length = formatLength;
 
-// Written by the page as it was before thin shapes were spared (commit eeddd3a).
+// Written by the page as it was before thin shapes were spared (commit eeddd3a),
+// then again when an export with a converted mesh kept its samples off zero
+// (rust/src/sdf.rs kept_off_zero), which moves its surface by at most 0.015 of
+// a step (THIN_SHAPE_HASHES=1 prints them).
 const BEFORE = {
-  figure: '98ff1f123de1355cadf1bcc446a72c8b2b2265c3b08f5fa1d4cc7beb3bf87487',
-  thickPad: '65d0e0080d361dd1cfc7065f855b12c801ab31a235a2f38e2857b86446ebbecf',
+  figure: '427c5f3f9cbbad04998c993724c2990fbefa4f1bde5b09418b585da338753b1f',
+  thickPad: 'f90df33d7a82bace69deac8c25ec319268cb662933072c13e38d9ae173f31633',
 };
 
 test('a form with no thin shape exports byte for byte as before', async () => {

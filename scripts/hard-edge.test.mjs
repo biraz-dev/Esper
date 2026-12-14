@@ -164,8 +164,9 @@ test('with a converted mesh blended in, a ticked plug is square and fills its ho
   assert(Math.abs(base - hole - square) < 1e-3 * base, `ticked: ${base} = ${hole} + ${square}`);
   assert(base - hole - rounded > .008, `unticked, a ring is missing, as before: ${base - hole - rounded}`);
   assert(Math.abs(base - hole - square) < (base - hole - rounded) / 3);
-  // Hashed before Hard edge was built.
-  assert.equal(bufferHash(soft), 'a7378eb5a5cd4001296c28c4b3f240955fc1fd13b7e81213dee0ad7c821b1e2f');
+  // Hashed before Hard edge was built, then again when an export with a converted mesh kept its
+  // samples off zero (rust/src/sdf.rs kept_off_zero: its surface moves at most 0.015 of a step).
+  assert.equal(bufferHash(soft), 'abdd24cc6a9e7877c1f943a763a20728c32dd1223a5ecfa5ef297f8c8b1b6e5a');
   assert.equal(bufferHash(volumeJob({ operation: 'intersect', hardCut: true, hardEdge: false })), bufferHash(soft));
   assert.equal(bufferHash(volumeJob({ operation: 'subtract', hardCut: true, hardEdge: true })), bufferHash(volumeJob({ operation: 'subtract', hardCut: true })));
 });

@@ -6,10 +6,11 @@ import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
 
 // The wall a new Shell starts with (src/export-selection.ts defaultShellWall;
-// main.ts: Shell, and a null set to Shell in the Inspector): a twentieth of
-// the smallest side of the shapes that add to the form it holds. A shape in a
-// null set to Subtract or Intersect below it is set to Add too, but it only
-// bites.
+// main-arrange.ts: Shell, and main-tools.ts: a null set to Shell in the
+// Inspector): what the one rule gives (src/hollower.ts defaultWall, tested in
+// starting-wall.test.mjs) for the smallest side of the shapes that add to the
+// form it holds. A shape in a null set to Subtract or Intersect below it is
+// set to Add too, but it only bites.
 const { defaultShellWall, shellForm } = await load('export-selection');
 const { sdfSeed, isSDF, normalizeSDF, sdfAddingParts, SDF_OPERATIONS } = await load('sdf');
 const { primitiveBounds } = await load('sdf-primitives');
@@ -127,6 +128,32 @@ test('in the Inspector, a null set to Shell inside a cutting group, or a cutting
   // A wall already given is kept, as before.
   options.onChange(cutter, { wall: .3 });
   assert.equal(cutter.userData.sdf.wall, .3);
+  dispose(objects);
+});
+
+// The rule is for a new Shell only. A wall that is set is the Shell's own: the Inspector hands the rule's wall over
+// only to stand in for one that is not there.
+test('in the Inspector, a wall already set is never worked out again: Shell pressed again, or more put into the group, leaves it; set back to Add and to Shell once more, it is a new Shell', () => {
+  const shell = group(), objects = [shell, ...bitten(shell)];
+  const options = inspector(objects);
+  options.onChange(shell, { operation: 3 });
+  assert.equal(shell.userData.sdf.wall, .1, 'a new Shell: the vase\'s wall');
+  options.onChange(shell, { wall: .37 });
+  assert.equal(shell.userData.sdf.wall, .37, 'typed');
+  options.onChange(shell, { operation: 3 });
+  assert.equal(shell.userData.sdf.wall, .37, 'Shell pressed again');
+  // A lid forty times as wide as the vase put into the group: the wall stays the one that was set.
+  const lid = model('sphere', 9); lid.scale.setScalar(40); lid.updateMatrixWorld(); lid.userData.parentId = shell.uuid; objects.push(lid);
+  assert.equal(defaultShellWall(shell, objects, bounds), 4, 'what a new Shell of all this would start with');
+  options.onChange(shell, { operation: 3 });
+  assert.deepEqual(shell.userData.sdf, { blend: 0, operation: 'shell', wall: .37 }, 'with more in the group');
+  options.onChange(shell, { wall: .37 });
+  assert.equal(shell.userData.sdf.wall, .37, 'the same wall typed again');
+  // Set back to Add it is a group like any other, with no wall to keep; set to Shell once more it is a new Shell, sized by what it holds now.
+  options.onChange(shell, { operation: 0 });
+  assert.deepEqual(shell.userData.sdf, { blend: 0, operation: 'union' });
+  options.onChange(shell, { operation: 3 });
+  assert.deepEqual(shell.userData.sdf, { blend: 0, operation: 'shell', wall: 4 });
   dispose(objects);
 });
 
