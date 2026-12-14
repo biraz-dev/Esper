@@ -240,3 +240,133 @@ export function projectText(objects) {
 }
 export const textHash = text => sha().update(text).digest('hex');
 export { sdfFieldAt, sdfSolidBounds, sdfFormParts };
+
+// ---------------------------------------------------------------------------------------------------------------
+// The meaning of a scene's field, written once more in plain arithmetic (docs/slice-pieces-apart.md, "How it will
+// be proved", 1): from the Scene list alone (who is whose parent, what cuts, what is a Shell, which pieces a Slice
+// marked) and each shape's own distance, with no masks, bits or rows. Every evaluator is compared with it, bit for bit.
+// Single precision throughout, as the mesher works (rust/src/sdf.rs).
+const { sdfGroups, normalizeSDF } = await load('sdf');
+const collator = new Intl.Collator();
+const f = Math.fround;
+/** The least a value can be below nothing: where two pieces of a Slice both read exactly 0, their join is just inside. */
+export const JUST_INSIDE = -f(1.1754943508222875e-38);
+/** A blend of `a` and `b` by `k` (rust/src/sdf.rs smooth_min). */
+function blended(a, b, k) {
+  if (k <= 0 || Math.abs(f(a - b)) >= k) return a <= b ? a : b;
+  const h = Math.min(1, Math.max(0, f(.5 + f(f(.5 * f(b - a)) / k))));
+  return f(f(b + f(f(a - b) * h)) - f(f(k * h) * f(1 - h)));
+}
+/** A cut of `value` by `other` (negated already for a Subtract) with blend `k`; rounded where the group holds a Shell (`rim`). */
+function cutBy(value, other, k, rim) {
+  if (rim !== null && k > 0) {
+    const r = Math.min(k, rim);
+    if (value <= -r || other <= -r) return Math.max(value, other);
+    const x = f(value + r), y = f(other + r);
+    return f(f(Math.sqrt(f(f(x * x) + f(y * y)))) - r);
+  }
+  return -blended(-value, -other, k);
+}
+
+/** The field of `models` (the shapes of `objects` that take part) at `points` (xyz each), in plain arithmetic.
+ * `marks`: whether pieces a Slice marked stay apart (off: as before the rule). */
+export function meaning(objects, models, points, { marks = true } = {}) {
+  const count = points.length / 3, byId = new Map(objects.map(object => [object.uuid, object]));
+  const parent = object => typeof object.userData.parentId === 'string' ? byId.get(object.userData.parentId) ?? null : null;
+  const above = object => { const list = []; for (let node = parent(object); node && !list.includes(node) && node !== object; node = parent(node)) list.push(node); return list; };
+  const operator = object => isSDF(object) && ['subtract', 'intersect'].includes(object.userData.sdf?.operation);
+  const cuttingGroup = object => object.userData.kind === 'null' && ['subtract', 'intersect'].includes(object.userData.sdf?.operation);
+  const shellGroup = object => object.userData.kind === 'null' && object.userData.sdf?.operation === 'shell';
+  const walled = object => isSDF(object) && !operator(object) && normalizeSDF(object.userData.sdf).wall > 0;
+  // What a cutter (or a cutting group) cuts: all beneath its nearest parent that is no cutter itself; with none, everything.
+  const cutsIn = object => above(object).find(node => !operator(node)) ?? null;
+  // A piece of a Slice: what carries its mark, unless it has since been made to cut.
+  const piece = object => marks && typeof object.userData.sliceId === 'string' && !operator(object) && !cuttingGroup(object);
+  // The groups that matter wherever they stand in the scene: one with a cutter of its own, a cutting group and what it
+  // cuts, a Shell, a shape with a wall of its own, a piece of a Slice.
+  const matters = new Set();
+  for (const mesh of models) {
+    if (operator(mesh)) { const group = cutsIn(mesh); if (group) matters.add(group); }
+    for (const node of [mesh, ...above(mesh)]) {
+      if (cuttingGroup(node)) { matters.add(node); const group = cutsIn(node); if (group) matters.add(group); }
+      if (shellGroup(node) || node === mesh && walled(node) || piece(node)) matters.add(node);
+    }
+  }
+  // A set: the pieces of one Slice that stand in the same group that matters (pieces in different ones are never one set).
+  const setOf = node => `${node.userData.sliceId} in ${above(node).find(other => matters.has(other))?.uuid ?? 'the scene'}`;
+  // Each shape's own distance, alone.
+  const own = new Map(models.map(mesh => {
+    const lone = mesh.clone(false);
+    lone.userData = { kind: mesh.userData.kind, parentId: null, sdf: { ...structuredClone(mesh.userData.sdf), operation: 'union' } };
+    delete lone.userData.sdf.wall; delete lone.userData.sdf.hardCut; delete lone.userData.sdf.hardEdge;
+    lone.updateMatrixWorld();
+    return [mesh, sdfFieldAt(wasm, [lone], [lone])(points)];
+  }));
+  const blendOf = mesh => f(normalizeSDF(mesh.userData.sdf).blend);
+  const least = new Float32Array(count).fill(Infinity);
+  // Each form on its own (shapes that touch), its shapes in the order of their ids, its cutting shapes after; the least of the forms.
+  for (const form of sdfGroups(models, models, objects).map(group => group.map(entry => entry.mesh))) {
+    const adding = form.filter(mesh => !operator(mesh)), order = new Map(form.map((mesh, i) => [mesh, i]));
+    const chain = new Map(adding.map(mesh => [mesh, [mesh, ...above(mesh)]]));
+    const holds = node => adding.filter(mesh => chain.get(mesh).includes(node));
+    // The groups this form sees: those with one of their shapes here, and for a cutter's group its cutter, for a cutting
+    // group something to cut. A set of two pieces or more here; a piece of such a set that holds two shapes or more.
+    const cutters = new Map(), cuttingGroups = [], live = new Set(), sets = new Map();
+    for (const mesh of form.filter(operator)) { const group = cutsIn(mesh); if (!group || holds(group).length) cutters.set(group, [...cutters.get(group) ?? [], mesh]); }
+    for (const group of cutters.keys()) if (group) live.add(group);
+    for (const node of matters) {
+      if (!holds(node).length) continue;
+      if (cuttingGroup(node)) { const group = cutsIn(node); if (!group || holds(group).length) { live.add(node); cuttingGroups.push(node); if (group) live.add(group); } }
+      if (shellGroup(node) || walled(node)) live.add(node);
+      if (piece(node)) sets.set(setOf(node), [...sets.get(setOf(node)) ?? [], node]);
+    }
+    const apart = new Map();
+    for (const [key, pieces] of sets) if (pieces.length >= 2) for (const node of pieces) { apart.set(node, key); if (holds(node).length >= 2) live.add(node); }
+    // Where each shape stands: the groups about it, the innermost first; a set stands just outside each of its pieces.
+    const about = mesh => chain.get(mesh).flatMap(node => [...(live.has(node) ? [node] : []), ...(apart.has(node) ? [apart.get(node)] : [])]);
+    const home = new Map(adding.map(mesh => [mesh, about(mesh)[0] ?? null]));
+    const outer = new Map();
+    for (const mesh of adding) { const groups = about(mesh); groups.forEach((group, i) => outer.set(group, groups[i + 1] ?? null)); }
+    const first = group => Math.min(...adding.filter(mesh => about(mesh).includes(group)).map(mesh => order.get(mesh)));
+    const members = group => [...adding.filter(mesh => home.get(mesh) === group).map(mesh => ({ mesh, at: order.get(mesh), rank: 0 })),
+      ...[...outer].filter(([inner, around]) => around === group && !(typeof inner !== 'string' && cuttingGroup(inner))).map(([inner]) => ({ group: inner, at: first(inner), rank: 1 }))]
+      .sort((a, b) => a.at - b.at || a.rank - b.rank);
+    // The roundest a smooth cut of a group may be: half the thinnest wall in it (a cutting group's inside is not in it).
+    const rim = group => {
+      const own = group && typeof group !== 'string' && (shellGroup(group) || walled(group)) ? [f(f(normalizeSDF(group.userData.sdf).wall ?? group.userData.sdf.wall) * .5)] : [];
+      const inner = members(group).flatMap(item => item.group ? [rim(item.group)] : []).filter(value => value !== null);
+      return [...own, ...inner].reduce((thinnest, value) => thinnest === null ? value : Math.min(thinnest, value), null);
+    };
+    const code = mesh => { const sdf = normalizeSDF(mesh.userData.sdf); return sdf.operation === 'subtract' ? sdf.hardCut ? 3 : 1 : sdf.hardEdge ? 4 : 2; };
+    const groupCode = node => node.userData.sdf.operation === 'intersect' ? 2 : node.userData.sdf.hardCut === true ? 3 : 1;
+    // A group at one sample: its value and the largest Blend in it, or null where it holds nothing here.
+    const valueOf = (group, i) => {
+      let value = null, blend = 0;
+      const set = typeof group === 'string';
+      for (const item of members(group)) {
+        const next = item.mesh ? { value: own.get(item.mesh)[i], blend: blendOf(item.mesh) } : valueOf(item.group, i);
+        if (!next) continue;
+        if (value === null) { value = next.value; blend = next.blend; continue; }
+        blend = Math.max(blend, next.blend);
+        // Pieces of a Slice join with no blend, and where both read exactly 0 the join is just inside. Everything else blends.
+        value = set ? value === 0 && next.value === 0 ? JUST_INSIDE : value <= next.value ? value : next.value : blended(value, next.value, blend);
+      }
+      if (value === null) return null;
+      if (!set && group && (shellGroup(group) || walled(group))) value = Math.max(value, f(f(-value) - f(normalizeSDF(group.userData.sdf).wall ?? group.userData.sdf.wall)));
+      const round = rim(group);
+      for (const operation of [1, 2, 3, 4]) {
+        for (const mesh of cutters.get(group) ?? []) if (code(mesh) === operation) {
+          const other = operation === 1 || operation === 3 ? -own.get(mesh)[i] : own.get(mesh)[i];
+          value = cutBy(value, other, operation >= 3 ? 0 : Math.max(blend, blendOf(mesh)), round);
+        }
+        for (const node of cuttingGroups) if (cutsIn(node) === group && groupCode(node) === operation) {
+          const bite = valueOf(node, i);
+          if (bite) value = cutBy(value, operation === 1 || operation === 3 ? -bite.value : bite.value, operation >= 3 ? 0 : Math.max(blend, f(Math.min(1000, Math.max(0, node.userData.sdf.blend ?? 0)))), round);
+        }
+      }
+      return { value, blend };
+    };
+    for (let i = 0; i < count; i++) { const value = valueOf(null, i)?.value ?? 1; if (value < least[i]) least[i] = value; }
+  }
+  return least;
+}
