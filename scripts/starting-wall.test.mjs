@@ -59,6 +59,17 @@ test('under 10 mm of smallest side the wall is as it was: a twentieth to one sig
   assert.equal(defaultWall([2.887, 0.289, 2.887]), 0.014);
 });
 
+test('under 10 mm too a half-way size goes up, and so does one measured a hair short of it', () => {
+  // A twentieth half-way between two walls: 0.25, 0.35 and 0.45 mm to one figure, 0.125 mm to two.
+  for (const [side, wall] of [[5, 0.3], [7, 0.4], [9, 0.5], [2.5, 0.13], [0.5, 0.03], [0.05, 0.003]]) assert.equal(defaultWall(cube(side)), wall, `${side} mm`);
+  // The same balls as the Hollower measures their meshes (5, 7 and 9 mm across: 0.0007% short): the ball's own wall.
+  assert.equal(defaultWall([4.99996, 4.99996, 4.99996]), 0.3);
+  assert.equal(defaultWall([6.99995, 6.99995, 6.99995]), 0.4);
+  assert.equal(defaultWall([8.99993, 8.99993, 8.99993]), 0.5);
+  // A size plainly under half-way goes down.
+  for (const [side, wall] of [[4.98, 0.2], [6.98, 0.3], [8.98, 0.4], [2.49, 0.12]]) assert.equal(defaultWall(cube(side)), wall, `${side} mm`);
+});
+
 test('whatever its size, a form gets a real thickness in proportion to it, and a larger form never a thinner wall', () => {
   let last = 0, count = 0;
   for (let side = 1e-9; side < 20000; side *= 1.01) {
@@ -67,7 +78,7 @@ test('whatever its size, a form gets a real thickness in proportion to it, and a
     if (twentieth >= 0.5) {
       assert.ok(Number.isInteger(wall * 2), `${side} mm: ${wall} is a whole number of half millimetres`);
       assert.ok(Math.abs(wall - twentieth) < 0.28, `${side} mm: ${wall} is the half millimetre nearest ${twentieth}`);
-    } else assert.ok(Math.abs(wall - twentieth) <= twentieth * 0.2 * (1 + 1e-9), `${side} mm: ${wall} is within a fifth of ${twentieth}`);
+    } else assert.ok(Math.abs(wall - twentieth) <= twentieth * (0.2 + 2e-3), `${side} mm: ${wall} is within a fifth of ${twentieth}, and the hair a half-way size is allowed`);
     assert.ok(wall >= last, `${side} mm: ${wall} after ${last}`);
     last = wall; count++;
   }
@@ -151,6 +162,10 @@ test('Shell and the Hollower start the same form at the same wall: its own box, 
     ['a ball of 10 mm', model('sphere', { radius: 5 }), 0.5],
     ['a box of 45 mm', model('cube', { width: 45, height: 45, depth: 45 }), 2.5],
     ['a cylinder 45 mm across and 55 high', model('cylinder', { topRadius: 22.5, bottomRadius: 22.5, height: 55 }), 2.5],
+    // Under 10 mm, half-way sizes again: a twentieth of 0.25, 0.35 and 0.45 mm.
+    ['a ball of 5 mm', model('sphere', { radius: 2.5 }), 0.3],
+    ['a ball of 9 mm', model('sphere', { radius: 4.5 }), 0.5],
+    ['a cylinder 7 mm across and 8.4 high', model('cylinder', { topRadius: 3.5, bottomRadius: 3.5, height: 8.4 }), 0.4],
   ];
   for (const [what, shape, wall] of forms) {
     const shell = group({ operation: 'shell' }); shape.userData.parentId = shell.uuid;

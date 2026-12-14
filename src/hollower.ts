@@ -185,7 +185,9 @@ const HAIR = 1e-3, MOST_HAIR = 0.05;
  *   through the Hollower, whose mesh measures a hair under 50.)
  * - Where that twentieth is under half a millimetre (a form under 10 mm in
  *   its smallest side), as it was: to one significant figure (roundLength),
- *   so a tiny form still gets a wall in proportion, never none.
+ *   so a tiny form still gets a wall in proportion, never none. There too a
+ *   half-way size goes up, and one measured a hair short of it (a 5 mm ball:
+ *   0.3 mm through Shell and through the Hollower, which began it at 0.2).
  * - With nothing to size it by (no side, or a smallest side that is no size:
  *   nothing, less than nothing, endless or no number), UNSIZED_WALL.
  * So never 0, never negative and never NaN.
@@ -193,7 +195,7 @@ const HAIR = 1e-3, MOST_HAIR = 0.05;
 export function defaultWall(extent: readonly number[]): number {
   const twentieth = Math.min(...extent) / 20;
   if (!(twentieth > 0) || !Number.isFinite(twentieth)) return UNSIZED_WALL;
-  if (twentieth < WALL_STEP) return roundLength(twentieth);
+  if (twentieth < WALL_STEP) return roundLength(twentieth * (1 + HAIR));
   const steps = twentieth / WALL_STEP;
   return Math.floor(steps + 0.5 + Math.min(steps * HAIR, MOST_HAIR)) * WALL_STEP;
 }
