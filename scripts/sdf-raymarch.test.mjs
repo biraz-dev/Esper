@@ -539,7 +539,7 @@ test('a converted mesh\'s hand-over to its far texture: the plain switch unflagg
   assert(Math.abs(volumeHandOver(threshold - 1e-7, .3, band, threshold, 0) - volumeHandOver(threshold, .3, band, threshold, 0)) > .1, 'unflagged, the step it always had');
   // A near texture holding exact distances past its band (volume-texture.ts widen), .5 outside and .3 inside:
   // its own hand-over lies a texel short of each, and it is always flagged.
-  const spacing = .05, reach = [.5, .3], wide = (stored, extended) => volumeHandOver(stored, extended, band, .45, 1, reach, spacing);
+  const spacing = .05, reach = [.5, .3], wide = (stored, extended, edge) => volumeHandOver(stored, extended, band, .45, 1, reach, spacing, edge);
   for (const extended of reads) {
     for (const stored of [.25, .4, .449, -.2, -.249]) assert.equal(wide(stored, extended), stored, `past the band, short of its own hand-over, the near value (${stored})`);
     assert.equal(wide(.5, extended), Math.max(.45, Math.abs(extended)), 'at its reach outside, the far value, at least its hand-over');
@@ -548,7 +548,42 @@ test('a converted mesh\'s hand-over to its far texture: the plain switch unflagg
       const stored = Math.sign(top) * own, step = Math.abs(wide(stored + Math.sign(top) * 1e-6, extended) - wide(stored, extended));
       assert(step < 1e-4, `no step across its last texel (${stored}, ${extended})`);
     }
+    // Its reach outside can pass its box (the band past the grid's domain): past the box, where it reads its
+    // outermost texels' exact distances at the box's face, the far value, at least that; within it as before,
+    // and no step across its outermost texel (`edge`: texels in from their middles).
+    for (const stored of [.21, .3, .44, .5]) {
+      assert.equal(wide(stored, extended, 0), Math.max(Math.min(stored, .45), Math.abs(extended)), `past its box (${stored}, ${extended})`);
+      assert.equal(wide(stored, extended, 1), wide(stored, extended), 'a texel in, as with no box');
+      for (let edge = -.5; edge < 1.5; edge += .01) {
+        const step = Math.abs(wide(stored, extended, edge + 1e-5) - wide(stored, extended, edge));
+        assert(step <= 1e-5 * Math.abs(wide(stored, extended, -1) - wide(stored, extended)) + 1e-12, `no step across its outermost texel (${stored}, ${extended}, ${edge.toFixed(2)})`);
+      }
+    }
   }
+});
+
+// Only a slot whose near texture reaches past its band outside reads how far
+// inside its box the point is: every other draws by the lines it had.
+test('a widened converted mesh\'s lookup goes over to its far texture past its near texture\'s box; no other lookup changes', async () => {
+  const { VOLUME_HAND_OVER_GLSL } = await load('sdf-raymarch');
+  const band = .2, threshold = .15, objects = [volumeMesh(), sdf('sphere', { position: [.6, 0, 0], blend: .2 })];
+  const textures = reach => () => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8),
+    farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band, threshold, cap: 1, stride: 1, ...(reach ? { reach } : {}) });
+  const shader = reach => {
+    const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
+    try {
+      const [source] = sdfPreviewShapes(objects, new Set(objects), undefined, textures(reach));
+      preview.show([previewGroup(source, previewProgram(wasm, source))], 1e-3);
+      return scene.children.find(child => child.userData.gpuPreview).material.fragmentShader;
+    } finally { preview.dispose(); }
+  };
+  const lookup = (text, slot) => text.slice(text.indexOf(`float volumeDistance${slot}(`), text.indexOf(`float volumeBound${slot}(`));
+  const plain = shader(), inside = shader([band, .35]), outside = shader([.3, band]);
+  assert.notEqual(VOLUME_HAND_OVER_GLSL(0, true), VOLUME_HAND_OVER_GLSL(0));
+  assert.equal(inside, plain, 'widened inside alone: no box to pass, the same shader');
+  assert(lookup(outside, 0).includes(`${VOLUME_HAND_OVER_GLSL(0, true)}\n  }`), 'widened outside: its lookup reads its box');
+  for (let slot = 1; slot < PREVIEW_VOLUMES; slot++) assert.equal(lookup(outside, slot), lookup(plain, slot), `slot ${slot}'s as it was`);
+  assert.equal(outside.replace(lookup(outside, 0), ''), plain.replace(lookup(plain, 0), ''), 'and the rest of the shader');
 });
 
 test('a converted mesh without textures yet, or a group with too many, is left to its meshes', () => {

@@ -599,10 +599,14 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
 // where the mesh's value moves the surface most, and inside as far again
 // past a wall or under a blended cutter), and the hand-over lies a texel short
 // of that reach on each side (volumeNearCounts.w outside, volumeFarCounts.w
-// inside; its band where not widened, as range.x). Past the near texture's
-// box (a widened reach can pass its border) it reads the outermost texels,
-// which hold the reach outside (volume-texture.ts widen): the far value
-// there. Such a slot always goes over gradually.
+// inside; its band where not widened, as range.x). Such a slot always goes
+// over gradually. Its reach outside can pass the near texture's box (the
+// band past the grid's domain), where the lookup reads the outermost texels'
+// exact distances at the box's face, short of the point's: there it goes
+// over to the far value across that outermost texel (`wide`: the slots,
+// a bit each, widened outside, widenedSlots; only theirs have the lines, as
+// software WebGL inlines every lookup at every call and lost the page its
+// graphics context drawing a lattice's bend with them in all).
 //
 // volumeBound: how far the point is from the grid's box, which holds the
 // surface: no nearer than the distance can be, without a lookup.
@@ -614,7 +618,7 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
 // crispJoin: the larger beside a convex crease, the smaller beside a
 // concave one, the first itself everywhere else). Without any, the code is
 // what it always was, to the letter.
-const volumeDistances = (crisp = 0) => Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => /* glsl */ `
+const volumeDistances = (crisp = 0, wide = 0) => Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => /* glsl */ `
   float volumeDistance${slot}(vec3 p) {
     vec4 far = volumeFarFrame${slot}, range = volumeRange${slot};
     vec3 counts = volumeFarCounts${slot}.xyz;
@@ -626,7 +630,7 @@ const volumeDistances = (crisp = 0) => Array.from({ length: PREVIEW_VOLUMES }, (
     vec4 near = volumeNearFrame${slot};${crisp >> slot & 1 ? `
     vec2 faces = textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).rg;
     float stored = range.x * min(max(faces.x, faces.y - 1.0), faces.y + 1.0);` : `
-    float stored = range.x * textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).r;`}${VOLUME_HAND_OVER_GLSL(slot)}
+    float stored = range.x * textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).r;`}${VOLUME_HAND_OVER_GLSL(slot, (wide >> slot & 1) === 1)}
   }
   float volumeBound${slot}(vec3 p) {
     vec4 near = volumeNearFrame${slot};
@@ -639,30 +643,36 @@ const volumeDistances = (crisp = 0) => Array.from({ length: PREVIEW_VOLUMES }, (
  * `extended`, the slot's range (`band`, the hand-over `threshold`, and `wide`,
  * its w); and for a flagged slot, how far outside and inside its surface its
  * near texture holds exact distances (`reach`: its band, or farther where it
- * was widened, volume-texture.ts widen) and its texels' `spacing`. Past the
- * near texture's box it reads its outermost texels, which hold the reach
- * outside (widen): the far value there. For tests and measures. */
+ * was widened, volume-texture.ts widen) and its texels' `spacing`; for one
+ * widened outside, how far inside the near texture's box the point is
+ * (`edge`, in texels in from its outermost texels' middles; under 0 past
+ * them, where the far value is taken, at least the near one). For tests and
+ * measures. */
 export function volumeHandOver(stored: number, extended: number, band: number, threshold: number, wide: number,
-  reach: readonly [number, number] = [band, band], spacing = band - threshold): number {
+  reach: readonly [number, number] = [band, band], spacing = band - threshold, edge = Infinity): number {
   const sign = stored < 0 ? -1 : 1;
   if (wide < .5) {
     if (Math.abs(stored) < threshold) return stored;
     return sign * Math.max(threshold, Math.abs(extended));
   }
   const own = Math.abs(stored), top = stored < 0 ? reach[1] : reach[0], hand = Math.max(top - spacing, 0);
-  const toward = Math.min(Math.max((own - hand) / Math.max(top - hand, 1e-6), 0), 1);
+  const toward = Math.min(Math.max((own - hand) / Math.max(top - hand, 1e-6), 1 - edge, 0), 1);
   return sign * (own + (Math.max(Math.min(own, hand), Math.abs(extended)) - own) * toward);
 }
-/** The shader's lines volumeHandOver follows, in slot `slot`'s lookup. (As
- * few as may be: software WebGL inlines every lookup at every call, and a
- * longer form lost the page its graphics context drawing a lattice's bend.) */
-export const VOLUME_HAND_OVER_GLSL = (slot: number) => `
+/** The shader's lines volumeHandOver follows, in slot `slot`'s lookup, and
+ * how far inside its near texture's box the point is where it is widened
+ * outside (`wide`). (As few as may be: software WebGL inlines every lookup at
+ * every call, and a longer form lost the page its graphics context drawing a
+ * lattice's bend.) */
+export const VOLUME_HAND_OVER_GLSL = (slot: number, wide = false) => `
     if (range.w < 0.5) {
       if (abs(stored) < range.y) return stored;
       return (stored < 0.0 ? -1.0 : 1.0) * max(range.y, abs(extended));
     }
-    float own = abs(stored), top = stored < 0.0 ? volumeFarCounts${slot}.w : volumeNearCounts${slot}.w, hand = max(top - near.w, 0.0);
-    return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(min(own, hand), abs(extended)), clamp((own - hand) / max(top - hand, 1e-6), 0.0, 1.0));`;
+    float own = abs(stored), top = stored < 0.0 ? volumeFarCounts${slot}.w : volumeNearCounts${slot}.w, hand = max(top - near.w, 0.0);${wide ? `
+    vec3 c = (p - near.xyz) / near.w, e = min(c, volumeNearCounts${slot}.xyz - 1.0 - c);
+    return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(min(own, hand), abs(extended)), clamp(max((own - hand) / max(top - hand, 1e-6), 1.0 - min(min(e.x, e.y), e.z)), 0.0, 1.0));` : `
+    return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(min(own, hand), abs(extended)), clamp((own - hand) / max(top - hand, 1e-6), 0.0, 1.0));`}`;
 // The interpreter's: the shape's slot (its first size, the same for every
 // pixel) picks its lookup. A group's own program calls its slot's directly.
 const volumeDispatch = Array.from({ length: PREVIEW_VOLUMES }, (_, slot) =>
@@ -856,6 +866,10 @@ function roundedStep(group: Pick<PreviewGroup, 'program'>, step: number) {
 export const crispSlots = (volumes: readonly Pick<PreviewVolume, 'crisp'>[] | undefined): number =>
   (volumes ?? []).reduce((slots, volume, slot) => volume.crisp ? slots | 1 << slot : slots, 0);
 
+/** The slots (a bit each) whose near texture reaches past its band outside (PreviewVolume.reach): only their lookups read how far inside its box the point is (volumeDistances). */
+export const widenedSlots = (volumes: readonly Pick<PreviewVolume, 'reach' | 'band'>[] | undefined): number =>
+  (volumes ?? []).reduce((slots, volume, slot) => (volume.reach?.[0] ?? 0) > volume.band ? slots | 1 << slot : slots, 0);
+
 /** The slots (a bit each) of the converted meshes shaded smooth (their second size: previewGroup), whose shader holds the rule for them (volume-shading.ts). */
 export function smoothSlots(group: Pick<PreviewGroup, 'head' | 'sizes' | 'count'>): number {
   let slots = 0;
@@ -873,7 +887,7 @@ export function programKey(group: Pick<PreviewGroup, 'head' | 'program' | 'steps
     const op = Math.round(group.program[step * 4]), index = Math.round(group.program[step * 4 + 1]);
     key += op === 1 || op === 3 ? `${op}.${index}.${Math.round(group.head[index * 4])}` : String(op);
     // A converted mesh's slot names the textures its code reads.
-    if ((op === 1 || op === 3) && volumeSlot(group, index) >= 0) key += `s${volumeSlot(group, index)}${group.volumes?.[volumeSlot(group, index)]?.crisp ? 'c' : ''}${group.sizes[index * 4 + 1] > .5 ? 'h' : ''}`;
+    if ((op === 1 || op === 3) && volumeSlot(group, index) >= 0) key += `s${volumeSlot(group, index)}${group.volumes?.[volumeSlot(group, index)]?.crisp ? 'c' : ''}${widenedSlots(group.volumes) >> volumeSlot(group, index) & 1 ? 'w' : ''}${group.sizes[index * 4 + 1] > .5 ? 'h' : ''}`;
     // A sphere's or a box's shortcut (sphereAt, planeAt) is code of its own.
     if ((op === 1 || op === 3) && group.shortcuts?.[index]) key += group.shortcuts[index] === 1 ? 'S' : 'P';
     if (op >= 3) key += `.${Math.round(group.program[step * 4 + 2])}`;
@@ -885,7 +899,8 @@ export function programKey(group: Pick<PreviewGroup, 'head' | 'program' | 'steps
 
 // `crisp`: the texture slots read with Crisp edges (volumeDistances): none, and the shader is what it always was.
 // `smooth`: those of converted meshes shaded smooth (volume-shading.ts): none, and it is what it always was too.
-const fragmentShader = (run: string, crisp = 0, smooth = 0) => /* glsl */ `
+// `wide`: those widened outside (widenedSlots): none, and it is what it always was too.
+const fragmentShader = (run: string, crisp = 0, smooth = 0, wide = 0) => /* glsl */ `
 #ifdef ${LARGE}
   #define SHAPES ${PREVIEW_SHAPES_MORE}
   #define STEPS ${PREVIEW_STEPS_MORE}
@@ -1070,7 +1085,7 @@ ${deformerUniforms}
   }
 
   // A converted mesh's distance, from its slot's textures (volumeDistances).
-${volumeDistances(crisp)}
+${volumeDistances(crisp, wide)}
 
 #ifdef WARPED
 ${deformerFunctions}
@@ -2399,15 +2414,16 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   // variant, sdf-warp.ts). A box keeps both once made, so each keeps its
   // compiled program: three.js frees a program no material holds, and a
   // scene going from bent to unbent and back would compile it again.
-  // (And one for each set of slots read with Crisp edges that it has drawn, under a name of its own: crispSlots.)
+  // (And one for each set of slots read with Crisp edges, shaded smooth or widened outside that it has drawn, under a name of its own: crispSlots, smoothSlots, widenedSlots.)
   const variants = new WeakMap<THREE.Mesh, { plain: THREE.ShaderMaterial; warped?: THREE.ShaderMaterial; large?: THREE.ShaderMaterial; largeWarped?: THREE.ShaderMaterial } & Record<string, THREE.ShaderMaterial | undefined>>();
   // `run`: a group's own program (specializedProgram) in place of the interpreter.
-  // `crisp`: the texture slots it reads with Crisp edges; `smooth`: those shaded smooth (both kept in its userData, for its passes' shaders).
-  function material(warped = false, run?: string, large = false, crisp = 0, smooth = 0) {
+  // `crisp`: the texture slots it reads with Crisp edges; `smooth`: those shaded smooth; `wide`: those widened outside
+  // (all kept in its userData, for its passes' shaders).
+  function material(warped = false, run?: string, large = false, crisp = 0, smooth = 0, wide = 0) {
     const shapes = large ? PREVIEW_SHAPES_MORE : PREVIEW_SHAPES, steps = large ? PREVIEW_STEPS_MORE : PREVIEW_STEPS, culls = large ? PREVIEW_CULLS_MORE : PREVIEW_CULLS;
     return new THREE.ShaderMaterial({
-      ...(crisp || smooth ? { userData: { ...(crisp ? { crisp } : {}), ...(smooth ? { smooth } : {}) } } : {}),
-      vertexShader, fragmentShader: fragmentShader(run ?? INTERPRETER, crisp, smooth), side: THREE.BackSide, alphaToCoverage: true,
+      ...(crisp || smooth || wide ? { userData: { ...(crisp ? { crisp } : {}), ...(smooth ? { smooth } : {}), ...(wide ? { wide } : {}) } } : {}),
+      vertexShader, fragmentShader: fragmentShader(run ?? INTERPRETER, crisp, smooth, wide), side: THREE.BackSide, alphaToCoverage: true,
       defines: { [SDF_DISPLAY_SHADER]: '', ...(warped ? { WARPED: '' } : {}), ...(run ? { ESPER_SDF_COMPILED: '' } : {}), ...(large ? { [LARGE]: '' } : {}) },
       uniforms: {
         // Arrays as the shader takes them, filled in place each frame: three.js
@@ -2499,8 +2515,8 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   let standingIn = false;
   /** The material a box draws its group with: its own program once ready, the interpreter until then. */
   function chosenMaterial(mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>, group: PreviewGroup, warped: boolean) {
-    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = smoothSlots(group);
-    const interpreter = crisp || smooth ? variant[`crisp ${crisp}${smooth ? ` smooth ${smooth}` : ''}${warped ? ' bent' : ''}${large ? ' large' : ''}`] ??= material(warped, undefined, large, crisp, smooth)
+    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = smoothSlots(group), wide = widenedSlots(group.volumes);
+    const interpreter = crisp || smooth || wide ? variant[`crisp ${crisp}${smooth ? ` smooth ${smooth}` : ''}${wide ? ` wide ${wide}` : ''}${warped ? ' bent' : ''}${large ? ' large' : ''}`] ??= material(warped, undefined, large, crisp, smooth, wide)
       : large ? warped ? variant.largeWarped ??= material(true, undefined, true) : variant.large ??= material(false, undefined, true)
       : warped ? variant.warped ??= material(true) : variant.plain;
     standingIn = false;
@@ -2512,7 +2528,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     let run = kept.get(name);
     if (run) kept.delete(name);
     else {
-      run = { material: material(warped, specializedProgram(group).code, large, crisp, smooth), programs: [], started: performance.now() };
+      run = { material: material(warped, specializedProgram(group).code, large, crisp, smooth, wide), programs: [], started: performance.now() };
       runs.set(run.material, run);
       compile(run);
       for (const [old, entry] of kept) {
@@ -2561,7 +2577,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         variant.blending = THREE.CustomBlending; variant.blendEquation = THREE.MinEquation;
         variant.blendSrc = THREE.OneFactor; variant.blendDst = THREE.OneFactor;
       }
-      if (interpreted) { variant.fragmentShader = fragmentShader(INTERPRETER, base.userData.crisp ?? 0, base.userData.smooth ?? 0); delete variant.defines.ESPER_SDF_COMPILED; }
+      if (interpreted) { variant.fragmentShader = fragmentShader(INTERPRETER, base.userData.crisp ?? 0, base.userData.smooth ?? 0, base.userData.wide ?? 0); delete variant.defines.ESPER_SDF_COMPILED; }
       kept.set(name, variant);
     }
     return variant;
