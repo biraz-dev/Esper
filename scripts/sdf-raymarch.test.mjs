@@ -514,6 +514,64 @@ test('a converted mesh is drawn across the hand-over to its far texture graduall
   } finally { preview.dispose(); }
 });
 
+// The few GLSL statements a hand-over's lines are made of, run here: declarations of floats and vectors,
+// `if` with a block, `return`; arithmetic on floats and vectors (one float with a vector: each component), the
+// comparisons, `?:`, swizzles (.x, .xyz, .w), and abs, min, max, clamp, mix and step. Enough to run the lines
+// themselves against volumeHandOver, not a GLSL compiler: anything else throws.
+function runGLSL(code, variables) {
+  const tokens = code.match(/\d+\.\d*(?:e[-+]?\d+)?|\d+(?:e[-+]?\d+)?|[A-Za-z_]\w*|<=|>=|==|[-+*/<>?:(),;{}=.]/g), scope = { ...variables };
+  let at = 0, skipping = false;
+  const peek = () => tokens[at], take = expected => { const token = tokens[at++]; if (expected && token !== expected) throw new Error(`GLSL: ${expected} expected, ${token} found`); return token; };
+  // (Each component of the vectors among `given`, a float standing for every one.)
+  const each = (f, ...given) => { const vector = given.find(Array.isArray); return vector ? vector.map((_, i) => f(...given.map(a => Array.isArray(a) ? a[i] : a))) : f(...given); };
+  const functions = { abs: a => each(Math.abs, a), min: (a, b) => each(Math.min, a, b), max: (a, b) => each(Math.max, a, b),
+    clamp: (a, low, high) => each((x, l, h) => Math.min(Math.max(x, l), h), a, low, high), mix: (a, b, t) => each((x, y, w) => x + (y - x) * w, a, b, t),
+    step: (edge, a) => each((e, x) => x < e ? 0 : 1, edge, a) };
+  const binary = { '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b, '/': (a, b) => a / b, '<': (a, b) => a < b, '>': (a, b) => a > b, '<=': (a, b) => a <= b, '>=': (a, b) => a >= b };
+  const levels = [['<', '>', '<=', '>='], ['+', '-'], ['*', '/']];
+  const primary = () => {
+    const token = take();
+    let value;
+    if (token === '(') { value = expression(); take(')'); }
+    else if (token === '-') value = each(a => -a, primary());
+    else if (/^\d/.test(token)) value = Number(token);
+    else if (peek() === '(') {
+      take('('); const given = [];
+      while (peek() !== ')') { given.push(expression()); if (peek() === ',') take(','); }
+      take(')');
+      if (!functions[token]) throw new Error(`GLSL: no ${token}`);
+      value = functions[token](...given);
+    } else { if (!(token in scope) && !skipping) throw new Error(`GLSL: no ${token}`); value = scope[token] ?? 0; }
+    while (peek() === '.') { take('.'); const letters = take(); const picked = [...letters].map(letter => value['xyzw'.indexOf(letter)]); value = picked.length === 1 ? picked[0] : picked; }
+    return value;
+  };
+  const level = n => {
+    if (n === levels.length) return primary();
+    let value = level(n + 1);
+    while (levels[n].includes(peek())) { const op = take(); value = each(binary[op], value, level(n + 1)); }
+    return value;
+  };
+  const expression = () => { const value = level(0); if (peek() !== '?') return value; take('?'); const yes = expression(); take(':'); const no = expression(); return value ? yes : no; };
+  // One statement (`run` false: passed over); a `return` gives { value }.
+  const statement = (run = true) => {
+    const was = skipping;
+    skipping = !run;
+    try { return step(run); } finally { skipping = was; }
+  };
+  const step = run => {
+    const token = take();
+    if (token === '{') { let done = null; while (peek() !== '}') done = statement(run && !done) ?? done; take('}'); return done; }
+    if (token === 'if') { take('('); const condition = expression(); take(')'); return statement(run && !!condition); }
+    if (token === 'return') { const value = expression(); take(';'); return run ? { value } : null; }
+    if (!['float', 'vec2', 'vec3', 'vec4'].includes(token)) throw new Error(`GLSL: ${token}`);
+    do { const name = take(); take('='); const value = expression(); if (run) scope[name] = value; } while (peek() === ',' && take(','));
+    take(';');
+    return null;
+  };
+  const block = () => { let done = null; while (at < tokens.length) done = statement(!done) ?? done; return done; };
+  return block()?.value;
+}
+
 // What a converted mesh's lookup gives near its hand-over (volumeDistances), as
 // the shader's own lines give it: volumeHandOver follows them line for line,
 // and the shader is made of those lines.
@@ -548,6 +606,24 @@ test('a converted mesh\'s hand-over to its far texture: the plain switch unflagg
     assert(step < 1e-5 * (1 + Math.abs(Math.abs(extended) - threshold) / (band - threshold)) + 1e-12, `no step at ${own.toFixed(4)} beside a far value of ${extended}`);
   }
   assert(Math.abs(volumeHandOver(threshold - 1e-7, .3, band, threshold, 0) - volumeHandOver(threshold, .3, band, threshold, 0)) > .1, 'unflagged, the step it always had');
+  // The shader's lines themselves, run, give what volumeHandOver gives: unflagged, flagged, widened, inside and
+  // outside, within the near texture's box and past it (its outermost texels' middles at 0 and counts - 1).
+  let seed = 3;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let n = 0; n < 4000; n++) {
+    const bandAt = .1 + random() * .3, spacing = bandAt / (3 + Math.floor(random() * 6)), reachAt = [bandAt + random() * .4, bandAt + random() * .3];
+    const flagged = random() < .7 ? 1 : 0, wide = flagged && random() < .6, slot = Math.floor(random() * PREVIEW_VOLUMES);
+    const thresholdAt = wide ? Math.max(...reachAt) - spacing : bandAt - spacing;
+    const counts = [5 + Math.floor(random() * 20), 5 + Math.floor(random() * 20), 5 + Math.floor(random() * 20)], origin = [random() - .5, random() - .5, random() - .5];
+    const p = counts.map((count, axis) => origin[axis] + (random() * (count + 2) - 1.5) * spacing);
+    const stored = (random() * 2 - 1) * (wide ? Math.max(...reachAt) * 1.1 : bandAt), extended = (random() * 2 - 1) * .8;
+    const top = wide ? reachAt : [bandAt, bandAt], c = p.map((v, axis) => (v - origin[axis]) / spacing);
+    const edge = wide ? Math.min(...c.map((v, axis) => Math.min(v, counts[axis] - 1 - v))) : Infinity;
+    const expected = volumeHandOver(stored, extended, bandAt, thresholdAt, flagged, top, spacing, edge);
+    const got = runGLSL(VOLUME_HAND_OVER_GLSL(slot, wide), { stored, extended, p, near: [...origin, spacing], range: [bandAt, thresholdAt, 1, flagged],
+      [`volumeNearCounts${slot}`]: [...counts, top[0]], [`volumeFarCounts${slot}`]: [4, 4, 4, top[1]] });
+    assert(Math.abs(got - expected) < 1e-9, `the shader's lines give what volumeHandOver gives (${JSON.stringify({ stored, extended, flagged, wide, top, edge })}: ${got} against ${expected})`);
+  }
   // A near texture holding exact distances past its band (volume-texture.ts widen), .5 outside and .3 inside:
   // its own hand-over lies a texel short of each, and it is always flagged.
   const spacing = .05, reach = [.5, .3], wide = (stored, extended, edge) => volumeHandOver(stored, extended, band, .45, 1, reach, spacing, edge);
