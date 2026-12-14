@@ -15,8 +15,8 @@ import { parentOf } from './hierarchy';
 import { isCurve } from './modifier-objects';
 import type { CurveData } from './curve-geometry';
 import { deformationDescriptor, deformers, latticeReach, scopedModifiers } from './sdf-deformation';
-import { SDF_SHAPES, absorbedPrimitive, primitiveBounds, primitiveRecord, SDF_SHAPE_RECORD, normalizePrimitiveParameters, type PlacedParameters, type SDFPrimitiveParameters } from './sdf-primitives';
-import { MAX_SHELL_WALL, MIN_SCOPE_LENGTH, sdfAssemblies, sdfAssemblyReaches, sdfPiecesApart, sdfScopeEncode, sdfScopeGroups, sdfScopeReaches, sdfShells, type SDFAssembly, type SDFShell } from './sdf-scope';
+import { SDF_SHAPES, absorbedPrimitive, primitiveBounds, primitiveDistance, primitiveRecord, SDF_SHAPE_RECORD, normalizePrimitiveParameters, type PlacedParameters, type SDFPrimitiveParameters } from './sdf-primitives';
+import { MAX_SHELL_WALL, MIN_SCOPE_LENGTH, sdfAssemblies, sdfAssemblyReaches, sdfPiecePaths, sdfPiecesApart, sdfScopeEncode, sdfScopeGroups, sdfScopeReaches, sdfShells, type SDFAssembly, type SDFShell } from './sdf-scope';
 import { inUpdatePass, passMemo } from './update-pass';
 import { buildLayers, canSpread, finishLayers, joinFinished, latticeCells, layerWork, LIMIT_MESSAGE, setAssemblies, splitLayers, SPREAD_CELLS, type LayerHelpers,
   type LayersRequest } from './sdf-layers';
@@ -170,15 +170,63 @@ function cuts(cutting: Shape, member: Shape) {
   return cutting.assemblies?.length ? sdfAssemblyReaches(cutting.assemblies[0].scope, member.groups) : sdfScopeReaches(cutting.groups, member.groups);
 }
 
+// What bounds a solid's share of a piece of a Slice it stands in (for
+// `piecesApart`): each plain cutter whose group is that piece or lies within
+// it on the solid's path. One that keeps (Intersect) holds the piece's
+// material inside it; one that takes away (Subtract, rounded or not), outside
+// it. Neither reaches a shape outside the piece. A bent solid or cutter is
+// left unjudged.
+type PieceLimit = { piece: string; cutter: Shape; keeps: boolean };
+function pieceLimits(entry: Shape, cutting: Shape[]): PieceLimit[] {
+  if (entry.reach) return [];
+  return sdfPiecePaths(entry.groups).flatMap(({ piece, inner }) => cutting.flatMap(cutter => {
+    if (cutter.assemblies?.length || cutter.reach || !cutter.groups?.length || !inner.includes(cutter.groups[0])) return [];
+    const keeps = cutter.operation === 2 || cutter.operation === 4, takes = cutter.operation === 1 || cutter.operation === 3;
+    return keeps || takes ? [{ piece, cutter, keeps }] : [];
+  }));
+}
+// The corners of a box, or of a shape's own box in its pose.
+const cornersOf = (box: THREE.Box3, matrix?: THREE.Matrix4) => [0, 1, 2, 3, 4, 5, 6, 7].map(i => {
+  const corner = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+  return matrix ? corner.applyMatrix4(matrix) : corner;
+});
+// Whether a box can meet a cutter: its own box in its pose, a slanted box,
+// against the box, by separating axes (none separates: they may meet).
+function meetsCutter(box: THREE.Box3, cutter: Shape): boolean {
+  const ours = cornersOf(box), theirs = cornersOf(cutter.localBounds, cutter.frame);
+  const edges = [1, 2, 4].map(i => theirs[i].clone().sub(theirs[0]));
+  const world = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+  const axes = [...world, edges[0].clone().cross(edges[1]), edges[1].clone().cross(edges[2]), edges[2].clone().cross(edges[0]),
+    ...world.flatMap(axis => edges.map(edge => axis.clone().cross(edge)))];
+  return axes.every(axis => {
+    if (axis.lengthSq() < 1e-24) return true;
+    const span = (points: THREE.Vector3[]) => points.reduce(([low, high], point) => { const at = point.dot(axis); return [Math.min(low, at), Math.max(high, at)]; }, [Infinity, -Infinity]);
+    const [a, b] = span(ours), [c, d] = span(theirs);
+    return !(b < c || d < a);
+  });
+}
+// Whether a box lies wholly inside a cutter whose solid is convex (a box, a
+// ball, a cylinder or cone swept the whole way round): every corner inside
+// its own distance. Any other cutter: not told.
+function withinCutter(box: THREE.Box3, cutter: Shape): boolean {
+  const kind = cutter.mesh.userData.kind as string;
+  const convex = ['sdf-cube', 'sdf-sphere'].includes(kind) || (['sdf-cylinder', 'sdf-cone'].includes(kind) && (normalizePrimitiveParameters(cutter.primitive).sweep ?? 360) >= 360);
+  return convex && cornersOf(box).every(corner => { corner.applyMatrix4(cutter.inverse); return primitiveDistance(kind, corner.x, corner.y, corner.z, cutter.primitive) < 0; });
+}
+
 // Solids that can touch, each component with the shapes that cut it (a
 // grouped cutter only the components holding part of its group, an
 // assembly's shapes those its assembly reaches). Cutting shapes never create
 // a huge empty sampling grid or connect otherwise distant solids.
 // `piecesApart`: two pieces of one Slice are not joined by touching each
 // other, only through another shape that touches both (what Export STL
-// writes as solids of their own: export-selection.ts).
+// writes as solids of their own: export-selection.ts). A shape outside a
+// piece is judged against it by the piece's own reach, the box narrowed by
+// the piece's cutters (pieceLimits): a handle blended into one half joins
+// that half alone. Where that cannot be told, by the box, as drawn.
 function connected(shapes: Shape[], piecesApart = false): Shape[][] {
   const cutting = shapes.filter(entry => !solid(entry)), solids = shapes.filter(solid);
+  const limits = piecesApart ? new Map(solids.map(entry => [entry, pieceLimits(entry, cutting)] as const)) : null;
   // Each shape's bounds grown by a blend, built once rather than per pair tested.
   const grown = new Map<Shape, Map<number, THREE.Box3>>();
   const reach = (entry: Shape, k: number) => {
@@ -190,8 +238,13 @@ function connected(shapes: Shape[], piecesApart = false): Shape[][] {
   };
   const touch = (a: Shape, b: Shape) => {
     const k = Math.max(a.blend, b.blend);
-    return reach(a, k).intersectsBox(b.bounds) || reach(b, k).intersectsBox(a.bounds);
+    return (reach(a, k).intersectsBox(b.bounds) || reach(b, k).intersectsBox(a.bounds)) && !(limits && (beyond(a, b, k) || beyond(b, a, k)));
   };
+  // Whether `other`, outside a piece `own` stands in, stays beyond that
+  // piece's reach: its box grown by the blend clear of a cutter that keeps
+  // the piece, or wholly inside one that takes it away.
+  const beyond = (own: Shape, other: Shape, k: number) => !other.reach && limits!.get(own)!.some(limit => !other.groups?.includes(limit.piece)
+    && (limit.keeps ? !meetsCutter(reach(other, k), limit.cutter) : withinCutter(reach(other, k), limit.cutter)));
   // Solids that touch join one component (union-find). Candidate pairs come
   // from a sweep along x over each solid's bounds grown by the largest blend,
   // which holds every pair that touches, so far apart solids are never tested.

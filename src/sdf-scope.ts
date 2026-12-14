@@ -305,6 +305,14 @@ export function sdfScopeGroups(models: THREE.Mesh[], hierarchy: THREE.Object3D[]
   return result;
 }
 
+/** The pieces of a Slice a shape stands in, by its path (sdfScopeGroups): each piece's name in paths, and the path from
+ * it inward, to the shape. */
+export function sdfPiecePaths(path: readonly string[] | undefined): { piece: string; inner: string[] }[] {
+  const pieces: { piece: string; inner: string[] }[] = [];
+  path?.forEach((id, at) => { if (id.startsWith(SLICED_SET) && at + 1 < path.length) pieces.push({ piece: path[at + 1], inner: path.slice(at + 1) }); });
+  return pieces;
+}
+
 /** Whether two shapes (by their paths) stand in different pieces of one set of sliced pieces. */
 export function sdfPiecesApart(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
   if (!a || !b) return false;

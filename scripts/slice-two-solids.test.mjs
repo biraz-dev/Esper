@@ -204,3 +204,57 @@ test('the sentence a panel shows when sliced pieces are handed over together', a
   assert.equal(panelRefused(new Error('anything else')), null, 'what went wrong is still a stop');
   assert.deepEqual(panelRefused(panelRefusal('No.')), { message: 'No.', detail: '' });
 });
+
+// A third shape is judged against each piece by that piece's own reach: the form's box, narrowed by the Slice's cutter
+// (the piece the cutter keeps lies within the cutter; the piece it takes from lies outside it). A handle blended into one
+// half joins that half alone, and the two are still written as separate solids (until 14 December any shape whose box
+// reached the whole form's box made them one). Where a piece's reach cannot be told, the form is one solid, as drawn.
+/** The scene sliced by `tool`, with a small ball (a handle) of Blend `blend` at `at` (the test's own lengths). */
+function handled(tool, at, radius = .3, blend = .1) {
+  const scene = sliced(tool), handle = sphere(at[0], 'Handle', radius);
+  handle.position.set(...at); handle.userData.sdf.blend = blend; handle.updateMatrixWorld();
+  scene.objects.push(handle);
+  enlarged(scene.objects, SIZE); handle.userData.sdf.blend *= SIZE;
+  return { ...scene, handle };
+}
+/** The file as Export STL writes it and as it was drawn: solids, objects as a slicer reads them, open edges, and how far
+ * the volume written is from the form's (as a fraction). */
+async function written(objects) {
+  const asked = await exportedSTL(objects), plain = await exportedSTL(objects, [], { apart: false });
+  const triangles = stlTriangles(asked.stl), drawn = volumeOf(stlTriangles(plain.stl));
+  return { told: asked.told, objects: objectsIn(triangles), open: shellsOf(triangles).map(faces => openEdges(taken(triangles, faces))),
+    off: Math.abs(volumeOf(triangles) - drawn) / drawn };
+}
+
+for (const [tool, name, at, radius, blend, where] of [
+  ['line', 'Line', [1.35, .13, -.07], .3, .1, 'on the right of the cut'],
+  ['line', 'Line', [-.95, .13, -.07], .3, .1, 'on the left of the cut'],
+  ['circle', 'Circle', [1.35, .13, -.07], .3, .1, 'on the ring, outside the plug'],
+  ['circle', 'Circle', [.1, .05, 1.05], .15, .04, 'on the plug, within the circle'],
+  ['polygon', 'Poly', [1.35, .13, -.07], .3, .1, 'outside the outline'],
+]) {
+  test(`a handle blended into one piece of a ${name} slice alone (${where}) leaves them two solids`, async () => {
+    const scene = handled(tool, at, radius, blend), file = await written(scene.objects);
+    assert.deepEqual([file.told.solids, file.told.joined], [2, 0], 'two solids, none joined by the handle');
+    assert.deepEqual(file.objects, [2, 2], 'a slicer reads two objects, exactly and within 0.005 mm');
+    assert.deepEqual(file.open, [0, 0], 'both closed');
+    assert.ok(file.off < .003, `the two together hold the form as drawn, but for the film at the cut (${file.off})`);
+  });
+}
+
+test('a handle on the inside of a Poly slice, where the piece outside cannot be told apart from it, leaves the form one solid, as drawn', async () => {
+  const scene = handled('polygon', [.03, -.08, 1.02], .1, .02), file = await written(scene.objects);
+  assert.deepEqual([file.told.solids, file.told.joined], [0, 1]);
+  assert.deepEqual(file.objects, [1, 1]);
+});
+
+// Two that touch both pieces, and must stay one solid. Each fails a plausible wrong version of the judgement (tried):
+// a handle's box not grown by its Blend (this one stops short of the cut, and its Blend reaches across it), and a
+// Circle's cylinder taken as its square box (this one lies within the square, but crosses the round side).
+test('a handle whose Blend reaches across the cut, or that crosses a Circle\'s round side, joins both pieces: one solid, as drawn', async () => {
+  for (const [tool, at, radius, blend] of [['line', [.47, .13, .9], .15, .2], ['circle', [.4, .35, .9], .05, .01]]) {
+    const scene = handled(tool, at, radius, blend), file = await written(scene.objects);
+    assert.deepEqual([file.told.solids, file.told.joined], [0, 1], tool);
+    assert.deepEqual(file.objects, [1, 1], tool);
+  }
+});

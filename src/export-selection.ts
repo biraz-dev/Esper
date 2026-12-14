@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { parentOf, withDescendants } from './hierarchy';
 import { defaultWall, UNSIZED_WALL } from './hollower';
 import { isSDF, normalizeSDF, sdfGroups } from './sdf';
-import { isCuttingNull, sdfAssemblies, sdfPiecesApart } from './sdf-scope';
+import { isCuttingNull, sdfAssemblies, sdfPiecePaths, sdfPiecesApart } from './sdf-scope';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { isLocator } from './locator';
 import { isModifier } from './modifier-objects';
@@ -112,7 +112,7 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
   const run = async (models: T[]) => {
     // (No Slice's mark in the scene: nothing to part, and nothing worked out for it.)
     if (!told || !sliced) return mesh(models);
-    const solidsOf = (group: { mesh: THREE.Mesh; operation: number; assemblies?: unknown[] }[]) => group.filter(entry => entry.operation === 0 && !entry.assemblies?.length);
+    const solidsOf = (group: { mesh: THREE.Mesh; operation: number; assemblies?: unknown[]; groups?: string[] }[]) => group.filter(entry => entry.operation === 0 && !entry.assemblies?.length);
     const drawn = sdfGroups(models, objects, objects, true, true), apart = sdfGroups(models, objects, objects, true, true, true);
     for (const group of apart) {
       const solids = solidsOf(group) as typeof group;
@@ -123,7 +123,9 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
     const later: Set<THREE.Mesh>[] = [];
     for (const group of drawn) {
       const members = new Set(solidsOf(group).map(entry => entry.mesh));
-      const pieces = apart.map(part => solidsOf(part).map(entry => entry.mesh)).filter(part => part.length && members.has(part[0]));
+      // (A part with no piece in it, a shape that reaches neither piece, goes with the first: as drawn, it is no piece.)
+      const pieces = apart.filter(part => solidsOf(part).some(entry => sdfPiecePaths(entry.groups).length)).map(part => solidsOf(part).map(entry => entry.mesh))
+        .filter(part => part.length && members.has(part[0]));
       if (pieces.length < 2 || shown.some(models => pieces.filter(part => part.some(model => models.has(model))).length > 1)) continue;
       pieces.forEach((part, k) => {
         const number = ++told.solids;
