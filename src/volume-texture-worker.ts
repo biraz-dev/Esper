@@ -20,8 +20,9 @@ import { volumeParts } from './volume-parts';
 // rust/src/volume/crisp.rs): two values a texel, kept under a key of their own.
 // `near`: how far outside and inside its surface the near texture holds exact
 // distances (volume-texture.ts widen), where a group's blends are wide; a
-// source's near texture widened last is kept, and widened again from.
-type Request = { type: 'init'; bytes: ArrayBuffer } | { type: 'prepare'; triangles: Float32Array }
+// source's near texture widened last (built or read back) is kept, and widened
+// again from, until `forget` (the page draws that source no more).
+type Request = { type: 'init'; bytes: ArrayBuffer } | { type: 'prepare'; triangles: Float32Array } | { type: 'forget' }
   | { type: 'build'; id: number; grid: Uint8Array; triangles: Float32Array; cap: number; maxCount: number; nearTexels?: number; store?: boolean; have?: NearHeld; crisp?: boolean; near?: [number, number] };
 // The near texture the page holds for this source, with its boxes: where the one built is the same lattice (its
 // texels do not depend on how far the far texture reaches), the boxes are not worked out again (up to 0.3 s at
@@ -44,6 +45,7 @@ const same = (a: ArrayBufferView, b: ArrayBufferView) => {
 };
 scope.onmessage = async ({ data: request }) => {
   if (request.type === 'init') { bytes = request.bytes; return; }
+  if (request.type === 'forget') { widened = undefined; return; }
   // A source's textures are built again for each new reach or band: its
   // tree is kept between them.
   const ready = () => kernel ??= instantiateVolumeKernel(bytes!).then(createVolumeKernel).then(cpu => { cpu.keepExtensionTrees(true); return cpu; });
@@ -64,6 +66,7 @@ scope.onmessage = async ({ data: request }) => {
         const packed = key ? await store.get(key) : undefined;
         const kept = packed && unpackTextures(packed, request.cap, request.maxCount, request.nearTexels ?? NEAR_TEXELS, request.crisp === true, request.near);
         if (kept) {
+          if (kept.near.reach) widened = { grid: request.grid, triangles: request.triangles, near: { ...kept.near, texels: kept.near.texels.slice() } };
           const parts = held(request.have, kept.near) ? undefined : partsOf(kept.near);
           scope.postMessage({ type: 'result', id: request.id, data: kept, ...(parts ? { parts } : {}), stored: true }, [kept.near.texels.buffer, kept.far.texels.buffer, ...(parts ? [parts.buffer] : [])]);
           return;

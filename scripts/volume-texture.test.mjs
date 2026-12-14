@@ -331,7 +331,7 @@ async function textureCache() {
 }
 class TextureWorker {
   constructor() { this.builds = []; this.prepared = []; this.onmessage = null; }
-  postMessage(message) { if (message.type === 'build') this.builds.push(message); if (message.type === 'prepare') this.prepared.push(message.triangles); }
+  postMessage(message) { if (message.type === 'build') this.builds.push(message); if (message.type === 'prepare') this.prepared.push(message.triangles); if (message.type === 'forget') this.forgotten = (this.forgotten ?? 0) + 1; }
   terminate() {}
   finish(index) {
     const { id, grid, triangles, cap, maxCount, nearTexels, have, crisp, near } = this.builds[index];
@@ -555,6 +555,29 @@ test('a widened build that fails falls back to plain textures, held or built, ne
       textures.dispose();
     }
   } finally { console.warn = warn; }
+});
+
+// The worker keeps the near texture it widened last (up to 200 MB for a large sculpt) to widen it again from: it
+// is told to let it go once its source is not drawn (deleted, hidden, another project opened, evicted).
+test('the worker lets go of the near texture it kept once its source is not drawn', async () => {
+  const { createVolumeTextures } = await textureCache();
+  const band = 4 * voxel;
+  let worker;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+  const draw = (...keys) => { textures.frame(); for (const key of keys) textures.get(key, key, grid, positions, .2, voxel, band, false, key === 'wide' ? [6 * voxel, 0] : undefined); };
+  draw('wide', 'plain'); worker.finish(0); worker.finish(1);
+  for (let n = 0; n < 4; n++) draw('wide', 'plain');
+  assert.equal(worker.forgotten, undefined, 'kept while drawn');
+  draw('plain'); draw('plain');
+  assert.equal(worker.forgotten, 1, 'let go once not drawn, once');
+  // (Drawn again and widened farther: kept again, from that build on.)
+  textures.frame(); textures.get('wide', 'wide', grid, positions, .2, voxel, band, false, [9 * voxel, 0]); worker.finish(2);
+  draw('wide'); draw('plain'); draw('plain');
+  assert.equal(worker.forgotten, 2);
+  // A plain source not drawn: nothing to let go.
+  draw('wide'); draw('wide');
+  assert.equal(worker.forgotten, 2);
+  textures.dispose();
 });
 
 // Crisp edges (the converted object's tick): its textures are others of the

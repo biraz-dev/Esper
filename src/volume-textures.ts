@@ -49,6 +49,9 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
   // The GPU did not take a near texture: none of as many texels is made again this session.
   let refused = false;
   let instance: Worker | undefined, serial = 0, frame = 0;
+  // The entry whose near texture the worker widened last, and keeps to widen again from (volume-texture-worker.ts):
+  // it is told to let it go once that entry is not drawn (deleted, hidden, another project opened, evicted).
+  let keptWide: Entry | undefined;
   // Textures read back from the ones kept in this browser, and textures built, this session.
   const counts = { stored: 0, built: 0 };
   // `channels` 2: a near texture built with Crisp edges, two half floats a texel.
@@ -116,6 +119,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       entry.pending = undefined;
       if (data.type === 'error') { failure(entry, { cap, voxel, near }); entry.next = undefined; console.warn(`Volume display: ${data.error}`); settle(entry); return; }
       if (data.stored) counts.stored++; else counts.built++;
+      if (data.data.near.reach) keptWide = entry;
       // Textures asked for since are built in their place, from these (the worker keeps them): these are not sent
       // to the GPU, a texture as large as the near one is a hitch on the page's thread, and those held stand in;
       // unless they serve an ask still standing (another copy's, which the next holds too) that those held do not.
@@ -216,7 +220,10 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
     /** Starts the worker ahead of a build that is on its way (a project being opened). */
     warm() { start(); },
     /** Marks the start of a frame: textures not asked for since are unused. */
-    frame() { evict(); frame++; },
+    frame() {
+      if (keptWide && keptWide.used < frame && !keptWide.pending) { instance?.postMessage({ type: 'forget' }); keptWide = undefined; }
+      evict(); frame++;
+    },
     /** The display textures of the converted mesh `owner` (a name for it and
      * its source: textures stand in for one another under one owner only)
      * whose source is `key`, holding distances `reach` beyond its surface
@@ -299,7 +306,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
     },
     dispose() {
       for (const entry of entries.values()) { release(entry); settle(entry); }
-      entries.clear(); shown.clear(); instance?.terminate(); instance = undefined;
+      entries.clear(); shown.clear(); instance?.terminate(); instance = undefined; keptWide = undefined;
     },
   };
 }
