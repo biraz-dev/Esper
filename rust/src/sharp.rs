@@ -673,6 +673,32 @@ fn hermite(
     })
 }
 
+/// Whether a place that reads nothing lies on the surface: the field reads
+/// outside a little way off it, along one of twenty-six directions. With
+/// the pieces of a Slice in place (`Options::apart`) the field reads nothing
+/// all over the face they share as well, inside the form, where it reads
+/// inside all round: a place there is no place for a vertex, though its
+/// reading says it is. (A place on that face nearer the surface than the
+/// reach, a fiftieth of a step, still passes.)
+fn beside_outside(field: &dyn Fn(V3) -> f64, p: V3, min_step: f64) -> bool {
+    let sheet = crate::sdf::SHEET as f64;
+    let reach = (0.02 * min_step).max(4. * sheet);
+    let outside = (0.1 * reach).max(sheet);
+    for x in [0., 1., -1.] {
+        for y in [0., 1., -1.] {
+            for z in [0., 1., -1.] {
+                let Some(d) = unit([x, y, z]) else {
+                    continue;
+                };
+                if field(add(p, scale(d, reach))) > outside {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// The vertices among a cell's whose exact zero lies more than `limit` from
 /// where the mesher put them, added to `strays` with that zero and the
 /// normal there. `planes`: each vertex's Hermite data, in step.
@@ -1572,6 +1598,9 @@ fn sharpened_holding(
     drop(last_cell);
     let epsilon = min_step * 0.01;
     let normal_of = |p: V3| normal_at(field, p, epsilon, apart);
+    // Whether a place that reads nothing may hold a vertex (see
+    // `beside_outside`): asked only of a field that holds a Slice's pieces.
+    let on_surface = |p: V3| !apart || beside_outside(field, p, min_step);
     // Hermite data (see `hermite`), kept by vertex the first time it is
     // asked (outer None: not yet; vertices added later read as unknown);
     // found ahead where it was (see `ahead`).
@@ -1794,7 +1823,9 @@ fn sharpened_holding(
                 }
                 q = sub(q, scale(n, value));
             }
-            if let Some(n) = normal_of(q).filter(|_| field(q).abs() < 0.01 * min_step) {
+            if let Some(n) =
+                normal_of(q).filter(|_| field(q).abs() < 0.01 * min_step && on_surface(q))
+            {
                 fit_points.push(q);
                 fit_normals.push(n);
             }
@@ -2000,13 +2031,16 @@ fn sharpened_holding(
         }
         if !x.iter().all(|c| c.is_finite())
             || dot(sub(x, fitted), sub(x, fitted)).sqrt() > 0.1 * min_step
+            || !on_surface(x)
         {
             x = fitted;
         }
         // A point the fit put off the true surface (a stray plane in the fit)
-        // would dent the crease: leave the cell to the fallback below.
+        // would dent the crease: leave the cell to the fallback below. So
+        // would one on the face two pieces of a Slice share.
         if field(x).abs().partial_cmp(&(0.05 * min_step)) == Some(std::cmp::Ordering::Greater)
             || field(x).is_nan()
+            || !on_surface(x)
         {
             missed.push((
                 vertices.clone(),
@@ -2372,6 +2406,7 @@ fn sharpened_holding(
                     && t.iter().all(|c| c.is_finite())
                     && field(t).abs().partial_cmp(&(0.02 * min_step))
                         == Some(std::cmp::Ordering::Less)
+                    && on_surface(t)
                     // A failed cell's crease estimate can lie beside the
                     // crease: the target must be on a true crease, where the
                     // normals either side of it differ.
@@ -2513,6 +2548,11 @@ fn sharpened_holding(
                     break;
                 }
                 m = sub(m, scale(n, value));
+            }
+            // Pulled onto the face two pieces of a Slice share, and not onto
+            // the surface: no split there.
+            if !on_surface(m) {
+                continue;
             }
             // Where the crease passes a hair from a crease point already
             // beside this edge, the split would put a second point on top of
@@ -2683,6 +2723,7 @@ fn sharpened_holding(
                                 || t.abs() > 2. * min_step
                                 || !corner.iter().all(|x| x.is_finite())
                                 || field(corner).abs() > 0.02 * min_step
+                                || !on_surface(corner)
                             {
                                 continue;
                             }
@@ -2859,6 +2900,7 @@ fn sharpened_holding(
         };
         if gap.sqrt() > 0.5 * min_step
             || field(target).abs().partial_cmp(&(0.02 * min_step)) != Some(std::cmp::Ordering::Less)
+            || !on_surface(target)
             || !on_crease()
         {
             continue;

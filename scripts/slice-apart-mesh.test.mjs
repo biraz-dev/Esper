@@ -53,7 +53,11 @@ test('sliced in place, a form is meshed as the form it was: no dent along the cu
   const KINDS = { line: 'Line', circle: 'Circle', polygon: 'Poly' }, counted = {}, said = [];
   const add = (kind, key, n = 1) => { counted[kind] ??= {}; counted[kind][key] = (counted[kind][key] ?? 0) + n; };
   const most = (kind, key, value) => { counted[kind] ??= {}; counted[kind][key] = Math.max(counted[kind][key] ?? 0, value); };
-  for (let seed = 1; seed <= 200; seed++) {
+  // Scenes 1 to 200, and six more that a run over scenes 201 to 1400 found: in each the pass that makes creases crisp
+  // had put one to three corners onto the shared face, up to 0.006 inside the form (a place there reads nothing, as a
+  // place on the surface does).
+  const seeds = [...Array.from({ length: 200 }, (_, i) => i + 1), 351, 453, 527, 831, 937, 1012];
+  for (const seed of seeds) {
     const scene = makeScene(seed, { after: 'in place', converted: false, bent: false });
     if (scene.slices.length !== 1 || !scene.plain || scene.after !== 'in place') continue;
     const { objects } = scene, kind = KINDS[scene.slices[0].kind];
