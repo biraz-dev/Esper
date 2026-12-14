@@ -125,10 +125,10 @@ export type PreviewVolume = {
   crisp?: boolean;
   /** How far outside and inside its surface its near texture holds exact
    * distances, where it was widened past its band for a group's wide blends
-   * (volume-texture.ts widen; `threshold` is then the farther of the two
-   * hand-overs, a texel short of each); none: its band both ways. A group
-   * draws it as far as it asks now (sdf.ts drawnReach, PreviewGroup
-   * volumeReach). */
+   * (volume-texture.ts widen; its `threshold` is then not read); none: its
+   * band both ways. A group draws it as far as it asks now (sdf.ts
+   * drawnReach, PreviewGroup volumeReach), handing over a texel short of
+   * that, or of its band where it asks no widening. */
   reach?: [number, number];
 };
 

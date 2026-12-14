@@ -87,7 +87,8 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       near: kept?.near ?? texture(entry, near.texels, near.counts, near.channels), far: keptFar?.far ?? texture(entry, far.texels, far.counts),
       nearOrigin: new THREE.Vector3(...near.origin), nearSpacing: near.spacing, nearCounts: new THREE.Vector3(...near.counts),
       farOrigin: new THREE.Vector3(...far.origin), farSpacing: far.spacing, farCounts: new THREE.Vector3(...far.counts),
-      // (Widened, its hand-over is a texel short of the farther of its reaches: the far texture answers alone only past that.)
+      // (`threshold`: where the far texture answers, a texel short of the band. Widened, a texel short of the farther of its
+      // reaches, and read by nothing: a group draws it to the hand-over of the reach it asks, sdf.ts drawnReach.)
       band: near.band, threshold: Math.max(0, Math.max(near.band, ...near.reach ?? []) - near.spacing), cap: far.cap, stride: Math.max(1, Math.round(near.spacing / voxel)),
       ...(near.reach ? { reach: [...near.reach] as [number, number] } : {}),
       ...(parts?.length ? { parts } : {}),
@@ -114,7 +115,8 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
     instance.postMessage({ type: 'init', bytes: bytes.slice().buffer });
     instance.onmessage = ({ data }: MessageEvent<Message>) => {
       const found = [...entries].find(([, entry]) => entry.pending?.id === data.id);
-      // (The worker keeps in this browser only textures drawn: it is told which, by their build.)
+      // (The worker keeps in this browser only the textures the page takes into its cache, drawn or not: it is told
+      // which, by their build.)
       const answer = (type: 'keep' | 'drop') => { if (data.type === 'result' && !data.stored) instance?.postMessage({ type, id: data.id }); };
       // (A widened build the worker keeps, answered or not, of a source no longer here; or the one it kept, gone
       // from here while another of its builds was under way: let go.)
