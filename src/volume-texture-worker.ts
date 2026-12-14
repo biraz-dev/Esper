@@ -24,15 +24,16 @@ import { volumeParts } from './volume-parts';
 // source's near texture widened last (built or read back) is kept, and widened
 // again from, until `forget` (the page draws that source no more).
 type Request = { type: 'init'; bytes: ArrayBuffer } | { type: 'prepare'; triangles: Float32Array } | { type: 'forget' } | { type: 'keep'; id: number } | { type: 'drop'; id: number }
-  | { type: 'build'; id: number; grid: Uint8Array; triangles: Float32Array; cap: number; maxCount: number; nearTexels?: number; store?: boolean; have?: NearHeld; crisp?: boolean; near?: [number, number] };
+  | { type: 'build'; id: number; grid: Uint8Array; triangles: Float32Array; cap: number; maxCount: number; nearTexels?: number; store?: boolean; have?: NearHeld; crisp?: boolean; near?: [number, number]; voxel?: number };
 // The near texture the page holds for this source, with its boxes: where the one built is the same lattice (its
 // texels do not depend on how far the far texture reaches), the boxes are not worked out again (up to 0.3 s at
 // the finest detail), and none are sent. As volume-textures.ts tells a near texture it may keep (sameNear).
 type NearHeld = { spacing: number; band: number; origin: number[]; counts: number[] };
 const held = (have: NearHeld | undefined, near: { spacing: number; band: number; origin: ArrayLike<number>; counts: ArrayLike<number> }) => !!have
   && have.spacing === near.spacing && have.band === near.band && [0, 1, 2].every(axis => have.origin[axis] === near.origin[axis] && have.counts[axis] === near.counts[axis]);
-// (One value a node, whatever the near texture holds: nearValues.)
-const partsOf = (near: Parameters<typeof nearValues>[0] & Parameters<typeof volumeParts>[0]) => volumeParts({ ...near, texels: nearValues(near) });
+// (One value a node, whatever the near texture holds: nearValues. `voxel`, the grid's, as the page sends it: the
+// boxes are as tight as widening leaves them, volume-parts.ts withinLimit.)
+const partsOf = (near: Parameters<typeof nearValues>[0] & Parameters<typeof volumeParts>[0], voxel?: number) => volumeParts({ ...near, texels: nearValues(near), voxel });
 const scope = self as unknown as { onmessage: (event: MessageEvent<Request>) => void; postMessage(message: unknown, transfer?: Transferable[]): void };
 let bytes: ArrayBuffer | undefined, kernel: Promise<VolumeCPU> | undefined;
 let store: GridStore | undefined, digest: Promise<string | null> | undefined;
@@ -76,7 +77,7 @@ scope.onmessage = async ({ data: request }) => {
         const kept = packed && unpackTextures(packed, request.cap, request.maxCount, request.nearTexels ?? NEAR_TEXELS, request.crisp === true, request.near);
         if (kept) {
           if (kept.near.reach) widened = { grid: request.grid, triangles: request.triangles, near: { ...kept.near, texels: kept.near.texels.slice() } };
-          const parts = held(request.have, kept.near) ? undefined : partsOf(kept.near);
+          const parts = held(request.have, kept.near) ? undefined : partsOf(kept.near, request.voxel);
           scope.postMessage({ type: 'result', id: request.id, data: kept, ...(parts ? { parts } : {}), stored: true }, [kept.near.texels.buffer, kept.far.texels.buffer, ...(parts ? [parts.buffer] : [])]);
           return;
         }
@@ -89,7 +90,7 @@ scope.onmessage = async ({ data: request }) => {
     if (data.near.reach) widened = { grid: request.grid, triangles: request.triangles, near: { ...data.near, texels: data.near.texels.slice() } };
     // (Packed before they are handed on, and kept once the page says it drew them.)
     if (key && store) { try { unanswered.set(request.id, { key, packed: packTextures(data) }); } catch { /* Built again next time. */ } }
-    const parts = held(request.have, data.near) ? undefined : partsOf(data.near);
+    const parts = held(request.have, data.near) ? undefined : partsOf(data.near, request.voxel);
     scope.postMessage({ type: 'result', id: request.id, data, ...(parts ? { parts } : {}) }, [data.near.texels.buffer, data.far.texels.buffer, ...(parts ? [parts.buffer] : [])]);
   } catch (error) {
     // A failed operation can leave the kernel's memory in use: the next starts afresh.

@@ -43,7 +43,8 @@ export const PART_FLOATS = 8;
  * that fills its box (a brick) keeps the one box, and costs no further tests. */
 const LEAST_GAIN = 0.02;
 
-type Lattice = Pick<GridTexture, 'origin' | 'spacing' | 'counts' | 'band' | 'texels'>;
+// (`voxel`: the grid's, where known: see withinLimit.)
+type Lattice = Pick<GridTexture, 'origin' | 'spacing' | 'counts' | 'band' | 'texels'> & { voxel?: number };
 /** A box of nodes, by their indices: lowest x, y, z, highest x, y, z (inclusive). */
 type Box = [number, number, number, number, number, number];
 
@@ -51,12 +52,13 @@ type Box = [number, number, number, number, number, number];
  * up to this one, half a cell's diagonal over the band the texels are divided
  * by (half floats above nought are in order as numbers; one more, for the
  * rounding). All of them (Infinity's, past any texel) for a near texture so
- * coarse that this is past its band less a spacing: the one box about its
- * whole lattice then. (Texels from there out are those a widened near texture
- * holds otherwise, volume-texture.ts widen: widened or not, the same boxes.) */
-const withinLimit = (near: Pick<GridTexture, 'spacing' | 'band'>) => {
+ * coarse that this is past its band less the grid's voxel (`voxel`; where it
+ * is not known, a spacing): the one box about its whole lattice then. (Texels
+ * from there out are those a widened near texture holds otherwise,
+ * volume-texture.ts widen: widened or not, the same boxes.) */
+const withinLimit = (near: Pick<Lattice, 'spacing' | 'band' | 'voxel'>) => {
   const share = Math.sqrt(3) / 2 * near.spacing / near.band;
-  return share < 1 - near.spacing / near.band ? DataUtils.toHalfFloat(share) + 1 : 0x7c00;
+  return share < 1 - (near.voxel ?? near.spacing) / near.band ? DataUtils.toHalfFloat(share) + 1 : 0x7c00;
 };
 /** What a box of nodes costs once grown by a spacing each side: its faces' area, in cells. */
 const faces = (box: ArrayLike<number>, at = 0) => {

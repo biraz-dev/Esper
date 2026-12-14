@@ -214,7 +214,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       entry.pending = { ...build, id };
       // (`have`: the near texture held, where it has its boxes, so that the worker need not work them out again.)
       const held = entry.volume?.parts ? entry.volume : undefined;
-      builder.postMessage({ type: 'build', id, grid, triangles, cap: build.cap, maxCount, ...(build.near[0] || build.near[1] ? { near: build.near } : {}),
+      builder.postMessage({ type: 'build', id, grid, triangles, cap: build.cap, voxel: build.voxel, maxCount, ...(build.near[0] || build.near[1] ? { near: build.near } : {}),
         ...(nearTexels !== undefined ? { nearTexels } : {}), ...(store() ? { store: true } : {}), ...(crisp ? { crisp: true } : {}),
         ...(held ? { have: { spacing: held.nearSpacing, band: held.band, origin: held.nearOrigin.toArray(), counts: held.nearCounts.toArray() } } : {}) });
     };

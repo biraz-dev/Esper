@@ -299,6 +299,50 @@ test('a widened near texture gives the boxes about the solid its plain one gives
   assert.ok(strides.has(1) && [...strides].some(stride => stride >= 6), `strides ${[...strides]}`);
 });
 
+// The boxes as the worker works them out (volume-texture-worker.ts, with the grid's voxel the page sends in each
+// build): about the solid where half a texel's diagonal is short of the band less a voxel (what widening leaves as
+// it was), so at three voxels a texel (band 4); about the whole lattice past that, so at four and coarser. Widened
+// or not, and read back from the browser, the same boxes.
+test('the worker gives the boxes about the solid by the grid\'s voxel: tight wherever widening leaves them, the same widened, plain or read back', async () => {
+  const { scope: worker, told } = await runWorker(), { restore } = browserStore();
+  const half = .15, gap = 2 * (4 + 3) * voxel, offsets = [-(half + gap / 2), half + gap / 2];
+  const slot = new Float32Array(offsets.flatMap(x => Array.from(boxTriangles(2 * half, .4, .4), (v, i) => i % 3 === 0 ? v + x : v)));
+  const slotGrid = nano.convert(slot, { voxelSize: voxel, previewVoxelSize: voxel * 2, exportVoxelSize: voxel * 2, bandVoxels: 4, memoryLimitMB: 1024 }, true);
+  let id = 40;
+  const build = async (nearTexels, near, store) => {
+    const at = told.length;
+    await worker.onmessage({ data: { type: 'build', id: ++id, grid: slotGrid.slice(), triangles: slot.slice(), cap: .25, maxCount: 256, nearTexels, voxel, near, ...(store ? { store: true } : {}) } });
+    assert.equal(told[at]?.type, 'result', told[at]?.error);
+    return told[at];
+  };
+  const strides = new Set();
+  try {
+    worker.onmessage({ data: { type: 'forget' } });
+    for (const nearTexels of [undefined, 40_000, 20_000, 8_000, 5_000, 2_000, 800]) {
+      const plain = await build(nearTexels), wide = await build(nearTexels, [10 * voxel, 6 * voxel], true);
+      const { spacing, origin, counts } = plain.data.near, stride = Math.round(spacing / voxel);
+      strides.add(stride);
+      assert.ok(wide.data.near.reach, `${stride} voxels a texel: widened`);
+      assert.deepEqual(wide.parts, plain.parts, `${stride} voxels a texel: widened, the same boxes`);
+      // (The first box, in nodes: -1 and the counts, the whole lattice.)
+      const first = Array.from(plain.parts.subarray(0, 6), (v, i) => Math.round((v - origin[i % 3]) / spacing)), whole = first.every((n, i) => n === (i < 3 ? -1 : counts[i % 3]));
+      assert.equal(whole, stride >= 4, `${stride} voxels a texel: ${whole ? 'the whole lattice' : 'tight'} (${first})`);
+      // Read back from the browser: as built.
+      worker.onmessage({ data: { type: 'keep', id } }); await settled();
+      const back = await build(nearTexels, [10 * voxel, 6 * voxel], true);
+      assert.equal(back.stored, true); assert.deepEqual(back.parts, wide.parts, `${stride} voxels a texel: read back, the same boxes`);
+    }
+  } finally { restore(); worker.onmessage({ data: { type: 'forget' } }); }
+  assert.ok([1, 2, 3, 4].every(stride => strides.has(stride)) && [...strides].some(stride => stride >= 5), `strides ${[...strides]}`);
+  // The page sends the grid's voxel in each build.
+  const { createVolumeTextures } = await textureCache();
+  let stand;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (stand = new TextureWorker()));
+  textures.frame(); textures.get('mesh', 'source', grid, positions, .2, voxel, 4 * voxel);
+  assert.equal(stand.builds[0].voxel, voxel);
+  textures.dispose();
+});
+
 // Crisp edges (rust/src/volume/crisp.rs): a crease's own nodes hold its two faces' distances, and the plain
 // nodes beside them the first value a band up or down in their second channel, which the join (crispJoin)
 // gives back at the node and which, filtered with the crease's, keeps the crease crisp. Widened, afresh and
@@ -451,13 +495,13 @@ class TextureWorker {
   postMessage(message) { if (message.type === 'build') this.builds.push(message); if (message.type === 'prepare') this.prepared.push(message.triangles); if (message.type === 'forget') this.forgotten = (this.forgotten ?? 0) + 1; if (message.type === 'keep' || message.type === 'drop') (this.answers ??= new Map()).set(message.id, message.type); }
   terminate() {}
   finish(index) {
-    const { id, grid, triangles, cap, maxCount, nearTexels, have, crisp, near } = this.builds[index];
+    const { id, grid, triangles, cap, maxCount, nearTexels, have, crisp, near, voxel } = this.builds[index];
     // (As the worker answers: the textures, and the boxes about the solid from the near texels, volume-texture-worker.ts.)
     const data = volumeTextureData(nano, grid, triangles, cap, maxCount, nearTexels, undefined, crisp === true, near);
     // (And none for a near texture the page says it holds: the same lattice, as the worker tells it.)
     const same = have && have.spacing === data.near.spacing && have.band === data.near.band && [0, 1, 2].every(axis => have.origin[axis] === data.near.origin[axis] && have.counts[axis] === data.near.counts[axis]);
     this.sentParts = !same;
-    this.onmessage({ data: { type: 'result', id, data, ...(same ? {} : { parts: volumeParts({ ...data.near, texels: nearValues(data.near) }) }) } });
+    this.onmessage({ data: { type: 'result', id, data, ...(same ? {} : { parts: volumeParts({ ...data.near, texels: nearValues(data.near), voxel }) }) } });
   }
   fail(index) { this.onmessage({ data: { type: 'error', id: this.builds[index].id, error: 'no memory' } }); }
 }
