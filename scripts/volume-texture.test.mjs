@@ -125,6 +125,12 @@ test('where asked, the near texture holds exact distances out to a reach past it
   volumeTextureData(counting, slotGrid, slot, cap);
   const far = points; points = 0;
   const fresh = volumeTextureData(counting, slotGrid, slot, cap, undefined, undefined, undefined, false, [16 * voxel, 9 * voxel]), afresh = points - far;
+  // Texels the far texture's exact distances hold past the reach (farFloor) are not searched: four voxels out, a
+  // third of those past the band less a voxel outside (measured: 62,061 searched of 92,964; without it, all).
+  points = 0;
+  volumeTextureData(counting, slotGrid, slot, cap, undefined, undefined, undefined, false, [4 * voxel, 0]);
+  const past = band - nano.meta(slotGrid)[6], outsidePast = plain.near.texels.filter(bits => THREE.DataUtils.fromHalfFloat(bits) * band >= past).length;
+  assert.ok(points - far < outsidePast * .72, `four voxels out: searched ${points - far} of ${outsidePast} texels`);
   for (const [given, asked] of [[near, [16 * voxel, 9 * voxel]], [fresh.near, [10 * voxel, 6 * voxel]]]) {
     points = 0;
     const again = volumeTextureData(counting, slotGrid, slot, cap, undefined, undefined, undefined, false, asked, given);
@@ -151,6 +157,38 @@ test('where asked, the near texture holds exact distances out to a reach past it
     coarseChecked++;
   }
   assert.ok(coarseChecked > 100, `${coarseChecked} coarse texels past the band checked`);
+});
+
+// The texture worker (volume-texture-worker.ts) keeps the near texture it widened last and widens the next from it,
+// only where it is the same grid and triangles, byte for byte: another source's, on the same lattice, would hand
+// on its distances. Run here as the page runs it, with messages.
+test('the texture worker widens from the near texture it kept only for the same grid and triangles', async () => {
+  const told = [];
+  globalThis.self = { postMessage: message => told.push(message) };
+  await load('volume-texture-worker');
+  const worker = globalThis.self, send = async request => {
+    const at = told.length;
+    await worker.onmessage({ data: request });
+    assert.equal(told.length, at + 1); assert.equal(told[at].type, 'result', told[at].error);
+    return told[at].data;
+  };
+  worker.onmessage({ data: { type: 'init', bytes: readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)) } });
+  // The box, and a box a little narrower: on the same lattice (the same grid, so the near textures line up).
+  const narrower = positions.map((v, i) => i % 3 === 0 ? v * .99 : v), cap = .12, asked = [10 * voxel, 6 * voxel];
+  const build = (id, triangles, near) => send({ type: 'build', id, grid: grid.slice(), triangles: triangles.slice(), cap, maxCount: 256, near });
+  const direct = triangles => volumeTextureData(nano, grid, triangles, cap, 256, undefined, undefined, false, asked).near.texels;
+  const box = await build(1, positions, asked);
+  assert.ok(box.near.reach, 'widened');
+  const other = await build(2, narrower, asked), expected = direct(narrower);
+  let differ = 0;
+  for (let t = 0; t < expected.length; t++) if (other.near.texels[t] !== expected[t]) differ++;
+  assert.equal(differ, 0, 'another source\'s: as built afresh');
+  // (And the two differ, so a texture handed on would show.)
+  assert.ok(direct(positions).some((bits, t) => bits !== expected[t]));
+  // The same again, farther: from the one kept, as built afresh.
+  const again = await build(3, narrower, [14 * voxel, 8 * voxel]);
+  assert.deepEqual(again.near.texels, volumeTextureData(nano, grid, narrower, cap, 256, undefined, undefined, false, [14 * voxel, 8 * voxel]).near.texels);
+  delete globalThis.self;
 });
 
 // Crisp edges (rust/src/volume/crisp.rs): a crease's own nodes hold its two faces' distances, and the plain
