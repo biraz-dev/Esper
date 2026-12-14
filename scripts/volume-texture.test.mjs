@@ -519,6 +519,44 @@ test('two copies of one source whose asks neither holds come to be drawn from on
   }
 });
 
+// A widened build that fails (no memory for its search, or the worker lost) is not the end of the GPU display:
+// the plain textures draw it, those held or else built plain, as on the live site.
+test('a widened build that fails falls back to plain textures, held or built, never to none', async () => {
+  const { createVolumeTextures } = await textureCache();
+  const band = 4 * voxel, wide = [6 * voxel, 0], warn = console.warn;
+  console.warn = () => {};
+  try {
+    for (const how of ['error', 'lost']) for (const first of [true, false]) {
+      const name = `${how}, ${first ? 'its first build' : 'plain ones held'}`;
+      let worker;
+      const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+      const draw = near => { textures.frame(); return textures.get('mesh', 'source', grid, positions, .2, voxel, band, false, near); };
+      if (!first) { draw(undefined); worker.finish(0); }
+      const plain = first ? null : draw(undefined);
+      draw(wide);
+      const failing = worker, at = failing.builds.length - 1;
+      assert.ok(failing.builds[at].near, `${name}: a widened build`);
+      if (how === 'error') failing.fail(at); else failing.onerror({ message: 'Worker script failed', preventDefault() {} });
+      const after = draw(wide);
+      if (first) {
+        // (Built plain, by a fresh worker where the last was lost.)
+        assert.equal(after, null, `${name}: its mesh meanwhile`);
+        assert.equal(textures.state('source', .2, voxel, band, wide), 'building', `${name}: plain ones asked for`);
+        const builds = worker.builds;
+        assert.equal(builds.at(-1).near, undefined, `${name}: plain`);
+        worker.finish(builds.length - 1);
+        assert.ok(draw(wide), `${name}: drawn from plain ones`);
+      } else assert.equal(after, plain, `${name}: the plain ones held drawn`);
+      assert.equal(textures.state('source', .2, voxel, band, wide), 'ready', `${name}: nothing more to wait for`);
+      assert.equal(draw(wide).reach, undefined, `${name}: not widened`);
+      const builds = worker.builds.length;
+      draw(wide); draw(wide);
+      assert.equal(worker.builds.length, builds, `${name}: and not tried again`);
+      textures.dispose();
+    }
+  } finally { console.warn = warn; }
+});
+
 // Crisp edges (the converted object's tick): its textures are others of the
 // same grid, asked for under the grid's key, marked. The ones it had stand in
 // while they are built, and are there at once when the tick is taken off.
