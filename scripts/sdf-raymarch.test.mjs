@@ -702,6 +702,48 @@ test('a bake asks for its object\'s textures as its first frame does', async () 
   assert.ok(volumeAsk([wide, ball], wide).near[0] > 0, 'a wide blend: widened');
 });
 
+// The bake's own lines (main-bake.ts, from its first frame's ask to the textures it waits for), run here with the
+// scene as it stands before the bake: what they ask for is what the baked object's first frame asks once its form
+// is hidden and it is placed, a neighbour left live and blended with it included, and cutters left cutting it.
+test('the bake waits for the textures its object\'s first frame asks, with what is left live about it', async () => {
+  const { volumeAsk, normalizeSDF } = await load('sdf');
+  const { withDescendants } = await load('hierarchy');
+  const ts = (await import('typescript')).default;
+  const source = readFileSync(new URL('../src/main-bake.ts', import.meta.url), 'utf8');
+  const from = source.indexOf('        // (As its first frame will ask for them'), to = source.indexOf('\n        if (job.cancelled) throw bakeCancelled();', from);
+  assert.ok(from > 0 && to > from, 'the bake\'s ask, in main-bake.ts');
+  const passage = ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const AsyncFunction = (async () => {}).constructor;
+  const bake = async (objects, form, cutters, blend) => {
+    const mesh = volumeMesh([0, 0, 0], blend), got = [];
+    const scope = { mesh, objects, cutters, wall: 0, blend, options: { stowing: () => form }, withDescendants, volumeAsk, normalizeSDF,
+      volumeDescriptor: () => ({ settings: { voxelSize: .05, bandVoxels: 4 }, source: { key: 'baked', grid: new Uint8Array(1), positions: new Float32Array(9) } }),
+      volumeTextures: { get: (...given) => { got.push(given); return {}; }, built: async () => {} }, job: { cancelled: false }, bakeCancelled: () => new Error('cancelled') };
+    await new AsyncFunction(...Object.keys(scope), passage)(...Object.values(scope));
+    assert.equal(got.length, 1);
+    // (Then the bake hides its form and places it: its first frame's ask.)
+    for (const shape of form) shape.userData.hidden = true;
+    const after = [...objects, mesh];
+    let asked = null;
+    sdfPreviewShapes(after, new Set(after), undefined, (shape, reach, near) => { if (shape === mesh) asked = { reach, near: near ?? [0, 0] }; return null; });
+    for (const shape of form) delete shape.userData.hidden;
+    return { reach: got[0][4], near: got[0][8] ?? [0, 0], frame: asked };
+  };
+  const form = () => sdf('sphere', { blend: .8 }), neighbour = () => sdf('sphere', { position: [.6, 0, 0], blend: .8 });
+  // A neighbour not baked, left live, blended widely with it: widened, as its first frame asks.
+  const [a, b] = [form(), neighbour()], alongside = await bake([a, b], [a], [], .8);
+  assert.deepEqual({ reach: alongside.reach, near: alongside.near }, alongside.frame, 'a neighbour left live');
+  assert.ok(alongside.near[0] > 0, 'widened for the neighbour\'s blend');
+  // Both baked: nothing left to blend with, nothing widened.
+  const [c, d] = [form(), neighbour()], alone = await bake([c, d], [c, d], [], .8);
+  assert.deepEqual({ reach: alone.reach, near: alone.near }, alone.frame, 'both baked');
+  // A blended cutter left cutting it, and a hidden shape that takes no part.
+  const [e, f] = [form(), neighbour()], cutter = sdf('cube', { position: [.3, 0, 0], blend: .2, operation: 'subtract' }), hidden = neighbour();
+  hidden.userData.hidden = true;
+  const cut = await bake([e, f, cutter, hidden], [e, f], [cutter], .8);
+  assert.deepEqual({ reach: cut.reach, near: cut.near }, cut.frame, 'a cutter left live');
+});
+
 test('a converted mesh without textures yet, or a group with too many, is left to its meshes', () => {
   const volume = volumeMesh(), sphere = sdf('sphere', { position: [.6, 0, 0], blend: .2 }), undrawable = new Set();
   assert.deepEqual(sdfPreviewShapes([volume, sphere], new Set([sphere]), undrawable, () => null), [null]);

@@ -149,8 +149,10 @@ export function createBake(deps: BakeDeps) {
   // it takes no part in the scene: nothing of it blends with or cuts the
   // baked form), less anything no longer in the scene. Part of the caller's
   // edit: one Undo brings it back. The group, or null with nothing to stow.
+  // (What stowForm hides of `form`.)
+  const stowedOf = (form: readonly ModelMesh[]) => shellForm([], objects, form);
   function stowForm(form: readonly ModelMesh[], label: string): ModelMesh | null {
-    const originals = shellForm([], objects, form);
+    const originals = stowedOf(form);
     if (!originals.length) return null;
     const group = groupUnder(originals, `${label} · originals`);
     setObjectsHidden([group], true); applyObjectVisibility(objects);
@@ -192,7 +194,8 @@ export function createBake(deps: BakeDeps) {
   // changes: its first frame draws it finished (without them it showed as
   // its triangles, faceted, for half a second). Then one edit, one Undo:
   // `stow` hides what it was made of (`hid`: in this edit, not an earlier
-  // one). Cancelled (`job`) or refused, nothing has changed.
+  // one); `stowing`, beforehand, says what that will be. Cancelled (`job`) or
+  // refused, nothing has changed.
   // It takes the form's blend (BakeSubject), so what is left live around it
   // meets it as before: with none, a cutter with no blend of its own, left
   // cutting a sphere blended at 0.25, cut it square where it had cut it
@@ -205,7 +208,8 @@ export function createBake(deps: BakeDeps) {
   // `bakedIn`: those whose cut is in its triangles and that are hidden with what it was made of.)
   type Baked = { mesh: ModelMesh; group: ModelMesh | null; hid: boolean; voxel: number; wall: number; raised: boolean; lowered: boolean; cutters: ModelMesh[]; bakedIn: ModelMesh[]; coarse: boolean; subject: BakeSubject };
   async function bakeSDFObject(positions: Float32Array, subject: BakeSubject, job: BakeJob,
-    options: { wall?: number; deepest?: number; suffix: string; coarse?: boolean; bakedIn?: readonly ModelMesh[]; stow: () => { group: ModelMesh | null; hid: boolean } }): Promise<Baked> {
+    options: { wall?: number; deepest?: number; suffix: string; coarse?: boolean; bakedIn?: readonly ModelMesh[]; stow: () => { group: ModelMesh | null; hid: boolean };
+      stowing: () => readonly ModelMesh[] }): Promise<Baked> {
     // (Counted here, before the converter refuses it without saying how many.)
     const many = bakeTriangleRefusal(positions.length / 9, listed(subject.sources.filter(mesh => mesh.userData.kind === 'sdf-volume')));
     if (many) throw refusedBake(many);
@@ -251,10 +255,11 @@ export function createBake(deps: BakeDeps) {
       mesh.userData.volume = converted.settings; mesh.userData.volumeMetrics = converted.metrics;
       mesh.userData.sdf = normalizeSDF({ blend, operation: 'union', wall });
       if (sdfDisplayOn()) {
-        // (As its first frame will ask for them: through the same function (sdf.ts volumeAsk), in the group it
-        // will be drawn in, it and the cutters left cutting it; else as deep as its wall and as far as they blend.)
-        const { settings, source } = volumeDescriptor(mesh, [...objects, mesh]);
-        const asked = volumeAsk([mesh, ...withDescendants(cutters, objects)], mesh)
+        // (As its first frame will ask for them: through the same function (sdf.ts volumeAsk), in the scene as it
+        // will be once what `stow` hides is hidden and it is placed, with whatever is left live about it; else as
+        // deep as its wall and as far as the cutters left cutting it blend.)
+        const { settings, source } = volumeDescriptor(mesh, [...objects, mesh]), stowed = new Set(withDescendants([...options.stowing()], objects));
+        const asked = volumeAsk([...objects.filter(other => !stowed.has(other)), mesh], mesh)
           ?? { reach: Math.max(wall, blend, ...cutters.map(cutter => normalizeSDF(cutter.userData.sdf).blend)), near: undefined };
         if (!volumeTextures.get(mesh.uuid, source.key, source.grid, source.positions, asked.reach, settings.voxelSize, settings.bandVoxels * settings.voxelSize, false, asked.near))
           await Promise.race([volumeTextures.built(source.key), new Promise<never>((_resolve, reject) => { job.stop = () => reject(bakeCancelled()); })]);
@@ -372,7 +377,7 @@ export function createBake(deps: BakeDeps) {
       if (job.cancelled) throw bakeCancelled();
       work.exporting = false;
       report(`Bake SDF · Converting ${subject.label} · Escape cancels`);
-      report(bakeLine(await bakeSDFObject(stlTriangles(data), subject, job, { suffix: 'baked', coarse, stow: () => ({ group: stowForm(subject.form, subject.label), hid: true }) })));
+      report(bakeLine(await bakeSDFObject(stlTriangles(data), subject, job, { suffix: 'baked', coarse, stow: () => ({ group: stowForm(subject.form, subject.label), hid: true }), stowing: () => stowedOf(subject.form) })));
     } catch (error) {
       report((error as Error)?.name === 'AbortError' ? 'Bake SDF cancelled · nothing changed' : `Bake SDF · Nothing changed: ${bakeSaid(error)}`);
     } finally { work.exporting = false; if (work.baking === job) work.baking = null; setSceneBusy(false); }
@@ -403,7 +408,8 @@ export function createBake(deps: BakeDeps) {
       work.baking = job;
       try {
         // The form as it shows it, its cutters' cuts in its triangles.
-        const done = await bakeSDFObject(positions, subject, job, { wall, deepest, suffix: 'hollow', bakedIn: panelOwn, stow: () => { const hid = !panelStowed; return { group: stowPanelForm(), hid }; } });
+        const done = await bakeSDFObject(positions, subject, job, { wall, deepest, suffix: 'hollow', bakedIn: panelOwn, stow: () => { const hid = !panelStowed; return { group: stowPanelForm(), hid }; },
+          stowing: () => panelStowed || !panelSubject ? [] : stowedOf([...panelSubject.form, ...panelOwn]) });
         return { name: done.mesh.name, said: bakeLine(done) };
       } catch (error) {
         throw (error as Error)?.name === 'AbortError' ? error : new Error(bakeSaid(error));
