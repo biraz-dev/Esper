@@ -1255,7 +1255,8 @@ impl Mesh {
         }
         s.fan_v = fan;
     }
-    fn decimate(&mut self, s: &mut Scratch) {
+    /// Every edge of the mesh, queued for `decimate_next`.
+    fn queued(&self) -> BinaryHeap<Entry> {
         let mut heap = BinaryHeap::new();
         for t in 0..self.tri.len() as u32 {
             if self.died[t as usize] != DEAD {
@@ -1269,38 +1270,50 @@ impl Mesh {
                 }
             }
         }
-        let mut ring: Vec<u32> = Vec::new();
-        while let Some(Entry { a, b, choice, .. }) = heap.pop() {
-            if self.live <= 4 {
-                break;
-            }
-            if self.vc[a as usize] == DEAD || self.vc[b as usize] == DEAD {
-                continue;
-            }
-            let (x, _) = self.plan(a, b, choice);
-            let checked = self.check_collapse(s, a, b, x, None);
-            if let Err(why) = checked {
-                self.refused[1][why as usize] += 1;
-            }
-            if checked.is_ok() {
-                let q = self.q[a as usize].plus(&self.q[b as usize]);
-                let error = (q.at(self.local(x)) / q.area.max(1e-300)).sqrt();
-                let w = self.collapse(s, a, b, x, error);
-                self.improve(s, w, &mut heap);
-                self.fan(w, &mut ring);
-                for k in 0..ring.len() {
-                    let y = self.vertex(next(ring[k]));
-                    self.push(&mut heap, w, y, 0);
-                    self.unblock(&mut heap, y);
-                }
-            } else if matches!(checked, Err(Refused::Missing)) {
-                continue;
-            } else if choice < 2 && !matches!(checked, Err(Refused::Topology)) {
-                self.push(&mut heap, a, b, choice + 1);
-            } else {
-                self.block(a, b);
-            }
+        heap
+    }
+    /// Takes the next edge from the queue and collapses it if that is legal.
+    /// False once the queue is empty or four triangles are left.
+    fn decimate_next(&mut self, s: &mut Scratch, heap: &mut BinaryHeap<Entry>) -> bool {
+        let Some(Entry { a, b, choice, .. }) = heap.pop() else {
+            return false;
+        };
+        if self.live <= 4 {
+            return false;
         }
+        if self.vc[a as usize] == DEAD || self.vc[b as usize] == DEAD {
+            return true;
+        }
+        let (x, _) = self.plan(a, b, choice);
+        let checked = self.check_collapse(s, a, b, x, None);
+        if let Err(why) = checked {
+            self.refused[1][why as usize] += 1;
+        }
+        if checked.is_ok() {
+            let q = self.q[a as usize].plus(&self.q[b as usize]);
+            let error = (q.at(self.local(x)) / q.area.max(1e-300)).sqrt();
+            let w = self.collapse(s, a, b, x, error);
+            self.improve(s, w, heap);
+            let mut ring = std::mem::take(&mut s.fan_u);
+            self.fan(w, &mut ring);
+            for k in 0..ring.len() {
+                let y = self.vertex(next(ring[k]));
+                self.push(heap, w, y, 0);
+                self.unblock(heap, y);
+            }
+            s.fan_u = ring;
+        } else if matches!(checked, Err(Refused::Missing)) {
+            return true;
+        } else if choice < 2 && !matches!(checked, Err(Refused::Topology)) {
+            self.push(heap, a, b, choice + 1);
+        } else {
+            self.block(a, b);
+        }
+        true
+    }
+    fn decimate(&mut self, s: &mut Scratch) {
+        let mut heap = self.queued();
+        while self.decimate_next(s, &mut heap) {}
     }
 }
 
