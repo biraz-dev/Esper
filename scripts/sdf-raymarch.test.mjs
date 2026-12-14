@@ -481,6 +481,11 @@ test('a converted mesh is drawn across the hand-over to its far texture graduall
   assert.deepEqual(near([blendedCut, sdf('sphere', { position: [.3, 0, 0], blend: .2, operation: 'subtract' })], blendedCut), [.05, .05], 'and a cutter\'s');
   const bigger = volumeMesh(); bigger.scale.setScalar(2); bigger.updateMatrixWorld();
   assert.deepEqual(near([bigger, ball(.2)], bigger), [.025, 0], 'in its own units');
+  // None in a bent group: software WebGL lost the page its graphics context drawing one's widened lookup.
+  const pushed = volumeMesh();
+  assert.deepEqual(near([pushed, ball(.2), deformer('field', pushed)], pushed), [0, 0], 'pushed by a Field: none');
+  const beside = volumeMesh(), bentBall = ball(.2);
+  assert.deepEqual(near([beside, bentBall, deformer('lattice', bentBall, { offsets: lifted(), position: [.6, 0, 0], scale: [2, 2, 2] })], beside), [0, 0], 'blended with a shape a Lattice bends: none');
   // The slot's range says so to the shader, w beside the band, the hand-over and the cap.
   const objects = [volumeMesh(), ball(.2)], [source] = sdfPreviewShapes(objects, new Set(objects), undefined, held);
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
@@ -569,12 +574,14 @@ test('a widened converted mesh\'s lookup goes over to its far texture past its n
   const band = .2, threshold = .15, objects = [volumeMesh(), sdf('sphere', { position: [.6, 0, 0], blend: .2 })];
   const textures = reach => () => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8),
     farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band, threshold, cap: 1, stride: 1, ...(reach ? { reach } : {}) });
-  const shader = reach => {
+  const shader = (reach, shapes = objects, uniforms) => {
     const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
     try {
-      const [source] = sdfPreviewShapes(objects, new Set(objects), undefined, textures(reach));
+      const [source] = sdfPreviewShapes(shapes, new Set(shapes), undefined, textures(reach));
       preview.show([previewGroup(source, previewProgram(wasm, source))], 1e-3);
-      return scene.children.find(child => child.userData.gpuPreview).material.fragmentShader;
+      const { material } = scene.children.find(child => child.userData.gpuPreview);
+      uniforms?.(material.uniforms);
+      return material.fragmentShader;
     } finally { preview.dispose(); }
   };
   const lookup = (text, slot) => text.slice(text.indexOf(`float volumeDistance${slot}(`), text.indexOf(`float volumeBound${slot}(`));
@@ -584,6 +591,14 @@ test('a widened converted mesh\'s lookup goes over to its far texture past its n
   assert(lookup(outside, 0).includes(`${VOLUME_HAND_OVER_GLSL(0, true)}\n  }`), 'widened outside: its lookup reads its box');
   for (let slot = 1; slot < PREVIEW_VOLUMES; slot++) assert.equal(lookup(outside, slot), lookup(plain, slot), `slot ${slot}'s as it was`);
   assert.equal(outside.replace(lookup(outside, 0), ''), plain.replace(lookup(plain, 0), ''), 'and the rest of the shader');
+  // In a bent group (software WebGL lost the page its graphics context drawing those lines there, through the
+  // bent shader that stands in for its own program) a widened near texture is drawn as one of its band: its
+  // values to the band are the same, and past it the far one is taken, as it was.
+  const pushed = volumeMesh(), bent = [pushed, sdf('sphere', { position: [.6, 0, 0], blend: .2 }), deformer('field', pushed)];
+  let reaches;
+  const widened = shader([.3, .35], bent, uniforms => { reaches = [uniforms.volumeNearCounts0.value.w, uniforms.volumeFarCounts0.value.w, uniforms.volumeRange0.value.w]; });
+  assert.equal(lookup(widened, 0), lookup(shader(undefined, bent), 0), 'bent: its lookup as its band\'s');
+  assert.deepEqual(reaches, [band, band, 1], 'its band both ways, gradually');
 });
 
 test('a converted mesh without textures yet, or a group with too many, is left to its meshes', () => {

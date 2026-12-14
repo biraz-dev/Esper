@@ -751,12 +751,25 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
     const displayed = models.filter(mesh => isObjectVisible(mesh, objects) || operators.includes(mesh));
     const whole = sdfBentWhole(displayed, objects);
     return sdfGroups(displayed, objects, objects, true, true).filter(group => group.some(entry => moving.has(entry.mesh))).map(group => {
+      // Each distinct stack of deformers, in the order they bend.
+      const stacks: string[] = [], warps: SDFDeformation[][] = [], warpOf = new Map<THREE.Mesh, number>();
+      for (const entry of group) {
+        const stack = deformationDescriptor(entry.mesh, objects);
+        if (!stack?.length) continue;
+        const key = stack.map(deformation => deformation.id).join(' ');
+        if (!stacks.includes(key)) { stacks.push(key); warps.push(stack); }
+        warpOf.set(entry.mesh, stacks.indexOf(key));
+      }
       // For each converted mesh, how far its textures must reach and whether
-      // its lookup goes over to the far texture gradually (volumeReach).
+      // its lookup goes over to the far texture gradually (volumeReach). In a
+      // bent group its near texture is not widened (sdf-raymarch.ts
+      // widenedSlots: software WebGL lost the page its graphics context
+      // drawing such a lookup through the bent shader), and one widened
+      // already is drawn as one of its band.
       const reaches = new Map(group.filter(entry => entry.mesh.userData.kind === 'sdf-volume').map(entry => [entry.mesh, volumeReach(group, entry)]));
       const textures = new Map<THREE.Mesh, PreviewVolume>(), coming = new Set<THREE.Mesh>();
       for (const [mesh, { textures: reach, near }] of reaches) {
-        const found = volumes ? volumes(mesh, reach, near) : null;
+        const found = volumes ? volumes(mesh, reach, warps.length ? [0, 0] : near) : null;
         if (found) textures.set(mesh, found); else if (found === undefined) coming.add(mesh);
       }
       // Every shape mirrored alike, or the group's mesh is not one surface mirrored.
@@ -773,15 +786,6 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
           : group.some(entry => entry.mesh.userData.kind === 'sdf-volume') ? volumeLacks(group.filter(entry => !textures.has(entry.mesh)).map(entry => entry.mesh), objects)
           : 'a shape in it is of a kind the graphics card does not draw');
         return null;
-      }
-      // Each distinct stack of deformers, in the order they bend.
-      const stacks: string[] = [], warps: SDFDeformation[][] = [], warpOf = new Map<THREE.Mesh, number>();
-      for (const entry of group) {
-        const stack = deformationDescriptor(entry.mesh, objects);
-        if (!stack?.length) continue;
-        const key = stack.map(deformation => deformation.id).join(' ');
-        if (!stacks.includes(key)) { stacks.push(key); warps.push(stack); }
-        warpOf.set(entry.mesh, stacks.indexOf(key));
       }
       // One stack bending the finished surface: the group blends at rest, then bends.
       const bentWhole = warps.length === 1 && group.every(entry => whole.has(entry.mesh) && warpOf.get(entry.mesh) === 0);
