@@ -324,6 +324,20 @@ fn smooth_min(a: f32, b: f32, k: f32) -> (f32, bool) {
     (b + (a - b) * h - k * h * (1. - h), h >= 0.5)
 }
 
+/// Two pieces of one Slice joined (scope.rs): the lesser of them, with no
+/// blend. Where both read exactly nothing the join is just inside: on the cut
+/// face of two pieces in place each reads 0, which the mesher counts as
+/// outside, and the form was solid there before it was sliced.
+fn apart_min(a: f32, b: f32) -> (f32, bool) {
+    if a == 0. && b == 0. {
+        (-f32::MIN_POSITIVE, true)
+    } else if a <= b {
+        (a, true)
+    } else {
+        (b, false)
+    }
+}
+
 /// The larger of `a` and `b` with their corner rounded to radius `r` (a
 /// smooth cut of a shell, scope.rs): the distance to the rounded corner,
 /// exact where the two are distances to planes at right angles. It is
@@ -564,9 +578,11 @@ fn folded_field_sparse(
 
 /// `field` with grouped cutters (see scope.rs): each group's members blend
 /// first, an inner group as one member carrying the largest blend inside it,
-/// then the group's own operators cut them in `field`'s order. Smooth min and
-/// max still mix gradients with weights summing to one, so the field keeps
-/// the Lipschitz bound `mesh_with` relies on.
+/// then the group's own operators cut them in `field`'s order. The pieces of
+/// one Slice (a group that is `apart`) join with no blend instead
+/// (`apart_min`), and carry their largest blend as any group does. Smooth min
+/// and max still mix gradients with weights summing to one, so the field
+/// keeps the Lipschitz bound `mesh_with` relies on.
 #[cfg(test)]
 fn scoped_field(objects: &[Primitive], tree: &crate::scope::Tree, point: Point) -> (f32, usize) {
     scoped_field_with(objects, tree, None, &|i| objects[i].distance(point))
@@ -613,7 +629,11 @@ fn scoped_group(
             None => next,
             Some((distance, owner, blend)) => {
                 let blend = blend.max(next.2);
-                let (value, previous_wins) = smooth_min(distance, next.0, blend);
+                let (value, previous_wins) = if group.apart {
+                    apart_min(distance, next.0)
+                } else {
+                    smooth_min(distance, next.0, blend)
+                };
                 (value, if previous_wins { owner } else { next.1 }, blend)
             }
         });
@@ -2393,7 +2413,9 @@ const PREVIEW_DEPTH: usize = 8;
 /// becomes max(v, -v - wall)). This is
 /// `field_with` without a group tree and `scoped_group` with one, step for
 /// step, so running it gives the same values and owners. None when the
-/// groups nest deeper than the shader's stack.
+/// groups nest deeper than the shader's stack, and for a form that holds the
+/// pieces of a Slice (scope.rs), which join with no blend: the program has no
+/// step for that, so such a form is drawn from its mesh.
 fn preview_program(
     objects: &[Primitive],
     assemblies: &[crate::scope::Assembly],
@@ -2468,6 +2490,9 @@ fn preview_program(
                     }
                 }
                 Some(())
+            }
+            if tree.groups.iter().any(|group| group.apart) {
+                return None;
             }
             emit(objects, &tree, 0, 1, &mut program)?;
         }
@@ -3948,6 +3973,239 @@ mod tests {
             blend: 0.15,
         };
         mesh_both(&shelled, [-1.2, -1.2, -1.2, 1.2, 1.2, 1.2], 0.04, &[shell]);
+        // A blended ball sliced in two (each half the ball with a hard box
+        // of its own, the two boxes either side of one plane), the halves
+        // marked as one Slice's pieces, and two more balls blending into them.
+        let mut ball = primitive(0);
+        ball.blend = 0.3;
+        // (A box four times the size, 2.31 from its middle to a face: its
+        // near face at x = 0.03, from either side.)
+        let half = 4. / 3.0_f32.sqrt();
+        let mut one = translated(primitive(4), 0.03 + half, 4.);
+        one.operation = 3;
+        let mut other = translated(primitive(4), 0.03 - half, 4.);
+        other.operation = 3;
+        let mut near = translated(primitive(0), 0.7, 0.45);
+        near.blend = 0.1;
+        let mut far = translated(primitive(0), -0.8, 0.4);
+        far.blend = 0.5;
+        let sliced = [
+            scoped(ball, 3),
+            scoped(ball, 5),
+            near,
+            far,
+            scoped(one, 2),
+            scoped(other, 4),
+        ];
+        assert!(sliced.len() >= PLAN_SHAPES, "enough shapes to plan");
+        let pieces = crate::scope::Assembly {
+            bit: 1,
+            scope: 0,
+            operation: crate::scope::APART,
+            blend: 0.,
+        };
+        mesh_both(&sliced, [-1.4, -1.2, -1.2, 1.4, 1.2, 1.2], 0.04, &[pieces]);
+    }
+
+    #[test]
+    fn the_pieces_of_a_slice_join_with_no_blend_and_blend_with_every_other_shape_as_one() {
+        // Piece one: shape 0 (blend 0.3) with its hard cutter 4. Piece two:
+        // shape 1 (blend 0.2) with its hard cutter 5. Shapes 2 (blend 0.1)
+        // and 3 (blend 0.5) are other shapes. The pieces are bit 1, each
+        // piece's own group bits 2 and 4. Worked out here once more in plain
+        // arithmetic, from distances given as numbers.
+        let shape = |blend: f32, operation: u32, scope: u32| {
+            let mut p = primitive(0);
+            (p.blend, p.operation, p.scope) = (blend, operation, scope);
+            p
+        };
+        let objects = [
+            shape(0.3, 0, 3),
+            shape(0.2, 0, 5),
+            shape(0.1, 0, 0),
+            shape(0.5, 0, 0),
+            shape(0., 3, 2),
+            shape(0., 3, 4),
+        ];
+        let pieces = crate::scope::Assembly {
+            bit: 1,
+            scope: 0,
+            operation: crate::scope::APART,
+            blend: 0.,
+        };
+        let operands: Vec<(bool, u32)> = objects
+            .iter()
+            .map(|o| (o.operation == 0, o.scope))
+            .collect();
+        let tree = crate::scope::build(&operands, &[pieces]).unwrap();
+        let blended = |a: f32, b: f32, k: f32| -> f32 {
+            if k <= 0. || (a - b).abs() >= k {
+                return if a <= b { a } else { b };
+            }
+            let h = (0.5 + 0.5 * (b - a) / k).clamp(0., 1.);
+            b + (a - b) * h - k * h * (1. - h)
+        };
+        let expected = |d: &[f32; 6]| -> f32 {
+            // Each piece: its shape less its cutter, with no blend.
+            let one = if d[0] >= -d[4] { d[0] } else { -d[4] };
+            let two = if d[1] >= -d[5] { d[1] } else { -d[5] };
+            // Joined with no blend; just inside where both read nothing.
+            let joined = if one == 0. && two == 0. {
+                -f32::MIN_POSITIVE
+            } else if one <= two {
+                one
+            } else {
+                two
+            };
+            // Then as one member, with the largest blend inside it (0.3),
+            // where the first piece stands: before the two other shapes.
+            let with_third = blended(joined, d[2], 0.3);
+            blended(with_third, d[3], 0.5)
+        };
+        let mut rng = Rng(23);
+        let (mut blends, mut joins, mut zeros) = (0, 0, 0);
+        for round in 0..4000 {
+            let mut d = [0f32; 6];
+            for value in &mut d {
+                *value = rng.range(-0.6, 0.6);
+            }
+            // Some samples on a cut face: both cutters read nothing there,
+            // and inside the form both pieces do.
+            if round % 5 == 0 {
+                (d[4], d[5]) = (0., 0.);
+                (d[0], d[1]) = (-d[0].abs(), -d[1].abs());
+            }
+            let (value, _) = scoped_field_with(&objects, &tree, None, &|i| d[i]);
+            assert_eq!(value.to_bits(), expected(&d).to_bits(), "at {d:?}");
+            let one = d[0].max(-d[4]);
+            let two = d[1].max(-d[5]);
+            if (one - two).abs() < 0.2 && one.min(two) < d[2] - 0.3 && one.min(two) < d[3] - 0.5 {
+                // The two pieces within a blend of each other and nothing
+                // else near: the plain lesser, where a blend would dip below.
+                assert_eq!(
+                    value,
+                    one.min(two).min(if one == 0. && two == 0. {
+                        -f32::MIN_POSITIVE
+                    } else {
+                        f32::INFINITY
+                    })
+                );
+                joins += 1;
+            }
+            if one == 0. && two == 0. {
+                zeros += 1;
+            }
+            if (value - one.min(two).min(d[2]).min(d[3])).abs() > 1e-4 {
+                blends += 1;
+            }
+        }
+        assert!(
+            joins > 20,
+            "pieces met within a blend of each other ({joins})"
+        );
+        assert!(zeros > 500, "samples lay on a cut face ({zeros})");
+        assert!(blends > 500, "and the other shapes blended in ({blends})");
+        // On the cut face inside the form the join is just inside, not 0.
+        let (on_cut, _) =
+            scoped_field_with(&objects, &tree, None, &|i| [-0.4, -0.4, 2., 2., 0., 0.][i]);
+        assert_eq!(on_cut.to_bits(), (-f32::MIN_POSITIVE).to_bits());
+        assert!(on_cut < 0.);
+        // Without the mark the same shapes blend at the cut: a welt.
+        let unmarked = crate::scope::build(&operands, &[]).unwrap();
+        let (welt, _) = scoped_field_with(&objects, &unmarked, None, &|i| {
+            [-0.4, -0.4, 2., 2., 0., 0.][i]
+        });
+        close(welt, -0.3 / 4.);
+    }
+
+    #[test]
+    fn block_plans_hold_for_the_pieces_of_a_slice() {
+        // As `block_plans_leave_out_only_shapes_that_change_nothing`, for
+        // forms that hold a Slice's pieces: two pieces of several shapes with
+        // a hard cutter each (bits 2 and 4) and a third of one shape alone,
+        // all pieces of one Slice (bit 1), among other solids and cutters.
+        let mut rng = Rng(31);
+        let (mut skipped, mut narrowed) = (0, 0);
+        for scene in 0..60 {
+            let mut objects = Vec::new();
+            for _ in 0..3 {
+                objects.push(scoped(random_shape(&mut rng, 0), 3));
+            }
+            objects.push(scoped(random_shape(&mut rng, 3), 2));
+            for _ in 0..3 {
+                objects.push(scoped(random_shape(&mut rng, 0), 5));
+            }
+            objects.push(scoped(random_shape(&mut rng, 3), 4));
+            objects.push(scoped(random_shape(&mut rng, 0), 1));
+            for _ in 0..3 {
+                objects.push(random_shape(&mut rng, 0));
+            }
+            objects.push(random_shape(&mut rng, 1));
+            let operands: Vec<(bool, u32)> = objects
+                .iter()
+                .map(|o| (o.operation == 0, o.scope))
+                .collect();
+            let pieces = crate::scope::Assembly {
+                bit: 1,
+                scope: 0,
+                operation: crate::scope::APART,
+                blend: 0.,
+            };
+            // Every third scene: a shell round all the pieces instead (bit 8).
+            let rows = if scene % 3 == 2 {
+                for object in objects.iter_mut().filter(|o| o.scope & 1 != 0) {
+                    object.scope |= 8;
+                }
+                vec![
+                    pieces,
+                    crate::scope::Assembly {
+                        bit: 8,
+                        scope: 0,
+                        operation: crate::scope::SHELL,
+                        blend: rng.range(0.05, 0.3),
+                    },
+                ]
+            } else {
+                vec![pieces]
+            };
+            let operands = if scene % 3 == 2 {
+                objects
+                    .iter()
+                    .map(|o| (o.operation == 0, o.scope))
+                    .collect()
+            } else {
+                operands
+            };
+            let tree = crate::scope::build(&operands, &rows).unwrap();
+            assert!(tree.groups.iter().any(|group| group.apart));
+            let (left, more) = check_plans(&objects, Some(&tree), &mut rng);
+            (skipped, narrowed) = (skipped + left, narrowed + more);
+        }
+        assert!(
+            skipped > 500,
+            "plans leave shapes out often enough to matter ({skipped})"
+        );
+        assert!(
+            narrowed > 500,
+            "plans within plans leave more out often enough to matter ({narrowed})"
+        );
+    }
+
+    #[test]
+    fn a_form_that_holds_the_pieces_of_a_slice_has_no_preview_program() {
+        let objects = [
+            scoped(primitive(0), 1),
+            scoped(translated(primitive(0), 0.5, 1.), 1),
+            primitive(0),
+        ];
+        let pieces = crate::scope::Assembly {
+            bit: 1,
+            scope: 0,
+            operation: crate::scope::APART,
+            blend: 0.,
+        };
+        assert!(preview_program(&objects, &[pieces]).is_none());
+        assert!(preview_program(&objects, &[]).is_some());
     }
 
     #[test]

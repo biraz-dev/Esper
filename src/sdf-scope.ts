@@ -26,9 +26,23 @@ import { passMemo } from './update-pass';
 // its shells: a cutter parented to it, or one outside that reaches it,
 // opens its wall.
 //
+// Sliced pieces. A Slice marks its two pieces as belonging together
+// (`sliceId` on each piece's top object, main-tools.ts), and pieces that
+// share a mark never blend with each other: they join plainly, the lesser of
+// them (rust/src/scope.rs), while each still blends with every other shape.
+// Two pieces or more of one Slice that stand in the same group are a set: a
+// group around them, under a made-up id (`sliced …`, no object's), just
+// outside each piece's own id in its shapes' paths. A piece is named there
+// by its own id where it is a group already (it has a cutter beneath it, is
+// a Shell, has a wall of its own), otherwise by a made-up one (`piece …`).
+// A piece alone (its other side hidden, deleted, or in another group that
+// counts) is no set and adds nothing: its shapes' paths are exactly what
+// they were, and so is everything made from them. A mark on a cutter or on a
+// group that cuts means nothing.
+//
 // A job's descriptors carry group paths (`groups`): for a cutter its group's
 // id, for an additive SDF the ids of every group it sits in (cutters' groups,
-// assemblies and shells), outermost first. An SDF inside assemblies also
+// assemblies, shells and sliced pieces' sets), outermost first. An SDF inside assemblies also
 // carries them (`assemblies`, outermost first), and one inside shells those
 // (`shells`). Each evaluation turns these into the bit masks and rows Rust
 // reads (rust/src/scope.rs) with sdfScopeEncode.
@@ -207,10 +221,43 @@ export function sdfAssemblyScope(object: THREE.Object3D, hierarchy: THREE.Object
   return lookup([], hierarchy).groupOf(object);
 }
 
+/** How a path names a set of sliced pieces, and a piece that is a group only by its mark (neither is any object's id). */
+const SLICED_SET = 'sliced ', SLICED_PIECE = 'piece ';
+
+/** Whether `object` is a piece of a Slice: it carries a Slice's mark and does not cut. */
+function isSlicedPiece(object: THREE.Object3D): boolean {
+  return typeof object.userData.sliceId === 'string' && !isSDFOperator(object) && !isCuttingNull(object);
+}
+
+/** The sets of sliced pieces among `models`: for each piece of one (a marked
+ * object that holds a shape here), its set's id. A set is the pieces of one
+ * Slice that stand in the same group: the nearest object above each that is
+ * a group in `roots` or a piece itself, or the scene. Pieces in different
+ * such groups are never one set, and a piece alone is in none. Null where
+ * there is no set (nearly every scene). */
+function slicedSets(models: THREE.Mesh[], hierarchy: THREE.Object3D[], ancestors: (object: THREE.Object3D) => THREE.Object3D[], roots: Set<string>) {
+  const marked = (object: THREE.Object3D) => typeof object.userData.sliceId === 'string';
+  if (!passMemo('scope-marks', hierarchy, () => hierarchy.some(marked)) && !models.some(marked)) return null;
+  const setOf = new Map<THREE.Object3D, string>(), count = new Map<string, number>();
+  for (const mesh of models) {
+    if (isSDFOperator(mesh)) continue;
+    const chain = [mesh, ...ancestors(mesh)];
+    chain.forEach((node, i) => {
+      if (!isSlicedPiece(node) || setOf.has(node)) return;
+      const within = chain.slice(i + 1).find(above => roots.has(above.uuid) || isSlicedPiece(above));
+      const id = `${SLICED_SET}${node.userData.sliceId} in ${within?.uuid ?? 'the scene'}`;
+      setOf.set(node, id); count.set(id, (count.get(id) ?? 0) + 1);
+    });
+  }
+  for (const [node, id] of setOf) if (count.get(id)! < 2) setOf.delete(node);
+  return setOf.size ? setOf : null;
+}
+
 /**
  * Group paths for `models` (the SDFs evaluated together); `hierarchy` holds
  * every scene object, for parents that are not SDFs (a locator, say). Only
- * meshes with a path are in the result. Group ids are uuids.
+ * meshes with a path are in the result. Group ids are uuids, but for the
+ * sets of sliced pieces and the pieces that are groups only by their mark.
  */
 export function sdfScopeGroups(models: THREE.Mesh[], hierarchy: THREE.Object3D[]): Map<THREE.Mesh, string[]> {
   const { groupOf, ancestors } = lookup(models, hierarchy);
@@ -226,11 +273,18 @@ export function sdfScopeGroups(models: THREE.Mesh[], hierarchy: THREE.Object3D[]
     if (assembly.scope) roots.add(assembly.scope);
   }
   for (const above of sdfShells(models, hierarchy).values()) for (const shell of above) roots.add(shell.id);
-  if (!roots.size) return result;
+  // Sliced pieces that are a set here: each a group, and its set a group just outside it.
+  const sets = slicedSets(models, hierarchy, ancestors, roots);
+  if (!roots.size && !sets) return result;
   for (const mesh of models) {
     if (isSDFOperator(mesh)) continue;
-    const path = [mesh, ...ancestors(mesh)].filter(node => roots.has(node.uuid)).map(node => node.uuid).reverse();
-    if (path.length) result.set(mesh, path);
+    const path: string[] = [];
+    for (const node of [mesh, ...ancestors(mesh)]) {
+      const set = sets?.get(node);
+      if (roots.has(node.uuid)) path.push(node.uuid); else if (set) path.push(SLICED_PIECE + node.uuid);
+      if (set) path.push(set);
+    }
+    if (path.length) result.set(mesh, path.reverse());
   }
   return result;
 }
@@ -255,20 +309,34 @@ export function sdfAssemblyReaches(scope: string | null, additive: readonly stri
  * member here gets a bit no shape has: it cuts nothing. An assembly without
  * members, or scoped to a group without any, is left out: it cuts nothing
  * here; so is a shell without members. Ungrouped cutters and shapes get 0.
+ *
+ * Sliced pieces (see the top of the file). A set with two pieces or more
+ * among the entries gets a bit and a row (bit, 0, 5, 0): its members join
+ * with no blend. A piece of such a set that holds two shapes or more here,
+ * and is not a group already by a cutter, an assembly or a shell named here,
+ * gets one too (bit, 0, 6, 0), which only keeps its shapes together: they
+ * blend with each other first. A set with fewer than two pieces here gets
+ * nothing, and its made-up ids are passed over as if they were not in the
+ * paths: the masks and rows are exactly those of the same shapes unmarked.
  */
 export function sdfScopeEncode(entries: { groups?: readonly string[]; operator: boolean; assemblies?: readonly SDFAssembly[]; shells?: readonly SDFShell[] }[]) {
+  const sliced = slicedHere(entries);
+  const paths = sliced ? sliced.paths : entries.map(entry => entry.groups);
   const depth = new Map<string, number>(), named = new Map<string, SDFAssembly>(), shelled = new Map<string, SDFShell>();
-  for (const entry of entries) {
-    if (!entry.operator) entry.groups?.forEach((id, i) => { if (!depth.has(id)) depth.set(id, i); });
+  entries.forEach((entry, at) => {
+    if (!entry.operator) paths[at]?.forEach((id, i) => { if (!depth.has(id)) depth.set(id, i); });
     for (const assembly of entry.assemblies ?? []) named.set(assembly.id, assembly);
     for (const shell of entry.shells ?? []) shelled.set(shell.id, shell);
-  }
+  });
   const live = [...named.values()].filter(assembly => depth.has(assembly.id) && (assembly.scope === null || depth.has(assembly.scope)))
     .sort((a, b) => collator.compare(a.id, b.id));
   const shells = [...shelled.values()].filter(shell => depth.has(shell.id)).sort((a, b) => collator.compare(a.id, b.id));
   const groups = [...new Set([...entries.flatMap(entry => entry.operator && entry.groups?.length ? [entry.groups[0]] : []),
     ...live.flatMap(assembly => assembly.scope === null ? [assembly.id] : [assembly.id, assembly.scope]),
     ...shells.map(shell => shell.id)])];
+  // (A piece that is a group already needs no row of its own.)
+  const pieces = sliced ? sliced.pieces.filter(id => !groups.includes(id)) : [];
+  if (sliced) groups.push(...sliced.sets, ...pieces);
   const used = groups.filter(id => depth.has(id))
     .sort((a, b) => depth.get(a)! - depth.get(b)! || collator.compare(a, b));
   const nobody = used.length < groups.length ? 2 ** used.length : 0;
@@ -276,13 +344,42 @@ export function sdfScopeEncode(entries: { groups?: readonly string[]; operator: 
     throw new Error(`At most ${MAX_SDF_SCOPES} groups with their own cutters can meet in one connected SDF shape (this one has ${used.length}). Ungroup some cutters or move the groups apart.`);
   }
   const bits = new Map(used.map((id, i) => [id, 2 ** i]));
-  const masks = entries.map(entry => entry.operator
+  const masks = entries.map((entry, at) => entry.operator
     ? entry.groups?.length ? bits.get(entry.groups[0]) ?? nobody : 0
-    : (entry.groups ?? []).reduce((mask, id) => mask | (bits.get(id) ?? 0), 0));
+    : (paths[at] ?? []).reduce((mask, id) => mask | (bits.get(id) ?? 0), 0));
   const rows = live.map(assembly => [bits.get(assembly.id)!, assembly.scope === null ? 0 : bits.get(assembly.scope)!,
     assembly.operation === 'intersect' ? 2 : assembly.hardCut ? 3 : 1, assembly.blend]);
   for (const shell of shells) rows.push([bits.get(shell.id)!, 0, 4, shell.wall]);
+  if (sliced) {
+    for (const id of sliced.sets) rows.push([bits.get(id)!, 0, 5, 0]);
+    for (const id of pieces) rows.push([bits.get(id)!, 0, 6, 0]);
+  }
   return { masks, assemblies: rows };
+}
+
+/** The sliced pieces of one evaluation: the sets with two pieces or more
+ * among its shapes, the pieces of those that hold two shapes or more (each
+ * list in the order of its ids), and every shape's path without the made-up
+ * ids that mean nothing here (a set with fewer than two pieces, a piece that
+ * is a group only by its mark and needs no group). Null where no path names
+ * a set. */
+function slicedHere(entries: { groups?: readonly string[]; operator: boolean }[]) {
+  if (!entries.some(entry => !entry.operator && entry.groups?.some(id => id.startsWith(SLICED_SET)))) return null;
+  // Each set's pieces (the id just inside it in a path), and how many shapes each piece holds.
+  const members = new Map<string, Set<string>>(), held = new Map<string, number>();
+  for (const entry of entries) if (!entry.operator) entry.groups?.forEach((id, i) => {
+    if (!id.startsWith(SLICED_SET)) return;
+    const piece = entry.groups![i + 1];
+    if (piece === undefined) return;
+    if (!members.has(id)) members.set(id, new Set());
+    members.get(id)!.add(piece); held.set(piece, (held.get(piece) ?? 0) + 1);
+  });
+  const sets = [...members].filter(([, pieces]) => pieces.size > 1).map(([id]) => id).sort(collator.compare);
+  const pieces = [...new Set(sets.flatMap(id => [...members.get(id)!]))].filter(id => held.get(id)! > 1).sort(collator.compare);
+  const kept = new Set([...sets, ...pieces]);
+  const paths = entries.map(entry => entry.operator ? entry.groups
+    : entry.groups?.filter(id => !(id.startsWith(SLICED_SET) || id.startsWith(SLICED_PIECE)) || kept.has(id)));
+  return { sets, pieces, paths };
 }
 
 /** sdfScopeEncode's masks alone. */
