@@ -1514,7 +1514,7 @@ impl<'a, 'b> Build<'a, 'b> {
             (Some((index, _)), None) => Some(index),
             _ => None,
         };
-        triangulate_with(
+        triangulate_held(
             &|point| self.evaluate(point),
             &|point| single.unwrap_or_else(|| self.evaluate(point).1),
             self.bounds,
@@ -1526,7 +1526,16 @@ impl<'a, 'b> Build<'a, 'b> {
             true,
             true,
             false,
+            self.holds_pieces(),
         )
+    }
+
+    /// Whether this form holds the pieces of a Slice joined with no blend
+    /// (see `triangulate_held`).
+    fn holds_pieces(&self) -> bool {
+        self.tree
+            .as_ref()
+            .is_some_and(|tree| tree.groups.iter().any(|group| group.apart))
     }
 
     /// The lattice as sharpening reads it.
@@ -1550,7 +1559,16 @@ impl<'a, 'b> Build<'a, 'b> {
         cut: None,
         // (The export's care is for stored volumes: sharp.rs `Options::export`.)
         export: false,
+        apart: false,
     };
+
+    /// `SHARP`, and whether this form holds the pieces of a Slice.
+    fn sharp_options(&self) -> crate::sharp::Options<'static> {
+        crate::sharp::Options {
+            apart: self.holds_pieces(),
+            ..Self::SHARP
+        }
+    }
 
     /// The exact field as sharpening reads it: never an estimate.
     fn sharp_field(&self, p: [f64; 3]) -> (f64, bool) {
@@ -1567,7 +1585,7 @@ impl<'a, 'b> Build<'a, 'b> {
             output,
             &self.sharp_cells(),
             &|p| self.sharp_field(p),
-            Self::SHARP,
+            self.sharp_options(),
             known,
         );
     }
@@ -1578,7 +1596,7 @@ impl<'a, 'b> Build<'a, 'b> {
             input,
             &self.sharp_cells(),
             &|p| self.sharp_field(p),
-            Self::SHARP,
+            self.sharp_options(),
             known,
         )
     }
@@ -1590,7 +1608,7 @@ impl<'a, 'b> Build<'a, 'b> {
             triangles,
             &self.sharp_cells(),
             &|p| self.sharp_field(p),
-            Self::SHARP,
+            self.sharp_options(),
             layers,
         )
     }
@@ -1875,6 +1893,59 @@ fn triangulate_with(
     normals: bool,
     cut: bool,
 ) -> Option<Vec<f32>> {
+    triangulate_held(
+        sample, owner, bounds, cells, samples, max_floats, lattice, own, exact, normals, cut, false,
+    )
+}
+
+/// How far to step past a sheet of nothing between two pieces of a Line slice
+/// (see `triangulate_held`), in the form's own frame, where its size is about
+/// one: ten times the widest such sheet (a Line slice's boxes are several
+/// times the form's size, and each reads nothing over a slab a few steps of
+/// single precision thick there).
+pub(crate) const SHEET: f32 = 5e-5;
+
+// `triangulate_with`, and with `pieces` the care a form needs that holds the
+// pieces of a Slice (an exact field's only). Two pieces in place read nothing
+// all over the face they share, inside the form: a sheet of zeros (just
+// inside, `apart_min`) with small values either side of it. Outside the form
+// and on its surface the field is the form's own, to the bit. Three things
+// went wrong beside the cut line, and left dents along it up to a cell deep,
+// or the mesh open:
+// - The search for a vertex along a lattice edge stopped on the sheet, taking
+//   its nothing for the surface, or ran out of turns beside it. With `pieces`
+//   a vertex found is asked whether the field just outward of it along the
+//   edge reads outside; if not, or if none was found, the edge is halved by
+//   sign alone until the place where the field changes sign is known: only
+//   the surface changes it. A Line slice's two boxes are each worked out in
+//   their own frame and can leave a sheet of nothing between the pieces, a
+//   millionth of the form's size thick or less: where the field just outward
+//   of the place found (`SHEET` on, or a thousandth of the edge) reads
+//   inside again, that sheet was found and not the surface, and the search
+//   goes on beyond it. The mesher could never show so thin a gap; it only
+//   left a dent where it met one. A sample or a place along an edge that
+//   falls in the sheet counts as inside (see `in_a_sheet` below).
+// - A normal read a sample inside, where the sheet is nearer than the
+//   surface. With `pieces` each axis is read on its outward side.
+// - A vertex keeps a hundred-thousandth of its edge away from the sample
+//   inside (see below).
+// Sharpening takes the same care (sharp.rs `Options::apart`). Everything
+// else, and every form with no such pieces, is as it was.
+#[allow(clippy::too_many_arguments)]
+fn triangulate_held(
+    sample: &impl Fn(Point) -> (f32, usize),
+    owner: &impl Fn(Point) -> usize,
+    bounds: [f32; 6],
+    cells: [usize; 3],
+    samples: &[f32],
+    max_floats: usize,
+    lattice: Option<Lattice>,
+    own: [[usize; 2]; 3],
+    exact: bool,
+    normals: bool,
+    cut: bool,
+    pieces: bool,
+) -> Option<Vec<f32>> {
     if samples.iter().all(|value| *value < 0.) || samples.iter().all(|value| *value >= 0.) {
         return Some(Vec::new());
     }
@@ -1891,6 +1962,51 @@ fn triangulate_with(
         }
     };
     let index = |x: usize, y: usize, z: usize| (z * dims[1] + y) * dims[0] + x;
+    // With `pieces`, whether a place that reads outside by next to nothing
+    // lies in the sheet of nothing a Line slice's two boxes can leave between
+    // its pieces (see above): the field reads inside a little way (`SHEET`,
+    // or a thousandth of a step) to either side of it along an axis. Such a
+    // place counts as inside, as a place on a Circle's or a Poly's cut does.
+    let reach = SHEET.max(spacing.iter().copied().fold(f32::INFINITY, f32::min) * 1e-3);
+    let in_a_sheet = |at: Point, value: f32| {
+        (0. ..=reach).contains(&value)
+            && (0..3).any(|axis| {
+                [-reach, reach].iter().all(|&by| {
+                    let mut beside = at;
+                    beside[axis] += by;
+                    let f = sample(beside).0;
+                    f.is_finite() && f < 0.
+                })
+            })
+    };
+    // A sample in the sheet is given as just inside, or the mesher would
+    // draw a pit down to it from the surface. The samples are copied only
+    // when one is found.
+    let mut mended: Vec<f32> = Vec::new();
+    if exact && pieces {
+        for (i, &value) in samples.iter().enumerate() {
+            if !(0. ..=reach).contains(&value) {
+                continue;
+            }
+            let at = point(
+                i % dims[0],
+                (i / dims[0]) % dims[1],
+                i / (dims[0] * dims[1]),
+            );
+            if in_a_sheet(at, value) {
+                if mended.is_empty() {
+                    mended.try_reserve_exact(samples.len()).ok()?;
+                    mended.extend_from_slice(samples);
+                }
+                mended[i] = -f32::MIN_POSITIVE;
+            }
+        }
+    }
+    let samples = if mended.is_empty() {
+        samples
+    } else {
+        &mended[..]
+    };
     // Six tetrahedra share the same body diagonal. Neighboring cube faces use
     // identical diagonals, avoiding the ambiguous cases of marching cubes.
     const CORNERS: [[usize; 3]; 8] = [
@@ -2020,11 +2136,11 @@ fn triangulate_with(
                     // The field's value at the vertex, when the search below
                     // ends on it.
                     let mut at_root: Option<f32> = None;
+                    let (mut lo, mut hi) = (0f32, 1f32);
                     if exact {
                         // The true zero along the edge, by false position
                         // (Illinois): linear interpolation can put a vertex
                         // near a crease onto the wrong face entirely.
-                        let (mut lo, mut hi) = (0f32, 1f32);
                         let (mut fa, mut fb) = (distances[a], distances[b]);
                         let tolerance =
                             spacing.iter().copied().fold(f32::INFINITY, f32::min) * 1e-5;
@@ -2056,6 +2172,93 @@ fn triangulate_with(
                             }
                         }
                     }
+                    if exact && pieces {
+                        // (See `triangulate_held`.) `lo` is on the first
+                        // sample's side of the surface and `hi` on the
+                        // other's, as the search above left them.
+                        let inside = distances[a] < 0.;
+                        // Inside the form: the field says so, or the place
+                        // lies in a sheet of nothing between two pieces.
+                        let within =
+                            |at: Point, f: f32| f.is_finite() && (f < 0. || in_a_sheet(at, f));
+                        let reads_inside = |t: f32| within(along(t), sample(along(t)).0);
+                        // A little way on towards the outside sample: past
+                        // any such sheet the edge crosses.
+                        let length = (0..3)
+                            .map(|axis| (positions[b][axis] - positions[a][axis]).powi(2))
+                            .sum::<f32>()
+                            .sqrt();
+                        let hop = (SHEET / length).clamp(1e-3, 0.25);
+                        let outward = |t: f32| {
+                            if inside {
+                                (t + hop).min(1.)
+                            } else {
+                                (t - hop).max(0.)
+                            }
+                        };
+                        let found = at_root.is_some_and(|f| !(f >= 0. && in_a_sheet(along(t), f)))
+                            && !reads_inside(outward(t));
+                        if !found {
+                            let here = sample(along(t)).0;
+                            if here.is_finite() {
+                                if within(along(t), here) == inside {
+                                    lo = lo.max(t);
+                                } else {
+                                    hi = hi.min(t);
+                                }
+                            }
+                            // Three times at most: see the sheet of nothing
+                            // in `triangulate_held`.
+                            for _ in 0..3 {
+                                for _ in 0..24 {
+                                    if hi - lo < 1e-6 {
+                                        break;
+                                    }
+                                    let middle = (lo + hi) / 2.;
+                                    let f = sample(along(middle)).0;
+                                    if !f.is_finite() {
+                                        break;
+                                    }
+                                    if within(along(middle), f) == inside {
+                                        lo = middle;
+                                    } else {
+                                        hi = middle;
+                                    }
+                                }
+                                // The outside end of what is left.
+                                t = if inside { hi } else { lo };
+                                let beyond = outward(t);
+                                if beyond == t || !reads_inside(beyond) {
+                                    break;
+                                }
+                                (lo, hi) = if inside { (beyond, 1.) } else { (0., beyond) };
+                            }
+                            let f = sample(along(t)).0;
+                            at_root = f.is_finite().then_some(f);
+                        }
+                    }
+                    // With `pieces`, a vertex keeps a hundred-thousandth of
+                    // its edge away from the sample inside. A sample on the
+                    // shared face that lies on the surface too reads just
+                    // inside, not nothing, so no tie is settled for it (see
+                    // `tied_sample`): the vertices of the edges it ends on
+                    // would differ only in their last bits, the triangles
+                    // between them have no area and are dropped, and the
+                    // mesh is left open. (A vertex may still lie on the
+                    // sample outside to the bit, as on a flat face laid on
+                    // the samples.)
+                    if exact && pieces {
+                        let kept = if distances[a] < 0. {
+                            t.max(1e-5)
+                        } else {
+                            t.min(1. - 1e-5)
+                        };
+                        if kept != t {
+                            t = kept;
+                            let f = sample(along(t)).0;
+                            at_root = f.is_finite().then_some(f);
+                        }
+                    }
                     let position = along(t);
                     // An exact field's vertex sits on the surface with its
                     // value known: one-sided differences need three samples
@@ -2064,6 +2267,26 @@ fn triangulate_with(
                     let normal = match at_root {
                         // Left to the face's normal (see `corner`).
                         _ if !normals => [0.; 3],
+                        // (See `triangulate_held`: the sample ahead where it
+                        // lies outward, else the one behind where that does.)
+                        Some(value) if pieces => crate::axes(|axis| {
+                            let e = epsilon.max(position[axis].abs() * f32::EPSILON * 4.);
+                            let outside = |at: Point, f: f32| !(f < 0. || in_a_sheet(at, f));
+                            let mut ahead = position;
+                            ahead[axis] += e;
+                            let forward = sample(ahead).0;
+                            if outside(ahead, forward) {
+                                return (forward - value) / e;
+                            }
+                            let mut behind = position;
+                            behind[axis] -= e;
+                            let backward = sample(behind).0;
+                            if outside(behind, backward) {
+                                (value - backward) / e
+                            } else {
+                                (forward - value) / e
+                            }
+                        }),
                         Some(value) => crate::axes(|axis| {
                             let e = epsilon.max(position[axis].abs() * f32::EPSILON * 4.);
                             let mut ahead = position;
@@ -4452,6 +4675,240 @@ mod tests {
                 asked > 0 && missed * 20 <= asked,
                 "step {step}: {missed} of the {asked} exact points read were not in the table"
             );
+        }
+    }
+
+    /// A form cut in two by one box (the first piece keeps what is outside
+    /// it, a hard Subtract; the other what is inside it, the same box set to
+    /// Intersect with a hard edge), the two marked as the pieces of a Slice
+    /// and left in place: `(the form alone, the two pieces, their set)`.
+    /// The box's face lies at x = `face`, to the bit where that can be.
+    fn sliced_in_place(
+        form: Primitive<'static>,
+        face: f32,
+    ) -> ([Primitive<'static>; 4], crate::scope::Assembly) {
+        let scoped = |mut p: Primitive<'static>, scope: u32| {
+            p.scope = scope;
+            p
+        };
+        let mut cutter = primitive(10);
+        (
+            cutter.parameters[1],
+            cutter.parameters[2],
+            cutter.parameters[3],
+        ) = (1., 1., 1.);
+        let cutter = translated(cutter, face + 2., 4.);
+        let mut keeper = cutter;
+        keeper.operation = 4;
+        (
+            [
+                scoped(form, 3),
+                scoped(form, 5),
+                scoped(cutter, 2),
+                scoped(keeper, 4),
+            ],
+            crate::scope::Assembly {
+                bit: 1,
+                scope: 1,
+                operation: crate::scope::APART,
+                blend: 0.,
+            },
+        )
+    }
+
+    /// What is wrong, if anything, with the mesh of two pieces in place
+    /// (`objects`, `pieces` their set) set beside the mesh of the `form`
+    /// they were, both made the same way (`sharp`: sharpened). Held: the
+    /// mesh is closed; every corner is on the form's surface to a fiftieth
+    /// of a step; every normal faces as the form does there (unless
+    /// `turn_known`); the volume is the form's to five parts in ten
+    /// thousand. Before the mesher took this care a dent along the cut was a
+    /// third of a step deep and more, and some of these meshes were open.
+    fn off_the_form(
+        form: Primitive<'static>,
+        objects: &[Primitive<'static>],
+        pieces: crate::scope::Assembly,
+        sharp: bool,
+        turn_known: bool,
+    ) -> Option<String> {
+        let step = 0.0625;
+        let bounds = [-1.25, -1.25, -1.25, 1.25, 1.25, 1.25];
+        // How near its surface, and how true to its slope, a mesh's corners
+        // are, and where the worst of each is.
+        let off = |data: &[f32]| {
+            let (mut widest, mut turned) = (0f32, 0f32);
+            let mut worst = [[0f32; 7]; 2];
+            for vertex in data.as_chunks::<7>().0 {
+                let p = [vertex[0], vertex[1], vertex[2]];
+                let away = field(&[form], p).0.abs();
+                if away > widest {
+                    (widest, worst[0]) = (away, *vertex);
+                }
+                // (The slope a little way out, where no corner or rim of
+                // the form itself is within reach.)
+                let n = [vertex[3], vertex[4], vertex[5]];
+                let out = crate::axes(|a| p[a] + n[a] * step * 0.25);
+                let turn = (field(&[form], out).0 - step * 0.25).abs();
+                if turn > turned {
+                    (turned, worst[1]) = (turn, *vertex);
+                }
+            }
+            (widest, turned, worst)
+        };
+        let plain = mesh_with(&[form], bounds, step, sharp, &[]).unwrap();
+        let whole = verify_closed(&plain);
+        let (own, own_turned, _) = off(&plain);
+        let data = mesh_with(objects, bounds, step, sharp, &[pieces]).unwrap();
+        // (Caught, so that every case that fails is said, not the first.)
+        let closed =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| verify_closed(&data)));
+        let (widest, turned, worst) = off(&data);
+        let volume = closed.ok();
+        let fine = widest <= (own * 4.).max(step * 2e-2)
+            && (turn_known || turned <= (own_turned * 4.).max(step * 5e-3))
+            && volume.is_some_and(|volume| (volume - whole).abs() <= whole * 5e-4);
+        (!fine).then(|| {
+            format!(
+                "sharpened {sharp}: closed {}, a corner {widest:e} off the form (alone {own:e}) at {:?}, a slope {turned:e} off (alone {own_turned:e}) at {:?}, volume {volume:?} against {whole}",
+                volume.is_some(),
+                &worst[0][..3],
+                &worst[1][..6],
+            )
+        })
+    }
+
+    #[test]
+    fn two_pieces_in_place_are_meshed_as_the_form_they_were_with_no_dent_along_the_cut() {
+        // Sliced and left in place, a form must come out of the mesher as it
+        // went in, as the mesher leaves it and sharpened (`off_the_form`).
+        // The cut is laid on the mesher's own samples (x = 0.125 and x = 0
+        // are among them), a hair off them, and anywhere: the two pieces
+        // read nothing all over the face they share, and corners must not
+        // come to rest on it.
+        //
+        // What is left, and not cured here: where a cut that lies on the
+        // mesher's samples crosses the cone's rim, the rim is left less
+        // crisp for a few cells (corners a seventieth of a step off at
+        // most, three parts in ten thousand of the volume: within what is
+        // held); and, sharpened, the box cut at 0.11 has a corner on its
+        // edge beside the cut whose normal is turned towards the cut face,
+        // as it was before this care (the corner itself is on the form).
+        let mut said = Vec::new();
+        for (name, kind) in [("ball", 0), ("box", 1), ("cone", 2)] {
+            let form = primitive(kind);
+            for face in [0.125f32, 0.125 + 1e-6, 0.125 + 1e-4, 0.125 + 3e-3, 0.11, 0.] {
+                let (objects, pieces) = sliced_in_place(form, face);
+                for sharp in [false, true] {
+                    let turn_known = name == "box" && sharp && face == 0.11;
+                    if let Some(wrong) = off_the_form(form, &objects, pieces, sharp, turn_known) {
+                        said.push(format!("{name} cut at {face}, {wrong}"));
+                    }
+                }
+            }
+        }
+        assert!(said.is_empty(), "{}", said.join("\n"));
+    }
+
+    #[test]
+    fn two_pieces_with_a_sheet_of_nothing_between_them_are_meshed_as_the_form_they_were() {
+        // A Line slice cuts its two pieces with two boxes, one from either
+        // side, each worked out in its own frame: they can overlap by a few
+        // steps of single precision, and between the pieces there is then a
+        // sheet of nothing, far thinner than the mesher can show. Here the
+        // two boxes overlap by two millionths about x = `face`, on the
+        // mesher's samples and off them. The mesh must be the form's: a
+        // sample or a search that fell in the sheet used to leave a pit
+        // down to it from the surface.
+        let scoped = |mut p: Primitive<'static>, scope: u32| {
+            p.scope = scope;
+            p
+        };
+        let mut said = Vec::new();
+        for (name, kind) in [("ball", 0), ("box", 1), ("cone", 2)] {
+            let form = primitive(kind);
+            for face in [0.125f32, 0.11, 0.] {
+                let mut cutter = primitive(10);
+                (
+                    cutter.parameters[1],
+                    cutter.parameters[2],
+                    cutter.parameters[3],
+                ) = (1., 1., 1.);
+                let objects = [
+                    scoped(form, 3),
+                    scoped(form, 5),
+                    scoped(translated(cutter, face + 2. - 1e-6, 4.), 2),
+                    scoped(translated(cutter, face - 2. + 1e-6, 4.), 4),
+                ];
+                let pieces = crate::scope::Assembly {
+                    bit: 1,
+                    scope: 1,
+                    operation: crate::scope::APART,
+                    blend: 0.,
+                };
+                // (The sheet is there: on it, inside the form, the field
+                // does not read inside.)
+                let on = evaluate_with(&objects, &[pieces], [face, 0.05, 0.05]).0;
+                assert!(on >= 0., "{name}, {face}: no sheet of nothing ({on})");
+                for sharp in [false, true] {
+                    // Known, and not cured: not sharpened (as a drag's
+                    // preview is), the box with the sheet on the mesher's
+                    // samples has a corner exactly on its edge, in the
+                    // sheet, whose normal lies along the cut's. There each
+                    // axis reads along a face, so the slope is nothing, and
+                    // the millionth the sheet adds to the samples in it is
+                    // all that is left. The corner itself is on the form;
+                    // sharpened, its normal is right. (And the box cut at
+                    // 0.11, sharpened: as with one box, see the test
+                    // above.)
+                    let turn_known = name == "box" && sharp == (face == 0.11);
+                    if let Some(wrong) = off_the_form(form, &objects, pieces, sharp, turn_known) {
+                        said.push(format!("{name} cut at {face}, {wrong}"));
+                    }
+                }
+            }
+        }
+        assert!(said.is_empty(), "{}", said.join("\n"));
+    }
+
+    #[test]
+    fn two_pieces_pulled_apart_still_mesh_closed_with_their_cut_faces() {
+        // The care for pieces in place must leave pieces that are apart as
+        // they were: two closed solids, each with its flat cut face, holding
+        // the form's volume between them.
+        let step = 0.0625;
+        let form = primitive(0);
+        let whole = verify_closed(
+            &mesh_with(
+                &[form],
+                [-1.25, -1.25, -1.25, 1.25, 1.25, 1.25],
+                step,
+                true,
+                &[],
+            )
+            .unwrap(),
+        );
+        for face in [0.125f32, 0.11] {
+            let (mut objects, pieces) = sliced_in_place(form, face);
+            // The other piece and its box, moved 0.5 along x together.
+            objects[1] = translated(objects[1], 0.5, 1.);
+            objects[3] = translated(objects[3], face + 2.5, 4.);
+            let bounds = [-1.25, -1.25, -1.25, 1.75, 1.25, 1.25];
+            let data = mesh_with(&objects, bounds, step, true, &[pieces]).unwrap();
+            let volume = verify_closed(&data);
+            assert!(
+                (volume - whole).abs() <= whole * 2e-3,
+                "cut at {face}: {volume} against {whole}"
+            );
+            // Every corner on one of the two pieces' own surfaces.
+            for vertex in data.as_chunks::<7>().0 {
+                let p = [vertex[0], vertex[1], vertex[2]];
+                let one = field(&[form, objects[2]], p).0;
+                let two = field(&[objects[1], objects[3]], p).0;
+                assert!(
+                    one.abs().min(two.abs()) < step * 0.02,
+                    "cut at {face}: a corner at {p:?} is {one} and {two} from the pieces"
+                );
+            }
         }
     }
 

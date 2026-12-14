@@ -2398,6 +2398,9 @@ fn sharpen_export(
             // The care that makes an export print ready, for an export
             // alone: a settled preview is sharpened as it was before it.
             export: dynamic.plan.keeps_off_zero(),
+            // (A form with a stored volume that holds a Slice's pieces is
+            // not given that care yet: sharp.rs `Options::apart`.)
+            apart: false,
         },
         &crate::sharp::Known::default(),
     );

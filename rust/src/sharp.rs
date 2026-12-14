@@ -111,6 +111,13 @@ pub(crate) struct Options<'a> {
     /// it did before that care, so the view the owner works in neither
     /// changes nor slows down for it.
     pub(crate) export: bool,
+    /// The field holds the pieces of a Slice, joined with no blend
+    /// (sdf.rs `triangulate_held`): in place they read nothing all over the
+    /// face they share, inside the form. A zero is then searched by sign
+    /// alone, to where inside ends for good (`zero`), and a normal reads
+    /// its outward side (`normal_at`); otherwise vertices beside the cut
+    /// line are moved onto that face, into the form.
+    pub(crate) apart: bool,
 }
 
 /// Whether a crease point among the corners of triangles `around` (indices
@@ -525,18 +532,24 @@ fn edge_of(p: V3, cells: &Cells) -> Option<(V3, V3)> {
 }
 
 /// The field's zero between `a` and `b` (opposite signs), by false position
-/// with the Illinois modification; `p` when they do not bracket one.
-fn zero(field: &dyn Fn(V3) -> f64, a: V3, b: V3, p: V3) -> V3 {
+/// with the Illinois modification; `p` when they do not bracket one. With
+/// `apart` (see `Options::apart`) the place found must have the field just
+/// outward of it read outside; otherwise the edge is halved by sign alone,
+/// to the outside end of where the sign changes, and a sheet of nothing
+/// between two pieces is passed over (sdf.rs `SHEET`).
+fn zero(field: &dyn Fn(V3) -> f64, a: V3, b: V3, p: V3, apart: bool) -> V3 {
     let (mut fa, mut fb) = (field(a), field(b));
     if !(fa.is_finite() && fb.is_finite()) || (fa < 0.) == (fb < 0.) {
         return p;
     }
+    let inside = fa < 0.;
     let point = |t: f64| add(a, scale(sub(b, a), t));
     // Close enough: a ten-millionth of the edge's length off the surface.
     let tolerance = dot(sub(b, a), sub(b, a)).sqrt() * 1e-7;
     let (mut lo, mut hi) = (0f64, 1f64);
     let mut side = 0;
     let mut t = 0.5;
+    let mut found = false;
     for _ in 0..24 {
         t = lo + (hi - lo) * fa / (fa - fb);
         if !t.is_finite() {
@@ -544,6 +557,7 @@ fn zero(field: &dyn Fn(V3) -> f64, a: V3, b: V3, p: V3) -> V3 {
         }
         let f = field(point(t));
         if f.abs() <= tolerance || (hi - lo) < 1e-9 {
+            found = true;
             break;
         }
         if (f < 0.) == (fa < 0.) {
@@ -562,18 +576,68 @@ fn zero(field: &dyn Fn(V3) -> f64, a: V3, b: V3, p: V3) -> V3 {
             side = 1;
         }
     }
+    if !apart {
+        return point(t);
+    }
+    let reads_inside = |t: f64| field(point(t)) < 0.;
+    let hop = (crate::sdf::SHEET as f64 / dot(sub(b, a), sub(b, a)).sqrt()).clamp(1e-3, 0.25);
+    let outward = |t: f64| {
+        if inside {
+            (t + hop).min(1.)
+        } else {
+            (t - hop).max(0.)
+        }
+    };
+    if found && !reads_inside(outward(t)) {
+        return point(t);
+    }
+    if reads_inside(t) == inside {
+        lo = lo.max(t);
+    } else {
+        hi = hi.min(t);
+    }
+    for _ in 0..3 {
+        for _ in 0..40 {
+            if hi - lo < 1e-9 {
+                break;
+            }
+            let middle = (lo + hi) / 2.;
+            if reads_inside(middle) == inside {
+                lo = middle;
+            } else {
+                hi = middle;
+            }
+        }
+        t = if inside { hi } else { lo };
+        let beyond = outward(t);
+        if beyond == t || !reads_inside(beyond) {
+            break;
+        }
+        (lo, hi) = if inside { (beyond, 1.) } else { (0., beyond) };
+    }
     point(t)
 }
 
 /// The field's normal at `p`, by central differences a little over
-/// `epsilon` apart.
-fn normal_at(field: &dyn Fn(V3) -> f64, p: V3, epsilon: f64) -> Option<V3> {
+/// `epsilon` apart. With `apart` (see `Options::apart`) an axis whose two
+/// samples lie either side of the surface reads the outside one against
+/// the field at `p` itself: the inside one may have the shared face nearer
+/// than the surface.
+fn normal_at(field: &dyn Fn(V3) -> f64, p: V3, epsilon: f64, apart: bool) -> Option<V3> {
+    let here = if apart { field(p) } else { 0. };
     unit(crate::axes(|a| {
         let e = epsilon.max(p[a].abs() * 1e-6);
         let (mut hi, mut lo) = (p, p);
         hi[a] += e;
         lo[a] -= e;
-        (field(hi) - field(lo)) / (2. * e)
+        let (ahead, behind) = (field(hi), field(lo));
+        if apart && ahead >= 0. && behind < 0. {
+            (ahead - here) / e
+        } else if apart && behind >= 0. && ahead < 0. {
+            (here - behind) / e
+        } else {
+            (ahead - behind) / (2. * e)
+        }
     }))
 }
 
@@ -591,17 +655,18 @@ fn hermite(
     field: &dyn Fn(V3) -> f64,
     pinned: &dyn Fn(V3) -> bool,
     epsilon: f64,
+    apart: bool,
 ) -> Option<(V3, V3, bool)> {
     let mut estimate = pinned(p);
     let root = match edge_of(p, cells) {
         Some((a, b)) if !(estimate && pinned(a) && pinned(b)) => {
-            let root = zero(field, a, b, p);
+            let root = zero(field, a, b, p, apart);
             estimate = estimate && pinned(root);
             root
         }
         _ => p,
     };
-    normal_at(field, root, epsilon).and_then(|n| {
+    normal_at(field, root, epsilon, apart).and_then(|n| {
         root.iter()
             .all(|c| c.is_finite())
             .then_some((root, n, estimate))
@@ -841,6 +906,7 @@ pub(crate) fn ahead(
         probe,
         pins,
         cut: hard,
+        apart,
         ..
     } = options;
     let field_and_pin = field;
@@ -953,7 +1019,7 @@ pub(crate) fn ahead(
                 continue;
             }
             let p = [k[c] as f64, k[c + 1] as f64, k[c + 2] as f64];
-            let found = hermite(p, cells, field, &pinned, epsilon);
+            let found = hermite(p, cells, field, &pinned, epsilon, apart);
             normals.push(found.map(|(_, normal, _)| normal));
             out.extend_from_slice(&key);
             let (status, root, normal) = match found {
@@ -1187,6 +1253,7 @@ fn sharpened_holding(
         slabs,
         cut: hard,
         export,
+        apart,
     } = options;
     let cut = hard.is_some();
     let field_and_pin = field;
@@ -1504,7 +1571,7 @@ fn sharpened_holding(
     }
     drop(last_cell);
     let epsilon = min_step * 0.01;
-    let normal_of = |p: V3| normal_at(field, p, epsilon);
+    let normal_of = |p: V3| normal_at(field, p, epsilon, apart);
     // Hermite data (see `hermite`), kept by vertex the first time it is
     // asked (outer None: not yet; vertices added later read as unknown);
     // found ahead where it was (see `ahead`).
@@ -1516,7 +1583,7 @@ fn sharpened_holding(
         let p = positions[v as usize];
         let found = known
             .hermite_at(p)
-            .unwrap_or_else(|| hermite(p, cells, field, &pinned, epsilon));
+            .unwrap_or_else(|| hermite(p, cells, field, &pinned, epsilon, apart));
         if v as usize >= exact.len() {
             exact.resize(v as usize + 1, None);
         }
