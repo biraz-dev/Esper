@@ -1617,7 +1617,10 @@ test.describe(() => {
 test.use({ viewport: { width: 1024, height: 768 }, deviceScaleFactor: .25 });
 for (const [name, bend] of Object.entries(bends)) {
   comparison(`a converted mesh widened for a wide blend, then ${name}, is drawn on the GPU without losing its graphics context`, async ({ page }) => {
+    // (Each wait ends half a minute before the test's own limit at the latest, so that a slow runner is told what
+    // it was waiting for.)
     test.setTimeout(420_000);
+    const end = Date.now() + 390_000, within = most => Math.max(1_000, Math.min(most, end - Date.now()));
     await page.addInitScript(() => {
       window.esperContextLost = 0; window.esperPrograms = [];
       document.addEventListener('webglcontextlost', () => window.esperContextLost++, true);
@@ -1656,18 +1659,20 @@ for (const [name, bend] of Object.entries(bends)) {
       await edit(page, 'channel-py', 40); await edit(page, 'channel-pz', -9.3); await edit(page, 'sdf-blend', 6);
       await key(page, 'Control+a'); await key(page, 'f'); await deselect();
       await pure(page, true);
-      await expect.poll(() => view.getAttribute('data-volume-wide'), { timeout: 180_000, message: 'from its widened near texture' }).toBe('1');
+      await expect.poll(() => view.getAttribute('data-volume-wide'), { timeout: within(180_000), message: 'from its widened near texture' }).toBe('1');
       await bend(page);
       await key(page, 'Control+a'); await key(page, 'f'); await deselect();
       // (A lost context stands the display down: the shapes are drawn as meshes, main.ts standDown.)
       const drawn = async () => await page.evaluate(() => window.esperContextLost) ? 'its graphics context lost' : previews(page);
-      await expect.poll(drawn, { timeout: 120_000, message: 'drawn bent on the GPU' }).toBe('1');
-      await expect.poll(() => view.getAttribute('data-gpu-compiled'), { timeout: 600_000, message: compiled ? 'by its own program' : 'by the shader that stands in' }).toBe(compiled ? '1' : '0');
+      await expect.poll(drawn, { timeout: within(120_000), message: 'drawn bent on the GPU' }).toBe('1');
+      await expect.poll(() => view.getAttribute('data-gpu-compiled'), { timeout: within(240_000), message: compiled ? 'by its own program' : 'by the shader that stands in' }).toBe(compiled ? '1' : '0');
+      const facing = await page.locator('.view-cube-body').getAttribute('style');
       await turn(); await turn();
       await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 2000))); await idle(page);
       const programs = await page.evaluate(() => window.esperPrograms);
       const pixels = await canvas(page).evaluate(element => `${element.width}x${element.height}`);
       console.log(name, compiled ? 'compiled' : 'stand-in', pixels, JSON.stringify(programs));
+      expect(await page.locator('.view-cube-body').getAttribute('style'), 'the view turned').not.toBe(facing);
       expect(await page.evaluate(() => window.esperContextLost), `${name}, ${compiled ? 'its own program' : 'the stand-in'}: the graphics context is never lost`).toBe(0);
       expect(programs.some(record => record.wide && !record.bent), 'drawn widened before it was bent').toBe(true);
       expect(programs.some(record => record.bent), 'and bent').toBe(true);
