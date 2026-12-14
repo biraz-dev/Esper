@@ -747,6 +747,32 @@ test('the worker lets go of the near texture it kept once its source is not draw
   textures.dispose();
 });
 
+// So too where the source leaves the cache (another project opened) while it is being widened: the worker keeps
+// that build when it is done, answered or not, and is told to let it go. Afresh, and widened once before (and
+// that build failing: the worker keeps the one before).
+test('the worker lets go of the near texture it kept for a source dropped from the cache while it was widened', async () => {
+  const { createVolumeTextures } = await textureCache();
+  const band = 4 * voxel, old = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
+  for (const [before, failing] of [[false, false], [true, false], [true, true]]) {
+    let worker;
+    const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()));
+    const draw = (keys, wide) => { textures.frame(); for (const key of keys) textures.get(key, key, grid, positions, .2, voxel, band, false, key === 'a1' ? wide : undefined); };
+    draw(old, before ? [6 * voxel, 0] : undefined); old.forEach((_, index) => worker.finish(index));
+    draw(old, [(before ? 12 : 6) * voxel, 0]);
+    const widening = worker.builds.length - 1;
+    assert.ok(worker.builds[widening].near, `${before}: a1 widened`);
+    draw(['b1']); draw(['b1']);
+    assert.equal(textures.state('a1', .2, voxel, band), 'wanted', `${before}: a1 dropped from the cache`);
+    const forgotten = worker.forgotten ?? 0;
+    if (failing) worker.fail(widening); else worker.finish(widening);
+    assert.equal(worker.answers.get(worker.builds[widening].id), failing ? undefined : 'drop', `${before}: not drawn`);
+    worker.finish(widening + 1);
+    for (let n = 0; n < 3; n++) draw(['b1']);
+    assert.equal((worker.forgotten ?? 0) - forgotten, 1, `${before}: let go, once`);
+    textures.dispose();
+  }
+});
+
 // Crisp edges (the converted object's tick): its textures are others of the
 // same grid, asked for under the grid's key, marked. The ones it had stand in
 // while they are built, and are there at once when the tick is taken off.

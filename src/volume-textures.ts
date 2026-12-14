@@ -116,7 +116,13 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       const found = [...entries].find(([, entry]) => entry.pending?.id === data.id);
       // (The worker keeps in this browser only textures drawn: it is told which, by their build.)
       const answer = (type: 'keep' | 'drop') => { if (data.type === 'result' && !data.stored) instance?.postMessage({ type, id: data.id }); };
-      if (!found) { answer('drop'); return; }
+      // (A widened build the worker keeps, answered or not, of a source no longer here; or the one it kept, gone
+      // from here while another of its builds was under way: let go.)
+      if (!found) {
+        answer('drop');
+        if (data.type === 'result' && data.data.near.reach || keptWide && ![...entries.values()].includes(keptWide)) { instance?.postMessage({ type: 'forget' }); keptWide = undefined; }
+        return;
+      }
       const [, entry] = found, { cap, voxel, near } = entry.pending!;
       entry.pending = undefined;
       // (A frame asked for: what stands in, plain textures held or built, is drawn or asked with the page at rest.)
