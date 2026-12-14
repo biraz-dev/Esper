@@ -445,6 +445,42 @@ test('a near texture asked to hold exact distances farther out is built once at 
   textures.dispose();
 });
 
+// Two copies of one converted mesh share its source, and so its textures; each asks on every frame drawn.
+// Where neither's ask holds the other's (one blended wide outside, one cut by a blended cutter; or a farther
+// far texture for one and a wider near one for the other), the build that follows the one under way holds
+// both (else each was built in turn and dropped for the other's, for good, and nothing reached the GPU), and
+// a build that serves an ask still standing better than what is held is drawn even while another follows it.
+// (The reviewer's, 13 December.)
+test('two copies of one source whose asks neither holds come to be drawn from one build, and a bake waiting on them is told', async () => {
+  const { createVolumeTextures } = await textureCache();
+  const band = 4 * voxel;
+  for (const [a, b] of [[{ reach: .2, near: [6 * voxel, 0] }, { reach: .2, near: [3 * voxel, 3 * voxel] }],
+    [{ reach: .5, near: [0, 0] }, { reach: .2, near: [6 * voxel, 0] }]]) {
+    let worker, ready = 0;
+    const textures = createVolumeTextures(new Uint8Array(8), () => { ready++; }, 256, () => (worker = new TextureWorker()));
+    const frame = () => { textures.frame(); return [a, b].map(({ reach, near }, i) => textures.get(`copy ${i}`, 'source', grid, positions, reach, voxel, band, false, near)); };
+    // The plain textures first, as before any blend.
+    textures.frame(); textures.get('copy 0', 'source', grid, positions, .05, voxel, band); textures.get('copy 1', 'source', grid, positions, .05, voxel, band);
+    worker.finish(0);
+    const plain = ready;
+    let done = 1, rounds = 0, told = false;
+    // The view drawn on (turned), two frames between each build's end.
+    for (; rounds < 12; rounds++) {
+      frame(); frame();
+      if (rounds === 1) void textures.built('source').then(() => { told = true; });
+      if (done >= worker.builds.length) break;
+      worker.finish(done++);
+    }
+    const name = `${a.near} / ${b.near}`;
+    assert.ok(worker.builds.length <= 3, `${name}: ${worker.builds.length - 1} builds after the plain one`);
+    assert.equal(done, worker.builds.length, `${name}: none still building`);
+    for (const [i, { reach, near }] of [a, b].entries()) assert.equal(textures.state('source', reach, voxel, band, near), 'ready', `${name}: copy ${i} drawn from textures that hold its ask`);
+    assert.ok(ready > plain, `${name}: sent to the GPU`);
+    await Promise.resolve(); assert.equal(told, true, `${name}: a bake waiting is told`);
+    textures.dispose();
+  }
+});
+
 // Crisp edges (the converted object's tick): its textures are others of the
 // same grid, asked for under the grid's key, marked. The ones it had stand in
 // while they are built, and are there at once when the tick is taken off.
