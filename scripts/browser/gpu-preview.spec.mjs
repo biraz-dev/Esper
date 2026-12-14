@@ -1606,11 +1606,18 @@ const bends = {
     await row(page, 'Suzanne').first().click(); await idle(page); await clickControl(page, '#add-field'); await idle(page); await edit(page, 'field-ty', 7.5);
   },
 };
+// (Measured here: 1.7, 1.7 and 1.4 minutes; at 1200 by 900 they took 12.8, 15.1 and 9.1, and on GitHub's runner,
+// about 2.6 times slower, two of them ran past half an hour. The view is small because a bent group's frames in
+// software WebGL are paid by the pixel, the stand-in's above all (its first bent frame 207 s at 1200 by 900, 40 s
+// here), and its compile, which is what lost the context, is not: drawn on the smallest desktop layout at a
+// quarter of its pixels each way (175 by 177), the same programs are made and drawn, and with drawnReach's bent
+// rule taken out each of the three still loses its context. A turn is three moves: twelve queued as many frames
+// of the stand-in. With the comparisons, which CI runs when asked for.)
+test.describe(() => {
+test.use({ viewport: { width: 1024, height: 768 }, deviceScaleFactor: .25 });
 for (const [name, bend] of Object.entries(bends)) {
-  // (About seven minutes each here: a bent group's stand-in draws a frame in a minute or two in software WebGL.
-  // With the comparisons, which CI runs when asked for.)
   comparison(`a converted mesh widened for a wide blend, then ${name}, is drawn on the GPU without losing its graphics context`, async ({ page }) => {
-    test.setTimeout(1_800_000);
+    test.setTimeout(420_000);
     await page.addInitScript(() => {
       window.esperContextLost = 0; window.esperPrograms = [];
       document.addEventListener('webglcontextlost', () => window.esperContextLost++, true);
@@ -1635,7 +1642,7 @@ for (const [name, bend] of Object.entries(bends)) {
     const turn = async () => {
       const box = await canvas(page).boundingBox(), x = box.x + box.width * .3, y = box.y + box.height * .7;
       await page.keyboard.down('Alt'); await page.mouse.move(x, y); await page.mouse.down();
-      for (let i = 1; i <= 12; i++) await page.mouse.move(x + i * 8, y - i * 3, { steps: 1 });
+      for (let i = 1; i <= 3; i++) await page.mouse.move(x + i * 32, y - i * 12, { steps: 1 });
       await page.mouse.up(); await page.keyboard.up('Alt'); await idle(page);
     };
     const deselect = async () => { const box = await canvas(page).boundingBox(); await page.mouse.click(box.x + box.width - 200, box.y + box.height - 120); await idle(page); };
@@ -1659,7 +1666,8 @@ for (const [name, bend] of Object.entries(bends)) {
       await turn(); await turn();
       await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 2000))); await idle(page);
       const programs = await page.evaluate(() => window.esperPrograms);
-      console.log(name, compiled ? 'compiled' : 'stand-in', JSON.stringify(programs));
+      const pixels = await canvas(page).evaluate(element => `${element.width}x${element.height}`);
+      console.log(name, compiled ? 'compiled' : 'stand-in', pixels, JSON.stringify(programs));
       expect(await page.evaluate(() => window.esperContextLost), `${name}, ${compiled ? 'its own program' : 'the stand-in'}: the graphics context is never lost`).toBe(0);
       expect(programs.some(record => record.wide && !record.bent), 'drawn widened before it was bent').toBe(true);
       expect(programs.some(record => record.bent), 'and bent').toBe(true);
@@ -1669,6 +1677,7 @@ for (const [name, bend] of Object.entries(bends)) {
     }
   });
 }
+});
 
 // Two pictures of one view, pixel by pixel: how many pixels show the form (lit, in either), how many are
 // more than 8 levels apart in any channel, how many of those lie farther than 2 px from an edge (a step of
