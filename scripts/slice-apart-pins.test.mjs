@@ -17,7 +17,8 @@ const volume = await load('volume'), { instantiateVolumeKernel } = await load('v
 const nano = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
 const SCENES = 40;
 
-const unmarked = objects => { for (const object of objects) delete object.userData.sliceId; return objects; };
+// (No mark: neither the mark itself nor its note of which piece was there, as a scene sliced before either existed.)
+const unmarked = objects => { for (const object of objects) { delete object.userData.sliceId; delete object.userData.sliceFirst; } return objects; };
 function hashes(scene, objects, project) {
   const guarded = make => { try { return make(); } catch (error) { return `refused: ${String(error.message).slice(0, 60)}`; } };
   return { ...(scene.plain ? { mesh: guarded(() => meshHash(objects)), shader: guarded(() => shaderHash(objects)) } : {}),

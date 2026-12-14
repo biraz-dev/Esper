@@ -1441,6 +1441,9 @@ impl<'j> Reader<'_, 'j> {
         } else {
             Some(self.id(marked, "slice mark")?)
         };
+        // Which piece of a Slice was there before it, kept only while so.
+        let was_there = row.get("sliceFirst", doc);
+        let slice_first = !was_there.nullish() && self.bool(was_there, "slice first piece")?;
 
         out.raw("{");
         let mut first = true;
@@ -1510,6 +1513,10 @@ impl<'j> Reader<'_, 'j> {
         if let Some(mark) = &slice {
             out.key(&mut first, "sliceId");
             let _ = write!(out.0, "\"{mark}\"");
+        }
+        if slice_first {
+            out.key(&mut first, "sliceFirst");
+            out.raw("true");
         }
 
         // cylinder

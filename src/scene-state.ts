@@ -48,6 +48,7 @@ export function captureSceneObjects(objects: ModelMesh[]) {
     ...(typeof mesh.userData.instanceSourceId === 'string' ? { instanceSourceId: mesh.userData.instanceSourceId as string } : {}),
     // (A Slice's mark on its pieces, main-tools.ts: kept through Undo and in the project, or the pieces blend again.)
     ...(typeof mesh.userData.sliceId === 'string' ? { sliceId: mesh.userData.sliceId as string } : {}),
+    ...(mesh.userData.sliceFirst === true ? { sliceFirst: true as const } : {}),
     ...(mesh.userData.kind === 'scatter' ? { scatter: normalizeScatter(mesh.userData.scatter) } : {}),
     volume: copy(mesh.userData.volume as VolumeSettings | undefined),
     ...repairSnapshot(mesh),
@@ -80,6 +81,7 @@ export function restoreSceneObject(row: SceneObjectSnapshot, material: THREE.Mes
   }
   if (typeof row.instanceSourceId === 'string') mesh.userData.instanceSourceId = row.instanceSourceId;
   if (typeof row.sliceId === 'string') mesh.userData.sliceId = row.sliceId;
+  if (row.sliceFirst === true) mesh.userData.sliceFirst = true;
   if (row.scatter) mesh.userData.scatter = normalizeScatter(row.scatter);
   mesh.position.fromArray(row.position); mesh.quaternion.fromArray(row.rotation); mesh.scale.fromArray(row.scale);
   mesh.matrix.fromArray(row.matrix); mesh.matrixAutoUpdate = row.matrixAutoUpdate; mesh.matrixWorldNeedsUpdate = true;

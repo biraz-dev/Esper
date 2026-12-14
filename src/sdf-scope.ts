@@ -39,6 +39,15 @@ import { passMemo } from './update-pass';
 // counts) is no set and adds nothing: its shapes' paths are exactly what
 // they were, and so is everything made from them. A mark on a cutter or on a
 // group that cuts means nothing.
+// Where a set stands. Shapes fold in the order of their ids, and the other
+// side of a Slice has fresh ones: were the set to stand at its first shape by
+// id, as every other group does, a sliced form would stand elsewhere in the
+// fold than it did before, half the time, and its fillets against shapes of
+// other blends would shift. So a set stands where the piece that was there
+// before the Slice stands (`sliceFirst`, main-tools.ts): its id ends the
+// set's (` from …`), and the set's row says where its first shape is among
+// the entries. With no such piece in an evaluation (it is hidden, deleted or
+// elsewhere) the set stands at its first shape, like any group.
 //
 // A job's descriptors carry group paths (`groups`): for a cutter its group's
 // id, for an additive SDF the ids of every group it sits in (cutters' groups,
@@ -221,8 +230,9 @@ export function sdfAssemblyScope(object: THREE.Object3D, hierarchy: THREE.Object
   return lookup([], hierarchy).groupOf(object);
 }
 
-/** How a path names a set of sliced pieces, and a piece that is a group only by its mark (neither is any object's id). */
-const SLICED_SET = 'sliced ', SLICED_PIECE = 'piece ';
+/** How a path names a set of sliced pieces, and a piece that is a group only by its mark (neither is any object's id);
+ * and, in a set's name, what comes before the id of the piece that was there before the Slice. */
+const SLICED_SET = 'sliced ', SLICED_PIECE = 'piece ', SLICED_FROM = ' from ';
 
 /** Whether `object` is a piece of a Slice: it carries a Slice's mark and does not cut. */
 function isSlicedPiece(object: THREE.Object3D): boolean {
@@ -233,8 +243,10 @@ function isSlicedPiece(object: THREE.Object3D): boolean {
  * object that holds a shape here), its set's id. A set is the pieces of one
  * Slice that stand in the same group: the nearest object above each that is
  * a group in `roots` or a piece itself, or the scene. Pieces in different
- * such groups are never one set, and a piece alone is in none. Null where
- * there is no set (nearly every scene). */
+ * such groups are never one set, and a piece alone is in none. A set's id
+ * ends with the id of its piece that was there before the Slice, where it
+ * has one here (the first by id, should it ever have two). Null where there
+ * is no set (nearly every scene). */
 function slicedSets(models: THREE.Mesh[], hierarchy: THREE.Object3D[], ancestors: (object: THREE.Object3D) => THREE.Object3D[], roots: Set<string>) {
   const marked = (object: THREE.Object3D) => typeof object.userData.sliceId === 'string';
   if (!passMemo('scope-marks', hierarchy, () => hierarchy.some(marked)) && !models.some(marked)) return null;
@@ -250,7 +262,11 @@ function slicedSets(models: THREE.Mesh[], hierarchy: THREE.Object3D[], ancestors
     });
   }
   for (const [node, id] of setOf) if (count.get(id)! < 2) setOf.delete(node);
-  return setOf.size ? setOf : null;
+  if (!setOf.size) return null;
+  const first = new Map<string, string>();
+  for (const [node, id] of setOf) if (node.userData.sliceFirst === true && !(collator.compare(first.get(id) ?? node.uuid, node.uuid) < 0)) first.set(id, node.uuid);
+  if (first.size) for (const [node, id] of setOf) if (first.has(id)) setOf.set(node, id + SLICED_FROM + first.get(id)!);
+  return setOf;
 }
 
 /**
@@ -311,8 +327,11 @@ export function sdfAssemblyReaches(scope: string | null, additive: readonly stri
  * here; so is a shell without members. Ungrouped cutters and shapes get 0.
  *
  * Sliced pieces (see the top of the file). A set with two pieces or more
- * among the entries gets a bit and a row (bit, 0, 5, 0): its members join
- * with no blend. A piece of such a set that holds two shapes or more here,
+ * among the entries gets a bit and a row (bit, place, 5, 0): its members join
+ * with no blend, and it stands in the fold where the entry numbered `place`
+ * (from 1) stands, the first shape of its piece that was there before the
+ * Slice; 0 where that piece has no shape here, and the set stands at its own
+ * first shape. A piece of such a set that holds two shapes or more here,
  * and is not a group already by a cutter, an assembly or a shell named here,
  * gets one too (bit, 0, 6, 0), which only keeps its shapes together: they
  * blend with each other first. A set with fewer than two pieces here gets
@@ -351,7 +370,7 @@ export function sdfScopeEncode(entries: { groups?: readonly string[]; operator: 
     assembly.operation === 'intersect' ? 2 : assembly.hardCut ? 3 : 1, assembly.blend]);
   for (const shell of shells) rows.push([bits.get(shell.id)!, 0, 4, shell.wall]);
   if (sliced) {
-    for (const id of sliced.sets) rows.push([bits.get(id)!, 0, 5, 0]);
+    for (const id of sliced.sets) rows.push([bits.get(id)!, sliced.places.get(id) ?? 0, 5, 0]);
     for (const id of pieces) rows.push([bits.get(id)!, 0, 6, 0]);
   }
   return { masks, assemblies: rows };
@@ -359,27 +378,34 @@ export function sdfScopeEncode(entries: { groups?: readonly string[]; operator: 
 
 /** The sliced pieces of one evaluation: the sets with two pieces or more
  * among its shapes, the pieces of those that hold two shapes or more (each
- * list in the order of its ids), and every shape's path without the made-up
+ * list in the order of its ids), where each set stands (the number, from 1,
+ * of the first entry of its piece that was there before the Slice; none
+ * where that piece is not here), and every shape's path without the made-up
  * ids that mean nothing here (a set with fewer than two pieces, a piece that
  * is a group only by its mark and needs no group). Null where no path names
  * a set. */
 function slicedHere(entries: { groups?: readonly string[]; operator: boolean }[]) {
   if (!entries.some(entry => !entry.operator && entry.groups?.some(id => id.startsWith(SLICED_SET)))) return null;
   // Each set's pieces (the id just inside it in a path), and how many shapes each piece holds.
-  const members = new Map<string, Set<string>>(), held = new Map<string, number>();
-  for (const entry of entries) if (!entry.operator) entry.groups?.forEach((id, i) => {
-    if (!id.startsWith(SLICED_SET)) return;
-    const piece = entry.groups![i + 1];
-    if (piece === undefined) return;
-    if (!members.has(id)) members.set(id, new Set());
-    members.get(id)!.add(piece); held.set(piece, (held.get(piece) ?? 0) + 1);
+  const members = new Map<string, Set<string>>(), held = new Map<string, number>(), places = new Map<string, number>();
+  entries.forEach((entry, at) => {
+    if (!entry.operator) entry.groups?.forEach((id, i) => {
+      if (!id.startsWith(SLICED_SET)) return;
+      const piece = entry.groups![i + 1];
+      if (piece === undefined) return;
+      if (!members.has(id)) members.set(id, new Set());
+      members.get(id)!.add(piece); held.set(piece, (held.get(piece) ?? 0) + 1);
+      // (The piece that was there: named by its own id where it is a group already, by a made-up one otherwise.)
+      const from = id.includes(SLICED_FROM) ? id.slice(id.indexOf(SLICED_FROM) + SLICED_FROM.length) : null;
+      if (from !== null && (piece === from || piece === SLICED_PIECE + from) && !places.has(id)) places.set(id, at + 1);
+    });
   });
   const sets = [...members].filter(([, pieces]) => pieces.size > 1).map(([id]) => id).sort(collator.compare);
   const pieces = [...new Set(sets.flatMap(id => [...members.get(id)!]))].filter(id => held.get(id)! > 1).sort(collator.compare);
   const kept = new Set([...sets, ...pieces]);
   const paths = entries.map(entry => entry.operator ? entry.groups
     : entry.groups?.filter(id => !(id.startsWith(SLICED_SET) || id.startsWith(SLICED_PIECE)) || kept.has(id)));
-  return { sets, pieces, paths };
+  return { sets, pieces, places, paths };
 }
 
 /** sdfScopeEncode's masks alone. */

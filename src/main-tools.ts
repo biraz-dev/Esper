@@ -321,6 +321,13 @@ export function createMainTools(deps: ToolsDeps) {
           if (typeof mark === 'string') copy.userData.sliceId = mark; else delete copy.userData.sliceId;
         }
         parent.userData.sliceId = piece.userData.sliceId = typeof parent.userData.sliceId === 'string' ? parent.userData.sliceId : parent.uuid;
+        // Which of the pieces was there before (`sliceFirst`). Shapes fold in the order of their ids and the other
+        // side's are fresh, so the pieces together stand in the fold where that piece stands (sdf-scope.ts): where
+        // the form stood, or its fillets against other shapes would shift when it is sliced. One piece of a mark
+        // says so: what is cut, unless a piece of its mark already does. Its other side never does; the copies
+        // inside the other side say what their originals say.
+        delete piece.userData.sliceFirst;
+        if (!objects.some(object => object.userData.sliceId === parent.userData.sliceId && object.userData.sliceFirst === true)) parent.userData.sliceFirst = true;
         // A Field or lattice beside it that bends what was cut by name bends
         // its other side too, so that the two still meet (its copy bends the copy).
         const branch = new Set(withDescendants([parent], objects));

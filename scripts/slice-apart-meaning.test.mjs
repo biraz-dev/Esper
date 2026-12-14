@@ -62,6 +62,6 @@ test('with pieces marked, the meaning (pieces of one Slice joined with no blend)
   assert(scenes >= 330 && compared >= 198000, `${scenes} scenes, ${compared} samples`);
   assert(changed >= 200 && moved >= 50000, `the marks changed ${moved} samples in ${changed} scenes`);
   // Every state in which pieces of one Slice share a form came up.
-  for (const kind of ['in place', 'a hair', 'third shape', 'sliced again: one piece', 'sliced again: across both', 'Shell round both', 'soft cutter across', 'grouped alone', 'copied'])
+  for (const kind of ['in place', 'a hair', 'third shape', 'sliced again: one piece', 'sliced again: across both', 'Shell round both', 'soft cutter across', 'grouped alone', 'copied', 'sliced again, the first piece hidden'])
     assert(kinds.has(kind), `no scene "${kind}" in which the marks count`);
 });

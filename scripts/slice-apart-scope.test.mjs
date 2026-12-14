@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
 import { page, sphere, group, wasm, isSDF, withDescendants } from './slice-kit.mjs';
+import { rng, seeded } from './slice-search-kit.mjs';
 
 // Sliced pieces stay apart (docs/slice-pieces-apart.md, "How the engine reads it"): how a Slice's mark on its pieces
 // reaches the engine. Two pieces or more of one Slice that stand in the same group are a set: a group round them in
@@ -112,14 +113,15 @@ test('a mark on a cutter, or on a group that cuts, means nothing', () => {
   assert.notDeepEqual(plain, paths(cutting));
 });
 
-test('a set with two pieces in one evaluation is a row Rust reads as "no blend between these" (bit, 0, 5, 0), its bit on every shape of both', () => {
+test('a set with two pieces in one evaluation is a row Rust reads as "no blend between these" (bit, place, 5, 0), its bit on every shape of both', () => {
   const { objects, ball, other, cutter, twin } = sliced();
   const models = [ball, other, cutter, twin], encoded = sdfScopeEncode(entries(objects, models));
   // Three groups: the set outermost (bit 1), then the two pieces, each with its cutter, in the order of their ids.
   const [first, second] = ball.uuid < other.uuid ? [ball, other] : [other, ball];
   const bit = piece => piece === first ? 2 : 4;
   assert.deepEqual(encoded.masks, [1 | bit(ball), 1 | bit(other), bit(ball), bit(other)]);
-  assert.deepEqual(encoded.assemblies, [[1, 0, 5, 0]]);
+  // (Its second number: where the piece that was there, the ball, stands among the shapes given. See below.)
+  assert.deepEqual(encoded.assemblies, [[1, 1, 5, 0]]);
   assert.ok(second);
   // The same shapes not marked: two groups and no row.
   const plain = unmarked(objects), same = sdfScopeEncode(entries(plain, models.map(mesh => plain.find(object => object.uuid === mesh.uuid))));
@@ -156,7 +158,8 @@ test('a piece that holds several shapes and is a group only by its mark is kept 
     assert.match(path[0], /^sliced /); assert.match(path[1], /^piece /);
   }
   const encoded = sdfScopeEncode(shapes.map(mesh => ({ groups: found.get(mesh), operator: false })));
-  assert.deepEqual(encoded.assemblies.map(row => row.slice(1)), [[0, 5, 0], [0, 6, 0], [0, 6, 0]]);
+  // (The set stands where the pair that was there stands: at its first shape, the first one given.)
+  assert.deepEqual(encoded.assemblies.map(row => row.slice(1)), [[1, 5, 0], [0, 6, 0], [0, 6, 0]]);
   assert.deepEqual(encoded.assemblies.map(row => row[0]).sort(), [1, 2, 4]);
   // Each shape: the set's bit and its own piece's.
   const other = named(objects, 'Pair · other side');
@@ -167,9 +170,10 @@ test('a piece that holds several shapes and is a group only by its mark is kept 
   assert.equal(copies.length, 2);
   assert.equal(pieceBit(copies[0]), pieceBit(copies[1]));
   assert.notEqual(pieceBit(left), pieceBit(copies[0]));
-  // One shape of each piece only: no piece needs a group; the set alone.
+  // One shape of each piece only: no piece needs a group; the set alone, standing at the pair's shape.
   const two = [left, copies[0]];
-  assert.deepEqual(sdfScopeEncode(two.map(mesh => ({ groups: found.get(mesh), operator: false }))), { masks: [1, 1], assemblies: [[1, 0, 5, 0]] });
+  assert.deepEqual(sdfScopeEncode(two.map(mesh => ({ groups: found.get(mesh), operator: false }))), { masks: [1, 1], assemblies: [[1, 1, 5, 0]] });
+  assert.deepEqual(sdfScopeEncode(two.reverse().map(mesh => ({ groups: found.get(mesh), operator: false }))), { masks: [1, 1], assemblies: [[1, 2, 5, 0]] });
 });
 
 test('two pieces in place are the form before the Slice: no welt at the cut, in the field and in the mesh', () => {
@@ -235,4 +239,75 @@ test('until the display\'s program has a step for it, a form that holds a set is
   for (const object of [other, twin]) { object.userData.hidden = true; object.visible = false; }
   const alone = programs(objects.filter(object => object.visible));
   assert.equal(alone.length, 1); assert.ok(alone[0]?.length);
+});
+
+test('a set stands in the fold where the piece that was there stands: its row says where that piece\'s first shape is among the shapes given', () => {
+  const { objects, ball, other, cutter, twin } = sliced();
+  const row = models => sdfScopeEncode(entries(objects, models)).assemblies.find(([, , operation]) => operation === 5);
+  assert.equal(ball.userData.sliceFirst, true);
+  // Wherever the ball is given, counted from 1; the other side's place does not matter.
+  assert.equal(row([ball, other, cutter, twin])[1], 1);
+  assert.equal(row([other, twin, ball, cutter])[1], 3);
+  assert.equal(row([other, twin, cutter, ball])[1], 4);
+  // The set's name ends with the ball's id, so a job's paths carry it to a worker.
+  assert.ok(sdfScopeGroups(objects.filter(isSDF), objects).get(other)[0].endsWith(` from ${ball.uuid}`));
+  // No piece says it was there (a scene from before this was kept, or that piece is elsewhere): no place, and
+  // the set stands at its first shape like any group.
+  delete ball.userData.sliceFirst;
+  assert.deepEqual(row([other, twin, ball, cutter]), [1, 0, 5, 0]);
+  assert.ok(!sdfScopeGroups(objects.filter(isSDF), objects).get(other)[0].includes(' from '));
+  // Should two pieces of one set ever both say so, the first by id is taken.
+  ball.userData.sliceFirst = other.userData.sliceFirst = true;
+  assert.equal(row([other, twin, ball, cutter])[1], ball.uuid < other.uuid ? 3 : 1);
+});
+
+test('a piece that was there and is a group only by its mark is found by its made-up name', () => {
+  // Two shapes in a plain group, sliced together; then both pieces' cutters are hidden: each piece is a group by its mark alone.
+  const a = sphere(-.6, 'A'), b = sphere(.6, 'B'), holder = group('Holder', [a, b]), objects = [holder, a, b], tools = page(objects);
+  tools.selection.select([holder]);
+  tools.cut(tools.pixel(-4, 0), tools.pixel(4, 0));
+  const other = objects.find(object => object.userData.sourceId === holder.uuid);
+  assert.ok(other && holder.userData.sliceFirst === true && !('sliceFirst' in other.userData), tools.reports.at(-1));
+  const shown = objects.filter(object => isSDF(object) && object.userData.sdf.operation === 'union');
+  const found = sdfScopeGroups(shown, objects), given = [...shown].sort((x, y) => (x.userData.parentId === other.uuid ? 0 : 1) - (y.userData.parentId === other.uuid ? 0 : 1));
+  const encoded = sdfScopeEncode(given.map(mesh => ({ groups: found.get(mesh), operator: false })));
+  assert.ok(found.get(a).some(id => id === `piece ${holder.uuid}`), found.get(a).join(' | '));
+  // The other side's two shapes are given first; the set stands at the third, the holder's first.
+  assert.deepEqual(encoded.assemblies.filter(([, , operation]) => operation === 5).map(([, place]) => place), [3]);
+});
+
+test('sliced in place among shapes of other Blends, a form is exactly the form it was, wherever the other side\'s fresh ids happen to sort', () => {
+  // Three balls of three Blends meeting in one place: the order they fold in shows in the surface. The middle one is
+  // sliced. Its other side's ids are fresh; before the set stood where the first piece stands, the pair folded at
+  // whichever id came first and the fillets moved, about one time in two.
+  const collator = new Intl.Collator();
+  let earlier = 0, later = 0, outside = 0, inside = 0;
+  for (let number = 1; number <= 16; number++) {
+    const random = rng(number);
+    const { objects, ball, other } = seeded(random, () => {
+      const left = sphere(-.8, 'Left'), ball = sphere(0, 'Ball'), right = sphere(.8, 'Right'), objects = [left, ball, right];
+      left.userData.sdf.blend = .05; ball.userData.sdf.blend = .2; right.userData.sdf.blend = .4;
+      left.position.y = .5; right.position.y = -.4; for (const mesh of objects) mesh.updateMatrixWorld();
+      const tools = page(objects);
+      tools.selection.select([ball]);
+      tools.cut(tools.pixel(.1, 2), tools.pixel(-.1, -2));
+      return { objects, ball, other: named(objects, 'Ball · other side') };
+    });
+    assert.ok(other);
+    if (collator.compare(other.uuid, ball.uuid) < 0) earlier++; else later++;
+    const points = Float32Array.from({ length: 3 * 1500 }, () => (random() - .5) * 4.4);
+    const together = sdfFieldAt(wasm, sdfFormParts(objects), objects)(points);
+    // The form: the ball with its slice cutter far off, its other side out of the scene.
+    const cutter = objects.find(object => object.userData.parentId === ball.uuid), gone = new Set(withDescendants([other], objects));
+    cutter.position.x += 4096; cutter.updateMatrixWorld();
+    const kept = objects.filter(object => !gone.has(object)), form = sdfFieldAt(wasm, sdfFormParts(kept), kept)(points);
+    cutter.position.x -= 4096; cutter.updateMatrixWorld();
+    const a = new Uint32Array(together.buffer), b = new Uint32Array(form.buffer);
+    for (let i = 0; i < form.length; i++) {
+      if (form[i] < 0) { inside++; assert.ok(together[i] < 0, `scene ${number}, sample ${i}: inside the form, ${together[i]} sliced`); }
+      else { outside++; assert.equal(a[i], b[i], `scene ${number}, sample ${i}: ${form[i]} before the Slice, ${together[i]} sliced`); }
+    }
+  }
+  assert.ok(earlier >= 3 && later >= 3, `the other side sorted before the ball ${earlier} times and after it ${later}`);
+  assert.ok(outside > 10000 && inside > 2000, `${outside} samples outside, ${inside} inside`);
 });

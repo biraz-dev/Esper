@@ -35,6 +35,8 @@ export type ProjectObjectSnapshot = {
   instanceSourceId?: string;
   /** A Slice's mark: the same on each of its pieces, which never blend with each other (main-tools.ts, sdf-scope.ts). */
   sliceId?: string;
+  /** On the piece of a Slice that was there before it: its pieces stand in the fold where it stands (sdf-scope.ts). */
+  sliceFirst?: true;
   scatter?: ScatterData;
   repair?: { originalGeometry: THREE.BufferGeometry; report: MeshRepairReport };
 };

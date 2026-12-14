@@ -43,11 +43,12 @@ const POT = (() => {
 })();
 /** What becomes of the pieces after the Slice. */
 export const AFTER = ['in place', 'in place', 'in place', 'a hair', 'far', 'hidden', 'third shape', 'third shape', 'sliced again: one piece', 'sliced again: across both',
-  'Shell round both', 'soft cutter across', 'grouped alone', 'in a Shell alone', 'copied'];
+  'Shell round both', 'soft cutter across', 'grouped alone', 'in a Shell alone', 'copied', 'sliced again, the first piece hidden'];
 
 /**
- * Scene number `seed`. `objects`: the scene. `slices`: each Slice made, in order ({ kind, first, piece, cutter, twin }:
- * the piece that was there, its other side, and their cutters). `after`: what was done then. `made`: in words.
+ * Scene number `seed`. `objects`: the scene. `slices`: each Slice made, in order ({ kind, first, piece, cutter, twin,
+ * held }: the piece that was there, its other side, their cutters, and the ids of the shapes each of the two held
+ * just after the Slice). `after`: what was done then. `made`: in words.
  * `plain`: no converted mesh and nothing bent, so the mesher's own field can be asked. `whole()`: the scene with the
  * first Slice undone as the note has it (the first piece's slice cutters moved far off, the other pieces taken out).
  */
@@ -137,7 +138,8 @@ export function makeScene(seed, options = {}) {
         const cutter = objects.slice(before).find(object => isSDF(object) && !('sourceId' in object.userData)), piece = tools.selected()[0];
         const first = objects.find(object => object.uuid === cutter.userData.parentId), twin = objects.find(object => object.userData.sourceId === cutter.uuid);
         scene.tools = tools;
-        return { kind, first, piece, cutter, twin };
+        const held = root => new Set(withDescendants([root], objects).filter(isSDF).map(object => object.uuid));
+        return { kind, first, piece, cutter, twin, held: [held(first), held(piece)] };
       }
       return null;
     };
@@ -160,6 +162,12 @@ export function makeScene(seed, options = {}) {
         third.updateMatrixWorld(); objects.push(third); break;
       }
       case 'sliced again: one piece': { const again = slice([chance(.5) ? piece : first]); if (again) scene.slices.push(again); else scene.after = 'in place'; break; }
+      case 'sliced again, the first piece hidden': {
+        // The other side sliced again, and then the piece that was there hidden: two pieces of one Slice in place, and none of them was there first.
+        const again = slice([piece]);
+        if (again) { scene.slices.push(again); first.userData.hidden = true; first.visible = false; scene.hidden = first; } else scene.after = 'in place';
+        break;
+      }
       case 'sliced again: across both': { const again = slice([first, piece]); if (again) scene.slices.push(again); else scene.after = 'in place'; break; }
       case 'Shell round both': {
         const shell = holder('Shell round both', { blend: 0, operation: 'shell', wall: between(.06, .15) }); under(shell, first.userData.parentId ? objects.find(object => object.uuid === first.userData.parentId) : null);
@@ -240,6 +248,48 @@ export function projectText(objects) {
 }
 export const textHash = text => sha().update(text).digest('hex');
 export { sdfFieldAt, sdfSolidBounds, sdfFormParts };
+
+/** A shape's own distance at `points`, alone and adding. */
+export function own(mesh, points) {
+  const lone = mesh.clone(false);
+  lone.userData = { kind: mesh.userData.kind, parentId: null, sdf: { ...structuredClone(mesh.userData.sdf), operation: 'union' } };
+  delete lone.userData.sdf.wall; delete lone.userData.sdf.hardCut; delete lone.userData.sdf.hardEdge;
+  lone.updateMatrixWorld();
+  return sdfFieldAt(wasm, [lone], [lone])(points);
+}
+
+
+/** Samples of `scene`: `count` at random through it, and pairs of neighbouring numbers on either side of each Slice's cut. */
+export function samples(scene, count, pairs) {
+  const random = rng(scene.seed * 7919 + 13), models = sdfFormParts(scene.objects);
+  const box = sdfSolidBounds(models).expandByScalar(.2), size = box.getSize(new THREE.Vector3());
+  const pick = (within = box, extent = size) => [within.min.x + random() * extent.x, within.min.y + random() * extent.y, within.min.z + random() * extent.z].map(Math.fround);
+  const list = [];
+  for (let i = 0; i < count; i++) list.push(...pick());
+  for (const slice of scene.slices) {
+    // Random segments through the sliced form, halved in single precision until their ends are neighbours across the cutter's zero.
+    const solids = withDescendants([slice.first], scene.objects).filter(object => isSDF(object) && object.userData.sdf.operation === 'union' && sdfFormParts(scene.objects).includes(object));
+    if (!solids.length) continue;
+    const within = sdfSolidBounds(solids).expandByScalar(.05), extent = within.getSize(new THREE.Vector3());
+    let ends = [];
+    for (let i = 0; i < pairs * 3; i++) ends.push(...pick(within, extent), ...pick(within, extent));
+    let values = own(slice.cutter, Float32Array.from(ends));
+    // (Keep the segments that cross the cut.)
+    const crossing = [];
+    for (let i = 0; i < values.length && crossing.length < pairs; i += 2) if (values[i] < 0 !== values[i + 1] < 0) crossing.push({ p: ends.slice(i * 3, i * 3 + 3), q: ends.slice(i * 3 + 3, i * 3 + 6), inside: values[i] < 0 });
+    for (let step = 0; step < 64 && crossing.some(segment => !segment.done); step++) {
+      const open = crossing.filter(segment => !segment.done), middles = open.map(segment => segment.p.map((value, k) => Math.fround((value + segment.q[k]) / 2)));
+      const at = own(slice.cutter, Float32Array.from(middles.flat()));
+      open.forEach((segment, i) => {
+        const middle = middles[i];
+        if (middle.every((value, k) => value === segment.p[k]) || middle.every((value, k) => value === segment.q[k])) { segment.done = true; return; }
+        if (at[i] < 0 === segment.inside) segment.p = middle; else segment.q = middle;
+      });
+    }
+    for (const segment of crossing) list.push(...segment.p, ...segment.q);
+  }
+  return Float32Array.from(list);
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // The meaning of a scene's field, written once more in plain arithmetic (docs/slice-pieces-apart.md, "How it will
@@ -327,7 +377,19 @@ export function meaning(objects, models, points, { marks = true } = {}) {
     const home = new Map(adding.map(mesh => [mesh, about(mesh)[0] ?? null]));
     const outer = new Map();
     for (const mesh of adding) { const groups = about(mesh); groups.forEach((group, i) => outer.set(group, groups[i + 1] ?? null)); }
-    const first = group => Math.min(...adding.filter(mesh => about(mesh).includes(group)).map(mesh => order.get(mesh)));
+    // Where things stand in the fold. A shape stands at its place among the form's shapes (the order of their ids), and a
+    // group where the first thing in it stands. But a set stands where its piece that was there before the Slice stands
+    // (`sliceFirst`; the first by id should there be two), so that the pieces together fold as the form did before it
+    // was sliced, and the fresh ids of the other side do not count. With no such piece here a set stands like any group.
+    const places = new Map();
+    const first = group => {
+      if (places.has(group)) return places.get(group);
+      const there = typeof group === 'string' ? sets.get(group).filter(node => node.userData.sliceFirst === true).sort((a, b) => collator.compare(a.uuid, b.uuid))[0] : null;
+      const place = there ? live.has(there) ? first(there) : Math.min(...holds(there).map(mesh => order.get(mesh)))
+        : Math.min(...adding.filter(mesh => home.get(mesh) === group).map(mesh => order.get(mesh)), ...[...outer].filter(([, around]) => around === group).map(([inner]) => first(inner)));
+      places.set(group, place);
+      return place;
+    };
     const members = group => [...adding.filter(mesh => home.get(mesh) === group).map(mesh => ({ mesh, at: order.get(mesh), rank: 0 })),
       ...[...outer].filter(([inner, around]) => around === group && !(typeof inner !== 'string' && cuttingGroup(inner))).map(([inner]) => ({ group: inner, at: first(inner), rank: 1 }))]
       .sort((a, b) => a.at - b.at || a.rank - b.rank);
