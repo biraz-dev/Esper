@@ -43,7 +43,7 @@ export type VolumeTextureData = {
  * kernel changes (the lattices, the encoding): textures kept in the browser
  * under another number are not read (texture-store.ts). A test pins a
  * digest of the textures beside it (scripts/texture-store.test.mjs). */
-export const TEXTURE_FORMAT = 1;
+export const TEXTURE_FORMAT = 2;
 
 /** The far texture's lattice for a near texture's: the grid's domain grown
  * by `cap`, at least twice the near spacing, coarser where it would hold
@@ -124,9 +124,12 @@ function farFloor(far: Pick<VolumeTextureData['far'], 'origin' | 'spacing' | 'co
  * rust/src/volume.rs sample_extended), at most the side's reach. Values
  * stay over the band (beyond the band a texel is over 1, which a half float
  * holds as finely for its size), so every texel short of that is the same
- * bytes, Crisp edges' two values a texel too (their creases lie short of
- * it: rust/src/volume/crisp.rs). Texels the far texture's exact distances
- * hold past the reach (farFloor) are the reach without a search. */
+ * bytes. Texels the far texture's exact distances hold past the reach
+ * (farFloor) are the reach without a search. With Crisp edges
+ * (rust/src/volume/crisp.rs) a texel's second value keeps its meaning: a
+ * plain node beside a crease holds its first value a band up or down, the
+ * crease's kind, and so does its exact distance; a crease's own node holds
+ * its two faces' distances, and is left as it is. */
 function widen(kernel: VolumeCPU, grid: Uint8Array, triangles: Float32Array, near: GridTexture, reach: [number, number],
   far: Pick<VolumeTextureData['far'], 'origin' | 'spacing' | 'counts'>, values: Float32Array, from?: VolumeTextureData['near']): VolumeTextureData['near'] {
   // (A texel of one widened before, on the same lattice, short of its reach holds the exact distance: kept.)
@@ -137,23 +140,32 @@ function widen(kernel: VolumeCPU, grid: Uint8Array, triangles: Float32Array, nea
   const halves = new Float32Array(65536);
   for (let bits = 0; bits < 65536; bits++) halves[bits] = DataUtils.fromHalfFloat(bits);
   const texels = near.texels.slice(), searched: number[] = [];
+  // (Each texel's value, and its second beside a crease: the first a band up or down, as crisp.rs puts it.)
+  const kinds = channels === 2 ? new Int8Array(nx * ny * nz) : undefined;
+  const put = (t: number, bits: number) => {
+    texels[t * channels] = bits;
+    if (kinds) texels[t * channels + 1] = kinds[t] ? DataUtils.toHalfFloat(halves[bits] + kinds[t]) : bits;
+  };
   for (let z = 0, t = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, t++) {
     const value = halves[texels[t * channels]] * band, side = value < 0 ? 1 : 0;
     if (Math.abs(value) < past || reach[side] <= band) continue;
+    if (kinds && texels[t * 2 + 1] !== texels[t * 2]) {
+      const step = halves[texels[t * 2 + 1]] - halves[texels[t * 2]];
+      // (A crease's own node: its two faces' distances, left as they are.)
+      if (Math.abs(Math.abs(step) - 1) >= 4e-3) continue;
+      kinds[t] = Math.sign(step);
+    }
     if (before && Math.sign(halves[before.texels[t * channels]]) === Math.sign(value)) {
       // (Its exact distance, or past its reach where that was as far as this one's: either way this one's at most.)
       const kept = halves[before.texels[t * channels]] * band, exact = Math.abs(kept) < before.reach![side] * (1 - 1e-3);
       if (exact || before.reach![side] >= reach[side]) {
-        const bits = exact && Math.abs(kept) <= reach[side] ? before.texels[t * channels] : DataUtils.toHalfFloat((side ? -reach[1] : reach[0]) / band);
-        for (let c = 0; c < channels; c++) texels[t * channels + c] = bits;
+        put(t, exact && Math.abs(kept) <= reach[side] ? before.texels[t * channels] : DataUtils.toHalfFloat((side ? -reach[1] : reach[0]) / band));
         continue;
       }
     }
     const at = [near.origin[0] + x * s, near.origin[1] + y * s, near.origin[2] + z * s];
-    if (farFloor(far, values, at[0], at[1], at[2]) >= reach[side]) {
-      const bits = DataUtils.toHalfFloat((side ? -reach[1] : reach[0]) / band);
-      for (let c = 0; c < channels; c++) texels[t * channels + c] = bits;
-    } else searched.push(t);
+    if (farFloor(far, values, at[0], at[1], at[2]) >= reach[side]) put(t, DataUtils.toHalfFloat((side ? -reach[1] : reach[0]) / band));
+    else searched.push(t);
   }
   const points = new Float32Array(searched.length * 3);
   searched.forEach((t, n) => {
@@ -166,8 +178,7 @@ function widen(kernel: VolumeCPU, grid: Uint8Array, triangles: Float32Array, nea
   searched.forEach((t, n) => {
     // (A value the kernel kept, short of that where the point is not quite on its node, stays as it was.)
     if (Math.abs(exact[n]) < past) return;
-    const bits = DataUtils.toHalfFloat(Math.max(-reach[1], Math.min(reach[0], exact[n])) / band);
-    for (let c = 0; c < channels; c++) texels[t * channels + c] = bits;
+    put(t, DataUtils.toHalfFloat(Math.max(-reach[1], Math.min(reach[0], exact[n])) / band));
   });
   return { ...near, texels, reach };
 }

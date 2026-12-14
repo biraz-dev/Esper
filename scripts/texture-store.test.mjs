@@ -121,8 +121,10 @@ test('a near texture widened past its band is kept apart, and read back only for
 // Where volume-texture.ts changed them, raise TEXTURE_FORMAT as well, or
 // textures kept by the build before would be read back as today's.
 const PINNED = '6a4a6610298a7e3e623734f2d8240b279284dd2ab41ccc9066bb6097ec868729679f8c7d26abb16f78730b884b35144955ae5a17ea735e550873d2bcb2e6af04d1263511f791dc913f0911d4b9c59c14ebb73cf9eb356032bc0d651508d7dbdb';
+// (2, 13 December: a widened near texture with Crisp edges lost its second values beside creases, and was kept
+// under the key a sound one has: none kept before is read.)
 test('the textures of one mesh are as they were when the format was numbered', () => {
-  assert.equal(TEXTURE_FORMAT, 1);
+  assert.equal(TEXTURE_FORMAT, 2);
   const { near, far } = built;
   assert.equal(sha(new Float64Array([...near.origin, near.spacing, ...near.counts, near.band, ...far.origin, far.spacing, ...far.counts, far.cap])) + sha(near.texels) + sha(far.texels), PINNED);
 });

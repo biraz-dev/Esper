@@ -10,7 +10,7 @@ import { boxTriangles } from './volume-experiment-fixtures.mjs';
 // its grid's stored values near the surface, and beyond them a coarser
 // lattice of the exact distance to its triangles, capped at the blends' reach.
 const { instantiateVolumeKernel } = await load('volume-wasi');
-const { createVolumeKernel } = await load('volume-kernel');
+const { createVolumeKernel, crispJoin } = await load('volume-kernel');
 const { volumeTextureData, nearValues } = await load('volume-texture');
 const { volumeParts, partsFor, PART_FLOATS } = await load('volume-parts');
 const nano = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
@@ -151,6 +151,101 @@ test('where asked, the near texture holds exact distances out to a reach past it
     coarseChecked++;
   }
   assert.ok(coarseChecked > 100, `${coarseChecked} coarse texels past the band checked`);
+});
+
+// Crisp edges (rust/src/volume/crisp.rs): a crease's own nodes hold its two faces' distances, and the plain
+// nodes beside them the first value a band up or down in their second channel, which the join (crispJoin)
+// gives back at the node and which, filtered with the crease's, keeps the crease crisp. Widened, afresh and
+// from the copy the worker keeps, the second value means what it meant: beside a crease the first value
+// (now exact) a band up or down the same way; a crease's own node as crisp.rs gave it. Read as the display
+// reads it (each channel filtered, then joined), about every two-valued texel, it is never farther over the
+// exact distance than the plain crisp texture is off there.
+test('with Crisp edges, a widened near texture keeps what each texel\'s second value means, built afresh and again from the one before', () => {
+  // An L-shaped prism: one concave crease, the rest convex. (The reviewer's, 13 December.)
+  const u = .2, depth = .3, corners = [[0, 0], [2, 0], [2, 1], [1, 1], [1, 2], [0, 2]].map(([x, y]) => [x * u - u, y * u - u]), triangles = [];
+  for (const [a, b, c] of [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]]) {
+    triangles.push([...corners[a], depth / 2], [...corners[b], depth / 2], [...corners[c], depth / 2]);
+    triangles.push([...corners[a], -depth / 2], [...corners[c], -depth / 2], [...corners[b], -depth / 2]);
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = corners[i], b = corners[(i + 1) % 6];
+    triangles.push([...a, -depth / 2], [...b, -depth / 2], [...b, depth / 2], [...a, -depth / 2], [...b, depth / 2], [...a, depth / 2]);
+  }
+  const prism = new Float32Array(triangles.flat());
+  const prismGrid = nano.convert(prism, { voxelSize: voxel, previewVoxelSize: voxel * 2, exportVoxelSize: voxel * 2, bandVoxels: 4, memoryLimitMB: 1024 }, true);
+  // Its exact unsigned distance: the nearest of its triangles.
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const toTriangle = (p, a, b, c) => {
+    const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a), d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) return Math.hypot(...ap);
+    const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) return Math.hypot(...bp);
+    const vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) return Math.hypot(...sub(ap, ab.map(x => x * d1 / (d1 - d3))));
+    const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) return Math.hypot(...cp);
+    const vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) return Math.hypot(...sub(ap, ac.map(x => x * d2 / (d2 - d6))));
+    const va = d3 * d6 - d5 * d4;
+    if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / (d4 - d3 + d5 - d6); return Math.hypot(...sub(p, [0, 1, 2].map(i => b[i] + w * (c[i] - b[i])))); }
+    const v = vb / (va + vb + vc), w = vc / (va + vb + vc);
+    return Math.hypot(...sub(p, [0, 1, 2].map(i => a[i] + ab[i] * v + ac[i] * w)));
+  };
+  const exact = p => { let best = Infinity; for (let t = 0; t < triangles.length; t += 3) best = Math.min(best, toTriangle(p, triangles[t], triangles[t + 1], triangles[t + 2])); return best; };
+  const half = bits => THREE.DataUtils.fromHalfFloat(bits), cap = .25;
+  const plain = volumeTextureData(nano, prismGrid, prism, cap, undefined, undefined, undefined, true);
+  assert.equal(plain.near.channels, 2, 'two values a texel');
+  const wide = volumeTextureData(nano, prismGrid, prism, cap, undefined, undefined, undefined, true, [10 * voxel, 6 * voxel]);
+  const again = volumeTextureData(nano, prismGrid, prism, cap, undefined, undefined, undefined, true, [14 * voxel, 8 * voxel], wide.near);
+  const afresh = volumeTextureData(nano, prismGrid, prism, cap, undefined, undefined, undefined, true, [14 * voxel, 8 * voxel]);
+  const { counts: [nx, ny, nz], band, spacing, origin } = plain.near, count = nx * ny * nz;
+  // (Beside a crease: the second value the first a band up or down, rounded towards nought as crisp.rs rounds.)
+  const besideOf = (first, second) => { const kind = Math.sign(half(second) - half(first)); return Math.abs(Math.abs(half(second) - half(first)) - 1) < 4e-3 ? kind : 0; };
+  let two = 0, besides = 0, widened = 0;
+  for (let t = 0; t < count; t++) {
+    const [first, second] = [plain.near.texels[t * 2], plain.near.texels[t * 2 + 1]];
+    if (first === second) continue;
+    two++;
+    const kind = besideOf(first, second);
+    for (const [name, texture] of [['afresh', wide], ['again', again], ['afresh, farther', afresh]]) {
+      const [f, s] = [texture.near.texels[t * 2], texture.near.texels[t * 2 + 1]];
+      if (!kind) { assert.deepEqual([f, s], [first, second], `${name}: a crease's own node as crisp.rs gave it`); continue; }
+      // (To a half float's last place: crisp.rs and three.js round towards nought from a sum each works out its own way.)
+      assert.ok(Math.abs(s - THREE.DataUtils.toHalfFloat(half(f) + kind)) <= 1, `${name}: beside a crease, its first value a band ${kind > 0 ? 'up' : 'down'} (${s}, ${f})`);
+      if (texture === wide && f !== first) widened++;
+    }
+    if (kind) besides++;
+  }
+  assert.ok(two > 10_000 && besides > 1000, `${two} texels of two values, ${besides} beside creases`);
+  assert.ok(widened > 0, 'some beside a crease widened');
+  assert.deepEqual(again.near.texels, afresh.near.texels, 'widened again from the one before: as built afresh');
+  // Read as the display reads it, about the two-valued texels.
+  const read = (near, c) => {
+    const b = c.map(Math.floor), f = c.map((v, axis) => v - b[axis]), out = [0, 0];
+    for (let n = 0; n < 8; n++) {
+      const o = [n & 1, n >> 1 & 1, n >> 2 & 1], w = o.reduce((w, bit, axis) => w * (bit ? f[axis] : 1 - f[axis]), 1), t = ((b[2] + o[2]) * ny + b[1] + o[1]) * nx + b[0] + o[0];
+      out[0] += w * half(near.texels[t * 2]); out[1] += w * half(near.texels[t * 2 + 1]);
+    }
+    return crispJoin(out[0], out[1]) * band;
+  };
+  let seed = 7, worst = 0, samples = 0;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let t = 0; t < count; t++) {
+    if (plain.near.texels[t * 2] === plain.near.texels[t * 2 + 1] || t % 3) continue;
+    const x = t % nx, y = Math.floor(t / nx) % ny, z = Math.floor(t / (nx * ny));
+    for (let n = 0; n < 2; n++) {
+      const c = [x + random() * 2 - 1, y + random() * 2 - 1, z + random() * 2 - 1];
+      if (c.some((v, axis) => v < 0 || v >= plain.near.counts[axis] - 1)) continue;
+      const before = read(plain.near, c);
+      // (Where the plain value is what was drawn: short of its hand-over.)
+      if (Math.abs(before) >= band - spacing) continue;
+      const d = exact(c.map((v, axis) => origin[axis] + v * spacing)), off = Math.abs(Math.abs(before) - d);
+      for (const texture of [wide, again]) { worst = Math.max(worst, Math.abs(read(texture.near, c)) - d - off); }
+      samples++;
+    }
+  }
+  assert.ok(samples > 1000, `${samples} points read`);
+  assert.ok(worst <= voxel / 100, `widened, never farther over the exact distance than the plain texture is off: ${(worst / voxel).toFixed(3)} voxel more`);
 });
 
 test('a smaller GPU or budget takes a coarser near texture; each axis keeps to the GPU\'s size', () => {
