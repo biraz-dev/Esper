@@ -229,15 +229,22 @@ export function workerMeshHash(volume, nano, objects, resolution = 1) {
   }
   return hash.digest('hex');
 }
-/** A hash of what the graphics card is given for `objects`: each group's program, its key and its own shader code. */
-export function shaderHash(objects) {
-  const hash = sha();
-  for (const source of sdfPreviewShapes(objects, new Set(objects))) {
-    if (!source) { hash.update('drawn from its mesh'); continue; }
-    const program = previewProgram(wasm, source), group = previewGroup(source, program);
-    if (!group) { hash.update('no group'); continue; }
-    hash.update(programKey(group)); hash.update(specializedProgram(group).code); hash.update(bytes(program));
-  }
+/** A hash of what the graphics card is given for `objects`: each group's program, its key and its own shader code.
+ * While it is taken every shape has a material the display draws, as the page's shapes have (with any other the
+ * display draws no group at all, and there is nothing to hash); each gets its own back after. `seen`, when given,
+ * counts the groups hashed (`drawn`) and those the display would not draw (`not`). */
+export function shaderHash(objects, seen = {}) {
+  const hash = sha(), kept = objects.map(mesh => mesh.material), drawable = new THREE.MeshMatcapMaterial({ matcap: new THREE.Texture() });
+  for (const mesh of objects) mesh.material = drawable;
+  try {
+    for (const source of sdfPreviewShapes(objects, new Set(objects))) {
+      if (!source) { hash.update('drawn from its mesh'); seen.not = (seen.not ?? 0) + 1; continue; }
+      const program = previewProgram(wasm, source), group = previewGroup(source, program, () => 0, true, true);
+      if (!group) { hash.update(program ? 'no group' : 'no program'); seen.not = (seen.not ?? 0) + 1; continue; }
+      hash.update(programKey(group)); hash.update(specializedProgram(group).code); hash.update(bytes(program));
+      seen.drawn = (seen.drawn ?? 0) + 1;
+    }
+  } finally { objects.forEach((mesh, i) => { mesh.material = kept[i]; }); drawable.dispose(); }
   return hash.digest('hex');
 }
 /** The saved project's text for `objects`. */
@@ -302,13 +309,13 @@ const f = Math.fround;
 /** The least a value can be below nothing: where two pieces of a Slice both read exactly 0, their join is just inside. */
 export const JUST_INSIDE = -f(1.1754943508222875e-38);
 /** A blend of `a` and `b` by `k` (rust/src/sdf.rs smooth_min). */
-function blended(a, b, k) {
+export function blended(a, b, k) {
   if (k <= 0 || Math.abs(f(a - b)) >= k) return a <= b ? a : b;
   const h = Math.min(1, Math.max(0, f(.5 + f(f(.5 * f(b - a)) / k))));
   return f(f(b + f(f(a - b) * h)) - f(f(k * h) * f(1 - h)));
 }
 /** A cut of `value` by `other` (negated already for a Subtract) with blend `k`; rounded where the group holds a Shell (`rim`). */
-function cutBy(value, other, k, rim) {
+export function cutBy(value, other, k, rim) {
   if (rim !== null && k > 0) {
     const r = Math.min(k, rim);
     if (value <= -r || other <= -r) return Math.max(value, other);
