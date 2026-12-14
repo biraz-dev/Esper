@@ -50,11 +50,13 @@ type Box = [number, number, number, number, number, number];
 /** The half float texels that count as within, below nought or not: those
  * up to this one, half a cell's diagonal over the band the texels are divided
  * by (half floats above nought are in order as numbers; one more, for the
- * rounding). All of them (1, where the texels stop) for a near texture so
- * coarse that this is past its band: the one box about its whole lattice then. */
+ * rounding). All of them (Infinity's, past any texel) for a near texture so
+ * coarse that this is past its band less a spacing: the one box about its
+ * whole lattice then. (Texels from there out are those a widened near texture
+ * holds otherwise, volume-texture.ts widen: widened or not, the same boxes.) */
 const withinLimit = (near: Pick<GridTexture, 'spacing' | 'band'>) => {
   const share = Math.sqrt(3) / 2 * near.spacing / near.band;
-  return share < 1 ? Math.min(DataUtils.toHalfFloat(share) + 1, 0x3c00) : 0x3c00;
+  return share < 1 - near.spacing / near.band ? DataUtils.toHalfFloat(share) + 1 : 0x7c00;
 };
 /** What a box of nodes costs once grown by a spacing each side: its faces' area, in cells. */
 const faces = (box: ArrayLike<number>, at = 0) => {

@@ -136,7 +136,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       const kept = entry.volume && sameNear(entry.volume, data.data.near) ? entry.volume : undefined;
       const keptFar = !kept && entry.volume && sameFar(entry.volume, data.data.far) ? entry.volume : undefined;
       // (Its boxes with it: the worker sends none for a near texture on the lattice it was told the page holds,
-      // widened or not, whose values past its band do not move them.)
+      // widened or not, whose values past its band less a spacing do not move them: volume-parts.ts withinLimit.)
       const parts = data.parts ?? (entry.volume && sameLattice(entry.volume, data.data.near) ? entry.volume.parts : undefined);
       if (kept) kept.far.dispose(); else if (keptFar) keptFar.near.dispose(); else release(entry);
       entry.volume = upload(entry, data.data, voxel, kept, parts, keptFar); entry.near = near;

@@ -240,6 +240,25 @@ test('the texture worker keeps in the browser only the builds the page draws', a
   }
 });
 
+// The boxes about the solid (volume-parts.ts) are worked out from the near texels; the page keeps those of the
+// first texture on a lattice (volume-textures.ts). Widened or not, the same boxes, at every coarseness: else the
+// one that came first stayed, and a widened texture's (tighter where coarse) could leave a thin part out.
+test('a widened near texture gives the boxes about the solid its plain one gives, at every coarseness', () => {
+  const half = .15, gap = 2 * (4 + 3) * voxel, offsets = [-(half + gap / 2), half + gap / 2];
+  const slot = new Float32Array(offsets.flatMap(x => Array.from(boxTriangles(2 * half, .4, .4), (v, i) => i % 3 === 0 ? v + x : v)));
+  const slotGrid = nano.convert(slot, { voxelSize: voxel, previewVoxelSize: voxel * 2, exportVoxelSize: voxel * 2, bandVoxels: 4, memoryLimitMB: 1024 }, true);
+  const strides = new Set();
+  for (const nearTexels of [undefined, 40_000, 12_000, 4_000, 2_000, 800]) {
+    const plain = volumeTextureData(nano, slotGrid, slot, .25, 256, nearTexels);
+    const wide = volumeTextureData(nano, slotGrid, slot, .25, 256, nearTexels, undefined, false, [10 * voxel, 6 * voxel]);
+    const stride = Math.round(plain.near.spacing / voxel);
+    strides.add(stride);
+    assert.ok(wide.near.reach, `${stride} voxels a texel: widened`);
+    assert.deepEqual(volumeParts({ ...wide.near, texels: nearValues(wide.near) }), volumeParts({ ...plain.near, texels: nearValues(plain.near) }), `${stride} voxels a texel`);
+  }
+  assert.ok(strides.has(1) && [...strides].some(stride => stride >= 6), `strides ${[...strides]}`);
+});
+
 // Crisp edges (rust/src/volume/crisp.rs): a crease's own nodes hold its two faces' distances, and the plain
 // nodes beside them the first value a band up or down in their second channel, which the join (crispJoin)
 // gives back at the node and which, filtered with the crease's, keeps the crease crisp. Widened, afresh and
