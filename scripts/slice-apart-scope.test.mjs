@@ -222,12 +222,16 @@ test('the mesher is told of the set: marking two shapes that touch makes it work
   assert.equal(asked, 3);
 });
 
-test('until the display\'s program has a step for it, a form that holds a set is drawn from its mesh; a piece alone and unmarked pieces are drawn as ever', () => {
+test('a form that holds a set has a program in which each piece closes with no blend; a piece alone and unmarked pieces are drawn as ever', () => {
   const programs = objects => sdfPreviewShapes(objects, new Set(objects)).map(source => source && previewProgram(wasm, source));
+  const steps = program => Array.from({ length: program.length / 4 }, (_, k) => program[k * 4]);
   const { objects, other, twin } = sliced();
-  assert.deepEqual(programs(objects), [null], 'both pieces in place: one form, no program');
+  const both = programs(objects);
+  assert.equal(both.length, 1); assert.ok(both[0]?.length, 'both pieces in place: one form, with a program');
+  assert.equal(steps(both[0]).filter(op => op === 6).length, 2, 'each of the two pieces closes into the pieces with no blend');
   const plain = programs(unmarked(objects));
   assert.equal(plain.length, 1); assert.ok(plain[0]?.length, 'unmarked: a program as before');
+  assert.ok(!steps(plain[0]).includes(6), 'and no such step in it');
   // Pulled apart: two forms, each with the program it has without any mark.
   const apart = sliced();
   for (const object of apart.objects) if (object === apart.other || object.userData.parentId === apart.other.uuid) { object.position.x += 3; object.updateMatrixWorld(); }

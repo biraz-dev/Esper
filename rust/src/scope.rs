@@ -85,8 +85,10 @@ pub struct Group {
 pub struct Assembly {
     /// Its members' bit.
     pub bit: u32,
-    /// The bit of the group it cuts, or 0 for everything (0 for a shell, a
-    /// Slice's pieces and a piece).
+    /// The bit of the group it cuts, or 0 for everything (0 for a shell and
+    /// a piece). For a Slice's pieces, where they stand in the fold: one
+    /// more than the index of the first shape of the piece that was there
+    /// before the Slice, or 0 for at their own first shape.
     pub scope: u32,
     /// 1 subtract, 2 intersect, 3 hard subtract, 4 shell, 5 the pieces of
     /// one Slice, 6 a group with no rule of its own.

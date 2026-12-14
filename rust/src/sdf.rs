@@ -2397,6 +2397,7 @@ const PREVIEW_CLOSE: f32 = 2.;
 const PREVIEW_CUT: f32 = 3.;
 const PREVIEW_CLOSE_CUT: f32 = 4.;
 const PREVIEW_SHELL: f32 = 5.;
+const PREVIEW_CLOSE_APART: f32 = 6.;
 /// Groups a preview program nests at most (the shader's stack).
 const PREVIEW_DEPTH: usize = 8;
 
@@ -2410,12 +2411,14 @@ const PREVIEW_DEPTH: usize = 8;
 /// larger of the group's blend and the shape's, rounded (`cut_value`) when
 /// the rim is not 0; `close-cut rim op blend` ends an assembly and cuts the
 /// group around it with its value; `shell wall` hollows the open group (v
-/// becomes max(v, -v - wall)). This is
+/// becomes max(v, -v - wall)); `close with no blend` ends a group and joins
+/// it to the one around it by the plain lesser (`apart_min`: just inside
+/// where both read exactly nothing), the larger blend carried on. The pieces
+/// of a Slice (scope.rs) are a group each of whose members closes so, a
+/// shape among them in a group of its own. This is
 /// `field_with` without a group tree and `scoped_group` with one, step for
 /// step, so running it gives the same values and owners. None when the
-/// groups nest deeper than the shader's stack, and for a form that holds the
-/// pieces of a Slice (scope.rs), which join with no blend: the program has no
-/// step for that, so such a form is drawn from its mesh.
+/// groups nest deeper than the shader's stack.
 fn preview_program(
     objects: &[Primitive],
     assemblies: &[crate::scope::Assembly],
@@ -2452,15 +2455,29 @@ fn preview_program(
                     return None;
                 }
                 let group = &tree.groups[index];
+                // (The pieces of a Slice: each member closes with no blend.)
+                let close = if group.apart {
+                    PREVIEW_CLOSE_APART
+                } else {
+                    PREVIEW_CLOSE
+                };
                 for item in &group.items {
                     match *item {
+                        crate::scope::Item::Operand(i) if group.apart => {
+                            if depth + 1 > PREVIEW_DEPTH {
+                                return None;
+                            }
+                            program.push([PREVIEW_OPEN, 0., 0., 0.]);
+                            program.push([PREVIEW_OPERAND, i as f32, 0., 0.]);
+                            program.push([close, 0., 0., 0.]);
+                        }
                         crate::scope::Item::Operand(i) => {
                             program.push([PREVIEW_OPERAND, i as f32, 0., 0.])
                         }
                         crate::scope::Item::Group(inner) => {
                             program.push([PREVIEW_OPEN, 0., 0., 0.]);
                             emit(objects, tree, inner, depth + 1, program)?;
-                            program.push([PREVIEW_CLOSE, 0., 0., 0.]);
+                            program.push([close, 0., 0., 0.]);
                         }
                     }
                 }
@@ -2490,9 +2507,6 @@ fn preview_program(
                     }
                 }
                 Some(())
-            }
-            if tree.groups.iter().any(|group| group.apart) {
-                return None;
             }
             emit(objects, &tree, 0, 1, &mut program)?;
         }
@@ -3733,6 +3747,15 @@ mod tests {
 
     /// The preview program run as the shader runs it (src/sdf-raymarch.ts).
     fn run_preview(program: &[[f32; 4]], objects: &[Primitive], p: Point) -> (f32, usize) {
+        run_preview_with(program, objects, &|i| objects[i].distance(p))
+    }
+
+    // (`distance`: each shape's own, as `evaluate_field` takes them.)
+    fn run_preview_with(
+        program: &[[f32; 4]],
+        objects: &[Primitive],
+        distance: &impl Fn(usize) -> f32,
+    ) -> (f32, usize) {
         // (value, owner, blend, empty)
         let mut stack: Vec<(f32, usize, f32, bool)> = Vec::new();
         let fold = |top: &mut (f32, usize, f32, bool), next: (f32, usize, f32)| {
@@ -3767,7 +3790,7 @@ mod tests {
             match step[0] {
                 PREVIEW_OPEN => stack.push((0., 0, 0., true)),
                 PREVIEW_OPERAND => {
-                    let next = (objects[i].distance(p), i, objects[i].blend);
+                    let next = (distance(i), i, objects[i].blend);
                     fold(stack.last_mut().unwrap(), next);
                 }
                 PREVIEW_CLOSE => {
@@ -3778,7 +3801,7 @@ mod tests {
                 }
                 PREVIEW_CUT => cut(
                     stack.last_mut().unwrap(),
-                    objects[i].distance(p),
+                    distance(i),
                     step[2] as u32,
                     objects[i].blend,
                     step[3],
@@ -3787,6 +3810,18 @@ mod tests {
                     let top = stack.last_mut().unwrap();
                     if !top.3 {
                         top.0 = top.0.max(-top.0 - step[3]);
+                    }
+                }
+                PREVIEW_CLOSE_APART => {
+                    let inner = stack.pop().unwrap();
+                    let top = stack.last_mut().unwrap();
+                    if inner.3 {
+                    } else if top.3 {
+                        *top = (inner.0, inner.1, inner.2, false);
+                    } else {
+                        let (value, previous_wins) = apart_min(top.0, inner.0);
+                        let owner = if previous_wins { top.1 } else { inner.1 };
+                        *top = (value, owner, top.2.max(inner.2), false);
                     }
                 }
                 _ => {
@@ -4151,15 +4186,17 @@ mod tests {
                 operation: crate::scope::APART,
                 blend: 0.,
             };
-            // Every third scene: a shell round all the pieces instead (bit 8).
+            // Every third scene: a shell round all the pieces. Of two groups
+            // with the same shapes the lower bit is the outer (scope.rs), so
+            // there the shell is bit 1 and the pieces are bit 8.
             let rows = if scene % 3 == 2 {
                 for object in objects.iter_mut().filter(|o| o.scope & 1 != 0) {
                     object.scope |= 8;
                 }
                 vec![
-                    pieces,
+                    crate::scope::Assembly { bit: 8, ..pieces },
                     crate::scope::Assembly {
-                        bit: 8,
+                        bit: 1,
                         scope: 0,
                         operation: crate::scope::SHELL,
                         blend: rng.range(0.05, 0.3),
@@ -4177,7 +4214,9 @@ mod tests {
                 operands
             };
             let tree = crate::scope::build(&operands, &rows).unwrap();
-            assert!(tree.groups.iter().any(|group| group.apart));
+            // The three pieces are the three members of their set.
+            let set = tree.groups.iter().find(|group| group.apart).unwrap();
+            assert_eq!(set.items.len(), 3);
             let (left, more) = check_plans(&objects, Some(&tree), &mut rng);
             (skipped, narrowed) = (skipped + left, narrowed + more);
         }
@@ -4192,20 +4231,187 @@ mod tests {
     }
 
     #[test]
-    fn a_form_that_holds_the_pieces_of_a_slice_has_no_preview_program() {
-        let objects = [
-            scoped(primitive(0), 1),
-            scoped(translated(primitive(0), 0.5, 1.), 1),
-            primitive(0),
-        ];
+    fn preview_programs_hold_the_pieces_of_a_slice() {
+        // The display's program for a form that holds a Slice's pieces gives
+        // the field's values and owners, bit for bit. The scenes of
+        // `block_plans_hold_for_the_pieces_of_a_slice`: two pieces of several
+        // shapes with a hard cutter each (bits 2 and 4) and a third of one
+        // shape alone, all pieces of one Slice (bit 1), among other solids
+        // and cutters; every third with a shell round the pieces. The pieces
+        // stand where none of them says, or where one of the three does. At
+        // random points, and with distances given as numbers, many of them
+        // exactly nothing (a cut face shared by two pieces).
+        let mut rng = Rng(37);
+        let (mut checked, mut zeros) = (0, 0);
+        for scene in 0..60 {
+            let mut objects = Vec::new();
+            for _ in 0..3 {
+                objects.push(scoped(random_shape(&mut rng, 0), 3));
+            }
+            objects.push(scoped(random_shape(&mut rng, 3), 2));
+            for _ in 0..3 {
+                objects.push(scoped(random_shape(&mut rng, 0), 5));
+            }
+            objects.push(scoped(random_shape(&mut rng, 3), 4));
+            objects.push(scoped(random_shape(&mut rng, 0), 1));
+            for _ in 0..3 {
+                objects.push(random_shape(&mut rng, 0));
+            }
+            objects.push(random_shape(&mut rng, 1));
+            // (Of two groups with the same shapes the lower bit is the outer:
+            // a shell round the pieces is bit 1, and the pieces bit 8.)
+            let shelled = scene % 3 == 2;
+            let mut rows = vec![crate::scope::Assembly {
+                bit: if shelled { 8 } else { 1 },
+                scope: [0, 1, 5, 9][scene % 4],
+                operation: crate::scope::APART,
+                blend: 0.,
+            }];
+            if shelled {
+                for object in objects.iter_mut().filter(|o| o.scope & 1 != 0) {
+                    object.scope |= 8;
+                }
+                rows.push(crate::scope::Assembly {
+                    bit: 1,
+                    scope: 0,
+                    operation: crate::scope::SHELL,
+                    blend: rng.range(0.05, 0.3),
+                });
+            }
+            let operands: Vec<(bool, u32)> = objects
+                .iter()
+                .map(|o| (o.operation == 0, o.scope))
+                .collect();
+            let tree = crate::scope::build(&operands, &rows).unwrap();
+            assert!(tree.groups.iter().any(|group| group.apart));
+            let program = preview_program(&objects, &rows).expect("a program for the pieces");
+            // Three pieces: three closes with no blend.
+            let closes = program
+                .iter()
+                .filter(|step| step[0] == PREVIEW_CLOSE_APART)
+                .count();
+            assert_eq!(closes, 3);
+            for _ in 0..200 {
+                let p = [
+                    rng.range(-2.5, 2.5),
+                    rng.range(-2.5, 2.5),
+                    rng.range(-2.5, 2.5),
+                ];
+                let field =
+                    evaluate_field(&objects, Some(&tree), None, &|i| objects[i].distance(p));
+                let run = run_preview(&program, &objects, p);
+                assert_eq!(field.0.to_bits(), run.0.to_bits(), "value at {p:?}");
+                assert_eq!(field.1, run.1, "owner at {p:?}");
+                let d: Vec<f32> = (0..objects.len())
+                    .map(|_| {
+                        if rng.next() < 0.4 {
+                            0.
+                        } else {
+                            rng.range(-0.6, 0.6)
+                        }
+                    })
+                    .collect();
+                let field = evaluate_field(&objects, Some(&tree), None, &|i| d[i]);
+                let run = run_preview_with(&program, &objects, &|i| d[i]);
+                assert_eq!(field.0.to_bits(), run.0.to_bits(), "value with {d:?}");
+                assert_eq!(field.1, run.1, "owner with {d:?}");
+                checked += 2;
+                // The pieces alone, each its shapes less its cutter: where two
+                // of them read exactly nothing their join is just inside.
+                let alone = crate::scope::build(&operands[..9], &rows[..1]).unwrap();
+                let (joined, _) = scoped_field_with(&objects[..9], &alone, None, &|i| d[i]);
+                if joined.to_bits() == (-f32::MIN_POSITIVE).to_bits() {
+                    zeros += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 60 * 200 * 2);
+        assert!(zeros > 50, "pieces met at exactly nothing ({zeros})");
+    }
+
+    #[test]
+    fn two_pieces_of_a_slice_run_as_the_lesser_of_them_whatever_their_blends() {
+        // Two balls of blend 0.4 that are the pieces of one Slice, and a
+        // third shape of blend 0.1: OPEN; the pieces (OPEN, each shape in a
+        // group of its own closed with no blend, CLOSE); the third shape.
+        let shape = |blend: f32, scope: u32| {
+            let mut p = primitive(0);
+            (p.blend, p.scope) = (blend, scope);
+            p
+        };
+        let objects = [shape(0.4, 1), shape(0.4, 1), shape(0.1, 0)];
         let pieces = crate::scope::Assembly {
             bit: 1,
             scope: 0,
             operation: crate::scope::APART,
             blend: 0.,
         };
-        assert!(preview_program(&objects, &[pieces]).is_none());
-        assert!(preview_program(&objects, &[]).is_some());
+        let program = preview_program(&objects, &[pieces]).unwrap();
+        let steps: Vec<f32> = program.iter().map(|step| step[0]).collect();
+        assert_eq!(
+            steps,
+            [
+                PREVIEW_OPEN,
+                PREVIEW_OPEN,
+                PREVIEW_OPEN,
+                PREVIEW_OPERAND,
+                PREVIEW_CLOSE_APART,
+                PREVIEW_OPEN,
+                PREVIEW_OPERAND,
+                PREVIEW_CLOSE_APART,
+                PREVIEW_CLOSE,
+                PREVIEW_OPERAND
+            ]
+        );
+        let run = |d: [f32; 3]| run_preview_with(&program, &objects, &|i| d[i]);
+        // Well within their blend of each other: the plain lesser, and its owner.
+        assert_eq!(run([0.05, 0.1, 9.]), (0.05, 0));
+        assert_eq!(run([0.1, 0.05, 9.]), (0.05, 1));
+        // Both exactly nothing: just inside. One of them: the lesser as it is.
+        assert_eq!(
+            run([0., 0., 9.]).0.to_bits(),
+            (-f32::MIN_POSITIVE).to_bits()
+        );
+        assert_eq!(run([0., 0.2, 9.]), (0., 0));
+        // The third shape blends with the pair as one, by the largest blend in it.
+        let (blended, _) = smooth_min(0.05, 0.2, 0.4);
+        assert_eq!(run([0.05, 0.1, 0.2]).0.to_bits(), blended.to_bits());
+        // Unmarked, the same shapes run as they always did: no such step.
+        let plain = preview_program(&objects, &[]).unwrap();
+        assert!(plain.iter().all(|step| step[0] != PREVIEW_CLOSE_APART));
+    }
+
+    #[test]
+    fn the_pieces_of_a_slice_take_one_more_level_of_the_displays_stack() {
+        // Groups one inside the other, the innermost holding two shapes:
+        // with seven of them and the scene's own, the eight levels a program
+        // holds. As the pieces of a Slice each shape is a group of its own,
+        // one level more: such a form is drawn from its mesh, as any form
+        // nested too deep is.
+        let deep = |groups: u32| {
+            [
+                scoped(primitive(0), (1 << groups) - 1),
+                scoped(translated(primitive(0), 0.5, 1.), (1 << groups) - 1),
+            ]
+        };
+        let rows = |groups: u32, pieces: bool| -> Vec<crate::scope::Assembly> {
+            (0..groups)
+                .map(|n| crate::scope::Assembly {
+                    bit: 1 << n,
+                    scope: 0,
+                    operation: if pieces && n + 1 == groups {
+                        crate::scope::APART
+                    } else {
+                        crate::scope::PLAIN
+                    },
+                    blend: 0.,
+                })
+                .collect()
+        };
+        assert!(preview_program(&deep(7), &rows(7, false)).is_some());
+        assert!(preview_program(&deep(8), &rows(8, false)).is_none());
+        assert!(preview_program(&deep(7), &rows(7, true)).is_none());
+        assert!(preview_program(&deep(6), &rows(6, true)).is_some());
     }
 
     #[test]
