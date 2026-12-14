@@ -20,8 +20,42 @@ const MAX_FLOATS: usize = 14_000_000;
 const MAX_SAMPLED_CELLS: usize = 8_000_000;
 const MAX_SAMPLED_FLOATS: usize = 56_000_000;
 /// Where a hard cut crosses a stored volume, how near zero a sample may lie,
-/// in steps (see `triangulate_with`'s `cut`).
+/// in steps (see `triangulate_with`'s `cut`); for any export with a stored
+/// volume, see `kept_off_zero`.
 const CUT_NUDGE: f32 = 1e-2;
+/// How near zero an export's sample may lie where a stored volume takes
+/// part, in steps (`kept_off_zero`).
+const KEEP_OFF: f32 = 0.015;
+/// Below this, in steps, a sample's sign is noise (`kept_off_zero`).
+const SIGNLESS: f32 = 1e-6;
+
+/// An export's sample where a stored volume takes part (field.rs
+/// `Plan::keeps_off_zero`), kept off zero before anything meshes it. A
+/// sample a hair from zero puts the vertices of every edge it ends on
+/// almost onto it: a cap of specks about its lattice point, with needles
+/// hanging from it, which Mesh Master's print check finds as slivers and
+/// crossings. Such a sample is moved out to `KEEP_OFF` of a step, keeping
+/// its sign. One within a millionth of a step has no sign to keep (a face
+/// lying on a lattice plane gives zeros and noise of either sign, and a
+/// surface folded through them): it counts as outside, as zero does.
+/// Either way the surface moves `KEEP_OFF` of a step at most. Measured on
+/// 300 random uncut converted shapes, failing the print check: 89 as they
+/// were, 3 at a hundredth of a step (whose caps, about 0.014 of a step
+/// across, are just too large for Mesh Master to collapse as specks), none
+/// at `KEEP_OFF`. The value and the step alone decide, so every chunk reads
+/// each sample alike, and the finer mesher (adaptive.rs) keeps its own
+/// samples the same way at its own step.
+pub(crate) fn kept_off_zero(value: f32, step: f64) -> f32 {
+    let step = step as f32;
+    let nudge = step * KEEP_OFF;
+    if value.abs() < step * SIGNLESS {
+        nudge
+    } else if value.abs() < nudge {
+        nudge.copysign(value)
+    } else {
+        value
+    }
+}
 type Point = [f32; 3];
 
 #[derive(Clone, Copy)]

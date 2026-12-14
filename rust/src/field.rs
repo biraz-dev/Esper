@@ -339,6 +339,19 @@ impl Plan {
             .chain(&self.cutter);
         shapes.clone().any(Operand::is_volume) && shapes.any(Operand::hard)
     }
+    /// Whether an export's samples are kept off zero (`sdf::kept_off_zero`):
+    /// an export (Export STL, and the pieces Slice and Make Panels bake, and
+    /// Matrix's settled pass, which mesh as an export does) with a stored
+    /// volume, cut or not. Previews mesh their samples as they are.
+    fn keeps_off_zero(&self) -> bool {
+        self.transient
+            && self
+                .component
+                .iter()
+                .chain(&self.applicable)
+                .chain(&self.cutter)
+                .any(Operand::is_volume)
+    }
     /// Whether the mesher takes that care: not when the mesh is refined
     /// where detailed (adaptive.rs remeshes a cell as the six tetrahedra
     /// meshed it, bit for bit).
@@ -1901,8 +1914,24 @@ struct Dynamic {
 }
 
 impl Dynamic {
-    /// A computed field ready to mesh.
-    fn new(plan: Plan, field: Field) -> Self {
+    /// A computed field ready to mesh: an export's samples kept off zero
+    /// (`Plan::keeps_off_zero`), here once, so the chunks, wherever they
+    /// are meshed, and the finer mesher read the same values.
+    fn new(plan: Plan, mut field: Field) -> Self {
+        if plan.keeps_off_zero() {
+            let step = plan.lattice.step.into_iter().fold(f64::INFINITY, f64::min);
+            let mut turned = false;
+            for value in &mut field.values {
+                let kept = crate::sdf::kept_off_zero(*value, step);
+                turned |= (kept < 0.) != (*value < 0.);
+                *value = kept;
+            }
+            // A sample turned outside can change which cells cross the
+            // surface: the chunks find the stencil afresh.
+            if turned {
+                field.stencil = None;
+            }
+        }
         let Lattice {
             index,
             dims,
@@ -2262,6 +2291,7 @@ fn assemble_chunks(dynamic: &Dynamic, plan: ChunkPlan) -> Result<Vec<f32>, Error
                         offset: dynamic.offset,
                         step: dynamic.step[0],
                     },
+                    kept_off_zero: dynamic.plan.keeps_off_zero(),
                 };
                 let measure = |p: [f64; 3]| dynamic.plan.evaluate_at(&volumes, p, Some(reach)).0;
                 let exact = |p: [f64; 3]| {
@@ -4012,6 +4042,304 @@ mod tests {
                 .unwrap_or(default)
         };
         small_search(env("ESPER_FROM", 0)..env("ESPER_TO", 200));
+    }
+
+    /// A torus about the y axis (`major` to the tube's centre, `minor` its
+    /// radius), `around` by `tube` facets, as triangle soup.
+    fn torus(major: f64, minor: f64, around: usize, tube: usize) -> Vec<f32> {
+        let point = |i: usize, j: usize| -> [f32; 3] {
+            let u = (i % around) as f64 / around as f64 * std::f64::consts::TAU;
+            let v = (j % tube) as f64 / tube as f64 * std::f64::consts::TAU;
+            let r = major + minor * v.cos();
+            [
+                (r * u.cos()) as f32,
+                (minor * v.sin()) as f32,
+                (r * u.sin()) as f32,
+            ]
+        };
+        let mut mesh = Vec::new();
+        for i in 0..around {
+            for j in 0..tube {
+                let (a, b, c, d) = (
+                    point(i, j),
+                    point(i + 1, j),
+                    point(i + 1, j + 1),
+                    point(i, j + 1),
+                );
+                mesh.extend([a, c, b].concat());
+                mesh.extend([a, d, c].concat());
+            }
+        }
+        mesh
+    }
+
+    /// A box whose faces lie on lattice planes of `step` (src/volume-types.ts
+    /// LATTICE_OFFSET), from lattice point `low` to `high`, as triangle soup.
+    fn lattice_box(step: f64, low: [i64; 3], high: [i64; 3]) -> Vec<f32> {
+        let offset = [0.173, 0.319, 0.437];
+        let at = |a: usize, i: i64| ((i as f64 + offset[a]) * step) as f32;
+        let c = |x: usize, y: usize, z: usize| -> [f32; 3] {
+            [
+                at(0, [low[0], high[0]][x]),
+                at(1, [low[1], high[1]][y]),
+                at(2, [low[2], high[2]][z]),
+            ]
+        };
+        let mut mesh = Vec::new();
+        let mut quad = |a: [f32; 3], b: [f32; 3], cc: [f32; 3], d: [f32; 3]| {
+            mesh.extend([a, b, cc].concat());
+            mesh.extend([a, cc, d].concat());
+        };
+        quad(c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0));
+        quad(c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1));
+        quad(c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1));
+        quad(c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0));
+        quad(c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0));
+        quad(c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1));
+        mesh
+    }
+
+    /// `mesh` turned off the lattice's axes (20 degrees about a slanted
+    /// axis).
+    fn slanted(mesh: &[f32]) -> Vec<f32> {
+        turned(mesh, [0.3, 0.8, 0.5], 0.35)
+    }
+
+    /// `mesh` turned by `angle` (radians) about `axis`.
+    fn turned(mesh: &[f32], axis: [f64; 3], angle: f64) -> Vec<f32> {
+        let axis = unit(axis);
+        let (sin, cos) = angle.sin_cos();
+        mesh.as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| {
+                let p = p.map(|c| c as f64);
+                let along = dot(axis, p);
+                let across = [
+                    axis[1] * p[2] - axis[2] * p[1],
+                    axis[2] * p[0] - axis[0] * p[2],
+                    axis[0] * p[1] - axis[1] * p[0],
+                ];
+                [0, 1, 2]
+                    .map(|a| (p[a] * cos + across[a] * sin + axis[a] * along * (1. - cos)) as f32)
+            })
+            .collect()
+    }
+
+    /// The export plan of a converted `mesh`, solid and uncut, at `step`:
+    /// its volume id and plan data. `refine` as Finer where detailed sets
+    /// it (src/volume.ts `fieldPlan`; 0 for not at all).
+    fn uncut_plan(mesh: &[f32], step: f64, refine: u32) -> (u32, Vec<f64>) {
+        let grid = crate::volume::grid_from_mesh(mesh, step as f32, 9, 1 << 28, true).unwrap();
+        let id = add_volume(&grid, mesh, true).unwrap();
+        let meta = Grid::read(&grid).unwrap().meta();
+        let threshold = (meta[7] - meta[6]) as f64;
+        let offset = [0.173, 0.319, 0.437];
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in mesh.as_chunks::<3>().0 {
+            for a in 0..3 {
+                lo[a] = lo[a].min(p[a] as f64);
+                hi[a] = hi[a].max(p[a] as f64);
+            }
+        }
+        let index = [0, 1, 2].map(|a| (lo[a] / step - offset[a]).floor() - 4.);
+        let mut data = index.to_vec();
+        data.extend([0, 1, 2].map(|a| (hi[a] / step - offset[a]).ceil() + 5. - index[a]));
+        data.extend(offset);
+        data.extend([step; 3]);
+        // Blend, capping, slack, margin, inside; an export with exact
+        // distances near the surface; one shape, no operator, no cutter.
+        let flags = 3 | (refine << 2);
+        data.extend([0., 0., 3f64.sqrt() * step, 0., 0., flags as f64, 1., 0., 0.]);
+        data.extend(volume_row(id, [0.; 3], threshold, 0., 0.));
+        (id, data)
+    }
+
+    /// Converted meshes exported with no cut at a step of 0.39 (`refine` as
+    /// in `uncut_plan`): each closed and print ready as Mesh Master judges
+    /// it, and with `refine`, each actually remade finer somewhere.
+    fn uncut_exports(cases: Vec<(&str, Vec<f32>)>, refine: u32) {
+        let step = 0.390625;
+        let failures: Vec<String> = cases
+            .into_iter()
+            .filter_map(|(name, mesh)| {
+                let (id, data) = uncut_plan(&mesh, step, refine);
+                let positions = as_written(export(decode(&data, &[]).unwrap()));
+                let report = REFINED.with(|r| r.get());
+                drop_volume(id);
+                let finer = if refine >= 2 && report.refined == 0 {
+                    Err(format!("not meshed finer ({:?})", report.declined))
+                } else {
+                    Ok(())
+                };
+                let verdict = finer
+                    .and_then(|()| closed(&positions))
+                    .and_then(|()| print_ready(&positions));
+                verdict.err().map(|e| format!("{name}: {e}"))
+            })
+            .collect();
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// Before an export kept its samples off zero (`sdf::kept_off_zero`),
+    /// the owner's ball had 6 crossings Mesh Master could not undo, and a
+    /// box with its faces on lattice planes was refused as not closed.
+    #[test]
+    fn uncut_converted_exports_print_ready() {
+        uncut_exports(
+            vec![
+                ("the owner's ball", uv_sphere(25., 256, 128)),
+                ("a torus", torus(20., 7., 192, 64)),
+                (
+                    "a box on lattice planes",
+                    lattice_box(0.390625, [-40, -30, -20], [40, 30, 20]),
+                ),
+            ],
+            0,
+        );
+    }
+
+    /// Meshed finer where detailed (adaptive.rs), where a converted box's
+    /// edges stray: the finer mesher reads the samples as the mesher did,
+    /// and keeps its own off zero too. Before it did, the box on lattice
+    /// planes was left unrefined (every marked cell beside a sharpened one,
+    /// and with the samples alone kept, its finer mesh would have been
+    /// open).
+    #[test]
+    fn uncut_converted_exports_print_ready_meshed_finer() {
+        uncut_exports(
+            vec![
+                (
+                    "a box on lattice planes",
+                    lattice_box(0.390625, [-40, -30, -20], [40, 30, 20]),
+                ),
+                (
+                    "a box at a slant",
+                    slanted(&lattice_box(1., [-12, -9, -6], [12, 9, 6])),
+                ),
+            ],
+            2,
+        );
+    }
+
+    /// A converted shape chosen by `seed`, exported with no cut: a UV
+    /// sphere, a torus, a box on lattice planes or a box turned at random,
+    /// at a step of 0.2 to 0.5. Its name and its verdict (closed, then
+    /// print ready as Mesh Master judges it); None when nothing exports.
+    fn uncut_case(seed: u64) -> Option<(String, Result<(), String>)> {
+        let mut rng = SearchRng::new(seed);
+        let step = [0.2, 0.25, 0.3125, 0.390625, 0.5][(rng.next() % 5) as usize];
+        let (name, mesh) = match rng.next() % 4 {
+            0 => {
+                let radius = 4. + rng.unit() * 10.;
+                let around = 24 + (rng.next() % 140) as usize;
+                let shift = [0, 1, 2].map(|_| (rng.unit() - 0.5) * step);
+                let mesh: Vec<f32> = uv_sphere(radius, around, around / 2)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .flat_map(|p| [0, 1, 2].map(|a| p[a] + shift[a] as f32))
+                    .collect();
+                (format!("sphere r {radius:.3} of {around}"), mesh)
+            }
+            1 => {
+                let major = 5. + rng.unit() * 7.;
+                let minor = 1.5 + rng.unit() * (major * 0.5 - 1.5);
+                let around = 32 + (rng.next() % 160) as usize;
+                let tube = 12 + (rng.next() % 52) as usize;
+                let axis = [rng.unit() - 0.5, rng.unit() - 0.5, rng.unit() - 0.5];
+                let angle = rng.unit() * 3.;
+                let mesh = turned(&torus(major, minor, around, tube), axis, angle);
+                (
+                    format!("torus {major:.3}/{minor:.3} of {around}x{tube}"),
+                    mesh,
+                )
+            }
+            2 => {
+                let low = [0, 1, 2].map(|_| -(4 + (rng.next() % 30) as i64));
+                let high = [0, 1, 2].map(|_| 4 + (rng.next() % 30) as i64);
+                (
+                    format!("lattice box {low:?} {high:?}"),
+                    lattice_box(step, low, high),
+                )
+            }
+            _ => {
+                let half = [0, 1, 2].map(|_| (1. + rng.unit() * 8.) as f32);
+                let axis = [rng.unit() - 0.5, rng.unit() - 0.5, rng.unit() - 0.5];
+                let angle = rng.unit() * 3.;
+                let corner: Vec<f32> = lattice_box(1., [-1; 3], [1; 3])
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .flat_map(|p| {
+                        let offset = [0.173f32, 0.319, 0.437];
+                        [0, 1, 2].map(|a| (p[a] - offset[a]) * half[a])
+                    })
+                    .collect();
+                (
+                    format!("box {half:?} turned {angle:.3}"),
+                    turned(&corner, axis, angle),
+                )
+            }
+        };
+        let (id, data) = uncut_plan(&mesh, step, 0);
+        let positions = as_written(export(decode(&data, &[]).unwrap()));
+        drop_volume(id);
+        if positions.is_empty() {
+            return None;
+        }
+        let verdict = closed(&positions).and_then(|()| print_ready(&positions));
+        Some((format!("{name} at {step}"), verdict))
+    }
+
+    /// `uncut_case` over seeds ESPER_FROM..ESPER_TO (0..300 by default),
+    /// each verdict printed:
+    /// `cargo test --release search_uncut -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn search_uncut_converted_exports() {
+        let env = |name: &str, default: u64| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        let mut failed = 0;
+        for seed in env("ESPER_FROM", 0)..env("ESPER_TO", 300) {
+            if let Some((name, verdict)) = uncut_case(seed) {
+                failed += verdict.is_err() as usize;
+                match verdict {
+                    Ok(()) => println!("seed {seed}: {name}: ok"),
+                    Err(e) => println!("seed {seed}: {name}: {e}"),
+                }
+            }
+        }
+        assert_eq!(failed, 0);
+    }
+
+    /// A converted box whose six faces lie on lattice planes that are also
+    /// chunk borders (chunks of 10): the samples on a border are kept off
+    /// zero once, before the chunks are cut, so the chunks either side read
+    /// them alike and the export closes.
+    #[test]
+    fn faces_on_chunk_borders_export_closed() {
+        let step = 0.390625;
+        let mesh = lattice_box(step, [-40, -30, -20], [40, 30, 20]);
+        let (id, data) = uncut_plan(&mesh, step, 0);
+        let plan = decode(&data, &[]).unwrap();
+        let field = compute(&plan, 1e10).unwrap();
+        let dynamic = Dynamic::new(plan, field);
+        let positions: Vec<f32> = mesh_field(&dynamic, 10)
+            .unwrap()
+            .as_chunks::<7>()
+            .0
+            .iter()
+            .flat_map(|c| [c[0], c[1], c[2]])
+            .collect();
+        drop_volume(id);
+        let positions = as_written(positions);
+        closed(&positions).unwrap();
+        print_ready(&positions).unwrap();
     }
 
     /// The random search of `cut_ball_scene`, seeds ESPER_FROM..ESPER_TO

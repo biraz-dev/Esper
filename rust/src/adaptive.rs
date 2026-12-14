@@ -101,6 +101,9 @@ pub(crate) struct Base<'a> {
     pub(crate) values: &'a [f32],
     pub(crate) dims: [usize; 3],
     pub(crate) lattice: Lattice,
+    /// Whether the samples were kept off zero (`sdf::kept_off_zero`): the
+    /// fine lattice's true samples are then kept so too, at its own step.
+    pub(crate) kept_off_zero: bool,
 }
 
 impl Base<'_> {
@@ -262,7 +265,11 @@ impl Refiner<'_, '_> {
             self.evaluations += 1;
             let exact = (self.exact)(q.map(|c| c as f64)) as f32;
             if exact.is_finite() {
-                exact
+                if self.base.kept_off_zero {
+                    crate::sdf::kept_off_zero(exact, self.fine.step)
+                } else {
+                    exact
+                }
             } else {
                 self.linear(p)
             }
@@ -896,6 +903,7 @@ mod tests {
             values: &values,
             dims: [16; 3],
             lattice,
+            kept_off_zero: false,
         };
         let mut total = 0;
         for z in 0..15 {
@@ -929,6 +937,7 @@ mod tests {
             values: &values,
             dims: [12; 3],
             lattice,
+            kept_off_zero: false,
         };
         let report = refine(&mut parts, &base, 2, &field, &field, &|_| 0.);
         assert_eq!(report.marked, 0);
@@ -947,6 +956,7 @@ mod tests {
                 values: &values,
                 dims: [18; 3],
                 lattice,
+                kept_off_zero: false,
             };
             let report = refine(&mut parts, &base, factor, &field, &field, &|_| 0.);
             assert!(report.refined > 0, "{report:?}");
@@ -1004,6 +1014,7 @@ mod tests {
                 values: &values,
                 dims: [n; 3],
                 lattice,
+                kept_off_zero: false,
             };
             let factor = 2 + case % 3;
             let report = refine(&mut parts, &base, factor, &field, &field, &|_| 0.);
