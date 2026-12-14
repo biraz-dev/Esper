@@ -147,6 +147,8 @@ test('the sliders: thickness by ratio from about two samples to the deepest, sim
 });
 
 
+// (The rule itself, a twentieth of the smallest side to the nearest half millimetre, and to one significant figure
+// under 10 mm of smallest side, has its own tests: starting-wall.test.mjs.)
 test('a wall starts at a twentieth of the smallest side, rounded for people: the Hollower\'s slider and a new Shell alike', () => {
   assert.equal(defaultWall([100, 80, 120]), 4);
   assert.equal(defaultWall([2.9, 2.18, 1.4]), 0.07);
@@ -155,8 +157,8 @@ test('a wall starts at a twentieth of the smallest side, rounded for people: the
   // The slider starts there only within what it can reach: no thinner than a sample and a half of its own grid.
   assert.equal(thicknessRange({ step: 0.5, deepest: 40, min: [0, 0, 0], max: [100, 80, 120] }).initial, defaultWall([100, 80, 120]));
   assert.equal(thicknessRange({ step: 0.0103, deepest: 0.14, min: [0, 0, 0], max: [2.887, 0.289, 2.887] }).initial, 0.0103 * 1.5);
-  // Nothing to measure: the caller's own fallback takes over.
-  assert.equal(defaultWall([0, 0, 0]) || 0.1, 0.1);
+  // Nothing to measure: the rule's own 2.5 mm stands in (it gave 0 once, and left it to whoever asked).
+  assert.equal(defaultWall([0, 0, 0]), 2.5);
 });
 
 test('a baked wall is never under two voxels: raised to that, or refused where no cavity would be left', () => {

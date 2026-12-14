@@ -42,8 +42,10 @@ const MAX_SAMPLES = 2_000_000, CHUNK = 1 << 18;
 
 /** A new Panel cut's sizes (main.ts: Create's Panel cut, and a null set to
  * Panel), from the thinnest shell wall among the SDFs among `models` it is
- * to cut (or a twentieth of their smallest side): keys 0.6 of it across and
- * 5 of it apart, their sockets 4% of it larger. `objects`: every scene object.
+ * to cut (or, with no shell, a twentieth of their smallest side as it comes:
+ * not rounded as the wall a new Shell starts with is, hollower.ts
+ * defaultWall): keys 0.6 of it across and 5 of it apart, their sockets 4% of
+ * it larger. `objects`: every scene object.
  * The SDFs not hidden (a hidden one takes no part: the originals a bake hid
  * sized a null's keys), or with none of them, all. One isolated out of view
  * counts: isolation is only a way of looking. */

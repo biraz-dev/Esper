@@ -529,7 +529,9 @@ export function createMainTools(deps: ToolsDeps) {
       else if (isLocator(mesh) && ['operation', 'blend', 'wall', 'joint', 'key', 'spacing', 'clearance'].some(key => patch[key] !== undefined)) {
         // A null set to Subtract or Intersect: its SDFs cut as one; set to
         // Shell: they are hollowed to its wall; set to Panel: a cutting
-        // plane for Make Panels (sdf-scope.ts).
+        // plane for Make Panels (sdf-scope.ts). A Shell's wall is the one
+        // typed, or the one it has: the rule's (defaultShellWall) stands in
+        // only where there is none, for a null newly set to Shell.
         const current = mesh.userData.sdf as Record<string, unknown> | undefined;
         const operation = patch.operation === undefined ? current?.operation as string ?? 'union'
           : patch.operation === 3 ? 'shell' : patch.operation === 4 ? 'panel' : SDF_OPERATIONS[patch.operation] ?? 'union';

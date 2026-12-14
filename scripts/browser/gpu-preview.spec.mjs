@@ -187,8 +187,9 @@ const scenes = {
   'a sphere shelled and opened by a cylinder': async page => {
     await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
     await command(page, 'Shell Selection');
-    // (The wall and the cylinder this scene had, at 25 times: 0.1 then, so 2.5 mm, where a new ball's would be
-    // 3; the cylinder 0.75 in radius, so 18.75, where a new one is 20.)
+    // (The wall and the cylinder this scene had, at 25 times: 0.1 then, so 2.5 mm, typed so that the scene does
+    // not lean on the wall a new Shell starts with (2.5 mm for a new ball too, since a twentieth goes to the
+    // nearest half millimetre; 3 before); the cylinder 0.75 in radius, so 18.75, where a new one is 20.)
     await edit(page, 'sdf-shell-wall', 2.5);
     await clickControl(page, '[data-add-sdf=cylinder]'); await idle(page); await clickControl(page, '#sdf-subtract'); await idle(page);
     for (const radius of ['topRadius', 'bottomRadius']) await edit(page, `sdf-${radius}`, 18.75);

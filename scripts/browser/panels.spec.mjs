@@ -64,9 +64,10 @@ test('a shelled sphere cut by a Panel cut makes two panels with keys; Undo bring
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
   await command(page, 'Shell Selection');
   // (In millimetres: 25 times the plain units this scene was written in. The wall the shell was given then, 0.1,
-  // is 2.5 mm; a twentieth of a new ball, rounded to one figure, would be 3.)
+  // is 2.5 mm: the wall a new ball's Shell starts with, a twentieth of its 50 mm to the nearest half millimetre,
+  // as the Hollower starts it. It was typed here while a twentieth rounded to one figure gave 3.)
   await row(page, 'Shell').click(); await settled(page);
-  await edit(page, 'sdf-shell-wall', 2.5);
+  await expect(await revealControl(page, '#sdf-shell-wall')).toHaveValue('2.5');
   // A Panel cut through the middle, level: its joint and sizes in the Inspector.
   await clickControl(page, '#add-panel-cut'); await settled(page);
   await expect(row(page, 'Panel Cut 1')).toHaveCount(1);
