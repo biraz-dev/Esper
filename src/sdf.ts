@@ -86,6 +86,8 @@ export interface SDFWasm {
   sdf_result_count(): number;
   sdf_result_status?(): number;
   sdf_set_sharpening?(enabled: number): void;
+  // Builds that leave Esper (SDFJob.outgoing) on, others off (rust/src/sdf.rs).
+  sdf_set_export?(enabled: number): void;
   sdf_set_assemblies?(input: number, count: number): number;
   sdf_evaluate_points?(input: number, count: number, contour: number, contourCount: number, points: number, pointCount: number): number;
   sdf_result_free(pointer: number, count: number): void;
@@ -498,7 +500,7 @@ function planGroup(wasm: SDFWasm, group: Shape[], meshing: SDFMeshing, coarsenin
 }
 
 // The group's triangles from one build call.
-function runGroup(wasm: SDFWasm, build: GroupBuild, interactive: boolean): Float32Array {
+function runGroup(wasm: SDFWasm, build: GroupBuild, interactive: boolean, outgoing = false): Float32Array {
   const { data, count, contourCount, boundsOffset, step } = build.request;
   const recordSize = build.modern ? SDF_SHAPE_RECORD : 19;
   const pointer = wasm.sdf_alloc(data.length);
@@ -508,12 +510,14 @@ function runGroup(wasm: SDFWasm, build: GroupBuild, interactive: boolean): Float
     // A drag preview with fast drag on leaves creases to the settled mesh.
     const plain = interactive && build.meshing.fastDrag === true && !!wasm.sdf_set_sharpening;
     if (plain) wasm.sdf_set_sharpening!(0);
+    // Triangles that leave Esper take the care along a Slice's cut (SDFJob.outgoing).
+    if (outgoing) wasm.sdf_set_export?.(1);
     let result: number;
     try {
       if (build.modern) setAssemblies(wasm, build.request.assemblies);
       result = build.modern ? wasm.sdf_build_shapes!(pointer, count, pointer + count * recordSize * 4, contourCount, pointer + boundsOffset * 4, step)
         : wasm.sdf_build(pointer, count, pointer + boundsOffset * 4, step);
-    } finally { if (plain) wasm.sdf_set_sharpening!(1); }
+    } finally { if (plain) wasm.sdf_set_sharpening!(1); if (outgoing) wasm.sdf_set_export?.(0); }
     const floats = wasm.sdf_result_count();
     if (wasm.sdf_result_status?.() || (!result && !wasm.sdf_result_status)) throw new Error(LIMIT_MESSAGE);
     if (!result || !floats) return new Float32Array(); // A valid empty Boolean result.
@@ -571,26 +575,26 @@ function groupGeometry(build: GroupBuild, finished: Finished): Map<THREE.Mesh, T
 }
 
 function buildGroup(wasm: SDFWasm, group: Shape[], meshing: SDFMeshing, coarsening = 1, interactive = false,
-  indexed = false): Map<THREE.Mesh, THREE.BufferGeometry> {
+  indexed = false, outgoing = false): Map<THREE.Mesh, THREE.BufferGeometry> {
   const build = planGroup(wasm, group, meshing, coarsening);
-  return finishGroup(build, runGroup(wasm, build, interactive), indexed);
+  return finishGroup(build, runGroup(wasm, build, interactive, outgoing), indexed);
 }
 
 // buildGroup with its cell layers spread over `helpers` and this worker: the
 // same bytes (sdf-layers.ts). Small lattices, and builds of the module that
 // cannot spread, build at once.
 async function buildGroupSpread(wasm: SDFWasm, group: Shape[], meshing: SDFMeshing, coarsening: number, interactive: boolean,
-  helpers: LayerHelpers, indexed: boolean): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
-  if (!canSpread(wasm) || helpers.count < 2) return buildGroup(wasm, group, meshing, coarsening, interactive, indexed);
+  helpers: LayerHelpers, indexed: boolean, outgoing = false): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
+  if (!canSpread(wasm) || helpers.count < 2) return buildGroup(wasm, group, meshing, coarsening, interactive, indexed, outgoing);
   const build = planGroup(wasm, group, meshing, coarsening, true), [x, y, z] = latticeCells(wasm, build.request);
-  const whole = () => runGroup(wasm, build, interactive);
+  const whole = () => runGroup(wasm, build, interactive, outgoing);
   if (x * y * z < SPREAD_CELLS || splitLayers(z, helpers.count).length < 2) return finishGroup(build, whole(), indexed);
   // Parts of about equal work: an even split by layers can leave one part
   // all the detail (a row of holes in the middle, say).
   const parts = () => splitLayers(z, helpers.count, layerWork(wasm, build.request, z) ?? undefined);
   // A drag preview with fast drag on leaves creases to the settled mesh.
   // Otherwise each part works out what it can of the sharpening ahead.
-  const sharpen = !(interactive && meshing.fastDrag === true), request = { ...build.request, ahead: sharpen };
+  const sharpen = !(interactive && meshing.fastDrag === true), request = { ...build.request, ahead: sharpen, ...(outgoing ? { outgoing } : {}) };
   const triangles = await helpers.build(request, parts, x * y * z, {
     whole, part: part => buildLayers(wasm, request, part), join: built => finishLayers(wasm, request, built, sharpen) });
   // Welding without simplifying (which reads the whole mesh) spreads too:
@@ -604,7 +608,7 @@ async function buildGroupSpread(wasm: SDFWasm, group: Shape[], meshing: SDFMeshi
 /** Each SDF's geometry; `indexed` welds it into shared vertices (indexSDFGeometry). */
 export function meshSDF(wasm: SDFWasm, objects: THREE.Mesh[], settings: Partial<SDFMeshing> = {},
   cut?: { cutter: THREE.Mesh; inside: boolean }, coarsening = 1, interactive = false, hierarchy: THREE.Mesh[] = objects,
-  indexed = false): Map<THREE.Mesh, THREE.BufferGeometry> {
+  indexed = false, outgoing = false): Map<THREE.Mesh, THREE.BufferGeometry> {
   const meshing = normalizeSDFMeshing(settings);
   const result = new Map(objects.filter(isSDF).map(object => [object, sdfSeed()]));
   try {
@@ -614,7 +618,7 @@ export function meshSDF(wasm: SDFWasm, objects: THREE.Mesh[], settings: Partial<
         if (!cutter) throw new Error('The cutting SDF has a degenerate transform');
         group.push({ ...cutter, operation: cut.inside ? 4 : 3, blend: 0 });
       }
-      for (const [object, geometry] of buildGroup(wasm, group, meshing, coarsening, interactive, indexed)) {
+      for (const [object, geometry] of buildGroup(wasm, group, meshing, coarsening, interactive, indexed, outgoing)) {
         result.get(object)!.dispose(); result.set(object, geometry);
       }
     }
@@ -625,7 +629,7 @@ export function meshSDF(wasm: SDFWasm, objects: THREE.Mesh[], settings: Partial<
 /** meshSDF with each group's cell layers spread over `helpers` too: the same geometry. */
 export async function meshSDFSpread(wasm: SDFWasm, objects: THREE.Mesh[], settings: Partial<SDFMeshing>,
   cut: { cutter: THREE.Mesh; inside: boolean } | undefined, coarsening: number, interactive: boolean, helpers: LayerHelpers,
-  hierarchy: THREE.Mesh[] = objects, indexed = false): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
+  hierarchy: THREE.Mesh[] = objects, indexed = false, outgoing = false): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
   const meshing = normalizeSDFMeshing(settings);
   const result = new Map(objects.filter(isSDF).map(object => [object, sdfSeed()]));
   try {
@@ -635,7 +639,7 @@ export async function meshSDFSpread(wasm: SDFWasm, objects: THREE.Mesh[], settin
         if (!cutter) throw new Error('The cutting SDF has a degenerate transform');
         group.push({ ...cutter, operation: cut.inside ? 4 : 3, blend: 0 });
       }
-      for (const [object, geometry] of await buildGroupSpread(wasm, group, meshing, coarsening, interactive, helpers, indexed)) {
+      for (const [object, geometry] of await buildGroupSpread(wasm, group, meshing, coarsening, interactive, helpers, indexed, outgoing)) {
         result.get(object)!.dispose(); result.set(object, geometry);
       }
     }
@@ -869,8 +873,8 @@ export async function meshSDFAsync(objects: THREE.Mesh[], settings: Partial<SDFM
   const shells = sdfShells(models, context);
   const job: SDFJob = { objects: models.map(mesh => descriptor(mesh, context, groups, whole, assemblies, shells)), settings: normalizeSDFMeshing(settings), indexed, quality,
     ...(interactive ? { interactive } : {}),
-    // Export STL only (SDFJob.finer).
-    ...(finer && quality === 'export' ? { finer: models.filter(mesh => mesh.userData.volume?.finer === true).map(mesh => mesh.uuid) } : {}),
+    // Export STL only (SDFJob.finer, SDFJob.outgoing).
+    ...(finer && quality === 'export' ? { finer: models.filter(mesh => mesh.userData.volume?.finer === true).map(mesh => mesh.uuid), outgoing: true as const } : {}),
     cut: cut ? { cutter: descriptor(cut.cutter, context, undefined, whole), inside: cut.inside } : undefined };
   const buffers = await runner.run(job, key), result = new Map<THREE.Mesh, THREE.BufferGeometry>();
   const identities = new Map(models.map(mesh => [mesh.uuid, mesh]));

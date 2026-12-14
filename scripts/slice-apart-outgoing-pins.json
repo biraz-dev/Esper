@@ -1,0 +1,434 @@
+{
+ "1, in place": {
+  "made": "2 shapes in a group; sliced by a Line; in place",
+  "view": "3fd164b0910f10e841b9ad8d2308648f216a86b7032e3e88828e63b19f2e2d05",
+  "drag": "be2c35365c3173d64bb52e08b8c682b2fafaad72f2435323b2d9a66c96edecf2",
+  "outgoing": "2dfd59d06b9984e7b8e871da311468a1852b620685abe77e338153aa2349333b"
+ },
+ "2, in place": {
+  "made": "4 shapes in a group; a cutter (subtract, Blend 0.08) in the group; sliced by a Poly; in place",
+  "view": "75f4c61266d9a9baffdc47b2a7ba516356e451dc4951e4c6cd07ed7c121e1342",
+  "drag": "a4286110d3f56e9e01509b917b18accaa585697a8fe29f4c6928b5983e2909dc",
+  "outgoing": "4e8ddb96f6046ad813c15093426e437eccc4f27d2ed08fa3504660c2431f102e"
+ },
+ "2, Shell round both": {
+  "made": "4 shapes in a group; a cutter (subtract, Blend 0.08) in the group; sliced by a Poly; Shell round both",
+  "view": "87401b512d49d0f67687debd133a9ad23000cc28a01ad2e59fe3edf18ece8aac",
+  "drag": "f3ebd972adad2136c6b3b565d23e8929ab4e2d4bd9666097189f97f962e71cb7",
+  "outgoing": "fd71a8d0c8d460bb711149e8ed62cf17b6a4c7183ee55d2247e18860ffb4faba"
+ },
+ "3, in place": {
+  "made": "2 shapes in a group; sliced by a Line; in place",
+  "view": "da594edd208519f5e708dd1eca5e5d8fc32a6838f818dbcc9878e1ed4540e442",
+  "drag": "5f054f54aac298a70e74d3f71c893e0ff55d79529cbec63ae24a2aaa3fb6fc9e",
+  "outgoing": "7f5f2c0a4cc94142b88d034c2ff02d385cf7d91064710e1f8029ecf4c21adf49"
+ },
+ "3, far": {
+  "made": "2 shapes in a group; sliced by a Line; far",
+  "view": "2ffa90f99c8144c5a21ee9b3cb16b58a6132f8d53a7c5e4a52de5845dd9f1d7d",
+  "drag": "ad49c5da8e33eff7aefd18246e369c620bbbc601e6e1c3f8bbfac01dd17e48c6",
+  "outgoing": "2ffa90f99c8144c5a21ee9b3cb16b58a6132f8d53a7c5e4a52de5845dd9f1d7d"
+ },
+ "4, in place": {
+  "made": "3 shapes in a Shell group; sliced by a Line; in place",
+  "view": "c1c91de467de718114b9988b5591cd268adc5c4edb688c6008f956696b0e3c90",
+  "drag": "2fab74cb074b212a7b4df915af8fb7ad797aa2911b3b629d33e9c6a42a8bc9ec",
+  "outgoing": "d15910b489cb4f5fe506501d4ca31723db84cad5dfccad4d893b92f0b7295283"
+ },
+ "4, Shell round both": {
+  "made": "3 shapes in a Shell group; sliced by a Line; Shell round both",
+  "view": "c1c91de467de718114b9988b5591cd268adc5c4edb688c6008f956696b0e3c90",
+  "drag": "2fab74cb074b212a7b4df915af8fb7ad797aa2911b3b629d33e9c6a42a8bc9ec",
+  "outgoing": "d15910b489cb4f5fe506501d4ca31723db84cad5dfccad4d893b92f0b7295283"
+ },
+ "5, in place": {
+  "made": "1 shape in a group; sliced by a Circle; in place",
+  "view": "f6a53acf1ff3efe4a69862ca5b61494f4c0249df56b7d424826e4ae4714d543a",
+  "drag": "207ba16903bdc8f051497166ec337e55fb45999884e4a209987e546a46e777a4",
+  "outgoing": "8a30f591b0de30093f5ea2b326a2e6eb3b554071955dd8c0b5b7a7a690e6fb07"
+ },
+ "6, in place": {
+  "made": "1 shape in a group; sliced by a Poly; in place",
+  "view": "fd8f960c7e88f934824204d3503e07ee32caddcf609fe3f02ac17801dd3eeb97",
+  "drag": "85f378378e514cb902653c9c0e607d93d0979083fe0649850aab02ccd1773a76",
+  "outgoing": "739c8e8d4f779c4b5321991bfdb35a6db232401e64890bc26ddec19834ea744e"
+ },
+ "6, far": {
+  "made": "1 shape in a group; sliced by a Poly; far",
+  "view": "92d54eb638db36e5e3213134c5feeb49ea0f9d4a56be6a0fe3a8f25088870b43",
+  "drag": "12b164bcada3723ede9b451de761888a5c5f596290e059749300669aa57bba56",
+  "outgoing": "92d54eb638db36e5e3213134c5feeb49ea0f9d4a56be6a0fe3a8f25088870b43"
+ },
+ "7, in place": {
+  "made": "1 shape; a cutter (subtract, Blend 0.2) over everything; sliced by a Circle; in place",
+  "view": "d6aa1906cfe4cfca7fba49f79e9e9557252eef912b7ab2b586510ecd41b7a6d8",
+  "drag": "7ec84f6effc8383170f82257b37fb0eb54ce2f84ed2189f14a6df16d55f86275",
+  "outgoing": "3b17dbeca1b3eeb4e33c8e7d6fbcd38ad49c22f663a4b02a4d88050eb2c1caf8"
+ },
+ "7, in a Shell alone": {
+  "made": "1 shape; a cutter (subtract, Blend 0.2) over everything; sliced by a Circle; in a Shell alone",
+  "view": "dface7db9ae4339c637584bf70aefca008ac6f40c76f72c27d009eff9dda17ef",
+  "drag": "318e49efdea99642b39b59768f8df2767450560fd82c9c652f8b23d7a574cb99",
+  "outgoing": "dface7db9ae4339c637584bf70aefca008ac6f40c76f72c27d009eff9dda17ef"
+ },
+ "8, in place": {
+  "made": "3 shapes; one with a wall of its own; a cutting group; sliced by a Line; in place",
+  "view": "b380a1f5587303686332f46aaf665c6538b34b6133a286fff8bce550befa91cd",
+  "drag": "adeef0426ea374682f0ebd35ac72b4eb52da055878ac4ab03b29a54fb7985986",
+  "outgoing": "1ba200e9126be768ee62b39d6cf455456857fa888a7752b207e812a916298805"
+ },
+ "8, a hair": {
+  "made": "3 shapes; one with a wall of its own; a cutting group; sliced by a Line; a hair",
+  "view": "20ab843cf3a83628fadd248aa252e15f5582297b35891f9ce138f9435c13f4f5",
+  "drag": "a0413a5a46c0038420afcd456d27582bb26a7d8ede8c7152d21c99fa3e4de054",
+  "outgoing": "1a546e9a13c3e5e29640dac1234e78292bc718f125dd6d03966ee0d77d536464"
+ },
+ "9, in place": {
+  "made": "4 shapes; sliced by a Line; in place",
+  "view": "fa406be6af8440ae7a2b1964a4a0f269eb1d0f1adb665bf14f491e4f6f77e5ff",
+  "drag": "08c53a3511311da3eeca864925de53e42562b8011aa10f3e1bb23c307eccc877",
+  "outgoing": "ee68dc41adcdfd20ef6a1aad9da6cd9b74efc7312f3af6a1e8d53129261fbe59"
+ },
+ "10, in place": {
+  "made": "2 shapes in a group; sliced by a Poly; in place",
+  "view": "2e1dbf6c40010d22bc3c7753245f52bdbe092a45937a90ce4d38e8c351b546e8",
+  "drag": "597a63ae4b173c1646cd05f5e80724be5d71e8c43b26e70ba27c6f4e6cc509c3",
+  "outgoing": "1148e5bfad7281c55d2f976a0bf25442faa9ff0c0f4a93feb1fb9ed74f005b3d"
+ },
+ "10, sliced again: across both": {
+  "made": "2 shapes in a group; sliced by a Poly; sliced again: across both",
+  "view": "29faa95ddc7c1904fbab653c33a06d4fd2058b77958bc3c57c986203ed11a776",
+  "drag": "9206962e9da8ec92dd40917c6157dd495bfed2623847cdb4e10f8bb607092e83",
+  "outgoing": "7bb5229385767a95feaa9c8d1d4aaf2e72519312a09efea9b22771bc1aa50c0d"
+ },
+ "11, in place": {
+  "made": "3 shapes in a group; sliced by a Poly; in place",
+  "view": "e4b818023173777d5de67043b0d9e898047bcd5098942f94c573d00636c43ff0",
+  "drag": "463f79d929f79abfc9e072884047cef4b65e0ec132671a0dac3fb2dd0f29c6df",
+  "outgoing": "e8a9a1eb5779d5d20c2aa89e8d3fe020c40e631c0c72e105c69dfb488e784809"
+ },
+ "11, third shape": {
+  "made": "3 shapes in a group; sliced by a Poly; third shape",
+  "view": "975d4ce89afbe6d503f06615d16622d0936cfe59d6e4c79bc11a10f788921dfe",
+  "drag": "a5fee49ca1a21f9dcc79c13a8a043647140de331c89f7ee5aead507e170d86b5",
+  "outgoing": "68fb1238c7e20de89d0a6d75756b0cdd769b5eab6bac02d8c6906f9e84e77c7e"
+ },
+ "12, in place": {
+  "made": "1 shape; a cutter (hard) beneath a shape; sliced by a Poly; in place",
+  "view": "1a69e7e731a2ecb06ca859b4756d83573e4eef2f17370a24a4e7d9b34304e21b",
+  "drag": "5181203e60d4df59807599e0bed8b4e10328590c4ea5738fbd9897c5e782945d",
+  "outgoing": "868cebf1d70d668ccecb6d07e6a3b83e7ed32c8fb5a3f4c65e3a79e0852facc7"
+ },
+ "12, third shape": {
+  "made": "1 shape; a cutter (hard) beneath a shape; sliced by a Poly; third shape",
+  "view": "7dc9bab9429dbb87f275d2c245ac21ba0e3731275c29720f6713251535e73c10",
+  "drag": "c11604f3f7521cb71c77fae6e1b0b02e7d0fe53832758a337c6f01f621b2e8ec",
+  "outgoing": "296ece1aed14da912f67fb4b093f2739cdac87c40f944174a5db423ca23e6287"
+ },
+ "13, in place": {
+  "made": "1 shape in a group; a cutting group; sliced by a Poly; in place",
+  "view": "b2dc34ea760aa20be6767a29e48e1525e4af636317d46024d4acf9e22f0b87d7",
+  "drag": "84f40e29bb81d636ce466d6aaed2117fa0832f0d91041bc0607f759ddc34d70d",
+  "outgoing": "d3ccf8929547b44c86489557fe432984ab2bc12e4f12e0fd8a36343b131fc0b2"
+ },
+ "14, in place": {
+  "made": "1 shape in a group; sliced by a Circle; in place",
+  "view": "d6f62b0dbbe9106e905f5577f1af9d4ad65bb514ed52816dc8273e2805f734f4",
+  "drag": "b10d92926454a11658a0d281e502821480fee3c696abe891a1f9ab18223c7168",
+  "outgoing": "b6eda88cf7b83a5efb35a1ff8bdf33692fe3571289303ad18a99552b951548ec"
+ },
+ "14, copied": {
+  "made": "1 shape in a group; sliced by a Circle; copied",
+  "view": "2bcdf3e22052137983a2a85a509dcb407c6b994e29b7a48168291bfb3719da32",
+  "drag": "57360fbdb0723d0b03395ca9aa2e95093b11c708b893f2cd8701c7ff395e2a44",
+  "outgoing": "9fb2763814bd2af78d93b03d5dc7b41104a8943a0e5756910751964a4df24ced"
+ },
+ "15, in place": {
+  "made": "2 shapes; sliced by a Line; in place",
+  "view": "804c2c011587294a75b41b00789972983a37e6358affc9941af2df3e585c5b0c",
+  "drag": "aa0c7c07998f7ecffd6799fa84f04365af4ee2b40c71b058f8568469127b08ba",
+  "outgoing": "4f5159f622650c46ca9d98bffb212a5f103a703e9640ebae1aff49d2e9a88e05"
+ },
+ "15, third shape": {
+  "made": "2 shapes; sliced by a Line; third shape",
+  "view": "328df1b6e5c25532cde45e62f026d7a82e617fe7795f86dbeb4e472128ed995c",
+  "drag": "aa02dffe40ce7ecb6fc2f57c7dd9460c0b6ec2b0588759f5ecf39cf99e0f8745",
+  "outgoing": "5f024f3c5ab3e669a7742237ea3250bc516b594084226fd54c57b51e9428c2a1"
+ },
+ "16, in place": {
+  "made": "2 shapes in a group; sliced by a Line; in place",
+  "view": "c890fb55476848e24a6cdb6012b7d8056efbc36f66d057433338c0acf305fe9e",
+  "drag": "ba798382f43f2976806fc998815ef2f88d51ece0befbdf8c982006d0ef10369e",
+  "outgoing": "b62ccfc2698dfa81f0c1e31e1a5a9886f62e168672ac90ee9c9d4192941a2695"
+ },
+ "16, soft cutter across": {
+  "made": "2 shapes in a group; sliced by a Line; soft cutter across",
+  "view": "526bb5c6026e8cd630b3ddc66981ee9b0b44b48646652bffdda7c691af579305",
+  "drag": "f5ba04ed69b20aac1acc09dfe6132966e75957d76795fa98f79f0430acb6c1ac",
+  "outgoing": "ec823d5fe8b705e5b924034e84621a0a45351c66eb95a801adec3a88482dd571"
+ },
+ "17, in place": {
+  "made": "1 shape in a group; a cutter (subtract, Blend 0.2) beneath a shape; sliced by a Line; in place",
+  "view": "f1ae9a779b87f7ce0fdbeb47a0b632e225d5bc37fe5fd8a328a80194bd1d66dc",
+  "drag": "42486213462a2f78177575e1f33c8654883bccfcc48f0d6fcdd868f85b6627c3",
+  "outgoing": "e2d91d5311d3e6ae0edcf41750a847e03bf6dbbf373e1525945331a0cc94df1f"
+ },
+ "17, copied": {
+  "made": "1 shape in a group; a cutter (subtract, Blend 0.2) beneath a shape; sliced by a Line; copied",
+  "view": "9d2807b143cd13545e1e0ee2eebe0d506240abb37c790709e4c0a68fd39b921c",
+  "drag": "26b699e70a0165dbd052df554e088e6234bfd8329a11ef675aaa47d23f11b26d",
+  "outgoing": "230f91d172328298a5a8518b376dceb3d444491b741665484e06a98dfbe1e5b8"
+ },
+ "18, in place": {
+  "made": "3 shapes; sliced by a Poly; in place",
+  "view": "b031548c9ee692d282bb9f8f0fc80b646fd6a18fb69c2d7d8e25f2a81e8793d8",
+  "drag": "f3b3287bd73b484a95414680be56d3c981ef68e4c704199a5e2f60042b059aeb",
+  "outgoing": "f17d82ef48df01ddb3d9ec4bb001da6e5a3f49de7e656444991022d941a5102d"
+ },
+ "18, far": {
+  "made": "3 shapes; sliced by a Poly; far",
+  "view": "2f930ba9de90b07844c594daf07049cf6c44cdbfc82479bb17cd2d55b7028d5d",
+  "drag": "ebef77c8f2da79f8f52267f29f937b6915a9f704179cb74e72be28f4050d1542",
+  "outgoing": "2f930ba9de90b07844c594daf07049cf6c44cdbfc82479bb17cd2d55b7028d5d"
+ },
+ "19, in place": {
+  "made": "2 shapes; sliced by a Poly; in place",
+  "view": "fa7e969ba475fd5e8a67600b0657f377a212f4951166f41fd05f433e3bc2901f",
+  "drag": "dc7a7f49ad528cfdb4e5a8701c047e59bb3efe004f69ff210a3141891d16ccdc",
+  "outgoing": "50db7e22cb0e0c91dde84af32064ea66251c891231ebf8bddc90a25dc8c6e105"
+ },
+ "19, third shape": {
+  "made": "2 shapes; sliced by a Poly; third shape",
+  "view": "7ca3c3f33a3099fd9d2e83da629114aa7b04dc7b41cbf9d1f802dcf09a377fdb",
+  "drag": "72aaa3f25a98a31d484cfe9f4bab5b30ef72a6136435891e2a92c6f5aab1af0a",
+  "outgoing": "61f8b324e8878bd04001bee139128909f29e179e50222894b28cb47c54e9b0eb"
+ },
+ "20, in place": {
+  "made": "3 shapes in a group; sliced by a Poly; in place",
+  "view": "1c80a58d043077343a62af6b846ad7020ac5b1c52400a9313e1fa62e0b8c1ef2",
+  "drag": "14266deccf4a68028976eb6713d6a3ebb2a5f0139bc50066d690cfbf2af06bd7",
+  "outgoing": "2eb4eac92d4912e78005f77e215c273c7b641bfed91948a2eff20df7e27daaf2"
+ },
+ "20, far": {
+  "made": "3 shapes in a group; sliced by a Poly; far",
+  "view": "67f50985383de8f85cd6eac20513a39df223ae0d4981e5e78e9a7f39d6a6b92d",
+  "drag": "544d355d91d320d8380b8308e4c9255cdb1cdbefc73ba2d78e47091b302a07f8",
+  "outgoing": "67f50985383de8f85cd6eac20513a39df223ae0d4981e5e78e9a7f39d6a6b92d"
+ },
+ "21, in place": {
+  "made": "2 shapes in a group; sliced by a Poly; in place",
+  "view": "ef673374477fd3572dd5299329baf73695eb97b0083d04706a0dbd3df1368c0a",
+  "drag": "5cdc4cedf16212349441c3a9f687e6007986d506e972eaee58f89b2cfca9182f",
+  "outgoing": "75802ecd9ffb167cd423f17f50fe14383a44119fa67ef51b5d581ba4bdc3f18b"
+ },
+ "21, sliced again: one piece": {
+  "made": "2 shapes in a group; sliced by a Poly; sliced again: one piece",
+  "view": "7fd532c721c82ea6953f0c30ce6d40b8a6e82cc113f693de532603ab32608fff",
+  "drag": "f9ef8b88130055862b9b5efc28987fe997c6a570284bf4054a102c9874e84a16",
+  "outgoing": "df7f8ca9a0796ba5f8fb09a14b3c56a5bce66b2eee45f6ec2519765216ec731a"
+ },
+ "22, in place": {
+  "made": "2 shapes in a group; sliced by a Poly; in place",
+  "view": "c06d7659681e60863881bac3294b3521f2570f4631ed233cda5207a7405fe688",
+  "drag": "53f5008045cd72664423be8effaa4bdfcee9e7c30a2f918daee7cccce457c408",
+  "outgoing": "b487924b2293f64bd5e495e5db0f06ab925b3cc4f306fe13cf9da341eedaf15f"
+ },
+ "23, in place": {
+  "made": "1 shape; sliced by a Poly; in place",
+  "view": "250847014786d1a04f7592d86ded5d26bbbad212a8e3b92a978ec15912e29a5d",
+  "drag": "8916dde6cbebf10d87210d22ad2ae8baf52f008e9391f79810c8279b85654d04",
+  "outgoing": "13d037de903cca66649506fdd6f990374c19e07ccb5a62c9962eca35c60230aa"
+ },
+ "23, third shape": {
+  "made": "1 shape; sliced by a Poly; third shape",
+  "view": "a55f9c5bd2e799dfa32f91f85b0b2aee3090b6ef28dc2f50958053328270d4ff",
+  "drag": "f78235afe912baa8a3b7de595630546792c5ea9c8b5afb479f19b6311acbd295",
+  "outgoing": "b9c2f4b6d282b365ae683423bb8700bd913e7a40f26d37924944e0159ad2a343"
+ },
+ "24, in place": {
+  "made": "4 shapes; sliced by a Line; in place",
+  "view": "c00787bcca95dd4a69594af39dec0f6c24e3326668941708765455ddd29c84fd",
+  "drag": "5179b6303a187c00ee6007ed170222924e4d8fba949fe2ed0b1f6e95e708044b",
+  "outgoing": "399104138d0c89e2e9f7452bbda7136f6865e1d0f7c4e312586135c08d1a1f11"
+ },
+ "25, in place": {
+  "made": "1 shape in a group; sliced by a Circle; in place",
+  "view": "f89c8e7912e821fe45840fc2d20bcdfa365507d343801e036d131cfab6ce0227",
+  "drag": "942636a3f156c7ea62bd290bc6b1853fe55ae15d7da0f6dfdedb67b56c2e57a3",
+  "outgoing": "c99cd76a2d11270e27f7e09ffdfdefb1902be57597eeb161bd350b49f7413e06"
+ },
+ "25, far": {
+  "made": "1 shape in a group; sliced by a Circle; far",
+  "view": "3332eef84182dba0e610008296c4594f002d9c63fe29b5f6b8e7575fb085bac6",
+  "drag": "51d7cc7956e0a4de6cfa4c3278ace6d4c8b5a43a1fb9d220e5e64a60c431ffc0",
+  "outgoing": "3332eef84182dba0e610008296c4594f002d9c63fe29b5f6b8e7575fb085bac6"
+ },
+ "26, in place": {
+  "made": "4 shapes in a group; one with a wall of its own; sliced by a Circle; in place",
+  "view": "d3a7e5fd95ac7f23c56c46a8f36533785b398bb11ce18c58053ef65a014118ee",
+  "drag": "98073aef54c0c227eb886618b1a7a8ae596663b2ff47a9399bf997bdc3263ae9",
+  "outgoing": "57f13a78526055ace7e2806ef02f2b53a922fafeaae0d2a6e4f1d26dfece64a9"
+ },
+ "26, sliced again, the first piece hidden": {
+  "made": "4 shapes in a group; one with a wall of its own; sliced by a Circle; sliced again, the first piece hidden",
+  "view": "18dcc97c7ab2cf60cbbc5679e86a5e527d66d38170b79f601effa2ca25f289cc",
+  "drag": "887f5afff731d6428e55ccc776687fae0abd282953b9b01ec721f8cd90c3631d",
+  "outgoing": "e11e53fee06e75683cbf18c3e4f2e15a34654d1e7f70cdd2592240daa5a072a8"
+ },
+ "27, in place": {
+  "made": "2 shapes in a group; a cutter (hard) in the group; sliced by a Poly; in place",
+  "view": "186838307b6866e825cb78951b49a24eecd024cc6535639403218f0a064c7b97",
+  "drag": "1da2e29d2bb2acdb824cb043c47f7d05eb3718ef7092950388222835311bca1f",
+  "outgoing": "408fdf285206fefc7a9430d5220c291609d1d2725b228095f0d547db9287444f"
+ },
+ "27, a hair": {
+  "made": "2 shapes in a group; a cutter (hard) in the group; sliced by a Poly; a hair",
+  "view": "aedf572829df1be5281983b2ec97eb2f353f70c8eebf2dee2e69ec854de06d3a",
+  "drag": "f509754b561eb19637f40d138093219f9abb41c09ed467982ab96ff01d0b9415",
+  "outgoing": "930ce6a1ca2d30065bc301a5caf88e0330b3f2d8cf1dbfec671375f44ee8b129"
+ },
+ "28, in place": {
+  "made": "1 shape in a group; sliced by a Circle; in place",
+  "view": "d40161ed9362169a9931643b61290e7dbdf7d3ce789fa024672d434dfc5e6f32",
+  "drag": "0114aed03a040e13310ea18c5e26f12120af2dd392adccf9e417319c27076d24",
+  "outgoing": "2dbbaaf890b08bf42194de788661396c5292c1f94258786f327c19b7d9ef0e1f"
+ },
+ "28, copied": {
+  "made": "1 shape in a group; sliced by a Circle; copied",
+  "view": "c041240f7dcc8c436b0fe35e1a84eac8763350558f91072e92f6abed750dd5dd",
+  "drag": "d16d1f8fb35b6a87df7e9f7eb6356be64ac1830d583aa521998c16725d8af75d",
+  "outgoing": "db53d9e9cc0f8295e8559a331ca994055fda44bc95c2133551c9b843316029d9"
+ },
+ "29, in place": {
+  "made": "1 shape; sliced by a Line; in place",
+  "view": "dc38012e0a3d2a8e97940f667f454b4df9d31ca22240d4be953831b33c919449",
+  "drag": "ec604ea75d9bf464611814debee10fc197e6c4d5623b0675c829874fbe984f10",
+  "outgoing": "0d1b40a1935e2a10f313840d39c34fa6ad4178b2498dde2f829316a44a61562d"
+ },
+ "30, in place": {
+  "made": "4 shapes in a Shell group; sliced by a Poly; in place",
+  "view": "eec355a1c018ecd9d23b141b0663579ebf1b2a1dfc469a01689b36f852cf2620",
+  "drag": "45b95fd18304358b1b308f9203983e8de44871bd25dd72f66bc2c2aff12bcb38",
+  "outgoing": "9bbf5d4486d914899a8e0d195be953fb09fe783fdd38927af639f5f2d098d533"
+ },
+ "30, soft cutter across": {
+  "made": "4 shapes in a Shell group; sliced by a Poly; soft cutter across",
+  "view": "51a1a23f956b80daca41102f5c559d1c7fe62c74547912cd9d2848d92865aed3",
+  "drag": "9ca4cbfec1658710d56da77474fd47e89f05d0a4ac73b29ad20faa3a9694f364",
+  "outgoing": "d08912a340ca47c69bd3a7ac30c2c6b380dc96c57d340cf352c957bfe1dab73d"
+ },
+ "31, in place": {
+  "made": "2 shapes in a group; sliced by a Poly; in place",
+  "view": "797e1719415096c63d4e57c5c2239b3281d7d9ab2fc5a35cf217be1dc7b91b85",
+  "drag": "087f5be1e14df3dc3f06bb38eed839ccc5bc23bc0631e0f455383a719023d478",
+  "outgoing": "a241747f22411d6f55df2c0f2f74b5a8234274efc9ca935c0c39659c76627646"
+ },
+ "31, sliced again, the first piece hidden": {
+  "made": "2 shapes in a group; sliced by a Poly; sliced again, the first piece hidden",
+  "view": "adb6ce812e35abbf510b5d58e36527c46795da22be6bbc4dcaa74bf4e708bee2",
+  "drag": "33a1b4fe92eaae86262610a493053a7cca194f08823e346786c4baf5c78cc71d",
+  "outgoing": "b5bd5ab2e7aa3b6b6c21a06de0b11d57f74f1d4a327177e870327d5b900f0e9f"
+ },
+ "32, in place": {
+  "made": "4 shapes; a cutter (hard) over everything; sliced by a Poly; in place",
+  "view": "8393d4a6b3b0d124cbdaf4cddf1eec519bec2280a5b37d560bf3dc1aa1fa4dcd",
+  "drag": "029c64e2838d38457447c705be66e1fbde552443ea6ebb7336f8a3fb12bca3f3",
+  "outgoing": "9a1239b4e47ceed9c79a5e63936da47649b5c4fdb46544f73334db1f34c5d5da"
+ },
+ "32, soft cutter across": {
+  "made": "4 shapes; a cutter (hard) over everything; sliced by a Poly; soft cutter across",
+  "view": "d0174a5ddd5e2ad0b721841c76f2e8722419b967e79563685376f06a64068221",
+  "drag": "c41f110d69652ee2b3c290d0458e2343c9905b464110629d2d68d2ab38c824c3",
+  "outgoing": "b7f9957c7e005fc01805b8997e93b2c75dd8eac638f3e6b1041e4b6a6c039db5"
+ },
+ "33, in place": {
+  "made": "4 shapes in a group; a cutter (subtract, Blend 0) in the group; sliced by a Line; in place",
+  "view": "df6871cd0e1cece3057344d1313805fcffd0fb3ecc8cdb7fc264f13e7fab2273",
+  "drag": "8d14a3fda401cfe316ad7f280f8b8df11d683a0acc0a3c939caaff590a219744",
+  "outgoing": "e81ebe9a5fb5406236e18b107f30def4248379264a714f4a4b23ee2e2b66a7a2"
+ },
+ "33, grouped alone": {
+  "made": "4 shapes in a group; a cutter (subtract, Blend 0) in the group; sliced by a Line; grouped alone",
+  "view": "df6871cd0e1cece3057344d1313805fcffd0fb3ecc8cdb7fc264f13e7fab2273",
+  "drag": "8d14a3fda401cfe316ad7f280f8b8df11d683a0acc0a3c939caaff590a219744",
+  "outgoing": "e81ebe9a5fb5406236e18b107f30def4248379264a714f4a4b23ee2e2b66a7a2"
+ },
+ "34, in place": {
+  "made": "1 shape in a group; sliced by a Poly; in place",
+  "view": "312687ae527ea5127a90c24eb077b84c471e1fcffb8df04c24ef2632a9651ae6",
+  "drag": "9835f16ff15613978f78df90895a0a77a8d3a1ddb73b829b7e473ee10de6da18",
+  "outgoing": "d94cd37a098246ecd4537f72e80d23058ee2129e2b12f49ce9c62c191b5484eb"
+ },
+ "34, in a Shell alone": {
+  "made": "1 shape in a group; sliced by a Poly; in a Shell alone",
+  "view": "0444d7d66d159661779d13f711679da459572944af51548652ddd4afdcf5a907",
+  "drag": "e762c59bfbe5adb085b186b05395e6ea05e5cfba86af7b060fcbcbac75e6d6df",
+  "outgoing": "0444d7d66d159661779d13f711679da459572944af51548652ddd4afdcf5a907"
+ },
+ "35, in place": {
+  "made": "3 shapes; one with a wall of its own; sliced by a Poly; in place",
+  "view": "5f11823235c8bb0ca55ed288c61a940a03efaea3a23096336315322964c4069d",
+  "drag": "cc4a70bfac85cf28a523a115ece4328ed767d83f8e70e58a46ee74ab03427267",
+  "outgoing": "4fc61803a0a852a05a99eb203549b19c03fef502716ece88357a2bda615fec12"
+ },
+ "35, third shape": {
+  "made": "3 shapes; one with a wall of its own; sliced by a Poly; third shape",
+  "view": "ddf40a3598610135d204e96b6122fdf1f8d155eb5ea01b9f27e8d0a6a341a2ba",
+  "drag": "9d54a5124bbe260db6caf151ca3690895af5c711ad5eab255e040cba9a2ee6c2",
+  "outgoing": "4060382b2310abe66518b50c2586cb518933f36daefdfaf0aeecb87ddbaf2916"
+ },
+ "36, in place": {
+  "made": "1 shape in a Shell group; a cutter (subtract, Blend 0.2) beneath a shape; sliced by a Circle; in place",
+  "view": "e4cc370a4256c1d2363c2e7a940ecfc69ffda358e59882479e5dcfbd408aee3e",
+  "drag": "81b9276b22a364b701629161e25abe8a2ddcde35923342c494de2eb58a8ee1d9",
+  "outgoing": "ab41a1825be007d678e941c043717cc9d16626e59b95f56085da7016cd4386e4"
+ },
+ "36, a hair": {
+  "made": "1 shape in a Shell group; a cutter (subtract, Blend 0.2) beneath a shape; sliced by a Circle; a hair",
+  "view": "23436adc8b2edb47643bb88c36730bbf90e7885e5aabbff4ebe631417e85ca87",
+  "drag": "c0c47fadb13c6a36fa4d2709a034284709260b0c562e5ccd87822d7ace2bfcba",
+  "outgoing": "c8b2edb5b23778bca33192e2730acc5542c921ad8c6dca5090f06230d090cc6d"
+ },
+ "37, in place": {
+  "made": "3 shapes in a group; a cutter (hard) in the group; sliced by a Circle; in place",
+  "view": "a7f763fd8216769cdb9ea38a941acf261131e7921cf2682cf0f4cd6af518b9df",
+  "drag": "dff4010ef4c7f86258bf5a3cef038cbbf51f0c806a63cfaecc1efe48379a6927",
+  "outgoing": "452ee8f10ada6baa51c6f2bb0321cf3b670d11451a8713bd1562a02bab7136c1"
+ },
+ "38, in place": {
+  "made": "2 shapes in a group; a cutter (subtract, Blend 0.2) over everything; sliced by a Circle; in place",
+  "view": "03c17bfc5ee0d854055d5d2879f962ae14ff251590083c747738efd9508e75bb",
+  "drag": "19ca18d29494ed622b547ad10720e6ffcfab3e0d3b491470f1878a343e1683e3",
+  "outgoing": "1d66f38658bf66ecca175a4f060a795e79a8ac3343f80097f89102e2b53aee78"
+ },
+ "38, third shape": {
+  "made": "2 shapes in a group; a cutter (subtract, Blend 0.2) over everything; sliced by a Circle; third shape",
+  "view": "f4a61ec37a348ec3f1f6e93ac50a54913a7d783c0708eac857ef8b178612b778",
+  "drag": "e28eca7cf2aba9dbbb67e4e60781bf514f229fb52b6ed78c8e0644fcbd3d1260",
+  "outgoing": "e1311c4d3d293f67265ca0a7ae39029f5779a41c8f17a26876a37b51df5de5d3"
+ },
+ "39, in place": {
+  "made": "4 shapes; sliced by a Poly; in place",
+  "view": "d058693e7e66dff5d621596628457401244cd244fca6bb1d1d8735993342db3a",
+  "drag": "37c974c727dd05f8909b1fd6e5a304b00a73886435153fc025723d89cafcf55b",
+  "outgoing": "c725af8c84320349d21cd8832e3188c8914172de0cf66ee266b8592a96661ae8"
+ },
+ "39, sliced again: across both": {
+  "made": "4 shapes; sliced by a Poly; sliced again: across both",
+  "view": "a7126531595d8cd08812ec1ad9e956a918ff69f4b1d6fd9b1cc765a26b4b9eba",
+  "drag": "357edcab89d61ef08abc00b5e5b70953573a11f5fc926536987d41b24e2c5368",
+  "outgoing": "49cb37c1c55784aa523f49ff5d3833814948c42cba1bfd4bdd1e21d479653841"
+ },
+ "40, in place": {
+  "made": "1 shape in a group; sliced by a Line; in place",
+  "view": "dde39c2acb6e8595fedba1ef8b5b1277459d30735aa8c4fe9f73639aa80b9d76",
+  "drag": "bba201d14371cd4596950e57628a9721cd672be233f957dec47e8473219ca3e6",
+  "outgoing": "32bfab9882caf92b1670fac60f0d8bb7dd06e34dbf82f9c961f52d1e1f32d11e"
+ },
+ "40, third shape": {
+  "made": "1 shape in a group; sliced by a Line; third shape",
+  "view": "91808a5ba99ed49425813776a22325e824354ad5cfb4205debed6d41a2d0edf3",
+  "drag": "e3f55f4df46499a8e639ed4024c2b46c69437c8dd3cb7df2e78211ed77d07961",
+  "outgoing": "12449909078afaec25124d32ba84c38325cbe4ba5e40362089abbae0324c85bc"
+ }
+}

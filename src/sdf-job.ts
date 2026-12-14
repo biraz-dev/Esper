@@ -41,6 +41,12 @@ export type SDFJob = {
   // (rust/src/adaptive.rs). Every other job leaves it out, so the tick
   // changes no view, Slice, Panels or Matrix.
   finer?: string[];
+  // Export STL alone (and so Mesh Master, the Hollower and Bake SDF, which
+  // start from what it writes: src/main-files.ts selectionSTL): triangles
+  // that leave Esper. Only they take the care along the cut of a Slice
+  // whose pieces are in place (rust/src/sdf.rs sdf_set_export). Every other
+  // job leaves it out, so no view, Slice, Panels or Matrix mesh takes it.
+  outgoing?: true;
 };
 /** The id of the one buffer a field job (SDFJob.field) returns. */
 export const FIELD_RESULT = 'field';

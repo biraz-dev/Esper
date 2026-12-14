@@ -1037,6 +1037,22 @@ pub extern "C" fn sdf_set_sharpening(enabled: u32) {
     SHARPEN.store(enabled != 0, Ordering::Relaxed);
 }
 
+/// Mesh the following builds on this thread as triangles that leave Esper
+/// (nonzero: Export STL, and Mesh Master, the Hollower and Bake SDF, which
+/// start from what it writes; src/sdf-job.ts `SDFJob.outgoing`) or as the
+/// meshes Esper works on inside (zero, the default: views, Slice, Panels,
+/// Matrix). Only an outgoing build takes the care along the cut of a Slice
+/// whose pieces are in place (`Build::minds_the_cut`). Callers turn it off
+/// when they are done.
+#[no_mangle]
+pub extern "C" fn sdf_set_export(enabled: u32) {
+    OUTGOING.with(|outgoing| outgoing.set(enabled != 0));
+}
+
+thread_local! {
+    static OUTGOING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn mesh_with(
     objects: &[Primitive],
     bounds: [f32; 6],
@@ -1127,6 +1143,11 @@ struct Build<'a, 'b> {
     centers: std::cell::RefCell<Vec<f32>>,
     /// `field_with`'s folds, without a group tree.
     folds: Vec<Fold>,
+    /// Built to leave Esper (`sdf_set_export`): the mesher and sharpening
+    /// take the care along a Slice's cut only then (`minds_the_cut`). A
+    /// part of a spread build must be told too (src/sdf-layers.ts
+    /// buildLayers): the care changes the mesher's own triangles.
+    outgoing: bool,
 }
 
 /// Cell plans are kept while they need at most this many words (16 MiB).
@@ -1239,6 +1260,7 @@ impl<'a, 'b> Build<'a, 'b> {
             cell_plans: std::cell::RefCell::new((cell_bits, cell_states)),
             centers: std::cell::RefCell::new(vec![0.; objects.len()]),
             folds: folds(objects),
+            outgoing: OUTGOING.with(std::cell::Cell::get),
         })
     }
 
@@ -1526,7 +1548,7 @@ impl<'a, 'b> Build<'a, 'b> {
             true,
             true,
             false,
-            self.holds_pieces(),
+            self.minds_the_cut(),
         )
     }
 
@@ -1536,6 +1558,15 @@ impl<'a, 'b> Build<'a, 'b> {
         self.tree
             .as_ref()
             .is_some_and(|tree| tree.groups.iter().any(|group| group.apart))
+    }
+
+    /// Whether this build takes the care along a Slice's cut: it holds the
+    /// pieces of one and it leaves Esper (`outgoing`). The care costs time
+    /// at every corner, and the mesh behind a view does not need it (the
+    /// display draws the form from its distances), so every build Esper
+    /// keeps inside is meshed as it was before the care.
+    fn minds_the_cut(&self) -> bool {
+        self.outgoing && self.holds_pieces()
     }
 
     /// The lattice as sharpening reads it.
@@ -1562,10 +1593,10 @@ impl<'a, 'b> Build<'a, 'b> {
         apart: false,
     };
 
-    /// `SHARP`, and whether this form holds the pieces of a Slice.
+    /// `SHARP`, and whether this build takes the care along a Slice's cut.
     fn sharp_options(&self) -> crate::sharp::Options<'static> {
         crate::sharp::Options {
-            apart: self.holds_pieces(),
+            apart: self.minds_the_cut(),
             ..Self::SHARP
         }
     }
@@ -4716,6 +4747,15 @@ mod tests {
         )
     }
 
+    /// What `make` gives while builds are made to leave Esper
+    /// (`sdf_set_export`), as Export STL's are.
+    fn leaving<T>(make: impl FnOnce() -> T) -> T {
+        sdf_set_export(1);
+        let made = make();
+        sdf_set_export(0);
+        made
+    }
+
     /// What is wrong, if anything, with the mesh of two pieces in place
     /// (`objects`, `pieces` their set) set beside the mesh of the `form`
     /// they were, both made the same way (`sharp`: sharpened). Held: the
@@ -4724,12 +4764,15 @@ mod tests {
     /// `turn_known`); the volume is the form's to five parts in ten
     /// thousand. Before the mesher took this care a dent along the cut was a
     /// third of a step deep and more, and some of these meshes were open.
+    /// The pieces are meshed to leave Esper (`leaving`) when `outgoing`:
+    /// only then is the care taken (`Build::minds_the_cut`).
     fn off_the_form(
         form: Primitive<'static>,
         objects: &[Primitive<'static>],
         pieces: crate::scope::Assembly,
         sharp: bool,
         turn_known: bool,
+        outgoing: bool,
     ) -> Option<String> {
         let step = 0.0625;
         let bounds = [-1.25, -1.25, -1.25, 1.25, 1.25, 1.25];
@@ -4758,7 +4801,8 @@ mod tests {
         let plain = mesh_with(&[form], bounds, step, sharp, &[]).unwrap();
         let whole = verify_closed(&plain);
         let (own, own_turned, _) = off(&plain);
-        let data = mesh_with(objects, bounds, step, sharp, &[pieces]).unwrap();
+        let made = || mesh_with(objects, bounds, step, sharp, &[pieces]).unwrap();
+        let data = if outgoing { leaving(made) } else { made() };
         // (Caught, so that every case that fails is said, not the first.)
         let closed =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| verify_closed(&data)));
@@ -4800,7 +4844,9 @@ mod tests {
                 let (objects, pieces) = sliced_in_place(form, face);
                 for sharp in [false, true] {
                     let turn_known = name == "box" && sharp && face == 0.11;
-                    if let Some(wrong) = off_the_form(form, &objects, pieces, sharp, turn_known) {
+                    if let Some(wrong) =
+                        off_the_form(form, &objects, pieces, sharp, turn_known, true)
+                    {
                         said.push(format!("{name} cut at {face}, {wrong}"));
                     }
                 }
@@ -4861,13 +4907,75 @@ mod tests {
                     // 0.11, sharpened: as with one box, see the test
                     // above.)
                     let turn_known = name == "box" && sharp == (face == 0.11);
-                    if let Some(wrong) = off_the_form(form, &objects, pieces, sharp, turn_known) {
+                    if let Some(wrong) =
+                        off_the_form(form, &objects, pieces, sharp, turn_known, true)
+                    {
                         said.push(format!("{name} cut at {face}, {wrong}"));
                     }
                 }
             }
         }
         assert!(said.is_empty(), "{}", said.join("\n"));
+    }
+
+    #[test]
+    fn only_a_build_that_leaves_esper_takes_the_care_along_a_slices_cut() {
+        // The care along the cut costs time at every corner, and the mesh
+        // behind a view does not need it: only a build made to leave Esper
+        // (`sdf_set_export`, turned off again after) takes it, and only for
+        // a form that holds the pieces of a Slice.
+        let bits = |data: &[f32]| data.iter().map(|v| v.to_bits()).collect::<Vec<u32>>();
+        let step = 0.0625;
+        let bounds = [-1.25, -1.25, -1.25, 1.25, 1.25, 1.25];
+        let form = primitive(0);
+        let (objects, pieces) = sliced_in_place(form, 0.125);
+        let build = |objects: &[Primitive<'static>], sets: &[crate::scope::Assembly]| {
+            let build = Build::new(objects, bounds, step, sets).unwrap();
+            (build.outgoing, build.holds_pieces(), build.minds_the_cut())
+        };
+        assert_eq!(build(&objects, &[pieces]), (false, true, false));
+        assert_eq!(leaving(|| build(&objects, &[pieces])), (true, true, true));
+        assert_eq!(leaving(|| build(&[form], &[])), (true, false, false));
+        assert_eq!(build(&objects, &[pieces]), (false, true, false));
+        for sharp in [false, true] {
+            // Kept inside Esper the mesh has the dent along the cut, as it
+            // had before the care; made to leave, it is the form's.
+            assert!(
+                off_the_form(form, &objects, pieces, sharp, false, false).is_some(),
+                "sharpened {sharp}: a build kept inside took the care"
+            );
+            assert_eq!(
+                off_the_form(form, &objects, pieces, sharp, false, true),
+                None
+            );
+        }
+        // A build that leaves Esper made in parts, as helpers make it, is
+        // the build made at once when every part is told; a part that is
+        // not told gives the triangles of a build kept inside.
+        let whole = |sharp| mesh_with(&objects, bounds, step, sharp, &[pieces]).unwrap();
+        let layers = Build::new(&objects, bounds, step, &[pieces]).unwrap().cells[2];
+        let parts = || {
+            [[0, 16], [16, layers]]
+                .map(|part| mesh_layers(&objects, bounds, step, &[pieces], part, true).unwrap())
+        };
+        let joined = |parts: &[(Vec<f32>, Vec<u32>); 2]| -> Vec<f32> {
+            parts.iter().flat_map(|part| part.0.clone()).collect()
+        };
+        let (told, untold) = (leaving(parts), parts());
+        assert_eq!(bits(&joined(&told)), bits(&leaving(|| whole(false))));
+        assert_eq!(bits(&joined(&untold)), bits(&whole(false)));
+        assert_ne!(bits(&joined(&told)), bits(&joined(&untold)));
+        // And sharpened after joining, reading what the parts found ahead.
+        let tables: Vec<u32> = told.iter().flat_map(|part| part.1.clone()).collect();
+        let known = crate::sharp::Known::read(&tables).expect("the parts' tables read");
+        let finished = leaving(|| {
+            let mut finished = joined(&told);
+            Build::new(&objects, bounds, step, &[pieces])
+                .unwrap()
+                .sharpen(&mut finished, &known);
+            finished
+        });
+        assert_eq!(bits(&finished), bits(&leaving(|| whole(true))));
     }
 
     #[test]
@@ -4893,7 +5001,7 @@ mod tests {
             objects[1] = translated(objects[1], 0.5, 1.);
             objects[3] = translated(objects[3], face + 2.5, 4.);
             let bounds = [-1.25, -1.25, -1.25, 1.75, 1.25, 1.25];
-            let data = mesh_with(&objects, bounds, step, true, &[pieces]).unwrap();
+            let data = leaving(|| mesh_with(&objects, bounds, step, true, &[pieces]).unwrap());
             let volume = verify_closed(&data);
             assert!(
                 (volume - whole).abs() <= whole * 2e-3,

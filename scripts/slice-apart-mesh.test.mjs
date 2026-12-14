@@ -6,8 +6,9 @@ import { makeScene, whole, sdfFieldAt, sdfFormParts } from './slice-search-kit.m
 import { load } from './load-typescript.mjs';
 
 // The meshes (docs/slice-pieces-apart.md, "How it will be proved", 4, and its pick 11: no line along the cut in what is
-// exported). Sliced and left in place, a form must come out of the mesher as the form it was: every corner of its mesh on
-// the form's own surface, and the same volume.
+// exported). Sliced and left in place, a form must leave Esper as the form it was: every corner of its mesh on the
+// form's own surface, and the same volume. (The mesh behind the view is not given this care: the display draws the
+// form from its distances, and the care costs time at every corner.)
 //
 // What went wrong before the mesher was given this care: the two pieces read nothing all over the face they share, inside
 // the form, and the mesher's search for a corner along a lattice edge came to rest on that sheet, or ran out of turns
@@ -32,9 +33,11 @@ const { meshSDF } = await load('sdf');
 /** A cutter that is not hard: a Subtract without Hard cut, an Intersect without Hard edge (a Slice's own cutters are hard). */
 const soft = object => object.userData.sdf?.operation === 'subtract' ? object.userData.sdf.hardCut !== true : object.userData.sdf?.operation === 'intersect' && object.userData.sdf.hardEdge !== true;
 
-/** The mesh of `objects` as they are shown: its corners in the scene's own frame (three numbers each) and its volume. */
+/** The mesh of `objects` as they are shown, made to leave Esper as Export STL's is (the last argument: only such a build
+ * takes the care along the cut, scripts/slice-apart-outgoing.test.mjs): its corners in the scene's own frame (three
+ * numbers each) and its volume. */
 function meshed(objects) {
-  const made = meshSDF(wasm, sdfFormParts(objects), { resolution: 1 }, undefined, 1, false, objects), points = [];
+  const made = meshSDF(wasm, sdfFormParts(objects), { resolution: 1 }, undefined, 1, false, objects, false, true), points = [];
   const corner = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   let volume = 0;
   for (const [mesh, geometry] of made) {
