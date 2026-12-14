@@ -1153,6 +1153,9 @@ pub(crate) fn sharpened(
 thread_local! {
     /// How many times `sharpened` has run sharpening on this thread.
     pub(crate) static ROUNDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many needles beside a cut the last `faults` on this thread found:
+    /// after `sharpened`, those its result still has.
+    pub(crate) static NEEDLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many cells about a fault are held, each way (see `sharpened`).
@@ -2232,9 +2235,10 @@ fn sharpened_holding(
     // sturdy and keeps its facing, or comes to face out along the surface
     // beneath it (a ledge the mesher left under a cut's edge turns into the
     // wall it should have been). A rebuilt cell's ring has taken its own.
-    // Beside a cut, not onto a lattice point's doorstep (`settle`). A held
+    // Beside a cut, not onto a lattice point's doorstep (`settle`), and
+    // never making a needle there (`sound`, as every other change). A held
     // cell's strays are taken too: they mend a ledge, and leaving them would
-    // leave a tooth.
+    // leave a tooth; so a needle one made would come back in every run.
     for &(v, root, normal) in &strays {
         let root = settle(root);
         if improved[v as usize] || positions[v as usize] == root {
@@ -2250,7 +2254,7 @@ fn sharpened_holding(
         let holds = around.iter().zip(&old).all(|(&i, old)| {
             let [p, q, r] = live[i as usize].0.map(|u| positions[u as usize]);
             let new = face(live[i as usize].0, &positions);
-            sturdy(p, q, r, min_step)
+            sound(p, q, r)
                 && (dot(new, *old).partial_cmp(&0.) == Some(std::cmp::Ordering::Greater)
                     || normal_of(scale(add(add(p, q), r), 1. / 3.))
                         .is_some_and(|n| dot(new, n) > 0.5 * dot(new, new).sqrt()))
@@ -2953,6 +2957,8 @@ fn faults(
     }
     let min_step = cells.step.iter().copied().fold(f64::INFINITY, f64::min);
     let mut found = Vec::new();
+    #[cfg(test)]
+    NEEDLES.with(|needles| needles.set(0));
     let mut seen: crate::fasthash::FastSet<(u32, u32)> = Default::default();
     for (i, entry) in live.iter().enumerate() {
         if !(entry.2 && entry.3) {
@@ -2964,6 +2970,8 @@ fn faults(
         // cleans the mesher's own).
         let thin = strict(p) && (i >= region || !needle(made(i), min_step));
         if thin {
+            #[cfg(test)]
+            NEEDLES.with(|needles| needles.set(needles.get() + 1));
             found.push(centre);
             continue;
         }

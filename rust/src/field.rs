@@ -4050,6 +4050,29 @@ mod tests {
         assert!(held > 1);
     }
 
+    /// No needle beside a cut is left in an export once the holds are
+    /// done: each one `faults` finds is held and sharpened again, and a
+    /// stray's move that would make one is refused as every other change's
+    /// is. (A stray is taken in a held cell too, so one that made a needle
+    /// made it again in every run: 399 were left over seeds 0 to 199 of
+    /// `small_search`, in 134 of them, before.)
+    #[test]
+    fn no_needle_beside_a_cut_is_left() {
+        let (radius, step) = (10., 0.3125);
+        let (id, threshold) = converted_ball(radius, step, 96, 48);
+        let left: Vec<(u64, usize)> = (0..14)
+            .filter_map(|seed| {
+                let (data, _) = cut_scene(seed, id, threshold, radius, step, 2.);
+                crate::sharp::NEEDLES.with(|needles| needles.set(0));
+                export(decode(&data, &[]).unwrap());
+                let left = crate::sharp::NEEDLES.with(std::cell::Cell::get);
+                (left > 0).then_some((seed, left))
+            })
+            .collect();
+        drop_volume(id);
+        assert!(left.is_empty(), "needles left by seed: {left:?}");
+    }
+
     #[test]
     fn hard_cuts_through_small_hollowed_volumes_export_print_ready() {
         small_search(0..7);
