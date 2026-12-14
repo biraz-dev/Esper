@@ -16,7 +16,7 @@ import { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibilit
 import { resolveInstanceSources, instanceModels } from './instances';
 import { exportObjects, shellForm, exportSDFSources } from './export-selection';
 import { setWireDisplay } from './wire-display';
-import { isSDF, normalizeSDF, sdfOperationCode, type SDFMeshing } from './sdf';
+import { isSDF, normalizeSDF, sdfOperationCode, volumeAsk, type SDFMeshing } from './sdf';
 import { scopedModifiers } from './sdf-deformation';
 import { normalizeVolumeSettings, MAX_VOLUME_MEMORY_MB } from './volume-types';
 import { prepareVolumeConversion } from './volume-conversion';
@@ -251,10 +251,12 @@ export function createBake(deps: BakeDeps) {
       mesh.userData.volume = converted.settings; mesh.userData.volumeMetrics = converted.metrics;
       mesh.userData.sdf = normalizeSDF({ blend, operation: 'union', wall });
       if (sdfDisplayOn()) {
-        // (As its first frame will ask for them, previewVolume: reaching as deep as its wall, and as far as it
-        // and the cutters left cutting it blend.)
-        const { settings, source } = volumeDescriptor(mesh, [...objects, mesh]), reach = Math.max(wall, blend, ...cutters.map(cutter => normalizeSDF(cutter.userData.sdf).blend));
-        if (!volumeTextures.get(mesh.uuid, source.key, source.grid, source.positions, reach, settings.voxelSize, settings.bandVoxels * settings.voxelSize))
+        // (As its first frame will ask for them: through the same function (sdf.ts volumeAsk), in the group it
+        // will be drawn in, it and the cutters left cutting it; else as deep as its wall and as far as they blend.)
+        const { settings, source } = volumeDescriptor(mesh, [...objects, mesh]);
+        const asked = volumeAsk([mesh, ...withDescendants(cutters, objects)], mesh)
+          ?? { reach: Math.max(wall, blend, ...cutters.map(cutter => normalizeSDF(cutter.userData.sdf).blend)), near: undefined };
+        if (!volumeTextures.get(mesh.uuid, source.key, source.grid, source.positions, asked.reach, settings.voxelSize, settings.bandVoxels * settings.voxelSize, false, asked.near))
           await Promise.race([volumeTextures.built(source.key), new Promise<never>((_resolve, reject) => { job.stop = () => reject(bakeCancelled()); })]);
         if (job.cancelled) throw bakeCancelled();
       }

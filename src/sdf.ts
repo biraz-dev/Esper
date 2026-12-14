@@ -743,6 +743,14 @@ function volumeReach(group: Shape[], entry: Shape): { surface: number; textures:
  * being made, null when it cannot have them (a deformer the display cannot
  * apply bends it, or they could not be made). */
 export type PreviewVolumes = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => PreviewVolume | null | undefined;
+/** What the GPU display asks of the converted mesh `mesh`'s textures when it draws `objects` (sdfPreviewShapes:
+ * how far they reach, and how far its near texture holds exact distances), or null where it is drawn in no group:
+ * for a bake (main-bake.ts), which waits for the textures its object's first frame draws. */
+export function volumeAsk(objects: THREE.Mesh[], mesh: THREE.Mesh): { reach: number; near: readonly [number, number] } | null {
+  let asked: { reach: number; near: readonly [number, number] } | null = null;
+  sdfPreviewShapes(objects, new Set([mesh]), undefined, (shape, reach, near) => { if (shape === mesh) asked = { reach, near: near ?? [0, 0] }; return null; });
+  return asked;
+}
 
 /** The primitive groups holding any of `moving`, as the GPU drag preview
  * draws them (sdf-raymarch.ts): grouped as meshSDF groups them, but with

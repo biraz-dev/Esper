@@ -609,6 +609,23 @@ test('a widened converted mesh\'s lookup goes over to its far texture past its n
   assert.deepEqual(reaches.map(v => Math.round(v * 1e9) / 1e9), [band, band, threshold, 1], 'its band both ways, and its hand-over, gradually');
 });
 
+// A bake (main-bake.ts) waits for its object's textures before it is shown, so that its first frame draws it:
+// it asks through the same function that frame does (volumeAsk, sdfPreviewShapes and volumeReach), so no second
+// build follows. A wall with a blend, a blended cutter and a wide blend, as the first frame asks.
+test('a bake asks for its object\'s textures as its first frame does', async () => {
+  const { volumeAsk } = await load('sdf');
+  const frame = (objects, mesh) => { let asked = null; sdfPreviewShapes(objects, new Set(objects), undefined, (shape, reach, near) => { if (shape === mesh) asked = { reach, near: near ?? [0, 0] }; return null; }); return asked; };
+  const walled = volumeMesh([0, 0, 0], .06); walled.userData.sdf.wall = .12;
+  const cutter = sdf('cube', { position: [.3, 0, 0], blend: .2, operation: 'subtract' });
+  const wide = volumeMesh(), ball = sdf('sphere', { position: [.6, 0, 0], blend: .8 });
+  for (const [objects, mesh] of [[[walled], walled], [[walled, cutter], walled], [[wide, ball], wide], [[wide], wide]]) {
+    const asked = volumeAsk(objects, mesh);
+    assert.deepEqual(asked, frame(objects, mesh));
+    assert.ok(asked && asked.reach >= 0);
+  }
+  assert.ok(volumeAsk([wide, ball], wide).near[0] > 0, 'a wide blend: widened');
+});
+
 test('a converted mesh without textures yet, or a group with too many, is left to its meshes', () => {
   const volume = volumeMesh(), sphere = sdf('sphere', { position: [.6, 0, 0], blend: .2 }), undrawable = new Set();
   assert.deepEqual(sdfPreviewShapes([volume, sphere], new Set([sphere]), undrawable, () => null), [null]);
