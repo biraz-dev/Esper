@@ -34,10 +34,6 @@ import { makeScene, whole, samples, own, sdfFieldAt, sdfFormParts, JUST_INSIDE }
 //   - scenes with a Shell group round two pieces, or a cutter that is not hard and reaches a piece (its cut is rounded
 //     by its own Blend or the form's): the note's picks 5 and 6. Together they are held to the meaning written in
 //     slice-apart-meaning.test.mjs, not to the form.
-//   - scenes where a second Slice, drawn across both pieces of a first that had cut several shapes, took shapes out
-//     of the first Slice's pieces into a new group (Slice groups the shapes it reaches, not the groups that hold
-//     them): the first Slice is undone for those shapes, all of them or some. A fault of Slice as it is, with this
-//     rule or without it; nothing else is judged in such a scene.
 //   - scenes where a piece was grouped alone, away from the Field beside it that bends it by name: a Field bends its
 //     parent and the shapes beside it, so the piece springs back unbent. The grouping's doing, with this rule or
 //     without it (the same scene with the piece left where it was is judged, and holds); nothing else is judged.
@@ -90,7 +86,10 @@ export function judge(scene, { count = 300, pairs = 30 } = {}) {
     const now = new Set(branch(root).map(object => object.uuid));
     return [...slice.held[k]].some(id => !now.has(id) && objects.some(object => object.uuid === id));
   }));
-  if (taken) { add('scenes where a second Slice took shapes out of the first Slice\'s pieces'); add(`scenes where a second Slice took shapes out of the first Slice's pieces, ${kinds}`); return { tally, faults, kinds, pick: null }; }
+  // (A fault: until 14 December the cut tools grouped the shapes a cut reached, wherever they sat, and a second Slice
+  // across both pieces of a first that had cut several shapes took them out of its pieces, undoing it. Now a cut takes
+  // the groups that hold them in whole. Nothing else is judged in such a scene.)
+  if (taken) { faults.push('a later Slice took shapes out of an earlier Slice\'s pieces'); return { tally, faults, kinds, pick: null }; }
   // A piece grouped alone, away from the Field beside it that bends it by name (see the top of the file).
   const unbent = ['grouped alone', 'in a Shell alone'].includes(scene.after) && objects.some(field => field.userData.kind === 'field' && (field.userData.fieldTargets ?? []).some(id => {
     const target = objects.find(object => object.uuid === id), holder = target && objects.find(object => object.uuid === target.userData.parentId);

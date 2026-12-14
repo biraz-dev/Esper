@@ -20,7 +20,7 @@ const { isLocator, createLocatorGeometry } = await load('locator');
 const { relinkCopies, leaveIsolationBehind } = await load('object-copies');
 const { cutSolidReaches, screenCutBox, screenCutCylinder, screenCutPolygon } = await load('screen-cut');
 const { configureAffineBounds } = await load('affine-bounds');
-export const { deformers } = await load('sdf-deformation');
+export const { deformers, bendTargets } = await load('sdf-deformation');
 const { defaultVolumeSettings } = await load('volume-types');
 export const { volumeFieldAt } = await load('volume');
 export const { instantiateVolumeKernel } = await load('volume-wasi');
@@ -64,7 +64,7 @@ export function page(objects, { slice = true, eye = [0, 0, 10] } = {}) {
   camera.position.set(...eye); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const viewport = { width: 800, height: 600 };
   const dependencies = { THREE, wasm, ...sliceModule, objects, isSDF, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, applyObjectVisibility, withDescendants, parentOf, reparent,
-    sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutSolidReaches, configureAffineBounds,
+    sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutSolidReaches, configureAffineBounds, bendTargets,
     objectNumbers: Object.fromEntries(OBJECT_KINDS.map(kind => [kind, 0])),
     setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },
     updateObjectCount() {}, modifiers: { update() {} }, history: null, commitEdit() {}, report: message => reports.push(message),

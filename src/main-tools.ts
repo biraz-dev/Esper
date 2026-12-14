@@ -33,6 +33,7 @@ import { createPivotEditor } from './pivot-editor';
 import { upgradeNumberInputs } from './number-input';
 import { normalizeScatter } from './scatter';
 import { patchField } from './field';
+import { bendTargets } from './sdf-deformation';
 import { defaultShellWall } from './export-selection';
 import { isSDF, type SDFWasm, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF } from './sdf';
 import { normalizeVolumeSettings, volumeAllowanceMB } from './volume-types';
@@ -262,16 +263,48 @@ export function createMainTools(deps: ToolsDeps) {
       // with the cutter, as the lattice does: the group they already share
       // when nothing else in it is in reach, else a new one.
       const roots = affected.filter(mesh => !affected.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
-      const shared = roots.every(mesh => parentOf(mesh, objects) === parentOf(roots[0], objects)) ? parentOf(roots[0], objects) : null;
+      // Nothing is taken out of a group (a cutter of its own would cut it no
+      // longer, a Shell would hollow it no longer, a Slice's piece would lose
+      // it): what goes into a new group is, for each shape reached, the
+      // group holding it at the level they all share, whole, with what the
+      // cut does not reach. Told by where they sit, not by what the groups
+      // hold. A Field or Lattice there that bends one of them by name goes
+      // in with it, and so does all else it bends there: a Field bends only
+      // what stands beside it. (Shapes that share a group are taken as they
+      // were: the level they share is that group.)
+      const above = (mesh: THREE.Mesh) => { const chain: THREE.Mesh[] = []; for (let at = parentOf(mesh, objects); at && !chain.includes(at); at = parentOf(at, objects)) chain.push(at); return chain; };
+      const level = roots.length > 1 ? above(roots[0]).find(at => roots.every(mesh => above(mesh).includes(at))) ?? null : null;
+      const whole = (mesh: ModelMesh) => { let at = mesh; for (let up = parentOf(at, objects); up && up !== level; up = parentOf(at, objects)) at = up; return at; };
+      const members = roots.length > 1 ? [...new Set(roots.map(whole))] : roots;
+      for (let grew = roots.length > 1; grew;) {
+        grew = false;
+        for (const bend of objects) {
+          if (members.includes(bend) || parentOf(bend, objects) !== level || !['field', 'lattice'].includes(bend.userData.kind as string)) continue;
+          const bent = bendTargets(bend, objects).filter(target => target !== level) as ModelMesh[];
+          if (bent.some(target => members.includes(target))) { members.push(bend, ...bent.filter(target => !members.includes(target))); grew = true; }
+        }
+      }
+      const shared = members.every(mesh => parentOf(mesh, objects) === parentOf(members[0], objects)) ? parentOf(members[0], objects) : null;
       const reuse = roots.length > 1 && !!shared && isLocator(shared)
         && withDescendants([shared], objects).every(mesh => !lineCutModels().includes(mesh) || affected.includes(mesh) || !reached(mesh));
+      // A cut the selection limits must not cut a shape not selected that
+      // comes in with a group taken whole: it cuts nothing, and says so.
+      if (roots.length > 1 && !reuse) {
+        const own = new Set(withDescendants(roots, objects)), models = lineCutModels();
+        const spilled = withDescendants(members, objects).find(mesh => !own.has(mesh) && models.includes(mesh) && !affected.includes(mesh) && reached(mesh));
+        if (spilled) {
+          const holder = members.find(member => withDescendants([member], objects).includes(spilled))!;
+          report(`${name} · Not cut: it would reach ${spilled.name} too, which is not selected but is in ${holder.name} · Select ${holder.name} whole, or nothing, and cut again`);
+          again(); return;
+        }
+      }
       // A Slice makes two pieces only where what its cutter will cut lies on
       // each side of it, not where the cut passes all that by within its box.
       // That is the cut solids with all they hold, or all of the group they
       // share when the cutter goes in there: every shape there that adds,
       // isolated out of view or not; a hidden one takes no part.
       if (sliceMode) {
-        const cutting = cuttingSDFs(), solids = withDescendants(reuse ? [shared!] : roots, objects)
+        const cutting = cuttingSDFs(), solids = withDescendants(reuse ? [shared!] : members, objects)
           .filter(mesh => isSDF(mesh) && !cutting.has(mesh) && !isObjectHidden(mesh, objects));
         if (!cutParts(wasm as unknown as SDFWasm, solids, objects, cut)) {
           report(`${name} · ${cut.shape === 'line' ? 'The line' : 'It'} does not cross the solids: nothing to part`); again(); return;
@@ -279,7 +312,7 @@ export function createMainTools(deps: ToolsDeps) {
       }
       const keepSelected = getSelected().filter(mesh => affected.includes(mesh));
       beginEdit();
-      const parent = roots.length === 1 ? roots[0] : reuse ? shared! : groupUnder(roots);
+      const parent = roots.length === 1 ? roots[0] : reuse ? shared! : groupUnder(members);
       const mesh = new THREE.Mesh(sdfSeed(), shadingMaterial());
       // Shown, so that it cuts (a hidden cutter takes no part); a hard
       // cutter's guide draws only while it is selected (sdf-guide.ts).

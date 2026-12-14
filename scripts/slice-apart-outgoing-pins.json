@@ -97,9 +97,9 @@
  },
  "10, sliced again: across both": {
   "made": "2 shapes in a group; sliced by a Poly; sliced again: across both",
-  "view": "29faa95ddc7c1904fbab653c33a06d4fd2058b77958bc3c57c986203ed11a776",
-  "drag": "9206962e9da8ec92dd40917c6157dd495bfed2623847cdb4e10f8bb607092e83",
-  "outgoing": "7bb5229385767a95feaa9c8d1d4aaf2e72519312a09efea9b22771bc1aa50c0d"
+  "view": "6dbf2ad70df82d0c368c721f9c6d2b20aae2795182e8d27fad925887f3ea2ba0",
+  "drag": "a655ab6787994fcd61553815239a89c2e0b1d08fe2b649baf539368e47719cae",
+  "outgoing": "26444465cc425d8349b7d14df9f75b0d0ce9a2ce1a6dd868dee7a96fc869ca3d"
  },
  "11, in place": {
   "made": "3 shapes in a group; sliced by a Poly; in place",
@@ -415,9 +415,9 @@
  },
  "39, sliced again: across both": {
   "made": "4 shapes; sliced by a Poly; sliced again: across both",
-  "view": "b0291cbaa117840e2511fb0f9af3f259d0b1a07c650dbac941a1f9dd986df5fb",
-  "drag": "767d451c6c6a73996dbeeb9070cb10e0558860530053c6c41dfbb8f766f38e92",
-  "outgoing": "d2ac5e800a3e3c01ec6752eee516ff28b07768f8a62803c4c507864c73eb04ed"
+  "view": "574584b995908c6570fe6c957011250ecbbe2602e308d3ab179949b86b32e1a3",
+  "drag": "0cef6a8d4343b4f80ce4a0872e0cb290db9689a73c6c9aa8903a6e1a450bb338",
+  "outgoing": "450e0d8e9957cdf93a20c861f1dac749af86cdfbab20cc0eb630ec32c8ba9ccb"
  },
  "40, in place": {
   "made": "1 shape in a group; sliced by a Line; in place",

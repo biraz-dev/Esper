@@ -24,6 +24,8 @@ import { load } from './load-typescript.mjs';
 //   (Both were taken again on 14 December for the scenes a Line slices, on those same two builds with one change:
 //   a Line slice's other piece made from the same box, the owner's choice A, which changes those scenes themselves.
 //   The 21 scenes with a Line slice moved, and no other.)
+//   (And again for the cut tools' grouping mended (cut-grouping.test.mjs): a second Slice across both pieces of a
+//   first that cut several shapes takes the first's pieces in whole. Scenes 10 and 39 moved, and no other.)
 // - The flag reaches the mesher by every way a job can take: built at once, built in parts by helpers (each helper has
 //   to be told: the care changes the mesher's own triangles, not only their sharpening), and inside the helper
 //   workers' job.

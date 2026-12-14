@@ -19,6 +19,9 @@ import { makeScene, meshHash, workerMeshHash, shaderHash, projectText, textHash 
 // slice's other piece made from the same box, the owner's choice A, which changes those scenes themselves. 66 of
 // the 410 hashes moved, all of the 13 scenes a Line sliced, sliced or with a piece alone; no form's hash, and none
 // of a Circle's or a Poly's scenes.)
+// (And a fourth time on 14 December, on that same build with the cut tools' grouping mended (cut-grouping.test.mjs):
+// a Field beside the shapes a cut reaches, bending one of them, now goes into the new group with it. 3 of the hashes
+// moved, all of scene 32, the one whose Field bends a shape the Slice groups; no other.)
 const fixture = new URL('./slice-apart-pins.json', import.meta.url);
 const volume = await load('volume'), { instantiateVolumeKernel } = await load('volume-wasi'), { createVolumeKernel } = await load('volume-kernel');
 const nano = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
