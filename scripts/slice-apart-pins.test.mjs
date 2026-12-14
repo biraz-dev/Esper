@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { load } from './load-typescript.mjs';
+import { makeScene, meshHash, workerMeshHash, shaderHash, projectText, textHash } from './slice-search-kit.mjs';
+
+// Sliced pieces stay apart (docs/slice-pieces-apart.md): what the rule must leave alone, to the byte. Hashes of the
+// meshes (the mesher's and the helper workers'), of what the graphics card is given, and of the saved project's
+// text, for 40 random scenes (slice-search-kit.mjs), each three ways:
+//   the form before it is sliced;
+//   the form sliced, its pieces not marked, as a Slice made before the rule leaves them (they blend, welt and all);
+//   one piece alone, its other side hidden (marked or not: a piece alone never meets the rule).
+// Taken on the build before the mark and the rule existed, and kept in slice-apart-pins.json. Regenerate with
+// UPDATE_SLICE_PINS=1 only for a change that alters these on purpose.
+const fixture = new URL('./slice-apart-pins.json', import.meta.url);
+const volume = await load('volume'), { instantiateVolumeKernel } = await load('volume-wasi'), { createVolumeKernel } = await load('volume-kernel');
+const nano = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
+const SCENES = 40;
+
+const unmarked = objects => { for (const object of objects) delete object.userData.sliceId; return objects; };
+function hashes(scene, objects, project) {
+  const guarded = make => { try { return make(); } catch (error) { return `refused: ${String(error.message).slice(0, 60)}`; } };
+  return { ...(scene.plain ? { mesh: guarded(() => meshHash(objects)), shader: guarded(() => shaderHash(objects)) } : {}),
+    worker: guarded(() => workerMeshHash(volume, nano, objects)), ...(project ? { project: guarded(() => textHash(projectText(objects))) } : {}) };
+}
+function compute() {
+  const pins = {};
+  for (let seed = 1; seed <= SCENES; seed++) {
+    const form = makeScene(seed, { slices: 0 }), sliced = makeScene(seed, { after: 'in place' }), alone = makeScene(seed, { after: 'hidden' });
+    pins[seed] = { made: sliced.made.slice(0, -1).join('; '), form: hashes(form, form.objects, true), sliced: hashes(sliced, unmarked(sliced.objects), true), alone: hashes(alone, alone.objects, false) };
+  }
+  return pins;
+}
+
+test('forms never sliced, forms sliced with no mark, and a piece alone are as they were before sliced pieces stayed apart, to the byte', () => {
+  const pins = compute();
+  if (process.env.UPDATE_SLICE_PINS === '1' || !existsSync(fixture)) { writeFileSync(fixture, JSON.stringify(pins, null, 1) + '\n'); return; }
+  const kept = JSON.parse(readFileSync(fixture, 'utf8'));
+  for (const seed of Object.keys(kept)) for (const state of ['form', 'sliced', 'alone']) for (const [what, hash] of Object.entries(kept[seed][state]))
+    assert.equal(pins[seed][state][what], hash, `scene ${seed} (${kept[seed].made}), ${state === 'form' ? 'before the Slice' : state === 'sliced' ? 'sliced, not marked' : 'one piece alone'}: ${what}`);
+});

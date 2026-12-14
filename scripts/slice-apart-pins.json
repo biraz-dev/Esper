@@ -1,0 +1,772 @@
+{
+ "1": {
+  "made": "2 shapes in a group; one with a wall of its own; sliced by a Poly",
+  "form": {
+   "mesh": "1f965bff2d865510790a25552c2673545eb35e58b69235ef6a7acb5e987b3f53",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "e462434d48daad25fc32a45aa6bb20755dab13b1ee2a4becefdbde164bc62456",
+   "project": "793db6b2bc0cc2b58ea39c75a52462cc6e4a28e20e837b35bb19bfc9df60b4b2"
+  },
+  "sliced": {
+   "mesh": "b99da836fcdcbf75f78175c8616a43ffd392d707d4c8c197f2b45959b3c4c8d3",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "45833d4f8432fed96b6bcbf9b868a192583d21017185769d9d186b3daf1e2773",
+   "project": "3548ae0889c955d2f791c3157b4c0702582374246c9f2f11fefba2e909fbc27c"
+  },
+  "alone": {
+   "mesh": "ffd06582823e266c08d347a85c04ee75bb146339ade2dcfccab17a75c1fdafb1",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "54224ecb71db73c4a95f76f1970a26a4f9fc85e6a04d22808f3b27a09578bf95"
+  }
+ },
+ "2": {
+  "made": "4 shapes in a group; one with a wall of its own; a cutter (intersect, Blend 0.2) in the group; sliced by a Circle",
+  "form": {
+   "mesh": "8420fb0c99eab7f3e4906dbdb07401c37abff3bd2cd92506da9eb42600e705d5",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "f1ae9c561c8ddc3cec2c4652789e2b28c96e9791230f80a3cb408d86e3494918",
+   "project": "af83572a283273906cb87f23eee7a236f7b230a2cc4eb865ff5469df90d1e334"
+  },
+  "sliced": {
+   "mesh": "47ab6d86f79cc3c76d20d79f4332cdee8a069905679ffe93380e298a8223189d",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "745e78fff33b4fc551c883b526ed1ef87fd81f53e9768a8b379fa1e7aeb0bbf8",
+   "project": "93fe4b3e0e73982096a73e347ab295ba6f2b4e9e8e827bb70880fade7f78a9f9"
+  },
+  "alone": {
+   "mesh": "45b91981a339412050c3bc98bc25c9389733e1cd11fa84df2720690b25534aeb",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "edf62ea184276313b77ccd3ae8d286d4d61c8290a7d600684787ee0a8c7ef465"
+  }
+ },
+ "3": {
+  "made": "2 shapes in a group; sliced by a Line",
+  "form": {
+   "mesh": "d4c2dcc95cf00905b7de2a58df05f36d6a965ea25952c3168eb653ffacd046b1",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "e26341ddbf22a08845513f349074df54a99c75a4ed611134e0bce73de93b621a",
+   "project": "7f9e5cf58331bbcbcafe1d7883d063165a0495bf5a2b2acff45ab96ce53f5c97"
+  },
+  "sliced": {
+   "mesh": "a01009185133413e70a0f07a4d88c2937ecce94e570dc6cf7d92150b8d8025d1",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "47e9b8cff0bd6a672a7efe27b6ebfa22c96f4d3006b3fbeffb7111ed1edb1dff",
+   "project": "082f8e57f5f346478a3a5476258dd287ac9d89f7001a3362926607f00030aaf5"
+  },
+  "alone": {
+   "mesh": "46691d0f1337120941b6e6e2d66643a73b09364eb20d9fa028a59f7e03dcebfe",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "58ea78e9b3e3d3e3ee706fa4b76b88a3dd038f76899d30f37c4d36b67c19c9f1"
+  }
+ },
+ "4": {
+  "made": "3 shapes in a Shell group; a cutter (hard) in the group; a Field bending the first shape; sliced by a Line",
+  "form": {
+   "worker": "eb1c53c71838bd4d9a211a9e46049436321f965cad84ec6aec602f0b2ff0d131",
+   "project": "193f337dabddae90d80308f9847dce5e06be75dcffb313e57d6a448e4a2db0d8"
+  },
+  "sliced": {
+   "worker": "933633ac44c46a93144dde3cfefb4f3a3b2cba185df4183a341d752bfcff116f",
+   "project": "d2ae83ea097edd18128cfd0d48622c35eb49bc12245438ba8653d58667a59bf1"
+  },
+  "alone": {
+   "worker": "cc002fde3648fafbeba55ada397488e561f74143ade4fda07cd8d015d1d0d72b"
+  }
+ },
+ "5": {
+  "made": "1 shape in a group; sliced by a Poly",
+  "form": {
+   "mesh": "a0ae453965330cae3d41d105337b83f929e078bec05d3b07646d2f88ac85c695",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "5a2ce964a375dc27facb9521460c011b3c70ffb06f2122b98fab07fa1ded95c3",
+   "project": "5bf8a3ba122cd5ec3e23575dbb44b8ebecedb4046355b8f1262059ac91ff655f"
+  },
+  "sliced": {
+   "mesh": "31e5cf00e87d7f92fb438175a021b9438162f0df244a92566217ea13b7387576",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "a359b682b0da65f63052d191a00ed5447f2566ae10629719986b3e533f53c8b4",
+   "project": "488755d99dd5be287a516e353b86f1f7a198d7299651c94536eb760e8733a196"
+  },
+  "alone": {
+   "mesh": "db22dcad403ee6897b967a18b53820c7d78045999d01a93e4f26e7229686ce17",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "18a190190eacacda2cc7408e25d29c9de1f9b8275bc35306b52f70ca2233fad8"
+  }
+ },
+ "6": {
+  "made": "1 shape in a group; sliced by a Line",
+  "form": {
+   "mesh": "8da6a2aca2b72f051611a27a391eeab79ab0f45f3bccf19016a143981e40b709",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "954adeca2733913ee64bf52ba7e892429617b56300cdebc72c66a1dc9b1d15af",
+   "project": "c715e379f44bc25cf29ff9054ee0323793b6bf54350f85fcb93a30535f8fdcf8"
+  },
+  "sliced": {
+   "mesh": "c842b31620688fdbd7a3bf3527aaee7b4628f4a4c4a4bd90b68418c6c9ce1df4",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "f40ad16264f94b0e7dd82a77e86fc313f456253f64b98ae28a690934d9962b51",
+   "project": "91ce5571d37e0797a9c0f475410ab396aaf340420c61bd54ea302dc585eb7b89"
+  },
+  "alone": {
+   "mesh": "f2275e0feb6480885f3515078203d92da47b3a94beb6c8ac4155a755cb005375",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "5e3c583f04c4b323d6631656cdf27c49f5b965284e6838d7b214ac855f375c70"
+  }
+ },
+ "7": {
+  "made": "1 shape; one with a wall of its own; sliced by a Line",
+  "form": {
+   "mesh": "eb35fe8d3df416f7f077bb698ccbc0a05cf9f85990d2da434f07430ac1044acd",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "94fe839a88e9b939c043f677d5e3f009be124d57073818d51e6aa8bbdc647269",
+   "project": "3df6b6e44b816e99c86b2d6fea516b9b4b990ec9053f20bad75a819b1b8eae8c"
+  },
+  "sliced": {
+   "mesh": "006046bae19d14a05ea26142be84d3b5ab2c1c13509dfbfa780397c812dcffbd",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "b0bb57ea2557adbdd861461f04639c2ddc5cab4b5170b3db3124a9c486a60f28",
+   "project": "727f645e67205d8ff5c7aee77ee79418a58f38213cab5a9c0103f5bbb121102a"
+  },
+  "alone": {
+   "mesh": "f5c7c824cf557e80f8de0447e325471392fe6fa7d13c434b1d1fe3b575d7b061",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "888cff9483a7e266b04e407284c9f8762dce6ddd8e5f6dfd4742085a32173e96"
+  }
+ },
+ "8": {
+  "made": "3 shapes; one with a wall of its own; sliced by a Poly",
+  "form": {
+   "mesh": "84ff6bf10070f798ca36ca2215f7d8c3bbf4246af23a775358ea8df75d9223e0",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "1cf26ca1b554449d47448e9b80bb93544c3a94b9fcc99bc66bd34e3065391c9f",
+   "project": "e435b05065e76fc1483de36ce6638a5f011872349fbf6dc26421662741b9a3f3"
+  },
+  "sliced": {
+   "mesh": "37b7a94dd3ac75243d55adcd6c18488ac17844dbd2a62776fc5716037143a8cc",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "cf0d9d6deeb3d415b5bee98148ea15f416c1a5864e4c14e48b21755429e459c1",
+   "project": "776d929f54578c6d5e9ae1fd29fec85837bab1ce3c7de195ed18abafb56b3bf8"
+  },
+  "alone": {
+   "mesh": "0aef6e3516b8e0cb98941fe62c767a0fc9ac5206b097cd8d4a1cdb0cf34eee48",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "f737c54b9dad64f11be352f4cd7d230014da19b01dd4221255b1e718596b06e3"
+  }
+ },
+ "9": {
+  "made": "4 shapes; sliced by a Line",
+  "form": {
+   "mesh": "abe3c52814619ff1417bdd96ba3f9ad2b16d31709da577afea3c22b5f20f70f2",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "a4da260348a3034479d4a30f2e834afdea676bd62e2d97619b0d38eb33549534",
+   "project": "2a3be7540924ab27d24789525bb1e1cf7c5359c6f4b0d5248caaa728ecb5a4c6"
+  },
+  "sliced": {
+   "mesh": "86ed09f8737f4cba684d48fa3367cf12440226dc9f4c574fc23d7ca5c1c73a6f",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "63f352b3323409c03b77c6d042893d31648551a9d068987940a832ee256e7df6",
+   "project": "117663892abe6cb67ac7aa689470d496c2781a78d8c42ae993c50d9d4aba35f0"
+  },
+  "alone": {
+   "mesh": "9fa4c4b86249ef344c6733617e516dd33518235c2d6c1eb18e7ea59b4c053eae",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "715902faff57d3fa0ba52b19a13e60f39f7d85b191c33b77538b3e844c8d9c69"
+  }
+ },
+ "10": {
+  "made": "2 shapes in a group; a cutter (hard) beneath a shape; sliced by a Circle",
+  "form": {
+   "mesh": "395a6ccf541383557efee4755966728beb02f49b1bc26b921b58f1240b46894f",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "be093bd7e291e59d4de76efa506b6cb290919040320e32830ac00c18f62aac8f",
+   "project": "fa9cd11bc93d68596ee8dcdccdd6521e25336573c1d72fd085cbe5470f39fd83"
+  },
+  "sliced": {
+   "mesh": "4c62f7942ad4f100ccf9d651333c981a1736724ab58b30aef2b538e5d18f901a",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "c8751917d93896a15029cf1682122f7f524e3e4d8762af9b8b5b1650f251af4a",
+   "project": "83e4ad85b4a7d8cc402a95a860754739a9656cf9db7902ba03ff1dc7c8502517"
+  },
+  "alone": {
+   "mesh": "139f49979b89d69821e2a723c5eb23feb5402cf5ef60ed5c0a3388000992c60b",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "80ad8e8f59cdbdf3c25cacc5dce190d9108f3b43f654556bb115ce7b8b078554"
+  }
+ },
+ "11": {
+  "made": "3 shapes in a group; sliced by a Line",
+  "form": {
+   "mesh": "006fdcde26e736049eb9083e99b72584cad13eca3cfa835df56bc7857854c8ec",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "b45c7b45ce5ee2d8221c71ae7fb35c24825c47f8008c95acf4d5734157abff57",
+   "project": "014c058223ba3735621d7486412c441d1e21f5d4092fcd840a2394cc7578ddba"
+  },
+  "sliced": {
+   "mesh": "7951ed4277f5b1aef43c5097bfe6afcb2f2007d74a1684bcbcb61a0d6c6cdc0c",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "468d257564fbca5cad7e0237aec2ed9b12e2f435d77cb44ce25d8de2b4c7e197",
+   "project": "40129e613ebc363458bfe34a0931b14996d1d77b3fdc0cead0379f6e787a9c81"
+  },
+  "alone": {
+   "mesh": "11c02480bbc0538381f169c85399ff0fd18542daa3d862a82ec67c1ae5194306",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "1f212de1e46afd48fba04c7ca032bd6f306c2a453a5de0f994bbc16f9f2b1e08"
+  }
+ },
+ "12": {
+  "made": "1 shape; sliced by a Circle",
+  "form": {
+   "mesh": "c86dc8b1e65d878802bfaf916848052a7916083cf894b1e0948cb0e1b4705af7",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "bba368cade93eeea3eee43caba343973afed79d752797b538f41d8e1b4dc5e28",
+   "project": "f7bbf815cdabe24ef8cb34c1422c6ea0c1868005a72000fb089734ebb890941a"
+  },
+  "sliced": {
+   "mesh": "8fe7953f739a6f6c89d487e2fce22997399a2c6dacfb0e1c482b261c606661d2",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "180a46fa5fe76302baf4424986f01b1febcdd309e5912a69e5ccaaaa4118fdc5",
+   "project": "76fd7ae449f15f1a77e4d4d6ca226725b42fc0b1a281333b375ac87ad5a1fbc6"
+  },
+  "alone": {
+   "mesh": "059fb1ca0328037670abee15fbd397a74c9cf8c6bead8267271257d875659aa7",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "6c74e93c3db6170541608c2df51ae36b23667a25baafe17845934019a80a66ce"
+  }
+ },
+ "13": {
+  "made": "1 shape in a group; one with a wall of its own; a cutter (hard) in the group; sliced by a Poly",
+  "form": {
+   "mesh": "61a15d661834f3c9878f59f6108436c40e5ebed72ee9cfb0492d2616e4ce0dc9",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "e6accd72a128455977263befc0ef3ce22b76ca583058441ed685764801397098",
+   "project": "e3c98cdfebfbf8d2325aad74de71839e86998b4c7be063d99838e52bc7f674e1"
+  },
+  "sliced": {
+   "mesh": "eeadf5b63a25c9b941ecb7492033106c802adbd8d0c0415c27e5c711cf3f14f8",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "9588d2b113c157c739d029a792d04e89c8253ce0cd36b11c0492bfded9c0c1e1",
+   "project": "f6676c4d4af0394c0e744a50e6d65cc81908be8c9af267c3fdd268bba2fba432"
+  },
+  "alone": {
+   "mesh": "ab9278294b6f1979ed621902ab51d31eee3494876fc25463de7b30577cef1cc3",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "7a2edb92e3053b67d570b7fc112f696128ce83633a7609006d8b9f1fca8be0c4"
+  }
+ },
+ "14": {
+  "made": "1 shape in a group; sliced by a Circle",
+  "form": {
+   "mesh": "1ea33fa3c3feb223219329d8b16c15a0d7a5bd8388210ef1dfe1bb872bf2fc2f",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "4651e50e916942eed5355ce1413b1253aae17e8ccc7f823584afa4895e28ec98",
+   "project": "76b36368a07696faef36de9500caafc7ea7ba34c3787dc563c87656d59db748f"
+  },
+  "sliced": {
+   "mesh": "9cf84d7194f67055eee2f2837c884c6e0402350e45a08613c83b567ee7139b42",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "a4f2c5139fd2f2af68558bfa69b352950deeeaa2ac5be66774bd08b408f961a5",
+   "project": "2b29bafa68803ace816ebd5b68c82226bbc75b3b1ddb9315ae593cf3998e2b19"
+  },
+  "alone": {
+   "mesh": "02a6483e0499d0b8ce1b33dbc3d4aee0e20289c8ff65bad9999e90dbf9a56512",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "444aa325c78d6580558f9cff4868f501963070cdc89b1be060f6c89a729ecfb3"
+  }
+ },
+ "15": {
+  "made": "2 shapes; sliced by a Poly",
+  "form": {
+   "mesh": "6553e5e26b4625687c6f02e955303adab108681de66ba533ed300a62f791127b",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "1fcfdf4a6dfe46bd15690af705b4e121083f0a80e737d70f9c3ef1355c270b42",
+   "project": "12956b9202c48c3ef274a1d9495b5ec42f1105ce281fad8d14073346e362c262"
+  },
+  "sliced": {
+   "mesh": "8869f5528e8ba67bcd7f5539bc64f46f956c752f47d96d45e908b3966405fb78",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "174eaa8fbf66ae7d8198e86e7f5a568c7d3c779a56dee2a687546433e40243ae",
+   "project": "70c1157826e39455341b54426f622ec21826ed87bf793c77367b7b7a054061eb"
+  },
+  "alone": {
+   "mesh": "48cd669923048105020cb04f045c9be6d1644511c5da1556ee2f2efa17c524b6",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "3d828babdd59b24e1ae923e7caf194b2993e28e914cf3bb5cb949476df7cc7d4"
+  }
+ },
+ "16": {
+  "made": "2 shapes in a group; sliced by a Circle",
+  "form": {
+   "mesh": "2f6a3571791f24d9c3d484452624fdd47a73d634f996f8ba0a552f7bb2238703",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "622144dcdbbdfbcd9038da8c0c83e7ecca2480de406716889f35158ba3bd7551",
+   "project": "c7637a22f772f0e7662a48856bea6ee42a9537a99ca410db79c91afbaba85177"
+  },
+  "sliced": {
+   "mesh": "c33fe7918c587ebf5c9ae5aebdddac722317df9574fb3f3d616475ce6e55ae1a",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "07b07f026d2c2279ece93724ada05bf1b31db8bda94f7978ce22582d88178093",
+   "project": "9f8b70bd029504e882cf3f7cd52250b81ce21dd72d2d59d6e01db4bebf81e155"
+  },
+  "alone": {
+   "mesh": "e172c4eb644dc062ed86b942af1421c4ba577838ee1bda301e44b26102661c8e",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "e3ab3fa2790336d906b69960ff1ae2101837e1fcf1125f2b4adb6f0fa7cad118"
+  }
+ },
+ "17": {
+  "made": "1 shape in a group; a cutting group; sliced by a Circle",
+  "form": {
+   "mesh": "caef9055d1092f3f00ce0d3dc952fb5710c6d32fd57503ff433178e8c163824d",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "96c97f407a09bf18d90b40f8104380be9a1bbe8b3d77140962d57eab2d378d73",
+   "project": "5dece3e11f88afc674db821b92732540c4244f7f60550c8b379360c6616fa9d4"
+  },
+  "sliced": {
+   "mesh": "78d43bd432896fb7ab7d8457cc3f18cf13cf34b7524cfa2892964e9743e8460c",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "89b53f28a94521ca4b2038e8c91ef8c617011d3f77138dbc6c3ee4540b0f845b",
+   "project": "5989a6701dbb0e0e0c39c7b178e197624af238af61e7537741514ec1f2f1baa7"
+  },
+  "alone": {
+   "mesh": "238a0f0fbe1ee67d5b5a3f322c3c8717c883ec53210d4edfd4fc51d01744a3ae",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "8bc38e5bcaa43423822aa8ae686326bc12082fe15cd304f8e374c52d388b2ac0"
+  }
+ },
+ "18": {
+  "made": "3 shapes; sliced by a Poly",
+  "form": {
+   "mesh": "c3bdd9b5e65e55f8404ed58ebd36db4364aafe25aa9e553450737811eb670908",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "cd29f115172d2a33466792e3eaf66f455bc714b60f209f66297bf81d13b5b3aa",
+   "project": "2f33ab6ced0360558a8a0c10379870e1e208d296ca34988b9371870c799f3afc"
+  },
+  "sliced": {
+   "mesh": "b1897192378df6bd0cf094a84f0caed4f7301d2ac5aa2107915b3fd6e4a8dd7b",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "1a34bd226de55baa4d0671e0624b1fb97674f4b87470f4c3c95313ddf94df5fc",
+   "project": "98c5e3c035425764ecff209a9fa5bd950a33bb67bad7904cebf20ba621dd7f50"
+  },
+  "alone": {
+   "mesh": "b8f504d62d8f575a2ecadb7ce680f4e9d97eb9884d240d3ecd13f6d436879d12",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "e1572c0265089d79ba1579765796e7058a24a176449b797648091db84a821517"
+  }
+ },
+ "19": {
+  "made": "2 shapes; sliced by a Line",
+  "form": {
+   "mesh": "6da028b20f24e0a0cd403b560c92174c5054295cf60f2d4827768f028ae875cb",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "989235eaa714976dc54cbece4a70b8e0d0ee8570582dbfb4425c659e85f868d7",
+   "project": "d56fd2ac7d29fcc19c530fd42c5479a0497741f5528b06a9bcf080d79030bc1c"
+  },
+  "sliced": {
+   "mesh": "a96c510441b097c3e878116331d4cadd85febd73dd9890f94e33d09d01859041",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "1d115bfae08954ab2f52282a3293224272aa2861876d48e469118cbd377f41a6",
+   "project": "1c034a00c94d4dd83d62009cecb4df4a8380d585b9fd3eb16174c0b2dd96da3a"
+  },
+  "alone": {
+   "mesh": "b953d17f1e5c4d280da387c9b9054539632197e5ff55b869ba500ae280a49f82",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "73572c1530d9a2c2314ec3c93e1195abbe18a9a2033df60c0b488331f0c68480"
+  }
+ },
+ "20": {
+  "made": "3 shapes in a group; sliced by a Poly",
+  "form": {
+   "mesh": "fd65a7da87cf3c3d1b1d71ab412daa44b3d537641b0397a9c554ae0dae6b83a4",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "9fc60bf04ef24b875ee531cb46408ec63f22802c0b06e46e36214c625f39cf45",
+   "project": "c3f595a9a19c4c689a130cc9380c12b30e924792fe2e8abaea93b4bd429ea677"
+  },
+  "sliced": {
+   "mesh": "df3b836b4a84e4797f21ab4657d55e9e623fc651315aea4e1f6d2cd861f7236a",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "f48a418dec09ba02cc7da9c4a4ec8c31c5c0861868913e0b7a9254174877da80",
+   "project": "f53ae837efdb318ae0d54249f38febfdd61281b24d27522a8e2e70f7fcf98579"
+  },
+  "alone": {
+   "mesh": "67b9bbd4157b355f3f3b3b24731d1b5f2c5aa7fdf56755363401102c4178a104",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "2e8876ea1d6b12238bbd8eef690f6126cc908a009e0391058ded5d58c5c18004"
+  }
+ },
+ "21": {
+  "made": "2 shapes in a group, the first converted; sliced by a Poly",
+  "form": {
+   "worker": "ee00a3515c458969e8528cefb1866fb29cd80ee8500aa895c4bc4c240d941fd5",
+   "project": "f88dcf714da4b3e2e238cdd531e6fee0a81c4a916015ec48482c7383bbef1fad"
+  },
+  "sliced": {
+   "worker": "312c5e20fe3c6bc89f6c8e7f9ed0d89e890deecf07c57f276366e007d8d56e8d",
+   "project": "b7bdad712b00816570faa768db7ce0762f6301f6b30ec5cc3321a6134f97ee4f"
+  },
+  "alone": {
+   "worker": "857057c193cb0afa6308f3e670f3b51909109fd478275bed7bdf32dc57b41b05"
+  }
+ },
+ "22": {
+  "made": "2 shapes in a group; a cutter (subtract, Blend 0) in the group; sliced by a Poly",
+  "form": {
+   "mesh": "21cfa9e0b0ae71077dac966f41a112db1a33c109e92f7b2cbdc3cd24b60025a8",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "93dd8df22372ded843f27aa1a78fffac84b2ad086bb27e583e2909dd0b4e6571",
+   "project": "c0edb0a24506204c15321c1c53eda28a9ff1a13c4a0a355e0c57be45ef277bef"
+  },
+  "sliced": {
+   "mesh": "5d4685c2a9bc58372386943b74c7e8bfb21ed8798310f5eed8ae9df66d5ad15c",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "4e2b83c3b37d192c109688707a14f9d6c3b9a9ff36a2afc5c36f8649fc9c658a",
+   "project": "987d907e244f747b1b29aa537b949fc3b0f7b5d8ac6909543f1208709c721114"
+  },
+  "alone": {
+   "mesh": "38de93c7826b6e78862159f7b965931164b0fe1ff9cdb4684d6bd272f4da9d3c",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "baaa1bcec73d9f8bbd85391e04da627535c0bbcbd45d627d3ceee8358eccf2fe"
+  }
+ },
+ "23": {
+  "made": "1 shape; sliced by a Poly",
+  "form": {
+   "mesh": "929cb40891fb12de4456bd519bcf483688175da6759724aa5eb8b8cd35f23e9e",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "912b58f3f4fe5564c656a7fbe0fa323ff5ed8d14354fb8b21be077611739b5fd",
+   "project": "796efee1e473a52019db5c8d0d7729c703ce103ae6cc5e602c0849af67c49080"
+  },
+  "sliced": {
+   "mesh": "be227af1314022de588c9c3507bbf87eea5ffbb9ec96ed1b58fbe93067706ba3",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "198aee86be7594424f4390bb5db186cdf1b6469c203690de502d5b662769eef1",
+   "project": "42eb585a79c73025183ce0886316b6e878c17a818f09af7f5db8bab0b49296cf"
+  },
+  "alone": {
+   "mesh": "247f086cdae7f2f87a9c125132979cd1732999dd3ba0b5edab73608553ccbbc4",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "84d0dcf53e461fc5aa9abd9084c1900c9139f9db396e0ac62dc19d41e547fd61"
+  }
+ },
+ "24": {
+  "made": "4 shapes; a cutting group; sliced by a Line",
+  "form": {
+   "mesh": "41b92ad7ca641152c1d02a695808682eb732253681e7146905c853be69911fd4",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "99999f0bd926b5733a38213a47f9fb3a18d01078c68890cdcd3e31c2a0e6c41c",
+   "project": "f273e1dbc31afb83d8aba31db0d55a1c1434b1b243e57090dcf1bec750aee423"
+  },
+  "sliced": {
+   "mesh": "dd4f4cea45c5632338f73eb5a9a5f2c0337b0cd0601e0cd939d47628ade16566",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "4557bf0597f00f3d726fe42d889730f428318fca4d18263ff7c84e6879a059e1",
+   "project": "7b16ecde6a60b4557775a3a57e912fb3fe476822647e8289a25dc9c9f56472d1"
+  },
+  "alone": {
+   "mesh": "721f40478dca39cbe287ee0da12012d8cc22189e972a46c8603e9836ba39b75f",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "6c2eb0c79787578d297265b830f351b9b9768424171079c6822c8173596b8ae7"
+  }
+ },
+ "25": {
+  "made": "1 shape in a group; sliced by a Poly",
+  "form": {
+   "mesh": "10bf4e6114c3c01a8a89c6e4d722aea4540b462f4c2f9b921c16fff85f71ca84",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "821e1286c1cb10eb50ecf0d242afc76a72a1e3e807522bc59b6b7ed28c637faf",
+   "project": "80e3c4e8f731aacb8d179c910237b6eaa2376b0093f7afff0f2408b104038d32"
+  },
+  "sliced": {
+   "mesh": "971789e567bc5d3c3dcf82be3ec9bf122114e4b83fc78e0affc6fb88249092bd",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "074f868f95e41eb2c787e9bfead1630777d27980bc78979974c29f5a8499698d",
+   "project": "97ff64e27e9fa17ae55c38537deeba2dbe2401c46f9a117c18462f5a8e6cdf5d"
+  },
+  "alone": {
+   "mesh": "caa5e7d279de088ff3f45f47197065e4bf2ef26d814de99f1b460abe2613dc66",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "9992df75f67cc1a5aa0de69017fb9b943912346d5818a78e4ff18955dc017f1a"
+  }
+ },
+ "26": {
+  "made": "4 shapes in a group; sliced by a Line",
+  "form": {
+   "mesh": "53409c9b21226f7d3dbaf90906c5b5683734141849bd30ee2599f714e10e4ec3",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "d679d8a5528533abd3683c7c4adb3fb5d7fcfd975f939e808926d19dff10626f",
+   "project": "23747f7170ccc012130d3cbe177d7448149d62b40f97e4c63bc1ac0f3bb8eb95"
+  },
+  "sliced": {
+   "mesh": "3abf7ea123e4f1de9be2fefe1236b61f16218e8295b653fabb6362947b5e4f37",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "077890ab6e0e687b3cad87fd2cb17e5606032dc0282719e750bbfe1e2f3dac80",
+   "project": "5b981f6731cd13dbc1bfaa7623cf2dee0d5acbf26aace9dff3151b37f31067a6"
+  },
+  "alone": {
+   "mesh": "fa8cfb09e20183be4f2e3acf6de0eb9389219b75d3562aed492f0a81e329eee4",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "598db51c0f7f39cb0049cc8e8327bac9067e1b2ecba6f516b762197674f58d85"
+  }
+ },
+ "27": {
+  "made": "2 shapes in a group; sliced by a Line",
+  "form": {
+   "mesh": "a7ea78b772cc5481d8a3c52a08be026e9b3bef6477be5bf657247bad8f4ad735",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "4b9d63efc0fcf124753fe240842f093d57a4da0ff6361a37a98a0c999322b66d",
+   "project": "2d11294e9df75b62f6a004eb0dc9718e1eb4265c9048a8a31372903fa2f4adef"
+  },
+  "sliced": {
+   "mesh": "776f8f1ce52e04918f5f998a9e8f77f0970b348d9f95fa49d5e58a69c555aab9",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "fb05f96803ea7efd0bb2858fba106dd7c484a1184097fc581d335609782273a5",
+   "project": "2b245dfb189eb176a71b430ab647593f673c8d275830ee038baf92d295499b63"
+  },
+  "alone": {
+   "mesh": "55c65219079792e222e9e803095ef7773c900eac70b9a821832d24c95a6873c3",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "05e957304c23193f235761c788ab48ca1edbd45650f17d0ffedc5d8c00bddf7c"
+  }
+ },
+ "28": {
+  "made": "1 shape in a group; sliced by a Poly",
+  "form": {
+   "mesh": "04d795d415ebc26d6e08918a6427a93f72bd3e3c55e8d4355ed1b860d2e5d868",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "915eb207aebba0d1aac3c2a0a534e921eca5305c9c4d4d4cc20cdfc824e9964e",
+   "project": "f26f0717c69a45be87b9b63d03a6fc39ecc1189df9ef66fc5907363556d51939"
+  },
+  "sliced": {
+   "mesh": "667de092305bddd67a22877bbb42c88f3ea749b83e46649307036d8894b3063e",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "80c78708d2a13a5668c35c859af00f9855c1ba67fe48d868b7080c2b065d2f23",
+   "project": "0be75d75c5e71cc4999f08ebd8b21c736b2b97666253e4163cda741130b7b069"
+  },
+  "alone": {
+   "mesh": "97ae163fdb90ccb041218372f7bc78c76e496931341fe6fc3b0bf53eec9d4f40",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "07a93acadc0394c93a710cd330da6d69ee2f93f2c85fc066b2a2d55305fdea76"
+  }
+ },
+ "29": {
+  "made": "1 shape; sliced by a Poly",
+  "form": {
+   "mesh": "c8f837ddec6ce521b501d05a975b66e5d7fac73431bdfb4994a6ab744df0a40f",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "890751f6c75568eb1378d66230645084081be55de60dabd9ee612e9cd436a62b",
+   "project": "be30d3eeeebe2951a9922e144053b5b7672aaf83b38693e34313541ca841d3ee"
+  },
+  "sliced": {
+   "mesh": "773fec1bb832a8a9cdc0f03b0a72cd63a3354e4cfdbcaa97234ec9ad28b84397",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "ed9edbe549d37cc003370dc9ce9068a93160030f017f72ed190e8d2ff1d1446b",
+   "project": "099ba6d85d0bb5f1c107eca684d18b63989f099e7946ed6b19ac95515466707c"
+  },
+  "alone": {
+   "mesh": "69ae5fccf8e74f25aca80519fe3d92eb621abe8fe78e6634187cfa19f7914868",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "841fe090f56e3034ab5761cc3ab02bb299902df1b6fb82a6abfabaec9ace9525"
+  }
+ },
+ "30": {
+  "made": "4 shapes in a Shell group; sliced by a Circle",
+  "form": {
+   "mesh": "f9235774d3e983e6db969365459a04696b245a4915ad7aff16b05cb2024f1d31",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "e137f8a3f883efa2d2dcb745d477ad607e3b8b374e96e6a78453b77041591e61",
+   "project": "313be9c9b019000e7c276b237576af24f8a1bc06ddf166ec50177d5e9d323b82"
+  },
+  "sliced": {
+   "mesh": "a7bbf37e74bfab7746b93aec2e28a6a5fed5417c2aa8f9e94d6358359c26d5ef",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "0f369a3e8ad067909878b0f818b851ad1f50328a1c9592bb6318667dfda06517",
+   "project": "426daf88afd00aae3118c2937346bfee8998c683f7510b1f43ce8eb4b8e7587b"
+  },
+  "alone": {
+   "mesh": "aebc1e3e7909fbb9d925f7ed56ca71b9bcac7d81c4606c70dda01c02e3059e64",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "a94a8393996e998c37b945ec4721adcd60d8b461e84170f42519ac6aab16f975"
+  }
+ },
+ "31": {
+  "made": "2 shapes in a group; sliced by a Circle",
+  "form": {
+   "mesh": "e8ac2b2899f973093ede004ad3cb18ea0e07d0a2dacb275883321a260d523838",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "8dacee10b47a28b36b9e06c1c5508ab4e7d9d60cfea8c92562213462bcf7ddde",
+   "project": "9081577c7105a47dfe3a78aca19b16be3ca4841ea03266c3a4aa667027ad994c"
+  },
+  "sliced": {
+   "mesh": "3f0bdb43ad445235177befa1cbde6d36ba77ca5bc17cc88b773664f3e1fda582",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "0bbe8921250fb7b479e55592400b30fa0ddda36af968360c918a57596458ba3b",
+   "project": "0808bffa996a516cbc95524f59a8ec1d8f5a855b17f7cbbbb3a2167dfd8da82d"
+  },
+  "alone": {
+   "mesh": "a16a00b8886ca1c49942ff3e0272026150abec23275ea2f1dd471a69b4ca9133",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "18db2bc28595eb5aaae1b38fdf1e56275cae3c8b7672580dc89082b531589b97"
+  }
+ },
+ "32": {
+  "made": "4 shapes; a Field bending the first shape; sliced by a Circle",
+  "form": {
+   "worker": "78d1c268d16f3657df336d72d9d3b9694d0890fb1aa3c0f4018d57cec503f45f",
+   "project": "88fbd91417a97dd0a71d4fce9ed46d886c4b85f34765caaf3f6e6b942bf54c85"
+  },
+  "sliced": {
+   "worker": "b1de555a4b4aa017e1cf2de341bb636c136d34f936d8658727d50d1e9bd8c965",
+   "project": "2cad490a9da6d317d0f188a27ca651acbad075c842b7642b5e3a1e040691e469"
+  },
+  "alone": {
+   "worker": "650bd8efced168b137b18726b6c091042116d45d89505de43a67ed1655adda45"
+  }
+ },
+ "33": {
+  "made": "4 shapes in a group; one with a wall of its own; a cutter (intersect, Blend 0) in the group; a Field bending the first shape; sliced by a Circle",
+  "form": {
+   "worker": "39daf4ddf842a72de0c874be8980be8a95ba42b738836fc659c2165675559eca",
+   "project": "64ba94b6cb31c58c8dcb38e48bb978850b9dec8f98df5a26d1763ec2ee285eba"
+  },
+  "sliced": {
+   "worker": "681275ae0279ecfddf648913adb591ca04bb8f4c5efc5546fd7e33474f3abbf1",
+   "project": "26a6bc287acabb2d6ea30679a847a6308115779b85175ebf914b8f1c42f571cb"
+  },
+  "alone": {
+   "worker": "bb6f4dcef3700f5fd83ba7454028408a19c155cc1d62aa2440545d57f085230a"
+  }
+ },
+ "34": {
+  "made": "1 shape in a group, the first converted; sliced by a Poly",
+  "form": {
+   "worker": "d8a5cbdb7b8d795f323c73fa6bc4758dcb6e27d7e7f31c31971924051d4b2ed0",
+   "project": "5f10046585de580338d3635b785d7b4678f9f43785bc2ab03ef725cf4fae2035"
+  },
+  "sliced": {
+   "worker": "1e0ec08315dc97e7837d90873fd1b93423d799ac56d99eb70653e311438b4794",
+   "project": "117204ec88674fc1e90d066541fa6a1839caeb3e24a61de3f813ca8834399494"
+  },
+  "alone": {
+   "worker": "40facaabf5ef0b51d3b975fbbcf5689f972b006ee79b4bd85e9b7ee74654577f"
+  }
+ },
+ "35": {
+  "made": "3 shapes; one with a wall of its own; sliced by a Line",
+  "form": {
+   "mesh": "8e2a18cd5232df60b37da1b938c33bae12547da58e4ca065ca90b8ce7df6911c",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "5fbc0925cd96c3b05459895d8fc1735c59251a1ed6983d11a6768b75de80fb32",
+   "project": "3f604309f920cf6ad781d61e1b7e689825835494b48634cdc31f30bf2056043a"
+  },
+  "sliced": {
+   "mesh": "b555c401f8b758ba4f57b3536a40dc36bed0ca1617f3592e8d07d727dfaa570f",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "9c93141d650623cefa18c83d0269a875f9bc6ecc807f1506f8bb8468acfdfd2d",
+   "project": "5e69470a8884bff0b26423a824598086fb93d28796c86b7c646ffd954d2bbd43"
+  },
+  "alone": {
+   "mesh": "6b777274f02804a7dc7da1bfb9e363ebe8bc2e6e36bbcd730ad2a3281a718c09",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "f5f603135a7391eb5ef80c16e98a2dd59a1204529de7051b6ac65dc267b1a67b"
+  }
+ },
+ "36": {
+  "made": "1 shape in a Shell group; sliced by a Line",
+  "form": {
+   "mesh": "13741eb0b73c1ccfd30d5c69aefd23329e7a33df35a93bf123ca977dede11af7",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "073401abc8faa9ee9c886029416b93a250e39b9b9e53cadf749209ca2e35483a",
+   "project": "e72d098dcf3c9fa3f7510800de64ec7ad86400b8f4dd5eca19ea8e1c0a2a8e8c"
+  },
+  "sliced": {
+   "mesh": "34617840576f81906810ec7551d299722e68c6f4c4a486271fac56844a01ab50",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "7437b882f400210e11101cb1680593fec909769858b58afb3b4f45b3a9e232cd",
+   "project": "c18c88a823c1c01fbd902879fc8bd5761284c790d2bb75e98437a303d15797c8"
+  },
+  "alone": {
+   "mesh": "96ca27e411a1b480c5c9e44f4e1b0a1a9f799b5bcbdfb7c2f69709d5ae5b29f9",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "3f8586be1985f3253d35e8e3b65376a78d1e7394c22fb8205dd016b4e42615c5"
+  }
+ },
+ "37": {
+  "made": "3 shapes in a group; one with a wall of its own; a cutter (hard) in the group; sliced by a Line",
+  "form": {
+   "mesh": "47754df6eb48f2924481db83f8d0eaa3a87d9e69151dd244b93c81be6ec1d9fe",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "71db970c6427b6e0c99467f42dcd114eaed0f9f8757b8da8833ec4e3e702e3d6",
+   "project": "284885abe2a114d373312ffa3cccd3dee71e1c1a042a89f51136f380c3a297bb"
+  },
+  "sliced": {
+   "mesh": "ecf82e94ec66bd2f6a7691fa31cd11627bb9340af05b6379c92a15ae7497df4c",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "b9534ffc4f6417e2f4d21a1bc5a1b2f6cd92b2dc3103c48d67352dcf2f91eeea",
+   "project": "28186b6539622aa9abfcac90f7819e06c86b12425a65ac57b4dc0def1f0b2afc"
+  },
+  "alone": {
+   "mesh": "ffd802cdb2792948347349f0dbae4d557a65a5fb5e353b29fbc44f1b66168f25",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "0347047f8121ff899934d4d771edf7c97828f41d8cc358b12699b0134ad1a5ef"
+  }
+ },
+ "38": {
+  "made": "2 shapes in a group; one with a wall of its own; a cutting group; sliced by a Poly",
+  "form": {
+   "mesh": "8f3c7bee93acd8a1b736ecc837b8fd31bd7fa2e11f8f143f3486dbaf2cf02c14",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "e36d9fdc7fb881575ec20629ccec8ec0d3431a0c67f1cde28dc25c70ea923b7e",
+   "project": "259811dbf55abdcd5b358a1d065a0d8864785e2095c96d34b33258912e863530"
+  },
+  "sliced": {
+   "mesh": "f97516dc90b2cdeca99a3f16eb41a5bfcf5876752755f143bdb7489432291f8b",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "38f952ad4341f6734521eb9ab78ccfc942dc5edf740aad024c280840e74cd057",
+   "project": "5cd9e9776e20b625b7671bc6a001a47599dd817a30933907f791fa9c20475d28"
+  },
+  "alone": {
+   "mesh": "ba84cbfc50449fa976ad0de9ec37a28586694690a48e75118ebcbe56ecdd6412",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "cefc936f414066df20195eb21e2617668fc9301824872c19d4346511ab68891b"
+  }
+ },
+ "39": {
+  "made": "4 shapes; sliced by a Poly",
+  "form": {
+   "mesh": "826f46fe62bcabbec649378b8b7532b1ed1381801c088a22ed06f943fedf4eea",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "a62bde26e6a0796553a40f407bb648a8c81e5332715ce8d7044b1cc2feae86d6",
+   "project": "2d0baa44292fd992d426bc6dfb499d1660f03e81b0c8cae96ca5aab264c6dee3"
+  },
+  "sliced": {
+   "mesh": "fc28ed7f596d879dce5939003fb1efe587ef795bd57af4110b3681b5542aaac0",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "e2a22e47d121ecc20089178160e75cd3c4f35e24a3c69a5197126e35854cc880",
+   "project": "c3c93be6c072937a808114701998f50fa0593218957ac3c0c186d328b110a0b0"
+  },
+  "alone": {
+   "mesh": "ebd3ff27a645a8a92cc1120c2117555c2e5f047ed7130d721875ccff5cdcf5b0",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "33951f3f642f96c16458a7ea916f5ca538fcd997f59e720d73c097eff446f6a2"
+  }
+ },
+ "40": {
+  "made": "1 shape in a group; sliced by a Circle",
+  "form": {
+   "mesh": "72028671b34138bc155da6b3848bf74f9c57a1162f65cad8d91cf9c417a47f39",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "28dae5d1d6318ea82a46bff316575d2c80982610f55befab46d6c00daea966ef",
+   "project": "c8c452434d92d81689dccb10ee2ada297629a6d15ed88cc2021c8af735b75873"
+  },
+  "sliced": {
+   "mesh": "53b321cc650cd6d93b523080945ba73e6fb0ffe297941e315aafe5820a26b56f",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "de711a1dfa52eba5d550b8526f0c0047f54925406a0320add6cdf6710c743e5e",
+   "project": "76e710e9c12ecef3a3d4523cb7fdeda7e76f80773890cc59e0a5ece0cffda004"
+  },
+  "alone": {
+   "mesh": "623c2c9437176190024f251cca484a778a3d11ccca38ba3e123af238ffd2d8f8",
+   "shader": "4a00d86d0ff8747a027908210f318c69cf1f3ccaa37dcd0b609abe8173fc4e53",
+   "worker": "0e169d3573cc44339ab4a1c42707c62c84d4faad9403b2f8b445143361b2ce6a"
+  }
+ }
+}

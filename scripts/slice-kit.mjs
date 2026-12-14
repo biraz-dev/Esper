@@ -52,15 +52,16 @@ const sliceJS = ts.transpileModule([
 const OBJECT_KINDS = ['sphere', 'cube', 'cylinder', 'suzanne', 'null', 'stl', 'lattice', 'symmetry', 'curve', 'circle', 'radial', 'field', 'scatter', 'instance',
   'sdf-sphere', 'sdf-cube', 'sdf-cone', 'sdf-cylinder', 'sdf-torus', 'sdf-polygon', 'sdf-volume'];
 
-/** A scene of `objects` and the page around the cut tools, Slice on or off: `cut(start, end)` draws a line (screen pixels, front view). */
-export function page(objects, { slice = true } = {}) {
+/** A scene of `objects` and the page around the cut tools, Slice on or off: `cut(start, end)` draws a line (screen pixels; the front view,
+ * or the view from `eye` toward the middle). */
+export function page(objects, { slice = true, eye = [0, 0, 10] } = {}) {
   const reports = [], buttons = new Map();
   const button = selector => { if (!buttons.has(selector)) buttons.set(selector, { selector, disabled: true, setAttribute() {} }); return buttons.get(selector); };
   let options = null;
   // (The cut tool as main.ts holds it: `active` while out; `relabelled`, how often it was asked to say again what becomes of what is red.)
   const tool = { active: false, momentary: false, drawing: false, shape: 'line', relabelled: 0, begin() {}, cancel() {}, relabel() { tool.relabelled++; } };
   const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, .1, 100);
-  camera.position.set(0, 0, 10); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
+  camera.position.set(...eye); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const viewport = { width: 800, height: 600 };
   const dependencies = { THREE, wasm, ...sliceModule, objects, isSDF, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, applyObjectVisibility, withDescendants, parentOf, reparent,
     sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutSolidReaches, configureAffineBounds,
@@ -77,7 +78,7 @@ export function page(objects, { slice = true } = {}) {
     let selected = [], screenCut = null;
     const selection = { select(chosen) { selected = !chosen ? [] : Array.isArray(chosen) ? [...chosen] : [chosen]; }, release() {} };
     ${sliceJS}
-    return { selection, selected: () => selected };`)(...Object.values(dependencies));
+    return { selection, selected: () => selected, clipboardEntries, placeCopies };`)(...Object.values(dependencies));
   if (slice) button('#screen-cut-slice').onclick();
   /** A line from `start` to `end` on the screen, as the tool hands it over (its left side is red). */
   const line = (start, end) => {
@@ -102,8 +103,12 @@ export function page(objects, { slice = true } = {}) {
       assert.ok(solid, 'the outline makes a cut');
       options.onCommit({ shape: 'polygon', ...solid });
     },
-    /** Where a world point (x, y) is on the screen. */
+    /** Where a world point (x, y) is on the screen (the front view). */
     pixel: (x, y) => [(x + 4) / 8 * viewport.width, (3 - y) / 6 * viewport.height],
+    /** Where a world point is on the screen, from any view. */
+    screen(point) { const seen = point.clone().project(camera); return [(seen.x + 1) / 2 * viewport.width, (1 - seen.y) / 2 * viewport.height]; },
+    /** Copies of `sources` with all they hold, placed as a paste places them (`inPlace`: as Shift+drag does, beside their originals). */
+    copy(sources, inPlace = false) { const entries = scope.clipboardEntries(sources), copies = scope.placeCopies(entries, inPlace); for (const entry of entries) entry.material.dispose(); return copies; },
   };
 }
 export function sphere(x, name, radius = 1) {
