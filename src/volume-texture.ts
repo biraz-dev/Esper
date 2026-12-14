@@ -140,6 +140,13 @@ function widen(kernel: VolumeCPU, grid: Uint8Array, triangles: Float32Array, nea
   for (let z = 0, t = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, t++) {
     const value = halves[texels[t * channels]] * band, side = value < 0 ? 1 : 0;
     if (Math.abs(value) < past || reach[side] <= band) continue;
+    // The outermost texels (the band all round, beyond the grid's domain) hold the reach outside: past the box
+    // the lookup reads them, and goes over to the far texture there (sdf-raymarch.ts volumeHandOver).
+    if (x === 0 || y === 0 || z === 0 || x === nx - 1 || y === ny - 1 || z === nz - 1) {
+      const bits = DataUtils.toHalfFloat(reach[0] / band);
+      for (let c = 0; c < channels; c++) texels[t * channels + c] = bits;
+      continue;
+    }
     if (before && Math.sign(halves[before.texels[t * channels]]) === Math.sign(value)) {
       // (Its exact distance, or past its reach where that was as far as this one's: either way this one's at most.)
       const kept = halves[before.texels[t * channels]] * band, exact = Math.abs(kept) < before.reach![side] * (1 - 1e-3);

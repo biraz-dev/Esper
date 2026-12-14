@@ -539,17 +539,14 @@ test('a converted mesh\'s hand-over to its far texture: the plain switch unflagg
   assert(Math.abs(volumeHandOver(threshold - 1e-7, .3, band, threshold, 0) - volumeHandOver(threshold, .3, band, threshold, 0)) > .1, 'unflagged, the step it always had');
   // A near texture holding exact distances past its band (volume-texture.ts widen), .5 outside and .3 inside:
   // its own hand-over lies a texel short of each, and it is always flagged.
-  const spacing = .05, reach = [.5, .3], wide = (stored, extended, edge = 5) => volumeHandOver(stored, extended, band, .45, 1, reach, spacing, edge);
+  const spacing = .05, reach = [.5, .3], wide = (stored, extended) => volumeHandOver(stored, extended, band, .45, 1, reach, spacing);
   for (const extended of reads) {
     for (const stored of [.25, .4, .449, -.2, -.249]) assert.equal(wide(stored, extended), stored, `past the band, short of its own hand-over, the near value (${stored})`);
     assert.equal(wide(.5, extended), Math.max(.45, Math.abs(extended)), 'at its reach outside, the far value, at least its hand-over');
     assert.equal(wide(-.3, extended), -Math.max(.25, Math.abs(extended)), 'and inside, its own');
-    for (const stored of [.2, .35, -.1]) {
-      assert.equal(wide(stored, extended, 0), Math.sign(stored) * Math.max(Math.abs(stored), Math.abs(extended)), 'outside its box, the far value, at least the near one read at its face');
-      for (let edge = -.5; edge < 1.5; edge += .01) {
-        const step = Math.abs(wide(stored, extended, edge + 1e-4) - wide(stored, extended, edge));
-        assert(step <= 1e-4 * Math.abs(Math.abs(extended) - Math.abs(stored)) + 1e-12, `no step across its box's last texel (${stored}, ${extended}, ${edge.toFixed(2)})`);
-      }
+    for (const top of [.5, -.3]) for (let own = Math.abs(top) - .06; own < Math.abs(top); own += .001) {
+      const stored = Math.sign(top) * own, step = Math.abs(wide(stored + Math.sign(top) * 1e-6, extended) - wide(stored, extended));
+      assert(step < 1e-4, `no step across its last texel (${stored}, ${extended})`);
     }
   }
 });
@@ -590,7 +587,7 @@ test('a group with no Crisp edges is drawn by the shader it always had; one with
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
   const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, text = before.fragmentShader;
-  assert.equal(text.length, 102541); assert.equal(sha(text), '1a30182b1db3cd001ae47522ef27b7329bd1722e817e5c4bbeac45270b8dc5ef');
+  assert.equal(text.length, 101890); assert.equal(sha(text), '60209afe227189152ce80e9cf779482c3e3bf26f655ab8cda17c72fb64c76f8d');
   assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S '); assert.equal(sha(specializedProgram(plain).code), 'e69144cbfc9aa7e38df715ad687327fbd0e2c68158cfe992b928cf930a2499f3');
   assert.equal(crispSlots(plain.volumes), 0); assert.equal(text.includes('vec2 faces'), false);
   // With the tick on the second mesh: another material, whose shader differs in that slot's lookup alone.
@@ -636,7 +633,7 @@ test('a group with no Smooth shading is drawn by the shader it always had; one w
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
   const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, text = before.fragmentShader;
-  assert.equal(text.length, 102541); assert.equal(sha(text), '1a30182b1db3cd001ae47522ef27b7329bd1722e817e5c4bbeac45270b8dc5ef');
+  assert.equal(text.length, 101890); assert.equal(sha(text), '60209afe227189152ce80e9cf779482c3e3bf26f655ab8cda17c72fb64c76f8d');
   assert.equal(smoothSlots(plain), 0); assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S ');
   assert.deepEqual([...plain.sizes.subarray(0, 8)], [0, 0, 0, 0, 1, 0, 0, 0]);
   // With the tick on the second mesh: its second size says so, and the group is drawn by another material.

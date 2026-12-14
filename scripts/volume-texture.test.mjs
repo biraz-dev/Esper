@@ -96,6 +96,8 @@ test('where asked, the near texture holds exact distances out to a reach past it
     if (near.texels[t] !== plain.near.texels[t]) assert.ok(Math.abs(before) >= band - voxel - 1e-6, 'short of the band less a voxel, the same bytes');
     if (Math.abs(before) < band - voxel + 1e-6) continue;
     const p = at(near, i, j, k), d = exact(p), expected = Math.max(-reach[1], Math.min(reach[0], d));
+    // (The outermost texels, beyond the grid's domain, hold the reach outside: past the box the far texture is read.)
+    if ([i, j, k].some((index, axis) => index === 0 || index === near.counts[axis] - 1)) { assert.ok(Math.abs(value - reach[0]) <= reach[0] / 1024, `the outermost texels: ${value}`); continue; }
     assert.ok(Math.abs(value - expected) <= Math.abs(expected) / 1024 + 1e-6, `at ${p.map(v => v.toFixed(3))}: ${value} against ${expected}`);
     checked++; if (Math.abs(p[0]) < voxel / 2 && Math.abs(p[1]) < .15 && Math.abs(p[2]) < .15) middle++;
   }
@@ -145,6 +147,7 @@ test('where asked, the near texture holds exact distances out to a reach past it
   for (let k = 0; k < coarse.near.counts[2]; k++) for (let j = 0; j < coarse.near.counts[1]; j++) for (let i = 0; i < coarse.near.counts[0]; i++) {
     const t = (k * coarse.near.counts[1] + j) * coarse.near.counts[0] + i, before = texel(coarsePlain.near, i, j, k) * band;
     if (Math.abs(before) < band - voxel - 1e-6) { assert.equal(coarse.near.texels[t], coarsePlain.near.texels[t]); continue; }
+    if ([i, j, k].some((index, axis) => index === 0 || index === coarse.near.counts[axis] - 1)) continue;
     const d = exact(at(coarse.near, i, j, k)), expected = Math.max(-coarse.near.reach[1], Math.min(coarse.near.reach[0], d)), value = texel(coarse.near, i, j, k) * band;
     if (Math.abs(before) < band - 1e-6 && Math.abs(value - before) < 1e-9) continue;
     assert.ok(Math.abs(value - expected) <= Math.abs(expected) / 1024 + 1e-6, `coarse, at ${at(coarse.near, i, j, k)}: ${value} against ${expected}`);

@@ -600,8 +600,9 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
 // past a wall or under a blended cutter), and the hand-over lies a texel short
 // of that reach on each side (volumeNearCounts.w outside, volumeFarCounts.w
 // inside; its band where not widened, as range.x). Past the near texture's
-// box (a widened reach can pass its border) it goes over across its last
-// texel. Such a slot always goes over gradually.
+// box (a widened reach can pass its border) it reads the outermost texels,
+// which hold the reach outside (volume-texture.ts widen): the far value
+// there. Such a slot always goes over gradually.
 //
 // volumeBound: how far the point is from the grid's box, which holds the
 // surface: no nearer than the distance can be, without a lookup.
@@ -638,31 +639,30 @@ const volumeDistances = (crisp = 0) => Array.from({ length: PREVIEW_VOLUMES }, (
  * `extended`, the slot's range (`band`, the hand-over `threshold`, and `wide`,
  * its w); and for a flagged slot, how far outside and inside its surface its
  * near texture holds exact distances (`reach`: its band, or farther where it
- * was widened, volume-texture.ts widen), its texels' `spacing`, and how far
- * inside the near texture's box the point is (`edge`, in texels from its
- * outermost texels' middles; under 0 outside it). For tests and measures. */
+ * was widened, volume-texture.ts widen) and its texels' `spacing`. Past the
+ * near texture's box it reads its outermost texels, which hold the reach
+ * outside (widen): the far value there. For tests and measures. */
 export function volumeHandOver(stored: number, extended: number, band: number, threshold: number, wide: number,
-  reach: readonly [number, number] = [band, band], spacing = band - threshold, edge = Infinity): number {
+  reach: readonly [number, number] = [band, band], spacing = band - threshold): number {
   const sign = stored < 0 ? -1 : 1;
   if (wide < .5) {
     if (Math.abs(stored) < threshold) return stored;
     return sign * Math.max(threshold, Math.abs(extended));
   }
   const own = Math.abs(stored), top = stored < 0 ? reach[1] : reach[0], hand = Math.max(top - spacing, 0);
-  const toward = Math.min(Math.max(Math.max((own - hand) / Math.max(top - hand, 1e-6), 1 - edge), 0), 1);
+  const toward = Math.min(Math.max((own - hand) / Math.max(top - hand, 1e-6), 0), 1);
   return sign * (own + (Math.max(Math.min(own, hand), Math.abs(extended)) - own) * toward);
 }
-/** The shader's lines volumeHandOver follows, in slot `slot`'s lookup. */
+/** The shader's lines volumeHandOver follows, in slot `slot`'s lookup. (As
+ * few as may be: software WebGL inlines every lookup at every call, and a
+ * longer form lost the page its graphics context drawing a lattice's bend.) */
 export const VOLUME_HAND_OVER_GLSL = (slot: number) => `
     if (range.w < 0.5) {
       if (abs(stored) < range.y) return stored;
       return (stored < 0.0 ? -1.0 : 1.0) * max(range.y, abs(extended));
     }
-    vec3 c = (p - near.xyz) / near.w, last = volumeNearCounts${slot}.xyz - 1.0;
-    float edge = min(min(min(c.x, c.y), c.z), min(min(last.x - c.x, last.y - c.y), last.z - c.z));
     float own = abs(stored), top = stored < 0.0 ? volumeFarCounts${slot}.w : volumeNearCounts${slot}.w, hand = max(top - near.w, 0.0);
-    float toward = clamp(max((own - hand) / max(top - hand, 1e-6), 1.0 - edge), 0.0, 1.0);
-    return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(min(own, hand), abs(extended)), toward);`;
+    return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(min(own, hand), abs(extended)), clamp((own - hand) / max(top - hand, 1e-6), 0.0, 1.0));`;
 // The interpreter's: the shape's slot (its first size, the same for every
 // pixel) picks its lookup. A group's own program calls its slot's directly.
 const volumeDispatch = Array.from({ length: PREVIEW_VOLUMES }, (_, slot) =>
