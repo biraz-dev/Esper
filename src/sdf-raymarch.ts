@@ -126,8 +126,9 @@ export type PreviewVolume = {
   /** How far outside and inside its surface its near texture holds exact
    * distances, where it was widened past its band for a group's wide blends
    * (volume-texture.ts widen; `threshold` is then the farther of the two
-   * hand-overs, a texel short of each); none: its band both ways. Its
-   * lookup then always goes over gradually (PreviewGroup volumeWide). */
+   * hand-overs, a texel short of each); none: its band both ways. A group
+   * draws it as far as it asks now (sdf.ts drawnReach, PreviewGroup
+   * volumeReach). */
   reach?: [number, number];
 };
 
@@ -145,6 +146,9 @@ export type PreviewShape = { mesh: THREE.Mesh; row: number[]; bounds: THREE.Box3
    * texture hands over to its far one (sdf.ts volumeReach): its slot's
    * lookup goes over gradually (PreviewGroup volumeWide). */
   gradual?: boolean;
+  /** How far outside and inside it its near texture is drawn as holding exact distances, where that passes its
+   * band: as far as its group asks now, at most as far as the texture holds (sdf.ts drawnReach). */
+  reach?: [number, number];
   /** Its bounds in its own space (unbent), which `bounds` is the world box of. */
   localBounds?: THREE.Box3 };
 /** A group the preview can draw: its shapes in the mesher's order, the
@@ -204,6 +208,10 @@ export type PreviewGroup = {
    * volumeReach, which errs toward 1): the hand-over is then gradual
    * (volumeDistances); else 0, as it always was. */
   volumeWide: number[];
+  /** For each slot, how far outside and inside its surface its near texture is drawn as holding exact distances
+   * (its shapes' PreviewShape reach, the farthest; its band where none): its lookup hands over to its far one
+   * a texel short of each. */
+  volumeReach: [number, number][];
   /** Its deformers (sdf-warp.ts), whether they bend its finished surface,
    * and the box its warps cover. */
   deformers: PreviewDeformers | null; whole: boolean; warpBounds: THREE.Box3;
@@ -422,7 +430,7 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
     count: shapes.length, large, head: new Float32Array(room * 4), inverses: new Float32Array(room * 16),
     sizes: new Float32Array(room * 4), radii: new Float32Array(room * 4), extras: new Float32Array(room * 4),
     program: new Float32Array((large ? PREVIEW_STEPS_MORE : PREVIEW_STEPS) * 4), steps: program.length / 4, contour: Float32Array.from(source.contour),
-    materials, bounds: new THREE.Box3(), lipschitz: 1, solids: solids.map(shape => shape.mesh), volumes, normalStep: 0, volumeWide: volumes.map(() => 0), shapes: shapes.map(shape => shape.mesh),
+    materials, bounds: new THREE.Box3(), lipschitz: 1, solids: solids.map(shape => shape.mesh), volumes, normalStep: 0, volumeWide: volumes.map(() => 0), volumeReach: volumes.map(volume => [volume.band, volume.band]), shapes: shapes.map(shape => shape.mesh),
     deformers, whole: !!deformers && source.whole === true, warpBounds: new THREE.Box3(),
     mirrorCount: mirrors.length, mirrorInverses: new Float32Array(PREVIEW_MIRRORS * 16), mirrorFrames: new Float32Array(PREVIEW_MIRRORS * 16),
     cullCount: 0, cullLow: new Float32Array(cullRoom * 4), cullHigh: new Float32Array(cullRoom * 4), partCulls: 0,
@@ -482,6 +490,7 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
   // Gradually where the group's surface can lie that far from the mesh (sdf.ts volumeReach, which works out
   // its textures' reach in the same place).
   group.volumeWide = volumes.map(volume => shapes.some(shape => shape.volume === volume && shape.gradual) ? 1 : 0);
+  group.volumeReach = volumes.map(volume => [0, 1].map(side => Math.max(volume.band, ...shapes.map(shape => shape.volume === volume ? shape.reach?.[side] ?? 0 : 0))) as [number, number]);
   // A smooth union reaches at most its largest blend beyond the solids;
   // primitives' exact distances tell how much less (blendReach). Converted
   // meshes' interpolated distances, and bent shapes', keep all of it.
@@ -608,7 +617,7 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
 // software WebGL inlines every lookup at every call and lost the page its
 // graphics context drawing a lattice's bend with them in all, and with them
 // in one through a bent group's shader: a bent group's widened texture is
-// drawn as one of its band, drawnReach).
+// drawn as one of its band, sdf.ts drawnReach).
 //
 // volumeBound: how far the point is from the grid's box, which holds the
 // surface: no nearer than the distance can be, without a lookup.
@@ -868,15 +877,9 @@ function roundedStep(group: Pick<PreviewGroup, 'program'>, step: number) {
 export const crispSlots = (volumes: readonly Pick<PreviewVolume, 'crisp'>[] | undefined): number =>
   (volumes ?? []).reduce((slots, volume, slot) => volume.crisp ? slots | 1 << slot : slots, 0);
 
-/** How far each slot's near texture is drawn as holding exact distances, outside and inside (PreviewVolume.reach):
- * its band, in a bent group (`bent`), whatever it holds. Software WebGL lost the page its graphics context
- * drawing a widened lookup through the bent shader that stands in for a group's own program; drawn as its band's,
- * a widened texture's values to the band are the same, and past it the far one is taken, as it always was. */
-export const drawnReach = (volume: Pick<PreviewVolume, 'reach' | 'band'>, bent = false): readonly [number, number] =>
-  !bent && volume.reach ? volume.reach : [volume.band, volume.band];
-/** The slots (a bit each) whose near texture is drawn reaching past its band outside (drawnReach): only their lookups read how far inside its box the point is (volumeDistances). */
-export const widenedSlots = (group: { volumes?: readonly Pick<PreviewVolume, 'reach' | 'band'>[]; deformers?: unknown } | undefined): number =>
-  (group?.volumes ?? []).reduce((slots, volume, slot) => drawnReach(volume, !!group?.deformers)[0] > volume.band ? slots | 1 << slot : slots, 0);
+/** The slots (a bit each) whose near texture is drawn reaching past its band outside (PreviewGroup volumeReach): only their lookups read how far inside its box the point is (volumeDistances). */
+export const widenedSlots = (group: { volumes?: readonly Pick<PreviewVolume, 'band'>[]; volumeReach?: readonly (readonly [number, number])[] } | undefined): number =>
+  (group?.volumes ?? []).reduce((slots, volume, slot) => (group?.volumeReach?.[slot]?.[0] ?? 0) > volume.band ? slots | 1 << slot : slots, 0);
 
 /** The slots (a bit each) of the converted meshes shaded smooth (their second size: previewGroup), whose shader holds the rule for them (volume-shading.ts). */
 export function smoothSlots(group: Pick<PreviewGroup, 'head' | 'sizes' | 'count'>): number {
@@ -889,7 +892,7 @@ export function smoothSlots(group: Pick<PreviewGroup, 'head' | 'sizes' | 'count'
  * their shapes and operations, those shapes' kinds (a converted mesh's
  * texture slot too, whether it is read with Crisp edges and whether it is
  * shaded smooth), and which cuts are rounded. Quick to make every frame. */
-export function programKey(group: Pick<PreviewGroup, 'head' | 'program' | 'steps' | 'sizes'> & Partial<Pick<PreviewGroup, 'shortcuts' | 'volumes' | 'deformers'>>): string {
+export function programKey(group: Pick<PreviewGroup, 'head' | 'program' | 'steps' | 'sizes'> & Partial<Pick<PreviewGroup, 'shortcuts' | 'volumes' | 'volumeReach'>>): string {
   let key = '';
   for (let step = 0; step < group.steps; step++) {
     const op = Math.round(group.program[step * 4]), index = Math.round(group.program[step * 4 + 1]);
@@ -2789,12 +2792,14 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
           u[`volumeNear${slot}`].value = volume.near; u[`volumeFar${slot}`].value = volume.far;
           (u[`volumeNearFrame${slot}`].value as THREE.Vector4).set(volume.nearOrigin.x, volume.nearOrigin.y, volume.nearOrigin.z, volume.nearSpacing);
           // (w: how far outside its surface its near texture holds exact distances, and in the far one's how far
-          // inside, as it is drawn: drawnReach.)
-          const reach = drawnReach(volume, !!group.deformers);
+          // inside, as it is drawn: PreviewGroup volumeReach. Its hand-over a texel short of the farther.)
+          const reach = group.volumeReach[slot] ?? [volume.band, volume.band], widened = reach[0] > volume.band || reach[1] > volume.band;
           (u[`volumeNearCounts${slot}`].value as THREE.Vector4).set(volume.nearCounts.x, volume.nearCounts.y, volume.nearCounts.z, reach[0]);
           (u[`volumeFarFrame${slot}`].value as THREE.Vector4).set(volume.farOrigin.x, volume.farOrigin.y, volume.farOrigin.z, volume.farSpacing);
           (u[`volumeFarCounts${slot}`].value as THREE.Vector4).set(volume.farCounts.x, volume.farCounts.y, volume.farCounts.z, reach[1]);
-          (u[`volumeRange${slot}`].value as THREE.Vector4).set(volume.band, volume.threshold, volume.cap, group.volumeWide[slot] ?? 0);
+          (u[`volumeRange${slot}`].value as THREE.Vector4).set(volume.band, widened ? Math.max(0, Math.max(...reach) - volume.nearSpacing)
+            : volume.reach ? Math.max(0, volume.band - volume.nearSpacing) : volume.threshold,
+            volume.cap, group.volumeWide[slot] ?? 0);
         });
         for (let slot = group.volumes.length; slot < PREVIEW_VOLUMES; slot++) { u[`volumeNear${slot}`].value = null; u[`volumeFar${slot}`].value = null; }
         // Bent shapes: the lattices' offsets, and each stack's warp, solved

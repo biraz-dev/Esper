@@ -498,13 +498,19 @@ test('a converted mesh is drawn across the hand-over to its far texture graduall
     assert.deepEqual(box.material.uniforms.volumeRange0.value.toArray(), [.2, .15, 1, 0]);
     // How far its near texture holds exact distances, outside and inside: its band both ways, as the shader takes it.
     assert.deepEqual([box.material.uniforms.volumeNearCounts0.value.w, box.material.uniforms.volumeFarCounts0.value.w], [.2, .2]);
-    // A near texture widened past its band: always gradual, its reaches beside its counts.
-    const widened = [volumeMesh(), ball(.1)];
-    textures.set(widened[0], { ...held(widened[0]), reach: [.4, .3], threshold: .35 });
-    const [third] = sdfPreviewShapes(widened, new Set(widened), undefined, held);
-    preview.show([previewGroup(third, previewProgram(wasm, third))], 1e-3);
-    assert.deepEqual(box.material.uniforms.volumeRange0.value.toArray(), [.2, .35, 1, 1]);
-    assert.deepEqual([box.material.uniforms.volumeNearCounts0.value.w, box.material.uniforms.volumeFarCounts0.value.w], [.4, .3]);
+    // A near texture widened past its band (its hand-over then a texel short of the farther reach, as
+    // volume-textures.ts upload gives it) is drawn as far as its group asks now, two texels past the ask: gradual
+    // where that passes its band, its reaches beside its counts and its hand-over a texel short of them. One asked
+    // farther before (a blend tried wider) draws no farther; asked nothing, as one of its band.
+    const range = () => [box.material.uniforms.volumeRange0.value.toArray(), box.material.uniforms.volumeNearCounts0.value.w, box.material.uniforms.volumeFarCounts0.value.w]
+      .flat().map(v => Math.round(v * 1e9) / 1e9);
+    for (const [blend, expected] of [[.8, [.2, .25, 1, 1, .3, .2]], [1.2, [.2, .35, 1, 1, .4, .2]], [.1, [.2, .15, 1, 0, .2, .2]]]) {
+      const widened = [volumeMesh(), ball(blend)];
+      textures.set(widened[0], { ...held(widened[0]), reach: [.4, .3], threshold: .35 });
+      const [third] = sdfPreviewShapes(widened, new Set(widened), undefined, held);
+      preview.show([previewGroup(third, previewProgram(wasm, third))], 1e-3);
+      assert.deepEqual(range(), expected, `a blend of ${blend} met`);
+    }
   } finally { preview.dispose(); }
 });
 
@@ -571,9 +577,11 @@ test('a converted mesh\'s hand-over to its far texture: the plain switch unflagg
 // inside its box the point is: every other draws by the lines it had.
 test('a widened converted mesh\'s lookup goes over to its far texture past its near texture\'s box; no other lookup changes', async () => {
   const { VOLUME_HAND_OVER_GLSL } = await load('sdf-raymarch');
-  const band = .2, threshold = .15, objects = [volumeMesh(), sdf('sphere', { position: [.6, 0, 0], blend: .2 })];
+  // (A blend of .8 asks it to hold exact distances .2 out, which with two texels passes its band.)
+  const band = .2, threshold = .15, objects = [volumeMesh(), sdf('sphere', { position: [.6, 0, 0], blend: .8 })];
+  // (Its hand-over as volume-textures.ts upload gives it: a texel short of the farther reach.)
   const textures = reach => () => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8),
-    farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band, threshold, cap: 1, stride: 1, ...(reach ? { reach } : {}) });
+    farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band, threshold: reach ? Math.max(band, ...reach) - .05 : threshold, cap: 1, stride: 1, ...(reach ? { reach } : {}) });
   const shader = (reach, shapes = objects, uniforms) => {
     const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
     try {
@@ -594,11 +602,11 @@ test('a widened converted mesh\'s lookup goes over to its far texture past its n
   // In a bent group (software WebGL lost the page its graphics context drawing those lines there, through the
   // bent shader that stands in for its own program) a widened near texture is drawn as one of its band: its
   // values to the band are the same, and past it the far one is taken, as it was.
-  const pushed = volumeMesh(), bent = [pushed, sdf('sphere', { position: [.6, 0, 0], blend: .2 }), deformer('field', pushed)];
+  const pushed = volumeMesh(), bent = [pushed, sdf('sphere', { position: [.6, 0, 0], blend: .8 }), deformer('field', pushed)];
   let reaches;
-  const widened = shader([.3, .35], bent, uniforms => { reaches = [uniforms.volumeNearCounts0.value.w, uniforms.volumeFarCounts0.value.w, uniforms.volumeRange0.value.w]; });
+  const widened = shader([.3, .35], bent, uniforms => { reaches = [uniforms.volumeNearCounts0.value.w, uniforms.volumeFarCounts0.value.w, ...uniforms.volumeRange0.value.toArray().slice(1, 2), uniforms.volumeRange0.value.w]; });
   assert.equal(lookup(widened, 0), lookup(shader(undefined, bent), 0), 'bent: its lookup as its band\'s');
-  assert.deepEqual(reaches, [band, band, 1], 'its band both ways, gradually');
+  assert.deepEqual(reaches.map(v => Math.round(v * 1e9) / 1e9), [band, band, threshold, 1], 'its band both ways, and its hand-over, gradually');
 });
 
 test('a converted mesh without textures yet, or a group with too many, is left to its meshes', () => {

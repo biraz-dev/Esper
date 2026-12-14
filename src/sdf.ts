@@ -689,6 +689,19 @@ function volumeLacks(meshes: THREE.Mesh[], objects: THREE.Mesh[]): string {
     : 'a converted mesh in it has no textures on this graphics card';
 }
 
+/** How far outside and inside its surface a converted mesh's near texture is drawn as holding exact distances
+ * (PreviewShape reach): as far as its group asks now (`asked`, volumeReach's `near`), two texels past the ask as
+ * the texture is built (volume-texture.ts widen), at most as far as the texture holds; its band where nothing is
+ * asked past it, where the texture holds only that, and in a bent group (`bent`): software WebGL lost the page
+ * its graphics context drawing a widened lookup through the bent shader that stands in for a group's own
+ * program. Drawn short of what it holds, a texture's values to that reach are the same, and past it the far one
+ * is taken: a blend narrowed, or one copy blended wide and another not, draws what is asked now. */
+export function drawnReach(volume: Pick<PreviewVolume, 'reach' | 'band' | 'nearSpacing'>, asked: readonly [number, number] | undefined, bent = false): [number, number] {
+  const { reach, band } = volume;
+  if (bent || !reach || !asked) return [band, band];
+  return [0, 1].map(side => Math.min(reach[side], Math.max(band, asked[side] > 0 ? asked[side] + 2 * volume.nearSpacing : 0))) as [number, number];
+}
+
 /** For the converted mesh `entry` of a group the GPU display draws, in its
  * own units: how far from it the group's surface can lie where its value
  * still moves that surface (`surface`), and how far its textures must hold
@@ -805,10 +818,12 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
           contour.push(...packed.contour);
           const warp = warpOf.get(entry.mesh);
           // (Gradually where the group's surface can lie as far from it as its near texture hands over, and
-          // always from a near texture that holds exact distances past its band.)
-          const gradual = volume && (reaches.get(entry.mesh)!.surface > volume.threshold || !!volume.reach);
+          // always where it is drawn holding exact distances past its band.)
+          const reach = volume && drawnReach(volume, reaches.get(entry.mesh)!.near, warps.length > 0);
+          const widened = !!reach && (reach[0] > volume.band || reach[1] > volume.band);
+          const gradual = volume && (reaches.get(entry.mesh)!.surface > (volume.reach ? Math.max(0, volume.band - volume.nearSpacing) : volume.threshold) || widened);
           return { mesh: entry.mesh, bounds: entry.bounds, localBounds: entry.localBounds, row: packed.row, solid: solid(entry),
-            ...(volume ? { volume } : {}), ...(gradual ? { gradual: true } : {}), ...(volume && entry.mesh.userData.volume?.smoothShading === true ? { shaded: true } : {}), ...(warp !== undefined ? { warp } : {}) };
+            ...(volume ? { volume } : {}), ...(gradual ? { gradual: true } : {}), ...(widened ? { reach } : {}), ...(volume && entry.mesh.userData.volume?.smoothShading === true ? { shaded: true } : {}), ...(warp !== undefined ? { warp } : {}) };
         });
         return { shapes, contour, assemblies: encoded.assemblies, ...(warps.length ? { warps, whole: bentWhole } : {}),
           ...(mirrors?.length ? { mirrors: [...mirrors].reverse().map(mirror => mirror.matrixWorld.toArray()) } : {}) };
