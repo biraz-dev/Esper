@@ -11,8 +11,9 @@ import { volumeParts } from './volume-parts';
 // far texture needs: it is built while the grid is made, and kept.
 // `nearTexels`: the most texels the near texture holds, where the page asks
 // for other than volume-texture.ts's (?near=, or a GPU that refused one).
-// `store`: textures built are kept in this browser, and those kept are read
-// back in place of a build (texture-store.ts); the result says so (`stored`).
+// `store`: textures built are kept in this browser once the page says it drew
+// them (`keep`; `drop`: it did not, a Blend dragged on), and those kept are
+// read back in place of a build (texture-store.ts); the result says so (`stored`).
 // Either way the result carries the boxes that hold the mesh's solid more
 // closely than its one box (`parts`, volume-parts.ts), worked out here from
 // the near texture's texels: once for each set of textures, never on the page.
@@ -22,7 +23,7 @@ import { volumeParts } from './volume-parts';
 // distances (volume-texture.ts widen), where a group's blends are wide; a
 // source's near texture widened last (built or read back) is kept, and widened
 // again from, until `forget` (the page draws that source no more).
-type Request = { type: 'init'; bytes: ArrayBuffer } | { type: 'prepare'; triangles: Float32Array } | { type: 'forget' }
+type Request = { type: 'init'; bytes: ArrayBuffer } | { type: 'prepare'; triangles: Float32Array } | { type: 'forget' } | { type: 'keep'; id: number } | { type: 'drop'; id: number }
   | { type: 'build'; id: number; grid: Uint8Array; triangles: Float32Array; cap: number; maxCount: number; nearTexels?: number; store?: boolean; have?: NearHeld; crisp?: boolean; near?: [number, number] };
 // The near texture the page holds for this source, with its boxes: where the one built is the same lattice (its
 // texels do not depend on how far the far texture reaches), the boxes are not worked out again (up to 0.3 s at
@@ -37,6 +38,8 @@ let bytes: ArrayBuffer | undefined, kernel: Promise<VolumeCPU> | undefined;
 let store: GridStore | undefined, digest: Promise<string | null> | undefined;
 // The near texture widened last, with the grid and triangles it was widened from.
 let widened: { grid: Uint8Array; triangles: Float32Array; near: VolumeTextureData['near'] } | undefined;
+// Textures built, packed for the store, until the page says whether it drew them (by the build's id).
+const unanswered = new Map<number, { key: string; packed: Uint8Array }>();
 const same = (a: ArrayBufferView, b: ArrayBufferView) => {
   if (a.byteLength !== b.byteLength) return false;
   const x = new Uint8Array(a.buffer, a.byteOffset, a.byteLength), y = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
@@ -46,6 +49,12 @@ const same = (a: ArrayBufferView, b: ArrayBufferView) => {
 scope.onmessage = async ({ data: request }) => {
   if (request.type === 'init') { bytes = request.bytes; return; }
   if (request.type === 'forget') { widened = undefined; return; }
+  if (request.type === 'keep' || request.type === 'drop') {
+    const built = unanswered.get(request.id);
+    unanswered.delete(request.id);
+    if (built && request.type === 'keep' && store) { try { void store.put(built.key, built.packed); } catch { /* Built again next time. */ } }
+    return;
+  }
   // A source's textures are built again for each new reach or band: its
   // tree is kept between them.
   const ready = () => kernel ??= instantiateVolumeKernel(bytes!).then(createVolumeKernel).then(cpu => { cpu.keepExtensionTrees(true); return cpu; });
@@ -78,8 +87,8 @@ scope.onmessage = async ({ data: request }) => {
     const data = volumeTextureData(await ready(), request.grid, request.triangles, request.cap, request.maxCount, request.nearTexels, undefined, request.crisp === true, request.near, from);
     // (A copy: the texels are handed on to the page.)
     if (data.near.reach) widened = { grid: request.grid, triangles: request.triangles, near: { ...data.near, texels: data.near.texels.slice() } };
-    // (Kept before they are handed on: the store copies what it is given at once.)
-    if (key && store) { try { void store.put(key, packTextures(data)); } catch { /* Built again next time. */ } }
+    // (Packed before they are handed on, and kept once the page says it drew them.)
+    if (key && store) { try { unanswered.set(request.id, { key, packed: packTextures(data) }); } catch { /* Built again next time. */ } }
     const parts = held(request.have, data.near) ? undefined : partsOf(data.near);
     scope.postMessage({ type: 'result', id: request.id, data, ...(parts ? { parts } : {}) }, [data.near.texels.buffer, data.far.texels.buffer, ...(parts ? [parts.buffer] : [])]);
   } catch (error) {

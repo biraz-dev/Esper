@@ -162,17 +162,26 @@ test('where asked, the near texture holds exact distances out to a reach past it
 // The texture worker (volume-texture-worker.ts) keeps the near texture it widened last and widens the next from it,
 // only where it is the same grid and triangles, byte for byte: another source's, on the same lattice, would hand
 // on its distances. Run here as the page runs it, with messages.
+// (The worker's module, run once: its scope, and what it has told the page.)
+let textureWorker;
+async function runWorker() {
+  if (!textureWorker) {
+    const told = [];
+    globalThis.self = { postMessage: message => told.push(message) };
+    await load('volume-texture-worker');
+    textureWorker = { scope: globalThis.self, told };
+    delete globalThis.self;
+    textureWorker.scope.onmessage({ data: { type: 'init', bytes: readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)) } });
+  }
+  return textureWorker;
+}
 test('the texture worker widens from the near texture it kept only for the same grid and triangles', async () => {
-  const told = [];
-  globalThis.self = { postMessage: message => told.push(message) };
-  await load('volume-texture-worker');
-  const worker = globalThis.self, send = async request => {
+  const { scope: worker, told } = await runWorker(), send = async request => {
     const at = told.length;
     await worker.onmessage({ data: request });
     assert.equal(told.length, at + 1); assert.equal(told[at].type, 'result', told[at].error);
     return told[at].data;
   };
-  worker.onmessage({ data: { type: 'init', bytes: readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)) } });
   // The box, and a box a little narrower: on the same lattice (the same grid, so the near textures line up).
   const narrower = positions.map((v, i) => i % 3 === 0 ? v * .99 : v), cap = .12, asked = [10 * voxel, 6 * voxel];
   const build = (id, triangles, near) => send({ type: 'build', id, grid: grid.slice(), triangles: triangles.slice(), cap, maxCount: 256, near });
@@ -188,7 +197,47 @@ test('the texture worker widens from the near texture it kept only for the same 
   // The same again, farther: from the one kept, as built afresh.
   const again = await build(3, narrower, [14 * voxel, 8 * voxel]);
   assert.deepEqual(again.near.texels, volumeTextureData(nano, grid, narrower, cap, 256, undefined, undefined, false, [14 * voxel, 8 * voxel]).near.texels);
-  delete globalThis.self;
+});
+
+// Textures built are kept in the browser (texture-store.ts) only once the page has drawn them: a build it drops for
+// the next (a Blend dragged) is not written, so it does not push out grids, which cost more to make again.
+test('the texture worker keeps in the browser only the builds the page draws', async () => {
+  const { scope: worker, told } = await runWorker();
+  // An IndexedDB as far as the store uses one (as grid-store.test.mjs's): records kept in a map.
+  const records = new Map(), facts = new Map();
+  const request = run => { const handle = {}; setTimeout(() => { handle.result = run(); handle.onsuccess?.(); }, 0); return handle; };
+  const db = { objectStoreNames: { contains: () => true }, close() {}, transaction() {
+    const tx = { error: null };
+    tx.objectStore = name => { const map = name === 'bytes' ? records : facts;
+      return { get: key => request(() => map.get(key)), getAll: () => request(() => [...map.values()]), getAllKeys: () => request(() => [...map.keys()]),
+        put: (value, key) => request(() => map.set(key, value)), delete: key => request(() => map.delete(key)) }; };
+    setTimeout(() => setTimeout(() => tx.oncomplete?.(), 0), 0);
+    return tx;
+  } };
+  const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  globalThis.indexedDB = { open() { const handle = { result: db }; setTimeout(() => handle.onsuccess?.(), 0); return handle; } };
+  Object.defineProperty(navigator, 'storage', { value: { estimate: async () => ({ quota: 64 * 1024 ** 3, usage: 0 }) }, configurable: true });
+  const settled = () => new Promise(resolve => setTimeout(resolve, 50));
+  try {
+    const build = async (id, cap) => {
+      const at = told.length;
+      await worker.onmessage({ data: { type: 'build', id, grid: grid.slice(), triangles: positions.slice(), cap, maxCount: 256, store: true } });
+      assert.equal(told[at]?.type, 'result', told[at]?.error);
+    };
+    await build(20, .1); await settled();
+    assert.equal(records.size, 0, 'not kept before the page draws it');
+    worker.onmessage({ data: { type: 'keep', id: 20 } }); await settled();
+    assert.equal(records.size, 1, 'kept once drawn');
+    await build(21, .2);
+    worker.onmessage({ data: { type: 'drop', id: 21 } }); await settled();
+    assert.equal(records.size, 1, 'a build dropped is not kept');
+    // (And the one kept is read back.)
+    await build(22, .1);
+    assert.equal(told.at(-1).stored, true);
+  } finally {
+    delete globalThis.indexedDB;
+    if (storage) Object.defineProperty(navigator, 'storage', storage); else delete navigator.storage;
+  }
 });
 
 // Crisp edges (rust/src/volume/crisp.rs): a crease's own nodes hold its two faces' distances, and the plain
@@ -331,7 +380,7 @@ async function textureCache() {
 }
 class TextureWorker {
   constructor() { this.builds = []; this.prepared = []; this.onmessage = null; }
-  postMessage(message) { if (message.type === 'build') this.builds.push(message); if (message.type === 'prepare') this.prepared.push(message.triangles); if (message.type === 'forget') this.forgotten = (this.forgotten ?? 0) + 1; }
+  postMessage(message) { if (message.type === 'build') this.builds.push(message); if (message.type === 'prepare') this.prepared.push(message.triangles); if (message.type === 'forget') this.forgotten = (this.forgotten ?? 0) + 1; if (message.type === 'keep' || message.type === 'drop') (this.answers ??= new Map()).set(message.id, message.type); }
   terminate() {}
   finish(index) {
     const { id, grid, triangles, cap, maxCount, nearTexels, have, crisp, near } = this.builds[index];
@@ -511,6 +560,8 @@ test('two copies of one source whose asks neither holds come to be drawn from on
     }
     const name = `${a.near} / ${b.near}`;
     assert.ok(worker.builds.length <= 3, `${name}: ${worker.builds.length - 1} builds after the plain one`);
+    // (Each build answered, the last kept: the worker keeps in the browser only those drawn.)
+    assert.ok(worker.builds.every(({ id }) => worker.answers.has(id)) && worker.answers.get(worker.builds.at(-1).id) === 'keep', `${name}: each build answered`);
     assert.equal(done, worker.builds.length, `${name}: none still building`);
     for (const [i, { reach, near }] of [a, b].entries()) assert.equal(textures.state('source', reach, voxel, band, near), 'ready', `${name}: copy ${i} drawn from textures that hold its ask`);
     assert.ok(ready > plain, `${name}: sent to the GPU`);
@@ -555,6 +606,24 @@ test('a widened build that fails falls back to plain textures, held or built, ne
       textures.dispose();
     }
   } finally { console.warn = warn; }
+});
+
+// A Blend dragged: the build under way when the next is asked is not drawn, and the worker is told to drop it,
+// not keep it in the browser (volume-texture-worker.ts); those drawn it is told to keep.
+test('the page tells the worker which builds it drew, to keep in the browser, and which it dropped', async () => {
+  const { createVolumeTextures } = await textureCache();
+  const band = 4 * voxel;
+  let worker;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (worker = new TextureWorker()), undefined, () => true);
+  const draw = near => { textures.frame(); return textures.get('mesh', 'source', grid, positions, .2, voxel, band, false, near); };
+  draw(undefined); worker.finish(0);
+  draw([6 * voxel, 0]); draw([9 * voxel, 0]); draw([12 * voxel, 0]);
+  assert.equal(worker.builds.length, 2);
+  worker.finish(1); worker.finish(2);
+  draw([12 * voxel, 0]);
+  assert.deepEqual(worker.builds.map(({ id }) => worker.answers.get(id)), ['keep', 'drop', 'keep']);
+  assert.equal(textures.state('source', .2, voxel, band, [12 * voxel, 0]), 'ready');
+  textures.dispose();
 });
 
 // The worker keeps the near texture it widened last (up to 200 MB for a large sculpt) to widen it again from: it

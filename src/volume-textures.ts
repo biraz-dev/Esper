@@ -114,7 +114,9 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
     instance.postMessage({ type: 'init', bytes: bytes.slice().buffer });
     instance.onmessage = ({ data }: MessageEvent<Message>) => {
       const found = [...entries].find(([, entry]) => entry.pending?.id === data.id);
-      if (!found) return;
+      // (The worker keeps in this browser only textures drawn: it is told which, by their build.)
+      const answer = (type: 'keep' | 'drop') => { if (data.type === 'result' && !data.stored) instance?.postMessage({ type, id: data.id }); };
+      if (!found) { answer('drop'); return; }
       const [, entry] = found, { cap, voxel, near } = entry.pending!;
       entry.pending = undefined;
       if (data.type === 'error') { failure(entry, { cap, voxel, near }); entry.next = undefined; console.warn(`Volume display: ${data.error}`); settle(entry); return; }
@@ -125,7 +127,8 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       // unless they serve an ask still standing (another copy's, which the next holds too) that those held do not.
       const next = entry.next;
       entry.next = undefined;
-      if (next && !standing(entry).some(asked => serves({ cap, voxel, near }, asked.cap, asked.wide) && !holds(entry, asked))) { next.send(); return; }
+      if (next && !standing(entry).some(asked => serves({ cap, voxel, near }, asked.cap, asked.wide) && !holds(entry, asked))) { answer('drop'); next.send(); return; }
+      answer('keep');
       // Textures that reach farther (a blend or a wall grew) hold the same
       // near texture, at a fine detail many times the far one's size: it is
       // not sent again.
