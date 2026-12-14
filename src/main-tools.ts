@@ -295,21 +295,23 @@ export function createMainTools(deps: ToolsDeps) {
       // a piece of its own, live SDFs as before; what is drawn reaches right
       // through the form, so they are always apart. The copy stands beside
       // the original in the hierarchy.
-      // A line's copy is cut by the same box on the line's other side: a hard
-      // cut too, so the two faces are the same plane whatever the form's
-      // blend. A circle's or a polygon's keeps what is inside it (Intersect),
-      // with Hard edge ticked, so the plug is square like its hole and the two
-      // pieces add up to the form (the owner's word, 12 December; unticked,
-      // the plug follows the form's blend and is rounded on a blended
-      // primitive, falling short of its hole).
+      // The copy's cutter is the first's own shape in the same place, set to
+      // keep what is inside it (Intersect), with Hard edge ticked: a line's
+      // box, a circle's cylinder, a polygon's prism alike. Hard edge makes
+      // the kept piece square like the hole it leaves, so the two pieces add
+      // up to the form (the owner's word, 12 December; unticked, the piece
+      // follows the form's blend and is rounded on a blended primitive,
+      // falling short of its hole). A line's copy used to be cut by a second
+      // box on the line's other side: two boxes, each worked out in its own
+      // frame, could disagree about the cut in the last bit and leave a sheet
+      // of nothing between the pieces, and a far shape of a shared group,
+      // beyond their reach, was in both pieces (the owner's choice, 14
+      // December: docs/slice-pieces-apart.md, choice A).
       if (sliceMode) {
         const entries = clipboardEntries([parent]), copies = placeCopies(entries);
         for (const entry of entries) entry.material.dispose();
         const piece = copies.find(copy => copy.userData.sourceId === parent.uuid)!, twin = copies.find(copy => copy.userData.sourceId === mesh.uuid)!;
-        if (cut.shape === 'line') {
-          twin.position.copy(mesh.position).addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion), -2 * cut.size);
-          twin.userData.pivot = { position: [1, 0, 0], rotation: [0, 0, 0, 1] };
-        } else twin.userData.sdf = { ...twin.userData.sdf, operation: 'intersect', hardEdge: true };
+        twin.userData.sdf = { ...twin.userData.sdf, operation: 'intersect', hardEdge: true };
         piece.userData.parentId = parent.userData.parentId ?? null;
         // The two pieces belong together: marked so, they never blend with each other (sdf-scope.ts), while each
         // still blends with every other shape. Nothing shows the mark. A piece sliced again hands its mark on,
@@ -337,7 +339,7 @@ export function createMainTools(deps: ToolsDeps) {
           if (object.userData.fieldTargets?.includes(parent.uuid)) object.userData.fieldTargets = [...object.userData.fieldTargets, piece.uuid];
         }
         const named = (base: string) => { let candidate = base; for (let n = 2; objects.some(object => object !== piece && object !== twin && object.name === candidate); n++) candidate = `${base} ${n}`; return candidate; };
-        piece.name = named(`${parent.name} · ${cut.shape === 'line' ? 'other side' : 'inside'}`); twin.name = named(`${mesh.name} · ${cut.shape === 'line' ? 'other side' : 'keeps'}`);
+        piece.name = named(`${parent.name} · ${cut.shape === 'line' ? 'other side' : 'inside'}`); twin.name = named(`${mesh.name} · keeps`);
         selection.select(piece); updateObjectCount();
         modifiers.update(); commitEdit();
         report(`Slice · ${parent.name} is two pieces now: ${piece.name} is selected, W moves it away · Each keeps its own cutter (Scene list) · Undo joins them again`);

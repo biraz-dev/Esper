@@ -21,6 +21,9 @@ import { load } from './load-typescript.mjs';
 //   (their hashes were taken on that build's own kernel and are kept in slice-apart-outgoing-pins.json).
 // - An outgoing build is to the byte what every build was while the care was taken by all of them (taken on the
 //   commit before this test).
+//   (Both were taken again on 14 December for the scenes a Line slices, on those same two builds with one change:
+//   a Line slice's other piece made from the same box, the owner's choice A, which changes those scenes themselves.
+//   The 21 scenes with a Line slice moved, and no other.)
 // - The flag reaches the mesher by every way a job can take: built at once, built in parts by helpers (each helper has
 //   to be told: the care changes the mesher's own triangles, not only their sharpening), and inside the helper
 //   workers' job.

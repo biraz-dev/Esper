@@ -27,7 +27,7 @@ test('a Slice of a shape a Field bends by name bends its other side too: the two
   // Straight down through A's middle.
   cut(pixel(-1.5, 2), pixel(-1.5, -2));
   assert.match(reports.at(-1), /is two pieces now/);
-  const piece = named(objects, 'SDF Sphere 1 · other side'), twin = named(objects, 'Line cut 1 · other side');
+  const piece = named(objects, 'SDF Sphere 1 · other side'), twin = named(objects, 'Line cut 1 · keeps');
   assert.ok(piece && twin, 'the other side and its cutter are made');
   assert.equal(selected()[0], piece);
   assert.deepEqual(deformers(a, objects), [bend], 'the first side is bent as it was');
@@ -43,7 +43,7 @@ test('a Slice of a shape a Lattice bends by name bends its other side too: the t
   // Straight down through A's middle.
   cut(pixel(-1.5, 2), pixel(-1.5, -2));
   assert.match(reports.at(-1), /is two pieces now/);
-  const piece = named(objects, 'SDF Sphere 1 · other side'), twin = named(objects, 'Line cut 1 · other side');
+  const piece = named(objects, 'SDF Sphere 1 · other side'), twin = named(objects, 'Line cut 1 · keeps');
   assert.ok(piece && twin, 'the other side and its cutter are made');
   assert.deepEqual(deformers(a, objects), [bend], 'the first side is bent as it was');
   assert.deepEqual(deformers(piece, objects), [bend], 'the other side is bent by the same Lattice');

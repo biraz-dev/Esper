@@ -240,7 +240,7 @@ test('a Slice through two balls of a group, the group bent by a Field and one ba
     // Level through both balls: the cutter goes into their group, and the group is copied whole.
     cut([-3, 0], [3, 0]);
     assert.match(reports.at(-1), /^Slice · Set is two pieces now/, reports.at(-1));
-    const piece = objects.find(object => object.name === 'Set · other side'), cutter = objects.find(object => object.name === 'Line cut 1'), twin = objects.find(object => object.name === 'Line cut 1 · other side');
+    const piece = objects.find(object => object.name === 'Set · other side'), cutter = objects.find(object => object.name === 'Line cut 1'), twin = objects.find(object => object.name === 'Line cut 1 · keeps');
     assert.ok(piece && cutter && twin, 'the other side and its cutter are made');
     const copies = objects.filter(object => !originals.includes(object) && object !== cutter);
     const faults = [left, right].filter(ball => bentBy(copyOf(copies, ball), objects) !== bentBy(ball, objects))

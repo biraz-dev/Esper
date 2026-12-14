@@ -24,12 +24,13 @@ import { makeScene, whole, samples, own, sdfFieldAt, sdfFormParts, JUST_INSIDE }
 // taken at random through the scene and, in pairs of neighbouring numbers, on either side of every Slice's cut.
 //
 // Counted and reported apart, never passed over in silence:
-//   - a sample exactly on a cut. Alone, it is in neither piece (a surface belongs to nobody), whatever the Slice.
-//     Together it is just inside for a Circle or Poly slice, whose pieces share one cutter. A Line slice's two
-//     boxes are each worked out in their own frame and can disagree about the cut in the last bit: there the
-//     sample may be in both pieces or in neither, alone and together.
-//   - a sample in a far shape of a shared group, beyond the reach of a Line slice's two boxes: it is in both
-//     pieces (the second saucer), as before this rule.
+//   - a sample exactly on a cut (its cutter's own value there is exactly nothing). Alone, it is in neither piece: a
+//     surface belongs to nobody. Together it is inside, like any other sample of the form: just inside where both
+//     pieces read exactly nothing. The two pieces of every Slice share one cutter in one place (a Line's too, since
+//     the owner's choice A of 14 December: before it a Line slice had two boxes, each worked out in its own frame,
+//     which could disagree about the cut in the last bit, and 4,350 samples on Line cuts were in neither piece
+//     together in 6,400 scenes). So nothing is allowed on a cut but that one case alone; a sample in a far shape of
+//     a shared group, beyond the cutter's reach, is in the first piece only, and the rules above hold it too.
 //   - scenes with a Shell group round two pieces, or a cutter that is not hard and reaches a piece (its cut is rounded
 //     by its own Blend or the form's): the note's picks 5 and 6. Together they are held to the meaning written in
 //     slice-apart-meaning.test.mjs, not to the form.
@@ -46,10 +47,6 @@ import { makeScene, whole, samples, own, sdfFieldAt, sdfFormParts, JUST_INSIDE }
 //     shape inside a piece that holds other shapes too: either of its pieces, taken alone, comes with those
 //     neighbours, so a sample in a neighbour is in both. Together and plainly, such scenes are judged like any other.
 const nano = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
-
-/** How near a Line slice's cut a sample must lie for its two boxes' disagreement to count as "on the cut", in scene
- * units. (The largest seen is reported; the boxes' own rounding is a thousand times smaller.) */
-const ON_CUT = 1e-4;
 
 const marked = object => typeof object.userData.sliceId === 'string';
 // (A cut is hard only where it is ticked so: Hard cut on a Subtract, Hard edge on an Intersect. Any other is rounded by
@@ -100,21 +97,9 @@ export function judge(scene, { count = 300, pairs = 30 } = {}) {
     return !!holder && ['Group of one', 'Shell of one'].includes(holder.name) && field.userData.parentId !== target.userData.parentId;
   }));
   if (unbent) { add('scenes where a piece was grouped away from the Field that bends it'); return { tally, faults, kinds, pick: null }; }
-  // Where a sample stands to each Slice's cut: exactly on it, beyond a Line slice's boxes, or neither.
-  const cuts = scene.slices.map(slice => ({ kind: slice.kind, one: own(slice.cutter, points), two: slice.kind === 'line' ? own(slice.twin, points) : null }));
-  let widest = 0;
-  const place = i => {
-    let on = false, beyond = false;
-    for (const { kind, one, two } of cuts) {
-      if (kind !== 'line') { if (one[i] === 0) on = true; continue; }
-      const a = one[i], b = two[i];
-      if (a < 0 && b > 0 || a > 0 && b < 0) continue;
-      const near = Math.min(Math.abs(a), Math.abs(b));
-      if (near <= ON_CUT) { on = true; widest = Math.max(widest, near); } else if (a > 0 && b > 0) beyond = true;
-      else faults.push(`sample ${i}: a Line slice's two boxes both take it away, ${near} deep`);
-    }
-    return on ? 'on the cut' : beyond ? 'beyond the boxes' : null;
-  };
+  // Whether a sample stands exactly on a Slice's cut: its cutter's own value there is exactly nothing.
+  const cuts = scene.slices.map(slice => own(slice.cutter, points));
+  const onCut = i => cuts.some(one => one[i] === 0);
   const said = i => `sample ${i} at ${[...points.subarray(i * 3, i * 3 + 3)].join(', ')}`;
 
   // The picks: a Shell group round two pieces; a cutter with a Blend, or a soft cutting group, that reaches a piece.
@@ -148,8 +133,8 @@ export function judge(scene, { count = 300, pairs = 30 } = {}) {
       const inside = each.filter(values => values[i] < 0).length, expected = form[i] < 0 ? 1 : 0;
       add(form[i] < 0 ? 'alone: samples inside the form' : 'alone: samples outside the form');
       if (inside === expected) continue;
-      const where = place(i), what = form[i] < 0 ? inside ? 'in more than one piece' : 'in no piece' : 'outside the form but in a piece';
-      if (where) add(`alone: ${where}, ${what} (${kinds})`);
+      const what = form[i] < 0 ? inside ? 'in more than one piece' : 'in no piece' : 'outside the form but in a piece';
+      if (onCut(i) && what === 'in no piece') add(`alone: exactly on a cut, in no piece (${kinds})`);
       else faults.push(`alone: ${said(i)} is ${what} (form ${form[i]}, pieces ${each.map(values => values[i]).join(', ')})`);
     }
   }
@@ -161,13 +146,11 @@ export function judge(scene, { count = 300, pairs = 30 } = {}) {
     for (let i = 0; i < total; i++) {
       const lost = form[i] < 0 && !(joined[i] < 0), changed = !(form[i] < 0) && a[i] !== b[i];
       if (!pick) add(form[i] < 0 ? 'together: samples inside the form' : 'together: samples outside the form');
-      if (!pick && form[i] < 0 && cuts.some(({ kind, one }) => kind !== 'line' && one[i] === 0)) add(`together: exactly on a Circle or Poly cut inside the form, and inside (${joined[i] === JUST_INSIDE ? 'just inside' : 'deeper'})`);
+      if (!pick && !lost && form[i] < 0 && onCut(i)) add(`together: exactly on a cut inside the form, and inside (${joined[i] === JUST_INSIDE ? 'just inside' : 'deeper'}; ${kinds})`);
       if (!lost && !changed) continue;
       const what = lost ? 'inside the form, outside the pieces together' : 'outside the form, another value together';
       if (pick) { add(`together, ${pick}: ${what}`); continue; }
-      const where = place(i);
-      if (where && kinds.includes('line')) add(`together: ${where}, ${what} (${kinds})`);
-      else faults.push(`together: ${said(i)} is ${what} (form ${form[i]}, together ${joined[i]})`);
+      faults.push(`together: ${said(i)}${onCut(i) ? ', exactly on a cut,' : ''} is ${what} (form ${form[i]}, together ${joined[i]})`);
     }
   }
 
@@ -199,7 +182,7 @@ export function judge(scene, { count = 300, pairs = 30 } = {}) {
     const a = bits(joined), b = bits(form);
     let moved = 0, lost = 0, widest = 0;
     for (let i = 0; i < total; i++) {
-      if (form[i] < 0) { if (!(joined[i] < 0) && !cuts.some(({ one, two }) => Math.abs(one[i]) <= ON_CUT || two && Math.abs(two[i]) <= ON_CUT)) lost++; }
+      if (form[i] < 0) { if (!(joined[i] < 0)) lost++; }
       else if (a[i] !== b[i]) { moved++; widest = Math.max(widest, Math.abs(joined[i] - form[i])); }
     }
     add('without its first: scenes'); add('without its first: samples', total);
@@ -221,7 +204,6 @@ export function judge(scene, { count = 300, pairs = 30 } = {}) {
       if (differing) faults.push(`unmarked: ${differing} samples differ from the scene with no mark, a piece ${scene.after}`);
     } else if (differing) { add('scenes where the marks change the field'); add('samples the marks change', differing); }
   }
-  if (widest) tally['widest Line disagreement'] = widest;
   return { tally, faults, kinds, pick };
 }
 

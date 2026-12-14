@@ -15,6 +15,10 @@ import { makeScene, meshHash, workerMeshHash, shaderHash, projectText, textHash 
 // (The hashes of what the graphics card is given were taken a second time, on that same build: as first taken they
 // were of nothing, the kit's shapes having a material the display draws no group for. The test now counts the
 // groups it hashes, so that cannot pass unseen again.)
+// (The scenes sliced by a Line were pinned a third time on 14 December, on that same build with one change: a Line
+// slice's other piece made from the same box, the owner's choice A, which changes those scenes themselves. 66 of
+// the 410 hashes moved, all of the 13 scenes a Line sliced, sliced or with a piece alone; no form's hash, and none
+// of a Circle's or a Poly's scenes.)
 const fixture = new URL('./slice-apart-pins.json', import.meta.url);
 const volume = await load('volume'), { instantiateVolumeKernel } = await load('volume-wasi'), { createVolumeKernel } = await load('volume-kernel');
 const nano = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
