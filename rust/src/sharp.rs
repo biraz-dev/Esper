@@ -102,6 +102,15 @@ pub(crate) struct Options<'a> {
     /// or onto a segment between crease points, must leave its triangles
     /// facing out where they lie.
     pub(crate) cut: Option<&'a dyn Fn(V3) -> bool>,
+    /// The triangles leave Esper (an export-quality build with a stored
+    /// volume, field.rs `Plan::keeps_off_zero`), so they take the care that
+    /// makes them print ready: the result checked as the print check would
+    /// see it, faults held and sharpened again (`sharpened`), no needle
+    /// beside a cut (`needle`), a zero on a lattice point's doorstep settled
+    /// off it, and fins dropped (`drop_fins`). Off, sharpening runs once, as
+    /// it did before that care, so the view the owner works in neither
+    /// changes nor slows down for it.
+    pub(crate) export: bool,
 }
 
 /// Whether a crease point among the corners of triangles `around` (indices
@@ -1105,8 +1114,8 @@ pub(crate) fn sharpen(
 /// about it are held (`HOLD_REACH`) and sharpening runs again, leaving the
 /// mesher's triangles there as they were: a crease a little less crisp in
 /// that spot is better than an export the print check refuses. At most
-/// `HOLD_ROUNDS` runs; the last one's result stands. Only on a field
-/// lattice with stored volumes (`Options::pins`): a primitive's exact field
+/// `HOLD_ROUNDS` runs; the last one's result stands. Only for an export
+/// with stored volumes (`Options::export`, `Options::pins`): anything else
 /// is sharpened once, as before.
 pub(crate) fn sharpened(
     soup: &[f32],
@@ -1117,7 +1126,12 @@ pub(crate) fn sharpened(
 ) -> Option<Vec<f32>> {
     let mut held = crate::fasthash::FastSet::<[i64; 3]>::default();
     for round in 1.. {
+        #[cfg(test)]
+        ROUNDS.with(|rounds| rounds.set(rounds.get() + 1));
         let (output, faults) = sharpened_holding(soup, cells, field, options, known, &held)?;
+        if !options.export {
+            return Some(output);
+        }
         let before = held.len();
         for cell in faults {
             for dz in -HOLD_REACH..=HOLD_REACH {
@@ -1133,6 +1147,12 @@ pub(crate) fn sharpened(
         }
     }
     None
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times `sharpened` has run sharpening on this thread.
+    pub(crate) static ROUNDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many cells about a fault are held, each way (see `sharpened`).
@@ -1163,6 +1183,7 @@ fn sharpened_holding(
         pins,
         slabs,
         cut: hard,
+        export,
     } = options;
     let cut = hard.is_some();
     let field_and_pin = field;
@@ -1292,14 +1313,19 @@ fn sharpened_holding(
             })
         })
     };
-    let strict = |p: [V3; 3]| needle(p, min_step) && beside_cut(p);
+    // (Only for an export: `Options::export`.)
+    let strict = |p: [V3; 3]| export && needle(p, min_step) && beside_cut(p);
     // A zero on a lattice point's doorstep beside a cut (within a needle's
     // edge of it) stops at its edge's needle length out from the point.
     // The mesher moved a sample a hair from zero there off it
     // (`sdf::triangulate_with`'s `cut`); the exact zero would bring back the
     // speck of needles that care removed: two vertices on edges from one
     // point, a hair apart, and every triangle joining them to a third.
+    // (Only for an export: `Options::export`.)
     let settle = |root: V3| -> V3 {
+        if !export {
+            return root;
+        }
         let gap = crate::axes(|a| {
             let u = (root[a] - cells.min[a]) / cells.step[a];
             (u - u.round()) * cells.step[a]
@@ -2797,7 +2823,9 @@ fn sharpened_holding(
             live[i as usize].2 = true;
         }
     }
-    drop_fins(&mut live, &positions);
+    if export {
+        drop_fins(&mut live, &positions);
+    }
     // Each region triangle's corners as the mesher made them.
     let made = |r: usize| {
         let t = origin[r] as usize;
@@ -2806,8 +2834,9 @@ fn sharpened_holding(
             [k[0] as f64, k[1] as f64, k[2] as f64]
         })
     };
-    // A primitive's exact field (`pins` off) is left as it was.
-    let faults = if pins {
+    // Only an export with stored volumes is checked (`Options::export`;
+    // a primitive's exact field has `pins` off).
+    let faults = if pins && export {
         faults(&live, &positions, cells, first_added, &made, &strict)
     } else {
         Vec::new()
@@ -2844,7 +2873,8 @@ fn sharpened_holding(
     }
     output.extend_from_slice(&soup[kept * FLOATS..count * FLOATS]);
     for &(tri, owner, _, alive) in &live[first_added..] {
-        if !alive {
+        // (Only `drop_fins` drops one: none without `Options::export`.)
+        if export && !alive {
             continue;
         }
         write(

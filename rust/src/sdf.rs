@@ -1528,6 +1528,8 @@ impl<'a, 'b> Build<'a, 'b> {
         pins: false,
         slabs: true,
         cut: None,
+        // (The export's care is for stored volumes: sharp.rs `Options::export`.)
+        export: false,
     };
 
     /// The exact field as sharpening reads it: never an estimate.

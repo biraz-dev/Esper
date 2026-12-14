@@ -2368,6 +2368,9 @@ fn sharpen_export(
             pins: true,
             // Decided on one worker, in cell order.
             slabs: false,
+            // The care that makes an export print ready, for an export
+            // alone: a settled preview is sharpened as it was before it.
+            export: dynamic.plan.keeps_off_zero(),
         },
         &crate::sharp::Known::default(),
     );
@@ -4018,6 +4021,33 @@ mod tests {
             .collect();
         drop_volume(id);
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A settled preview (exact distances near the surface, but not an
+    /// export) is sharpened once, as before the export's care: no holds,
+    /// whatever its faults. The same scenes' exports hold some (seeds 6, 12
+    /// and 13 of `small_search` failed without the holds).
+    #[test]
+    fn a_settled_preview_is_sharpened_once() {
+        let (radius, step) = (10., 0.3125);
+        let (id, threshold) = converted_ball(radius, step, 96, 48);
+        let rounds = |data: &[f64]| {
+            crate::sharp::ROUNDS.with(|rounds| rounds.set(0));
+            export(decode(data, &[]).unwrap());
+            crate::sharp::ROUNDS.with(std::cell::Cell::get)
+        };
+        let mut held = 0;
+        for seed in [6, 12, 13] {
+            let (mut data, _) = cut_scene(seed, id, threshold, radius, step, 2.);
+            // An export, with exact distances near the surface.
+            assert_eq!(data[17], 3.);
+            held = held.max(rounds(&data));
+            // A settled preview.
+            data[17] = 2.;
+            assert_eq!(rounds(&data), 1, "seed {seed}");
+        }
+        drop_volume(id);
+        assert!(held > 1);
     }
 
     #[test]
