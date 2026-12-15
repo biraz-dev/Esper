@@ -9,8 +9,9 @@ import { printCheck, type PrintReport } from './print-check';
 export const INSIDE_OUT = 'The mesh is inside out: a surface faces inwards, or one solid sits inside another with both facing out. Repair Mesh turns a single inside-out mesh the right way out; a solid inside another wants moving out of it, or joining to it.';
 
 /** `positions` (nine numbers a triangle, as export writes them) taken as Mesh Master's worker takes them: checked as
- * they came (`input`), then cleaned and decimated, or refused with the reason. */
-export function prepareAsMeshMaster(positions: Float32Array, minAngle = 10): { input: PrintReport; decimation: Decimation } | { input: PrintReport; refused: string } {
+ * they came (`input`), then cleaned and decimated, or refused with the reason. `decimate` false: cleaned only, the
+ * same mesh up to the step cleaning ends at (rust/src/meshmaster.rs `cleaned`), for a verdict without the decimation. */
+export function prepareAsMeshMaster(positions: Float32Array, minAngle = 10, decimate = true): { input: PrintReport; decimation: Decimation } | { input: PrintReport; refused: string } {
   // What it was given, checked as it came (export's triangles).
   const input = printCheck(positions, null);
   // Inside out with nothing crossing: decimating keeps every shell as
@@ -18,7 +19,7 @@ export function prepareAsMeshMaster(positions: Float32Array, minAngle = 10): { i
   // inside which is unsure until cleaning has undone what it can.)
   if (input.counts.inverted && !input.counts.intersecting) return { input, refused: INSIDE_OUT };
   let decimation: Decimation;
-  try { decimation = prepareDecimation(positions, null, minAngle); }
+  try { decimation = prepareDecimation(positions, null, minAngle, decimate); }
   catch (error) { return { input, refused: error instanceof Error ? error.message : String(error) }; }
   // Inside out where something crossed (folded specks): the cleaned mesh
   // tells, once cleaning has undone what it could. Inside out with
@@ -35,9 +36,11 @@ export function prepareAsMeshMaster(positions: Float32Array, minAngle = 10): { i
 }
 
 /** Whether Mesh Master would call `positions` print ready on opening: taken as its worker takes them, then the print
- * check of the most triangles it offers (the cleaned mesh), as its panel checks first. A mesh it refuses is not. */
+ * check of the most triangles it offers (the cleaned mesh), as its panel checks first. A mesh it refuses is not. Only
+ * cleaned: the decimation Mesh Master goes on to make changes nothing before the step it starts at, and costs most of
+ * the time (on a solid of 730,000 triangles, most of 15 seconds). */
 export function meshMasterPasses(positions: Float32Array): boolean {
-  const prepared = prepareAsMeshMaster(positions);
+  const prepared = prepareAsMeshMaster(positions, 10, false);
   if ('refused' in prepared) return false;
   const { decimation } = prepared;
   try {

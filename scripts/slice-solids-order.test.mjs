@@ -251,3 +251,30 @@ test('a placement that leaves corners near or turns triangles counts as lost how
   assert.equal(slicedExportNote({ solids: 2, joined: 0, parts: new Map(), names: new Map([[2, 'Ball · other side']]), near: [2], lost: [] }),
     ' · 2 sliced pieces written as 2 separate solids, set 0.01 mm apart at the cut · Ball · other side still lies within 0.005 mm of the piece written before it, so a slicer may join them there: select it and export it alone');
 });
+
+// Mesh Master's verdict is asked of the cleaned mesh alone: the decimation it goes on to make changes nothing before
+// the step it offers first, and took most of the time (on the owner's sliced form, 15 seconds of an export's 31).
+test('the verdict cleans and stops there: the same cleaned mesh as Mesh Master\'s first offer, and the same verdict', async () => {
+  const { prepareDecimation, stepFor } = await load('mesh-master');
+  const { prepareAsMeshMaster } = await load('master-verdict');
+  const { objects } = scene(30), both = await exportedSTL(objects), file = stlTriangles(both.stl);
+  const meshes = [];
+  for (const number of [1, 2]) meshes.push(stlTriangles((await exportedSTL(objects, objects.filter(o => both.told.parts.get(o.uuid) === number), { apart: false })).stl));
+  meshes.push(file.slice(file.length - meshes[0].length), file.slice(0, file.length - meshes[0].length));
+  const same = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+  for (const [k, triangles] of meshes.entries()) {
+    const full = prepareDecimation(triangles, null), offered = full.mesh(stepFor(full.counts, full.base, full.counts[full.base]));
+    const fullCounts = [...full.counts.slice(0, full.base + 1)], tolerance = full.tolerance;
+    full.release();
+    const clean = prepareDecimation(triangles, null, 10, false);
+    assert.equal(clean.counts.length, clean.base + 1, `mesh ${k}: nothing after cleaning`);
+    assert.ok([...clean.counts].every((count, i) => count === fullCounts[i]) && clean.counts.length === fullCounts.length, `mesh ${k}: the same steps to the cleaned mesh`);
+    assert.equal(clean.tolerance, tolerance);
+    const cleaned = clean.mesh(clean.base);
+    clean.release();
+    assert.ok(same(cleaned.positions, offered.positions) && same(cleaned.index, offered.index), `mesh ${k}: the cleaned mesh is Mesh Master's first offer, bit for bit`);
+    const panel = prepareAsMeshMaster(triangles);
+    const verdict = !('refused' in panel) && (() => { const d = panel.decimation, m = d.mesh(stepFor(d.counts, d.base, d.counts[d.base])); try { return printCheck(m.positions, m.index, 1, d.tolerance).passes; } finally { d.release(); } })();
+    assert.equal(meshMasterPasses(triangles), verdict, `mesh ${k}: the same verdict`);
+  }
+});

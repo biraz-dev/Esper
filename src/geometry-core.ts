@@ -9,6 +9,7 @@ export type GeometryCore = {
   nv_measure(values: number, count: number, stride: number, index: number, indexCount: number, matrix: number, output: number): number;
   nv_print_check(positions: number, count: number, index: number, indexCount: number, sliverDegrees: number, tolerance: number, report: number, samples: number): number;
   nv_mm_prepare(positions: number, count: number, index: number, indexCount: number, minAngle: number): number;
+  nv_mm_clean(positions: number, count: number, index: number, indexCount: number, minAngle: number): number;
   nv_mm_steps(output: number): number;
   nv_mm_step_for(triangles: number): number;
   nv_mm_mesh(step: number): number;
