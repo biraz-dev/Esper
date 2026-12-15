@@ -5,7 +5,7 @@ import { absorbedPrimitive, primitiveBounds, primitiveEvaluator, primitiveDistan
 import { descriptorField, executeSDFJob } from './sdf-job-executor';
 import type { SDFWasm } from './sdf';
 import { sdfDistanceScale } from './sdf-distance';
-import { sdfAssemblyReaches, sdfScopeEncode, sdfScopeReaches } from './sdf-scope';
+import { sdfAssemblyReaches, sdfPiecesApart, sdfScopeEncode, sdfScopeReaches } from './sdf-scope';
 import { decimateSDF, MAX_DECIMATION_TRIANGLES } from './sdf-decimate';
 import { sdfGeometry } from './sdf-buffers';
 import { subdivideTriangles } from './geometry-core';
@@ -516,6 +516,27 @@ function rigidVolume(shape: Prepared) {
   return { shape: residual, key: [id, kind, parameters, shape.descriptor.volume?.source.key, shape.descriptor.volume?.settings, scale.toArray(),
     hash, shape.grid.byteLength, groups ?? null, assemblies ?? null, shells ?? null] };
 }
+/** Shapes that stand in one place (the pieces of a Slice in place: `component`), with the operators that cut them
+ * (`applicable`), brought into the frame their shape is sampled in alone (rigidVolume): each piece its rigid self, each
+ * operator moved and turned by the same frame's inverse. Undefined where they cannot be: the pieces not where one
+ * another stand, or not rigid (bent, sheared), or an operator itself a converted or bent shape (sampled in the world's
+ * frame). */
+function sharedFrame(component: Prepared[], applicable: Prepared[]): Map<Prepared, Prepared> | undefined {
+  if (applicable.some(shape => shape.grid)) return undefined;
+  const first = component[0].matrix.elements;
+  if (component.some(shape => shape.matrix.elements.some((value, i) => value !== first[i]))) return undefined;
+  const alone = component.map(rigidVolume);
+  if (alone.some(rigid => !rigid)) return undefined;
+  const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
+  component[0].matrix.decompose(position, quaternion, scale);
+  const frame = new THREE.Matrix4().compose(position, quaternion, new THREE.Vector3(1, 1, 1)), back = frame.clone().invert();
+  const into = new Map<Prepared, Prepared>(component.map((shape, i) => [shape, alone[i]!.shape]));
+  for (const shape of applicable) {
+    const matrix = back.clone().multiply(shape.matrix);
+    into.set(shape, { ...shape, matrix, inverse: shape.inverse.clone().multiply(frame), own: shape.own.clone().multiply(frame), bounds: shape.localBounds.clone().applyMatrix4(matrix) });
+  }
+  return into;
+}
 const rigidCache = new Map<string, SDFBuffer>(), RIGID_CACHE_LIMIT = 32 * 1024 * 1024;
 function rememberRigid(key: string, buffer: SDFBuffer) {
   const bytes = (entry: SDFBuffer) => entry.vertices.byteLength + (entry.index?.byteLength ?? 0);
@@ -803,7 +824,7 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
       expanded(operator, Math.max(shape.descriptor.parameters.blend, cutBlend(operator))).intersectsBox(expanded(shape, 0)))) ||
       !!cutter && (job.cut!.inside || cutter.bounds.intersectsBox(expanded(shape, 0)));
     const rigid = connected.length === 1 && !reaches(connected[0]) ? rigidVolume(connected[0]) : undefined;
-    const component = rigid ? [rigid.shape] : connected;
+    let component = rigid ? [rigid.shape] : connected;
     // A drag changes the mesh too, and the key says how: its preview step, and
     // exact distances near the surface only at its finest level (see fieldPlan).
     const cacheKey = rigid && JSON.stringify([rigid.key, quality, job.settings, job.indexed, job.exactExtension ?? false, job.extensionSlack ?? null,
@@ -817,16 +838,30 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
       continue;
     }
     const additiveBlend = Math.max(...component.map(shape => shape.descriptor.parameters.blend));
-    const bounds = component.reduce((box, shape) => box.union(expanded(shape, component.length > 1 ? additiveBlend : 0)), new THREE.Box3());
+    // Pieces of one Slice never blend with each other, so where every shape of the form is such a piece, it is one
+    // shape cut, as before the Slice, and its box needs no room for a Blend (only for what leaves Esper: the view is
+    // unchanged; src/sdf.ts planGroup does the same for shapes that are not converted).
+    const apart = job.outgoing === true && !rigid && component.length > 1
+      && component.every((shape, i) => component.slice(i + 1).every(other => sdfPiecesApart(shape.descriptor.groups, other.descriptor.groups)));
+    let bounds = component.reduce((box, shape) => box.union(expanded(shape, component.length > 1 && !apart ? additiveBlend : 0)), new THREE.Box3());
     // A lone volume in its own frame (`rigid`) is no longer where the scene has
     // it, while the operators and the cut still are: tested against it there
     // they would cut it wherever they happen to lie about the origin. `reaches`
     // found, in the scene, that none of them touches it.
-    const applicable = rigid ? [] : applicableTo(component, operators, bounds, additiveBlend);
+    let applicable = rigid ? [] : applicableTo(component, operators, bounds, additiveBlend);
     // Operators kept only for the group they make are out of reach: none of
     // their surface is sampled here, so they neither set the sampling step
     // nor call for the kernel where every shape within reach is analytic.
-    const reaching = rigid ? applicable : applicableTo(component, operators, bounds, additiveBlend, false);
+    let reaching = rigid ? applicable : applicableTo(component, operators, bounds, additiveBlend, false);
+    // And where those pieces stand in one place, they are sampled in their shape's own frame, as it is alone (`rigid`),
+    // their cutters brought into it: on the lattice the shape had before the Slice (sampled in the world's frame, a
+    // turned shape's box is larger, and its lattice another and often coarser).
+    const framed = apart && !cutter ? sharedFrame(component, applicable) : undefined;
+    if (framed) {
+      const into = (shape: Prepared) => framed.get(shape)!;
+      component = component.map(into); applicable = applicable.map(into); reaching = reaching.map(into);
+      bounds = component.reduce((box, shape) => box.union(shape.bounds), new THREE.Box3());
+    }
     const remote = (shape: Prepared) => applicable.includes(shape) && !reaching.includes(shape);
     const current = [...component, ...applicable];
     const currentCutter = !rigid && cutter && (job.cut!.inside || cutter.bounds.intersectsBox(bounds)) ? cutter : undefined;

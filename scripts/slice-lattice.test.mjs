@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { load } from './load-typescript.mjs';
 import { page, sphere } from './slice-kit.mjs';
 import { exportedSTL, enlarged } from './slice-export-kit.mjs';
 import { rng, seeded } from './slice-search-kit.mjs';
@@ -21,7 +23,35 @@ import { rng, seeded } from './slice-search-kit.mjs';
 // that leave Esper are asked for so: the view's mesh is unchanged (scripts/slice-apart-outgoing.test.mjs).
 // And where a second ball blends into the sliced one, the box keeps its margin: away from the cut, the form is the
 // unsliced pair's. (A cure that dropped the margin once any two shapes were pieces apart fails there.)
+//
+// A converted shape (To SDF) the same way: its pieces in place are sampled as the shape alone is. Alone and cut by
+// nothing, a converted shape is sampled in its own frame (turned and moved with it, src/volume.ts rigidVolume), so its
+// mesh does not depend on where it stands; its pieces were sampled in the world's frame, in a box grown by the Blend, and
+// a turned one came out on a lattice half again as coarse (the reviewer's lone converted shapes of Blend 6 to 12 mm:
+// 112,462 to 163,276 triangles against 253,392 to 356,916 unsliced). Asked here for a turned converted ball of Blend
+// 12 mm sliced by a Line and by a Circle, as drawn and as two solids, more strictly than of the plain ball above: away
+// from the cut every triangle is the unsliced ball's, to the bit (212,303 and 110,389 of them).
+const { defaultVolumeSettings } = await load('volume-types');
 const SIZE = 40;
+const ballSource = (() => {
+  const made = new THREE.SphereGeometry(1, 16, 10), source = new THREE.BufferGeometry().setAttribute('position', made.getAttribute('position')).setIndex(made.index);
+  const welded = mergeVertices(source, 1e-6); welded.computeVertexNormals(); return welded;
+})();
+function pot(cut, seed = 1) {
+  return seeded(rng(seed), () => {
+    const shape = new THREE.Mesh(ballSource, new THREE.MeshBasicMaterial());
+    shape.userData = { kind: 'sdf-volume', shading: 'white', parentId: null, sdf: { blend: .3, operation: 'union' }, volume: defaultVolumeSettings(2) };
+    shape.name = 'Pot'; shape.scale.setScalar(.6); shape.position.set(.21, .13, -.07); shape.rotation.set(.4, .7, .2); shape.updateMatrixWorld();
+    const objects = [shape], tools = page(objects);
+    tools.selection.select([shape]);
+    if (cut === 'line') tools.cut(tools.pixel(.2, 2), tools.pixel(.35, -2));
+    if (cut === 'circle') tools.circle(tools.pixel(.1, .05), 40);
+    if (cut) assert.match(tools.reports.at(-1), /is two pieces now/);
+    enlarged(objects, SIZE);
+    for (const object of objects) if (object.userData.kind === 'sdf-volume') object.userData.sdf.blend *= SIZE;
+    return objects;
+  });
+}
 function ball(cut, second = false, seed = 1) {
   return seeded(rng(seed), () => {
     const shape = sphere(.21, 'Ball'); shape.position.set(.21, .13, -.07); shape.userData.sdf.blend = .3; shape.updateMatrixWorld();
@@ -87,19 +117,20 @@ function unmatched(a, b, within) {
   return { missing, inexact };
 }
 
-for (const [cut, second] of [['line', false], ['circle', false], ['line', true], ['circle', true]]) {
-  const what = second ? 'a ball with another blended into it' : 'a ball of Blend 12 mm';
+for (const [cut, second] of [['line', false], ['circle', false], ['line', true], ['circle', true], ['line', 'converted'], ['circle', 'converted']]) {
+  const what = second === 'converted' ? 'a turned converted ball of Blend 12 mm' : second ? 'a ball with another blended into it' : 'a ball of Blend 12 mm';
+  const made = second === 'converted' ? cut => pot(cut) : cut => ball(cut, second);
   test(`${what}, sliced in place by a ${cut === 'line' ? 'Line' : 'Circle'}, is exported on the lattice it had unsliced`, async () => {
-    const before = joined((await exportedSTL(ball(null, second), [], { apart: false, surfaces: true })).surfaces);
-    const objects = ball(cut, second), distance = fromCut(objects), whole = awayFromCut(before, distance, 4);
+    const before = joined((await exportedSTL(made(null), [], { apart: false, surfaces: true })).surfaces);
+    const objects = made(cut), distance = fromCut(objects), whole = awayFromCut(before, distance, 4);
     assert.ok(whole.length > 1000, 'the ball has triangles away from the cut');
     for (const [label, options] of [['as drawn', { apart: false }], ['as two solids', {}]]) {
       const asked = await exportedSTL(objects, [], { ...options, surfaces: true }), written = awayFromCut(joined(asked.surfaces), distance, 4);
       // (With the second ball blended in, the pieces are one form, which the export writes whole: nothing to part.)
-      if (label === 'as two solids') assert.equal(asked.told.solids, second ? 0 : 2, 'solids');
+      if (label === 'as two solids') assert.equal(asked.told.solids, second === true ? 0 : 2, 'solids');
       const gone = unmatched(whole, written, 1e-4), added = unmatched(written, whole, 1e-4);
       assert.ok(gone.missing === 0 && added.missing === 0, `${label}: away from the cut, the unsliced ball's triangles (${gone.missing} of ${whole.length} missing, ${added.missing} not the ball's)`);
-      assert.ok(gone.inexact <= whole.length / 1000, `${label}: and nearly all to the bit (${gone.inexact} of ${whole.length} not)`);
+      assert.ok(gone.inexact <= (second === 'converted' ? 0 : whole.length / 1000), `${label}: and nearly all to the bit (${gone.inexact} of ${whole.length} not)`);
     }
   });
 }
