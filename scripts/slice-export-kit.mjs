@@ -28,8 +28,11 @@ const nano = async () => kernel ??= createVolumeKernel(await instantiateVolumeKe
  * selectionSTL): the objects exported, their SDFs and the cutters that hold them, meshed at export detail by the page's
  * own jobs, their modifiers applied, the surfaces written and cleaned by the writer (src/stl.ts). `apart`: as the Export
  * STL button asks, the pieces of a Slice written as solids of their own; without it, as Bake SDF asks, the form as drawn.
- * Returns the file, what the export line would say of sliced pieces (`told`) and the mesher's jobs. */
-export async function exportedSTL(objects, chosen = [], { resolution = 1, apart = true } = {}) {
+ * Returns the file, what the export line would say of sliced pieces (`told`) and the mesher's jobs; with `surfaces`,
+ * also the surfaces as the writer is handed them, before it cleans them: each one's triangles in the world (nine numbers
+ * each) and its solid (0: none); with `alone`, each solid's file as the writer makes it by itself, before it sets any
+ * back (by its number). */
+export async function exportedSTL(objects, chosen = [], { resolution = 1, apart = true, surfaces: handed = false, alone: byItself = false } = {}) {
   const jobs = [], volumes = await nano();
   const runner = { async run(job) { jobs.push(job); return needsVolumeCPU(job) ? executeVolumeJob(wasm, volumes, job) : executeSDFJob(wasm, job); } };
   const meshes = exportObjects(chosen, objects), sources = exportSDFSources(meshes, objects, isSDF);
@@ -46,13 +49,29 @@ export async function exportedSTL(objects, chosen = [], { resolution = 1, apart 
   const evaluator = createModifiers(proxies, () => {}, proxy => surfaces.get(objects.find(mesh => mesh.uuid === proxy.uuid)));
   try {
     evaluator.update();
-    const stl = writeSTL(stlSurfaces(proxies.filter(proxy => meshes.some(mesh => mesh.uuid === proxy.uuid)), MAX_VOLUME_MEMORY_MB,
-      told?.solids ? proxy => told.parts.get(proxy.uuid) : undefined), MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
-    return { stl, told, jobs };
+    const written = stlSurfaces(proxies.filter(proxy => meshes.some(mesh => mesh.uuid === proxy.uuid)), MAX_VOLUME_MEMORY_MB,
+      told?.solids ? proxy => told.parts.get(proxy.uuid) : undefined);
+    const inWorld = handed ? written.map(surface => ({ solid: surface.solid ?? 0, triangles: worldTriangles(surface) })) : undefined;
+    const alone = byItself && told?.solids ? new Map([...new Set(written.flatMap(surface => surface.solid ? [surface.solid] : []))].map(number =>
+      [number, stlTriangles(writeSTL(written.filter(surface => surface.solid === number).map(({ solid, ...surface }) => surface), MAX_VOLUME_MEMORY_MB))])) : undefined;
+    const stl = writeSTL(written, MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
+    return { stl, told, jobs, ...(inWorld ? { surfaces: inWorld } : {}), ...(alone ? { alone } : {}) };
   } finally {
     proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();
     surfaces.forEach(geometry => geometry.dispose());
   }
+}
+
+/** A surface's triangles in the world, as STLExporter places them (its matrix on each corner, in single precision). */
+function worldTriangles({ positions, index, matrix }) {
+  const transform = new THREE.Matrix4().fromArray(matrix), point = new THREE.Vector3(), corners = index ? index.length : positions.length / 3;
+  const out = new Float32Array(corners * 3);
+  for (let i = 0; i < corners; i++) {
+    const v = index ? index[i] : i;
+    point.set(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]).applyMatrix4(transform);
+    out[i * 3] = point.x; out[i * 3 + 1] = point.y; out[i * 3 + 2] = point.z;
+  }
+  return out;
 }
 
 /** How many solids Export STL would write the sliced pieces of `chosen` as, with nothing meshed (src/main-files.ts

@@ -12,7 +12,8 @@ import { load } from './load-typescript.mjs';
 // within a small distance), and what then hangs together is one object. So the file is read here that way, exactly and
 // at 0.005 mm, and must come apart as the pieces, each closed across its cut and print ready by itself.
 //
-// What keeps them apart: each piece is meshed by itself, as it exports alone, and the first is written exactly so. The
+// What keeps them apart: each piece is meshed as a solid of its own (the form as drawn, cut at its side of the Slice:
+// scripts/slice-carried-blend.test.mjs), and the first is written exactly as the writer makes it by itself. The
 // two meshes have the very same corners nearly all over the face they share, so the writer moves every corner of the
 // later piece that lies within 0.005 mm of a corner of the first 0.01 mm into its own piece, square to the cut (at the
 // rim, along the form's own surface). The cost at the cut: the later piece's cut face stands a hundredth of a
@@ -43,17 +44,19 @@ const objectsIn = triangles => [0, NEAR].map(tolerance => shellsOf(triangles, to
 for (const [tool, name] of [['line', 'Line'], ['circle', 'Circle'], ['polygon', 'Poly']]) {
   test(`both pieces of a ${name} slice exported together are two solids that a slicer can take apart`, async () => {
     const scene = sliced(tool); enlarged(scene.objects, SIZE);
-    const both = await exportedSTL(scene.objects), triangles = stlTriangles(both.stl);
-    let alone = [await trianglesOf(scene.objects, [scene.first]), await trianglesOf(scene.objects, [scene.other])];
+    const both = await exportedSTL(scene.objects, [], { alone: true }), triangles = stlTriangles(both.stl);
+    // (Each solid as the writer makes it by itself. Until 14 December each was the piece exported alone, meshed without
+    // the other piece's shapes: so its fillets took other Blends than those drawn.)
+    let alone = [both.alone.get(1), both.alone.get(2)];
     assert.equal(both.told.solids, 2, 'the export line is told of two solids');
     assert.equal(both.told.joined, 0);
     assert.deepEqual(objectsIn(triangles), [2, 2], 'with corners that coincide made one, exactly and within 0.005 mm, the file is two objects');
     const shells = shellsOf(triangles).map(faces => taken(triangles, faces));
     // The solid written first (either piece): exactly the file that piece is alone.
     if (firstDifference(shells[0], alone[0]) !== -1) alone = alone.reverse();
-    assert.equal(firstDifference(shells[0], alone[0]), -1, 'the first solid is one of the pieces as it exports alone, to the bit');
-    // The second: the other piece's triangles, its corners on the cut set back and nothing moved far.
-    assert.equal(shells[1].length, alone[1].length, 'the second solid has the triangles the other piece has alone');
+    assert.equal(firstDifference(shells[0], alone[0]), -1, 'the first solid is one of the solids as it is by itself, to the bit');
+    // The second: the other solid's triangles, its corners on the cut set back and nothing moved far.
+    assert.equal(shells[1].length, alone[1].length, 'the second solid has the triangles it has by itself');
     let moved = 0, farthest = 0;
     for (let at = 0; at < shells[1].length; at += 3) {
       const far = Math.hypot(shells[1][at] - alone[1][at], shells[1][at + 1] - alone[1][at + 1], shells[1][at + 2] - alone[1][at + 2]);

@@ -8,6 +8,7 @@ import { isLocator } from './locator';
 import { isModifier } from './modifier-objects';
 import { isObjectHidden } from './object-visibility';
 import { panelRefusal } from './panel-refusal';
+import { deformers, scopedModifiers } from './sdf-deformation';
 import { SOLIDS_BACK, SOLIDS_NEAR } from './solids-apart';
 
 /**
@@ -38,12 +39,15 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
 
 /** What an export says of sliced pieces written together: `solids`, how many
  * were written as solids of their own; `joined`, how many forms hold pieces
- * that another shape joins (each written as one solid, as drawn); `parts`,
+ * that another shape joins (each written as one solid, as drawn); `whole`, how
+ * many forms with pieces apart were written as one solid all the same, as
+ * drawn, as the sides of their cut could not be told (export-selection.ts
+ * sidesOf); `parts`,
  * for the writer, each such solid's shapes by id (solids numbered from 1);
  * `names`, each solid's piece as the Scene list names it. From the writer
  * (stl.ts SolidsWritten): `order`, the solids in the order written; `lost`,
  * those Mesh Master passes alone and fails as written. */
-export type SlicedExport = { solids: number; joined: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[]; near?: number[] };
+export type SlicedExport = { solids: number; joined: number; whole?: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[]; near?: number[] };
 export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map(), names: new Map() });
 /** What the export line adds for sliced pieces written together (nothing where there are none). */
 export function slicedExportNote(told: SlicedExport | undefined): string {
@@ -55,7 +59,8 @@ export function slicedExportNote(told: SlicedExport | undefined): string {
   return `${told.solids ? ` · ${told.solids} sliced pieces written as ${told.solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
     lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check as written here, though ${lost.length > 1 ? 'each passes' : 'it passes'} alone: select ${lost.length > 1 ? 'each' : 'it'} and export it alone` : ''}${
     near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there: select ${near.length > 1 ? 'each' : 'it'} and export it alone` : ''}${
-    told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}`;
+    told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}${
+    told.whole ? ` · Sliced pieces whose cut could not be followed are written as one solid, as drawn` : ''}`;
 }
 
 /** What Mesh Master and the Hollower say when the pieces of a Slice are handed to them together (`count`: how many
@@ -96,10 +101,19 @@ export async function slicedSolidCount<T extends THREE.Mesh>(meshes: readonly T[
  *
  * With `told` (Export STL: SlicedExport), the pieces of a Slice exported
  * together are solids of their own: pieces that touch only each other (the
- * mesher's groups with and without sdfGroups' `piecesApart`) are meshed in
- * a job each, the first with everything else, so each comes out exactly as
- * it does exported alone, closed across its cut; `told.parts` gives the
- * writer each one's shapes (stl.ts writeSTL keeps their corners apart).
+ * mesher's groups with and without sdfGroups' `piecesApart`) are written as
+ * drawn, piece by piece. Each part (a piece, with what joins it alone) is
+ * meshed in a job of its own that holds the whole form, every shape in its
+ * place in the fold, so each fillet takes the Blend it is drawn with (the
+ * largest met so far: a job without the other piece's shapes folded with a
+ * smaller one, and its file was not what was drawn); a hard cut at the top
+ * keeps that part's side of the Slice (sidesOf), after all else: the job
+ * meshes as the form's own does (the care along the cut too), and away from
+ * the cut its triangles are the form's own, bit for bit. Every triangle on
+ * that side is that part's solid,
+ * whichever shape owns it. `told.parts` gives the writer each solid's shapes
+ * (stl.ts writeSTL keeps their corners apart). Where the sides cannot be
+ * told, the form is one solid, as drawn (`told.whole`).
  * Pieces another shape joins (its box reaches both) stay one form, as
  * drawn, and so do pieces one exported instance shows together (its copy
  * of them is one surface, which the clean-up would join).
@@ -121,7 +135,7 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
     for (let at: THREE.Mesh | null = model; at; at = parentOf(at, objects)) if (typeof at.userData.sliceId === 'string') return at.name;
     return model.name;
   };
-  // `models` meshed: in one job, or with the pieces of a Slice that touch only each other in a job each.
+  // `models` meshed: in one job, or with the pieces of a Slice that touch only each other as solids of their own.
   const sliced = !!told && objects.some(object => typeof object.userData.sliceId === 'string');
   const run = async (models: T[]) => {
     // (No Slice's mark in the scene: nothing to part, and nothing worked out for it.)
@@ -134,28 +148,57 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
     }
     if (apart.length === drawn.length) return mesh(models);
     const shown = links ? meshes.filter(isInstance).map(instance => new Set<THREE.Mesh>(instanceModels(instance, objects, links))) : [];
-    const later: Set<THREE.Mesh>[] = [];
+    // Each form parted: its shapes, its parts (a piece with what joins it alone), the side of the cut each part keeps,
+    // and the part each shape is written in (one that reaches neither piece: the first, as drawn, it is no piece).
+    const parted: { members: Set<THREE.Mesh>; parts: THREE.Mesh[][]; sides: Side[][]; partOf: Map<THREE.Mesh, number> }[] = [];
     for (const group of drawn) {
-      const members = new Set(solidsOf(group).map(entry => entry.mesh));
-      // (A part with no piece in it, a shape that reaches neither piece, goes with the first: as drawn, it is no piece.)
-      const pieces = apart.filter(part => solidsOf(part).some(entry => sdfPiecePaths(entry.groups).length)).map(part => solidsOf(part).map(entry => entry.mesh))
-        .filter(part => part.length && members.has(part[0]));
+      const entries = solidsOf(group), members = new Set(entries.map(entry => entry.mesh));
+      const split = apart.filter(part => solidsOf(part).some(entry => sdfPiecePaths(entry.groups).length)).map(part => solidsOf(part))
+        .filter(part => part.length && members.has(part[0].mesh));
+      const pieces = split.map(part => part.map(entry => entry.mesh));
       if (pieces.length < 2 || shown.some(models => pieces.filter(part => part.some(model => models.has(model))).length > 1)) continue;
+      const sides = sidesOf(split, entries, objects, cutters);
+      if (!sides) { told.whole = (told.whole ?? 0) + 1; continue; }
+      const partOf = new Map<THREE.Mesh, number>(entries.map(entry => [entry.mesh, 0]));
       pieces.forEach((part, k) => {
         const number = ++told.solids;
         told.names?.set(number, pieceName(part[0]));
-        for (const model of part) { told.parts.set(model.uuid, number); if (k) (later[k - 1] ??= new Set()).add(model); }
+        for (const model of part) partOf.set(model, k);
       });
+      const first = told.solids - pieces.length + 1;
+      for (const [model, k] of partOf) told.parts.set(model.uuid, first + k);
+      parted.push({ members, parts: pieces, sides, partOf });
     }
-    if (!later.length) return mesh(models);
-    // The first job: everything but the later pieces. A later job: its pieces, with every cutter and every cutting
-    // group's shape (those cut what they reach, as in the first).
-    const held = new Set<THREE.Mesh>(later.flatMap(pieces => [...pieces])), solids = new Set<THREE.Mesh>(drawn.flatMap(group => solidsOf(group).map(entry => entry.mesh)));
+    if (!parted.length) return mesh(models);
+    // Everything else in one job, as ever. Then each part of a form parted: the whole form as drawn, every shape of it
+    // in its place in the fold, cut at the side of the Slice that part keeps (hard cuts at the top, after all the form's
+    // own: the form's own field there, bit for bit). Its triangles are that part's solid, whichever shape owns them.
+    const held = new Set<THREE.Mesh>(parted.flatMap(form => [...form.members])), solids = new Set<THREE.Mesh>(drawn.flatMap(group => solidsOf(group).map(entry => entry.mesh)));
     const made = await mesh(models.filter(model => !held.has(model)));
     try {
-      for (const own of later) {
-        const more = await mesh(models.filter(model => own.has(model) || !solids.has(model)));
-        for (const [model, geometry] of more) if (own.has(model)) made.set(model, geometry); else geometry.dispose();
+      for (const form of parted) {
+        for (const [k, part] of form.parts.entries()) {
+          // (With every cutter and every cutting group's shape, as the form as drawn has them.)
+          const keeping = form.sides[k].map(sideCutter) as T[];
+          const more = await mesh([...models.filter(model => form.members.has(model) || !solids.has(model)), ...keeping]);
+          // Another part's shape's triangles here (on the cut, where the pieces tie) are given to a shape of this part
+          // that stands exactly where that shape stands, so that they keep their very corners (a Slice's pieces are
+          // copies of one another, in one place); failing one, to this part's piece, or its first shape.
+          const foreign = new Map<THREE.Mesh, [THREE.Mesh, THREE.BufferGeometry][]>();
+          const piece = part.find(model => typeof model.userData.sliceId === 'string') ?? part[0];
+          for (const [model, geometry] of more) {
+            if (!form.members.has(model)) { geometry.dispose(); continue; }
+            if (form.partOf.get(model) === k) { made.get(model)?.dispose(); made.set(model as T, geometry); continue; }
+            model.updateWorldMatrix(true, false);
+            const owner = part.find(mine => { mine.updateWorldMatrix(true, false); return mine.matrixWorld.equals(model.matrixWorld); }) ?? piece;
+            foreign.set(owner, [...(foreign.get(owner) ?? []), [model, geometry]]);
+          }
+          for (const [owner, theirs] of foreign) {
+            const own = made.get(owner as T);
+            made.set(owner as T, joinedInto(owner, own, theirs));
+            own?.dispose(); theirs.forEach(([, geometry]) => geometry.dispose());
+          }
+        }
       }
       return made;
     } catch (error) { made.forEach(geometry => geometry.dispose()); throw error; }
@@ -176,6 +219,127 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
     for (const [model, geometry] of apart) if (brought.has(model)) shown.set(model, geometry); else geometry.dispose();
     return shown;
   } catch (error) { shown.forEach(geometry => geometry.dispose()); throw error; }
+}
+
+/** A side of a Slice's cut that a part keeps: inside a cutter's solid, or outside it. Both pieces of a pair are judged
+ * by the one cutter that stands for the pair, so the sides of a form's parts never overlap and leave nothing out. */
+type Side = { cutter: THREE.Mesh; inside: boolean };
+
+/** A cutter's shape and size, whatever it does with them (its operation, hard cut or edge, and blend left out). */
+function cutterShape(cutter: THREE.Mesh): string {
+  const sdf = { ...(cutter.userData.sdf ?? {}) } as Record<string, unknown>;
+  for (const key of ['operation', 'hardCut', 'hardEdge', 'blend']) delete sdf[key];
+  return JSON.stringify([cutter.userData.kind, ...Object.keys(sdf).sort().map(key => [key, sdf[key]])]);
+}
+/** Whether two cutters stand in the same place, turned and sized alike: to a millionth of their size, and moved by a
+ * hundredth of it at most (a piece moved a hair; the pair's first cutter then stands for both, so what lies between
+ * the two is one piece's and the form is still written whole). */
+function samePlace(a: THREE.Mesh, b: THREE.Mesh): boolean {
+  a.updateWorldMatrix(true, false); b.updateWorldMatrix(true, false);
+  const p = a.matrixWorld.elements, q = b.matrixWorld.elements;
+  const size = Math.max(Math.hypot(p[0], p[1], p[2]), Math.hypot(p[4], p[5], p[6]), Math.hypot(p[8], p[9], p[10]));
+  return p.every((value, i) => Math.abs(value - q[i]) <= size * (i >= 12 ? 1e-2 : 1e-6));
+}
+
+/**
+ * The sides of the cut each part keeps (`parts`: the form's parts, each a piece with what joins it alone; `form`: all
+ * the form's solids), or null where they cannot be told and the form is written as one solid, as drawn. A piece keeps
+ * the side of each of its own cutters that has a twin under another piece of its Slice: the same shape in the same
+ * place, cutting the other way (Slice gives the piece that was there a cutter that takes away, and the other side the
+ * same shape set to keep: a Line's box, a Circle's cylinder, a Poly's prism); a piece of a piece keeps the sides of
+ * both. Null where a piece has no such cutter (one moved, turned, deleted or hidden), where one part holds two pieces
+ * of one Slice, where a cutter that stands for a pair is bent (its cut would not follow the pieces' own), where the
+ * sides would overlap or leave something out, or where the form's solids are not all copied or bent whole alike after
+ * meshing (a Symmetry, a Radial array, a lattice: triangles move from one solid's shape to another's).
+ */
+function sidesOf(parts: { mesh: THREE.Mesh; groups?: string[] }[][], form: { mesh: THREE.Mesh }[], objects: THREE.Mesh[], cutters: THREE.Mesh[]): Side[][] | null {
+  const after = (mesh: THREE.Mesh) => scopedModifiers(mesh, objects).filter(modifier => modifier.userData.kind !== 'field').map(modifier => modifier.uuid).join(' ');
+  if (new Set(form.map(entry => after(entry.mesh))).size > 1) return null;
+  const byId = new Map(objects.map(object => [object.uuid, object]));
+  const keeps = (cutter: THREE.Mesh) => cutter.userData.sdf?.operation === 'intersect';
+  const plain = cutters.filter(cutter => isSDF(cutter) && ['subtract', 'intersect'].includes(cutter.userData.sdf?.operation) && typeof cutter.userData.parentId === 'string');
+  // Cutters twinned, gathered into classes, each class standing for one cut (its first by id).
+  const root = new Map<THREE.Mesh, THREE.Mesh>();
+  const find = (cutter: THREE.Mesh): THREE.Mesh => { let at = cutter; while (root.has(at) && root.get(at) !== at) at = root.get(at)!; return at; };
+  const join = (a: THREE.Mesh, b: THREE.Mesh) => { const x = find(a), y = find(b); if (x === y) { root.set(x, x); return; } const [low, high] = x.uuid < y.uuid ? [x, y] : [y, x]; root.set(low, low); root.set(high, low); };
+  const sides: { cutter: THREE.Mesh; inside: boolean }[][] = [];
+  for (const part of parts) {
+    const pieces = [...new Set(part.flatMap(entry => sdfPiecePaths(entry.groups).map(level => level.piece.replace(/^piece /, ''))))].map(id => byId.get(id));
+    if (pieces.some(piece => !piece) || pieces.some((piece, i) => pieces.slice(i + 1).some(other => other!.userData.sliceId === piece!.userData.sliceId))) return null;
+    const own: { cutter: THREE.Mesh; inside: boolean }[] = [];
+    for (const piece of pieces as THREE.Mesh[]) {
+      const found = own.length;
+      for (const cutter of plain.filter(cutter => cutter.userData.parentId === piece.uuid)) {
+        const twins = plain.filter(other => other !== cutter && keeps(other) !== keeps(cutter) && other.userData.parentId !== piece.uuid
+          && byId.get(other.userData.parentId)?.userData.sliceId === piece.userData.sliceId && cutterShape(other) === cutterShape(cutter) && samePlace(cutter, other));
+        if (!twins.length) continue;
+        for (const twin of twins) join(cutter, twin);
+        own.push({ cutter, inside: keeps(cutter) });
+      }
+      if (own.length === found) return null;
+    }
+    sides.push(own);
+  }
+  const standing = sides.map(own => own.map(side => ({ cutter: find(side.cutter), inside: side.inside })));
+  const cuts = [...new Set(standing.flat().map(side => side.cutter))];
+  if (cuts.length > 10 || cuts.some(cutter => deformers(cutter, objects).length)) return null;
+  // Every way a point can lie to the cuts is kept by exactly one part.
+  for (let way = 0; way < 2 ** cuts.length; way++) {
+    const keeping = standing.filter(own => own.every(side => (way >> cuts.indexOf(side.cutter) & 1) === (side.inside ? 1 : 0))).length;
+    if (keeping !== 1) return null;
+  }
+  return standing;
+}
+
+/** A side of a cut as a cutter of its own, at the top of the form: the cutter that stands for it, unscoped, cutting
+ * hard, in exactly its place. */
+function sideCutter(side: Side): THREE.Mesh {
+  const { cutter, inside } = side;
+  cutter.updateWorldMatrix(true, false);
+  const made = new THREE.Mesh();
+  const sdf = { ...(cutter.userData.sdf ?? {}) };
+  delete sdf.hardCut; delete sdf.hardEdge;
+  made.userData = { kind: cutter.userData.kind, parentId: null, sdf: { ...sdf, blend: 0, operation: inside ? 'intersect' : 'subtract', ...(inside ? { hardEdge: true } : { hardCut: true }) } };
+  made.name = `${cutter.name} · side`;
+  made.matrixAutoUpdate = false; made.matrix.copy(cutter.matrixWorld); made.matrixWorld.copy(cutter.matrixWorld);
+  return made;
+}
+
+/** `own` (the owner's triangles) with `foreign` triangles (other shapes' of the same solid) brought into the owner's
+ * space: one surface, its corners shared as each part shared them (the writer's clean-up keeps shared corners
+ * together). Shapes standing exactly where the owner stands are taken as they are. */
+function joinedInto(owner: THREE.Mesh, own: THREE.BufferGeometry | undefined, foreign: [THREE.Mesh, THREE.BufferGeometry][]): THREE.BufferGeometry {
+  owner.updateWorldMatrix(true, false);
+  const back = owner.matrixWorld.clone().invert(), parts = ([...(own ? [[owner, own]] : []), ...foreign] as [THREE.Mesh, THREE.BufferGeometry][])
+    .filter(([, geometry]) => geometry.getAttribute('position'));
+  const corners = parts.reduce((sum, [, geometry]) => sum + geometry.getAttribute('position').count, 0);
+  const indices = parts.reduce((sum, [, geometry]) => sum + (geometry.index?.count ?? geometry.getAttribute('position').count), 0);
+  const positions = new Float32Array(corners * 3), normals = new Float32Array(corners * 3), index = new Uint32Array(indices);
+  const point = new THREE.Vector3(), normal = new THREE.Vector3();
+  let first = 0, at = 0;
+  for (const [model, geometry] of parts) {
+    const position = geometry.getAttribute('position'), turned = geometry.getAttribute('normal'), given = geometry.index;
+    model.updateWorldMatrix(true, false);
+    const to = model === owner || model.matrixWorld.equals(owner.matrixWorld) ? null : back.clone().multiply(model.matrixWorld);
+    const facing = to && new THREE.Matrix3().getNormalMatrix(to), mirrored = !!to && to.determinant() < 0;
+    for (let v = 0; v < position.count; v++) {
+      point.fromBufferAttribute(position, v); if (to) point.applyMatrix4(to);
+      positions.set([point.x, point.y, point.z], (first + v) * 3);
+      if (turned) { normal.fromBufferAttribute(turned, v); if (facing) normal.applyMatrix3(facing).normalize(); normals.set([normal.x, normal.y, normal.z], (first + v) * 3); }
+    }
+    const n = given?.count ?? position.count;
+    for (let i = 0; i < n; i++) {
+      // (A mirroring between the two turns each triangle over: two of its corners swapped keep it facing out.)
+      const corner = mirrored && i % 3 ? i + (i % 3 === 1 ? 1 : -1) : i;
+      index[at++] = first + (given ? given.getX(corner) : corner);
+    }
+    first += position.count;
+  }
+  const joined = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(positions, 3)).setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  joined.setIndex(new THREE.BufferAttribute(index, 1));
+  joined.userData = { ...(own ?? foreign[0][1]).userData };
+  joined.computeBoundingSphere();
+  return joined;
 }
 
 /**

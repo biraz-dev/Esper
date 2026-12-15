@@ -20,15 +20,17 @@ import { load } from './load-typescript.mjs';
 // Wrong guards these tests were run against (each in a scratch copy): judging by the raw print check (no cleaning) in
 // place of Mesh Master's verdict, which leaves scene 30 failing (its counts do not rise: 695 slivers and 42 crossings
 // alone, 692 and 42 set back): tests 1 and 3 fail; trying another order whatever the verdict, which changes files
-// that needed nothing: tests 3, 5 and 6 fail; and taking the other order on a tie, which on scene 219 (each order loses
+// that needed nothing: tests 3, 5 and 6 fail; and taking the other order on a tie, which on scene 219 as it was meshed before 14 December (each order lost
 // one) swaps back and forth without end: the run never finishes.
 const SIZE = 40;
-// Files written by b2d8cb8, the build before the guard (each its sha-256): what needs no guard must not change.
+// Files as the writer makes them with the guard's verdict always passing (each its sha-256): what needs no guard must
+// not change. (Taken first from b2d8cb8, the build before the guard; taken again, the same way, once each piece was
+// meshed as drawn, which changes every sliced file: the ball alone, with no Slice, is the file b2d8cb8 wrote.)
 const PINS = {
-  219: '1f97a761141c747c26146117972aec1514ebffc05878fb92e87ef268d6c1d149',
-  'Line ball': 'd9ee2b8042f46d5d3a7dd37e47fce633cbc39323665e6f0cc6305088b7faba4a',
-  'Circle ball': '64a5f7e64ec6e0e04f7e780e5196a7aa5a1be8447cebc53ea19ee052bfaf01f7',
-  'Poly ball': 'df7f3c13c1afdd3b7aad8a97a5e36ff96c58909f9aa98cb4b4cb5525e55c53b9',
+  770: 'ce8ca7b758958e8799d974807883f61ed2fdfa9345b21e5c5f1d7ebb47ff8f37',
+  'Line ball': 'f62d953ba4b6dc240ca72739b6a9662cf970447f2b5658140fb7d4fb2b406cad',
+  'Circle ball': 'be39fc6e853f848ed92a580f4b38a886fe2b41ee85ba07cc5a6a334faf53909a',
+  'Poly ball': 'a657b82a10332cc5503267f9a5243d9f73c19fc26b7051359b4eb4eaf5869684',
   'ball alone': '3da0b800769b9cc09211d77d6a3bbe9452f4f80e88caa220c5b98f810c2aa56a',
 };
 const { meshMasterPasses } = await load('master-verdict');
@@ -50,13 +52,12 @@ function scene(seed) {
 }
 
 /** Scene `seed` exported as the Export STL button writes it, and each of its solids: its triangles as the file holds
- * them (the solids come last, in the order the writer tells, or in the order of their numbers), its piece exported
- * alone, and Mesh Master's verdict on both. */
+ * them (the solids come last, in the order the writer tells, or in the order of their numbers), the solid as the
+ * writer makes it by itself (before any set-back), and Mesh Master's verdict on both. */
 async function solidsOf(seed) {
-  const { objects } = scene(seed), both = await exportedSTL(objects), triangles = stlTriangles(both.stl);
+  const { objects } = scene(seed), both = await exportedSTL(objects, [], { alone: true }), triangles = stlTriangles(both.stl);
   const numbers = [...new Set(both.told.parts.values())].sort((a, b) => a - b);
-  const alone = new Map();
-  for (const number of numbers) alone.set(number, stlTriangles((await exportedSTL(objects, objects.filter(object => both.told.parts.get(object.uuid) === number), { apart: false })).stl));
+  const alone = both.alone;
   const order = both.told.order ?? numbers, solids = [];
   let end = triangles.length;
   for (const number of [...order].reverse()) {
@@ -69,9 +70,11 @@ async function solidsOf(seed) {
 const lostIn = solids => solids.filter(solid => solid.passesAlone && !solid.passes).map(solid => solid.number);
 
 test('a later solid that the set-back costs Mesh Master\'s print check is written first instead, and passes as it does alone', async () => {
-  // 30: four shapes in a Shell group, sliced by a Circle; 164: four shapes, sliced by a Line. Both pieces pass alone;
-  // set back from the other, the second failed (30: one sliver, with no rise in the raw counts; 164: two crossings).
-  for (const seed of [30, 164]) {
+  // 30: four shapes in a Shell group, sliced by a Circle; 56: two shapes, a hard cutter beneath one, sliced by a Poly.
+  // Both solids pass as the writer makes them; set back from the other, the second fails (30: one sliver, with no rise
+  // in the raw counts). (Until the pieces were meshed as drawn, the second was 164: four shapes, sliced by a Line, two
+  // crossings set back; meshed as drawn, its second solid passes set back.)
+  for (const seed of [30, 56]) {
     const { both, solids } = await solidsOf(seed);
     assert.equal(solids.length, 2, `${seed}: two solids`);
     assert.ok(solids.every(solid => solid.passesAlone), `${seed}: both pieces pass alone`);
@@ -97,16 +100,19 @@ test('Mesh Master\'s verdict is come to as its panel comes to it: the raw check 
 });
 
 test('where no order keeps every piece that passes alone passing, the order given is kept and the export line names the piece to export alone', async () => {
-  // 219: two shapes sliced by a Line. Set back from the first, the second fails; set back from the second, the first.
-  const { both, solids, objects } = await solidsOf(219);
+  // 770: two shapes in a group sliced by a Circle, and copied: four solids. Whatever the order, one solid that passes
+  // by itself fails set back from another; the order given loses only the second. (Until the pieces were meshed as
+  // drawn this was 219, two shapes sliced by a Line; meshed as drawn, its pieces pass set back either way. Of 400 scenes
+  // none is lost now; 770 is the first of three in the next thousand.)
+  const { both, solids, objects } = await solidsOf(770);
   assert.deepEqual(lostIn(solids), [2], 'the second solid is lost, and only it');
-  assert.deepEqual(both.told.order, [1, 2], 'written in the order given');
+  assert.deepEqual(both.told.order, [1, 2, 3, 4], 'written in the order given');
   assert.deepEqual(both.told.lost, [2]);
   const name = both.told.names.get(2);
   assert.ok(objects.some(object => object.name === name && typeof object.userData.sliceId === 'string'), `the piece is named as the Scene list names it (${name})`);
-  assert.equal(slicedExportNote(both.told), ` · 2 sliced pieces written as 2 separate solids, set 0.01 mm apart at the cut · ${name} fails Mesh Master's print check as written here, though it passes alone: select it and export it alone`);
-  // The file is the one written before the guard: the order given is kept on a tie.
-  assert.equal(hash(both.stl), PINS[219]);
+  assert.equal(slicedExportNote(both.told), ` · 4 sliced pieces written as 4 separate solids, set 0.01 mm apart at the cut · ${name} fails Mesh Master's print check as written here, though it passes alone: select it and export it alone`);
+  // The file is the one written with no guard: the order given is kept on a tie.
+  assert.equal(hash(both.stl), PINS[770]);
 });
 
 test('the export line names every piece still lost', () => {
