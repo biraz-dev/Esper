@@ -244,7 +244,8 @@ export function createFiles(deps: FilesDeps) {
       proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();
       surfaces.forEach(geometry => geometry.dispose());
     }
-    return meshWorker.stl(parts, MAX_VOLUME_MEMORY_MB);
+    // (The writer tells which order it wrote the solids in, and any still lost: the export line names those.)
+    return meshWorker.stl(parts, MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
   }
   // How many solids Export STL would write the sliced pieces of `chosen` as (none parted: 0), worked out as the
   // export works it out but with nothing meshed. Mesh Master and the Hollower ask before they mesh: they take one

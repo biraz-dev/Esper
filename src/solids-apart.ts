@@ -8,6 +8,14 @@
 // the shared face (at the rim of the cut, along the form's own surface).
 // Nothing else moves, but a corner beside one that moved follows it where
 // its triangle would otherwise fold over.
+//
+// A move of a hundredth of a millimetre can still cost a solid Mesh Master's
+// print check (a few triangles beside the cut come to cross, or one becomes a
+// sliver), where the piece exported alone passes it. So the solids are put in
+// order (solidsInOrder): where one is judged worse as written than alone, the
+// solids are tried in another order, and the order that loses fewest is kept.
+
+import { meshMasterPasses } from './master-verdict';
 
 /** How near a corner of one solid may lie to a corner of another before the
  * two count as one place, and how far such a corner is set back (mm). */
@@ -269,4 +277,64 @@ export function setSolidApart(earlier: readonly Float32Array[], triangles: Float
   }
   for (let corner = 0; corner < own.vertexOf.length; corner++) for (let k = 0; k < 3; k++) triangles[corner * 3 + k] = points[own.vertexOf[corner] * 3 + k];
   return said;
+}
+
+/** The solids of a file put in order (solidsInOrder): `order`, their numbers
+ * (places in the list given) in the order they are written; `placed`, each
+ * one's triangles as written (the first exactly as given, each later one set
+ * back from those before it); `moved`, whether each was moved at all; `lost`,
+ * the solids Mesh Master passes alone and fails as written, in the order kept. */
+export type SolidsInOrder = { order: number[]; placed: Float32Array[]; moved: boolean[]; lost: number[] };
+
+// The bits of a list of numbers, folded: placements of one solid told apart without keeping each.
+function fold(triangles: Float32Array) {
+  const bits = new Uint32Array(triangles.buffer, triangles.byteOffset, triangles.length);
+  let a = 2166136261, b = 0x9e3779b9;
+  for (let i = 0; i < bits.length; i++) { a = Math.imul(a ^ bits[i], 16777619); b = Math.imul(b ^ bits[i], 2246822519) + i | 0; }
+  return `${a >>> 0}:${b >>> 0}:${bits.length}`;
+}
+
+/**
+ * The order to write `alone` in (each a closed solid, nine numbers a
+ * triangle, as it is written by itself; left as they are), each later one
+ * set back from those before it (setSolidApart). In the order given unless a
+ * solid that `passes` alone fails as written: then each such solid is tried
+ * first, the others following in the order they had, and the order with
+ * fewest such solids is kept (the earlier on a tie), again until none is lost
+ * or no move loses fewer. `passes`: Mesh Master's verdict (master-verdict.ts),
+ * asked only of a solid that moved, and of a solid alone only where it fails
+ * as written.
+ */
+export function solidsInOrder(alone: readonly Float32Array[], passes: (triangles: Float32Array) => boolean = meshMasterPasses): SolidsInOrder {
+  const aloneVerdict: (boolean | undefined)[] = [], written = alone.map(() => new Map<string, boolean>());
+  const place = (order: number[]) => {
+    const placed: Float32Array[] = [], moved: boolean[] = [], before: Float32Array[] = [], lost: number[] = [];
+    for (const k of order) {
+      let triangles = alone[k], wasMoved = false;
+      if (before.length) {
+        const copy = alone[k].slice();
+        if (setSolidApart(before, copy).moved) { triangles = copy; wasMoved = true; }
+      }
+      before.push(triangles); placed[k] = triangles; moved[k] = wasMoved;
+      if (!wasMoved) continue;
+      // (A solid set back the same way twice is judged once.)
+      const key = fold(triangles);
+      let now = written[k].get(key);
+      if (now === undefined) written[k].set(key, now = passes(triangles));
+      if (now) continue;
+      if ((aloneVerdict[k] ??= passes(alone[k]))) lost.push(k);
+    }
+    return { order, placed, moved, lost };
+  };
+  let kept = place(alone.map((_, k) => k));
+  while (kept.lost.length) {
+    let better: SolidsInOrder | null = null;
+    for (const k of kept.lost) {
+      const tried = place([k, ...kept.order.filter(j => j !== k)]);
+      if (tried.lost.length < (better ?? kept).lost.length) better = tried;
+    }
+    if (!better) break;
+    kept = better;
+  }
+  return kept;
 }

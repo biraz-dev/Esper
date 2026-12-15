@@ -39,13 +39,19 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
 /** What an export says of sliced pieces written together: `solids`, how many
  * were written as solids of their own; `joined`, how many forms hold pieces
  * that another shape joins (each written as one solid, as drawn); `parts`,
- * for the writer, each such solid's shapes by id (solids numbered from 1). */
-export type SlicedExport = { solids: number; joined: number; parts: Map<string, number> };
-export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map() });
+ * for the writer, each such solid's shapes by id (solids numbered from 1);
+ * `names`, each solid's piece as the Scene list names it. From the writer
+ * (stl.ts SolidsWritten): `order`, the solids in the order written; `lost`,
+ * those Mesh Master passes alone and fails as written. */
+export type SlicedExport = { solids: number; joined: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[] };
+export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map(), names: new Map() });
 /** What the export line adds for sliced pieces written together (nothing where there are none). */
 export function slicedExportNote(told: SlicedExport | undefined): string {
   if (!told) return '';
+  const lost = (told.lost ?? []).map(number => told.names?.get(number) ?? `piece ${number}`);
+  const named = lost.length > 1 ? `${lost.slice(0, -1).join(', ')} and ${lost[lost.length - 1]}` : lost[0];
   return `${told.solids ? ` · ${told.solids} sliced pieces written as ${told.solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
+    lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check as written here, though ${lost.length > 1 ? 'each passes' : 'it passes'} alone: select ${lost.length > 1 ? 'each' : 'it'} and export it alone` : ''}${
     told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}`;
 }
 
@@ -107,6 +113,11 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
       if (models.some(model => exported.has(model))) for (const model of models) if (!isObjectHidden(model, objects)) joined.add(model);
     }
   }
+  // A piece as the Scene list names it: the object a Slice marked, nearest above a shape of it (or the shape).
+  const pieceName = (model: THREE.Mesh) => {
+    for (let at: THREE.Mesh | null = model; at; at = parentOf(at, objects)) if (typeof at.userData.sliceId === 'string') return at.name;
+    return model.name;
+  };
   // `models` meshed: in one job, or with the pieces of a Slice that touch only each other in a job each.
   const sliced = !!told && objects.some(object => typeof object.userData.sliceId === 'string');
   const run = async (models: T[]) => {
@@ -129,6 +140,7 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
       if (pieces.length < 2 || shown.some(models => pieces.filter(part => part.some(model => models.has(model))).length > 1)) continue;
       pieces.forEach((part, k) => {
         const number = ++told.solids;
+        told.names?.set(number, pieceName(part[0]));
         for (const model of part) { told.parts.set(model.uuid, number); if (k) (later[k - 1] ??= new Set()).add(model); }
       });
     }

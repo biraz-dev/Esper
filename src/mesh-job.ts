@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { writeSTL, type STLSurface } from './stl';
+import { writeSTL, type SolidsWritten, type STLSurface } from './stl';
 import { importMeshFile, type MeshFormat } from './mesh-import';
 import { repairMesh, type MeshRepairReport } from './mesh-repair';
 import type { MeshData, MeshInput } from './mesh-data';
@@ -9,7 +9,7 @@ import type { MeshData, MeshInput } from './mesh-data';
 export type MeshTask = { kind: 'import'; bytes: ArrayBuffer; format?: MeshFormat } | { kind: 'repair'; data: MeshInput }
   | { kind: 'stl'; surfaces: STLSurface[]; memoryLimitMB: number };
 /** `note`: what an import did to the file's size (a 3MF in centimetres made millimetres). */
-export type MeshResult = { data: MeshData; report?: MeshRepairReport; note?: string } | { stl: DataView<ArrayBuffer> };
+export type MeshResult = { data: MeshData; report?: MeshRepairReport; note?: string } | { stl: DataView<ArrayBuffer>; written?: SolidsWritten };
 
 // Preserve existing smooth/hard shading on unchanged faces. Caps get geometric
 // normals; the lookup uses bounded typed arrays instead of per-face strings.
@@ -66,7 +66,11 @@ function preserveNormals(input: MeshInput, positions: Float32Array, normals: Flo
 
 // Shared by the CPU worker and the explicitly reported compatibility fallback.
 export function executeMeshTask(task: MeshTask): MeshResult {
-  if (task.kind === 'stl') return { stl: writeSTL(task.surfaces, task.memoryLimitMB) };
+  if (task.kind === 'stl') {
+    // (What the writer tells of a Slice's solids, where it wrote any.)
+    const written: SolidsWritten = {}, stl = writeSTL(task.surfaces, task.memoryLimitMB, written);
+    return written.order ? { stl, written } : { stl };
+  }
   let geometry: THREE.BufferGeometry, report: MeshRepairReport | undefined, note: string | undefined;
   if (task.kind === 'import') ({ geometry, note } = importMeshFile(task.format ?? 'stl', task.bytes));
   else {

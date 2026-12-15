@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { cleanSDFSTL, type STLFaceRange } from './stl-cleanup';
-import { setSolidApart } from './solids-apart';
+import { solidsInOrder } from './solids-apart';
 import { tooManyTriangles, VOLUME_TRIANGLE_LIMIT } from './volume-types';
 
 /** A binary STL of the most triangles taken is 96 MiB of this. */
@@ -112,6 +112,11 @@ export function stlSurfaces(objects: THREE.Mesh[], memoryLimitMB = 128, solidOf?
   });
 }
 
+/** What the writer tells of the solids of a Slice it wrote (writeSTL):
+ * `order`, their numbers in the order the file holds them; `lost`, those Mesh
+ * Master passes alone and fails as written (none, where the order mends them). */
+export type SolidsWritten = { order?: number[]; lost?: number[] };
+
 /** A binary STL of `surfaces` (stlSurfaces): STLExporter's, generated
  * surfaces then cleaned (stl-cleanup.ts). On any thread with the geometry
  * module: a worker writes a large export without holding up the page.
@@ -120,23 +125,27 @@ export function stlSurfaces(objects: THREE.Mesh[], memoryLimitMB = 128, solidOf?
  * `solid`) come after the rest, each written and cleaned as it is when
  * exported alone, so that the clean-up never makes one corner of two
  * pieces' corners, and each after the first set back from those before it
- * (solids-apart.ts): a printing slicer can then take them apart. */
-export function writeSTL(surfaces: STLSurface[], memoryLimitMB = 128): DataView<ArrayBuffer> {
+ * (solids-apart.ts): a printing slicer can then take them apart. They go in
+ * the order of their numbers, unless a solid that passes Mesh Master's print
+ * check alone fails it so and another order loses fewer (solidsInOrder);
+ * `written` is told the order and the solids still lost. */
+export function writeSTL(surfaces: STLSurface[], memoryLimitMB = 128, written?: SolidsWritten): DataView<ArrayBuffer> {
   const numbers = [...new Set(surfaces.flatMap(surface => surface.solid ? [surface.solid] : []))].sort((a, b) => a - b);
   const files: DataView<ArrayBuffer>[] = [];
   if (numbers.length) {
-    const rest = surfaces.filter(surface => !surface.solid), before: Float32Array[] = [];
+    const rest = surfaces.filter(surface => !surface.solid);
     if (rest.length) files.push(writeTogether(rest, memoryLimitMB));
+    const solids: { number: number; file: DataView<ArrayBuffer> }[] = [];
     for (const number of numbers) {
       const file = writeTogether(surfaces.filter(surface => surface.solid === number), memoryLimitMB);
-      if (!file.getUint32(80, true)) continue;
-      const triangles = stlTriangles(file);
-      if (before.length) {
-        const was = triangles.slice();
-        if (setSolidApart(before, triangles).moved) rewritten(file, was, triangles);
-      }
-      before.push(triangles); files.push(file);
+      if (file.getUint32(80, true)) solids.push({ number, file });
     }
+    const alone = solids.map(({ file }) => stlTriangles(file)), kept = solidsInOrder(alone);
+    for (const k of kept.order) {
+      if (kept.moved[k]) rewritten(solids[k].file, alone[k], kept.placed[k]);
+      files.push(solids[k].file);
+    }
+    if (written) { written.order = kept.order.map(k => solids[k].number); written.lost = kept.lost.map(k => solids[k].number); }
   } else files.push(writeTogether(surfaces, memoryLimitMB));
   const count = files.reduce((sum, file) => sum + file.getUint32(80, true), 0);
   if (!count) throw new Error('The generated mesh collapses at STL Float32 precision.');

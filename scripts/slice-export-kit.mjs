@@ -47,7 +47,7 @@ export async function exportedSTL(objects, chosen = [], { resolution = 1, apart 
   try {
     evaluator.update();
     const stl = writeSTL(stlSurfaces(proxies.filter(proxy => meshes.some(mesh => mesh.uuid === proxy.uuid)), MAX_VOLUME_MEMORY_MB,
-      told?.solids ? proxy => told.parts.get(proxy.uuid) : undefined), MAX_VOLUME_MEMORY_MB);
+      told?.solids ? proxy => told.parts.get(proxy.uuid) : undefined), MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
     return { stl, told, jobs };
   } finally {
     proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();
