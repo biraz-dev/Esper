@@ -45,13 +45,13 @@
   "made": "1 shape in a group; sliced by a Circle; in place",
   "view": "f6a53acf1ff3efe4a69862ca5b61494f4c0249df56b7d424826e4ae4714d543a",
   "drag": "207ba16903bdc8f051497166ec337e55fb45999884e4a209987e546a46e777a4",
-  "outgoing": "1e2457d2034e4c9f5c8acf2381be7f1b3c41de40e5cd612b909990e7e66b71a3"
+  "outgoing": "49dc3e1e4de6113ffb0a4e4deee9b9d06b3358ae79da253119df32731e8812d4"
  },
  "6, in place": {
   "made": "1 shape in a group; sliced by a Poly; in place",
   "view": "fd8f960c7e88f934824204d3503e07ee32caddcf609fe3f02ac17801dd3eeb97",
   "drag": "85f378378e514cb902653c9c0e607d93d0979083fe0649850aab02ccd1773a76",
-  "outgoing": "739c8e8d4f779c4b5321991bfdb35a6db232401e64890bc26ddec19834ea744e"
+  "outgoing": "755e9ed2b51e12aa0dc9ae1d4ef754bb9dbc2590b7008d04d1595d63442db0a4"
  },
  "6, far": {
   "made": "1 shape in a group; sliced by a Poly; far",
@@ -63,7 +63,7 @@
   "made": "1 shape; a cutter (subtract, Blend 0.2) over everything; sliced by a Circle; in place",
   "view": "d6aa1906cfe4cfca7fba49f79e9e9557252eef912b7ab2b586510ecd41b7a6d8",
   "drag": "7ec84f6effc8383170f82257b37fb0eb54ce2f84ed2189f14a6df16d55f86275",
-  "outgoing": "3b17dbeca1b3eeb4e33c8e7d6fbcd38ad49c22f663a4b02a4d88050eb2c1caf8"
+  "outgoing": "64288bf366c91487b72832226a28f7b6f8f653888748ba241344b52451d4cdcf"
  },
  "7, in a Shell alone": {
   "made": "1 shape; a cutter (subtract, Blend 0.2) over everything; sliced by a Circle; in a Shell alone",
@@ -117,7 +117,7 @@
   "made": "1 shape; a cutter (hard) beneath a shape; sliced by a Poly; in place",
   "view": "1a69e7e731a2ecb06ca859b4756d83573e4eef2f17370a24a4e7d9b34304e21b",
   "drag": "5181203e60d4df59807599e0bed8b4e10328590c4ea5738fbd9897c5e782945d",
-  "outgoing": "868cebf1d70d668ccecb6d07e6a3b83e7ed32c8fb5a3f4c65e3a79e0852facc7"
+  "outgoing": "e7446b6111363fa3c5f659af726c3b224846f8e08121ab15a7ef6e18fca04375"
  },
  "12, third shape": {
   "made": "1 shape; a cutter (hard) beneath a shape; sliced by a Poly; third shape",
@@ -129,7 +129,7 @@
   "made": "1 shape in a group; a cutting group; sliced by a Poly; in place",
   "view": "b2dc34ea760aa20be6767a29e48e1525e4af636317d46024d4acf9e22f0b87d7",
   "drag": "84f40e29bb81d636ce466d6aaed2117fa0832f0d91041bc0607f759ddc34d70d",
-  "outgoing": "d3ccf8929547b44c86489557fe432984ab2bc12e4f12e0fd8a36343b131fc0b2"
+  "outgoing": "692a55c9dcfab3f82a296cee624114e858f09917ea7b5c2b1b294ad1a3747b4b"
  },
  "14, in place": {
   "made": "1 shape in a group; sliced by a Circle; in place",
@@ -171,13 +171,13 @@
   "made": "1 shape in a group; a cutter (subtract, Blend 0.2) beneath a shape; sliced by a Line; in place",
   "view": "a31ec7b443a59debfef0dc0a602c47dd55b073c7fb5b1afde22348308536cf1e",
   "drag": "086cac352524c46e220ac109a0d758030e90a70fcfe53f257665ea82583fbe1e",
-  "outgoing": "740aa86cc86bc0d062994f29a33b94d5ebafab9bf869e0f2d733f7dfaa824d94"
+  "outgoing": "b57038fdae2a254997822f4baee341020ac2737e91a11e19ecb184fb215f57df"
  },
  "17, copied": {
   "made": "1 shape in a group; a cutter (subtract, Blend 0.2) beneath a shape; sliced by a Line; copied",
   "view": "463d3a7554173a38dd07d34cb8ade6cc8a22a28d4caa039c6ea600f4dd1b3561",
   "drag": "ebe609a7a464f729e33db8403ed667013a2e740afbcc178dd2e985b691f72491",
-  "outgoing": "ae083c1de80f4e39a0e5138e1b8cd25d178fef34f3b8417b90465d164d17445e"
+  "outgoing": "2df0813bdf7128ce8b19f544ce9ff3830415420ba9c91cec2c098659d3a40577"
  },
  "18, in place": {
   "made": "3 shapes; sliced by a Poly; in place",
@@ -237,7 +237,7 @@
   "made": "1 shape; sliced by a Poly; in place",
   "view": "250847014786d1a04f7592d86ded5d26bbbad212a8e3b92a978ec15912e29a5d",
   "drag": "8916dde6cbebf10d87210d22ad2ae8baf52f008e9391f79810c8279b85654d04",
-  "outgoing": "13d037de903cca66649506fdd6f990374c19e07ccb5a62c9962eca35c60230aa"
+  "outgoing": "35521833ba738e4e9b72e9eedaf5be6207e5c90ac759fcff8a011df9545bcfb5"
  },
  "23, third shape": {
   "made": "1 shape; sliced by a Poly; third shape",
@@ -255,7 +255,7 @@
   "made": "1 shape in a group; sliced by a Circle; in place",
   "view": "f89c8e7912e821fe45840fc2d20bcdfa365507d343801e036d131cfab6ce0227",
   "drag": "942636a3f156c7ea62bd290bc6b1853fe55ae15d7da0f6dfdedb67b56c2e57a3",
-  "outgoing": "c99cd76a2d11270e27f7e09ffdfdefb1902be57597eeb161bd350b49f7413e06"
+  "outgoing": "34587d7b0c88d1eee7a77a9bfadc1c70ce13e699ad307897b88133e0369be254"
  },
  "25, far": {
   "made": "1 shape in a group; sliced by a Circle; far",
@@ -291,19 +291,19 @@
   "made": "1 shape in a group; sliced by a Circle; in place",
   "view": "d40161ed9362169a9931643b61290e7dbdf7d3ce789fa024672d434dfc5e6f32",
   "drag": "0114aed03a040e13310ea18c5e26f12120af2dd392adccf9e417319c27076d24",
-  "outgoing": "2dbbaaf890b08bf42194de788661396c5292c1f94258786f327c19b7d9ef0e1f"
+  "outgoing": "2851a1864c4a99be9a30de764b4e0f694332c4e301b0537fdf86383e7ee9354d"
  },
  "28, copied": {
   "made": "1 shape in a group; sliced by a Circle; copied",
   "view": "c041240f7dcc8c436b0fe35e1a84eac8763350558f91072e92f6abed750dd5dd",
   "drag": "d16d1f8fb35b6a87df7e9f7eb6356be64ac1830d583aa521998c16725d8af75d",
-  "outgoing": "db53d9e9cc0f8295e8559a331ca994055fda44bc95c2133551c9b843316029d9"
+  "outgoing": "7e7be05fedbf6b8b74c1c305e5745baea362d224adbaec2f5aa74ad48d4e4f5e"
  },
  "29, in place": {
   "made": "1 shape; sliced by a Line; in place",
   "view": "23518177103acdbde605a9c7f2ebab58140867394d02ba68a8faadfd0a3ea43e",
   "drag": "7abde39e4e7fb3fc1863f5c99a1bf6957f90d3efc64258ef71eca846bd7a33f4",
-  "outgoing": "81df76028d76bfa55681c1fddb5a1ab66a28b457417dd6b1f46eaacabbf1f3c7"
+  "outgoing": "606636b1b9197b3173a01e58787b1c0fa5e45e6662642447af6be7f00d852db9"
  },
  "30, in place": {
   "made": "4 shapes in a Shell group; sliced by a Poly; in place",
@@ -357,7 +357,7 @@
   "made": "1 shape in a group; sliced by a Poly; in place",
   "view": "312687ae527ea5127a90c24eb077b84c471e1fcffb8df04c24ef2632a9651ae6",
   "drag": "9835f16ff15613978f78df90895a0a77a8d3a1ddb73b829b7e473ee10de6da18",
-  "outgoing": "d94cd37a098246ecd4537f72e80d23058ee2129e2b12f49ce9c62c191b5484eb"
+  "outgoing": "cc2941a3faf52e4deadf883e10dc2fbb509149d1d005a43850c47deb3fbf9723"
  },
  "34, in a Shell alone": {
   "made": "1 shape in a group; sliced by a Poly; in a Shell alone",
@@ -381,13 +381,13 @@
   "made": "1 shape in a Shell group; a cutter (subtract, Blend 0.2) beneath a shape; sliced by a Circle; in place",
   "view": "e4cc370a4256c1d2363c2e7a940ecfc69ffda358e59882479e5dcfbd408aee3e",
   "drag": "81b9276b22a364b701629161e25abe8a2ddcde35923342c494de2eb58a8ee1d9",
-  "outgoing": "ab41a1825be007d678e941c043717cc9d16626e59b95f56085da7016cd4386e4"
+  "outgoing": "bb69f6f24519cb6114a182fce1d99f8d1e27b710cf120774ffc76a16bdac24fa"
  },
  "36, a hair": {
   "made": "1 shape in a Shell group; a cutter (subtract, Blend 0.2) beneath a shape; sliced by a Circle; a hair",
   "view": "23436adc8b2edb47643bb88c36730bbf90e7885e5aabbff4ebe631417e85ca87",
   "drag": "c0c47fadb13c6a36fa4d2709a034284709260b0c562e5ccd87822d7ace2bfcba",
-  "outgoing": "c8b2edb5b23778bca33192e2730acc5542c921ad8c6dca5090f06230d090cc6d"
+  "outgoing": "7fe700a193db4cc0bbffb2b84cad13556741bfd7a6e5b7b2ae17555484f6c35f"
  },
  "37, in place": {
   "made": "3 shapes in a group; a cutter (hard) in the group; sliced by a Circle; in place",

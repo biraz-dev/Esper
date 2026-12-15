@@ -492,7 +492,7 @@ type GroupBuild = {
 // `coarsening` > 1 for a drag preview: cells that many times larger, as for
 // volumes (see recordDragUpdate); the result after release is unchanged.
 // `modern` uses the versioned record for every shape, which a spread build needs.
-function planGroup(wasm: SDFWasm, group: Shape[], meshing: SDFMeshing, coarsening = 1, modern = false): GroupBuild {
+function planGroup(wasm: SDFWasm, group: Shape[], meshing: SDFMeshing, coarsening = 1, modern = false, outgoing = false): GroupBuild {
   if (group.some(entry => entry.mesh.userData.kind === 'sdf-volume')) throw new Error('SDF volumes require the CPU geometry worker.');
   withinShapeLimit(group);
   const additive = group.filter(solid);
@@ -504,7 +504,10 @@ function planGroup(wasm: SDFWasm, group: Shape[], meshing: SDFMeshing, coarsenin
   // Normalized component coordinates protect Wasm's f32 arithmetic far from 0.
   // A folded polynomial smooth min stays within max(k) of a primitive's
   // distance field, regardless of input count. Leave two sampling cells too.
-  const margin = additive.length > 1 ? Math.max(...additive.map(entry => entry.blend)) : 0;
+  // Pieces of one Slice never blend with each other, so where every shape that adds is such a piece the form is one
+  // shape cut, as before the Slice, and needs no margin either. (Only for what leaves Esper: the view is unchanged.)
+  const apart = outgoing && additive.every((entry, i) => additive.slice(i + 1).every(other => sdfPiecesApart(entry.groups, other.groups)));
+  const margin = additive.length > 1 && !apart ? Math.max(...additive.map(entry => entry.blend)) : 0;
   const samplingBounds = additive.reduce((box, entry) => box.union(expandedBounds(entry, margin)), new THREE.Box3());
   // The thinnest feature: a shape's smallest side, or a shell's wall.
   const minimum = Math.min(...additive.map(entry => {
@@ -634,7 +637,7 @@ function groupGeometry(build: GroupBuild, finished: Finished): Map<THREE.Mesh, T
 
 function buildGroup(wasm: SDFWasm, group: Shape[], meshing: SDFMeshing, coarsening = 1, interactive = false,
   indexed = false, outgoing = false): Map<THREE.Mesh, THREE.BufferGeometry> {
-  const build = planGroup(wasm, group, meshing, coarsening);
+  const build = planGroup(wasm, group, meshing, coarsening, false, outgoing);
   return finishGroup(build, runGroup(wasm, build, interactive, outgoing), indexed);
 }
 
@@ -644,7 +647,7 @@ function buildGroup(wasm: SDFWasm, group: Shape[], meshing: SDFMeshing, coarseni
 async function buildGroupSpread(wasm: SDFWasm, group: Shape[], meshing: SDFMeshing, coarsening: number, interactive: boolean,
   helpers: LayerHelpers, indexed: boolean, outgoing = false): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
   if (!canSpread(wasm) || helpers.count < 2) return buildGroup(wasm, group, meshing, coarsening, interactive, indexed, outgoing);
-  const build = planGroup(wasm, group, meshing, coarsening, true), [x, y, z] = latticeCells(wasm, build.request);
+  const build = planGroup(wasm, group, meshing, coarsening, true, outgoing), [x, y, z] = latticeCells(wasm, build.request);
   const whole = () => runGroup(wasm, build, interactive, outgoing);
   if (x * y * z < SPREAD_CELLS || splitLayers(z, helpers.count).length < 2) return finishGroup(build, whole(), indexed);
   // Parts of about equal work: an even split by layers can leave one part

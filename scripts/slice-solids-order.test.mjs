@@ -25,12 +25,16 @@ import { load } from './load-typescript.mjs';
 const SIZE = 40;
 // Files as the writer makes them with the guard's verdict always passing (each its sha-256): what needs no guard must
 // not change. (Taken first from b2d8cb8, the build before the guard; taken again, the same way, once each piece was
-// meshed as drawn, which changes every sliced file: the ball alone, with no Slice, is the file b2d8cb8 wrote.)
+// meshed as drawn, which changes every sliced file: the ball alone, with no Slice, is the file b2d8cb8 wrote. The three
+// sliced balls taken again on 15 December, once a form whose only shapes are one Slice's pieces was sampled in its own
+// box (scripts/slice-lattice.test.mjs): the ball's Blend of 0.25 mm no longer grows it, so each sliced ball as drawn is
+// 45,076 triangles and 267,924.29 mm³, the ball alone's count and volume (46,420 and 267,934.40 before). 770 and the
+// ball alone did not move.)
 const PINS = {
   770: 'ce8ca7b758958e8799d974807883f61ed2fdfa9345b21e5c5f1d7ebb47ff8f37',
-  'Line ball': 'f62d953ba4b6dc240ca72739b6a9662cf970447f2b5658140fb7d4fb2b406cad',
-  'Circle ball': 'be39fc6e853f848ed92a580f4b38a886fe2b41ee85ba07cc5a6a334faf53909a',
-  'Poly ball': 'a657b82a10332cc5503267f9a5243d9f73c19fc26b7051359b4eb4eaf5869684',
+  'Line ball': '79537166d037976834353a5ee5ed328ee975b830fb2d06a8935d25751d77dc99',
+  'Circle ball': '8209e92da1e4f949cbd543256e0bda2bfd2d6a397cdf8427afa8858f317d00f4',
+  'Poly ball': '4a5aae3e3d5d0eaa7bb7c03ec4f507faef731db0157ef91e52a1b64cb3eee7ed',
   'ball alone': '3da0b800769b9cc09211d77d6a3bbe9452f4f80e88caa220c5b98f810c2aa56a',
 };
 const { meshMasterPasses } = await load('master-verdict');

@@ -30,6 +30,11 @@ import { load } from './load-typescript.mjs';
 //   the same three corners, facing opposite ways) as a converted mesh's export does, rust/src/sharp.rs `drop_fins`.
 //   Its build held one, so it was not closed; the new build is the old one less those two triangles, every other
 //   triangle the same bits. No other pin moved.)
+//   (And again, on 15 December, for the outgoing builds of a form whose only shapes are the pieces of one Slice: such
+//   a form is sampled in its own box, as it was before the Slice, not one grown by its Blend for pieces that never
+//   blend with each other (src/sdf.ts planGroup; scripts/slice-lattice.test.mjs). The 15 outgoing builds of one-shape
+//   scenes with Blend whose pieces stand together moved, and no other: no view or drag build, and none of a scene with
+//   more shapes, a third shape, or its pieces far apart.)
 // - The flag reaches the mesher by every way a job can take: built at once, built in parts by helpers (each helper has
 //   to be told: the care changes the mesher's own triangles, not only their sharpening), and inside the helper
 //   workers' job.
