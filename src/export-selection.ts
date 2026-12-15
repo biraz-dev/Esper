@@ -46,7 +46,9 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
  * for the writer, each such solid's shapes by id (solids numbered from 1);
  * `names`, each solid's piece as the Scene list names it. From the writer
  * (stl.ts SolidsWritten): `order`, the solids in the order written; `lost`,
- * those Mesh Master passes alone and fails as written; `open`, those not
+ * those Mesh Master passes alone and fails as written (`order` holds only
+ * the solids written: a piece whose side of the cut holds nothing is left
+ * out, and the export line counts those written); `open`, those not
  * closed. Asked of an export: `closing`, shapes (by id) whose forms are
  * written as one solid, as drawn, as a solid of theirs was not closed when
  * parted (main-files.ts selectionSTL); `unclosed`, how many forms were. */
@@ -68,7 +70,10 @@ export function slicedExportNote(told: SlicedExport | undefined): string {
   const listed = (pieces: string[]) => pieces.length > 1 ? `${pieces.slice(0, -1).join(', ')} and ${pieces[pieces.length - 1]}` : pieces[0];
   const lost = names(told.lost), named = listed(lost);
   const near = names(told.near?.filter(number => !told.lost?.includes(number))), nearNamed = listed(near);
-  return `${told.solids ? ` · ${told.solids} sliced pieces written as ${told.solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
+  // (The solids written: a piece whose side of the cut holds nothing is left out of the file. Before the writer has
+  // told, the pieces parted.)
+  const solids = told.order?.length ?? told.solids;
+  return `${solids > 1 ? ` · ${solids} sliced pieces written as ${solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
     lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check as written here, though ${lost.length > 1 ? 'each passes' : 'it passes'} alone: select ${lost.length > 1 ? 'each' : 'it'} and export it alone` : ''}${
     near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there: select ${near.length > 1 ? 'each' : 'it'} and export it alone` : ''}${
     told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}${
