@@ -40,9 +40,11 @@ export function prepareAsMeshMaster(positions: Float32Array, minAngle = 10, deci
  * cleaned: the decimation Mesh Master goes on to make changes nothing before the step it starts at, and costs most of
  * the time (on a solid of 730,000 triangles, most of 15 seconds). */
 export function meshMasterPasses(positions: Float32Array): boolean {
-  const prepared = prepareAsMeshMaster(positions, 10, false);
-  if ('refused' in prepared) return false;
-  const { decimation } = prepared;
+  // (Not the check of the triangles as they came, which prepareAsMeshMaster makes first: it tells only whether they are
+  // inside out, and so refused, and the check of the cleaned mesh tells that too, as cleaning keeps every shell facing as
+  // it faced. A sixth of the time.)
+  let decimation: Decimation;
+  try { decimation = prepareDecimation(positions, null, 10, false); } catch { return false; }
   try {
     const step = stepFor(decimation.counts, decimation.base, decimation.counts[decimation.base]);
     const { positions: cleaned, index } = decimation.mesh(step);

@@ -337,23 +337,38 @@ function fold(triangles: Float32Array) {
  * (master-verdict.ts), asked only of a solid that moved and is otherwise
  * whole, and of a solid alone only where it fails as written. `setApart`:
  * the set-back (setSolidApart; a test's stand-in).
+ *
+ * Nothing is asked that cannot change the order kept or the solids told: a
+ * solid known to fail alone is never lost, so it is not judged as written
+ * again; an order tried is given up as soon as it loses as many as the best
+ * so far (only one that loses fewer is taken); and a solid is set back only
+ * from the solids before it whose boxes come within reach of its own (no
+ * corner of another can lie within SOLIDS_NEAR of one of it, however far
+ * the set-back moves it: setSolidApart would move nothing for them).
  */
 export function solidsInOrder(alone: readonly Float32Array[], passes: (triangles: Float32Array) => boolean = meshMasterPasses,
   setApart: (earlier: readonly Float32Array[], triangles: Float32Array) => SetApart = setSolidApart): SolidsInOrder {
-  const aloneVerdict: (boolean | undefined)[] = [], written = alone.map(() => new Map<string, boolean>());
-  const place = (order: number[]) => {
-    const placed: Float32Array[] = [], moved: boolean[] = [], before: Float32Array[] = [], lost: number[] = [], near: number[] = [];
+  const aloneVerdict: (boolean | undefined)[] = [], written = alone.map(() => new Map<string, boolean>()), boxes = alone.map(boxOf);
+  // (Within reach: boxes within SOLIDS_NEAR, and room for the farthest a set-back moves a corner, ten times SOLIDS_BACK.)
+  const margin = SOLIDS_NEAR + 10 * SOLIDS_BACK;
+  const reach = (a: number, b: number) => [0, 1, 2].every(axis => boxes[a][axis] <= boxes[b][axis + 3] + margin && boxes[b][axis] <= boxes[a][axis + 3] + margin);
+  // (`bound`: give up once this many are lost; the placing is then incomplete, and never kept.)
+  const place = (order: number[], bound = Infinity) => {
+    const placed: Float32Array[] = [], moved: boolean[] = [], before: number[] = [], lost: number[] = [], near: number[] = [];
     for (const k of order) {
+      if (lost.length + near.filter(j => !lost.includes(j)).length >= bound) break;
       let triangles = alone[k], wasMoved = false, turned = false;
-      if (before.length) {
-        const copy = alone[k].slice(), said = setApart(before, copy);
+      const within = before.filter(j => reach(j, k));
+      if (within.length) {
+        const copy = alone[k].slice(), said = setApart(within.map(j => placed[j]), copy);
         if (said.moved) { triangles = copy; wasMoved = true; }
         if (said.near) near.push(k);
         turned = said.turned > 0;
       }
-      before.push(triangles); placed[k] = triangles; moved[k] = wasMoved;
+      before.push(k); placed[k] = triangles; moved[k] = wasMoved;
       if (turned) { lost.push(k); continue; }
-      if (!wasMoved) continue;
+      // (Lost only if it passes alone: one known to fail alone needs no verdict as written.)
+      if (!wasMoved || aloneVerdict[k] === false) continue;
       // (A solid set back the same way twice is judged once.)
       const key = fold(triangles);
       let now = written[k].get(key);
@@ -368,11 +383,22 @@ export function solidsInOrder(alone: readonly Float32Array[], passes: (triangles
   while (losses(kept)) {
     let better: SolidsInOrder | null = null;
     for (const k of [...new Set([...kept.lost, ...kept.near])]) {
-      const tried = place([k, ...kept.order.filter(j => j !== k)]);
+      const tried = place([k, ...kept.order.filter(j => j !== k)], losses(better ?? kept));
       if (losses(tried) < losses(better ?? kept)) better = tried;
     }
     if (!better) break;
     kept = better;
   }
   return kept;
+}
+
+// A solid's box: least x, y, z, then most.
+function boxOf(triangles: Float32Array): number[] {
+  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let at = 0; at < triangles.length; at += 3) for (let axis = 0; axis < 3; axis++) {
+    const value = triangles[at + axis];
+    if (value < box[axis]) box[axis] = value;
+    if (value > box[axis + 3]) box[axis + 3] = value;
+  }
+  return box;
 }
