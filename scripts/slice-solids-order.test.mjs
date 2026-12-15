@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { page, sphere } from './slice-kit.mjs';
 import { makeScene, rng, seeded } from './slice-search-kit.mjs';
-import { exportedSTL, stlTriangles, enlarged, printCheck } from './slice-export-kit.mjs';
+import { exportedSTL, stlTriangles, enlarged, printCheck, shellsOf } from './slice-export-kit.mjs';
 import { load } from './load-typescript.mjs';
 
 // Both pieces of a Slice exported together are written as two solids, each later one set back 0.01 mm where it meets
@@ -177,4 +177,77 @@ test('the order: each solid lost is tried first, the earlier order is kept on a 
   const apart = solidsInOrder([box(0, 10), box(20, 30)], passes);
   assert.deepEqual(apart.order, [0, 1]);
   assert.deepEqual(asked, []);
+});
+
+// A set-back can also leave a corner within 0.005 mm of the solid before it (a slicer may join the two there), or turn
+// triangles over, where Mesh Master's verdict on the cleaned mesh still passes: both count as lost (a reviewer's finding,
+// 14 December). Scene 503 of a reviewer's random scenes (built here as it built them): one shape with a Blend, sliced by
+// a Poly outline seen from a random eye; set back from the first, the second keeps one corner within 0.005 mm.
+const { THREE } = await import('./slice-export-kit.mjs');
+const { isSDF, sdfSeed } = await import('./slice-kit.mjs');
+function reviewerScene(seed) {
+  const random = rng(seed * 7919 + 13);
+  return seeded(random, () => {
+    const pick = l => l[Math.floor(random() * l.length)], between = (a, b) => a + random() * (b - a);
+    const objects = [];
+    const shape = (name, kind, blend, reach = .5) => {
+      const m = new THREE.Mesh(sdfSeed(), new THREE.MeshBasicMaterial());
+      m.userData = { kind: `sdf-${kind}`, shading: 'white', parentId: null, sdf: { blend, operation: 'union' } };
+      m.name = name; m.position.set(between(-reach, reach), between(-reach, reach), between(-reach, reach));
+      m.rotation.set(between(0, 6), between(0, 6), between(0, 6)); m.scale.setScalar(between(.6, 1)); m.updateMatrixWorld(); return m;
+    };
+    pick([0, .05, .15, .3]);
+    const n = 1 + Math.floor(random() * 3);
+    for (let i = 0; i < n; i++) objects.push(shape(`Shape ${i + 1}`, pick(['sphere', 'sphere', 'cube', 'cylinder', 'torus']), pick([0, .05, .15, .3]), .35));
+    // (Copies the reviewer kept: each deals an id from the seed, so they are dealt here too.)
+    for (const o of objects) o.clone(false);
+    const kind = pick(['line', 'circle', 'polygon']);
+    let ok = false;
+    for (let attempt = 0; attempt < 6 && !ok; attempt++) {
+      const eye = [between(-1, 1), between(-1, 1), between(-1, 1)], length = Math.hypot(...eye);
+      if (length < .3) continue;
+      const tools = page(objects, { eye: eye.map(v => v * 12 / length) });
+      tools.selection.select([]);
+      const count = objects.length, c = tools.screen(new THREE.Vector3(between(-.3, .3), between(-.3, .3), between(-.3, .3))), angle = between(0, 6.28);
+      try {
+        if (kind === 'line') tools.cut([c[0] - 250 * Math.cos(angle), c[1] - 250 * Math.sin(angle)], [c[0] + 250 * Math.cos(angle), c[1] + 250 * Math.sin(angle)]);
+        else if (kind === 'circle') tools.circle(c, between(15, 45));
+        else tools.polygon([0, 1, 2, 3].map(i => [c[0] + between(25, 55) * Math.cos(angle + i * 1.57), c[1] + between(25, 55) * Math.sin(angle + i * 1.57)]));
+      } catch { continue; }
+      ok = objects.length > count && /is two pieces now/.test(tools.reports.at(-1) ?? '');
+    }
+    assert.ok(ok, `scene ${seed} is sliced`);
+    random();
+    if (random() < .2) throw new Error('a scene with a piece moved a hair is not one of these');
+    enlarged(objects, SIZE);
+    for (const o of objects) if (isSDF(o) && o.userData.sdf.operation === 'union') o.userData.sdf.blend *= SIZE;
+    return objects;
+  });
+}
+
+test('a later solid left with a corner within 0.005 mm of the one before it is written first instead, and no corner of one lies near another', async () => {
+  const objects = reviewerScene(503), both = await exportedSTL(objects), triangles = stlTriangles(both.stl);
+  assert.equal(both.told.solids, 2);
+  // Read as a slicer that joins corners within 0.005 mm reads it: as many objects as read exactly (the file comes apart).
+  assert.equal(shellsOf(triangles, .005).length, shellsOf(triangles).length, 'no corner of one solid within 0.005 mm of the other\'s');
+  assert.deepEqual(both.told.near ?? [], [], 'none is left near');
+  assert.deepEqual(both.told.lost ?? [], []);
+});
+
+test('a placement that leaves corners near or turns triangles counts as lost however Mesh Master judges it, and the line says which', async () => {
+  const { solidsInOrder } = await load('solids-apart');
+  // Three solids told apart by their first number (the guard hands the set-back copies).
+  const [a, b, c] = [1, 2, 3].map(n => new Float32Array([n, 0, 0, 0, 1, 0, 0, 0, 1]));
+  const is = (triangles, solid) => triangles[0] === solid[0];
+  const apart = { corners: 3, coincided: 1, moved: 1, farthest: .01, near: 0, turned: 0 };
+  // A stand-in set-back that leaves `b` near `a` when it follows it; Mesh Master passes everything.
+  const near = solidsInOrder([a, b], () => true, (earlier, triangles) => ({ ...apart, near: is(triangles, b) && earlier.some(e => is(e, a)) ? 1 : 0 }));
+  assert.deepEqual([near.order, near.lost, near.near], [[1, 0], [], []], 'the solid left near is written first');
+  // One that turns triangles of `c` when it follows `a`.
+  const turned = solidsInOrder([a, c], () => true, (earlier, triangles) => ({ ...apart, turned: is(triangles, c) && earlier.some(e => is(e, a)) ? 1 : 0 }));
+  assert.deepEqual([turned.order, turned.lost, turned.near], [[1, 0], [], []], 'the solid whose triangles turned is written first');
+  const stuck = solidsInOrder([a, b], () => true, (earlier, triangles) => ({ corners: 3, coincided: 1, moved: 1, farthest: .01, near: 1, turned: 0 }));
+  assert.deepEqual([stuck.order, stuck.near, stuck.lost], [[0, 1], [1], []], 'where every order leaves one near, the order given is kept and the solid named as near');
+  assert.equal(slicedExportNote({ solids: 2, joined: 0, parts: new Map(), names: new Map([[2, 'Ball · other side']]), near: [2], lost: [] }),
+    ' · 2 sliced pieces written as 2 separate solids, set 0.01 mm apart at the cut · Ball · other side still lies within 0.005 mm of the piece written before it, so a slicer may join them there: select it and export it alone');
 });

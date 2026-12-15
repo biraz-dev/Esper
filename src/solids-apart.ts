@@ -14,6 +14,8 @@
 // sliver), where the piece exported alone passes it. So the solids are put in
 // order (solidsInOrder): where one is judged worse as written than alone, the
 // solids are tried in another order, and the order that loses fewest is kept.
+// So is a set-back that leaves a corner within reach of the solid before it,
+// or turns triangles over, whatever Mesh Master's cleaning makes of it.
 
 import { meshMasterPasses } from './master-verdict';
 
@@ -283,8 +285,10 @@ export function setSolidApart(earlier: readonly Float32Array[], triangles: Float
  * (places in the list given) in the order they are written; `placed`, each
  * one's triangles as written (the first exactly as given, each later one set
  * back from those before it); `moved`, whether each was moved at all; `lost`,
- * the solids Mesh Master passes alone and fails as written, in the order kept. */
-export type SolidsInOrder = { order: number[]; placed: Float32Array[]; moved: boolean[]; lost: number[] };
+ * the solids Mesh Master passes alone and fails as written, or whose set-back
+ * turned triangles over; `near`, those that keep a corner within SOLIDS_NEAR
+ * of a solid before them (a slicer may join them there); in the order kept. */
+export type SolidsInOrder = { order: number[]; placed: Float32Array[]; moved: boolean[]; lost: number[]; near: number[] };
 
 // The bits of a list of numbers, folded: placements of one solid told apart without keeping each.
 function fold(triangles: Float32Array) {
@@ -301,21 +305,28 @@ function fold(triangles: Float32Array) {
  * solid that `passes` alone fails as written: then each such solid is tried
  * first, the others following in the order they had, and the order with
  * fewest such solids is kept (the earlier on a tie), again until none is lost
- * or no move loses fewer. `passes`: Mesh Master's verdict (master-verdict.ts),
- * asked only of a solid that moved, and of a solid alone only where it fails
- * as written.
+ * or no move loses fewer. A solid whose set-back turned triangles over is
+ * lost whatever the verdict, and one left with a corner near a solid before
+ * it counts as one lost too (`near`). `passes`: Mesh Master's verdict
+ * (master-verdict.ts), asked only of a solid that moved and is otherwise
+ * whole, and of a solid alone only where it fails as written. `setApart`:
+ * the set-back (setSolidApart; a test's stand-in).
  */
-export function solidsInOrder(alone: readonly Float32Array[], passes: (triangles: Float32Array) => boolean = meshMasterPasses): SolidsInOrder {
+export function solidsInOrder(alone: readonly Float32Array[], passes: (triangles: Float32Array) => boolean = meshMasterPasses,
+  setApart: (earlier: readonly Float32Array[], triangles: Float32Array) => SetApart = setSolidApart): SolidsInOrder {
   const aloneVerdict: (boolean | undefined)[] = [], written = alone.map(() => new Map<string, boolean>());
   const place = (order: number[]) => {
-    const placed: Float32Array[] = [], moved: boolean[] = [], before: Float32Array[] = [], lost: number[] = [];
+    const placed: Float32Array[] = [], moved: boolean[] = [], before: Float32Array[] = [], lost: number[] = [], near: number[] = [];
     for (const k of order) {
-      let triangles = alone[k], wasMoved = false;
+      let triangles = alone[k], wasMoved = false, turned = false;
       if (before.length) {
-        const copy = alone[k].slice();
-        if (setSolidApart(before, copy).moved) { triangles = copy; wasMoved = true; }
+        const copy = alone[k].slice(), said = setApart(before, copy);
+        if (said.moved) { triangles = copy; wasMoved = true; }
+        if (said.near) near.push(k);
+        turned = said.turned > 0;
       }
       before.push(triangles); placed[k] = triangles; moved[k] = wasMoved;
+      if (turned) { lost.push(k); continue; }
       if (!wasMoved) continue;
       // (A solid set back the same way twice is judged once.)
       const key = fold(triangles);
@@ -324,14 +335,15 @@ export function solidsInOrder(alone: readonly Float32Array[], passes: (triangles
       if (now) continue;
       if ((aloneVerdict[k] ??= passes(alone[k]))) lost.push(k);
     }
-    return { order, placed, moved, lost };
+    return { order, placed, moved, lost, near };
   };
+  const losses = (placing: SolidsInOrder) => placing.lost.length + placing.near.filter(k => !placing.lost.includes(k)).length;
   let kept = place(alone.map((_, k) => k));
-  while (kept.lost.length) {
+  while (losses(kept)) {
     let better: SolidsInOrder | null = null;
-    for (const k of kept.lost) {
+    for (const k of [...new Set([...kept.lost, ...kept.near])]) {
       const tried = place([k, ...kept.order.filter(j => j !== k)]);
-      if (tried.lost.length < (better ?? kept).lost.length) better = tried;
+      if (losses(tried) < losses(better ?? kept)) better = tried;
     }
     if (!better) break;
     kept = better;

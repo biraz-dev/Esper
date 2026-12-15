@@ -8,7 +8,7 @@ import { isLocator } from './locator';
 import { isModifier } from './modifier-objects';
 import { isObjectHidden } from './object-visibility';
 import { panelRefusal } from './panel-refusal';
-import { SOLIDS_BACK } from './solids-apart';
+import { SOLIDS_BACK, SOLIDS_NEAR } from './solids-apart';
 
 /**
  * What Export STL writes for a selection: each selected object, and for a
@@ -43,15 +43,18 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
  * `names`, each solid's piece as the Scene list names it. From the writer
  * (stl.ts SolidsWritten): `order`, the solids in the order written; `lost`,
  * those Mesh Master passes alone and fails as written. */
-export type SlicedExport = { solids: number; joined: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[] };
+export type SlicedExport = { solids: number; joined: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[]; near?: number[] };
 export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map(), names: new Map() });
 /** What the export line adds for sliced pieces written together (nothing where there are none). */
 export function slicedExportNote(told: SlicedExport | undefined): string {
   if (!told) return '';
-  const lost = (told.lost ?? []).map(number => told.names?.get(number) ?? `piece ${number}`);
-  const named = lost.length > 1 ? `${lost.slice(0, -1).join(', ')} and ${lost[lost.length - 1]}` : lost[0];
+  const names = (numbers: number[] | undefined) => (numbers ?? []).map(number => told.names?.get(number) ?? `piece ${number}`);
+  const listed = (pieces: string[]) => pieces.length > 1 ? `${pieces.slice(0, -1).join(', ')} and ${pieces[pieces.length - 1]}` : pieces[0];
+  const lost = names(told.lost), named = listed(lost);
+  const near = names(told.near?.filter(number => !told.lost?.includes(number))), nearNamed = listed(near);
   return `${told.solids ? ` · ${told.solids} sliced pieces written as ${told.solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
     lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check as written here, though ${lost.length > 1 ? 'each passes' : 'it passes'} alone: select ${lost.length > 1 ? 'each' : 'it'} and export it alone` : ''}${
+    near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there: select ${near.length > 1 ? 'each' : 'it'} and export it alone` : ''}${
     told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}`;
 }
 
