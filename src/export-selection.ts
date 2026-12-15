@@ -69,13 +69,17 @@ export function slicedExportNote(told: SlicedExport | undefined): string {
   const names = (numbers: number[] | undefined) => (numbers ?? []).map(number => told.names?.get(number) ?? `piece ${number}`);
   const listed = (pieces: string[]) => pieces.length > 1 ? `${pieces.slice(0, -1).join(', ')} and ${pieces[pieces.length - 1]}` : pieces[0];
   const lost = names(told.lost), named = listed(lost);
+  // What exporting such a piece by itself gives: a file of it alone, meshed without the other pieces' shapes, so where
+  // it blends with another shape it can come out a little otherwise than in this file (each part's job here holds the
+  // whole form, and a fillet takes the largest Blend folded before it).
+  const alone = (count: number) => `; for a file of ${count > 1 ? 'each' : 'it'} alone, select ${count > 1 ? 'each' : 'it'} and export it: it is meshed without the other pieces, so where it blends with another shape it can come out a little different; check it in Mesh Master`;
   const near = names(told.near?.filter(number => !told.lost?.includes(number))), nearNamed = listed(near);
   // (The solids written: a piece whose side of the cut holds nothing is left out of the file. Before the writer has
   // told, the pieces parted.)
   const solids = told.order?.length ?? told.solids;
   return `${solids > 1 ? ` · ${solids} sliced pieces written as ${solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
-    lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check as written here, though ${lost.length > 1 ? 'each passes' : 'it passes'} alone: select ${lost.length > 1 ? 'each' : 'it'} and export it alone` : ''}${
-    near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there: select ${near.length > 1 ? 'each' : 'it'} and export it alone` : ''}${
+    lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check in this file, though ${lost.length > 1 ? 'each passes' : 'it passes'} before being set apart at the cut${alone(lost.length)}` : ''}${
+    near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there${alone(near.length)}` : ''}${
     told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}${
     told.whole ? ` · Sliced pieces whose cut could not be followed are written as one solid, as drawn` : ''}${
     told.unclosed ? ` · Sliced pieces that would not close as separate solids are written as one solid, as drawn` : ''}`;
@@ -182,7 +186,8 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
       const partOf = new Map<THREE.Mesh, number>(entries.map(entry => [entry.mesh, 0]));
       pieces.forEach((part, k) => {
         const number = ++told.solids;
-        told.names?.set(number, pieceName(part[0]));
+        // (Named after a shape of the piece itself: the part's first shape by id can be one that joins it alone, a handle.)
+        told.names?.set(number, pieceName(split[k].find(entry => sdfPiecePaths(entry.groups).length)?.mesh ?? part[0]));
         for (const model of part) partOf.set(model, k);
       });
       const first = told.solids - pieces.length + 1;
