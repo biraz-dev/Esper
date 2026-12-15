@@ -9,7 +9,7 @@ import { markRepairedGeometry } from './mesh-repair-source';
 import { isLocator } from './locator';
 import { sourceGeometry, createModifiers } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, slicedSolidCount, type SlicedExport } from './export-selection';
+import { closingAgain, exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, slicedSolidCount, type SlicedExport } from './export-selection';
 import { setWireDisplay } from './wire-display';
 import { type SDFMeshing, isSDF, meshSDFAsync } from './sdf';
 import { MAX_VOLUME_MEMORY_MB, type VolumeMetrics } from './volume-types';
@@ -245,7 +245,14 @@ export function createFiles(deps: FilesDeps) {
       surfaces.forEach(geometry => geometry.dispose());
     }
     // (The writer tells which order it wrote the solids in, and any still lost: the export line names those.)
-    return meshWorker.stl(parts, MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
+    const file = await meshWorker.stl(parts, MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
+    // A file that is not closed never leaves Esper: where a solid of a parted form is not closed, the export is
+    // written again with that form as one solid, as drawn, and `told` says what that one did.
+    const again = told && closingAgain(told);
+    if (!told || !again) return file;
+    const written = await selectionSTL(chosen, meshing, spared, again);
+    Object.assign(told, { whole: undefined, order: undefined, lost: undefined, near: undefined, open: undefined }, again);
+    return written;
   }
   // How many solids Export STL would write the sliced pieces of `chosen` as (none parted: 0), worked out as the
   // export works it out but with nothing meshed. Mesh Master and the Hollower ask before they mesh: they take one

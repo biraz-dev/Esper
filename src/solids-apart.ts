@@ -63,6 +63,32 @@ function meshOf(triangles: Float32Array) {
 }
 type Mesh = ReturnType<typeof meshOf>;
 
+/** Whether triangles (nine numbers each) are closed as a printing slicer
+ * reads them: corners with exactly the same numbers are one vertex, and every
+ * edge between two vertices is walked once each way. */
+export function isClosed(triangles: Float32Array): boolean {
+  const { vertexOf, count, faces } = meshOf(triangles);
+  if (!faces) return true;
+  // Each directed edge as one number (a vertex count stays far below 2^26).
+  const edges = new Float64Array(faces * 3);
+  for (let face = 0; face < faces; face++) for (let k = 0; k < 3; k++) {
+    edges[face * 3 + k] = vertexOf[face * 3 + k] * count + vertexOf[face * 3 + (k + 1) % 3];
+  }
+  edges.sort();
+  const times = (key: number) => {
+    let low = 0, high = edges.length;
+    while (low < high) { const mid = (low + high) >> 1; if (edges[mid] < key) low = mid + 1; else high = mid; }
+    let n = 0; while (low + n < edges.length && edges[low + n] === key) n++;
+    return n;
+  };
+  for (let i = 0; i < edges.length; i++) {
+    if (i + 1 < edges.length && edges[i + 1] === edges[i]) return false;
+    const a = Math.floor(edges[i] / count), b = edges[i] - a * count;
+    if (times(b * count + a) !== 1) return false;
+  }
+  return true;
+}
+
 // A face's normal into `out` at `at` (unit; nothing for a face with no
 // area). Returns how wide the face is for its length: twice its area over
 // its longest side squared (a sliver: next to nothing).

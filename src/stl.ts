@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { cleanSDFSTL, type STLFaceRange } from './stl-cleanup';
-import { solidsInOrder } from './solids-apart';
+import { isClosed, solidsInOrder } from './solids-apart';
 import { tooManyTriangles, VOLUME_TRIANGLE_LIMIT } from './volume-types';
 
 /** A binary STL of the most triangles taken is 96 MiB of this. */
@@ -116,8 +116,10 @@ export function stlSurfaces(objects: THREE.Mesh[], memoryLimitMB = 128, solidOf?
  * `order`, their numbers in the order the file holds them; `lost`, those Mesh
  * Master passes alone and fails as written, or with triangles turned over;
  * `near`, those left with a corner within reach of a solid before them (none,
- * where the order mends them). */
-export type SolidsWritten = { order?: number[]; lost?: number[]; near?: number[] };
+ * where the order mends them); `open`, those that are not closed as a printing
+ * slicer reads them (each by itself, before any set-back: the page then writes
+ * their forms again as one solid, as drawn; main-files.ts selectionSTL). */
+export type SolidsWritten = { order?: number[]; lost?: number[]; near?: number[]; open?: number[] };
 
 /** A binary STL of `surfaces` (stlSurfaces): STLExporter's, generated
  * surfaces then cleaned (stl-cleanup.ts). On any thread with the geometry
@@ -150,6 +152,7 @@ export function writeSTL(surfaces: STLSurface[], memoryLimitMB = 128, written?: 
     if (written) {
       written.order = kept.order.map(k => solids[k].number);
       written.lost = kept.lost.map(k => solids[k].number); written.near = kept.near.map(k => solids[k].number);
+      written.open = solids.flatMap(({ number }, k) => isClosed(alone[k]) ? [] : [number]);
     }
   } else files.push(writeTogether(surfaces, memoryLimitMB));
   const count = files.reduce((sum, file) => sum + file.getUint32(80, true), 0);

@@ -12,7 +12,7 @@ const { executeSDFJob } = await load('sdf-job-executor');
 const { executeVolumeJob } = await load('volume');
 const { instantiateVolumeKernel } = await load('volume-wasi');
 const { createVolumeKernel } = await load('volume-kernel');
-const { exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedSolidCount } = await load('export-selection');
+const { exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedSolidCount, closingAgain } = await load('export-selection');
 const { prepareDecimation } = await load('mesh-master');
 const { isObjectHidden } = await load('object-visibility');
 const { createModifiers } = await load('modifiers');
@@ -31,15 +31,16 @@ const nano = async () => kernel ??= createVolumeKernel(await instantiateVolumeKe
  * Returns the file, what the export line would say of sliced pieces (`told`) and the mesher's jobs; with `surfaces`,
  * also the surfaces as the writer is handed them, before it cleans them: each one's triangles in the world (nine numbers
  * each) and its solid (0: none); with `alone`, each solid's file as the writer makes it by itself, before it sets any
- * back (by its number). */
-export async function exportedSTL(objects, chosen = [], { resolution = 1, apart = true, surfaces: handed = false, alone: byItself = false } = {}) {
+ * back (by its number). Where a solid written is not closed, the export is made again with its form as one solid, as
+ * drawn, as the page does (src/main-files.ts selectionSTL), and that one is returned. */
+export async function exportedSTL(objects, chosen = [], { resolution = 1, apart = true, surfaces: handed = false, alone: byItself = false, told: given } = {}) {
   const jobs = [], volumes = await nano();
   const runner = { async run(job) { jobs.push(job); return needsVolumeCPU(job) ? executeVolumeJob(wasm, volumes, job) : executeSDFJob(wasm, job); } };
   const meshes = exportObjects(chosen, objects), sources = exportSDFSources(meshes, objects, isSDF);
   // (The cutters main.ts hands Export: cutters and the shapes of a cutting group, less the hidden ones.)
   const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
   const cutters = models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || held.has(mesh)) && !isObjectHidden(mesh, objects));
-  const told = apart ? slicedExport?.() ?? { solids: 0, joined: 0, parts: new Map() } : undefined;
+  const told = apart ? given ?? slicedExport?.() ?? { solids: 0, joined: 0, parts: new Map() } : undefined;
   const surfaces = await meshExportSDFs(meshes, sources, cutters.filter(mesh => !sources.includes(mesh)), cutters, objects,
     made => meshSDFAsync(made, { resolution, decimation: 0 }, undefined, runner, false, 'export', 'export', objects, 0, true), told);
   const proxies = objects.map(object => {
@@ -55,6 +56,11 @@ export async function exportedSTL(objects, chosen = [], { resolution = 1, apart 
     const alone = byItself && told?.solids ? new Map([...new Set(written.flatMap(surface => surface.solid ? [surface.solid] : []))].map(number =>
       [number, stlTriangles(writeSTL(written.filter(surface => surface.solid === number).map(({ solid, ...surface }) => surface), MAX_VOLUME_MEMORY_MB))])) : undefined;
     const stl = writeSTL(written, MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
+    const again = told && closingAgain?.(told);
+    if (again) {
+      const made = await exportedSTL(objects, chosen, { resolution, apart, surfaces: handed, alone: byItself, told: again });
+      return { ...made, jobs: [...jobs, ...made.jobs] };
+    }
     return { stl, told, jobs, ...(inWorld ? { surfaces: inWorld } : {}), ...(alone ? { alone } : {}) };
   } finally {
     proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();

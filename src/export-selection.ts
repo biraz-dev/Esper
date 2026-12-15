@@ -46,9 +46,21 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
  * for the writer, each such solid's shapes by id (solids numbered from 1);
  * `names`, each solid's piece as the Scene list names it. From the writer
  * (stl.ts SolidsWritten): `order`, the solids in the order written; `lost`,
- * those Mesh Master passes alone and fails as written. */
-export type SlicedExport = { solids: number; joined: number; whole?: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[]; near?: number[] };
+ * those Mesh Master passes alone and fails as written; `open`, those not
+ * closed. Asked of an export: `closing`, shapes (by id) whose forms are
+ * written as one solid, as drawn, as a solid of theirs was not closed when
+ * parted (main-files.ts selectionSTL); `unclosed`, how many forms were. */
+export type SlicedExport = { solids: number; joined: number; whole?: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[]; near?: number[];
+  open?: number[]; closing?: Set<string>; unclosed?: number };
 export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map(), names: new Map() });
+/** What to ask of an export again after `told` wrote solids that are not closed (null: none): the forms that hold
+ * them, as one solid each, as drawn. */
+export function closingAgain(told: SlicedExport): SlicedExport | null {
+  if (!told.open?.length) return null;
+  const closing = new Set<string>(told.closing);
+  for (const [id, number] of told.parts) if (told.open.includes(number)) closing.add(id);
+  return { ...slicedExport(), closing };
+}
 /** What the export line adds for sliced pieces written together (nothing where there are none). */
 export function slicedExportNote(told: SlicedExport | undefined): string {
   if (!told) return '';
@@ -60,7 +72,8 @@ export function slicedExportNote(told: SlicedExport | undefined): string {
     lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check as written here, though ${lost.length > 1 ? 'each passes' : 'it passes'} alone: select ${lost.length > 1 ? 'each' : 'it'} and export it alone` : ''}${
     near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there: select ${near.length > 1 ? 'each' : 'it'} and export it alone` : ''}${
     told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}${
-    told.whole ? ` · Sliced pieces whose cut could not be followed are written as one solid, as drawn` : ''}`;
+    told.whole ? ` · Sliced pieces whose cut could not be followed are written as one solid, as drawn` : ''}${
+    told.unclosed ? ` · Sliced pieces that would not close as separate solids are written as one solid, as drawn` : ''}`;
 }
 
 /** What Mesh Master and the Hollower say when the pieces of a Slice are handed to them together (`count`: how many
@@ -157,6 +170,8 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
         .filter(part => part.length && members.has(part[0].mesh));
       const pieces = split.map(part => part.map(entry => entry.mesh));
       if (pieces.length < 2 || shown.some(models => pieces.filter(part => part.some(model => models.has(model))).length > 1)) continue;
+      // (A form a solid of which was not closed when parted: one solid, as drawn.)
+      if (told.closing && [...members].some(model => told.closing!.has(model.uuid))) { told.unclosed = (told.unclosed ?? 0) + 1; continue; }
       const sides = sidesOf(split, entries, objects, cutters);
       if (!sides) { told.whole = (told.whole ?? 0) + 1; continue; }
       const partOf = new Map<THREE.Mesh, number>(entries.map(entry => [entry.mesh, 0]));
