@@ -88,7 +88,10 @@ for (const [label, handles] of Object.entries(CASES)) {
       assert.equal(shells.length, 2, `seed ${seed}: the file holds two shells`);
       for (const faces of shells) assert.equal(openEdges(taken(written, faces)), 0, `seed ${seed}: each solid is closed`);
       const off = (volumeOf(written) - volumeOf(drawn)) / volumeOf(drawn);
-      // (The set-back takes a film 0.01 to 0.03 mm thick off the later solid's cut face, an 80 mm ball's: up to 0.04%.)
+      // (The set-back takes a film 0.01 mm thick off the later solid's cut face, up to 0.03 mm at a corner of the cut, and
+      // a narrow ring where its rim corners slide along the ball's surface: measured here (15 December), 60 to 79 mm³ over
+      // a cut of 4,970 mm², a film 0.012 to 0.016 mm thick, 0.020 to 0.028% of the volume; no bevel is left along the rim
+      // (docs/slice-pieces-apart.md). The bound allows a film of about 0.02 mm.)
       assert.ok(off <= 0 && off > -4e-4, `seed ${seed}: the volume written is the volume drawn, less the film at the cut (${(off * 100).toFixed(3)}% off)`);
       const handed = asked.surfaces, whole = plain.surfaces;
       const distance = fromCut(objects), theirs = awayFromCut(joined(whole.map(surface => surface.triangles)), distance, 4);
