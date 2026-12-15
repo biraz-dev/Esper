@@ -1,4 +1,5 @@
 import { prepareDecimation, stepFor, type Decimation } from './mesh-master';
+import { renewGeometryCore } from './geometry-core';
 import { printCheck, type PrintReport } from './print-check';
 
 // How Mesh Master takes triangles and judges them on opening, in one place: its worker prepares them
@@ -43,11 +44,24 @@ export function meshMasterPasses(positions: Float32Array): boolean {
   // (Not the check of the triangles as they came, which prepareAsMeshMaster makes first: it tells only whether they are
   // inside out, and so refused, and the check of the cleaned mesh tells that too, as cleaning keeps every shell facing as
   // it faced. A sixth of the time.)
+  // A trap (the module out of memory, say) is a refusal, as Mesh Master's panel shows it, but it leaves the module as
+  // the stop found it: what comes after (the rest of the export, and later ones) goes on with a fresh copy of it, as
+  // Mesh Master's own worker is replaced when its panel closes.
   let decimation: Decimation;
-  try { decimation = prepareDecimation(positions, null, 10, false); } catch { return false; }
+  try { decimation = prepareDecimation(positions, null, 10, false); } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) renewGeometryCore();
+    return false;
+  }
+  let passes: boolean;
   try {
     const step = stepFor(decimation.counts, decimation.base, decimation.counts[decimation.base]);
     const { positions: cleaned, index } = decimation.mesh(step);
-    return printCheck(cleaned, index, 1, decimation.tolerance).passes;
-  } finally { decimation.release(); }
+    passes = printCheck(cleaned, index, 1, decimation.tolerance).passes;
+  } catch (error) {
+    // (After a trap the stopped module is let go, and what it held with it.)
+    if (!(error instanceof WebAssembly.RuntimeError)) { decimation.release(); throw error; }
+    renewGeometryCore(); return false;
+  }
+  decimation.release();
+  return passes;
 }
