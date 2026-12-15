@@ -26,6 +26,10 @@ import { load } from './load-typescript.mjs';
 //   The 21 scenes with a Line slice moved, and no other.)
 //   (And again for the cut tools' grouping mended (cut-grouping.test.mjs): a second Slice across both pieces of a
 //   first that cut several shapes takes the first's pieces in whole. Scenes 10 and 39 moved, and no other.)
+//   (And again, on 15 December, for the outgoing build of scene 5 alone: sharpening there drops fins (two triangles on
+//   the same three corners, facing opposite ways) as a converted mesh's export does, rust/src/sharp.rs `drop_fins`.
+//   Its build held one, so it was not closed; the new build is the old one less those two triangles, every other
+//   triangle the same bits. No other pin moved.)
 // - The flag reaches the mesher by every way a job can take: built at once, built in parts by helpers (each helper has
 //   to be told: the care changes the mesher's own triangles, not only their sharpening), and inside the helper
 //   workers' job.

@@ -116,7 +116,9 @@ pub(crate) struct Options<'a> {
     /// face they share, inside the form. A zero is then searched by sign
     /// alone, to where inside ends for good (`zero`), and a normal reads
     /// its outward side (`normal_at`); otherwise vertices beside the cut
-    /// line are moved onto that face, into the form.
+    /// line are moved onto that face, into the form. Fins are dropped too
+    /// (`drop_fins`), as for `export`: a side of the cut that Export STL
+    /// meshes alone (src/export-selection.ts) has a crease along its rim.
     pub(crate) apart: bool,
 }
 
@@ -2936,7 +2938,10 @@ fn sharpened_holding(
             live[i as usize].2 = true;
         }
     }
-    if export {
+    // (A form that holds a Slice's pieces, meshed to leave Esper, drops them
+    // too: the cut one side of it keeps makes a crease along the rim.)
+    let fins = export || apart;
+    if fins {
         drop_fins(&mut live, &positions);
     }
     // Each region triangle's corners as the mesher made them.
@@ -2986,8 +2991,9 @@ fn sharpened_holding(
     }
     output.extend_from_slice(&soup[kept * FLOATS..count * FLOATS]);
     for &(tri, owner, _, alive) in &live[first_added..] {
-        // (Only `drop_fins` drops one: none without `Options::export`.)
-        if export && !alive {
+        // (Only `drop_fins` drops one: none without `Options::export` or
+        // `Options::apart`.)
+        if fins && !alive {
             continue;
         }
         write(

@@ -183,14 +183,18 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
           const more = await mesh([...models.filter(model => form.members.has(model) || !solids.has(model)), ...keeping]);
           // Another part's shape's triangles here (on the cut, where the pieces tie) are given to a shape of this part
           // that stands exactly where that shape stands, so that they keep their very corners (a Slice's pieces are
-          // copies of one another, in one place); failing one, to this part's piece, or its first shape.
+          // copies of one another, in one place); failing one, to its copy a hair away (the same kind of shape, turned
+          // and sized alike, moved a hundredth of its size at most: a piece moved a hair), whose corners theirs then
+          // take where they meet (joinedInto); failing that, to this part's piece, or its first shape.
           const foreign = new Map<THREE.Mesh, [THREE.Mesh, THREE.BufferGeometry][]>();
           const piece = part.find(model => typeof model.userData.sliceId === 'string') ?? part[0];
           for (const [model, geometry] of more) {
             if (!form.members.has(model)) { geometry.dispose(); continue; }
             if (form.partOf.get(model) === k) { made.get(model)?.dispose(); made.set(model as T, geometry); continue; }
             model.updateWorldMatrix(true, false);
-            const owner = part.find(mine => { mine.updateWorldMatrix(true, false); return mine.matrixWorld.equals(model.matrixWorld); }) ?? piece;
+            const at = model.matrixWorld.elements, away = (mine: THREE.Mesh) => Math.hypot(...[12, 13, 14].map(i => mine.matrixWorld.elements[i] - at[i]));
+            const copies = part.filter(mine => mine.userData.kind === model.userData.kind && samePlace(mine, model)).sort((a, b) => away(a) - away(b));
+            const owner = part.find(mine => { mine.updateWorldMatrix(true, false); return mine.matrixWorld.equals(model.matrixWorld); }) ?? copies[0] ?? piece;
             foreign.set(owner, [...(foreign.get(owner) ?? []), [model, geometry]]);
           }
           for (const [owner, theirs] of foreign) {
@@ -305,9 +309,18 @@ function sideCutter(side: Side): THREE.Mesh {
   return made;
 }
 
+/** How far a corner brought through another frame is joined to one already there (see joinedInto): two to the power of
+ * the largest coordinate's exponent less this, sixteen times the reach of the writer's weld (rust/src/stl.rs). */
+const SNAP = 18;
+
 /** `own` (the owner's triangles) with `foreign` triangles (other shapes' of the same solid) brought into the owner's
  * space: one surface, its corners shared as each part shared them (the writer's clean-up keeps shared corners
- * together). Shapes standing exactly where the owner stands are taken as they are. */
+ * together). Shapes standing exactly where the owner stands are taken as they are. A shape standing elsewhere (a copy
+ * a hair away, or another shape) has its corners brought through two frames, which can leave a corner the mesher shared
+ * with the owner's surface a few units in the last place away from the owner's own (3e-5 mm on a 120 mm form, bent by a
+ * Field): more than the writer welds within (two units in the last place of a solid's largest coordinate), and the seam
+ * stayed open. Such a corner takes the very corner already here that lies within `SNAP` of it, sixteen times the
+ * writer's weld. */
 function joinedInto(owner: THREE.Mesh, own: THREE.BufferGeometry | undefined, foreign: [THREE.Mesh, THREE.BufferGeometry][]): THREE.BufferGeometry {
   owner.updateWorldMatrix(true, false);
   const back = owner.matrixWorld.clone().invert(), parts = ([...(own ? [[owner, own]] : []), ...foreign] as [THREE.Mesh, THREE.BufferGeometry][])
@@ -316,6 +329,31 @@ function joinedInto(owner: THREE.Mesh, own: THREE.BufferGeometry | undefined, fo
   const indices = parts.reduce((sum, [, geometry]) => sum + (geometry.index?.count ?? geometry.getAttribute('position').count), 0);
   const positions = new Float32Array(corners * 3), normals = new Float32Array(corners * 3), index = new Uint32Array(indices);
   const point = new THREE.Vector3(), normal = new THREE.Vector3();
+  // The reach of a snap, in the owner's space: SNAP of the largest coordinate in the world, by the owner's largest scale.
+  // (None where every shape stands where the owner stands: nothing goes through another frame.)
+  const elsewhere = parts.some(([model]) => { model.updateWorldMatrix(true, false); return model !== owner && !model.matrixWorld.equals(owner.matrixWorld); });
+  let largest = 0;
+  if (elsewhere) for (const [model, geometry] of parts) {
+    const position = geometry.getAttribute('position');
+    model.updateWorldMatrix(true, false);
+    for (let v = 0; v < position.count; v++) {
+      point.fromBufferAttribute(position, v).applyMatrix4(model.matrixWorld);
+      largest = Math.max(largest, Math.abs(point.x), Math.abs(point.y), Math.abs(point.z));
+    }
+  }
+  const reach = largest > 0 ? 2 ** (Math.floor(Math.log2(largest)) - SNAP) / owner.matrixWorld.getMaxScaleOnAxis() : 0;
+  const placed = new Map<string, number[]>(), cell = (value: number) => Math.floor(value / reach);
+  const snapped = (x: number, y: number, z: number) => {
+    let best = -1, nearest = reach;
+    const cx = cell(x), cy = cell(y), cz = cell(z);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      for (const corner of placed.get(`${cx + dx},${cy + dy},${cz + dz}`) ?? []) {
+        const far = Math.hypot(positions[corner * 3] - x, positions[corner * 3 + 1] - y, positions[corner * 3 + 2] - z);
+        if (far <= nearest) { nearest = far; best = corner; }
+      }
+    }
+    return best;
+  };
   let first = 0, at = 0;
   for (const [model, geometry] of parts) {
     const position = geometry.getAttribute('position'), turned = geometry.getAttribute('normal'), given = geometry.index;
@@ -324,7 +362,12 @@ function joinedInto(owner: THREE.Mesh, own: THREE.BufferGeometry | undefined, fo
     const facing = to && new THREE.Matrix3().getNormalMatrix(to), mirrored = !!to && to.determinant() < 0;
     for (let v = 0; v < position.count; v++) {
       point.fromBufferAttribute(position, v); if (to) point.applyMatrix4(to);
-      positions.set([point.x, point.y, point.z], (first + v) * 3);
+      const twin = to && reach > 0 ? snapped(point.x, point.y, point.z) : -1;
+      positions.set(twin < 0 ? [point.x, point.y, point.z] : positions.subarray(twin * 3, twin * 3 + 3), (first + v) * 3);
+      if (reach > 0) {
+        const key = `${cell(positions[(first + v) * 3])},${cell(positions[(first + v) * 3 + 1])},${cell(positions[(first + v) * 3 + 2])}`;
+        const list = placed.get(key); if (list) list.push(first + v); else placed.set(key, [first + v]);
+      }
       if (turned) { normal.fromBufferAttribute(turned, v); if (facing) normal.applyMatrix3(facing).normalize(); normals.set([normal.x, normal.y, normal.z], (first + v) * 3); }
     }
     const n = given?.count ?? position.count;
