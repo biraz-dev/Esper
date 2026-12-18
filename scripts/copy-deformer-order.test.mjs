@@ -25,7 +25,7 @@ const { isLocator, createLocatorGeometry } = await load('locator');
 const { relinkCopies, leaveIsolationBehind } = await load('object-copies');
 const { cutSolidReaches, screenCutBox } = await load('screen-cut');
 const { configureAffineBounds } = await load('affine-bounds');
-const { deformers } = await load('sdf-deformation');
+const { deformers, bendTargets } = await load('sdf-deformation');
 const { volumeFieldAt } = await load('volume');
 const { instantiateVolumeKernel } = await load('volume-wasi');
 const { createVolumeKernel } = await load('volume-kernel');
@@ -214,7 +214,7 @@ function slicePage(objects) {
   const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, .1, 100);
   camera.position.set(0, 0, 10); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const viewport = { width: 800, height: 600 }, pixel = (x, y) => new THREE.Vector2((x + 4) / 8 * viewport.width, (3 - y) / 6 * viewport.height);
-  const dependencies = { ...placing(objects), THREE, wasm, ...sliceModule, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutSolidReaches,
+  const dependencies = { ...placing(objects), THREE, wasm, ...sliceModule, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutSolidReaches, bendTargets,
     report: message => reports.push(message), shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     document: { querySelector: button }, createScreenCut: given => { options = given; return tool; },
     view: { camera, setNavigationEnabled() {} }, sceneBusy: false, hasActiveGesture: () => false, placementActive: () => false, isInteracting: () => false,
@@ -240,7 +240,7 @@ test('a Slice through two balls of a group, the group bent by a Field and one ba
     // Level through both balls: the cutter goes into their group, and the group is copied whole.
     cut([-3, 0], [3, 0]);
     assert.match(reports.at(-1), /^Slice · Set is two pieces now/, reports.at(-1));
-    const piece = objects.find(object => object.name === 'Set · other side'), cutter = objects.find(object => object.name === 'Line cut 1'), twin = objects.find(object => object.name === 'Line cut 1 · other side');
+    const piece = objects.find(object => object.name === 'Set · other side'), cutter = objects.find(object => object.name === 'Line cut 1'), twin = objects.find(object => object.name === 'Line cut 1 · keeps');
     assert.ok(piece && cutter && twin, 'the other side and its cutter are made');
     const copies = objects.filter(object => !originals.includes(object) && object !== cutter);
     const faults = [left, right].filter(ball => bentBy(copyOf(copies, ball), objects) !== bentBy(ball, objects))

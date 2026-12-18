@@ -2,7 +2,7 @@ import MeshWorker from './mesh-worker?worker&inline';
 import { executeMeshTask, type MeshTask, type MeshResult } from './mesh-job';
 import type { MeshData, MeshInput } from './mesh-data';
 import type { MeshRepairReport } from './mesh-repair';
-import type { STLSurface } from './stl';
+import type { SolidsWritten, STLSurface } from './stl';
 import type { MeshFormat } from './mesh-import';
 
 type Reply = { type: 'ready' } | ({ type: 'result'; id: number } & MeshResult) | { type: 'error'; id: number; error: string };
@@ -77,10 +77,12 @@ export function createMeshWorker(report: (message: string) => void = message => 
       return { data: result.data, report: result.report };
     },
     /** Export STL's file of `surfaces` (stl.ts stlSurfaces), written here
-     * rather than on the page; the surfaces move to the worker. */
-    async stl(surfaces: STLSurface[], memoryLimitMB: number): Promise<DataView<ArrayBuffer>> {
+     * rather than on the page; the surfaces move to the worker. `written`
+     * is told what the writer tells of a Slice's solids (stl.ts writeSTL). */
+    async stl(surfaces: STLSurface[], memoryLimitMB: number, written?: SolidsWritten): Promise<DataView<ArrayBuffer>> {
       const result = await run({ kind: 'stl', surfaces, memoryLimitMB });
       if (!('stl' in result)) throw new Error('The mesh worker returned no STL.');
+      if (written && result.written) Object.assign(written, result.written);
       return result.stl;
     },
     cancel,

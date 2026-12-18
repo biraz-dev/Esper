@@ -5,7 +5,7 @@ import { bendTargets } from './sdf-deformation';
 // Copies of clipboard-style entries (each holding `userData.sourceId`, the
 // uuid of the object it copies) point their parents, lattice and field
 // targets, picked instance source and Scatter surface at the copies made with
-// them. A copy whose parent was not copied goes to the scene root, unless
+// them, and are dealt marks of their own where their originals are a Slice's pieces. A copy whose parent was not copied goes to the scene root, unless
 // `keepParentsIn` is given and still holds that parent: a duplicate made in
 // place (Shift+drag) stays beside its original, so a cutter copied inside a
 // group still cuts only there, and a copy under a Symmetry is still mirrored.
@@ -26,6 +26,17 @@ export function relinkCopies<T extends Mesh>(copies: T[], keepParentsIn?: readon
       copy.userData.instanceSourceId = copyOf(copy.userData.instanceSourceId)?.uuid ?? copy.userData.instanceSourceId;
     if (typeof copy.userData.scatter?.targetId === 'string')
       copy.userData.scatter = { ...copy.userData.scatter, targetId: copyOf(copy.userData.scatter.targetId)?.uuid ?? copy.userData.scatter.targetId };
+  }
+  // The pieces of a Slice are marked as belonging together (`sliceId`, main-tools.ts), and never blend with each
+  // other. Copies of them are pieces of their own: those copied together stay apart from each other, and blend with
+  // their originals like any other shape. So each mark among the copies is dealt afresh, one for each: the id of the
+  // first copy that carries it. (A piece copied alone carries a mark nothing else has: an ordinary shape.)
+  const fresh = new Map<string, string>();
+  for (const copy of copies) {
+    const mark: unknown = copy.userData.sliceId;
+    if (typeof mark !== 'string') continue;
+    if (!fresh.has(mark)) fresh.set(mark, copy.uuid);
+    copy.userData.sliceId = fresh.get(mark);
   }
   return entries ? standing(copies, entries, keepParentsIn) : null;
 }

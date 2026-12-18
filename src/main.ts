@@ -1230,7 +1230,7 @@ async function main() {
     getPivotEditor: () => pivotEditor, tools, alignWorkplaneGrid, setGrid, status,
   });
   // Import, Repair, To SDF and Export STL (main-files.ts).
-  const { selectionSTL } = createFiles({
+  const { selectionSTL, slicedSolids } = createFiles({
     isInteracting, workplane, finishDrawing, work, setSceneBusy, status, meshWorker, modelMaterial, getActiveShading: () => activeShading,
     beginEdit: () => history?.begin(), registerObject, commitEdit, frameDisplayed, warmConversion, getSelected: () => selected, report, modifiers,
     tools, selection, sdfDisplayOn: () => sdfDisplayOn(), volumeTextures, objects, sdf, sdfWorker, renderer, cuttingSDFs, nameOf, sceneLength,
@@ -1250,7 +1250,7 @@ async function main() {
   }
   // Bake SDF, and the host given to Mesh Master and the Hollower (main-bake.ts).
   const { cancelBake, meshMaster, hollower, bakeSDFCommand } = createBake({
-    getSelected: () => selected, objects, rootCutters, selectionSTL, cuttersNear, worldBounds, isInteracting, workplane, finishDrawing, setSceneBusy,
+    getSelected: () => selected, objects, rootCutters, selectionSTL, slicedSolids, cuttersNear, worldBounds, isInteracting, workplane, finishDrawing, setSceneBusy,
     modelMaterial, getActiveShading: () => activeShading, groupUnder, beginEdit: () => history?.begin(), registerObject, selection, modifiers,
     updateObjectCount, commitEdit, work, sdfWorker, sdfDisplayOn: () => sdfDisplayOn(), volumeTextures, sdf, renderer, cuttingSDFs, report, module,
     activeMatcap, scene, invalidate,

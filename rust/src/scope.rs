@@ -25,6 +25,24 @@
 //! shell, or of a group holding one, rounds its corner instead (sdf.rs
 //! `round_max`), at most half the wall: a full half-round rim at that limit.
 //! A group's `rim` is that limit.
+//!
+//! The pieces of one Slice (a row read like a shell's, with operation 5) are
+//! a group whose members join with no blend: the lesser of them, and just
+//! inside where two of them both read exactly nothing, so that a sample on
+//! the cut face of two pieces in place lies inside the form as it did before
+//! the Slice. The group is a member of the group around it like any other
+//! and carries the largest blend inside it, so each piece still blends with
+//! every other shape. Where it stands is its own: not at its first member,
+//! as other groups do, but where the piece that was there before the Slice
+//! stands, which its row names by one of that piece's shapes (its scope
+//! number: the shape's place among the operands, from 1). The other side's
+//! shapes have fresh ids and sort anywhere; standing so, the pieces together
+//! fold exactly as the form did before it was sliced, and so does every
+//! group round them. A row that names no shape (0) stands at its first
+//! member. A piece
+//! that holds several shapes and has no cutter, shell or assembly of its own
+//! is kept together by a row with operation 6, a group with no rule but
+//! that: its shapes blend with each other first.
 
 /// The most groups one evaluation tells apart: masks stay exact in an f32.
 pub const MAX_SCOPES: u32 = 24;
@@ -54,26 +72,37 @@ pub struct Group {
     pub cut: Option<(u32, f32)>,
     /// For a shell: its wall.
     pub shell: Option<f32>,
+    /// For the pieces of one Slice: its members join with no blend.
+    pub apart: bool,
     /// With a shell here or among its inner groups: the roundest a smooth
     /// cut of this group may be, half the thinnest of those walls.
     pub rim: Option<f32>,
 }
 
-/// A group of shapes that cuts as one, or a shell (see the module notes).
+/// A group of shapes that cuts as one, a shell, the pieces of one Slice, or
+/// a piece that holds several shapes (see the module notes).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Assembly {
     /// Its members' bit.
     pub bit: u32,
-    /// The bit of the group it cuts, or 0 for everything (0 for a shell).
+    /// The bit of the group it cuts, or 0 for everything (0 for a shell and
+    /// a piece). For a Slice's pieces, where they stand in the fold: one
+    /// more than the index of the first shape of the piece that was there
+    /// before the Slice, or 0 for at their own first shape.
     pub scope: u32,
-    /// 1 subtract, 2 intersect, 3 hard subtract, 4 shell.
+    /// 1 subtract, 2 intersect, 3 hard subtract, 4 shell, 5 the pieces of
+    /// one Slice, 6 a group with no rule of its own.
     pub operation: u32,
-    /// Its blend, or a shell's wall.
+    /// Its blend, or a shell's wall (0 for a Slice's pieces and a piece).
     pub blend: f32,
 }
 
 /// An assembly's operation for a shell.
 pub const SHELL: u32 = 4;
+/// For the pieces of one Slice: a group whose members join with no blend.
+pub const APART: u32 = 5;
+/// For a group with no rule of its own (a piece that holds several shapes).
+pub const PLAIN: u32 = 6;
 
 impl Assembly {
     /// An assembly read from four numbers: bit, scope, operation, blend, its
@@ -90,17 +119,19 @@ impl Assembly {
     pub fn read_normalized(values: &[f64]) -> Option<Self> {
         let [bit, scope, operation, blend] = values.try_into().ok()?;
         let bit_ok = valid(bit) && (bit as u32).is_power_of_two();
-        (bit_ok
-            && valid(scope)
-            && [1., 2., 3., 4.].contains(&operation)
-            && blend >= 0.
-            && (blend as f32).is_finite())
-        .then_some(Self {
-            bit: bit as u32,
-            scope: scope as u32,
-            operation: operation as u32,
-            blend: blend as f32,
-        })
+        // (A Slice's pieces and a piece cut nothing and have no width; the
+        // pieces' scope number is no group but where they stand.)
+        let known = [1., 2., 3., f64::from(SHELL)].contains(&operation)
+            || operation == f64::from(APART) && blend == 0.
+            || operation == f64::from(PLAIN) && scope == 0. && blend == 0.;
+        (bit_ok && valid(scope) && known && blend >= 0. && (blend as f32).is_finite()).then_some(
+            Self {
+                bit: bit as u32,
+                scope: scope as u32,
+                operation: operation as u32,
+                blend: blend as f32,
+            },
+        )
     }
 }
 
@@ -132,7 +163,10 @@ pub fn build(operands: &[(bool, u32)], assemblies: &[Assembly]) -> Option<Tree> 
         .iter()
         .filter(|(additive, scope)| !additive && *scope != 0)
         .map(|&(_, scope)| key(scope))
-        .chain(assemblies.iter().flat_map(|a| [a.bit, a.scope]))
+        .chain(assemblies.iter().flat_map(|a| {
+            // (A Slice's pieces name no group they cut within.)
+            [a.bit, if a.operation == APART { 0 } else { a.scope }]
+        }))
         .filter(|&bit| bit != 0)
         .collect();
     if bits.is_empty() {
@@ -176,19 +210,52 @@ pub fn build(operands: &[(bool, u32)], assemblies: &[Assembly]) -> Option<Tree> 
         }
     }
     let index_of = |bit: u32| groups.iter().position(|(b, _)| *b == bit).map(|j| j + 1);
-    // A shell is no assembly here: its group is a member like any other.
+    // A shell is no assembly here: its group is a member like any other. So
+    // are a Slice's pieces, and a piece.
     let assembly = |j: usize| {
         assemblies
             .iter()
-            .find(|a| a.bit == groups[j].0 && a.operation != SHELL)
+            .find(|a| a.bit == groups[j].0 && a.operation < SHELL)
     };
     let shell = |j: usize| {
         assemblies
             .iter()
             .find(|a| a.bit == groups[j].0 && a.operation == SHELL)
     };
-    // Members in input order: an operand at its index, a group at its first
-    // member's. An assembly is no member: it cuts the group it is scoped to.
+    let apart = |j: usize| {
+        assemblies
+            .iter()
+            .any(|a| a.bit == groups[j].0 && a.operation == APART)
+    };
+    // Where each group stands among its parent's members: at its first
+    // member, but a Slice's pieces where the piece that was there stands (the
+    // child of theirs that holds the shape their row names), and every group
+    // round them as if all their shapes stood there too. Innermost first.
+    let stands = |j: usize| {
+        assemblies
+            .iter()
+            .find(|a| a.bit == groups[j].0 && a.operation == APART && a.scope != 0)
+            .map(|a| a.scope as usize - 1)
+            .filter(|q| groups[j].1.binary_search(q).is_ok())
+    };
+    let mut standing: Vec<usize> = (0..operands.len()).collect();
+    let mut place = vec![0usize; groups.len()];
+    for j in (0..groups.len()).rev() {
+        let first = |members: &[usize]| members.iter().map(|&i| standing[i]).min();
+        let named = stands(j).map(|q| {
+            (j + 1..groups.len())
+                .find(|&h| parents[h] == j + 1 && groups[h].1.binary_search(&q).is_ok())
+                .map_or(standing[q], |h| place[h])
+        });
+        place[j] = named.or(first(&groups[j].1)).unwrap_or(0);
+        if named.is_some() {
+            for &i in &groups[j].1 {
+                standing[i] = place[j];
+            }
+        }
+    }
+    // Members in input order: an operand at its index, a group where it
+    // stands. An assembly is no member: it cuts the group it is scoped to.
     let mut placed: Vec<(usize, usize, Item)> = operands
         .iter()
         .enumerate()
@@ -199,7 +266,7 @@ pub fn build(operands: &[(bool, u32)], assemblies: &[Assembly]) -> Option<Tree> 
                 .iter()
                 .enumerate()
                 .filter(|&(j, _)| assembly(j).is_none())
-                .map(|(j, (_, members))| (parents[j], members[0], Item::Group(j + 1))),
+                .map(|(j, _)| (parents[j], place[j], Item::Group(j + 1))),
         )
         .collect();
     let rank = |item: Item| match item {
@@ -215,6 +282,7 @@ pub fn build(operands: &[(bool, u32)], assemblies: &[Assembly]) -> Option<Tree> 
     }
     for j in 0..groups.len() {
         tree.groups[j + 1].shell = shell(j).map(|a| a.blend);
+        tree.groups[j + 1].apart = apart(j);
         let Some(a) = assembly(j) else { continue };
         tree.groups[j + 1].cut = Some((a.operation, a.blend));
         // Scoped to a group without members here, it has nothing to cut.
@@ -436,13 +504,234 @@ mod tests {
         for bad in [
             [3., 0., 1., 0.],
             [4., 0., 0., 0.],
-            [4., 0., 5., 0.],
+            [4., 0., 7., 0.],
             [4., -1., 1., 0.],
             [4., 0., 1., f64::NAN],
             [0., 0., 1., 0.],
         ] {
             assert_eq!(Assembly::read(&bad), None);
         }
+        // The pieces of one Slice, and a piece that holds several shapes:
+        // read where they cut nothing and have no width.
+        assert_eq!(
+            Assembly::read(&[4., 0., 5., 0.]).map(|a| (a.bit, a.operation)),
+            Some((4, APART))
+        );
+        assert_eq!(
+            Assembly::read(&[4., 0., 6., 0.]).map(|a| (a.bit, a.operation)),
+            Some((4, PLAIN))
+        );
+        // (The pieces' scope number says where they stand: any whole number.)
+        assert_eq!(
+            Assembly::read(&[4., 3., 5., 0.]).map(|a| (a.bit, a.scope, a.operation)),
+            Some((4, 3, APART))
+        );
+        for bad in [
+            [4., 2.5, 5., 0.],
+            [4., -1., 5., 0.],
+            [4., 0., 5., 0.1],
+            [4., 2., 6., 0.],
+            [4., 0., 6., 0.1],
+            [3., 0., 5., 0.],
+        ] {
+            assert_eq!(Assembly::read(&bad), None);
+            assert_eq!(Assembly::read_normalized(&bad), None);
+        }
+    }
+
+    /// The row of a Slice's pieces that stand where operand `first` does.
+    fn pieces_from(bit: u32, first: usize) -> Assembly {
+        Assembly {
+            bit,
+            scope: first as u32 + 1,
+            operation: APART,
+            blend: 0.,
+        }
+    }
+
+    #[test]
+    fn the_pieces_of_a_slice_stand_where_the_piece_that_was_there_stands() {
+        // Shape 0 is the other side (its fresh id happens to sort first),
+        // shape 1 another shape, shape 2 the piece that was there. Named, the
+        // pieces stand after the other shape, as the form did; unnamed, or
+        // named by a shape that is none of theirs, at their first member.
+        let operands = [(true, 1), (true, 0), (true, 1)];
+        let tree = build(&operands, &[pieces_from(1, 2)]).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Operand(1), Item::Group(1)]);
+        assert_eq!(
+            tree.groups[1].items,
+            vec![Item::Operand(0), Item::Operand(2)]
+        );
+        for unnamed in [row(1, APART), pieces_from(1, 1), pieces_from(1, 7)] {
+            let tree = build(&operands, &[unnamed]).unwrap();
+            assert_eq!(tree.groups[0].items, vec![Item::Group(1), Item::Operand(1)]);
+        }
+        // A place is no group: it makes none, and names none to cut within.
+        assert_eq!(tree.groups.len(), 2);
+    }
+
+    #[test]
+    fn a_group_round_the_pieces_stands_where_they_stand() {
+        // A group with its own cutter (bit 1, cutter 4) holds the pieces
+        // (bit 2): the other side (shape 0, sorted first) and the piece that
+        // was there (shape 2), each alone. Shape 1 is outside the group, and
+        // shape 3 inside it beside the pieces. Before the Slice the group
+        // held shapes 2 and 3 and stood after shape 1: it still does.
+        let operands = [(true, 3), (true, 0), (true, 3), (true, 1), (false, 1)];
+        let tree = build(&operands, &[pieces_from(2, 2)]).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Operand(1), Item::Group(1)]);
+        assert_eq!(tree.groups[1].items, vec![Item::Group(2), Item::Operand(3)]);
+        assert_eq!(tree.groups[1].operators, vec![4]);
+        // Unnamed, the group stands at the other side's shape, before shape 1.
+        let tree = build(&operands, &[row(2, APART)]).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Group(1), Item::Operand(1)]);
+    }
+
+    #[test]
+    fn the_piece_that_was_there_may_be_a_group_or_hold_pieces_of_its_own() {
+        // The pieces (bit 1): the other side, a group of shapes 0 and 1
+        // (bit 2, kept together), and the piece that was there, a group of
+        // shapes 3 and 4 (bit 4), named by its second shape. Shape 2 is
+        // another shape. The pieces stand where shape 3 stands: after shape 2.
+        let operands = [(true, 3), (true, 3), (true, 0), (true, 5), (true, 5)];
+        let rows = [pieces_from(1, 4), row(2, PLAIN), row(4, PLAIN)];
+        let tree = build(&operands, &rows).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Operand(2), Item::Group(1)]);
+        // An earlier Slice's pieces inside the piece that was there (bit 8:
+        // its other side shape 3, its own first piece shape 4) stand where
+        // theirs stood, and the outer pieces where that is.
+        let operands = [
+            (true, 3),
+            (true, 3),
+            (true, 0),
+            (true, 13),
+            (true, 13),
+            (true, 5),
+        ];
+        let rows = [
+            pieces_from(1, 3),
+            row(2, PLAIN),
+            row(4, PLAIN),
+            pieces_from(8, 4),
+        ];
+        let tree = build(&operands, &rows).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Operand(2), Item::Group(1)]);
+        let piece = tree.groups[1]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Group(g) if tree.groups[*g].items.contains(&Item::Operand(5)) => Some(*g),
+                _ => None,
+            })
+            .unwrap();
+        // Inside it, the inner pieces stand at shape 4, before shape 5.
+        assert!(matches!(
+            tree.groups[piece].items[..],
+            [Item::Group(_), Item::Operand(5)]
+        ));
+    }
+
+    fn row(bit: u32, operation: u32) -> Assembly {
+        Assembly {
+            bit,
+            scope: 0,
+            operation,
+            blend: 0.,
+        }
+    }
+
+    #[test]
+    fn the_pieces_of_a_slice_are_one_member_that_stands_where_its_first_piece_stands() {
+        // Shapes 0 and 2 are the pieces (bit 1), shape 1 another shape; no
+        // cutter anywhere: the row alone makes the tree.
+        let tree = build(&[(true, 1), (true, 0), (true, 1)], &[row(1, APART)]).unwrap();
+        assert_eq!(tree.groups.len(), 2);
+        assert_eq!(tree.groups[0].items, vec![Item::Group(1), Item::Operand(1)]);
+        assert_eq!(
+            tree.groups[1].items,
+            vec![Item::Operand(0), Item::Operand(2)]
+        );
+        assert!(tree.groups[1].apart && !tree.groups[0].apart);
+        let set = &tree.groups[1];
+        assert_eq!((set.cut, set.shell, set.rim), (None, None, None));
+        assert!(set.operators.is_empty() && tree.groups[0].assemblies.is_empty());
+        // The other shape first: the pieces stand after it, where the first of them stands.
+        let tree = build(&[(true, 0), (true, 1), (true, 1)], &[row(1, APART)]).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Operand(0), Item::Group(1)]);
+        // Without the row the same shapes are in no group at all.
+        assert!(build(&[(true, 1), (true, 0), (true, 1)], &[]).is_none());
+    }
+
+    #[test]
+    fn each_piece_with_its_own_cutter_is_a_group_inside_the_pieces_of_its_slice() {
+        // Piece one: shape 0 with cutter 3 (bit 2). Piece two: shape 1 with
+        // cutter 4 (bit 4). Both in the Slice's pieces (bit 1); shape 2 is
+        // another shape, and cutter 5 cuts everything.
+        let tree = build(
+            &[
+                (true, 3),
+                (true, 5),
+                (true, 0),
+                (false, 2),
+                (false, 4),
+                (false, 0),
+            ],
+            &[row(1, APART)],
+        )
+        .unwrap();
+        assert_eq!(tree.groups.len(), 4);
+        assert_eq!(tree.groups[0].items, vec![Item::Group(1), Item::Operand(2)]);
+        assert_eq!(tree.groups[0].operators, vec![5]);
+        assert_eq!(tree.groups[1].items, vec![Item::Group(2), Item::Group(3)]);
+        assert!(tree.groups[1].apart && tree.groups[1].operators.is_empty());
+        assert_eq!(tree.groups[2].items, vec![Item::Operand(0)]);
+        assert_eq!(tree.groups[2].operators, vec![3]);
+        assert_eq!(tree.groups[3].items, vec![Item::Operand(1)]);
+        assert_eq!(tree.groups[3].operators, vec![4]);
+        assert!(!tree.groups[0].apart && !tree.groups[2].apart && !tree.groups[3].apart);
+    }
+
+    #[test]
+    fn a_piece_that_holds_several_shapes_keeps_them_together() {
+        // The pieces (bit 1): one of shapes 0 and 1 (bit 2, a group with no
+        // rule of its own), the other shape 2 alone.
+        let tree = build(
+            &[(true, 3), (true, 3), (true, 1)],
+            &[row(1, APART), row(2, PLAIN)],
+        )
+        .unwrap();
+        assert_eq!(tree.groups.len(), 3);
+        assert_eq!(tree.groups[0].items, vec![Item::Group(1)]);
+        assert_eq!(tree.groups[1].items, vec![Item::Group(2), Item::Operand(2)]);
+        assert!(tree.groups[1].apart);
+        assert_eq!(
+            tree.groups[2].items,
+            vec![Item::Operand(0), Item::Operand(1)]
+        );
+        let piece = &tree.groups[2];
+        assert!(!piece.apart);
+        assert_eq!((piece.cut, piece.shell, piece.rim), (None, None, None));
+    }
+
+    #[test]
+    fn a_shell_round_both_pieces_holds_them_and_hollows_their_join() {
+        // A shell (bit 1, wall 0.1) round the pieces (bit 2) of shapes 0 and 1.
+        let shell = Assembly {
+            bit: 1,
+            scope: 0,
+            operation: SHELL,
+            blend: 0.1,
+        };
+        let tree = build(&[(true, 3), (true, 3)], &[shell, row(2, APART)]).unwrap();
+        assert_eq!(tree.groups[0].items, vec![Item::Group(1)]);
+        assert_eq!(tree.groups[1].items, vec![Item::Group(2)]);
+        assert_eq!(tree.groups[1].shell, Some(0.1));
+        assert!(!tree.groups[1].apart && tree.groups[2].apart);
+        assert_eq!(
+            tree.groups[2].items,
+            vec![Item::Operand(0), Item::Operand(1)]
+        );
+        assert_eq!((tree.groups[1].rim, tree.groups[2].rim), (Some(0.05), None));
     }
 
     #[test]

@@ -33,6 +33,7 @@ import { createPivotEditor } from './pivot-editor';
 import { upgradeNumberInputs } from './number-input';
 import { normalizeScatter } from './scatter';
 import { patchField } from './field';
+import { bendTargets } from './sdf-deformation';
 import { defaultShellWall } from './export-selection';
 import { isSDF, type SDFWasm, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF } from './sdf';
 import { normalizeVolumeSettings, volumeAllowanceMB } from './volume-types';
@@ -262,16 +263,48 @@ export function createMainTools(deps: ToolsDeps) {
       // with the cutter, as the lattice does: the group they already share
       // when nothing else in it is in reach, else a new one.
       const roots = affected.filter(mesh => !affected.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
-      const shared = roots.every(mesh => parentOf(mesh, objects) === parentOf(roots[0], objects)) ? parentOf(roots[0], objects) : null;
+      // Nothing is taken out of a group (a cutter of its own would cut it no
+      // longer, a Shell would hollow it no longer, a Slice's piece would lose
+      // it): what goes into a new group is, for each shape reached, the
+      // group holding it at the level they all share, whole, with what the
+      // cut does not reach. Told by where they sit, not by what the groups
+      // hold. A Field or Lattice there that bends one of them by name goes
+      // in with it, and so does all else it bends there: a Field bends only
+      // what stands beside it. (Shapes that share a group are taken as they
+      // were: the level they share is that group.)
+      const above = (mesh: THREE.Mesh) => { const chain: THREE.Mesh[] = []; for (let at = parentOf(mesh, objects); at && !chain.includes(at); at = parentOf(at, objects)) chain.push(at); return chain; };
+      const level = roots.length > 1 ? above(roots[0]).find(at => roots.every(mesh => above(mesh).includes(at))) ?? null : null;
+      const whole = (mesh: ModelMesh) => { let at = mesh; for (let up = parentOf(at, objects); up && up !== level; up = parentOf(at, objects)) at = up; return at; };
+      const members = roots.length > 1 ? [...new Set(roots.map(whole))] : roots;
+      for (let grew = roots.length > 1; grew;) {
+        grew = false;
+        for (const bend of objects) {
+          if (members.includes(bend) || parentOf(bend, objects) !== level || !['field', 'lattice'].includes(bend.userData.kind as string)) continue;
+          const bent = bendTargets(bend, objects).filter(target => target !== level) as ModelMesh[];
+          if (bent.some(target => members.includes(target))) { members.push(bend, ...bent.filter(target => !members.includes(target))); grew = true; }
+        }
+      }
+      const shared = members.every(mesh => parentOf(mesh, objects) === parentOf(members[0], objects)) ? parentOf(members[0], objects) : null;
       const reuse = roots.length > 1 && !!shared && isLocator(shared)
         && withDescendants([shared], objects).every(mesh => !lineCutModels().includes(mesh) || affected.includes(mesh) || !reached(mesh));
+      // A cut the selection limits must not cut a shape not selected that
+      // comes in with a group taken whole: it cuts nothing, and says so.
+      if (roots.length > 1 && !reuse) {
+        const own = new Set(withDescendants(roots, objects)), models = lineCutModels();
+        const spilled = withDescendants(members, objects).find(mesh => !own.has(mesh) && models.includes(mesh) && !affected.includes(mesh) && reached(mesh));
+        if (spilled) {
+          const holder = members.find(member => withDescendants([member], objects).includes(spilled))!;
+          report(`${name} · Not cut: it would reach ${spilled.name} too, which is not selected but is in ${holder.name} · Select ${holder.name} whole, or nothing, and cut again`);
+          again(); return;
+        }
+      }
       // A Slice makes two pieces only where what its cutter will cut lies on
       // each side of it, not where the cut passes all that by within its box.
       // That is the cut solids with all they hold, or all of the group they
       // share when the cutter goes in there: every shape there that adds,
       // isolated out of view or not; a hidden one takes no part.
       if (sliceMode) {
-        const cutting = cuttingSDFs(), solids = withDescendants(reuse ? [shared!] : roots, objects)
+        const cutting = cuttingSDFs(), solids = withDescendants(reuse ? [shared!] : members, objects)
           .filter(mesh => isSDF(mesh) && !cutting.has(mesh) && !isObjectHidden(mesh, objects));
         if (!cutParts(wasm as unknown as SDFWasm, solids, objects, cut)) {
           report(`${name} · ${cut.shape === 'line' ? 'The line' : 'It'} does not cross the solids: nothing to part`); again(); return;
@@ -279,7 +312,7 @@ export function createMainTools(deps: ToolsDeps) {
       }
       const keepSelected = getSelected().filter(mesh => affected.includes(mesh));
       beginEdit();
-      const parent = roots.length === 1 ? roots[0] : reuse ? shared! : groupUnder(roots);
+      const parent = roots.length === 1 ? roots[0] : reuse ? shared! : groupUnder(members);
       const mesh = new THREE.Mesh(sdfSeed(), shadingMaterial());
       // Shown, so that it cuts (a hidden cutter takes no part); a hard
       // cutter's guide draws only while it is selected (sdf-guide.ts).
@@ -295,22 +328,41 @@ export function createMainTools(deps: ToolsDeps) {
       // a piece of its own, live SDFs as before; what is drawn reaches right
       // through the form, so they are always apart. The copy stands beside
       // the original in the hierarchy.
-      // A line's copy is cut by the same box on the line's other side: a hard
-      // cut too, so the two faces are the same plane whatever the form's
-      // blend. A circle's or a polygon's keeps what is inside it (Intersect),
-      // with Hard edge ticked, so the plug is square like its hole and the two
-      // pieces add up to the form (the owner's word, 12 December; unticked,
-      // the plug follows the form's blend and is rounded on a blended
-      // primitive, falling short of its hole).
+      // The copy's cutter is the first's own shape in the same place, set to
+      // keep what is inside it (Intersect), with Hard edge ticked: a line's
+      // box, a circle's cylinder, a polygon's prism alike. Hard edge makes
+      // the kept piece square like the hole it leaves, so the two pieces add
+      // up to the form (the owner's word, 12 December; unticked, the piece
+      // follows the form's blend and is rounded on a blended primitive,
+      // falling short of its hole). A line's copy used to be cut by a second
+      // box on the line's other side: two boxes, each worked out in its own
+      // frame, could disagree about the cut in the last bit and leave a sheet
+      // of nothing between the pieces, and a far shape of a shared group,
+      // beyond their reach, was in both pieces (the owner's choice, 14
+      // December: docs/slice-pieces-apart.md, choice A).
       if (sliceMode) {
         const entries = clipboardEntries([parent]), copies = placeCopies(entries);
         for (const entry of entries) entry.material.dispose();
         const piece = copies.find(copy => copy.userData.sourceId === parent.uuid)!, twin = copies.find(copy => copy.userData.sourceId === mesh.uuid)!;
-        if (cut.shape === 'line') {
-          twin.position.copy(mesh.position).addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion), -2 * cut.size);
-          twin.userData.pivot = { position: [1, 0, 0], rotation: [0, 0, 0, 1] };
-        } else twin.userData.sdf = { ...twin.userData.sdf, operation: 'intersect', hardEdge: true };
+        twin.userData.sdf = { ...twin.userData.sdf, operation: 'intersect', hardEdge: true };
         piece.userData.parentId = parent.userData.parentId ?? null;
+        // The two pieces belong together: marked so, they never blend with each other (sdf-scope.ts), while each
+        // still blends with every other shape. Nothing shows the mark. A piece sliced again hands its mark on,
+        // so all the pieces of the original stay apart from one another. The copy keeps the marks inside it as its
+        // original has them (any other copy is dealt fresh ones, object-copies.ts): the pieces of an earlier Slice
+        // held in this one are still that Slice's pieces, in both.
+        for (const copy of copies) {
+          const mark: unknown = objects.find(object => object.uuid === copy.userData.sourceId)?.userData.sliceId;
+          if (typeof mark === 'string') copy.userData.sliceId = mark; else delete copy.userData.sliceId;
+        }
+        parent.userData.sliceId = piece.userData.sliceId = typeof parent.userData.sliceId === 'string' ? parent.userData.sliceId : parent.uuid;
+        // Which of the pieces was there before (`sliceFirst`). Shapes fold in the order of their ids and the other
+        // side's are fresh, so the pieces together stand in the fold where that piece stands (sdf-scope.ts): where
+        // the form stood, or its fillets against other shapes would shift when it is sliced. One piece of a mark
+        // says so: what is cut, unless a piece of its mark already does. Its other side never does; the copies
+        // inside the other side say what their originals say.
+        delete piece.userData.sliceFirst;
+        if (!objects.some(object => object.userData.sliceId === parent.userData.sliceId && object.userData.sliceFirst === true)) parent.userData.sliceFirst = true;
         // A Field or lattice beside it that bends what was cut by name bends
         // its other side too, so that the two still meet (its copy bends the copy).
         const branch = new Set(withDescendants([parent], objects));
@@ -320,7 +372,7 @@ export function createMainTools(deps: ToolsDeps) {
           if (object.userData.fieldTargets?.includes(parent.uuid)) object.userData.fieldTargets = [...object.userData.fieldTargets, piece.uuid];
         }
         const named = (base: string) => { let candidate = base; for (let n = 2; objects.some(object => object !== piece && object !== twin && object.name === candidate); n++) candidate = `${base} ${n}`; return candidate; };
-        piece.name = named(`${parent.name} · ${cut.shape === 'line' ? 'other side' : 'inside'}`); twin.name = named(`${mesh.name} · ${cut.shape === 'line' ? 'other side' : 'keeps'}`);
+        piece.name = named(`${parent.name} · ${cut.shape === 'line' ? 'other side' : 'inside'}`); twin.name = named(`${mesh.name} · keeps`);
         selection.select(piece); updateObjectCount();
         modifiers.update(); commitEdit();
         report(`Slice · ${parent.name} is two pieces now: ${piece.name} is selected, W moves it away · Each keeps its own cutter (Scene list) · Undo joins them again`);

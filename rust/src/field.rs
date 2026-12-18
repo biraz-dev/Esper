@@ -896,6 +896,19 @@ fn smooth_min(a: f64, b: f64, blend: f64) -> f64 {
     b + (a - b) * h - blend * h * (1. - h)
 }
 
+/// Two pieces of one Slice joined (scope.rs), as sdf.rs `apart_min` joins
+/// them: the lesser, with no blend, and just inside where both read exactly
+/// nothing (the cut face of two pieces in place).
+fn apart_min(a: f64, b: f64) -> f64 {
+    if a == 0. && b == 0. {
+        -f64::from(f32::MIN_POSITIVE)
+    } else if a <= b {
+        a
+    } else {
+        b
+    }
+}
+
 impl Plan {
     /// One operand's world-unit distance at a world point, and whether it
     /// is a stored volume's estimate. A stored volume gives its grid's
@@ -1145,11 +1158,20 @@ impl Plan {
                 None => (sampled, pin, jsmath::max(0., blend)),
                 Some((value, pinned, accumulated)) => {
                     let accumulated = jsmath::max(accumulated, blend);
-                    (
-                        smooth_min(value, sampled, accumulated),
-                        pick(value, sampled, accumulated, pinned, pin),
-                        accumulated,
-                    )
+                    // The pieces of one Slice join with no blend (scope.rs).
+                    if group.apart {
+                        (
+                            apart_min(value, sampled),
+                            pick(value, sampled, 0., pinned, pin),
+                            accumulated,
+                        )
+                    } else {
+                        (
+                            smooth_min(value, sampled, accumulated),
+                            pick(value, sampled, accumulated, pinned, pin),
+                            accumulated,
+                        )
+                    }
                 }
             });
         }
@@ -1349,8 +1371,8 @@ fn assembly_kind(kind: u32) -> (Operation, bool) {
 type Grouped = (Vec<f32>, Vec<u16>, f64);
 
 /// One group of grouped cutters (see scope.rs): its members in order, an
-/// inner group as one member carrying the largest blend inside it, then its
-/// own operators. Values, owners and that blend, or None without members.
+/// inner group as one member carrying the largest blend inside it (the pieces
+/// of one Slice joined with no blend, `apart_min`), then its own operators. Values, owners and that blend, or None without members.
 /// Only exact sampling reaches here: certified caps assume the flat fold.
 fn combine_group(
     context: &mut Context,
@@ -1406,7 +1428,12 @@ fn combine_members(
             if sampled[i] < values[i] {
                 owners[i] = sampled_owners[i];
             }
-            values[i] = smooth_min(values[i] as f64, sampled[i] as f64, accumulated) as f32;
+            // The pieces of one Slice join with no blend (scope.rs).
+            values[i] = if group.apart {
+                apart_min(values[i] as f64, sampled[i] as f64)
+            } else {
+                smooth_min(values[i] as f64, sampled[i] as f64, accumulated)
+            } as f32;
         }
     }
     if !started {
@@ -2371,6 +2398,9 @@ fn sharpen_export(
             // The care that makes an export print ready, for an export
             // alone: a settled preview is sharpened as it was before it.
             export: dynamic.plan.keeps_off_zero(),
+            // (A form with a stored volume that holds a Slice's pieces is
+            // not given that care yet: sharp.rs `Options::apart`.)
+            apart: false,
         },
         &crate::sharp::Known::default(),
     );
@@ -4667,6 +4697,132 @@ mod tests {
         });
         // A bad assembly block is refused.
         let bad = [&data[..data.len() - 4], &[3., 0., 1., 0.]].concat();
+        assert!(decode(&bad, &[]).is_err());
+    }
+
+    #[test]
+    fn the_pieces_of_a_slice_join_with_no_blend_in_volume_fields() {
+        // Two unit spheres at x = -0.3 and 0.3, each blended by 0.3: the
+        // pieces of one Slice (bit 1). A sphere of radius 0.4 at the middle,
+        // blended by 0.2, is another shape that blends into both.
+        let mut left = sphere(1., -0.3, 0., 1.);
+        let mut right = sphere(1., 0.3, 0., 1.);
+        let mut third = sphere(0.4, 0., 0., 0.);
+        (left[19], right[19], third[19]) = (0.3, 0.3, 0.2);
+        let header = |count: f64| {
+            vec![
+                -2., 0., 0., 5., 2., 2., 0., 0., 0., 0.25, 0.25, 0.25, 0., 0., 0., 0., 0., 0.,
+                count, 0., 0.,
+            ]
+        };
+        let mut data = header(3.);
+        for row in [&left, &right, &third] {
+            data.extend(row);
+        }
+        // Not marked: no group at all, and the three blend in turn.
+        let unmarked = decode(&data, &[]).unwrap();
+        assert!(unmarked.scopes.is_none());
+        data.extend([1., 1., 0., 5., 0.]);
+        let marked = decode(&data, &[]).unwrap();
+        assert!(marked.scopes.as_ref().unwrap().groups[1].apart);
+        assert!(!marked.capping, "caps follow the flat fold");
+        let distance = |p: [f64; 3], x: f64, radius: f64| {
+            ((p[0] - x) * (p[0] - x) + p[1] * p[1] + p[2] * p[2]).sqrt() - radius
+        };
+        let blended = |a: f64, b: f64, k: f64| {
+            if (a - b).abs() >= k {
+                return a.min(b);
+            }
+            let h = (0.5 + 0.5 * (b - a) / k).clamp(0., 1.);
+            b + (a - b) * h - k * h * (1. - h)
+        };
+        // The pieces joined plainly, then the third with the largest blend so far.
+        let apart = |p: [f64; 3]| {
+            let joined = distance(p, -0.3, 1.).min(distance(p, 0.3, 1.));
+            blended(joined, distance(p, 0., 0.4), 0.3)
+        };
+        let welted = |p: [f64; 3]| {
+            let joined = blended(distance(p, -0.3, 1.), distance(p, 0.3, 1.), 0.3);
+            blended(joined, distance(p, 0., 0.4), 0.3)
+        };
+        // The lattice: x = -0.5..0.5 by quarters, y and z 0 or 0.25.
+        let at = |i: usize| {
+            [
+                -0.5 + (i % 5) as f64 * 0.25,
+                ((i / 5) % 2) as f64 * 0.25,
+                (i / 10) as f64 * 0.25,
+            ]
+        };
+        let (with, without) = (
+            compute(&marked, 1e9).unwrap(),
+            compute(&unmarked, 1e9).unwrap(),
+        );
+        let mut differing = 0;
+        for i in 0..20 {
+            let (value, plain) = (with.values[i] as f64, without.values[i] as f64);
+            assert!(
+                (value - apart(at(i))).abs() < 1e-6,
+                "{value} at {:?}",
+                at(i)
+            );
+            assert!(
+                (plain - welted(at(i))).abs() < 1e-6,
+                "{plain} at {:?}",
+                at(i)
+            );
+            assert!(value >= plain - 1e-6, "no blend never adds material");
+            if value > plain + 0.05 {
+                differing += 1;
+            }
+        }
+        assert!(
+            differing >= 4,
+            "unmarked, the two blend: a welt ({differing})"
+        );
+        VOLUMES.with(|volumes| {
+            let volumes = volumes.borrow();
+            for p in [
+                [0., 0., 0.],
+                [0.1, 0.3, 0.],
+                [0.05, 0.9, 0.1],
+                [0.6, 0.2, 0.3],
+            ] {
+                let value = marked.evaluate_at(&volumes, p, None).0;
+                assert!((value - apart(p)).abs() < 1e-6, "{value} at {p:?}");
+                let plain = unmarked.evaluate_at(&volumes, p, None).0;
+                assert!((plain - welted(p)).abs() < 1e-6, "{plain} at {p:?}");
+            }
+        });
+        // Where both pieces read exactly nothing (the same sphere of radius
+        // 0.5 twice: samples 0 and 4, at x = -0.5 and 0.5, lie on it) the
+        // join is just inside, on the lattice and at a point alike; unmarked
+        // it is 0. Every other sample is as it was.
+        let piece = sphere(0.5, 0., 0., 1.);
+        let mut data = header(2.);
+        data.extend(&piece);
+        data.extend(&piece);
+        let plain = compute(&decode(&data, &[]).unwrap(), 1e9).unwrap();
+        assert_eq!((plain.values[0], plain.values[4]), (0., 0.));
+        data.extend([1., 1., 0., 5., 0.]);
+        let plan = decode(&data, &[]).unwrap();
+        let field = compute(&plan, 1e9).unwrap();
+        for (i, (&value, &before)) in field.values.iter().zip(&plain.values).enumerate() {
+            if i == 0 || i == 4 {
+                assert_eq!(
+                    value.to_bits(),
+                    (-f32::MIN_POSITIVE).to_bits(),
+                    "sample {i}"
+                );
+            } else {
+                assert_eq!(value.to_bits(), before.to_bits(), "sample {i}");
+            }
+        }
+        VOLUMES.with(|volumes| {
+            let value = plan.evaluate_at(&volumes.borrow(), [0.5, 0., 0.], None).0;
+            assert_eq!(value, -f64::from(f32::MIN_POSITIVE));
+        });
+        // A row for a Slice's pieces that cuts or has a width is refused.
+        let bad = [&data[..data.len() - 4], &[1., 0., 5., 0.2]].concat();
         assert!(decode(&bad, &[]).is_err());
     }
 

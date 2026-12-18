@@ -1,5 +1,6 @@
 import { setGeometryCore } from './geometry-core';
-import { prepareDecimation, type Decimation } from './mesh-master';
+import { type Decimation } from './mesh-master';
+import { prepareAsMeshMaster } from './master-verdict';
 import { printCheck } from './print-check';
 
 // Mesh Master's worker: holds one decimation (every step of it, in its own
@@ -17,7 +18,6 @@ const scope = self as unknown as {
   postMessage(message: unknown, transfer?: Transferable[]): void;
 };
 let decimation: Decimation | null = null;
-const INSIDE_OUT = 'The mesh is inside out: a surface faces inwards, or one solid sits inside another with both facing out. Repair Mesh turns a single inside-out mesh the right way out; a solid inside another wants moving out of it, or joining to it.';
 scope.onmessage = event => {
   const request = event.data;
   if (request.type === 'init') { setGeometryCore(new WebAssembly.Instance(request.module).exports); return; }
@@ -25,29 +25,11 @@ scope.onmessage = event => {
   try {
     if (request.type === 'prepare') {
       decimation?.release(); decimation = null;
-      // What it was given, checked as it came (export's triangles).
-      const input = printCheck(request.positions, null);
-      // Inside out with nothing crossing: decimating keeps every shell as
-      // it faces, so no count could pass. (Where shells cross, which is
-      // inside which is unsure until cleaning has undone what it can.)
-      if (input.counts.inverted && !input.counts.intersecting) {
-        scope.postMessage({ id, type: 'refused', input, reason: INSIDE_OUT });
-        return;
-      }
-      try { decimation = prepareDecimation(request.positions, null, request.minAngle); }
-      catch (error) { scope.postMessage({ id, type: 'refused', input, reason: error instanceof Error ? error.message : String(error) }); return; }
-      // Inside out where something crossed (folded specks): the cleaned mesh
-      // tells, once cleaning has undone what it could. Inside out with
-      // nothing crossing then, no count could pass either.
-      if (input.counts.inverted) {
-        const { positions, index } = decimation.mesh(decimation.base);
-        const cleaned = printCheck(positions, index, 1, decimation.tolerance);
-        if (cleaned.counts.inverted && !cleaned.counts.intersecting) {
-          decimation.release(); decimation = null;
-          scope.postMessage({ id, type: 'refused', input, reason: INSIDE_OUT });
-          return;
-        }
-      }
+      // (Taken as Export STL judges the sliced solids it writes: master-verdict.ts.)
+      const prepared = prepareAsMeshMaster(request.positions, request.minAngle);
+      if ('refused' in prepared) { scope.postMessage({ id, type: 'refused', input: prepared.input, reason: prepared.refused }); return; }
+      decimation = prepared.decimation;
+      const { input } = prepared;
       // Copies go: the decimation reads its own counts for every mesh after.
       const { base, unfixed, tangled, tolerance } = decimation;
       const counts = decimation.counts.slice(), errors = decimation.errors.slice();

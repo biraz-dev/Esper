@@ -22,13 +22,13 @@ function scene(job: SDFJob) {
 // whose CSP blocks workers. Both paths produce the same transferable buffers.
 export function executeSDFJob(wasm: SDFWasm, job: SDFJob) {
   const { objects, cut, coarsening, interactive } = scene(job);
-  return buffers(meshSDF(wasm, objects, job.settings, cut, coarsening, interactive, objects, job.indexed));
+  return buffers(meshSDF(wasm, objects, job.settings, cut, coarsening, interactive, objects, job.indexed, job.outgoing === true));
 }
 
 /** executeSDFJob with groups' cell layers spread over helper workers: the same buffers. */
 export async function executeSDFJobSpread(wasm: SDFWasm, job: SDFJob, helpers: LayerHelpers) {
   const { objects, cut, coarsening, interactive } = scene(job);
-  return buffers(await meshSDFSpread(wasm, objects, job.settings, cut, coarsening, interactive, helpers, objects, job.indexed));
+  return buffers(await meshSDFSpread(wasm, objects, job.settings, cut, coarsening, interactive, helpers, objects, job.indexed, job.outgoing === true));
 }
 
 /** The field of descriptors' shapes at world points, as executeSDFJob meshes

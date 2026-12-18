@@ -263,6 +263,12 @@ function blendReach(group: Pick<PreviewGroup, 'head' | 'program' | 'steps'>, lar
       // An inner group folds in (2); an assembly only cuts (4).
       const from = top--;
       if (op === 2 && top >= 0 && !empty[from]) fold(reach[from], blend[from]);
+    } else if (op === 6) {
+      // A Slice's piece joins the others with no blend: the lesser of them lies no farther out than either.
+      const from = top--;
+      if (top < 0 || empty[from]) continue;
+      if (empty[top]) { reach[top] = reach[from]; blend[top] = blend[from]; empty[top] = false; }
+      else { reach[top] = Math.max(reach[top], reach[from]); blend[top] = Math.max(blend[top], blend[from]); }
     }
   }
   return Math.min(largest, reach[0] ?? 0);
@@ -771,6 +777,33 @@ const INTERPRETER = /* glsl */ `
 
 `;
 
+// The same for a group that holds the pieces of a Slice (its program has a step 6, rust/src/sdf.rs preview_program):
+// a member of the pieces closes into them with no blend, the plain lesser, just inside where both read exactly
+// nothing (apart_min). Only such groups run it, so every other group's shader is what it was, to the letter.
+const JUST_INSIDE = '-1.17549435e-38';
+const SHELL_BRANCH = `      } else if (instruction.x > 4.5) {
+        // A shell: the open group hollowed by its wall.`;
+const INTERPRETER_APART = INTERPRETER.replace(SHELL_BRANCH, `      } else if (instruction.x > 5.5) {
+        // A piece of a Slice closes into the pieces with no blend.
+        bool none = empty[top];
+        value = values[top]; owner = owners[top]; blend = blends[top]; top--;
+        if (none) continue;
+        if (empty[top]) {
+          values[top] = value; owners[top] = owner; blends[top] = blend; empty[top] = false;
+        } else {
+          if (values[top] == 0.0 && value == 0.0) values[top] = ${JUST_INSIDE};
+          else if (value < values[top]) { values[top] = value; owners[top] = owner; }
+          blends[top] = max(blends[top], blend);
+        }
+        continue;
+${SHELL_BRANCH}`);
+if (INTERPRETER_APART === INTERPRETER) throw new Error('The interpreter for sliced pieces could not be made.');
+/** Whether a group's program holds the pieces of a Slice (a step 6): such a group is drawn by INTERPRETER_APART until its own program is compiled. */
+export function holdsSlicedPieces(group: Pick<PreviewGroup, 'program' | 'steps'>): boolean {
+  for (let step = 0; step < group.steps; step++) if (Math.round(group.program[step * 4]) === 6) return true;
+  return false;
+}
+
 /** Each shape kind's distance function in the shader (previewGroup's head:
  * a converted mesh is 6; cones and cylinders share one). */
 const KIND_DISTANCE = ['sphereDistance', 'boxDistance', 'coneShapeDistance', 'coneShapeDistance', 'torusDistance', 'polygonShapeDistance', 'volumeShapeDistance'];
@@ -833,6 +866,14 @@ export function specializedProgram(group: Pick<PreviewGroup, 'head' | 'program' 
     if (op === 5) {
       // A shell: the open group hollowed by its wall (read at run time).
       if (top >= 0 && !empty[top]) body.push(`v${top} = max(v${top}, -v${top} - program[${step}].w);`);
+      continue;
+    }
+    if (op === 6) {
+      // A piece of a Slice closes into the pieces with no blend, as INTERPRETER_APART closes it.
+      const from = top--;
+      if (empty[from] || top < 0) continue;
+      if (empty[top]) { body.push(`v${top} = v${from}; o${top} = o${from}; b${top} = b${from};`); empty[top] = false; continue; }
+      body.push(`if (v${top} == 0.0 && v${from} == 0.0) v${top} = ${JUST_INSIDE}; else if (v${from} < v${top}) { v${top} = v${from}; o${top} = o${from}; } b${top} = max(b${top}, b${from});`);
       continue;
     }
     // A cut of an empty group changes nothing (the shape is not even needed).
@@ -2430,11 +2471,12 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   // `run`: a group's own program (specializedProgram) in place of the interpreter.
   // `crisp`: the texture slots it reads with Crisp edges; `smooth`: those shaded smooth; `wide`: those widened outside
   // (all kept in its userData, for its passes' shaders).
-  function material(warped = false, run?: string, large = false, crisp = 0, smooth = 0, wide = 0) {
+  // `apart`: for a group that holds a Slice's pieces, whose interpreter is INTERPRETER_APART (kept in its userData too).
+  function material(warped = false, run?: string, large = false, crisp = 0, smooth = 0, wide = 0, apart = false) {
     const shapes = large ? PREVIEW_SHAPES_MORE : PREVIEW_SHAPES, steps = large ? PREVIEW_STEPS_MORE : PREVIEW_STEPS, culls = large ? PREVIEW_CULLS_MORE : PREVIEW_CULLS;
     return new THREE.ShaderMaterial({
-      ...(crisp || smooth || wide ? { userData: { ...(crisp ? { crisp } : {}), ...(smooth ? { smooth } : {}), ...(wide ? { wide } : {}) } } : {}),
-      vertexShader, fragmentShader: fragmentShader(run ?? INTERPRETER, crisp, smooth, wide), side: THREE.BackSide, alphaToCoverage: true,
+      ...(crisp || smooth || wide || apart ? { userData: { ...(crisp ? { crisp } : {}), ...(smooth ? { smooth } : {}), ...(wide ? { wide } : {}), ...(apart ? { apart } : {}) } } : {}),
+      vertexShader, fragmentShader: fragmentShader(run ?? (apart ? INTERPRETER_APART : INTERPRETER), crisp, smooth, wide), side: THREE.BackSide, alphaToCoverage: true,
       defines: { [SDF_DISPLAY_SHADER]: '', ...(warped ? { WARPED: '' } : {}), ...(run ? { ESPER_SDF_COMPILED: '' } : {}), ...(large ? { [LARGE]: '' } : {}) },
       uniforms: {
         // Arrays as the shader takes them, filled in place each frame: three.js
@@ -2526,8 +2568,8 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   let standingIn = false;
   /** The material a box draws its group with: its own program once ready, the interpreter until then. */
   function chosenMaterial(mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>, group: PreviewGroup, warped: boolean) {
-    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = smoothSlots(group), wide = widenedSlots(group);
-    const interpreter = crisp || smooth || wide ? variant[`crisp ${crisp}${smooth ? ` smooth ${smooth}` : ''}${wide ? ` wide ${wide}` : ''}${warped ? ' bent' : ''}${large ? ' large' : ''}`] ??= material(warped, undefined, large, crisp, smooth, wide)
+    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = smoothSlots(group), wide = widenedSlots(group), apart = holdsSlicedPieces(group);
+    const interpreter = crisp || smooth || wide || apart ? variant[`crisp ${crisp}${smooth ? ` smooth ${smooth}` : ''}${wide ? ` wide ${wide}` : ''}${warped ? ' bent' : ''}${large ? ' large' : ''}${apart ? ' apart' : ''}`] ??= material(warped, undefined, large, crisp, smooth, wide, apart)
       : large ? warped ? variant.largeWarped ??= material(true, undefined, true) : variant.large ??= material(false, undefined, true)
       : warped ? variant.warped ??= material(true) : variant.plain;
     standingIn = false;
@@ -2539,7 +2581,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     let run = kept.get(name);
     if (run) kept.delete(name);
     else {
-      run = { material: material(warped, specializedProgram(group).code, large, crisp, smooth, wide), programs: [], started: performance.now() };
+      run = { material: material(warped, specializedProgram(group).code, large, crisp, smooth, wide, apart), programs: [], started: performance.now() };
       runs.set(run.material, run);
       compile(run);
       for (const [old, entry] of kept) {
@@ -2588,7 +2630,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         variant.blending = THREE.CustomBlending; variant.blendEquation = THREE.MinEquation;
         variant.blendSrc = THREE.OneFactor; variant.blendDst = THREE.OneFactor;
       }
-      if (interpreted) { variant.fragmentShader = fragmentShader(INTERPRETER, base.userData.crisp ?? 0, base.userData.smooth ?? 0, base.userData.wide ?? 0); delete variant.defines.ESPER_SDF_COMPILED; }
+      if (interpreted) { variant.fragmentShader = fragmentShader(base.userData.apart ? INTERPRETER_APART : INTERPRETER, base.userData.crisp ?? 0, base.userData.smooth ?? 0, base.userData.wide ?? 0); delete variant.defines.ESPER_SDF_COMPILED; }
       kept.set(name, variant);
     }
     return variant;
