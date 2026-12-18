@@ -83,6 +83,7 @@ import { createVolumeTextures, crispKey } from './volume-textures';
 import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, setSDFGuideRelease } from './sdf-guide';
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
+import { GRID_SHAPE_KINDS, isGridShape, type GridShapeKind } from './grid-shape';
 import { createGeometryResources } from './geometry-resources';
 import { createRenderLoop } from './render-loop';
 import { guidesShown, hideGuideObjects, setGuidesShown } from './guides-view';
@@ -602,7 +603,8 @@ async function main() {
   /** Whether a render shows its grey ball pass now (set once the render is made). */
   let greyBallShown = () => false;
   const objectNumbers: Record<Model, number> = { sphere: 0, cube: 0, cylinder: 0, suzanne: 0, null: 0, stl: 0, lattice: 0, symmetry: 0, curve: 0, circle: 0, radial: 0, field: 0, scatter: 0, instance: 0,
-    'sdf-sphere': 0, 'sdf-cube': 0, 'sdf-cone': 0, 'sdf-cylinder': 0, 'sdf-torus': 0, 'sdf-polygon': 0, 'sdf-volume': 0 };
+    'sdf-sphere': 0, 'sdf-cube': 0, 'sdf-cone': 0, 'sdf-cylinder': 0, 'sdf-torus': 0, 'sdf-polygon': 0,
+    ...Object.fromEntries(GRID_SHAPE_KINDS.map(kind => [kind, 0])) as Record<GridShapeKind, number> };
   let cylinderControls: ReturnType<typeof createCylinderControls> | null = null;
   let cylinderHandles: ReturnType<typeof createCylinderHandles> | null = null;
   let latticeHandles: ReturnType<typeof createLatticeHandles> | null = null;
@@ -1174,7 +1176,7 @@ async function main() {
   function worldBounds(mesh: THREE.Mesh) {
     mesh.updateWorldMatrix(true, false);
     if (isSDF(mesh)) {
-      const local = mesh.userData.kind === 'sdf-volume'
+      const local = isGridShape(mesh)
         ? (sourceGeometry(mesh).boundingBox ?? (sourceGeometry(mesh).computeBoundingBox(), sourceGeometry(mesh).boundingBox!))
         : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
       if (!local.isEmpty()) return local.clone().applyMatrix4(mesh.matrixWorld);
@@ -1835,7 +1837,7 @@ async function main() {
       // asking for them here is what has them made), nor for the drag
       // preview's groups (what moves).
       let regrouped = false;
-      const keeps = pure && !objects.some(mesh => mesh.userData.kind === 'sdf-volume');
+      const keeps = pure && !objects.some(isGridShape);
       let kept = keeps ? previewGroups.get(objects, [renderMode.active, raymarch.warps, ...selected], () => { regrouped = true; return regroup(); }) : regroup();
       // (Asked to check: groups kept from an earlier frame are compared with ones made now; any difference is
       // said, and the fresh ones drawn.)

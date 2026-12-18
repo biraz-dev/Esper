@@ -10,6 +10,7 @@ import { load } from './load-typescript.mjs';
 // with the helpers it calls (registerObject, cuttingSDFs, clipboardEntries,
 // placeCopies, worldBounds, groupUnder) cut out of main.ts with it.
 export const { isSDF, sdfSeed, normalizeSDF, sdfJobObjects } = await load('sdf');
+const { isGridShape } = await load('grid-shape');
 const { sdfAssemblies } = await load('sdf-scope');
 const { isObjectHidden, applyObjectVisibility } = await load('object-visibility');
 export const { withDescendants, parentOf, reparent } = await load('hierarchy');
@@ -63,7 +64,7 @@ export function page(objects, { slice = true, eye = [0, 0, 10] } = {}) {
   const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, .1, 100);
   camera.position.set(...eye); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const viewport = { width: 800, height: 600 };
-  const dependencies = { THREE, wasm, ...sliceModule, objects, isSDF, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, applyObjectVisibility, withDescendants, parentOf, reparent,
+  const dependencies = { THREE, wasm, ...sliceModule, objects, isSDF, isGridShape, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, applyObjectVisibility, withDescendants, parentOf, reparent,
     sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutSolidReaches, configureAffineBounds, bendTargets,
     objectNumbers: Object.fromEntries(OBJECT_KINDS.map(kind => [kind, 0])),
     setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },

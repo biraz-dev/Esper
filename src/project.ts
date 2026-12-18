@@ -15,9 +15,10 @@ import { decodeProjectFile, validateProjectDocument } from './geometry-core';
 import type { WireOverlay } from './wire-display';
 import type { ImagesExtras } from './image-boards';
 import type { CeramicSettings } from './ceramic';
+import type { GridShapeKind } from './grid-shape';
 
 export type ProjectKind = 'sphere' | 'cube' | 'cylinder' | 'suzanne' | 'null' | 'stl' | 'lattice' | 'symmetry'
-  | 'curve' | 'circle' | 'radial' | 'field' | 'scatter' | 'instance' | 'sdf-sphere' | 'sdf-cube' | 'sdf-cone' | 'sdf-cylinder' | 'sdf-torus' | 'sdf-polygon' | 'sdf-volume';
+  | 'curve' | 'circle' | 'radial' | 'field' | 'scatter' | 'instance' | 'sdf-sphere' | 'sdf-cube' | 'sdf-cone' | 'sdf-cylinder' | 'sdf-torus' | 'sdf-polygon' | GridShapeKind;
 export type ProjectShading = 'white' | 'chrome' | 'gold' | 'redClay' | 'greenClay' | 'normals' | 'silhouette' | 'ceramic';
 export type ProjectObjectSnapshot = {
   id: string; parentId: string | null; name: string; kind: ProjectKind; shading: ProjectShading; hidden: boolean; isolatedOut: boolean;

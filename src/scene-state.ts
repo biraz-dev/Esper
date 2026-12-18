@@ -4,6 +4,7 @@ import { sourceGeometry } from './modifiers';
 import { getCylinderParameters } from './cylinder';
 import { getLocatorDisplayScale, isLocator } from './locator';
 import { isSDF, normalizeSDF, type SDFShape } from './sdf';
+import type { GridShapeKind } from './grid-shape';
 import { normalizeAssemblySDF, normalizePanelSDF, normalizeShellSDF } from './sdf-scope';
 import type { LatticeData } from './modifier-objects';
 import type { CurveData } from './curve-geometry';
@@ -17,7 +18,7 @@ import { DEFAULT_CERAMIC, type CeramicSettings } from './ceramic';
 import { ceramicOf } from './ceramic-materials';
 
 export type ModelKind = 'sphere' | 'cube' | 'cylinder' | 'suzanne' | 'null' | 'stl' |
-  'lattice' | 'symmetry' | 'curve' | 'circle' | 'radial' | 'field' | 'scatter' | 'instance' | 'sdf-volume' | `sdf-${SDFShape}`;
+  'lattice' | 'symmetry' | 'curve' | 'circle' | 'radial' | 'field' | 'scatter' | 'instance' | GridShapeKind | `sdf-${SDFShape}`;
 /** A model's look: a matcap, or a ceramic (its settings kept with its material, ceramic-materials.ts). */
 export type Shading = 'white' | 'chrome' | 'gold' | 'redClay' | 'greenClay' | 'normals' | 'silhouette' | 'ceramic';
 export type ModelMesh = THREE.Mesh<THREE.BufferGeometry, THREE.MeshMatcapMaterial>;

@@ -41,6 +41,7 @@ import { sourceSmoothPieces, storedVolumeSettings, volumeSourcePositions } from 
 import { cutParts } from './sdf-slice';
 import { updateSDFGuide, colorSDFGuide } from './sdf-guide';
 import { type ModelKind, type ModelMesh, type Shading } from './scene-state';
+import { isGridShape } from './grid-shape';
 import { matches } from './hotkeys';
 import { boxHoldsPage } from './box-presses';
 import type { Stage, Edits, Chosen, Busy, Registry, Primitive } from './main-context';
@@ -225,7 +226,7 @@ export function createMainTools(deps: ToolsDeps) {
     const geometry = mesh.geometry.getAttribute('position')?.count ? mesh.geometry : sourceGeometry(mesh);
     if (!geometry.boundingBox) geometry.computeBoundingBox();
     const bounds = geometry.boundingBox && !geometry.boundingBox.isEmpty() ? geometry.boundingBox.clone()
-      : mesh.userData.kind === 'sdf-volume' ? new THREE.Box3() : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
+      : isGridShape(mesh) ? new THREE.Box3() : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
     return bounds.applyMatrix4(mesh.matrixWorld);
   }
   // The cut tools (screen-cut.ts): a line (a box takes one side), a circle (a

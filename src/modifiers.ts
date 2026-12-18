@@ -12,6 +12,7 @@ import { mergeMembers } from './instance-geometry';
 import { wireDisplay } from './wire-display';
 import { clearScatterStatus, normalizeScatter, pieceExtent, setScatterStatus, scatterPieces, scatterPlacements, scatterSurface, scatterTarget, type Placement } from './scatter';
 import { copiesThatFit, transformedCopies } from './array-geometry';
+import { isGridShape } from './grid-shape';
 
 // Source buffers are immutable. Instances borrow their source's evaluated mesh;
 // only buffers produced by this object's own modifiers belong to this object.
@@ -214,7 +215,7 @@ export function createModifiers(objects: THREE.Mesh[], report: (message: string)
         // Volume Fields are evaluated before Boolean sampling in the CPU worker.
         // Unsupported volume stacks report an error and retain the last result;
         // never deform a completed cut a second time on the interface thread.
-        const unique = object.userData.kind === 'sdf-volume' ? [] : stack.filter(modifier => !inherited.has(modifier.uuid)
+        const unique = isGridShape(object) ? [] : stack.filter(modifier => !inherited.has(modifier.uuid)
           && !(base.userData.preBooleanDeformation && String(object.userData.kind).startsWith('sdf-')
             && ['field', 'lattice'].includes(modifier.userData.kind)));
         const pieceBase = (piece: THREE.Mesh) => generatedGeometry(piece) ?? sourceGeometry(piece);

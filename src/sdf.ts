@@ -9,6 +9,7 @@ import { FIELD_RESULT, type SDFDeformation, type SDFDescriptor, type SDFJob, typ
 import { volumeDescriptor, retainVolumeResult, volumeSourcePositions } from './volume-source';
 import type { Softened } from './thin-shape';
 import { sourceGeometry } from './modifiers';
+import { isGridShape } from './grid-shape';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { isObjectHidden, isObjectVisible } from './object-visibility';
 import { parentOf } from './hierarchy';
@@ -59,7 +60,7 @@ export function normalizeSDFMeshing(value: Partial<SDFMeshing> = {}): SDFMeshing
   };
 }
 export function isSDF(object: THREE.Mesh): boolean {
-  return object.userData.kind === 'sdf-volume' || SDF_SHAPES.some(shape => object.userData.kind === `sdf-${shape}`);
+  return isGridShape(object) || SDF_SHAPES.some(shape => object.userData.kind === `sdf-${shape}`);
 }
 export function normalizeSDF(value: Partial<SDFParameters> = {}): SDFParameters {
   const operation = SDF_OPERATIONS.includes(value.operation!) ? value.operation! : 'union';
@@ -122,7 +123,7 @@ function placed(mesh: THREE.Mesh): Shape | null {
   const kind = SDF_SHAPES.findIndex(shape => mesh.userData.kind === `sdf-${shape}`);
   const absorbed = kind >= 0 ? absorbedPrimitive(mesh.userData.kind, mesh.userData.sdf, matrix) : null;
   const frame = absorbed?.matrix ?? matrix, primitive: PlacedParameters = absorbed?.parameters ?? mesh.userData.sdf;
-  const localBounds = mesh.userData.kind === 'sdf-volume'
+  const localBounds = isGridShape(mesh)
     ? (sourceGeometry(mesh).boundingBox ?? (sourceGeometry(mesh).computeBoundingBox(), sourceGeometry(mesh).boundingBox!)).clone()
     : primitiveBounds(mesh.userData.kind, primitive);
   const bounds = localBounds.clone().applyMatrix4(frame);
@@ -289,7 +290,7 @@ function bentWhole(components: Shape[][], shapes: Shape[], context: THREE.Mesh[]
   const key = (mesh: THREE.Mesh) => {
     let value = keys.get(mesh);
     if (value === undefined) {
-      const stack = mesh.userData.kind === 'sdf-volume' ? null : deformers(mesh, context);
+      const stack = isGridShape(mesh) ? null : deformers(mesh, context);
       value = !stack || stack.some(modifier => modifier.userData.kind !== 'lattice') ? '!' : stack.map(modifier => modifier.uuid).join(' ');
       if (stack && value !== '!' && !reaches.has(value)) reaches.set(value, stack.reduce((sum, lattice) => sum + latticeReach(lattice), 0));
       keys.set(mesh, value);
@@ -392,7 +393,7 @@ function shapesOf(objects: THREE.Mesh[], hierarchy: THREE.Mesh[]) {
 export function sdfFieldAt(wasm: SDFWasm, models: THREE.Mesh[], hierarchy: THREE.Mesh[]): ((points: Float32Array) => Float32Array) | null {
   if (!wasm.sdf_evaluate_points) return null;
   const shapes = shapesOf(models, hierarchy);
-  if (!shapes.some(solid) || shapes.some(entry => entry.mesh.userData.kind === 'sdf-volume' || !!deformationDescriptor(entry.mesh, hierarchy)?.length)) return null;
+  if (!shapes.some(solid) || shapes.some(entry => isGridShape(entry.mesh) || !!deformationDescriptor(entry.mesh, hierarchy)?.length)) return null;
   const groups = sdfGroups(models, models, hierarchy).map(group => {
     const encoded = sdfScopeEncode(group.map(entry => ({ groups: entry.groups, operator: entry.operation !== 0, assemblies: entry.assemblies, shells: entry.shells })));
     const records: number[] = [], contour: number[] = [];
@@ -447,7 +448,7 @@ export function sdfSolidBounds(meshes: THREE.Mesh[]): THREE.Box3 {
  * only when the same lattices bend it too, and it is then among them. */
 export function sdfBentWhole(models: THREE.Mesh[], context: THREE.Mesh[], hierarchy: THREE.Mesh[] = context, cutter?: THREE.Mesh): Set<THREE.Mesh> {
   // Only a lattice bends a finished surface: without one there is nothing to find.
-  if (!models.some(mesh => mesh.userData.kind !== 'sdf-volume' && deformers(mesh, context).some(modifier => modifier.userData.kind === 'lattice'))) return new Set();
+  if (!models.some(mesh => !isGridShape(mesh) && deformers(mesh, context).some(modifier => modifier.userData.kind === 'lattice'))) return new Set();
   const shapes = shapesOf(models, hierarchy), cut = cutter && shape(cutter);
   if (cut) shapes.push({ ...cut, operation: 3, blend: 0 });
   return new Set(bentWhole(connected(shapes), shapes, context).flatMap(entry => entry.members.map(shape => shape.mesh)));
@@ -475,7 +476,7 @@ export function sdfGroups(objects: THREE.Mesh[], context: THREE.Mesh[] = objects
   const bent = bentWhole(components, shapes, context);
   const apart = new Set(bent.flatMap(entry => entry.members)), whole = new Set([...apart].map(entry => entry.mesh));
   const separate = bent.map(entry => entry.members), plain = components.filter(component => !bent.some(entry => entry.component === component));
-  const bentFirst = (entry: Shape) => (!volumesApart && entry.mesh.userData.kind === 'sdf-volume')
+  const bentFirst = (entry: Shape) => (!volumesApart && isGridShape(entry.mesh))
     || !whole.has(entry.mesh) && !!deformationDescriptor(entry.mesh, context)?.length;
   if (!shapes.some(bentFirst)) return [...separate, ...plain];
   // Deformed operand bounds are known inside the worker. Submit one request
@@ -493,7 +494,7 @@ type GroupBuild = {
 // volumes (see recordDragUpdate); the result after release is unchanged.
 // `modern` uses the versioned record for every shape, which a spread build needs.
 function planGroup(wasm: SDFWasm, group: Shape[], meshing: SDFMeshing, coarsening = 1, modern = false, outgoing = false): GroupBuild {
-  if (group.some(entry => entry.mesh.userData.kind === 'sdf-volume')) throw new Error('SDF volumes require the CPU geometry worker.');
+  if (group.some(entry => isGridShape(entry.mesh))) throw new Error('SDF volumes require the CPU geometry worker.');
   withinShapeLimit(group);
   const additive = group.filter(solid);
   const bounds = additive.reduce((box, entry) => box.union(entry.bounds), new THREE.Box3());
@@ -748,7 +749,7 @@ const UNTAKEN: Record<string, string> = { lattice: 'bent by a Lattice', symmetry
 /** Why converted meshes among `meshes` have no textures, for Stats: a
  * modifier they do not take, where one is on them, or else none to be had. */
 function volumeLacks(meshes: THREE.Mesh[], objects: THREE.Mesh[]): string {
-  const untaken = [...new Set(meshes.filter(mesh => mesh.userData.kind === 'sdf-volume').flatMap(mesh => scopedModifiers(mesh, objects))
+  const untaken = [...new Set(meshes.filter(isGridShape).flatMap(mesh => scopedModifiers(mesh, objects))
     .flatMap(modifier => UNTAKEN[String(modifier.userData.kind)] ?? []))];
   return untaken.length ? `a converted mesh in it is ${untaken.join(' and ')}, which converted meshes do not take (only Fields bend them)`
     : 'a converted mesh in it has no textures on this graphics card';
@@ -852,7 +853,7 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
       // widenedSlots: software WebGL lost the page its graphics context
       // drawing such a lookup through the bent shader), and one widened
       // already is drawn as one of its band.
-      const reaches = new Map(group.filter(entry => entry.mesh.userData.kind === 'sdf-volume').map(entry => [entry.mesh, volumeReach(group, entry)]));
+      const reaches = new Map(group.filter(entry => isGridShape(entry.mesh)).map(entry => [entry.mesh, volumeReach(group, entry)]));
       const textures = new Map<THREE.Mesh, PreviewVolume>(), coming = new Set<THREE.Mesh>();
       for (const [mesh, { textures: reach, near }] of reaches) {
         const found = volumes ? volumes(mesh, reach, warps.length ? [0, 0] : near) : null;
@@ -861,7 +862,7 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
       // Every shape mirrored alike, or the group's mesh is not one surface mirrored.
       const mirrored = group.map(entry => previewMirrors(entry.mesh, objects)), mirrors = mirrored[0];
       const alike = mirrored.every(list => list && mirrors && list.length === mirrors.length && list.every((mirror, i) => mirror === mirrors[i]));
-      const cannot = !alike || group.some(entry => entry.mesh.userData.kind === 'sdf-volume'
+      const cannot = !alike || group.some(entry => isGridShape(entry.mesh)
         ? !textures.has(entry.mesh) && !coming.has(entry.mesh) : !PREVIEW_KINDS.has(entry.mesh.userData.kind));
       if (cannot || coming.size) {
         for (const entry of group) (cannot ? undrawable : waiting)?.add(entry.mesh);
@@ -869,7 +870,7 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
         // shape mirrored, not alike: by different Symmetries, or one inside another.)
         if (cannot) why?.push(mirrored.some(list => !list) ? 'a Radial array, a path or a Scatter copies it, and the graphics card draws no copies'
           : !alike ? mirrored.every(list => list?.length) ? 'its shapes are mirrored by different Symmetries' : 'some of its shapes are mirrored and others are not'
-          : group.some(entry => entry.mesh.userData.kind === 'sdf-volume') ? volumeLacks(group.filter(entry => !textures.has(entry.mesh)).map(entry => entry.mesh), objects)
+          : group.some(entry => isGridShape(entry.mesh)) ? volumeLacks(group.filter(entry => !textures.has(entry.mesh)).map(entry => entry.mesh), objects)
           : 'a shape in it is of a kind the graphics card does not draw');
         return null;
       }
@@ -918,8 +919,8 @@ function descriptor(mesh: THREE.Mesh, objects: THREE.Mesh[], groups?: Map<THREE.
   mesh.updateWorldMatrix(true, false);
   const path = groups?.get(mesh), above = assemblies?.get(mesh), shelled = shells?.get(mesh);
   return { id: mesh.uuid, kind: mesh.userData.kind, matrix: mesh.matrixWorld.toArray(), parameters: normalizeSDF(mesh.userData.sdf),
-    volume: mesh.userData.kind === 'sdf-volume' ? volumeDescriptor(mesh, objects, shells ? (shelled ?? []).map(shell => shell.wall) : undefined) : undefined,
-    deformation: mesh.userData.kind === 'sdf-volume' || whole?.has(mesh) ? undefined : deformationDescriptor(mesh, objects),
+    volume: isGridShape(mesh) ? volumeDescriptor(mesh, objects, shells ? (shelled ?? []).map(shell => shell.wall) : undefined) : undefined,
+    deformation: isGridShape(mesh) || whole?.has(mesh) ? undefined : deformationDescriptor(mesh, objects),
     ...(path ? { groups: path } : {}), ...(above?.length ? { assemblies: above } : {}), ...(shelled?.length ? { shells: shelled } : {}) };
 }
 
@@ -1150,7 +1151,7 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
       if (Number.isInteger(stored) && stored >= 0 && stored < DRAG_LEVELS.length) dragLevels[kind] = stored;
     } catch { /* Storage may be unavailable; start at the default level. */ }
   }
-  const dragKind = (state: Group): DragKind => state.models.some(mesh => mesh.userData.kind === 'sdf-volume') ? 'volume' : 'analytic';
+  const dragKind = (state: Group): DragKind => state.models.some(isGridShape) ? 'volume' : 'analytic';
   // After a volume group settles, compute one drag-quality preview of it in
   // the background and discard it: its samples and chunk meshes then wait in
   // the worker's caches, so grabbing an object starts from warm caches
@@ -1159,7 +1160,7 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
   // restarting the worker, which would lose every cache.
   const dragState = (state: Group) => state.drag ??= { level: dragLevels[dragKind(state)], times: [] };
   function warmDrag(meshes: THREE.Mesh[], id: string, level: number) {
-    if (!runner || !meshes.some(mesh => mesh.userData.kind === 'sdf-volume')) return;
+    if (!runner || !meshes.some(isGridShape)) return;
     const models = meshes.filter(isSDF), groups = sdfScopeGroups(models, objects), whole = sdfBentWhole(models, objects), assemblies = sdfAssemblies(models, objects);
     const shells = sdfShells(models, objects);
     const job: SDFJob = { objects: models.map(mesh => descriptor(mesh, objects, groups, whole, assemblies, shells)),
