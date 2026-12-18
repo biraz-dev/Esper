@@ -84,6 +84,7 @@ import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, set
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isGridShape, type GridShapeKind } from './grid-shape';
+import { openedCage } from './cage-file';
 import { createGeometryResources } from './geometry-resources';
 import { createRenderLoop } from './render-loop';
 import { guidesShown, hideGuideObjects, setGuidesShown } from './guides-view';
@@ -963,7 +964,7 @@ async function main() {
   /** New models' look (`activeCeramic` is absent in older files). */
   type SceneDefaults = { activeShading: Shading; activeCeramic?: CeramicSettings; defaultWireframe: boolean; spawnScale: number };
   function captureScene() {
-    const defaults: SceneDefaults = { activeShading, activeCeramic: { ...activeCeramic }, defaultWireframe: false, spawnScale };
+    const defaults = sceneDefaults();
     return {
       objects: captureSceneObjects(objects),
       selected: selected.map(mesh => mesh.uuid),
@@ -975,6 +976,10 @@ async function main() {
       // objects' display: here a new mesh always arrives with its edges on.
       defaults,
     };
+  }
+  /** What new objects take, as the scene keeps it (a project, an Undo step). */
+  function sceneDefaults(): SceneDefaults {
+    return { activeShading, activeCeramic: { ...activeCeramic }, defaultWireframe: false, spawnScale };
   }
   function restoreScene(state: SceneState) {
     selection.select(null);
@@ -1405,6 +1410,8 @@ async function main() {
     isBusy: () => isInteracting() || placementActive(), setBusy: setSceneBusy, report, invalidate, timing: openingStep,
     // (A recovery saved changes nothing drawn: a resting view keeps its picture, and goes on refining.)
     refresh: refineFrame,
+    // A cage the cage lab saved: a new scene holding it alone, at the origin, as a new Cage arrives (cage-file.ts).
+    openCage: (file, fileName) => openedCage(file, fileName, modelMaterial(false), sceneDefaults()),
   });
 
   // A still view's occlusion refines over a few frames; it asks for them.

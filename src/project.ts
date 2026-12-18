@@ -16,7 +16,7 @@ import type { WireOverlay } from './wire-display';
 import type { ImagesExtras } from './image-boards';
 import type { CeramicSettings } from './ceramic';
 import type { GridShapeKind } from './grid-shape';
-import type { CageRecord } from './cage-record';
+import type { CageFile, CageRecord } from './cage-record';
 
 export type ProjectKind = 'sphere' | 'cube' | 'cylinder' | 'suzanne' | 'null' | 'stl' | 'lattice' | 'symmetry'
   | 'curve' | 'circle' | 'radial' | 'field' | 'scatter' | 'instance' | 'sdf-sphere' | 'sdf-cube' | 'sdf-cone' | 'sdf-cylinder' | 'sdf-torus' | 'sdf-polygon' | GridShapeKind;
@@ -306,10 +306,21 @@ export function boundingSphereOf(positions: Float32Array): THREE.Sphere {
 }
 type DecodedObject = Omit<ProjectObjectSnapshot, 'geometry' | 'repair'> & { geometry: number; repair?: { originalGeometry: number; report: MeshRepairReport } };
 type DecodedDocument = { scene: Omit<ProjectScene, 'objects'> & { objects: DecodedObject[] }; extras: ProjectExtras; groups: [number, number, number][][] };
-export function decodeProject(text: string | Uint8Array): { scene: ProjectScene; extras: ProjectExtras } {
+/** An Esper project, or a file the cage lab saved (format "esper.cage", cage/project-file.js): both end in .esper.
+ * Either is checked whole in Rust before anything is built (rust/src/project.rs, project/cage.rs); a cage file
+ * gives its Cage's record and the name the lab gave it, nothing of the lab's view. */
+export function decodeEsperFile(text: string | Uint8Array): { project: { scene: ProjectScene; extras: ProjectExtras } } | { cageFile: CageFile } {
   if (text.length > PROJECT_FILE_LIMIT) throw new Error('Choose a Esper project smaller than 256 MB.');
-  const decoded = decodeProjectFile(text), document = JSON.parse(decoded.document) as DecodedDocument;
-  const geometries = decoded.geometries.map((data, i) => {
+  const decoded = decodeProjectFile(text), document = JSON.parse(decoded.document) as DecodedDocument | { cageFile: CageFile };
+  return 'cageFile' in document ? { cageFile: document.cageFile } : { project: projectOf(decoded.geometries, document) };
+}
+/** An Esper project's scene and settings: a cage file is refused, as any file that is no project is. */
+export function decodeProject(text: string | Uint8Array): { scene: ProjectScene; extras: ProjectExtras } {
+  const file = decodeEsperFile(text);
+  return 'project' in file ? file.project : fail('file format');
+}
+function projectOf(decodedGeometries: ReturnType<typeof decodeProjectFile>['geometries'], document: DecodedDocument): { scene: ProjectScene; extras: ProjectExtras } {
+  const geometries = decodedGeometries.map((data, i) => {
     const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
       .setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
     if (data.index) geometry.setIndex(new THREE.BufferAttribute(data.index, 1));
