@@ -162,6 +162,7 @@ impl RelaxStroke {
                 if i == j {
                     offsets[i][axis] = 0.;
                 } else if i < j {
+                    #[allow(clippy::needless_range_loop)]
                     for k in 0..3 {
                         let sign = if k == axis { -1. } else { 1. };
                         let d = (offsets[i][k] + sign * offsets[j][k]) * 0.5;
