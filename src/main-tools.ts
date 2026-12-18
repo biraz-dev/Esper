@@ -41,7 +41,8 @@ import { sourceSmoothPieces, storedVolumeSettings, volumeSourcePositions } from 
 import { cutParts } from './sdf-slice';
 import { updateSDFGuide, colorSDFGuide } from './sdf-guide';
 import { type ModelKind, type ModelMesh, type Shading } from './scene-state';
-import { isGridShape } from './grid-shape';
+import { isCage, isGridShape } from './grid-shape';
+import { junctionBlendOf } from './cage-record';
 import { matches } from './hotkeys';
 import { boxHoldsPage } from './box-presses';
 import type { Stage, Edits, Chosen, Busy, Registry, Primitive } from './main-context';
@@ -571,6 +572,9 @@ export function createMainTools(deps: ToolsDeps) {
         // Smooth makes several times the triangles: the allowance is for those converted.
         if (patch.smooth) mesh.userData.volume.memoryLimitMB = volumeAllowanceMB(volumeSourcePositions(mesh, true).length / 9, mesh.userData.volume.memoryLimitMB);
       }
+      // A Cage's Junction blend, typed in millimetres, kept in the lab's units (cage-record.ts): a new record,
+      // its keys where they were.
+      else if (patch.junctionBlend !== undefined && isCage(mesh)) mesh.userData.cage = { ...mesh.userData.cage, blend: junctionBlendOf(patch.junctionBlend) };
       else if (isSDF(mesh)) {
         const operation = patch.operation === undefined ? mesh.userData.sdf?.operation : SDF_OPERATIONS[patch.operation];
         // A Blend set on a cutter is what it asks for: it clears a hard cut, and unticks Hard edge.

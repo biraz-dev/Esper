@@ -1,10 +1,12 @@
 import type * as THREE from 'three';
+import { isCage } from './grid-shape';
 
 // What kind of object a Scene-list row is, as its icon says it: a mesh, an
-// SDF primitive (its shape), an SDF object made from a mesh (To SDF, or the
-// Hollower's Bake SDF), a group (a null, by what it does to the SDFs inside
-// it), a deformer, a path, an array, an instance. `type` groups them for
-// colour; `operation` marks what cuts.
+// SDF primitive (its shape), a Cage (a form its points shape, the cage
+// lab's), an SDF object made from a mesh (To SDF, or the Hollower's Bake
+// SDF), a group (a null, by what it does to the SDFs inside it), a deformer,
+// a path, an array, an instance. `type` groups them for colour; `operation`
+// marks what cuts.
 
 export type ObjectKindIcon = {
   /** A glyph of graphite-icons.ts. */
@@ -28,6 +30,9 @@ export function objectKindIcon(object: THREE.Object3D, objects: readonly THREE.O
   const kind = String(object.userData.kind ?? ''), sdf = object.userData.sdf as { operation?: string; wall?: number } | undefined;
   const cuts = sdf?.operation === 'subtract' || sdf?.operation === 'intersect' ? sdf.operation : '';
   const how = cuts === 'subtract' ? ' · subtracts' : cuts === 'intersect' ? ' · intersects' : '';
+  if (isCage(object)) {
+    return { icon: 'cage', type: 'primitive', operation: cuts, label: `Cage${sdf?.wall ? ' · hollow, its own wall' : ''}${how}` };
+  }
   if (kind === 'sdf-volume') {
     return { icon: 'convert-sdf', type: 'volume', operation: cuts, label: `SDF object (To SDF)${sdf?.wall ? ' · hollow, its own wall' : ''}${how}` };
   }

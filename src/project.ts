@@ -16,6 +16,7 @@ import type { WireOverlay } from './wire-display';
 import type { ImagesExtras } from './image-boards';
 import type { CeramicSettings } from './ceramic';
 import type { GridShapeKind } from './grid-shape';
+import type { CageRecord } from './cage-record';
 
 export type ProjectKind = 'sphere' | 'cube' | 'cylinder' | 'suzanne' | 'null' | 'stl' | 'lattice' | 'symmetry'
   | 'curve' | 'circle' | 'radial' | 'field' | 'scatter' | 'instance' | 'sdf-sphere' | 'sdf-cube' | 'sdf-cone' | 'sdf-cylinder' | 'sdf-torus' | 'sdf-polygon' | GridShapeKind;
@@ -39,6 +40,8 @@ export type ProjectObjectSnapshot = {
   /** On the piece of a Slice that was there before it: its pieces stand in the fold where it stands (sdf-scope.ts). */
   sliceFirst?: true;
   scatter?: ScatterData;
+  /** A Cage's model, the cage lab's, kept whole (a Cage's only; cage-record.ts). */
+  cage?: CageRecord;
   repair?: { originalGeometry: THREE.BufferGeometry; report: MeshRepairReport };
 };
 export type ProjectScene = {
