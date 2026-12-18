@@ -19,6 +19,7 @@ import { thinShapeError, type Softened } from './thin-shape';
 
 export interface VolumeMesherWasm {
   memory: WebAssembly.Memory;
+  esper_heap_bytes?(): number;
   sdf_alloc(count: number): number;
   sdf_free(pointer: number, count: number): void;
   sdf_mesh_samples(values: number, nx: number, ny: number, nz: number, bounds: number): number;
@@ -68,12 +69,28 @@ function conversionRefusal(needed: number, limit: number, largest: number): stri
 }
 const budgetError = (budget: number) => new Error(`Volume sampling exceeds the ${budget / 1024 ** 2} MiB processing budget. Lower detail, increase RAM allowance, or reduce the connected scene extent or number of volumes.`);
 
+// What lies below the geometry module's heap: its stack (1 MiB) and static
+// data, in the first 1.1 MiB of its memory, counted with room to spare.
+const MODULE_BASE_BYTES = 2 * 1024 * 1024;
+/** What the geometry module holds: its heap in use and what lies below it,
+ * never more than its memory. That memory never shrinks, and in the page the
+ * module also makes every plain-shape mesh (the view's, exports, Matrix):
+ * counted whole, the session's largest such build made every later
+ * converted export that memory limits coarser, for the rest of the session
+ * (scripts/volume-session-memory.test.mjs). What it has freed it holds no
+ * more, as the kernel counts its own (volume-kernel.ts memoryBytes); while
+ * the module is as small as it starts, its memory is what counts. */
+function moduleBytes(rust: VolumeMesherWasm) {
+  const memory = rust.memory.buffer.byteLength;
+  return rust.esper_heap_bytes ? Math.min(memory, rust.esper_heap_bytes() + MODULE_BASE_BYTES) : memory;
+}
+
 function workingBytes(rust: VolumeMesherWasm, nano: VolumeCPU, retained: Retained, extra: ArrayBufferView[] = []) {
   // Source/evaluated grids can alias, as can copied objects' immutable sources.
   // Count backing stores once, including cached buffers and temporary geometry.
   const buffers = new Set(retained);
   for (const view of [...extra, ...surfaceCache.values(), evaluatedCache?.grid, evaluatedCache?.triangles]) if (view) buffers.add(view.buffer);
-  let bytes = rust.memory.buffer.byteLength + nano.memoryBytes;
+  let bytes = moduleBytes(rust) + nano.memoryBytes;
   for (const buffer of buffers) bytes += buffer.byteLength;
   return bytes;
 }
