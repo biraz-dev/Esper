@@ -224,6 +224,11 @@ What you would try: Add → Cage → Curled tentacle. Drag a point on its tip. B
 
 **In all: about 9 to 12 weeks.**
 
+### Decided during the build (18 December, the lead, on the owner's word)
+
+- **The true pass's bounds.** The module builder measured the note's own method (a trilinear read of the half-resolution grid, seeds within 4 steps, one round) at every grid node of the eleven cages, 1.5 to 20 steps out, leaving out fillets, pinches and overlapping cages (where the nearest triangle point is off the engine's surface by over 0.2 step). The value divided by the exact distance came to 0.78 to 1.06 at 4 to 8 steps (820 of 1.9 million nodes outside 0.89 to 1.04) and 0.89 to 1.05 at 8 to 13 (4,453 of 2.5 million outside 0.95 to 1.03). The bounds in section 2 came from about 2,500 random points a cage, which miss these rare nodes. Variants tried did no better at the top: carrying points and reading the nearest reached 1.10. **Pick:** build the note's method as it stands. The test holds the bounds over all nodes, rounded out a little: 0.75 to 1.07 at 4 to 8 steps and 0.85 to 1.06 at 8 to 13. It still fails on the engine's own values (up to 1.28 and 1.46) and on both wrong passes (1.24 and 1.37). The second round is left for later.
+- **For the integrator.** Over-estimates of up to about 7% remain 4 to 13 steps out. Check how Esper's display steps through a converted mesh's distances (any factor below 1), and whether a 7% over-estimate there could step through a thin part. Say what you find. If the module builder left the true pass uncommitted while waiting for this answer, bring it in with these bounds: look in its report and its worktree.
+
 ### 8. Risks
 
 1. **Integrated graphics.** Drawing should cost what a converted mesh costs, but that is not measured on the Adreno. The new cost is uploading 1.5 to 4.9 MB per update while dragging, through memory the processor and the graphics share. It is the first thing to measure on your Chromebook in stage 1. The fallbacks are uploading only the part that changed, or fewer updates.
