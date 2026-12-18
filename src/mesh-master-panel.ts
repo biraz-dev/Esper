@@ -6,6 +6,7 @@ import { describePrintReport, type PrintReport } from './print-check';
 import { trianglesSTL } from './stl';
 import { boxHoldsPage } from './box-presses';
 import { panelRefused } from './panel-refusal';
+import { moduleStopped, noRoom, OUT_OF_MEMORY, outOfMemory } from './worker-stop';
 
 // Mesh Master's panel. It takes what Export STL would write for the
 // selection, cleans and decimates it in its worker, and shows the mesh at
@@ -70,6 +71,8 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
     checked?: { step: number; report: PrintReport }; closed: boolean;
     /** Export's meshing for it is under way: the scene stays held until it ends. */
     collecting: boolean;
+    /** The worker's module stopped (worker-stop.ts): what it held is gone, and the opening ends with what was said. */
+    stopped?: boolean;
   };
   let session: Session | null = null;
   let wanted = -1, fetching = false;
@@ -81,9 +84,18 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
   }
   function ready(): boolean {
     const s = session;
-    return !!s?.shown && s.checked?.step === s.step && s.shown.step === s.step && s.checked.report.passes;
+    return !!s?.shown && !s.stopped && s.checked?.step === s.step && s.shown.step === s.step && s.checked.report.passes;
   }
   function syncButtons() { bake.disabled = exportButton.disabled = !ready(); }
+  // A request the worker could not answer, in `said`'s words; out of memory, the page's own sentence, alone (it says
+  // what to do). After a stop of its module the worker holds nothing: the count goes, and the panel says why until it
+  // is closed (the next opening starts afresh).
+  function failed(failure: unknown, said: string) {
+    const s = session;
+    if (!s || s.stopped || (failure as Error)?.name === 'AbortError') return;
+    setReport('fail', outOfMemory(failure) ? OUT_OF_MEMORY : `${said}: ${(failure as Error).message}`);
+    if (moduleStopped(failure)) { s.stopped = true; target.hidden = true; syncButtons(); }
+  }
 
   function show(mesh: MasterMesh) {
     const next = new THREE.BufferGeometry();
@@ -100,18 +112,18 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
     if (fetching) return;
     fetching = true;
     try {
-      while (session && !session.closed && session.shown?.step !== wanted) {
+      while (session && !session.closed && !session.stopped && session.shown?.step !== wanted) {
         const s = session, asked = wanted, mesh = await master.mesh(asked);
         if (s.closed || s !== session) return;
         s.shown = mesh; show(mesh); syncButtons();
       }
     } catch (failure) {
-      if ((failure as Error)?.name !== 'AbortError') setReport('fail', `Mesh Master stopped: ${(failure as Error).message}`);
+      failed(failure, 'Mesh Master stopped');
     } finally { fetching = false; }
   }
   async function checkStep(step: number) {
     const s = session;
-    if (!s?.prepared) return;
+    if (!s?.prepared || s.stopped) return;
     setReport('busy', `Checking ${number(s.prepared.counts[step])} triangles for printing…`);
     syncButtons();
     try {
@@ -123,13 +135,13 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
       else setReport('fail', describePrintReport(result), 'Mesh Master hands out only meshes that pass. Try another count.');
       syncButtons();
     } catch (failure) {
-      if ((failure as Error)?.name !== 'AbortError') setReport('fail', `The check stopped: ${(failure as Error).message}`);
+      failed(failure, 'The check stopped');
     }
   }
   // A step from a triangle count: the slider, the field and the readouts follow it.
   function go(triangles: number, settle: boolean) {
     const s = session, p = s?.prepared;
-    if (!s || !p) return;
+    if (!s || !p || s.stopped) return;
     const step = stepFor(p.counts, p.base, triangles), most = p.counts[p.base];
     s.step = step;
     count.value = String(p.counts[step]);
@@ -159,7 +171,12 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
   function handOut(give: (mesh: MasterMesh, triangles: number) => void) {
     const s = session;
     if (!s?.shown || !ready()) return;
-    give(s.shown, s.prepared!.counts[s.step]);
+    // (The file, and the scene's copy for a bake, are made here, on the page: a browser with no room for one is told in
+    // the page's own sentence. The count stays, for fewer triangles.)
+    try { give(s.shown, s.prepared!.counts[s.step]); } catch (failure) {
+      if (!noRoom(failure)) throw failure;
+      setReport('fail', OUT_OF_MEMORY);
+    }
   }
   bake.onclick = () => handOut((mesh, triangles) => {
     // The scene's own copy: the preview's buffers stay with the preview.
@@ -226,7 +243,7 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
       // (A refusal worded for the panel, as sliced pieces handed over together are, is shown as it is.)
       const refused = panelRefused(failure);
       if (!s.closed && refused) setReport('fail', refused.message, refused.detail);
-      else if (!s.closed && (failure as Error)?.name !== 'AbortError') setReport('fail', `Mesh Master stopped: ${(failure as Error).message}`);
+      else if (!s.closed) failed(failure, 'Mesh Master stopped');
     }
   }
   function close() {

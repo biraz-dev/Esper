@@ -1,6 +1,7 @@
-import { setGeometryCore } from './geometry-core';
+import { allocationsRefused, setGeometryCore } from './geometry-core';
 import { prepareHollow, type Hollow } from './hollower';
 import { printCheck } from './print-check';
+import { stopReply, stopsWork } from './worker-stop';
 
 // The Hollower's worker: holds one prepared mesh (its sampled distance, in
 // its own copy of the Rust module) and answers for inner surfaces and for
@@ -17,17 +18,22 @@ const scope = self as unknown as {
   onmessage: (event: MessageEvent<HollowRequest>) => void;
   postMessage(message: unknown, transfer?: Transferable[]): void;
 };
-let hollow: Hollow | null = null;
+let module: WebAssembly.Module | null = null, hollow: Hollow | null = null;
+// A fresh copy of the module: at the start, and after a stop (worker-stop.ts).
+const fresh = () => new WebAssembly.Instance(module!).exports;
 scope.onmessage = event => {
   const request = event.data;
-  if (request.type === 'init') { setGeometryCore(new WebAssembly.Instance(request.module).exports); return; }
-  const { id } = request, started = performance.now();
+  if (request.type === 'init') { module = request.module; setGeometryCore(fresh(), fresh); return; }
+  const { id } = request, started = performance.now(), refused = allocationsRefused();
   const ms = () => Math.round(performance.now() - started);
   try {
     if (request.type === 'prepare') {
       hollow?.release(); hollow = null;
-      try { hollow = prepareHollow(request.positions, request.samples); }
-      catch (error) { scope.postMessage({ id, type: 'refused', reason: error instanceof Error ? error.message : String(error) }); return; }
+      try { hollow = prepareHollow(request.positions, request.samples); } catch (error) {
+        // Out of memory, or the module stopped: not a refusal of the form, but a stop (below).
+        if (stopsWork(error)) throw error;
+        scope.postMessage({ id, type: 'refused', reason: error instanceof Error ? error.message : String(error) }); return;
+      }
       scope.postMessage({ id, type: 'prepared', info: hollow.info, ms: ms() });
     } else if (request.type === 'warm') {
       scope.postMessage({ id, type: 'warmed', count: hollow ? hollow.warm(request.thickness, request.radius, request.budget) : 0 });
@@ -53,7 +59,10 @@ scope.onmessage = event => {
       scope.postMessage({ id, type: 'released' });
     }
   } catch (error) {
-    scope.postMessage({ id, type: 'error', error: error instanceof Error ? error.message : String(error) });
+    // Out of memory, the page's own words; after a stop, a fresh module, which holds no mesh (worker-stop.ts).
+    const reply = stopReply(error, refused);
+    if (reply.stopped) hollow = null;
+    scope.postMessage({ id, type: 'error', ...reply });
   }
 };
 scope.postMessage({ type: 'ready' });

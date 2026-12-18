@@ -4,10 +4,12 @@ use std::f32::consts::PI;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Counts heap bytes in use, so budgets see what the module holds rather
-/// than its linear memory, which never shrinks.
+/// than its linear memory, which never shrinks; and the allocations it was
+/// refused (`esper_alloc_refused`).
 struct Counting;
 static HEAP_BYTES: AtomicUsize = AtomicUsize::new(0);
 static HEAP_PEAK: AtomicUsize = AtomicUsize::new(0);
+static REFUSED: AtomicUsize = AtomicUsize::new(0);
 fn grew(size: usize) {
     let now = HEAP_BYTES.fetch_add(size, Ordering::Relaxed) + size;
     HEAP_PEAK.fetch_max(now, Ordering::Relaxed);
@@ -15,7 +17,9 @@ fn grew(size: usize) {
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let pointer = System.alloc(layout);
-        if !pointer.is_null() {
+        if pointer.is_null() {
+            REFUSED.fetch_add(1, Ordering::Relaxed);
+        } else {
             grew(layout.size());
         }
         pointer
@@ -26,7 +30,9 @@ unsafe impl GlobalAlloc for Counting {
     }
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let moved = System.realloc(pointer, layout, size);
-        if !moved.is_null() {
+        if moved.is_null() {
+            REFUSED.fetch_add(1, Ordering::Relaxed);
+        } else {
             HEAP_BYTES.fetch_sub(layout.size(), Ordering::Relaxed);
             grew(size);
         }
@@ -51,6 +57,15 @@ pub extern "C" fn esper_heap_peak(reset: i32) -> usize {
 #[no_mangle]
 pub extern "C" fn esper_heap_bytes() -> usize {
     HEAP_BYTES.load(Ordering::Relaxed)
+}
+
+/// How many allocations this module has been refused (its memory could not
+/// grow far enough). Most of its code stops (a trap) when one is refused, as
+/// Rust does; a trap after the count grew is the module out of memory, and
+/// the page says so in its own words (src/worker-stop.ts).
+#[no_mangle]
+pub extern "C" fn esper_alloc_refused() -> usize {
+    REFUSED.load(Ordering::Relaxed)
 }
 
 /// `[f(0), f(1), f(2)]`: what `[0, 1, 2].map(f)` gives, called in the same
@@ -241,6 +256,22 @@ pub unsafe extern "C" fn primitive_free(pointer: *mut f32, kind: u32) {
 mod tests {
     use super::*;
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn allocations_the_system_refuses_are_counted() {
+        // Far more than any computer has: refused for a new buffer (alloc)
+        // and for one grown (realloc). (Other tests may count meanwhile, but
+        // never down.)
+        let huge = isize::MAX as usize / 2;
+        let before = esper_alloc_refused();
+        let mut new: Vec<u8> = Vec::new();
+        assert!(new.try_reserve_exact(huge).is_err());
+        let after_new = esper_alloc_refused();
+        assert!(after_new > before, "a new buffer refused");
+        let mut grown = vec![1u8];
+        assert!(grown.try_reserve_exact(huge).is_err());
+        assert!(esper_alloc_refused() > after_new, "a buffer grown refused");
+    }
 
     #[test]
     fn sphere_faces_weld_exactly_into_a_closed_oriented_surface() {
