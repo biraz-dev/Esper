@@ -1,6 +1,8 @@
 # The cage tool in Esper: a Cage shape
 
-*18 December 2026. A design note for the owner's approval before any code. Nothing in it is built. The owner has asked to start bringing the cage tool (`cage/`, called "the lab" below) into Esper proper. Numbers marked **measured** were measured on this computer, in Node's WebAssembly (the engine Chrome uses), on one thread, on the lab's own example cages and two made for this note. None was measured on the Chromebook or on any graphics card. Numbers marked **estimated** were not measured. Read it with `cage/PHILOSOPHY.md`: the cage expresses intent, the SDF resolves the form, the mesher resolves the deliverable.*
+**Approved on its picks, 18 December.** The owner, the same day: "Just go with your recommendations for now. I trust you." and "If something is off, we will adjust it later." All ten questions below are taken as recommended, and each stays theirs to change once they have tried it. Stage 1 is begun on that word.
+
+*18 December 2026. A design note for the owner's approval before any code. The owner has asked to start bringing the cage tool (`cage/`, called "the lab" below) into Esper proper. Numbers marked **measured** were measured on this computer, in Node's WebAssembly (the engine Chrome uses), on one thread, on the lab's own example cages and two made for this note. None was measured on the Chromebook or on any graphics card. Numbers marked **estimated** were not measured. Read it with `cage/PHILOSOPHY.md`: the cage expresses intent, the SDF resolves the form, the mesher resolves the deliverable.*
 
 ## In short
 
@@ -14,7 +16,7 @@ Everywhere else a Cage is simply a shape, as a converted mesh is today: blends, 
 
 **What reading the code changed.** The lab's distances are true only near the surface: 8 to 13 grid steps out they are up to 42% too large (measured). Esper's blends, Shell walls and display read that far, so stage 1 adds a pass that makes them true; a trial brought them to at most 4% too large. With it, stage 1 is about **3 to 4 weeks** (the earlier guess was 2 to 3) and the whole toolset about **9 to 12 weeks** (earlier 6 to 10).
 
-## Questions for you
+## Questions for you (all taken as recommended, 18 December)
 
 1. **The name.** Call the new shape **Cage**. Lattice already says "Whole cage" and "Escape returns to the cage"; those become "Whole lattice" and "returns to the lattice", so each word means one thing. (Other names: Subdivision, Sculpt cage.)
    *Recommended: Cage, and the Lattice wording changes.*
