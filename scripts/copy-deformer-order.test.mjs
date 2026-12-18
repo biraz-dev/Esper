@@ -25,7 +25,7 @@ const { isLocator, createLocatorGeometry } = await load('locator');
 const { relinkCopies, leaveIsolationBehind } = await load('object-copies');
 const { cutSolidReaches, screenCutBox } = await load('screen-cut');
 const { configureAffineBounds } = await load('affine-bounds');
-const { deformers, bendTargets } = await load('sdf-deformation');
+const { deformers, keepingBends, names } = await load('sdf-deformation');
 const { volumeFieldAt } = await load('volume');
 const { instantiateVolumeKernel } = await load('volume-wasi');
 const { createVolumeKernel } = await load('volume-kernel');
@@ -214,7 +214,7 @@ function slicePage(objects) {
   const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, .1, 100);
   camera.position.set(0, 0, 10); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const viewport = { width: 800, height: 600 }, pixel = (x, y) => new THREE.Vector2((x + 4) / 8 * viewport.width, (3 - y) / 6 * viewport.height);
-  const dependencies = { ...placing(objects), THREE, wasm, ...sliceModule, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutSolidReaches, bendTargets, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
+  const dependencies = { ...placing(objects), THREE, wasm, ...sliceModule, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutSolidReaches, keepingBends, names, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
     report: message => reports.push(message), shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     document: { querySelector: button }, createScreenCut: given => { options = given; return tool; },
     view: { camera, setNavigationEnabled() {} }, sceneBusy: false, hasActiveGesture: () => false, placementActive: () => false, isInteracting: () => false,

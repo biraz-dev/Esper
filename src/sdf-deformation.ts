@@ -1,7 +1,7 @@
 import type { Mesh } from 'three';
 import { normalizeField } from './field';
 import { parentOf, withDescendants } from './hierarchy';
-import { isCurve, latticeData, latticeDivisions } from './modifier-objects';
+import { isCurve, isModifier, latticeData, latticeDivisions } from './modifier-objects';
 import type { SDFDeformation } from './sdf-job';
 import { passMemo, passMemo2 } from './update-pass';
 
@@ -13,6 +13,124 @@ export function bendTargets(modifier: Mesh, objects: Mesh[]): Mesh[] {
   const parent = parentOf(modifier, objects);
   return bindings === null ? parent ? [parent] : [] : objects.filter(object => bindings.includes(object.uuid)
     && (parent === object || parentOf(object, objects) === parent));
+}
+
+const bender = (object: Mesh) => object.userData.kind === 'field' || object.userData.kind === 'lattice';
+
+/** Why `object` would change more than itself in a group of its own, where it was not asked to go, in words for the
+ * footer, or null: a cutter (a shape or a group set to Subtract or Intersect) cuts all that stands in its group; a
+ * Scatter with no surface picked covers what holds it, and a curve bends it; an instance with no source picked copies
+ * what holds it or stands beside it. */
+export function tiedToItsPlace(object: Mesh): string | null {
+  const kind = object.userData.kind as string;
+  if (['subtract', 'intersect'].includes(object.userData.sdf?.operation)) return 'cuts all that stands beside it';
+  if (kind === 'scatter' && typeof object.userData.scatter?.targetId !== 'string') return 'covers what holds it';
+  if (kind === 'curve' || kind === 'circle') return 'bends what holds it';
+  if (kind === 'instance' && typeof object.userData.instanceSourceId !== 'string') return 'copies what holds it or stands beside it';
+  return null;
+}
+
+/**
+ * What goes into a new group with `roots` (what was asked for, none inside another) so that nothing loses its bend: a
+ * Field or a Lattice bends only its parent, or what stands beside it by name.
+ *
+ * `gather`: the new group is a plain one where all the roots stand (in one group, or all at the top), so that what
+ * joins them is subject to all it was before: a Field or Lattice there that bends some of them by name goes in with
+ * them, and so does all else it bends there, and every other Field or Lattice that bends what comes, and so on (G, the
+ * cut tools). Otherwise (G across groups; Shell, Lattice, Symmetry, Radial, Scatter and Bake SDF over a selection) one
+ * beside a root that bends it by name goes in only when all it bends goes in anyway. Never brought in: what is tied to
+ * its place (tiedToItsPlace); a Field or Lattice that would bring one in stays where it is, and so what was not asked
+ * for keeps every bend it had. One that bends the group it stands in stays too (where the new group stands in that
+ * group, it bends that too).
+ *
+ * `moving`: the roots that go, then what comes with them, in the order it came. `stays`: Fields and Lattices among the
+ * roots that stay where they are, each with why: one that bends its group, or would take its bend from what does not
+ * move, or bring in what is tied to its place. `left`: those beside that stay where they are, each with what it bends
+ * that moves, and so loses its bend.
+ */
+export function keepingBends<T extends Mesh>(roots: readonly T[], objects: T[], gather: boolean) {
+  const moving = [...roots], stays: { bend: T; why: string }[] = [];
+  const stay = (bend: T, why: string) => { stays.push({ bend, why }); moving.splice(moving.indexOf(bend), 1); };
+  for (const root of roots) {
+    const parent = parentOf(root, objects);
+    if (bender(root) && parent && bendTargets(root, objects).includes(parent)) stay(root, `it bends all ${parent.name} holds`);
+  }
+  // Those that bend what stands beside them, not their own group, each with what it bends.
+  const sideways = new Map<T, T[]>();
+  for (const bend of objects) if (bender(bend) && !stays.some(entry => entry.bend === bend)) {
+    const level = parentOf(bend, objects), bent = bendTargets(bend, objects) as T[];
+    if (!(level && bent.includes(level as T))) sideways.set(bend, bent);
+  }
+  // Those among the roots not yet known to go: until then they count as staying, so that what another brings in
+  // takes them along, and all they would bring: else a shape brought in could lose the bend of one that has to stay.
+  const open = new Set(roots.filter(root => sideways.has(root)));
+  const going = (object: T) => moving.includes(object) && !open.has(object);
+  // What comes with `bend`: what it bends that is not going yet; where gathering, every other one that bends that,
+  // and what that one bends, and so on.
+  const along = (bend: T) => {
+    const coming = [bend];
+    for (let index = 0; index < coming.length; index++) {
+      const at = coming[index], bent = sideways.get(at);
+      if (bent) coming.push(...bent.filter(target => !going(target) && !coming.includes(target)));
+      else if (gather) for (const [other, its] of sideways) if (its.includes(at) && !going(other) && !coming.includes(other)) coming.push(other);
+    }
+    return coming.slice(1);
+  };
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [bend, bent] of sideways) {
+      const asked = open.has(bend);
+      if (stays.some(entry => entry.bend === bend) || !asked && (moving.includes(bend) || !bent.some(target => moving.includes(target)))) continue;
+      const coming = along(bend), tied = coming.find(object => tiedToItsPlace(object));
+      open.delete(bend);
+      if (gather ? tied : coming.length) {
+        if (asked) stay(bend, !gather || !tied ? `it bends ${names(coming)} too` : bent.includes(tied) ? `it bends ${tied.name} too, which ${tiedToItsPlace(tied)}`
+          : `it would bring ${tied.name} along, which ${tiedToItsPlace(tied)}`);
+        continue;
+      }
+      // (One asked for that comes along with it is known to go now.)
+      for (const object of coming) open.delete(object);
+      const more = [...asked ? [] : [bend], ...coming].filter(object => !moving.includes(object));
+      moving.push(...more);
+      if (more.length) grew = true;
+    }
+  }
+  const left = objects.flatMap(bend => {
+    const bent = sideways.get(bend);
+    if (!bent || moving.includes(bend) || stays.some(entry => entry.bend === bend)) return [];
+    const lost = bent.filter(target => moving.includes(target));
+    return lost.length ? [{ bend, lost }] : [];
+  });
+  return { moving, stays, left };
+}
+
+/** `list`'s names, as a footer says them: "A", "A and B", "A, B and C", "A, B and 3 more". */
+export function names(list: readonly { name: string }[]): string {
+  const shown = list.length > 4 ? [...list.slice(0, 2).map(item => item.name), `${list.length - 2} more`] : list.map(item => item.name);
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0] ?? '';
+}
+
+/** Each shape and the Fields and Lattices that bend it now: what lostBends compares with, after a change. */
+export function bendsOf(objects: Mesh[]): Map<Mesh, Mesh[]> {
+  return new Map(objects.filter(object => !isModifier(object) && object.userData.kind !== 'null').map(object => [object, deformers(object, objects)]));
+}
+
+/** What a footer says of the shapes that a Field or Lattice bent `before` (bendsOf) and bends no longer, and how many
+ * such bends there are (0 and '' where none was lost). */
+export function lostBends(before: Map<Mesh, Mesh[]>, objects: Mesh[]): { words: string; count: number } {
+  const lost = new Map<Mesh, Mesh[]>();
+  for (const [shape, was] of before) if (objects.includes(shape)) {
+    const now = deformers(shape, objects);
+    for (const bend of was) if (!now.includes(bend) && objects.includes(bend)) lost.set(bend, [...lost.get(bend) ?? [], shape]);
+  }
+  return { words: [...lost].map(([bend, shapes]) => `${names(shapes)} ${shapes.length > 1 ? 'are' : 'is'} no longer bent by ${bend.name}`).join(' · '),
+    count: [...lost.values()].reduce((sum, shapes) => sum + shapes.length, 0) };
+}
+
+/** The footer's words for the bends lost since `before` (bendsOf), with the key that puts them back, or ''. */
+export function lostBendsLine(before: Map<Mesh, Mesh[]>, objects: Mesh[], undo: string): string {
+  const { words, count } = lostBends(before, objects);
+  return count ? `${words} · ${undo} puts ${count > 1 ? 'them' : 'it'} back` : '';
 }
 
 // Match the editable graph's child/sibling bindings. Render decorations are

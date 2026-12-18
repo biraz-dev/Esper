@@ -11,6 +11,7 @@ import { formatLength } from './hollower';
 import { dropToFloor, notDropped } from './floor';
 import { createLocatorGeometry, isLocator } from './locator';
 import { isModifier } from './modifier-objects';
+import { bendsOf, keepingBends, lostBendsLine } from './sdf-deformation';
 import { applyObjectVisibility, setObjectsHidden, showObjects, isolateSelection, exitIsolation, showAll, isObjectHidden, isObjectVisible } from './object-visibility';
 import { shellForm, defaultShellWall } from './export-selection';
 import { isSDF, normalizeSDF, sdfSolidBounds } from './sdf';
@@ -146,14 +147,25 @@ export function createArrange(deps: ArrangeDeps) {
     selection.select(duplicate.originals);
     removeObjects(duplicate.copies);
   }
-  // G: the selection goes into a new Group null.
+  // G: the selection goes into a new Group null. A Field or Lattice bends
+  // only its parent, or what stands beside it by name, so what bends the
+  // selection goes in with it, and where the selection stands in one group
+  // (or all at the top) all else such a one bends there comes too: the new
+  // group is a plain one where they all stood (sdf-deformation.ts
+  // keepingBends). What cannot keep its bend is named in the footer.
   function groupSelection() {
     if (isInteracting() || !getSelected().length) return;
+    const chosen = [...getSelected()], roots = chosen.filter(mesh => !chosen.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
+    const { moving, stays } = keepingBends(roots, objects, roots.every(mesh => parentOf(mesh, objects) === parentOf(roots[0], objects)));
+    const staying = stays.map(({ bend, why }) => `${bend.name} stays where it is: ${why}`);
+    if (!moving.length) { report(`Group: nothing to group · ${staying.join(' · ')}`); return; }
+    const bent = bendsOf(objects);
     beginEdit();
-    const group = groupUnder([...getSelected()]);
+    const group = groupUnder(moving);
     modifiers.update(); selection.select(group); updateObjectCount(); commitEdit();
-    const ungroup = keysFor('ungroup-selection')[0];
-    report(`Group · ${group.name} holds the selection${ungroup ? ` · ${ungroup} ungroups it` : ''}`);
+    const also = moving.filter(mesh => !roots.includes(mesh)), lost = lostBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo'), ungroup = keysFor('ungroup-selection')[0];
+    report([`Group · ${group.name} holds the selection`, ...also.length ? [`Also in it, so that nothing loses its bend: ${also.map(mesh => mesh.name).join(', ')}`] : [], ...staying,
+      ...lost ? [lost] : [], ...ungroup ? [`${ungroup} ungroups it`] : []].join(' · '));
   }
   // An SDF shell: the SDF shapes go into a new null set to Shell
   // (sdf-scope.ts), hollowed to `wall` as they are, live: they stay
