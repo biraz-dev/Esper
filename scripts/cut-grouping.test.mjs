@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { load } from './load-typescript.mjs';
-import { page, sphere, field, lattice, group, wasm, isSDF, withDescendants, parentOf } from './slice-kit.mjs';
+import { readFileSync } from 'node:fs';
+import { page, sphere, field, lattice, group, wasm, isSDF, withDescendants, parentOf, sdfJobObjects, volumeFieldAt, createVolumeKernel } from './slice-kit.mjs';
 
 // What the Line, Circle and Poly tools (cut and Slice alike) group when a cut reaches several things. They used to
 // group the shapes reached, wherever those sat, and two faults followed (found by the random search of sliced pieces,
@@ -20,7 +21,7 @@ import { page, sphere, field, lattice, group, wasm, isSDF, withDescendants, pare
 // Where a selection limits the cut and a group so taken in holds a shape the cut reaches that is not selected, the
 // cut would cut it too: it cuts nothing and says so.
 const { sdfFieldAt, sdfFormParts } = await load('sdf');
-const { bendTargets } = await load('sdf-deformation');
+const { bendTargets, deformers } = await load('sdf-deformation');
 
 const solids = (root, objects) => withDescendants([root], objects).filter(object => isSDF(object) && object.userData.sdf.operation === 'union');
 const named = (objects, name) => objects.find(object => object.name === name);
@@ -166,4 +167,106 @@ test('B: a Field that bends nothing the cut groups stays where it is', () => {
   const tools = page(objects, { slice: false });
   tools.circle(tools.pixel(0, 0), 45);
   assert.deepEqual([holder(bend, objects), holder(far, objects), holder(a, objects)], ['the scene', 'the scene', 'Group']);
+});
+
+// The form where Fields bend it, as the helper workers work it out (volume.ts volumeFieldAt), of all but `leftOut`; each
+// time with a volume kernel of its own (asked twice for the same bent cutter, one kernel said its volume was no longer
+// loaded). Samples spread evenly through a box (the R3 sequence: each axis steps by a power of 1/g, g^4 = g + 1).
+const kernel = new WebAssembly.Module(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)));
+function bentForm(objects, samples, leftOut = []) {
+  for (const mesh of objects) mesh.updateMatrixWorld(true);
+  const models = sdfFormParts(objects).filter(mesh => isSDF(mesh) && !leftOut.includes(mesh));
+  return volumeFieldAt(wasm, createVolumeKernel(new WebAssembly.Instance(kernel).exports),
+    { objects: sdfJobObjects(models, objects), settings: { resolution: 2, decimation: 0 }, indexed: false, quality: 'export' }, samples, 0);
+}
+function spread(n, min, max) {
+  const g = 1.2207440845519782, steps = [1 / g, 1 / g ** 2, 1 / g ** 3], samples = new Float32Array(n * 3);
+  for (let k = 0; k < n; k++) for (let axis = 0; axis < 3; axis++) samples[k * 3 + axis] = Math.fround(min[axis] + ((.5 + steps[axis] * (k + 1)) % 1) * (max[axis] - min[axis]));
+  return samples;
+}
+const differing = (a, b) => a.reduce((count, value, i) => count + (Object.is(value, b[i]) ? 0 : 1), 0);
+
+test('B: a Field that names a cut shape and a cutter beside it stays where it is: the cutter still cuts all it cut, and the footer names the shape that lost its bend', () => {
+  // Taken into the new group with the Field, as on the Slice release as first built, the cutter cut only there: the
+  // ball below that it bit, which nothing cut, was whole again. A group set to Subtract is a cutter as a shape set to
+  // Subtract is (a guard that looked at shapes alone would let it in): both are tried.
+  const aboutD = spread(1000, [-.7, -2.1, -.7], [.7, -1.1, .7]);
+  for (const cutting of ['shape', 'group']) {
+    const a = sphere(-.7, 'A', .5), b = sphere(.7, 'B', .5), d = sphere(0, 'D', .5), ball = sphere(0, 'Bite', .35);
+    d.position.y = -1.5; ball.position.y = -1.05;
+    const bite = cutting === 'shape' ? ball : group('Bite group', [ball]);
+    bite.userData.sdf = { ...bite.userData.sdf, operation: 'subtract', blend: 0 };
+    const bend = field([a, bite]), objects = [a, b, d, ...new Set([bite, ball]), bend];
+    bend.userData.field.radius = 3; bend.position.set(-.3, -.4, 0);
+    const before = bentForm(objects, aboutD, [a, b]);
+    assert.ok(before.some(value => value > 0) && before.some(value => value < 0), `${cutting}: D and its bite are about the samples`);
+    const tools = page(objects, { slice: false });
+    tools.selection.select([a, b]);
+    tools.circle(tools.pixel(0, 0), 45);
+    assert.equal(differing(bentForm(objects, aboutD, [a, b]), before), 0, `${cutting}: samples about D where the form is not what it was`);
+    assert.deepEqual([a, b, bite, bend].map(object => holder(object, objects)), ['Group', 'Group', 'the scene', 'the scene'], cutting);
+    assert.ok(tools.reports.at(-1).endsWith(' · A is no longer bent by Field 1 · Ctrl+Z puts it back'), `${cutting}: ${tools.reports.at(-1)}`);
+  }
+});
+
+test('B: a Field or Lattice that names its own group and a cut shape stays in that group: all else there keeps its bend, and so do the cut shapes', () => {
+  // Taken into the new group with the cut shape, as on the Slice release as first built, it bent that shape alone,
+  // and the rest of its group sprang back. A Lattice names its group as a Field does (a rule that read a Field's
+  // names alone would take the Lattice in): both are tried.
+  for (const make of [(targets, parent) => field(targets, parent), (targets, parent) => lattice(targets, parent, [0, .2, 0])]) {
+    const a = sphere(-.6, 'A', .5), b = sphere(.6, 'B', .5), c = sphere(0, 'C', .5), cup = group('Cup', [a, b, c]);
+    c.position.y = .7;
+    const bend = make([cup, a], cup), objects = [cup, a, b, c, bend];
+    const bends = () => [a, b, c].map(mesh => deformers(mesh, objects).map(modifier => modifier.name).join() || 'none');
+    const before = bends();
+    assert.deepEqual(before, Array(3).fill(bend.name));
+    const tools = page(objects, { slice: false });
+    tools.selection.select([a, b]);
+    tools.circle(tools.pixel(0, 0), 45);
+    const made = named(objects, 'Group');
+    assert.ok(made, `${bend.name}: the cut makes a new group (the footer said: ${tools.reports.at(-1)})`);
+    assert.deepEqual([a, b, c, made, bend].map(object => holder(object, objects)), ['Group', 'Group', 'Cup', 'Cup', 'Cup'], bend.name);
+    assert.deepEqual(bends(), before, `${bend.name}: what bends A, B and C`);
+    assert.ok(!/no longer bent/.test(tools.reports.at(-1)), tools.reports.at(-1));
+  }
+});
+
+test('B: a Field that would bring in a shape the cut does not reach stays where it is when that shape\'s other Field names a cutter: what the cut does not reach keeps every bend', () => {
+  // Field 1 bends A and C; Field 2 bends C and E, or C and a cutter. With E, both Fields come in with C and E. With the
+  // cutter, Field 2 cannot follow C in (the cutter would come), so Field 1 stays, and A, which the cut reaches, loses
+  // its bend: on the Slice release as mended first, Field 1 brought C in, and C, which the cut does not reach, lost
+  // Field 2's bend (a rule that looks only at what a Field names itself does that). A rule that kept out every Field
+  // whose shapes another Field bends would leave A unbent with E: both are tried.
+  for (const cutting of [false, true]) {
+    const a = sphere(-.7, 'A', .5), b = sphere(.7, 'B', .5), c = sphere(0, 'C', .5), e = sphere(2.4, 'E', .5);
+    c.position.y = 1.6;
+    if (cutting) e.userData.sdf = { ...e.userData.sdf, operation: 'subtract', blend: 0 };
+    const first = field([a, c]), second = field([c, e]), objects = [a, b, c, e, first, second];
+    second.name = 'Field 2';
+    const bends = () => deformers(c, objects).map(modifier => modifier.name);
+    assert.deepEqual(bends(), ['Field 1', 'Field 2']);
+    const tools = page(objects, { slice: false });
+    tools.selection.select([a, b]);
+    tools.circle(tools.pixel(0, 0), 45);
+    assert.deepEqual([a, b, c, e, first, second].map(object => holder(object, objects)), cutting
+      ? ['Group', 'Group', 'the scene', 'the scene', 'the scene', 'the scene'] : Array(6).fill('Group'), `cutter: ${cutting}`);
+    assert.deepEqual(bends(), ['Field 1', 'Field 2'], `cutter: ${cutting}: C keeps both its bends`);
+    const lost = / · ([^·]*) · Ctrl\+Z puts (it|them) back$/.exec(tools.reports.at(-1))?.[1] ?? 'nothing';
+    assert.equal(lost, cutting ? 'A is no longer bent by Field 1' : 'nothing', `cutter: ${cutting}: bends lost (the footer said: ${tools.reports.at(-1)})`);
+  }
+});
+
+test('B: where the cut puts its cutter into the group the cut shapes share, nothing moves, and the footer says no bend is lost', () => {
+  // The Field there names A and a cutter, so it may not go into a new group; but none is made, and A keeps its bend.
+  // (The guard as first written said A had lost it.)
+  const a = sphere(-.7, 'A', .5), b = sphere(.7, 'B', .5), ball = sphere(0, 'Bite', .35);
+  ball.position.y = -1.05;
+  ball.userData.sdf = { ...ball.userData.sdf, operation: 'subtract', blend: 0 };
+  const cup = group('Cup', [a, b, ball]), bend = field([a, ball], cup), objects = [cup, a, b, ball, bend];
+  const tools = page(objects, { slice: false });
+  tools.circle(tools.pixel(0, 0), 45);
+  assert.deepEqual([a, b, ball, bend].map(object => holder(object, objects)), ['Cup', 'Cup', 'Cup', 'Cup']);
+  assert.deepEqual(deformers(a, objects).map(modifier => modifier.name), ['Field 1']);
+  assert.match(tools.reports.at(-1), /^Circle cut · Cutter added to Cup, with the cut solids/);
+  assert.doesNotMatch(tools.reports.at(-1), /no longer bent/);
 });

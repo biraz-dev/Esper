@@ -64,7 +64,7 @@ export function page(objects, { slice = true, eye = [0, 0, 10] } = {}) {
   camera.position.set(...eye); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const viewport = { width: 800, height: 600 };
   const dependencies = { THREE, wasm, ...sliceModule, objects, isSDF, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, applyObjectVisibility, withDescendants, parentOf, reparent,
-    sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutSolidReaches, configureAffineBounds, bendTargets,
+    sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutSolidReaches, configureAffineBounds, bendTargets, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
     objectNumbers: Object.fromEntries(OBJECT_KINDS.map(kind => [kind, 0])),
     setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },
     updateObjectCount() {}, modifiers: { update() {} }, history: null, commitEdit() {}, report: message => reports.push(message),
