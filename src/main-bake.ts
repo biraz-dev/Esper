@@ -118,10 +118,10 @@ export function createBake(deps: BakeDeps) {
     const blended = new Set(kept.filter(model => baked.some(shape => !sdfPiecesApart(before.get(shape), before.get(model)))));
     const marks = [...new Set(baked.flatMap(shape => piecesOf(shape).map(piece => piece.userData.sliceId as string)))];
     const outermost = (mark: string) => Math.min(...baked.map(shape => piecesOf(shape).findIndex(piece => piece.userData.sliceId === mark)).filter(at => at >= 0));
-    const shown = kept.filter(model => !isObjectHidden(model, objects));
-    const reach = Math.max(blend, ...shown.map(model => normalizeSDF(model.userData.sdf).blend));
+    const shown = new Set<THREE.Mesh>(kept.filter(model => !isObjectHidden(model, objects)));
+    const reach = Math.max(blend, ...[...shown].map(model => normalizeSDF(model.userData.sdf).blend));
     const box = baked.reduce((all, shape) => all.union(worldBounds(shape)), new THREE.Box3());
-    const named = (models: THREE.Mesh[]) => [...new Set(models.filter(model => reach > 0 && shown.includes(model) && worldBounds(model).expandByScalar(reach).intersectsBox(box))
+    const named = (models: THREE.Mesh[]) => [...new Set(models.filter(model => reach > 0 && shown.has(model) && worldBounds(model).expandByScalar(reach).intersectsBox(box))
       .map(model => piecesOf(model).at(-1) ?? model))];
     for (const mark of marks.sort((a, b) => outermost(a) - outermost(b))) {
       if (!kept.some(model => piecesOf(model).some(piece => piece.userData.sliceId === mark))) continue;
