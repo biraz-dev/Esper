@@ -10,6 +10,7 @@
 // nothing inside lost, nothing outside changed, bit for bit, nothing allowed for noise.
 // It is no test: run it when Cages, the mesher or the export change (after npm run wasm), as
 //   node scripts/cage-search.mjs <first scene> <last scene>
+// (with CAGE_SEARCH_ONLY=sliced, say, only the scenes among them that do that).
 // One line a scene as it goes (the Cage's verdict at each Detail beside its To SDF mesh's), then the counts, every
 // scene that fails with the Cage where it passes with its To SDF mesh, and every Slice that lost or changed a sample.
 import { readFileSync } from 'node:fs';
@@ -58,8 +59,12 @@ function sceneOf(seed) {
   for (let m = 0; m < moves; m++) record = dragged(record, pick(outside), [0, 1, 2].map(() => (r() * 2 - 1) * reach));
   const thing = THINGS[(seed - 1) % THINGS.length];
   const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(r() * 6.3, r() * 6.3, r() * 6.3));
-  // (Sliced scenes are made a 25th of the size, so that they fit the cut tools' view in slice-kit.mjs, 8 by 6 across.)
-  const scale = (thing === 'sliced' ? 1 / 25 : 1) * (.8 + r() * .4);
+  // (Each at its own size, sliced ones too: the cut tools' view in slice-kit.mjs is 8 by 6 across, and a line across a
+  // larger form is drawn through pixels beyond it, which serves, as a Line cut's box is made from the scene's bounds
+  // (screen-cut.ts). Made a 25th of their size to fit the view, a few millimetres across, all six sliced scenes of the
+  // first 42 failed the print check in their second solid, with the Cage and with its To SDF mesh alike; at their own
+  // size all passed.)
+  const scale = .8 + r() * .4;
   const numbers = Array.from({ length: 8 }, r);
   return { seed, name, record, moves, thing, made(stand, bounds, band) {
     stand.userData.sdf = normalizeSDF({ ...NEW_SDF });
@@ -109,13 +114,15 @@ const bits = values => new Uint32Array(values.buffer, values.byteOffset, values.
 function judged(triangles, apart) {
   if (!apart) return printReady(triangles);
   const verdicts = shellsOf(triangles).map(faces => printReady(taken(triangles, faces))), failing = verdicts.findIndex(verdict => !verdict.passes);
-  return failing < 0 ? { passes: true, said: 'print ready' } : { passes: false, said: `solid ${failing + 1} of ${verdicts.length}: ${verdicts[failing].said}` };
+  return failing < 0 ? { passes: true, said: 'print ready', solids: verdicts.length } : { passes: false, said: `solid ${failing + 1} of ${verdicts.length}: ${verdicts[failing].said}`, solids: verdicts.length };
 }
 const totals = { scenes: 0, 'scenes refused by the cage engine': 0, exports: 0, 'slice samples': 0 }, newly = [], both = [], mended = [], faults = [];
 const count = (key, by = 1) => { totals[key] = (totals[key] ?? 0) + by; };
-const started = Date.now();
+const started = Date.now(), only = process.env.CAGE_SEARCH_ONLY;
 for (let seed = from; seed <= to; seed++) {
   const scene = sceneOf(seed), probe = newCageMesh(scene.record, material, 'white');
+  // (CAGE_SEARCH_ONLY=sliced, say: only the scenes that do that.)
+  if (only && scene.thing !== only) continue;
   const refused = await cagesSettled([probe]);
   if (refused.length) { count('scenes refused by the cage engine'); console.log(`scene ${seed}: ${scene.name}, ${scene.moves} moved, refused: ${refused[0]}`); continue; }
   const built = cageBuilt(probe), bounds = new THREE.Box3(new THREE.Vector3(...built.bounds.slice(0, 3)), new THREE.Vector3(...built.bounds.slice(3)));
@@ -138,7 +145,14 @@ for (let seed = from; seed <= to; seed++) {
       if (scene.thing === 'sliced') {
         const whole = new THREE.Box3();
         for (const mesh of sdfFormParts(objects)) whole.union(bounds.clone().applyMatrix4(mesh.matrixWorld));
-        const view = page(objects), [a, b] = scene.line(whole), cut = () => view.cut(view.pixel(a.x, a.y), view.pixel(b.x, b.y));
+        const view = page(objects), [a, b] = scene.line(whole), cut = () => {
+          const before = objects.length;
+          view.cut(view.pixel(a.x, a.y), view.pixel(b.x, b.y));
+          // (A cut that missed the form would pass every check here: what it did is said, and counted.)
+          const pieces = objects.length - before;
+          count(`slices adding ${pieces} object${pieces === 1 ? '' : 's'}`);
+          if (resolution === 1) said.push(`${which}: the Slice added ${pieces} (${view.reports.at(-1)})`);
+        };
         if (resolution > 1) cut();
         else {
           const r = rng(seed * 31 + (which === 'Cage' ? 1 : 2)), total = 3000, points = new Float32Array(total * 3), size = whole.getSize(new THREE.Vector3());
@@ -162,7 +176,7 @@ for (let seed = from; seed <= to; seed++) {
       count('exports'); verdicts[which].push(verdict);
     }
   }
-  const line = which => verdicts[which].map((v, i) => `D${i + 1} ${v.passes ? 'ok' : v.said}`).join(', ');
+  const line = which => verdicts[which].map((v, i) => `D${i + 1} ${v.passes ? 'ok' : v.said}${v.solids ? ` (${v.solids} solids)` : ''}`).join(', ');
   console.log(`scene ${seed} (${Math.round((Date.now() - started) / 1000)} s): ${scene.name}, ${scene.moves} moved, ${scene.thing} · Cage: ${line('Cage')} · To SDF: ${line('To SDF')}${said.length ? ` · ${said.join('; ')}` : ''}`);
   for (let i = 0; i < 4; i++) {
     const [c, s] = [verdicts.Cage[i], verdicts['To SDF'][i]];
