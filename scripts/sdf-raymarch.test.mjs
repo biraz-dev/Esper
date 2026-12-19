@@ -13,6 +13,7 @@ const { createRaymarchPreview, previewGroup, previewProgram, PREVIEW_SHAPES, PRE
 const { ANALYSIS_COLORS } = await load('surface-analysis');
 const { setWireDisplay } = await load('wire-display');
 const { sdfPreviewShapes, sdfSeed } = await load('sdf');
+const { isGridShape } = await load('grid-shape');
 const OPEN = 0, OPERAND = 1, CLOSE = 2, CUT = 3, CLOSE_CUT = 4;
 const steps = program => Array.from({ length: program.length / 4 }, (_, i) => Array.from(program.slice(i * 4, i * 4 + 4)));
 
@@ -891,7 +892,7 @@ test('converted meshes in groups left to their meshes are not among those the di
     const scope = { objects, drawn: new Set(objects.filter(mesh => mesh.userData.kind.startsWith('sdf-'))), volumesShown,
       volumeFor: mesh => ({ volume: { cap: 1, name: mesh.uuid }, own: true }), sdfPreviewShapes, previewProgram, wasm, previewGroup, previewRefusal,
       selection: () => 0, raymarch: { warps: true, roomy: true }, tightVolumes: true, pure: true, previewGroups: null, renderMode: { active: false },
-      selected: [], checkGroups: false, viewport: { dataset: {} }, groupsDiffer: () => null, meshedWhy: [], previewed: [] };
+      selected: [], checkGroups: false, viewport: { dataset: {} }, groupsDiffer: () => null, meshedWhy: [], previewed: [], isGridShape };
     const run = new Function(...Object.keys(scope), `let volumesWaiting = false;\n${lookup}\n${grouping}\nreturn { previewed, why: meshedWhy };`);
     const { previewed, why } = run(...Object.values(scope));
     return { shown: [...volumesShown.keys()], drawn: previewed.length, why };

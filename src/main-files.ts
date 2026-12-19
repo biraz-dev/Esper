@@ -18,6 +18,8 @@ import { prepareVolumeConversion } from './volume-conversion';
 import { sourceShadedSmooth, volumeSourcePositions, sourceSmoothPieces } from './volume-source';
 import { setupSDFGuide } from './sdf-guide';
 import { type ModelMesh, type Shading } from './scene-state';
+import { newCageMesh } from './cage-record';
+import { cageFileRefusal, importedCage } from './cage-file';
 import type { Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
 import type { createMeshWorker } from './mesh-worker-client';
 import type { createVolumeTextures } from './volume-textures';
@@ -76,29 +78,39 @@ export function createFiles(deps: FilesDeps) {
       const cancelled = new Promise<never>((_resolve, reject) => {
         work.cancelFileRead = () => reject(Object.assign(new Error('Import cancelled'), { name: 'AbortError' }));
       });
+      // A cage the cage lab saved (.esper): a Cage, checked whole before it is
+      // made, as an imported mesh arrives (cage-file.ts). An Esper project is
+      // Open project's.
+      const cage = /\.esper$/i.test(file.name);
       // Too large a file or too many triangles is told from its size and
       // header, before a hundred megabytes of it are read. An STL, an OBJ
       // and a 3MF all become the same imported mesh, its surface only.
       const format = meshFormat(file.name);
-      const refusal = meshFileRefusal(format, file.size, await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]));
+      const refusal = cage ? cageFileRefusal(file.size) : meshFileRefusal(format, file.size, await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]));
       if (refusal) throw new Error(refusal);
       const bytes = await Promise.race([file.arrayBuffer(), cancelled]);
       work.cancelFileRead = undefined;
       if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
-      const { data, note } = await meshWorker.import(bytes, format);
-      if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
-      const geometry = geometryFromMeshData(data);
-      const material = modelMaterial();
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.userData = { kind: 'stl', shading: getActiveShading() };
+      let mesh: ModelMesh, name: string, note: string | undefined;
+      if (cage) {
+        const read = importedCage(new Uint8Array(bytes), file.name);
+        mesh = newCageMesh(read.file.cage, modelMaterial(false), getActiveShading()); name = read.name;
+      } else {
+        const imported = await meshWorker.import(bytes, format);
+        if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
+        mesh = new THREE.Mesh(geometryFromMeshData(imported.data), modelMaterial());
+        mesh.userData = { kind: 'stl', shading: getActiveShading() };
+        name = meshFileName(file.name) || `Imported ${format.toUpperCase()}`; note = imported.note;
+      }
       mesh.position.copy(workplane.position);
       mesh.quaternion.copy(workplane.orientation);
       beginEdit();
-      registerObject(mesh, false, meshFileName(file.name) || `Imported ${format.toUpperCase()}`);
+      registerObject(mesh, false, name);
       commitEdit();
       frameDisplayed([mesh]);
       status.textContent = `Imported ${file.name}${note ? ` · ${note}` : ''}`;
-      warmConversion();
+      // (A mesh is likely to be converted next: To SDF's helper is made ready. A Cage needs none.)
+      if (!cage) warmConversion();
     } catch (error) {
       status.textContent = (error as Error)?.name === 'AbortError' ? 'Import cancelled'
         : `Unable to import: ${error instanceof Error ? error.message : String(error)}`;

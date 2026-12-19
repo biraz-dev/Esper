@@ -4,6 +4,7 @@ import { createModifiers, sourceGeometry, evaluatedGeometry, type Evaluation } f
 import { pinGeometry } from './geometry-leases';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { withDescendants } from './hierarchy';
+import { isGridShapeKind } from './grid-shape';
 import type { SDFRunner } from './sdf-job';
 import type { Softened } from './thin-shape';
 import type { CapturedSurface, DisplayGroup } from './display-snapshots';
@@ -245,7 +246,7 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
         rows.every((row, i) => {
           const old = proof.rows[i];
           return row.model === old.model && row.geometry === old.geometry && row.visible && old.visible &&
-            isSDF(row.model) && row.data.kind !== 'sdf-volume' && !row.data.parentId &&
+            isSDF(row.model) && !isGridShapeKind(row.data.kind) && !row.data.parentId &&
             JSON.stringify([row.data, row.name]) === JSON.stringify([old.data, old.name]) &&
             captures.has(row.model) && Math.abs(captures.get(row.model)!.pose.determinant()) >= 1e-12 &&
             row.matrix.every((value, j) => Number.isFinite(value) && ([12, 13, 14].includes(j) || value === old.matrix[j]));

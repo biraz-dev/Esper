@@ -4,6 +4,8 @@ import { sourceGeometry } from './modifiers';
 import { getCylinderParameters } from './cylinder';
 import { getLocatorDisplayScale, isLocator } from './locator';
 import { isSDF, normalizeSDF, type SDFShape } from './sdf';
+import { isCage, type GridShapeKind } from './grid-shape';
+import type { CageRecord } from './cage-record';
 import { normalizeAssemblySDF, normalizePanelSDF, normalizeShellSDF } from './sdf-scope';
 import type { LatticeData } from './modifier-objects';
 import type { CurveData } from './curve-geometry';
@@ -17,7 +19,7 @@ import { DEFAULT_CERAMIC, type CeramicSettings } from './ceramic';
 import { ceramicOf } from './ceramic-materials';
 
 export type ModelKind = 'sphere' | 'cube' | 'cylinder' | 'suzanne' | 'null' | 'stl' |
-  'lattice' | 'symmetry' | 'curve' | 'circle' | 'radial' | 'field' | 'scatter' | 'instance' | 'sdf-volume' | `sdf-${SDFShape}`;
+  'lattice' | 'symmetry' | 'curve' | 'circle' | 'radial' | 'field' | 'scatter' | 'instance' | GridShapeKind | `sdf-${SDFShape}`;
 /** A model's look: a matcap, or a ceramic (its settings kept with its material, ceramic-materials.ts). */
 export type Shading = 'white' | 'chrome' | 'gold' | 'redClay' | 'greenClay' | 'normals' | 'silhouette' | 'ceramic';
 export type ModelMesh = THREE.Mesh<THREE.BufferGeometry, THREE.MeshMatcapMaterial>;
@@ -51,6 +53,8 @@ export function captureSceneObjects(objects: ModelMesh[]) {
     ...(mesh.userData.sliceFirst === true ? { sliceFirst: true as const } : {}),
     ...(mesh.userData.kind === 'scatter' ? { scatter: normalizeScatter(mesh.userData.scatter) } : {}),
     volume: copy(mesh.userData.volume as VolumeSettings | undefined),
+    // (A Cage's model, the cage lab's, whole: kept through Undo and in the project, cage-record.ts.)
+    ...(isCage(mesh) ? { cage: structuredClone(mesh.userData.cage as CageRecord) } : {}),
     ...repairSnapshot(mesh),
   }));
 }
@@ -76,7 +80,7 @@ export function restoreSceneObject(row: SceneObjectSnapshot, material: THREE.Mes
     hidden: row.hidden === true, isolatedOut: row.isolatedOut === true };
   if (row.shownByIsolation === true) mesh.userData.shownByIsolation = true;
   mesh.visible = row.hidden !== true && row.isolatedOut !== true;
-  for (const key of ['displayScale', 'cylinder', 'lattice', 'symmetrySize', 'curve', 'radial', 'pivot', 'field', 'fieldTargets', 'sdf', 'volume'] as const) {
+  for (const key of ['displayScale', 'cylinder', 'lattice', 'symmetrySize', 'curve', 'radial', 'pivot', 'field', 'fieldTargets', 'sdf', 'volume', 'cage'] as const) {
     if (row[key] !== null && row[key] !== undefined) mesh.userData[key] = structuredClone(row[key]);
   }
   if (typeof row.instanceSourceId === 'string') mesh.userData.instanceSourceId = row.instanceSourceId;
