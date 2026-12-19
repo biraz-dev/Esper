@@ -11,6 +11,7 @@ import { load } from './load-typescript.mjs';
 // there is nothing to undo; a real change keeps its words and its one undo step.
 const { parentOf, reparent, reorderObject } = await load('hierarchy');
 const { createHistory } = await load('history');
+const { bendsOf, lostBendsLine } = await load('sdf-deformation');
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 function mainPart(from, to) {
   const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
@@ -28,7 +29,7 @@ function scene(...names) {
     objects.splice(0, objects.length, ...state.map(([id, parentId]) => { const mesh = known.get(id); mesh.userData.parentId = parentId; return mesh; }));
   }, state => JSON.stringify(state));
   const dependencies = {
-    objects, history, reparent, reorderObject, parentOf, selected: [], isInteracting: () => false,
+    objects, history, reparent, reorderObject, parentOf, bendsOf, lostBendsLine, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [], selected: [], isInteracting: () => false,
     modifiers: { update() {} }, outliner: { sync() {} }, commitEdit: () => history.commit(),
     document: { querySelector: selector => { assert.equal(selector, '#status'); return status; } },
   };
