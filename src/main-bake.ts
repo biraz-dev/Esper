@@ -94,9 +94,12 @@ export function createBake(deps: BakeDeps) {
   // place, hidden shapes as they will be when shown again. `sliceFirst` where the piece that was there before the Slice
   // is baked, so that the pieces still stand where the form stood. `apart`: the pieces it was apart from that it
   // blends with now, as the Scene list names them (the mark could not keep it apart from them there, as when its
-  // pieces stand in a group with a cutter of its own: it is outside that group now). Null in a scene with no Slice.
+  // pieces stand in a group with a cutter of its own: it is outside that group now): those shown (a hidden piece takes
+  // no part), that a Blend reaches (the largest of the new object's own, `blend`, and of the shapes shown that stay; a
+  // piece's box grown by it meets what is baked). With no Blend about them they only meet, and nothing is said.
+  // Null in a scene with no Slice.
   type BakeSlice = { mark: { sliceId: string; sliceFirst?: true } | null; apart: THREE.Mesh[] };
-  function bakeSlice(sources: readonly ModelMesh[], stowed: ReadonlySet<THREE.Mesh>): BakeSlice | null {
+  function bakeSlice(sources: readonly ModelMesh[], stowed: ReadonlySet<THREE.Mesh>, blend: number): BakeSlice | null {
     const marked = (object: THREE.Object3D) => typeof object.userData.sliceId === 'string';
     if (!objects.some(marked)) return null;
     const models = objects.filter(isSDF), cutting = sdfAssemblies(models, objects);
@@ -115,7 +118,11 @@ export function createBake(deps: BakeDeps) {
     const blended = new Set(kept.filter(model => baked.some(shape => !sdfPiecesApart(before.get(shape), before.get(model)))));
     const marks = [...new Set(baked.flatMap(shape => piecesOf(shape).map(piece => piece.userData.sliceId as string)))];
     const outermost = (mark: string) => Math.min(...baked.map(shape => piecesOf(shape).findIndex(piece => piece.userData.sliceId === mark)).filter(at => at >= 0));
-    const named = (models: THREE.Mesh[]) => [...new Set(models.map(model => piecesOf(model).at(-1) ?? model))];
+    const shown = kept.filter(model => !isObjectHidden(model, objects));
+    const reach = Math.max(blend, ...shown.map(model => normalizeSDF(model.userData.sdf).blend));
+    const box = baked.reduce((all, shape) => all.union(worldBounds(shape)), new THREE.Box3());
+    const named = (models: THREE.Mesh[]) => [...new Set(models.filter(model => reach > 0 && shown.includes(model) && worldBounds(model).expandByScalar(reach).intersectsBox(box))
+      .map(model => piecesOf(model).at(-1) ?? model))];
     for (const mark of marks.sort((a, b) => outermost(a) - outermost(b))) {
       if (!kept.some(model => piecesOf(model).some(piece => piece.userData.sliceId === mark))) continue;
       const standIn = new THREE.Mesh();
@@ -144,8 +151,10 @@ export function createBake(deps: BakeDeps) {
       if (voxel > 0 && !(held && held.voxel <= voxel)) held = { voxel, name: mesh.name };
     }
     const blend = Math.max(0, ...sources.map(mesh => normalizeSDF(mesh.userData.sdf)).filter((sdf, i) => sdf.operation === 'union' && !cutting.has(sources[i])).map(sdf => sdf.blend));
-    return { chosen, form, label, written, sources, spared: rootCutters().filter(mesh => !stowed.has(mesh) && !sources.includes(mesh)), held, walled: sdfShells(sources, objects).size > 0, blend,
-      slice: bakeSlice(sources, stowed) };
+    // (A form with a wall in it is baked with no blend: bakeSDFObject.)
+    const walled = sdfShells(sources, objects).size > 0;
+    return { chosen, form, label, written, sources, spared: rootCutters().filter(mesh => !stowed.has(mesh) && !sources.includes(mesh)), held, walled, blend,
+      slice: bakeSlice(sources, stowed, walled ? 0 : blend) };
   }
   // Mesh Master (mesh-master-panel.ts) and the Hollower (hollower-panel.ts)
   // start from what Export STL would write, hold the scene still while open,

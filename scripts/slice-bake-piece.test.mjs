@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
-import { page, sphere, parentOf } from './slice-kit.mjs';
+import { page, sphere, parentOf, withDescendants } from './slice-kit.mjs';
 import { enlarged } from './slice-export-kit.mjs';
 import { bakery, inside } from './bake-kit.mjs';
 
@@ -135,4 +135,52 @@ test('a piece inside a group with a cutter of its own, baked, keeps the mark, an
   const one = await bakes.bake([ball]);
   assert.equal(one.mesh.userData.sliceId, ball.userData.sliceId);
   assert.ok(one.line.startsWith('Not kept apart from Ball · other side: they blend where they meet · '), one.line);
+});
+
+// "Not kept apart from …: they blend where they meet" is said only where something does (the review of 19 December):
+// it was said wherever a piece that had been kept apart was no longer, though no Blend reached it, or every Blend was
+// none (with the baked object in its place, the form the same at every sample), and it named pieces hidden, such as an
+// earlier bake's originals. Now only shown pieces, and only those a Blend left about it reaches (the largest Blend of
+// what is baked and of what stays shown; a piece's box grown by it meets what is baked). Wrong cures tried, each
+// failing a test: hidden pieces left out but no Blend asked for (two shapes of Blend 0 still told); a Blend asked for
+// but hidden pieces named (the earlier bake's original still named); a Blend asked for anywhere, however far (a piece
+// moved well away still told).
+const shapesOf = (objects, name) => objects.find(object => object.name === name);
+function twoBallsSliced() {
+  // Two balls sliced together: the new group is one piece and its other side the other.
+  const left = sphere(-.6, 'Left'), right = sphere(.6, 'Right'), objects = [left, right], tools = page(objects);
+  tools.cut(tools.pixel(.1, 2), tools.pixel(.1, -2));
+  assert.ok(shapesOf(objects, 'Group · other side'), tools.reports.at(-1));
+  return { objects, left, right };
+}
+
+test('part of a piece baked where no Blend reaches the other piece says nothing of blending', async () => {
+  // Every Blend none.
+  {
+    const { objects, left } = twoBallsSliced();
+    printSized(objects);
+    for (const object of objects) if (object.userData.sdf?.operation === 'union') object.userData.sdf.blend = 0;
+    const part = await bakery(objects).bake([left]);
+    assert.equal(part.mesh.userData.sliceId, undefined, 'no mark, as before');
+    assert.ok(!/Not kept apart/.test(part.line), part.line);
+  }
+  // The other piece moved well away (farther than the Blend), as W moves it.
+  {
+    const { objects, left } = twoBallsSliced(), other = shapesOf(objects, 'Group · other side');
+    printSized(objects);
+    // (Each object of the piece where W leaves it: a group's members stand in the world by themselves.)
+    for (const object of withDescendants([other], objects)) { object.position.x += 10 * SIZE; object.updateMatrixWorld(true); }
+    const part = await bakery(objects).bake([left]);
+    assert.ok(!/Not kept apart/.test(part.line), part.line);
+  }
+});
+
+test('a hidden piece is never named as not kept apart: an earlier bake\'s original is not', async () => {
+  // Ball sliced and baked; then the baked piece baked again with a loose ball beside it.
+  const { objects, ball } = slicedBall(), loose = sphere(-1.6, 'Loose', .5);
+  objects.push(loose);
+  printSized(objects);
+  const first = await bakery(objects).bake([ball]);
+  const subject = bakery(objects).subject([first.mesh, loose]);
+  assert.deepEqual(subject.slice.apart.map(piece => piece.name), ['Ball · other side']);
 });
