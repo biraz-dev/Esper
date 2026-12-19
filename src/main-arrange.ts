@@ -254,7 +254,9 @@ export function createArrange(deps: ArrangeDeps) {
       if (work.meshOperation) { work.ioVersion++; work.cancelFileRead?.(); meshWorker.cancel(); }
       if (work.volumeConversionKey) sdfWorker.cancel?.(work.volumeConversionKey);
       if (work.conversionRepairing) { work.ioVersion++; meshWorker.cancel(); }
-      if (work.exporting) sdfWorker.cancel?.('export');
+      // (Export STL, and Bake SDF meshing the form: the mesher's jobs, and the mesh worker's part, the writer's above
+      // all, which can take seconds. Stopped, the export downloads nothing and says it was cancelled.)
+      if (work.exporting) { sdfWorker.cancel?.('export'); meshWorker.cancel(); }
       if (work.slicing) sdfWorker.cancel?.('slice');
       return;
     }

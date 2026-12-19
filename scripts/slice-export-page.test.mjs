@@ -177,3 +177,32 @@ test('Export STL as the page runs it hands the judging and the joining to the me
     assert.equal(digest(file), digest((await exportedSTL(ball(change), [], { resolution: 1 })).stl), `${name}: the file`);
   }
 });
+
+// The window's keydown handler up to where it turns to the keymap: the Escape that stops the work under way
+// (main-arrange.ts), as scripts/make-panels.test.mjs takes it.
+const escapeJS = (() => {
+  const source = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8'), opening = "  window.addEventListener('keydown', event => {\n";
+  const start = source.lastIndexOf(opening, source.indexOf('getGeometryCommand()!.abort();')), end = source.indexOf('    const target = event.target as HTMLElement;', start);
+  assert.ok(start >= 0 && end > start, 'main-arrange.ts still opens a keydown handler with the Escape that stops the work under way');
+  return js(`function escapeKey(event) {\n${source.slice(start + opening.length, end)}}`);
+})();
+
+test('Escape while the mesh worker writes the file of a sliced form stops it there: no file is downloaded, and the footer says the export was cancelled', async () => {
+  // (Seen failing on the wrong cures: the mesh worker stopped only where a bake is under way, which an export alone is
+  // not; and before: the writer went on, and the file was downloaded.)
+  const exporting = await exportingPage(ball(moved(-1)), 1, { holding: ['stl'] });
+  const { escapeKey } = new Function('getGeometryCommand', 'getMatrixPreview', 'getStopPanels', 'work', 'cancelBake', 'meshWorker', 'sdfWorker', 'report', 'boxHoldsPage',
+    `${escapeJS}\nreturn { escapeKey };`)(() => null, () => ({ making: false }), () => null, exporting.work, () => {}, exporting.meshWorker, exporting.sdfWorker, () => {}, () => false);
+  const done = exporting.exportButton.onclick();
+  for (let waited = 0; !exporting.tasks.includes('stl'); waited++) {
+    assert.ok(waited < 20000, 'the file is handed to the writer');
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+  assert.equal(exporting.work.exporting, true, 'the export is under way');
+  escapeKey({ key: 'Escape', repeat: false, target: {}, preventDefault() {} });
+  // (A writer not stopped answers now.)
+  await new Promise(resolve => setTimeout(resolve, 10));
+  exporting.answer();
+  await done;
+  assert.deepEqual([exporting.status.textContent, exporting.downloaded.length, exporting.work.exporting], ['STL export cancelled', 0, false]);
+});

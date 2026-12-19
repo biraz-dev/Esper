@@ -211,13 +211,15 @@ const jobs = [
   { name: 'Make blocks', under: done => ({ matrixPreview: { making: true, cancelMake: () => done.push('cancelMake') } }),
     stops: ['cancelMake', 'said Make blocks cancelled · nothing was added'] },
   { name: 'Make Panels', under: done => ({ getStopPanels: () => () => done.push('stopPanels') }), stops: ['stopPanels'] },
-  { name: 'Bake SDF meshing the form', under: () => ({ baking: { cancelled: false, panel: false }, exporting: true }), stops: ['cancelBake', 'sdfWorker.cancel export'] },
+  { name: 'Bake SDF meshing the form', under: () => ({ baking: { cancelled: false, panel: false }, exporting: true }),
+    stops: ['cancelBake', 'sdfWorker.cancel export', 'meshWorker.cancel'] },
   { name: 'Bake SDF converting it', under: () => ({ baking: { cancelled: false, panel: false }, volumeConversionKey: 'convert:baked' }),
     stops: ['cancelBake', 'sdfWorker.cancel convert:baked'] },
   { name: 'To SDF', under: () => ({ volumeConversionKey: 'convert:suzanne' }), stops: ['cancelBake', 'sdfWorker.cancel convert:suzanne'] },
   { name: 'To SDF repairing a copy first', under: () => ({ volumeConversionKey: 'convert:suzanne', conversionRepairing: true }),
     stops: ['cancelBake', 'sdfWorker.cancel convert:suzanne', 'meshWorker.cancel'], io: 1 },
-  { name: 'Export STL', under: () => ({ exporting: true }), stops: ['cancelBake', 'sdfWorker.cancel export'] },
+  // (Export STL's file is written in the mesh worker, which can take seconds: Escape stops it there too.)
+  { name: 'Export STL', under: () => ({ exporting: true }), stops: ['cancelBake', 'sdfWorker.cancel export', 'meshWorker.cancel'] },
   { name: 'Slice', under: () => ({ slicing: true }), stops: ['cancelBake', 'sdfWorker.cancel slice'] },
   { name: 'Import STL', under: () => ({ meshOperation: 'import' }), stops: ['cancelBake', 'cancelFileRead', 'meshWorker.cancel'], io: 1 },
 ];
