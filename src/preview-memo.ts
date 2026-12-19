@@ -19,6 +19,8 @@ import { wireDisplay } from './wire-display';
 
 /** The settings a model's place in the SDF scene depends on (userData). */
 export const SCENE_FIELDS = ['kind', 'parentId', 'instanceSourceId', 'sliceId', 'sliceFirst', 'sdf', 'volume', 'field', 'fieldTargets', 'lattice', 'curve', 'radial', 'scatter', 'hidden', 'isolatedOut', 'shading',
+  // (A Cage's record: its form. While a Cage is in the scene the display keeps no groups, main.ts; kept here all the same.)
+  'cage',
   // (A worker's copies carry these; scene objects have none.)
   'sdfGroups', 'sdfAssemblies', 'sdfShells'] as const;
 

@@ -18,11 +18,13 @@ const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageBuilt, cageWaiting, cageBounds } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageBuilt, cageWaiting, cageBounds, cageShown } = await load('cage-volumes');
+const { createProgressiveSDF } = await load('progressive-sdf');
 const { isObjectHidden, isObjectVisible, cagesComing } = await load('object-visibility');
 const { localExtent } = await load('object-extent');
 const { volumeDescriptor } = await load('volume-source');
 const { sdfSeed, NEW_SDF } = await load('sdf');
+const { defaultVolumeSettings } = await load('volume-types');
 const { instantiateVolumeKernel } = await load('volume-wasi');
 const { createVolumeKernel } = await load('volume-kernel');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
@@ -163,4 +165,73 @@ test('a Cage blends, is cut, cuts, is shelled and is bent as a converted mesh is
     const share = clay.get(name) / solid;
     assert.ok(share > least && share < most, `${name}: ${share} of the solid box's clay`);
   }
+});
+
+// What a converted mesh takes, a Cage takes, with its limits (docs/cage-in-esper.md, pick 2): a Field bends either; a
+// Lattice, a Symmetry and a Radial array take neither, and the export says so alike (volume-source.ts unsupported).
+test('a Lattice, a Symmetry and a Radial array take a Cage as they take a converted mesh, its surface converted: not at all, said alike', async () => {
+  clearCageGrids(); setCageGridMaker(builder);
+  const probe = cage('box'); await cagesSettled([probe]);
+  const surface = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(cageBuilt(probe).triangles, 3));
+  const stands = {
+    Cage: () => cage('box'),
+    converted: () => {
+      const mesh = new THREE.Mesh(surface, material);
+      mesh.userData = { kind: 'sdf-volume', shading: 'white', parentId: null, volume: defaultVolumeSettings(31), sdf: { ...NEW_SDF } };
+      return mesh;
+    },
+  };
+  const modifier = (kind, more = {}) => {
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
+    mesh.userData = { kind, shading: 'white', parentId: null, ...more }; mesh.name = kind; return mesh;
+  };
+  const under = (holder, stand) => { stand.userData.parentId = holder.uuid; holder.updateMatrixWorld(); return [holder, stand]; };
+  const scenes = {
+    'a Field': stand => [stand, Object.assign(modifier('field', { parentId: stand.uuid, field: { translation: [0, 0, 0.3], radius: 1.25 } }), {})],
+    'a Lattice': stand => [stand, modifier('lattice', { lattice: { offsets: Array.from({ length: 27 }, () => [0, 2, 0]).flat(), targets: [stand.uuid] } })],
+    'a Symmetry': stand => { const mirror = modifier('symmetry'); mirror.position.set(-20, 0, 0); return under(mirror, stand); },
+    'a Radial array': stand => { const ring = modifier('radial'); ring.position.set(0, 0, -30); return under(ring, stand); },
+  };
+  const id = text => text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, 'id');
+  const answers = [];
+  for (const [name, make] of Object.entries(scenes)) {
+    const said = {};
+    for (const [which, stand] of Object.entries(stands)) {
+      const objects = make(stand());
+      for (const mesh of objects) mesh.updateMatrixWorld();
+      if (name === 'a Field') { objects[1].scale.setScalar(12); objects[1].position.set(10, 0, 0); objects[1].updateMatrixWorld(); }
+      await cagesSettled(objects);
+      const shape = objects.find(mesh => mesh.userData.sdf), d = volumeDescriptor(shape, objects);
+      let exported;
+      try { exported = printReady(stlTriangles((await exportedSTL(objects, [], { resolution: 1 })).stl)).said; }
+      catch (error) { exported = `refused: ${error?.message ?? error}`; }
+      said[which] = id(JSON.stringify([d.fields.length, d.unsupported, exported]));
+    }
+    answers.push(`${name}: ${said.Cage === said.converted ? 'alike' : `Cage ${said.Cage}, converted ${said.converted}`}; ${said.Cage}`);
+  }
+  assert.deepEqual(answers.map(answer => answer.split(';')[0]), ['a Field: alike', 'a Lattice: alike', 'a Symmetry: alike', 'a Radial array: alike'], answers.join('\n'));
+  // (Not vacuously: the Field bends both, and each of the others is refused, by name.)
+  assert.match(answers[0], /\[1,\[\],"print ready"\]/);
+  for (const [i, kind] of [[1, 'lattice'], [2, 'symmetry'], [3, 'radial']]) assert.match(answers[i], new RegExp(`"${kind} \\(id\\)".*refused: `), answers[i]);
+});
+
+// The page's own meshing (progressive-sdf.ts, the meshes drawn while Troubleshooting's "Draw SDF shapes as meshes" is
+// ticked, and those a command reads) works on copies of the scene's objects, made from the settings each keeps: a
+// Cage's copy carries its record (without it, the page stopped with "Cannot read properties of undefined" as a Cage
+// was added: seen in the browser), so that the job the meshing helper is sent holds its grid, as the export's does.
+test('the page\'s meshing takes a Cage as the export does: its job holds the Cage\'s grid, under its key', async () => {
+  clearCageGrids(); setCageGridMaker(builder);
+  const c = cage('box'), ball = shape('sdf-sphere', { radius: 8 }, [25, 0, 0]), objects = [c, ball];
+  const scene = new THREE.Scene(); scene.add(...objects);
+  await cagesSettled(objects);
+  const requests = [], runner = { run: job => new Promise((resolve, reject) => requests.push({ job, resolve, reject })), cancel() {} };
+  const meshing = createProgressiveSDF({}, objects, () => {}, runner, () => {});
+  try {
+    meshing.update(false);
+    const shown = cageShown(c), sent = requests.flatMap(({ job }) => job.objects).filter(object => object.id === c.uuid);
+    assert.equal(sent.length, 1, 'the Cage is sent to be meshed');
+    const [{ volume }] = sent;
+    assert.ok(volume.source.grid === shown.built.grid && volume.source.key === shown.key && volume.source.positions === shown.built.triangles,
+      `its grid, key and surface: ${volume.source.key}`);
+  } finally { meshing.dispose(); }
 });
