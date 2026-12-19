@@ -554,11 +554,13 @@ function sharedFrame(component: Prepared[], applicable: Prepared[]): Map<Prepare
   }
   return into;
 }
-const rigidCache = new Map<string, SDFBuffer>(), RIGID_CACHE_LIMIT = 32 * 1024 * 1024;
-function rememberRigid(key: string, buffer: SDFBuffer) {
+// (`refined`: what Finer where detailed did for it, told again with it: the same finer mesh.)
+type Refined = NonNullable<FinishedField['refined']>;
+const rigidCache = new Map<string, SDFBuffer & { refined?: Refined }>(), RIGID_CACHE_LIMIT = 32 * 1024 * 1024;
+function rememberRigid(key: string, buffer: SDFBuffer, refined?: Refined) {
   const bytes = (entry: SDFBuffer) => entry.vertices.byteLength + (entry.index?.byteLength ?? 0);
   if (bytes(buffer) > RIGID_CACHE_LIMIT) return;
-  rigidCache.set(key, { ...buffer, vertices: buffer.vertices.slice(), index: buffer.index?.slice() ?? null });
+  rigidCache.set(key, { ...buffer, vertices: buffer.vertices.slice(), index: buffer.index?.slice() ?? null, ...(refined?.cells ? { refined } : {}) });
   let total = 0; for (const entry of rigidCache.values()) total += bytes(entry);
   for (const [oldest, entry] of rigidCache) { if (total <= RIGID_CACHE_LIMIT) break; total -= bytes(entry); rigidCache.delete(oldest); }
 }
@@ -849,9 +851,10 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
     const cached = cacheKey ? rigidCache.get(cacheKey) : undefined;
     if (cached) {
       rigidCache.delete(cacheKey!); rigidCache.set(cacheKey!, cached);
-      const buffer = { ...cached, vertices: cached.vertices.slice(), index: cached.index?.slice() ?? null };
+      const { refined: kept, ...entry } = cached, buffer = { ...entry, vertices: entry.vertices.slice(), index: entry.index?.slice() ?? null };
       outputs.set(buffer.id, buffer); outputBytes += buffer.vertices.byteLength + (buffer.index?.byteLength ?? 0);
       triangleCount += (buffer.index?.length ?? buffer.vertices.length / 6) / 3; rigidReused++;
+      if (kept) refined = { marked: refined.marked + kept.marked, cells: refined.cells + kept.cells, before: refined.before + kept.before, after: refined.after + kept.after };
       continue;
     }
     const additiveBlend = Math.max(...component.map(shape => shape.descriptor.parameters.blend));
@@ -1036,7 +1039,7 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
       const buffer: SDFBuffer = { id: shape.descriptor.id, vertices,
         index: index ? vertices.length / 6 <= 65535 ? new Uint16Array(index) : index : null, limited, ...(limitReason ? { limitReason } : {}) };
       outputs.set(buffer.id, buffer);
-      if (cacheKey) rememberRigid(cacheKey, buffer);
+      if (cacheKey) rememberRigid(cacheKey, buffer, finished.refined);
       outputBytes += buffer.vertices.byteLength + (buffer.index?.byteLength ?? 0);
     }
     meshingMs += now() - meshingStart; cells += (nx - 1) * (ny - 1) * (nz - 1); triangleCount += finished.kept;

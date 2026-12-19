@@ -81,3 +81,35 @@ test('an export written again, where a solid was not closed, counts only its own
   assert.deepEqual(again.refined, { marked: 0, cells: 0, before: 0, after: 0 });
   assert.equal(finerExportNote(again.refined), '');
 });
+
+// A helper keeps the mesh of a lone converted shape moved only rigidly (volume.ts rigidCache), and gives it again to
+// the next export with nothing meshed: the same finer mesh, written to the same file, but its job's record held
+// nothing of Finer where detailed, so a second export said nothing of it (the review of 19 December). The kept mesh
+// keeps its count now. Wrong cures tried, each failing: the count not kept (as before); the kept count taken in place
+// of the export's, not added to it (two forms, both kept, say only one's).
+test('an export of a converted shape again, unchanged or moved, says what the first said of Finer where detailed', async () => {
+  const geometry = new THREE.OctahedronGeometry(10).toNonIndexed();
+  geometry.rotateX(0.37); geometry.rotateY(0.61);
+  const crystal = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  crystal.name = 'Lone crystal'; crystal.userData = { kind: 'stl' };
+  // (A size of its own, so that no other test's mesh is kept for it.)
+  crystal.scale.setScalar(1.1);
+  const converted = await prepareVolumeConversion(crystal, [crystal], { resolution: 2, decimation: 0 }, runner, 'convert', { voxelSize: .5 });
+  Object.assign(crystal.userData, { kind: 'sdf-volume', volume: converted.settings, sdf: normalizeSDF({ blend: 0, operation: 'union' }) });
+  crystal.updateMatrixWorld();
+  tick([crystal]);
+  const first = await exportedSTL([crystal], [], { resolution: 2 });
+  assert.ok(first.told.refined.cells > 0, 'meshed finer');
+  for (const label of ['the same again', 'moved 3 mm']) {
+    if (label.startsWith('moved')) { crystal.position.x += 3; crystal.updateMatrixWorld(); }
+    const again = await exportedSTL([crystal], [], { resolution: 2 });
+    assert.equal(again.stl.byteLength, first.stl.byteLength, `${label}: the same mesh`);
+    assert.deepEqual(said(again.told.refined), said(first.told.refined), label);
+  }
+  // Beside another form, its mesh kept too, in one export: both counted.
+  const other = crystal.clone(false);
+  other.name = 'Far crystal'; other.position.x += 60; other.updateMatrixWorld();
+  assert.deepEqual(said((await exportedSTL([other], [], { resolution: 2 })).told.refined), said(first.told.refined), 'the other alone');
+  const both = await exportedSTL([crystal, other], [], { resolution: 2 });
+  assert.deepEqual(said(both.told.refined), said(first.told.refined).map(count => 2 * count), 'two forms of the same');
+});
