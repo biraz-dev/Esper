@@ -74,7 +74,7 @@ import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
 import { watchShaderErrors } from './shader-errors';
 import { createGPUTimer } from './gpu-timer';
-import { deformers } from './sdf-deformation';
+import { deformers, reaimAtRemoved } from './sdf-deformation';
 import { createSDFWorker } from './sdf-worker-client';
 import { defaultVolumeSettings } from './volume-types';
 import { softenedSaid, thinShapeSaid } from './thin-shape';
@@ -1153,6 +1153,8 @@ async function main() {
     return copies;
   }
   function removeObjects(removed: ModelMesh[]) {
+    // What bent a group that goes now bends what it held (Ungroup, Delete).
+    reaimAtRemoved(removed, objects);
     for (const mesh of objects) if (!removed.includes(mesh)) {
       let parent = parentOf(mesh, objects);
       while (parent && removed.includes(parent)) parent = parentOf(parent, objects);

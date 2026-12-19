@@ -38,6 +38,7 @@ const { isInstance, resolveInstanceSources } = await load('instances');
 const { isSDF, sdfSeed, normalizeSDF } = await load('sdf');
 const { sliceLeftOut, sliceRefusal, sliceTargets } = await load('sdf-slice');
 const { sdfAssemblies } = await load('sdf-scope');
+const { reaimAtRemoved } = await load('sdf-deformation');
 
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 // (`file`: main.ts, or one of the pieces cut out of it, docs/main-ts-split.md.)
@@ -112,7 +113,7 @@ function studio({ instances = false } = {}) {
   const scope = {
     THREE, objects, scene, renderer, display, materials, ceramics, shadingButtons, letGo,
     DEFAULT_CERAMIC, parseCeramic, setWireDisplay, loadWire, wireDisplay, captureSceneObjects, restoreSceneObject, isSDF, isLocator, isModifier, isInstance,
-    resolveInstanceSources, configureAffineBounds, setupLocator, setupModifier, setupSDFGuide, disposeSDFGuide, disposeModifierDisplay, colorSDFGuide, parentOf, dropFromList,
+    resolveInstanceSources, configureAffineBounds, setupLocator, setupModifier, setupSDFGuide, disposeSDFGuide, disposeModifierDisplay, colorSDFGuide, parentOf, dropFromList, reaimAtRemoved,
     sdf: { invalidate() {} }, modifiers: { update: () => meshModifiers.update() }, geometryResources, projectSession: null,
     latticeHandles: null, curveEditor: null, polygonEditor: null, pivotEditor: null,
     updateObjectCount() {}, drawCeramicPins() {}, invalidate() {}, syncPalette: () => meshModifiers.update(), swatch: () => ({}), isInteracting: () => false,

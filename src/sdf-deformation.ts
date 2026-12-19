@@ -133,6 +133,29 @@ export function lostBendsLine(before: Map<Mesh, Mesh[]>, objects: Mesh[], undo: 
   return count ? `${words} · ${undo} puts ${count > 1 ? 'them' : 'it'} back` : '';
 }
 
+/**
+ * Before `removed` leave the scene, what they hold moving up into their places (Ungroup, Delete): each Field or Lattice
+ * that bends one of them, as its parent or by name, is set to bend by name what that one held, which comes to stand
+ * beside it; so it bends just what it bent before. Nothing moves. One whose aims leave nothing behind is left as it is.
+ */
+export function reaimAtRemoved(removed: readonly Mesh[], objects: Mesh[]): void {
+  const gone = new Set(removed);
+  const standing = (object: Mesh) => { let parent = parentOf(object, objects); while (parent && gone.has(parent)) parent = parentOf(parent, objects); return parent; };
+  for (const bend of objects) if (bender(bend) && !gone.has(bend)) {
+    const named: string[] | null = bend.userData.kind === 'lattice' ? latticeData(bend).targets : bend.userData.fieldTargets ?? null;
+    const parent = parentOf(bend, objects), aims = named === null ? parent ? [parent] : [] : bendTargets(bend, objects), place = standing(bend);
+    const held = (aim: Mesh) => {
+      const beneath = new Set(withDescendants([aim], objects));
+      return objects.filter(object => beneath.has(object) && object !== bend && !gone.has(object) && !bender(object) && standing(object) === place);
+    };
+    // (A shape that goes with all it holds leaves its name behind, as it always has.)
+    if (!aims.some(aim => gone.has(aim) && held(aim).length)) continue;
+    const targets = [...new Set(aims.flatMap(aim => gone.has(aim) ? held(aim) : [aim]))].map(object => object.uuid);
+    if (bend.userData.kind === 'lattice') bend.userData.lattice = { ...bend.userData.lattice, targets };
+    else bend.userData.fieldTargets = targets;
+  }
+}
+
 // Match the editable graph's child/sibling bindings. Render decorations are
 // Object3D children, not modeling objects, and never enter this stack.
 export function scopedModifiers(mesh: Mesh, objects: Mesh[]): Mesh[] {
