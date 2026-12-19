@@ -7,11 +7,13 @@
 // prepareField and buildSurfaceCage): the lab's shared scripts pack the cage and
 // sample its surface, and the engine builds its grid of distances from those
 // samples, either settled or as the quicker preview the lab shows while a point
-// is dragged. It adds the true-distance pass (cage/true_distance.rs) and the
-// cage's points on its surface, which the engine places (cage/surface-cage.js).
+// is dragged. It adds the true-distance pass (cage/true_distance.rs), the
+// cage's points on its surface, which the engine places (cage/surface-cage.js),
+// and its surface as the lab exports it (cage/glb.rs).
 //
 // Nothing here runs on import, and nothing here needs a page: the helper passes
-// in the module's bytes and a set of the lab's scripts.
+// in the module's bytes and a set of the lab's scripts (src/generated/cage-scripts.js,
+// which scripts/build-wasm.mjs wraps from cage/ word for word).
 
 /** A cage as the lab writes it (the model in its files), in the lab's units. */
 export interface CageModel {
@@ -70,6 +72,9 @@ export interface CageEngine {
   grid_origin(axis: number): number;
   orbit_distances(): number;
   true_distances(): number;
+  export_glb(fine: boolean): number;
+  export_buffer_ptr(): number;
+  release_obj(): void;
 }
 
 /**
@@ -129,6 +134,31 @@ export interface CageModule {
    * cage has collapsed so that none has a place, the lab offers the control points themselves.
    */
   surfacePoints(): ([number, number, number] | null)[];
+  /**
+   * The latest build's surface as the lab exports it, at its usual density: nine numbers a triangle,
+   * its corners, in the lab's units, the frame included.
+   */
+  surface(): Float32Array;
+}
+
+/**
+ * A binary glTF of one mesh, as the engine writes it (cage/glb.rs: positions, normals, then the
+ * triangles' corners), as triangles: nine numbers each, moved by `frame`.
+ */
+export function glbTriangles(view: DataView, frame: ArrayLike<number>): Float32Array {
+  const length = view.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(view.buffer, view.byteOffset + 20, length)));
+  const [positions, , corners] = json.accessors as { bufferView: number; componentType: number; count: number }[];
+  const start = (accessor: { bufferView: number }) => 28 + length + (json.bufferViews[accessor.bufferView].byteOffset ?? 0);
+  const at = start(positions), from = start(corners), wide = corners.componentType === 5125;
+  if (corners.count % 3) throw new Error('The cage\'s surface is not made of triangles.');
+  const triangles = new Float32Array(corners.count * 3);
+  for (let i = 0; i < corners.count; i++) {
+    const corner = wide ? view.getUint32(from + 4 * i, true) : view.getUint16(from + 2 * i, true);
+    if (corner >= positions.count) throw new Error('The cage\'s surface names a corner it does not have.');
+    for (let axis = 0; axis < 3; axis++) triangles[i * 3 + axis] = view.getFloat32(at + 12 * corner + 4 * axis, true) + frame[axis];
+  }
+  return triangles;
 }
 
 /**
@@ -200,6 +230,16 @@ export async function loadCageModule(
         const point = index === undefined ? null : surface.points[index];
         return point ? [point[0], point[1], point[2]] : null;
       });
+    },
+    // cage/surface-export.js, bake: the engine extracts the surface of its latest grid, at the density the
+    // lab exports unless Fine is asked for, in the samples' own coordinates; the frame moves it back.
+    surface: () => {
+      const { sampled } = built();
+      const length = engine.export_glb(false);
+      if (!length) throw new Error('The cage\'s surface could not be made.');
+      try {
+        return glbTriangles(new DataView(engine.memory.buffer, engine.export_buffer_ptr(), length), sampled.origin);
+      } finally { engine.release_obj(); }
     },
   };
 }

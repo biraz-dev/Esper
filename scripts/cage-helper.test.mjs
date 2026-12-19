@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { load } from './load-typescript.mjs';
+import { dragged, elevenCages, labFile, labScripts, movablePoint } from './cage-grids.mjs';
+
+// The cage helper's work (src/cage-build.ts, which src/cage-worker.ts runs off the
+// page's thread): the lab's scripts wrapped at build time (scripts/build-wasm.mjs,
+// src/generated/cage-scripts.js), the engine's build and true pass
+// (src/cage-module.ts), and the grid in a converted mesh's form, in millimetres,
+// with the surface the lab exports as its triangles (rust/src/volume/samples.rs).
+// And the four starting forms of Add > Cage (src/cage-forms.ts).
+
+const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
+const labText = name => readFileSync(new URL(`../cage/${name}`, import.meta.url), 'utf8');
+const { cageLab } = await import('../src/generated/cage-scripts.js');
+const { createCageBuilder } = await load('cage-build');
+const { loadCageModule } = await load('cage-module');
+const { CAGE_FORMS, cageForm } = await load('cage-forms');
+const { instantiateVolumeKernel } = await load('volume-wasi');
+const { createVolumeKernel } = await load('volume-kernel');
+const builds = { simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') };
+const builder = await createCageBuilder(builds, generated('sphere.wasm'), cageLab());
+const nano = createVolumeKernel(await instantiateVolumeKernel(generated('sphere.wasm')));
+
+test('the helper has the lab\'s scripts word for word, and nothing of the lab\'s checkpoints', () => {
+  const wrapped = generated('cage-scripts.js').toString();
+  const missing = ['cage.js', 'subdivision.js', 'surface-cage.js', 'junction-blend.js'].filter(name => !wrapped.includes(labText(name)));
+  assert.deepEqual(missing, []);
+  const project = labText('project-file.js'), reader = project.slice(0, project.indexOf('const CageRecovery='));
+  assert.ok(wrapped.includes(reader.slice(0, reader.lastIndexOf('})();') + 5)), 'the lab\'s project reader');
+  // (The checkpoints keep the lab's own page's work in the browser's storage, which they open as they load.)
+  assert.deepEqual(['CageRecovery', 'indexedDB', 'sessionStorage'].filter(word => wrapped.includes(word)), []);
+  // Each call makes a set of its own, as each holds one engine at a time.
+  const [first, second] = [cageLab(), cageLab()];
+  assert.ok(first.Cage !== second.Cage && typeof first.Subdivision.samples === 'function' && typeof first.JunctionBlend.configure === 'function');
+});
+
+test('Add > Cage offers the lab\'s four starting forms, in its order, each as the lab makes it', () => {
+  // The lab's page lists them in its Preset choice (cage/template.html).
+  const listed = [...labText('template.html').matchAll(/<option value="(\w+)"[^>]*>([^<]+)<\/option>/g)]
+    .filter(([, name]) => ['curl', 'box', 'handle', 'horns'].includes(name)).map(([, name, label]) => `${name} ${label}`);
+  assert.deepEqual(CAGE_FORMS.map(form => `${form.name} ${form.label}`), listed);
+  // cage/editor.js, preset: the box and the curl from its scripts, the others from its example files.
+  const { Cage } = labScripts();
+  const lab = { curl: Cage.curl(), box: Cage.box(), handle: labFile('examples/open-handle.esper'), horns: labFile('examples/twin-horns.esper') };
+  assert.deepEqual(CAGE_FORMS.filter(({ name }) => JSON.stringify(cageForm(name)) !== JSON.stringify(lab[name])).map(form => form.name), []);
+  // A copy each time: a Cage made from one leaves the next as it was.
+  cageForm('box').verts[0][0] = 9;
+  assert.equal(cageForm('box').verts[0][0], -0.72);
+});
+
+/** The engine's own true grid of `model`, from another instance, as the lab's page builds it. */
+async function engineGrid(model, pixel = 0) {
+  const module = await loadCageModule(builds, labScripts());
+  if (pixel) module.preview(model, pixel); else module.settle(model);
+  return module.trueGrid();
+}
+/** How many of a built grid's nodes, read as the field reads them, are not `truth`'s values in millimetres (within
+ * `tolerance` millimetres). */
+function nodesRead(built, truth, tolerance = 1e-5 * built.band) {
+  const [nx, ny, nz] = truth.dims, points = new Float32Array(nx * ny * nz * 3);
+  for (let k = 0, n = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++, n++) {
+    [i, j, k].forEach((c, axis) => { points[n * 3 + axis] = (truth.frame[axis] + truth.origin[axis] + truth.spacing * c) * 25; });
+  }
+  const read = nano.sample(built.grid, points);
+  let wrong = 0;
+  for (let n = 0; n < read.length; n++) {
+    const expected = Math.max(-built.band, Math.min(built.band, truth.values[n] * 25));
+    if (!(Math.abs(read[n] - expected) <= tolerance)) wrong++;
+  }
+  return { nodes: read.length, wrong };
+}
+
+test('a Cage\'s grid holds the true pass\'s values in millimetres, kept, with the lab\'s surface as its triangles', async () => {
+  for (const name of ['box', 'handle']) {
+    const record = cageForm(name), built = builder.build(record), truth = await engineGrid(record);
+    const header = new DataView(built.grid.buffer, built.grid.byteOffset, built.grid.byteLength);
+    assert.equal(header.getUint32(28, true), 1, `${name}: its values kept`);
+    assert.ok(Math.abs(built.voxel - truth.spacing * 25) < 1e-9 && Math.abs(built.band - 13 * built.voxel) < 1e-4 * built.voxel, `${name}: voxel and band`);
+    const { nodes, wrong } = nodesRead(built, truth);
+    assert.ok(nodes > 100_000, `${name}: ${nodes} nodes`);
+    assert.equal(wrong, 0, `${name}: nodes read wrong`);
+    // The surface it is measured to beyond the band is the grid's own: each corner within a fiftieth
+    // of a grid step of the grid's zero (read between nodes), and within its box.
+    assert.ok(built.triangles.length > 9 * 1000 && built.triangles.length % 9 === 0, `${name}: ${built.triangles.length / 9} triangles`);
+    const furthest = nano.sample(built.grid, built.triangles).reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+    assert.ok(furthest < 0.02 * built.voxel, `${name}: a corner ${furthest} mm off the grid's zero`);
+    const outside = built.triangles.filter((value, i) => value < built.bounds[i % 3] || value > built.bounds[i % 3 + 3]).length;
+    assert.equal(outside, 0);
+  }
+  // The Rounded box: its control points 36 mm apart, its surface within them.
+  const box = builder.build(cageForm('box')), across = [0, 1, 2].map(a => box.bounds[a + 3] - box.bounds[a]);
+  assert.ok(across.every(size => size > 25 && size < 36), across.join(' '));
+});
+
+test('a Cage far from the origin keeps its surface on its grid, its frame added back', async () => {
+  // So far out that the lab builds it about a point near it (Cage.surfaceOrigin), keeping its precision.
+  const box = cageForm('box'), far = { ...box, verts: box.verts.map(([x, y, z]) => [x + 3000, y, z]) };
+  const built = builder.build(far), truth = await engineGrid(far);
+  assert.ok(truth.frame[0] > 2000, `its frame ${truth.frame}`);
+  // (In single precision, 75 metres out, a point is placed to within 4 micrometres along each axis: its value to 7.)
+  assert.equal(nodesRead(built, truth, 0.01).wrong, 0);
+  const furthest = nano.sample(built.grid, built.triangles).reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+  assert.ok(furthest < 0.1 * built.voxel, `a corner ${furthest} mm off the grid's zero`);
+  assert.ok(built.bounds[0] > 74_000 && built.bounds[3] < 76_000, `from ${built.bounds[0]} to ${built.bounds[3]}`);
+});
+
+test('while a point is dragged the grid is the engine\'s preview, as the lab shows it', async () => {
+  const record = cageForm('curl'), moved = dragged(record, movablePoint(labScripts(), record), [0.05, 0.02, 0]);
+  const pixel = 4 / 340, built = builder.build(moved, pixel), truth = await engineGrid(moved, pixel);
+  assert.equal(built.preview, true, 'no branches touch and no crease is above 0.6: the quicker preview');
+  assert.ok(Math.abs(built.voxel - truth.spacing * 25) < 1e-9);
+  assert.equal(nodesRead(built, truth).wrong, 0);
+  // Settled, the same cage's grid is the settled one, finer.
+  const settled = builder.build(moved);
+  assert.equal(settled.preview, false);
+  assert.ok(settled.voxel < built.voxel, `${settled.voxel} against ${built.voxel}`);
+});
+
+test('a grid\'s arrays are its own, ready to be transferred, and later builds leave them alone', () => {
+  const first = builder.build(cageForm('box')), grid = first.grid.slice(), triangles = first.triangles.slice();
+  for (const array of [first.grid, first.triangles]) assert.ok(array.byteOffset === 0 && array.buffer.byteLength === array.byteLength);
+  builder.build(cageForm('horns'));
+  assert.ok(first.grid.every((value, i) => value === grid[i]) && first.triangles.every((value, i) => value === triangles[i]));
+  // Sent as the helper sends it: moved, not copied (the helper keeps nothing of it).
+  const { port1, port2 } = new MessageChannel();
+  port1.postMessage(first, [first.grid.buffer, first.triangles.buffer]);
+  assert.equal(first.grid.byteLength + first.triangles.byteLength, 0);
+  port1.close(); port2.close();
+});
+
+test('the note\'s eleven cages each make a grid, and a cage the lab refuses is refused with its reason', () => {
+  const failed = elevenCages(labScripts()).filter(([, model]) => {
+    try { return !(builder.build(model).grid.byteLength > 128); } catch { return true; }
+  }).map(([name]) => name);
+  assert.deepEqual(failed, []);
+  // A corner of the Rounded box pulled through its opposite one, the cage not free-form: the lab's own words.
+  const box = cageForm('box'), folded = { ...box, verts: box.verts.map((point, id) => id ? point : [1, 1, 1]) };
+  assert.throws(() => builder.build(folded), /This cell would fold over\./);
+});
