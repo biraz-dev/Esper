@@ -12,7 +12,16 @@ import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
 // the scene until its grid has come, as a hidden shape takes none
 // (object-visibility.ts). A Cage whose record has changed (its Junction
 // blend, say) goes on showing the grid it had, under that grid's own key,
-// until its new one comes; exports wait for the new one (cagesSettled).
+// until its new one comes; exports wait for the new one (cagesSettled). A Cage
+// waits for the grid it asked for before it asks for another: changed again
+// meanwhile, it asks for its newest record only, so nothing queues.
+//
+// While a Cage's points are dragged (cage-handles.ts), the drag chain of the
+// note's section 4: each pose is shown by the engine's quicker preview, made
+// for the newest pose only, one at a time, shown by that Cage alone under a key
+// of its own and kept by nobody (not among the grids above, nor by the
+// browser: isCagePreviewKey); at release the last pose's settled grid is asked
+// for, the last preview shown until it comes.
 
 /** What makes Cages' grids: the cage helper on the page (cage-client.ts), the helper's own work in tests. */
 export type CageGridMaker = { build(model: CageModel, pixel?: number): Promise<CageBuilt> | CageBuilt };
@@ -50,7 +59,7 @@ export function cageKey(record: CageRecord): string {
 }
 
 const recordOf = (mesh: Mesh): CageRecord | undefined => isCage(mesh) ? mesh.userData.cage : undefined;
-const bytesOf = (built: CageBuilt) => built.grid.byteLength + built.triangles.byteLength;
+const bytesOf = (built: CageBuilt) => built.grid.byteLength + built.triangles.byteLength + (built.points?.byteLength ?? 0) + (built.normals?.byteLength ?? 0);
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** Keeps `built` under `key`, the grids used longest ago making way while more than LIMIT bytes are kept. */
@@ -84,9 +93,63 @@ function requested(record: CageRecord): Promise<CageBuilt> {
   return made.coming;
 }
 
+/** A drag of a Cage's points under way: the size of a pixel at its form (the lab's units) its previews are made
+ * for, whether one is being made, the record of the last one asked for (made or refused), and the last one shown. */
+type Drag = { pixel: number; busy: boolean; tried?: CageRecord; shown?: CageShown };
+const drags = new WeakMap<Mesh, Drag>();
+/** The key of the settled grid each Cage asked for last: until it has come, the Cage asks for no other. */
+const asked = new WeakMap<Mesh, string>();
+/** Drag previews' keys: no other Cage shares one, and the browser keeps none of their textures (volume-textures.ts). */
+const PREVIEW = 'cage-preview:';
+export const isCagePreviewKey = (key: string): boolean => key.startsWith(PREVIEW);
+
+/** A drag of `mesh`'s points begins: until it ends, each new pose of it is shown by the engine's quicker preview
+ * (cage-build.ts), made for a pixel of `pixel` lab units at its form. */
+export function startCageDrag(mesh: Mesh, pixel: number) {
+  drags.set(mesh, { pixel: pixel > 0 && Number.isFinite(pixel) ? pixel : 0.01, busy: false });
+}
+/** The drag ends: its last pose's settled grid is asked for, the last preview shown until it comes. A preview still
+ * coming is dropped as it comes. */
+export function endCageDrag(mesh: Mesh) {
+  if (drags.delete(mesh)) cageShown(mesh);
+}
+/** Whether `mesh`'s points are being dragged. */
+export const cageDragging = (mesh: Mesh): boolean => drags.has(mesh);
+
+/** Asks the helper for the preview of `record`, `mesh`'s pose, while its drag lasts. As it comes it is shown, and the
+ * Cage's newest pose, if the Cage has moved on since, is asked for at once. */
+function preview(mesh: Mesh, record: CageRecord, drag: Drag) {
+  const from = maker;
+  if (!from) return;
+  drag.busy = true; drag.tried = record;
+  // (Whether the drag goes on; if so, its newest pose asked for, where it is not this one.)
+  const onward = () => {
+    drag.busy = false;
+    if (drags.get(mesh) !== drag) return false;
+    const now = recordOf(mesh);
+    if (now && now !== record && !entries.get(cageKey(now))?.built) preview(mesh, now, drag);
+    return true;
+  };
+  (async () => from.build(structuredClone(record) as unknown as CageModel, drag.pixel))().then(built => {
+    if (drags.get(mesh) !== drag) { drag.busy = false; return; }
+    drag.shown = { key: `${PREVIEW}${cageKey(record)}:${drag.pixel}`, built };
+    last.set(mesh, drag.shown);
+    if (onward()) told();
+  // (A pose the engine refuses shows nothing new: the last stays, and the settled grid says why, if it is refused too.)
+  }, () => { onward(); });
+}
+
+/** Whether the settled grid `mesh` asked for last has come (or could not be made, or was made way for): until then it
+ * asks for no other. */
+function answered(mesh: Mesh): boolean {
+  const key = asked.get(mesh), entry = key === undefined ? undefined : entries.get(key);
+  return !entry || !!entry.built || entry.failure !== undefined;
+}
+
 /** The grid a Cage is drawn, meshed and exported from, and its key: its record's, once it has come; until then, the
- * one it showed before its record changed. None for a new Cage whose grid has not come, or for a Cage whose grid
- * could not be made. Its own grid is asked for, if nobody has asked. */
+ * one it showed before its record changed (while its points are dragged, its newest preview). None for a new Cage
+ * whose grid has not come, or for a Cage whose grid could not be made. Its own grid is asked for, if nobody has
+ * asked, once the one it asked for before has come. */
 export function cageShown(mesh: Mesh): CageShown | undefined {
   const record = recordOf(mesh);
   if (!record) return undefined;
@@ -101,7 +164,15 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
     last.set(mesh, now);
     return now;
   }
-  if (!entry && maker) requested(record).catch(() => { /* Told, and the Cage takes no part. */ });
+  const drag = drags.get(mesh);
+  if (drag) {
+    if (!drag.busy && drag.tried !== record) preview(mesh, record, drag);
+    return before;
+  }
+  if (!entry && maker && answered(mesh)) {
+    asked.set(mesh, key);
+    requested(record).catch(() => { /* Told, and the Cage takes no part. */ });
+  }
   return entries.get(key)?.failure === undefined ? before : undefined;
 }
 

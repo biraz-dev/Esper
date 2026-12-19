@@ -206,7 +206,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
   // cover). One build at a time for each source: a slider dragged across many reaches builds few, and the
   // worker does not build textures no longer wanted. As far and as wide as those held or being built (the one
   // under way too: two copies whose asks neither holds the other's are both served by the next).
-  function ask(entry: Entry, builder: Worker, grid: Uint8Array, triangles: Float32Array, cap: number, wide: Near, voxel: number, crisp: boolean) {
+  function ask(entry: Entry, builder: Worker, grid: Uint8Array, triangles: Float32Array, cap: number, wide: Near, voxel: number, crisp: boolean, kept: boolean) {
     const most = (builds: (Build | undefined)[]): Build => ({ voxel, cap: Math.max(cap, ...builds.map(build => build?.cap ?? 0)),
       near: [0, 1].map(side => Math.max(wide[side], ...builds.map(build => build?.near[side] ?? 0))) as unknown as Near });
     const send = (build: Build) => {
@@ -215,7 +215,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       // (`have`: the near texture held, where it has its boxes, so that the worker need not work them out again.)
       const held = entry.volume?.parts ? entry.volume : undefined;
       builder.postMessage({ type: 'build', id, grid, triangles, cap: build.cap, voxel: build.voxel, maxCount, ...(build.near[0] || build.near[1] ? { near: build.near } : {}),
-        ...(nearTexels !== undefined ? { nearTexels } : {}), ...(store() ? { store: true } : {}), ...(crisp ? { crisp: true } : {}),
+        ...(nearTexels !== undefined ? { nearTexels } : {}), ...(kept && store() ? { store: true } : {}), ...(crisp ? { crisp: true } : {}),
         ...(held ? { have: { spacing: held.nearSpacing, band: held.band, origin: held.nearOrigin.toArray(), counts: held.nearCounts.toArray() } } : {}) });
     };
     if (!entry.pending) { send(most([entry.volume && { cap: entry.volume.cap, voxel, near: entry.near ?? [0, 0] }])); return; }
@@ -251,8 +251,11 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
      * hold exact distances (where a group's blends are wide; sdf.ts
      * volumeReach): textures whose near texture holds them as far stand in
      * while it is built, and a near texture that holds them farther serves.
-     * Where a widened build failed, plain textures serve (`Entry.plain`). */
-    get(owner: string, key: string, grid: Uint8Array | undefined, triangles: Float32Array, reach: number, voxel: number, band: number, crisp = false, near?: Near): PreviewVolume | null {
+     * Where a widened build failed, plain textures serve (`Entry.plain`).
+     * `kept`: false for passing textures (a Cage's drag preview, cage-volumes.ts), which the browser neither keeps nor
+     * is asked for. */
+    get(owner: string, key: string, grid: Uint8Array | undefined, triangles: Float32Array, reach: number, voxel: number, band: number, crisp = false, near?: Near,
+      kept = true): PreviewVolume | null {
       const { needed, cap } = extent(reach, voxel, band);
       let entry = entries.get(key);
       if (!entry) entries.set(key, entry = { bytes: 0, used: frame });
@@ -266,7 +269,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
         const builder = start();
         // (No worker can be started: left to its mesh, as by a worker that fails.)
         if (!builder) entry.failed = cap;
-        else ask(entry, builder, grid, triangles, cap, wide, voxel, crisp);
+        else ask(entry, builder, grid, triangles, cap, wide, voxel, crisp, kept);
       }
       if (entry.volume) return draw(entry);
       const before = shown.get(owner), held = before !== undefined && before !== key ? entries.get(before) : undefined;

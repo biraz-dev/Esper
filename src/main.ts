@@ -85,7 +85,7 @@ import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
 import { createCageClient } from './cage-client';
-import { cageBounds, setCageGridMaker } from './cage-volumes';
+import { cageBounds, isCagePreviewKey, setCageGridMaker } from './cage-volumes';
 import { openedCage } from './cage-file';
 import { newCageMesh } from './cage-record';
 import { cageForm, type CageFormName } from './cage-forms';
@@ -432,13 +432,14 @@ async function main() {
     // more is needed, its grid neither.
     if (volumeTextures.state(shown, reach, voxelSize, band, near) === 'ready') {
       volumesHeld.delete(mesh.uuid);
-      return { volume: volumeTextures.get(owner, shown, descriptor.source.grid, descriptor.source.positions, reach, voxelSize, band, crisp, near)!, own: true };
+      return { volume: volumeTextures.get(owner, shown, descriptor.source.grid, descriptor.source.positions, reach, voxelSize, band, crisp, near, !isCagePreviewKey(own))!, own: true };
     }
     // While its grid is made again for a new band (a shell's wall changed),
     // the one held still draws it. (`volumesHeld`: for tests.)
     const held = descriptor.source.grid ? undefined : heldVolumeGrid(mesh);
     const { key, grid, bandVoxels } = held ?? { key: own, grid: descriptor.source.grid, bandVoxels: descriptor.settings.bandVoxels };
-    const textures = volumeTextures.get(owner, crispKey(key, crisp), grid, descriptor.source.positions, reach, voxelSize, bandVoxels * voxelSize, crisp, near);
+    // (A Cage's drag preview is shown once: its textures are not kept in the browser, cage-volumes.ts.)
+    const textures = volumeTextures.get(owner, crispKey(key, crisp), grid, descriptor.source.positions, reach, voxelSize, bandVoxels * voxelSize, crisp, near, !isCagePreviewKey(key));
     if (held) volumesHeld.add(mesh.uuid); else volumesHeld.delete(mesh.uuid);
     const standIn = textures ? { volume: textures, own: false } : undefined;
     // From its grid its textures are being built (the ones it has are drawn

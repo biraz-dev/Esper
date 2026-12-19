@@ -343,6 +343,19 @@ test('the worker gives the boxes about the solid by the grid\'s voxel: tight whe
   textures.dispose();
 });
 
+// A Cage's drag previews (src/cage-volumes.ts) come many a second and are shown once: their textures are built, and
+// neither looked for in the browser's store nor kept there (texture-store.ts), as other textures are when it is on.
+test('textures asked for as passing (a Cage\'s drag preview) are built, never kept in the browser nor looked for there', async () => {
+  const { createVolumeTextures } = await textureCache();
+  let stand;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (stand = new TextureWorker()), undefined, () => true);
+  textures.frame();
+  textures.get('cage', 'settled', grid, positions, .2, voxel, 4 * voxel);
+  textures.get('cage', 'passing', grid, positions, .2, voxel, 4 * voxel, false, undefined, false);
+  assert.deepEqual(stand.builds.map(build => build.store === true), [true, false]);
+  textures.dispose();
+});
+
 // Crisp edges (rust/src/volume/crisp.rs): a crease's own nodes hold its two faces' distances, and the plain
 // nodes beside them the first value a band up or down in their second channel, which the join (crispJoin)
 // gives back at the node and which, filtered with the crease's, keeps the crease crisp. Widened, afresh and
