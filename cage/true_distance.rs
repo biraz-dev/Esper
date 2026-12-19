@@ -19,10 +19,28 @@
 //!   point it holds, and each node beyond the 4 steps reads those distances
 //!   between the half-resolution nodes around it (trilinear interpolation), as
 //!   the cage note's trial did.
+//! - The surface is where the grid's sign changes: the form the mesher exports.
+//!   The engine also measures sheets across which the sign never changes: a
+//!   part of a cage folded back through itself, a spike pulled thinner than
+//!   the grid, or the buried skin of a branch inside another. Near such a sheet
+//!   its values read as if a surface were there, in empty space (or deep in
+//!   the clay), so a blend would add clay to nothing, a Shell would wall it
+//!   in, and the display would draw it. Those values are within 4 steps of no
+//!   surface. A half-resolution node marks no closest point unless the point
+//!   it finds lies within a node of a node of the other sign, and a node whose
+//!   value lies more than [`SHEET_STEPS`] below the distance read between the
+//!   half-resolution nodes around it takes that distance instead, unless a
+//!   node beside it has the other sign (so the surface never moves).
 use crate::SdfGrid;
 
 /// Grid steps from the surface within which the engine's values are kept.
 pub const KEPT_STEPS: f32 = 4.;
+/// Within those steps, how far below the distance the pass reads there the
+/// engine's value may lie, in grid steps, before it is taken for a sheet with
+/// nothing inside it rather than a surface. Reading between half-resolution
+/// nodes, the pass rounds the V of the distance at the surface to at most a
+/// step, so a value on the surface itself lies at most a step below it.
+pub const SHEET_STEPS: f32 = 1.5;
 
 /// The 13 neighbours a forward sweep (x fastest, then y, then z) meets before
 /// a node. A backward sweep takes their opposites.
@@ -53,7 +71,25 @@ pub(crate) struct TruePass {
     nodes: Vec<[f32; 4]>,
     /// Each half-resolution node's distance, laid out as `nodes`.
     values: Vec<f32>,
+    /// What each half-resolution node within the band found, laid out as
+    /// `nodes`: a closest point on a surface ([`SEED`]), or on a sheet with
+    /// nothing inside it ([`SHEET`]).
+    marks: Vec<u8>,
 }
+
+/// A half-resolution node outside the band, or one whose slope gave nothing.
+const NONE: u8 = 0;
+/// A half-resolution node whose closest point lies on a surface.
+const SEED: u8 = 1;
+/// A half-resolution node whose closest point lies on a sheet with nothing
+/// inside it.
+const SHEET: u8 = 2;
+/// Beside a sheet, how far off the surface (by the grid's own reading, in
+/// grid steps) a node's closest point may lie and still be carried out. A
+/// node's slope there may lean towards the sheet, so that the point it gives
+/// lies in the clay or in the air near the surface; elsewhere the points lie
+/// within a tenth of a step of it.
+const SEED_OFF_STEPS: f32 = 0.25;
 
 /// The half-resolution grid laid over a fine one: its node `c` on an axis
 /// sits on fine node `min(2c, n - 1)`, so that its last node is the fine
@@ -130,7 +166,8 @@ impl TruePass {
 
     /// Mark the closest surface point of each half-resolution node within
     /// the kept band, along the fine grid's slope there. False if there was
-    /// none.
+    /// none. A node whose point lies on a sheet with nothing inside it marks
+    /// none; beside one, neither does a node whose point lies off the surface.
     pub(crate) fn seed(&mut self, grid: &SdfGrid<'_>, coarse: Coarse, limit: f32) -> bool {
         let dist = grid.distances;
         let [nx, ny, nz] = grid.dimensions;
@@ -138,7 +175,9 @@ impl TruePass {
         self.nodes.clear();
         self.nodes
             .resize(coarse.padded.iter().product(), [f32::INFINITY; 4]);
-        let mut any = false;
+        self.marks.clear();
+        self.marks.resize(self.nodes.len(), NONE);
+        let mut sheets = false;
         for cz in 0..coarse.counts[2] {
             let z = Coarse::fine(cz, nz);
             for cy in 0..coarse.counts[1] {
@@ -160,15 +199,58 @@ impl TruePass {
                         continue;
                     }
                     let p = [x, y, z];
+                    let at = coarse.index([cx, cy, cz]);
+                    let across: [f32; 3] = std::array::from_fn(|a| {
+                        p[a] as f32 - d / grid.spacing * (slope[a] / length)
+                    });
+                    if !on_surface(grid, across, d.is_sign_negative()) {
+                        self.marks[at] = SHEET;
+                        sheets = true;
+                        continue;
+                    }
                     let q: [f32; 3] = std::array::from_fn(|a| {
                         grid.origin[a] + p[a] as f32 * grid.spacing - d * (slope[a] / length)
                     });
-                    self.nodes[coarse.index([cx, cy, cz])] = [q[0], q[1], q[2], -(d * d)];
-                    any = true;
+                    self.nodes[at] = [q[0], q[1], q[2], -(d * d)];
+                    self.marks[at] = SEED;
                 }
             }
         }
-        any
+        if sheets {
+            self.leave_off_surface(grid, coarse);
+        }
+        self.marks.contains(&SEED)
+    }
+
+    /// Beside a sheet with nothing inside it, unmark each node whose closest
+    /// point the grid reads more than [`SEED_OFF_STEPS`] off the surface.
+    fn leave_off_surface(&mut self, grid: &SdfGrid<'_>, coarse: Coarse) {
+        let [px, py, _] = coarse.padded;
+        let around: Vec<usize> = (0..27)
+            .map(|k| (k % 3) + px * ((k / 3 % 3) + py * (k / 9)))
+            .collect();
+        let off = SEED_OFF_STEPS * grid.spacing;
+        for cz in 0..coarse.counts[2] {
+            for cy in 0..coarse.counts[1] {
+                for cx in 0..coarse.counts[0] {
+                    let at = coarse.index([cx, cy, cz]);
+                    if self.marks[at] != SEED {
+                        continue;
+                    }
+                    // The 27 nodes from one before to one after on each axis.
+                    let first = at - 1 - px - px * py;
+                    if !around.iter().any(|&k| self.marks[first + k] == SHEET) {
+                        continue;
+                    }
+                    let q = self.nodes[at];
+                    let local = std::array::from_fn(|a| (q[a] - grid.origin[a]) / grid.spacing);
+                    if read_at(grid, local).abs() > off {
+                        self.nodes[at] = [f32::INFINITY; 4];
+                        self.marks[at] = NONE;
+                    }
+                }
+            }
+        }
     }
 
     /// One round: carry closest points forward, then backward, through the
@@ -235,7 +317,9 @@ impl TruePass {
 
     /// Give each fine node beyond the kept band the distance read between the
     /// half-resolution nodes around it, with the engine's sign. Within the
-    /// band, `out` keeps the engine's values.
+    /// band, `out` keeps the engine's values, except where one lies more than
+    /// [`SHEET_STEPS`] below that distance with no node of the other sign
+    /// beside it: a sheet with nothing inside it, not a surface.
     pub(crate) fn spread(
         &mut self,
         grid: &SdfGrid<'_>,
@@ -245,6 +329,7 @@ impl TruePass {
     ) {
         let [nx, ny, nz] = grid.dimensions;
         let dist = grid.distances;
+        let sheet = SHEET_STEPS * grid.spacing;
         // Each half-resolution node's distance: to the closest point it holds
         // (one round reaches every node once any node is seeded), or else the
         // engine's own value. Padding reads 0 and always has weight 0.
@@ -278,7 +363,7 @@ impl TruePass {
                 let base = coarse.index([0, cy, cz]);
                 for (x, &(cx, wx)) in xs.iter().enumerate() {
                     let d = dist[row + x];
-                    if d.abs() <= limit || !d.is_finite() {
+                    if !d.is_finite() {
                         continue;
                     }
                     let corner = |dx: usize, dy: usize, dz: usize| {
@@ -289,11 +374,77 @@ impl TruePass {
                     };
                     let near = along(0, 0) * (1. - wy) + along(1, 0) * wy;
                     let far = along(0, 1) * (1. - wy) + along(1, 1) * wy;
-                    out[row + x] = (near * (1. - wz) + far * wz).copysign(d);
+                    let read = near * (1. - wz) + far * wz;
+                    if d.abs() <= limit
+                        && (d.abs() >= read - sheet
+                            || beside_surface(grid, [x, y, z], d.is_sign_negative()))
+                    {
+                        continue;
+                    }
+                    out[row + x] = read.copysign(d);
                 }
             }
         }
     }
+}
+
+/// Whether the closest point `at` (in grid coordinates) that a node's value
+/// gives lies on a surface: whether a node of the other sign (inside, or with
+/// `inside`, outside; by the sign the engine's winding gave, so a buried node
+/// at no distance, -0, is inside) lies among the eight of the grid cell
+/// holding it or the ring of nodes around them. The surface crosses the grid
+/// between nodes of the two signs, so a point on it, or a step off it, finds
+/// one; a point on a sheet with nothing inside it, more than a node or two
+/// from any surface, finds none.
+fn on_surface(grid: &SdfGrid<'_>, at: [f32; 3], inside: bool) -> bool {
+    let span = std::array::from_fn(|a| {
+        let cell = at[a].floor().clamp(0., (grid.dimensions[a] - 1) as f32) as usize;
+        [cell.saturating_sub(1), cell + 2]
+    });
+    other_sign(grid, span, inside)
+}
+
+/// The grid's value at `at`, in grid coordinates, read between the nodes
+/// around it (trilinear interpolation), as far as the grid reaches.
+fn read_at(grid: &SdfGrid<'_>, at: [f32; 3]) -> f32 {
+    let [nx, ny, _] = grid.dimensions;
+    let cell: [usize; 3] =
+        std::array::from_fn(|a| at[a].floor().clamp(0., (grid.dimensions[a] - 2) as f32) as usize);
+    let t: [f32; 3] = std::array::from_fn(|a| (at[a] - cell[a] as f32).clamp(0., 1.));
+    let mut value = 0.;
+    for k in 0..8 {
+        let [x, y, z] = [0, 1, 2].map(|a| cell[a] + (k >> a & 1));
+        let weight: f32 = (0..3)
+            .map(|a| if k >> a & 1 == 1 { t[a] } else { 1. - t[a] })
+            .product();
+        value += weight * grid.distances[x + nx * (y + ny * z)];
+    }
+    value
+}
+
+/// Whether a node beside node `p` (one of the 26 around it) has the other sign:
+/// then the surface crosses a cell of `p`, and its value stays.
+fn beside_surface(grid: &SdfGrid<'_>, p: [usize; 3], inside: bool) -> bool {
+    other_sign(grid, p.map(|v| [v.saturating_sub(1), v + 1]), inside)
+}
+
+/// Whether a node of the other sign lies within `span` (first and last node on
+/// each axis, cut to the grid).
+fn other_sign(grid: &SdfGrid<'_>, span: [[usize; 2]; 3], inside: bool) -> bool {
+    let [nx, ny, _] = grid.dimensions;
+    let last = grid.dimensions.map(|n| n - 1);
+    let [x, y, z] = std::array::from_fn(|a| span[a][0]..=span[a][1].min(last[a]));
+    for z in z {
+        for y in y.clone() {
+            let row = nx * (y + ny * z);
+            for v in &grid.distances[row + x.start()..=row + x.end()] {
+                if v.is_sign_negative() != inside {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// The pass as the WebAssembly module offers it, on the latest grid.

@@ -676,3 +676,120 @@ fn the_pass_is_true_beyond_the_band_on_the_lab_files_and_random_poses() {
     cages_from_files(|case| proof.check(case));
     proof.finish();
 }
+
+/// A ball 10 grid steps across its radius, as the engine measures one: true
+/// values within its band and values a third too large beyond, where the
+/// engine steps along the grid's axes. Beside it, two sheets the engine
+/// measured that have nothing inside them, so that the grid's sign never
+/// changes across them: values near zero in empty space, 16 steps out, as a
+/// cage folded back through itself or pulled into a spike too thin for the
+/// grid leaves them; and inside the ball, near zero below its middle, as two
+/// branches run through each other leave their buried skins.
+struct Sheets {
+    dims: [usize; 3],
+    engine: Vec<f32>,
+    /// The distance from each node to the ball, negative inside.
+    exact: Vec<f32>,
+    /// The distance from each node to the nearer sheet.
+    sheet: Vec<f32>,
+}
+fn ball_and_sheets() -> Sheets {
+    let dims = [64, 48, 48];
+    let centre = [20.3, 24.2, 24.1];
+    let to_square = |p: [f32; 3], x: f32, lo: f32, hi: f32| {
+        let off = |v: f32| (lo - v).max(v - hi).max(0.);
+        ((p[0] - x).powi(2) + off(p[1]).powi(2) + off(p[2]).powi(2)).sqrt()
+    };
+    let count = dims.iter().product();
+    let (mut engine, mut exact, mut sheet) = (
+        Vec::with_capacity(count),
+        Vec::with_capacity(count),
+        Vec::with_capacity(count),
+    );
+    for z in 0..dims[2] {
+        for y in 0..dims[1] {
+            for x in 0..dims[0] {
+                let p = [x, y, z].map(|v| v as f32);
+                let ball = (0..3)
+                    .map(|a| (p[a] - centre[a]).powi(2))
+                    .sum::<f32>()
+                    .sqrt()
+                    - 10.;
+                let outer = to_square(p, 46., 12., 36.);
+                let inner = to_square(p, 20., 20., 28.);
+                let value = if ball.abs() <= 4. {
+                    ball
+                } else {
+                    ball * 4. / 3.
+                };
+                engine.push(if ball < 0. {
+                    -(-value).min(inner)
+                } else {
+                    value.min(outer)
+                });
+                exact.push(ball);
+                sheet.push(if ball < 0. { inner } else { outer });
+            }
+        }
+    }
+    Sheets {
+        dims,
+        engine,
+        exact,
+        sheet,
+    }
+}
+
+// Seen failing on the pass before it left out such sheets (706 nodes read as
+// if on a surface): it kept their values, as within 4 grid steps of a surface,
+// and carried distances out from them, so a ball blended 8 mm from a Concave
+// inset pulled into a spike added 78 mm³ of clay where the form has none, and
+// a Shell kept clay round a buried skin. Seen failing too on three wrong
+// cures: one that only stops the sheets' closest points (706: the values
+// along the sheets kept), one that only takes the distance read between
+// coarse nodes where a value lies well below it (706: the coarse nodes still
+// measure to the sheets), and one that judges sides by `< 0.` (81: a buried
+// skin's -0 reads as outside).
+#[test]
+fn a_sheet_with_nothing_inside_it_is_no_surface_and_the_pass_measures_past_it() {
+    let s = ball_and_sheets();
+    let grid = crate::SdfGrid {
+        origin: [0.; 3],
+        frame: Default::default(),
+        spacing: 1.,
+        dimensions: s.dims,
+        distances: &s.engine,
+    };
+    let truer = grid.true_distances();
+    let mut moved_near = 0;
+    let mut ghosts = 0;
+    let mut off = Tally::new("near the sheets");
+    for (i, &value) in truer.iter().enumerate() {
+        let exact = s.exact[i];
+        // The ball's own band, nearer the ball than a sheet, is kept to the bit.
+        if exact.abs() <= KEPT_STEPS
+            && s.sheet[i] > exact.abs() + 4.
+            && value.to_bits() != s.engine[i].to_bits()
+        {
+            moved_near += 1;
+        }
+        // Nothing more than 3 steps from the ball reads as if on a surface.
+        if exact.abs() > 3. && value.abs() < 0.25 {
+            ghosts += 1;
+        }
+        // Near a sheet, the distance read is the distance to the ball.
+        if s.sheet[i] <= 2. && exact.abs() > 4. {
+            let band = usize::from(exact.abs() >= 8.);
+            off.add(band, f64::from(value.abs() / exact.abs()), || {
+                format!("node {i}")
+            });
+        }
+    }
+    assert_eq!(moved_near, 0, "values within 4 steps of the ball changed");
+    assert_eq!(
+        ghosts, 0,
+        "{ghosts} nodes more than 3 steps from the ball read under a quarter step"
+    );
+    assert!(off.count[0] > 0 && off.count[1] > 0, "{}", off.summary());
+    assert!(off.within(), "{}", off.summary());
+}
