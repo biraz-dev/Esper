@@ -354,3 +354,29 @@ test('Box, Lasso and Paint pick a Cage\'s points as they pick a Lattice\'s; Pain
   editor.endTransform();
   assert.ok(Math.abs(moved.x - 10 * weights[0]) < 1e-9 && Math.abs(moved.y) < 1e-9 && Math.abs(moved.z) < 1e-9, moved.toArray().join(' '));
 });
+
+// The editor against a slow helper (each grid answered 40 ms late) with the point moved every 10 ms: the drag asks
+// for its newest pose only, one at a time, and each pose that comes is shown while the point still moves. Seen
+// failing on a wrong editor that starts the drag again with each move (startCageDrag in apply, a reviewer's
+// mutant): 18 of 20 poses asked for and none shown before the release, where the editor asks for 5 and shows 4.
+test('dragged against a slow helper, a Cage asks for its newest pose one at a time and shows each as it comes', async () => {
+  const { cage, dot, shown } = await cagePage('curl');
+  let asked = 0;
+  setCageGridMaker({ build: (model, pixel) => {
+    if (pixel) asked++;
+    return new Promise(resolve => setTimeout(resolve, 40)).then(() => builder.build(model, pixel));
+  } }, () => cageShown(cage()));
+  const id = shown()[0], from = press(dot(id)), poses = new Set();
+  dot(id).onpointerdown(from);
+  for (let step = 1; step <= 20; step++) {
+    fire('pointermove', { pointerId: 1, clientX: from.clientX + step * 2, clientY: from.clientY });
+    // (The display asks once a frame.)
+    const now = cageShown(cage());
+    if (now?.built.preview) poses.add(now.key);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const moving = { asked, shown: poses.size };
+  fire('pointerup', { pointerId: 1, clientX: from.clientX + 40, clientY: from.clientY });
+  assert.deepEqual(await cagesSettled([cage()]), []);
+  assert.ok(moving.asked <= 10 && moving.shown >= 2, `${moving.asked} of 20 poses asked for while the point moved, ${moving.shown} shown`);
+});

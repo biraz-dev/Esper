@@ -3690,6 +3690,64 @@ mod tests {
         assert!(at(&solid, &points, 0.).is_err(), "a dropped volume");
     }
 
+    /// The Finer path's exact values (`exact` in `mesh_field`: EXACT_SIGNS
+    /// set about `evaluate_at`, as here): near a converted mesh's surface
+    /// its sign is its triangles' (inside or not), where the grid's
+    /// straight lines cut off a crease; a kept grid's (a Cage's) stays its
+    /// own, wherever its triangles lie. Seen failing on the guard turned
+    /// about (`volume.kept`: a reviewer's mutant, which every other test
+    /// passed), on the guard left out (every grid's sign its triangles'),
+    /// and on no exact signs at all.
+    #[test]
+    fn the_finer_path_signs_a_converted_mesh_by_its_triangles_and_a_kept_grid_by_its_own() {
+        let query = |grid: &[u8],
+                     triangles: &[f32],
+                     external: bool,
+                     points: &[f32],
+                     exact: bool,
+                     reach: f64| {
+            let id = add_volume(grid, triangles, external).unwrap();
+            let meta = Grid::read(grid).unwrap().meta();
+            let mut data = vec![
+                -2., 0., 0., 5., 2., 2., 0., 0., 0., 0.25, 0.25, 0.25, 0., 0., 0., 0., 0., 0., 1.,
+                0., 0.,
+            ];
+            data.extend(volume_row(id, [0.; 3], (meta[7] - meta[6]) as f64, 0., 0.));
+            let plan = decode(&data, &[]).unwrap();
+            let mut values = vec![0f32; points.len() / 3];
+            EXACT_SIGNS.with(|on| on.set(exact));
+            let done = field_points(&plan, points, reach, &mut values);
+            EXACT_SIGNS.with(|on| on.set(false));
+            drop_volume(id);
+            done.unwrap();
+            values
+        };
+        // A box from -1.025 to 1.025, its grid's nodes 0.1 apart from its
+        // low corner, so that its high faces lie halfway between them;
+        // points 0.01 inside both faces along one of its high edges.
+        let mesh = box_triangles(1.025);
+        let grid = crate::volume::grid_from_mesh(&mesh, 0.1, 4, 1 << 28, true).unwrap();
+        let points: Vec<f32> = (0..9)
+            .flat_map(|k| [1.015, 1.015, 0.2 * k as f32 - 0.8])
+            .collect();
+        let plain = query(&grid, &mesh, true, &points, false, 0.5);
+        assert!(
+            plain.iter().all(|v| (v - 0.01).abs() < 1e-4),
+            "the grid reads the crease outside: {plain:?}"
+        );
+        let exact = query(&grid, &mesh, true, &points, true, 0.5);
+        assert!(
+            exact.iter().all(|v| (v + 0.01).abs() < 1e-4),
+            "its triangles put it inside: {exact:?}"
+        );
+        // A kept grid of a ball (radius 1) given a box's triangles, 2.5 out:
+        // just inside the box's face, far beyond the ball's band, its sign
+        // is its own (outside), not the box's.
+        let kept = kept_grid(ball_distance);
+        let value = query(&kept, &box_triangles(2.5), false, &[2.45, 0., 0.], true, 2.)[0];
+        assert!((value - 0.05).abs() < 1e-4, "{value}");
+    }
+
     /// A UV sphere of `radius` about the origin, as triangle soup.
     fn uv_sphere(radius: f64, around: usize, rings: usize) -> Vec<f32> {
         let point = |i: usize, j: usize| -> [f32; 3] {
