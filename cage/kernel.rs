@@ -94,6 +94,7 @@ mod transform;
 pub use transform::{
     fit_bend_sections, slide_at_cell_limit, BendSection, ComponentTransform, TransformFault,
 };
+mod true_distance;
 mod tunnel;
 pub use tunnel::{Tunnel, TunnelError};
 mod volume;
