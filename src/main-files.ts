@@ -223,8 +223,9 @@ export function createFiles(deps: FilesDeps) {
     // Include operator constraints even when only an additive target is
     // selected. They define that target's current solid, not extra exports.
     const cutting = cuttingSDFs(), constraints = objects.filter(mesh => cutting.has(mesh) && !sdfSelection.includes(mesh) && !spared?.has(mesh));
+    // (A sliced form's parts are joined, and whether the pieces of one written whole lie apart judged, in the mesh worker.)
     const surfaces = await meshExportSDFs(meshes, sdfSelection, constraints, objects.filter(mesh => cutting.has(mesh) && !spared?.has(mesh)), objects,
-      models => meshSDFAsync(models, meshing, undefined, sdfWorker, false, 'export', 'export', objects, 0, true), told);
+      models => meshSDFAsync(models, meshing, undefined, sdfWorker, false, 'export', 'export', objects, 0, true), told, meshWorker);
     const proxies = objects.map(object => {
       const proxy = object.clone(false); proxy.uuid = object.uuid;
       proxy.geometry = sourceGeometry(object); proxy.material = object.material.clone();
@@ -251,7 +252,7 @@ export function createFiles(deps: FilesDeps) {
     const again = told && closingAgain(told);
     if (!told || !again) return file;
     const written = await selectionSTL(chosen, meshing, spared, again);
-    Object.assign(told, { whole: undefined, order: undefined, lost: undefined, near: undefined, open: undefined }, again);
+    Object.assign(told, { whole: undefined, order: undefined, lost: undefined, near: undefined, open: undefined, stopped: undefined }, again);
     return written;
   }
   // How many solids Export STL would write the sliced pieces of `chosen` as (none parted: 0), worked out as the

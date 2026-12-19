@@ -22,6 +22,11 @@ import { meshMasterPasses } from './master-verdict';
 /** How near a corner of one solid may lie to a corner of another before the
  * two count as one place, and how far such a corner is set back (mm). */
 export const SOLIDS_NEAR = .005, SOLIDS_BACK = .01;
+/** How many of Mesh Master's verdicts the order guard asks for each solid while it looks for a better order than the
+ * one given (solidsInOrder): past them it keeps the best order it has found, its lost solids named as ever, and says
+ * that not every order was tried. Eight solids whose set-backs all failed asked 64 verdicts without it (each tried
+ * first in turn, and every solid after it judged again): their count grew with the square of the solids'. */
+export const ORDER_VERDICTS = 2;
 
 /** What setSolidApart did: the solid's corners (each place once); how many
  * lay within `near` of a corner of the solids before it; how many moved and
@@ -313,8 +318,10 @@ export function setSolidApart(earlier: readonly Float32Array[], triangles: Float
  * back from those before it); `moved`, whether each was moved at all; `lost`,
  * the solids Mesh Master passes alone and fails as written, or whose set-back
  * turned triangles over; `near`, those that keep a corner within SOLIDS_NEAR
- * of a solid before them (a slicer may join them there); in the order kept. */
-export type SolidsInOrder = { order: number[]; placed: Float32Array[]; moved: boolean[]; lost: number[]; near: number[] };
+ * of a solid before them (a slicer may join them there); in the order kept;
+ * `stopped`, that the verdicts ran out (ORDER_VERDICTS) before every order
+ * worth trying was tried. */
+export type SolidsInOrder = { order: number[]; placed: Float32Array[]; moved: boolean[]; lost: number[]; near: number[]; stopped?: boolean };
 
 // The bits of a list of numbers, folded: placements of one solid told apart without keeping each.
 function fold(triangles: Float32Array) {
@@ -345,15 +352,24 @@ function fold(triangles: Float32Array) {
  * from the solids before it whose boxes come within reach of its own (no
  * corner of another can lie within SOLIDS_NEAR of one of it, however far
  * the set-back moves it: setSolidApart would move nothing for them).
+ *
+ * And the search is bounded: the order given is judged in full, and the
+ * search for a better one asks ORDER_VERDICTS verdicts a solid at most, in
+ * all. Where they run out, the order being tried is given up (incomplete, it
+ * is never kept), the best found so far is kept, and `stopped` says so.
  */
 export function solidsInOrder(alone: readonly Float32Array[], passes: (triangles: Float32Array) => boolean = meshMasterPasses,
   setApart: (earlier: readonly Float32Array[], triangles: Float32Array) => SetApart = setSolidApart): SolidsInOrder {
   const aloneVerdict: (boolean | undefined)[] = [], written = alone.map(() => new Map<string, boolean>()), boxes = alone.map(boxOf);
+  // (The verdicts asked, and how many may be: as many as the order given asks, then ORDER_VERDICTS a solid more.)
+  let asked = 0, limit = Infinity;
+  const verdict = (triangles: Float32Array) => { asked++; return passes(triangles); };
   // (Within reach: boxes within SOLIDS_NEAR, and room for the farthest a set-back moves a corner, ten times SOLIDS_BACK.)
   const margin = SOLIDS_NEAR + 10 * SOLIDS_BACK;
   const reach = (a: number, b: number) => [0, 1, 2].every(axis => boxes[a][axis] <= boxes[b][axis + 3] + margin && boxes[b][axis] <= boxes[a][axis + 3] + margin);
-  // (`bound`: give up once this many are lost; the placing is then incomplete, and never kept.)
-  const place = (order: number[], bound = Infinity) => {
+  // (`bound`: give up once this many are lost; the placing is then incomplete, and never kept. None where the
+  // verdicts ran out before it was placed.)
+  const place = (order: number[], bound = Infinity): SolidsInOrder | null => {
     const placed: Float32Array[] = [], moved: boolean[] = [], before: number[] = [], lost: number[] = [], near: number[] = [];
     for (const k of order) {
       if (lost.length + near.filter(j => !lost.includes(j)).length >= bound) break;
@@ -372,24 +388,112 @@ export function solidsInOrder(alone: readonly Float32Array[], passes: (triangles
       // (A solid set back the same way twice is judged once.)
       const key = fold(triangles);
       let now = written[k].get(key);
-      if (now === undefined) written[k].set(key, now = passes(triangles));
+      if (now === undefined) {
+        if (asked >= limit) return null;
+        written[k].set(key, now = verdict(triangles));
+      }
       if (now) continue;
-      if ((aloneVerdict[k] ??= passes(alone[k]))) lost.push(k);
+      if (aloneVerdict[k] === undefined) {
+        if (asked >= limit) return null;
+        aloneVerdict[k] = verdict(alone[k]);
+      }
+      if (aloneVerdict[k]) lost.push(k);
     }
     return { order, placed, moved, lost, near };
   };
   const losses = (placing: SolidsInOrder) => placing.lost.length + placing.near.filter(k => !placing.lost.includes(k)).length;
-  let kept = place(alone.map((_, k) => k));
-  while (losses(kept)) {
+  let kept = place(alone.map((_, k) => k))!, stopped = false;
+  limit = asked + ORDER_VERDICTS * alone.length;
+  search: while (losses(kept)) {
     let better: SolidsInOrder | null = null;
     for (const k of [...new Set([...kept.lost, ...kept.near])]) {
       const tried = place([k, ...kept.order.filter(j => j !== k)], losses(better ?? kept));
+      // (The verdicts ran out: the best placing found so far is kept.)
+      if (!tried) { stopped = true; if (better) kept = better; break search; }
       if (losses(tried) < losses(better ?? kept)) better = tried;
     }
     if (!better) break;
     kept = better;
   }
-  return kept;
+  return stopped ? { ...kept, stopped } : kept;
+}
+
+/** A shape's corners as meshed (three numbers a corner, in its own frame) and the matrix that places them in the world
+ * (sixteen numbers, as three.js keeps a matrix). */
+export type ShapeCorners = { positions: Float32Array | Float64Array; matrix: ArrayLike<number> };
+
+/**
+ * Whether the pieces of a form written whole (`pieces`: each piece's shapes' corners) lie apart in the file all the
+ * same: no corner of one piece lies within `near` of a corner of another's, each corner as the file holds it (its
+ * matrix on it, as three.js places a point, then single precision), where a slicer would join them. Export STL asks it
+ * of the mesh worker, off the page (export-selection.ts meshExportSDFs): judged there on the page, every corner of both
+ * pieces of a ball sliced at Detail 4 took the page 7.6 seconds.
+ *
+ * Judged by boxes first: pieces whose boxes lie more than `near` apart along some axis have no such corners. Otherwise
+ * only the corners within `near` of another piece's box are looked at, each against the corners of other pieces in
+ * the 27 cells of `near` about it (a corner its piece already holds at the very same place is looked at once).
+ */
+export function piecesApart(pieces: readonly (readonly ShapeCorners[])[], near = SOLIDS_NEAR): boolean {
+  const world = pieces.map(shapes => {
+    const out = new Float32Array(shapes.reduce((sum, shape) => sum + Math.floor(shape.positions.length / 3) * 3, 0));
+    let at = 0;
+    for (const { positions, matrix: e } of shapes) {
+      for (let i = 0; i + 2 < positions.length; i += 3, at += 3) {
+        // (three.js's Vector3.applyMatrix4, to the last bit; the file's single precision is the array's own.)
+        const x = positions[i], y = positions[i + 1], z = positions[i + 2], w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
+        out[at] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
+        out[at + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
+        out[at + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+      }
+    }
+    return out;
+  });
+  const boxes = world.map(boxOf);
+  // (More than `near` apart along some axis, worked out as the distance between two corners is: no corner of the one
+  // within `near` of the other's.)
+  const beyond = (box: number[], x: number, y: number, z: number) =>
+    box[0] - x > near || x - box[3] > near || box[1] - y > near || y - box[4] > near || box[2] - z > near || z - box[5] > near;
+  const reach = boxes.map((box, a) => boxes.flatMap((other, b) => b !== a && ![0, 1, 2].some(axis =>
+    other[axis] - box[axis + 3] > near || box[axis] - other[axis + 3] > near) ? [b] : []));
+  if (reach.every(within => !within.length)) return true;
+  // The corners that may lie near another piece's: within `near` of the box of one whose box comes within reach.
+  const candidates = world.map((corners, a) => {
+    const kept: number[] = [];
+    if (reach[a].length) for (let at = 0; at < corners.length; at += 3) {
+      if (reach[a].some(b => !beyond(boxes[b], corners[at], corners[at + 1], corners[at + 2]))) kept.push(at);
+    }
+    return kept;
+  });
+  // Cells `near` wide, each corner looked for in the 27 about its own (as Map keyed by cell, in arrays: a corner's
+  // `cells`, its place, its piece, and the next corner in its slot of the table).
+  const count = candidates.reduce((sum, kept) => sum + kept.length, 0);
+  let size = 16; while (size < count * 2) size *= 2;
+  const heads = new Int32Array(size).fill(-1), next = new Int32Array(count), owner = new Int32Array(count);
+  const points = new Float64Array(count * 3), cells = new Float64Array(count * 3);
+  const slot = (cx: number, cy: number, cz: number) => (Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) & (size - 1);
+  const inCell = (e: number, cx: number, cy: number, cz: number) => cells[e * 3] === cx && cells[e * 3 + 1] === cy && cells[e * 3 + 2] === cz;
+  let entries = 0;
+  for (const [k, kept] of candidates.entries()) {
+    const corners = world[k];
+    for (const at of kept) {
+      const x = corners[at], y = corners[at + 1], z = corners[at + 2];
+      const cx = Math.floor(x / near), cy = Math.floor(y / near), cz = Math.floor(z / near), h = slot(cx, cy, cz);
+      // (A corner its piece already holds at the very same place: the other pieces' corners it finds, that one found.)
+      let again = false;
+      for (let e = heads[h]; e >= 0 && !again; e = next[e]) again = owner[e] === k && points[e * 3] === x && points[e * 3 + 1] === y && points[e * 3 + 2] === z;
+      if (again) continue;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+        for (let e = heads[slot(cx + dx, cy + dy, cz + dz)]; e >= 0; e = next[e]) {
+          if (owner[e] !== k && inCell(e, cx + dx, cy + dy, cz + dz) && Math.hypot(points[e * 3] - x, points[e * 3 + 1] - y, points[e * 3 + 2] - z) <= near) return false;
+        }
+      }
+      owner[entries] = k; next[entries] = heads[h]; heads[h] = entries;
+      points[entries * 3] = x; points[entries * 3 + 1] = y; points[entries * 3 + 2] = z;
+      cells[entries * 3] = cx; cells[entries * 3 + 1] = cy; cells[entries * 3 + 2] = cz;
+      entries++;
+    }
+  }
+  return true;
 }
 
 // A solid's box: least x, y, z, then most.
