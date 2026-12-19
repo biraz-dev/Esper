@@ -1722,14 +1722,20 @@ function surfaceDistance(triangles, [px, py, pz]) {
 // each piece into the pieces with no blend (a step 6, rust/src/sdf.rs preview_program; docs/slice-pieces-apart.md).
 // The shader that stands in for a bent group's own program runs that step in a variant of its own (sdf-raymarch.ts
 // INTERPRETER_APART; ?sdf-compiled=off keeps it), the plain one being at the edge of what software WebGL compiles
-// (the test above), and the group's own program in its own code. Drawn by each as the
-// owner works, bent and whole, then sliced, on the small view of the test above (for its reasons): the graphics
-// context is never lost, the form is drawn on the GPU by a program for a Slice's pieces (not as meshes), and there
-// is no welt at the cut. A click picks the surface where the GPU draws it (sdf-raymarch.ts pick: where the display's
-// ray meets it). Clicks just either side of the cut, and well away from it, are measured against the mesher's
-// surface of the ball before the Slice (its STL export), and lie as near it at the cut as away from it: in place,
-// the two pieces are that ball, exactly, outside it. Two that blended into each other would stand out by a quarter
-// of their Blend along the cut (1.5 mm, a new ball's Blend being 6), as far for a millimetre and a half either side.
+// (the test above), and the group's own program in its own code. Drawn by each as the owner works, bent and whole,
+// then sliced, on the small view of the test above (for its reasons): the graphics context is never lost, the form
+// is drawn on the GPU by a program for a Slice's pieces (not as meshes), and there is no welt at the cut. A click
+// picks the surface where the GPU draws it (sdf-raymarch.ts pick: where the display's ray meets it). Clicks just
+// either side of the cut, and well away from it, are measured against the mesher's surface of the ball before the
+// Slice (its STL export), and lie as near it at the cut as away from it: in place, the two pieces are that ball,
+// exactly, outside it. Two that blended into each other would stand out by a quarter of their Blend along the cut
+// (1.5 mm, a new ball's Blend being 6), as far for a millimetre and a half either side.
+// As first released, the stand-in ran the step in a block of its own, thirteen lines, and lost the graphics context
+// at the first click after the Slice, with the Field and with the Lattice. Tried on a wrong version too (the page's
+// shaders rewritten as it gave them): the pieces closed with a blend, by either program, stood 1.5 to 1.8 mm proud
+// of the mesher's surface at the cut, against under 0.1 mm away from it. Each test takes 40 to 100 seconds here: by
+// the shader that stands in, the first click waits 43 to 49 seconds while the software renderer compiles the copy of
+// the shader a pick draws with (as first released, the context was lost after 30 to 34 seconds of it).
 const slicedBends = {
   // (A push and a stretch upwards: they keep each point's x and z, so the cut drawn upright in the front view stays
   // there, upright.)
