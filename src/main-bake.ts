@@ -88,11 +88,15 @@ export function createBake(deps: BakeDeps) {
   // them as any shape does, and the welt along the cut came back (2.5 mm proud all round on a ball 100 mm across of
   // Blend 10 mm). The mark is that of the outermost piece holding what it bakes that keeps it so where it lands (a
   // quarter of a ball sliced twice: the second Slice's, which keeps it apart from the other three). Only where another
-  // piece of that Slice is left, shown or hidden (a bake of the whole form makes one form, as before), and never where
-  // the mark would keep apart a shape it blended with (part of a piece, the rest of which stays): then no mark. Worked
-  // out on the scene as it will be (sdfScopeGroups): the form hidden with its originals, a stand-in in the new object's
-  // place, hidden shapes as they will be when shown again. `sliceFirst` where the piece that was there before the Slice
-  // is baked, so that the pieces still stand where the form stood. `apart`: the pieces it was apart from that it
+  // piece of that Slice is left, shown or hidden (a bake of the whole form makes one form, as before; but after a bake
+  // of one piece that bake's original, hidden, is a piece still, and the whole form keeps the mark, which does nothing
+  // while the other pieces stay hidden), and never where the mark would keep apart a shape it blended with (part of a
+  // piece, the rest of which stays): then no mark. Worked out on the scene as it will be (sdfScopeGroups): the form
+  // hidden with its originals, a stand-in in the new object's place, hidden shapes as they will be when shown again.
+  // `sliceFirst` where the piece that was there before the Slice is baked: the set then stands in the fold where the
+  // new object stands. That is where its own new id sorts (shapes fold in the order of their ids), not where the form
+  // stood: like any bake, sliced or not, it can move the form in the fold, and with it fillets against shapes of other
+  // Blends folded beside it. `apart`: the pieces it was apart from that it
   // blends with now, as the Scene list names them (the mark could not keep it apart from them there, as when its
   // pieces stand in a group with a cutter of its own: it is outside that group now): those shown (a hidden piece takes
   // no part), that a Blend reaches (the largest of the new object's own, `blend`, and of the shapes shown that stay; a

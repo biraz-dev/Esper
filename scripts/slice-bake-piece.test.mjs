@@ -16,8 +16,12 @@ import { bakery, inside } from './bake-kit.mjs';
 // A set of pieces stands within one group (sdf-scope.ts), and the new object lands at the top of the Scene list: so it
 // takes the mark of the outermost piece that holds what it bakes. A quarter of a ball sliced twice (the second Slice
 // across both pieces of the first) takes the second Slice's mark, which keeps it apart from the other three quarters.
-// It takes none where that would lose a blend it had (part of a piece, the rest of which it blended with), nor where it
-// stands for the whole form (by design, as before: no other piece of that Slice is left). Where it cannot stay apart
+// It takes none where that would lose a blend it had (part of a piece, the rest of which it blended with), nor where no
+// other piece of that Slice is left, shown or hidden (a bake of the whole form: one form, as before; but after a bake of
+// one piece, that bake's original, hidden, is a piece still, and the whole form keeps the mark, which does nothing while
+// the other pieces stay hidden). A baked object is new, with an id of its own, and shapes fold in the order of their
+// ids: like any bake, sliced or not, it stands in the fold where that id sorts, not where the form stood, and a baked
+// piece that was there before the Slice (`sliceFirst`) has its set stand there with it. Where it cannot stay apart
 // from a piece it was apart from (a piece inside a group with a cutter of its own, which it is outside now), its line
 // says so, first.
 //
@@ -27,7 +31,17 @@ import { bakery, inside } from './bake-kit.mjs';
 // first while its outer Slice's first piece is still there); a mark for part of a piece (its blend with the rest of the
 // piece is lost); hidden shapes left out of the reckoning (the other side, hidden while one piece is baked, blends with
 // it once shown).
-const { applyObjectVisibility } = await load('object-visibility');
+const { applyObjectVisibility, isObjectHidden } = await load('object-visibility');
+const { sdfFormParts, sdfGroups } = await load('sdf');
+const { sdfScopeEncode } = await load('sdf-scope');
+/** The shape a set of sliced pieces stands at in the fold, in the form as drawn that holds `mesh` (sdf-scope.ts: a
+ * set's row names the entry it stands at, the entries in the order of their ids); null where no set stands placed. */
+function standsAt(objects, mesh) {
+  const form = sdfGroups(sdfFormParts(objects), objects, objects).find(entries => entries.some(entry => entry.mesh === mesh));
+  const { assemblies } = sdfScopeEncode(form.map(entry => ({ groups: entry.groups, operator: entry.operation !== 0, assemblies: entry.assemblies, shells: entry.shells })));
+  const row = assemblies.find(([, , operation]) => operation === 5);
+  return row?.[1] ? form[row[1] - 1].mesh.name : null;
+}
 
 // A ball 100 mm across, Blend 10 mm (the size it is printed at), sliced in place by a Line 4 mm right of its middle.
 const SIZE = 40, RADIUS = 50, BLEND = 10;
@@ -63,7 +77,8 @@ test('Bake SDF of one piece of a Slice keeps the Slice\'s mark: it never blends 
   const one = await bakes.bake([ball]);
   assert.equal(inside(objects, cut), 0, `one piece baked: points 1 mm outside the ball at the cut that lie inside the form (${one.mesh.name})`);
   assert.equal(one.mesh.userData.sliceId, ball.userData.sliceId, 'the baked piece carries the Slice\'s mark');
-  assert.equal(one.mesh.userData.sliceFirst, true, 'and stands where the piece that was there before the Slice stood');
+  assert.equal(one.mesh.userData.sliceFirst, true, 'it was the piece that was there before the Slice');
+  assert.equal(standsAt(objects, one.mesh), one.mesh.name, 'the set stands in the fold where the baked piece stands, its own new place');
   assert.ok(!/Not kept apart/.test(one.line), one.line);
   const two = await bakes.bake([other]);
   assert.equal(inside(objects, cut), 0, 'both pieces baked: no welt');
@@ -93,6 +108,18 @@ test('Bake SDF of the whole form, both pieces, makes one form with no mark, as b
   const whole = await bakes.bake([]);
   assert.equal(whole.mesh.userData.sliceId, undefined, 'no mark');
   assert.equal(whole.mesh.userData.sliceFirst, undefined);
+  assert.ok(!/Not kept apart/.test(whole.line), whole.line);
+});
+
+test('a bake of the whole form after a bake of one piece keeps the mark: that bake\'s original, hidden, is a piece still', async () => {
+  // (The review of 19 December: the note said a bake of the whole form takes no mark. Harmless: a set needs two pieces
+  // shown, and the other pieces stay hidden until the bakes are undone.)
+  const { objects, ball } = slicedBall(), bakes = bakery(printSized(objects));
+  const one = await bakes.bake([ball]);
+  const whole = await bakes.bake([]);
+  assert.deepEqual([whole.mesh.userData.sliceId === ball.userData.sliceId, whole.mesh.userData.sliceFirst], [true, true], 'the mark, as first');
+  assert.ok(isObjectHidden(ball, objects) && isObjectHidden(one.mesh, objects), 'the pieces it stands for, hidden');
+  assert.equal(standsAt(objects, whole.mesh), null, 'no set where it is drawn: one piece shown');
   assert.ok(!/Not kept apart/.test(whole.line), whole.line);
 });
 
