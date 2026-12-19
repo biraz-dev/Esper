@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { wasm, isSDF, withDescendants, sdfJobObjects, volumeFieldAt, instantiateVolumeKernel, createVolumeKernel } from './slice-kit.mjs';
-import { makeScene, whole, samples, own, sdfFieldAt, sdfFormParts, JUST_INSIDE, meaning, walled } from './slice-search-kit.mjs';
+import { wasm, isSDF, withDescendants, sdfJobObjects, volumeFieldAt, instantiateVolumeKernel, createVolumeKernel, page } from './slice-kit.mjs';
+import { makeScene, whole, samples, own, sdfFieldAt, sdfFormParts, JUST_INSIDE, meaning, walled, rng, seeded } from './slice-search-kit.mjs';
 
 // The broad random search (docs/slice-pieces-apart.md, "How it will be proved", 2 and 3): random forms sliced through
 // Slice's own code, and at every sample of every scene, with nothing allowed for noise:
@@ -252,7 +252,9 @@ export function search(from, to, options) {
 // wide would hide. Each was seen failing on the judge before the fourth round of mends, and on these wrong ones: any
 // scene with a wall of its own taken as pick 5 (the first test); a walled shape round one piece taken as pick 5 (the
 // first); a pick's scene held to the meaning only outside the form (the second); alone left out wherever a soft
-// cutter is, or wherever one is inside a piece, or wherever one reaches two pieces (the third).
+// cutter is, or wherever one is inside a piece, or wherever one reaches two pieces (the third); no wall's reason for
+// leaving alone out (the fourth, by the reason given), or alone left out wherever a walled shape holds one piece, or
+// two pieces from outside them (the fourth).
 const nested = seed => makeScene(seed, { before: 'nested' });
 const ruled = (faults, rule) => faults.filter(fault => fault.startsWith(rule)).length;
 
@@ -324,6 +326,34 @@ test('a soft cutter inside a piece that cuts two of its pieces is pick 6 alone; 
     const found = judge(overlapping);
     assert(ruled(found.faults, 'alone:') > 0, `scene ${seed}: the overlap is not found alone (${found.faults.length} faults)`);
   }
+});
+
+test('a later Slice that takes whole a shape with a wall of its own, two pieces of an earlier Slice beneath it, leaves alone not judged: pick 5', () => {
+  // 1276 with its walled ring sliced in turn, by a Line across its middle: each piece of the ring holds pieces of the
+  // cone, which stick out of it. Taken alone in its piece of the ring, each piece of the cone is hollowed as a solid of
+  // its own, with a wall across its cut where the form is hollow, as in a Shell group. (The ring itself also comes with
+  // every piece of the cone, so the rule for a piece that holds other shapes would leave alone out too: the reason
+  // given is the wall's. No scene of the searches has such a Slice; together, it is held to the meaning.)
+  const scene = nested(1276), cone = scene.slices[0].first;
+  const ring = scene.objects.find(object => walled(object) && withDescendants([object], scene.objects).includes(cone));
+  seeded(rng(12760), () => {
+    const tools = page(scene.objects, { eye: [0, 0, 12] }), before = scene.objects.length;
+    tools.selection.select([ring]);
+    const [x, y] = tools.screen(ring.position.clone());
+    tools.cut([x - 250, y + 20], [x + 250, y - 20]);
+    assert.match(tools.reports.at(-1) ?? '', /is two pieces now/);
+    // (As the kit records a Slice: the new cutter is the one new shape that is no copy.)
+    const cutter = scene.objects.slice(before).find(object => isSDF(object) && !('sourceId' in object.userData)), piece = tools.selected()[0];
+    const first = scene.objects.find(object => object.uuid === cutter.userData.parentId), held = root => new Set(withDescendants([root], scene.objects).filter(isSDF).map(object => object.uuid));
+    scene.slices.push({ kind: 'line', first, piece, cutter, twin: scene.objects.find(object => object.userData.sourceId === cutter.uuid), held: [held(first), held(piece)] });
+  });
+  const { faults, pick, tally } = judge(scene);
+  assert.equal(faults.length, 0, `${faults.length} faults, the first ${faults[0]}`);
+  assert.equal(pick, 'pick 5');
+  assert.equal(tally['alone: scenes not judged (a shape with a wall of its own inside a piece holds two pieces: pick 5)'], 1, JSON.stringify(tally));
+  // The ring before that Slice, round the pieces from outside them, and scene 1's walled shape sliced itself (each of
+  // its pieces holds only itself): both judged alone.
+  for (const seed of [1276, 1]) assert.equal(judge(nested(seed)).tally['alone: scenes'], 1, `scene ${seed}`);
 });
 
 const [from, to] = (process.env.SLICE_SEARCH ?? '1-400').split('-').map(Number);
