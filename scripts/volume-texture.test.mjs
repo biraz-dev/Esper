@@ -356,6 +356,52 @@ test('textures asked for as passing (a Cage\'s drag preview) are built, never ke
   textures.dispose();
 });
 
+// A Cage's drag poses come faster than their textures are built (measured for stage 1 in Node: about 25 ms a pose
+// from the cage helper, 55 to 85 ms for its textures): each sent in turn, they would queue in the worker, and the
+// pose shown would never be ready while the point moves, so nothing new would be drawn until it stopped. So the
+// textures of one mesh's poses are built one at a time: a pose asked for meanwhile is held back (building, to the
+// display, so that what stands in is drawn and not its mesh), the newest is sent once the one under way is done,
+// and that one, built, is drawn in the place of the newer pose asked. The settled grid's, at release, go at once.
+// Wrong versions this fails: every pose sent; one at a time, the one built never drawn in the newer one's place;
+// one at a time, the one under way let go from the cache while poses are held back (its textures lost); a
+// held-back pose not building, to the display; poses held back for good after a build that failed; the settled
+// grid held back too.
+test('a Cage\'s drag poses do not queue for textures: one is built at a time, the newest next, and the one built is drawn meanwhile', async () => {
+  const { createVolumeTextures } = await textureCache();
+  let stand;
+  const textures = createVolumeTextures(new Uint8Array(8), () => {}, 256, () => (stand = new TextureWorker()));
+  // (As the display asks, once a frame: main.ts volumeFor.)
+  const ask = (key, kept = false) => { textures.frame(); return textures.get('cage', key, grid, positions, .2, voxel, 4 * voxel, false, undefined, kept); };
+  ask('settled', true); stand.finish(0);
+  const settled = ask('settled', true);
+  assert.ok(settled, 'the settled textures are drawn');
+  // The drag: pose 1 is sent, and poses 2 to 7 come while its textures are built.
+  for (let pose = 1; pose <= 7; pose++) assert.ok(ask(`pose ${pose}`) === settled, `pose ${pose}: the settled textures stand in`);
+  assert.equal(stand.builds.length, 2, 'poses 2 to 7 are held back while pose 1 is built');
+  assert.equal(textures.building('pose 7'), true, 'a held-back pose is building, to the display');
+  stand.finish(1);
+  const first = ask('pose 7');
+  assert.ok(first && first !== settled, 'pose 1, built, is drawn in pose 7\'s place');
+  assert.equal(stand.builds.length, 3, 'and pose 7, the newest, is sent');
+  // Poses 8 and 9 come while pose 7 is built, which fails: the newest is sent all the same.
+  ask('pose 8'); ask('pose 9');
+  assert.equal(stand.builds.length, 3, 'poses 8 and 9 wait for pose 7');
+  stand.fail(2);
+  assert.ok(ask('pose 9') === first, 'pose 1 stands in still');
+  assert.equal(stand.builds.length, 4, 'pose 9 is sent once pose 7 has failed');
+  // Let go: the settled grid's textures are sent at once, though pose 9's are being built; pose 9's, built, stand in
+  // for them, and theirs are drawn once built.
+  ask('released', true);
+  assert.equal(stand.builds.length, 5, 'the settled grid is not held back');
+  stand.finish(3);
+  const last = ask('released', true);
+  assert.ok(last && last !== first && last !== settled, 'pose 9, built, stands in for the settled grid');
+  stand.finish(4);
+  const released = ask('released', true);
+  assert.ok(released && released !== last, 'the settled grid\'s own textures are drawn');
+  textures.dispose();
+});
+
 // Crisp edges (rust/src/volume/crisp.rs): a crease's own nodes hold its two faces' distances, and the plain
 // nodes beside them the first value a band up or down in their second channel, which the join (crispJoin)
 // gives back at the node and which, filtered with the crease's, keeps the crease crisp. Widened, afresh and
