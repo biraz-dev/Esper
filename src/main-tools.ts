@@ -377,8 +377,16 @@ export function createMainTools(deps: ToolsDeps) {
         const fixes = [...new Set(told.map(({ fix }) => fix))];
         const named = (some: typeof told, first: boolean) => some.map(({ mesh, why }, i) => `${mesh.name}${i || !first ? '' : ' too'}, which is ${why}`)
           .map((part, i, all) => i && i === all.length - 1 ? `and ${part}` : part).join(', ');
-        const reach = told.filter((_, i) => !blockers[i].beyond), past = told.filter((_, i) => blockers[i].beyond);
-        report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${[reach.length ? `it would reach ${named(reach, true)}` : '',
+        // Several not selected in one group, in one clause, whether the cutter meets them or they lie beyond the line
+        // (the third review: Near, Far and Farther, each "not selected but is in Pot", pushed what to do out of the
+        // footer's view).
+        const inGroup = new Map<ModelMesh, number[]>();
+        blockers.forEach(({ seen, holder, mesh }, i) => { if (seen && holder !== mesh) inGroup.set(holder, [...inGroup.get(holder) ?? [], i]); });
+        const together = [...inGroup].filter(([, some]) => some.length > 1), apart = (i: number) => !together.some(([, some]) => some.includes(i));
+        const listed = (names: string[]) => `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+        const reach = told.filter((_, i) => apart(i) && !blockers[i].beyond), past = told.filter((_, i) => apart(i) && blockers[i].beyond);
+        report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${[...together.map(([holder, some]) => `${listed(some.map(i => blockers[i].mesh.name))} are in ${holder.name} but not selected`),
+          reach.length ? `it would reach ${named(reach, true)}` : '',
           past.length ? `${named(past, false)}, ${past.length > 1 ? 'lie' : 'lies'} beyond the line too` : ''].filter(Boolean).join('; ')} · ${fixes.length === 1
           ? `${fixes[0]}${fixes[0] === 'Show it' ? '' : ','} and ${verb} again` : `${fixes.map((fix, i) => i ? fix[0].toLowerCase() + fix.slice(1) : fix).join('; ')}; then ${verb} again`}`);
         again(); return;

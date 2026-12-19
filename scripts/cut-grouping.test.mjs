@@ -431,8 +431,37 @@ test('a shape not selected that the Line\'s box does not meet is said to lie bey
   const tools = page(objects, { slice: false });
   tools.selection.select([a, c]);
   tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
-  assert.equal(tools.reports.at(-1), 'Line cut · Not cut: it would reach B too, which is not selected but is in G, and H, which is hidden in G;'
-    + ' Far, which is not selected but is in G, lies beyond the line too · Select G whole, or nothing; show H, or take H out of G; then cut again');
+  assert.equal(tools.reports.at(-1), 'Line cut · Not cut: B and Far are in G but not selected; it would reach H too, which is hidden in G'
+    + ' · Select G whole, or nothing; show H, or take H out of G; then cut again');
+});
+
+// Several shapes not selected in one group are said in one clause (the third review: Near, then Far and Farther, each
+// "not selected but is in Pot", pushed what to do past the footer's 190 characters). Wrong cures tried, each failing:
+// each named with its reason (as before); the clause for all shapes not selected wherever they are.
+test('several shapes not selected in one group are said at once, and what to do stays in the footer\'s view', () => {
+  for (const slice of [false, true]) {
+    // The review's scene: Pot holds Body, Near (which the Line's box meets), and Far and Farther along the line beyond
+    // it; Other stands outside Pot. Body and Other selected.
+    const body = sphere(-.6, 'Body', .9), other = sphere(1.2, 'Other', .45), far = sphere(9, 'Far', .3), farther = sphere(11, 'Farther', .3), near = sphere(.2, 'Near', .2);
+    near.position.y = -.1;
+    const pot = group('Pot', [body, far, farther, near]), objects = [pot, body, other, far, farther, near];
+    applyObjectVisibility(objects);
+    const tools = page(objects, { slice });
+    tools.selection.select([body, other]);
+    tools.cut(tools.pixel(-4, 0), tools.pixel(4, 0));
+    const line = tools.reports.at(-1), verb = slice ? 'slice' : 'cut';
+    // (In the Scene list's order.)
+    assert.equal(line, `${slice ? 'Slice · Not sliced' : 'Line cut · Not cut'}: Far, Farther and Near are in Pot but not selected · Select Pot whole, or nothing, and ${verb} again`);
+    assert.ok(line.length <= 190, `in the footer's view: ${line.length} characters`);
+  }
+  // Not selected in two groups: a clause for each group's.
+  const a = sphere(-2.2, 'A', .5), b = sphere(-1.2, 'B', .4), b2 = sphere(-1.6, 'B2', .2), c = sphere(2, 'C', .5), d = sphere(1.2, 'D', .4), d2 = sphere(1.6, 'D2', .2);
+  const g = group('G', [a, b, b2]), k = group('K', [c, d, d2]), objects = [g, a, b, b2, k, c, d, d2];
+  applyObjectVisibility(objects);
+  const tools = page(objects, { slice: false });
+  tools.selection.select([a, c]);
+  tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+  assert.equal(tools.reports.at(-1), 'Line cut · Not cut: B and B2 are in G but not selected; D and D2 are in K but not selected · Select G whole, or nothing; select K whole, or nothing; then cut again');
 });
 
 test('a shape a Field brings into a cut, hidden or not selected, is named with the Field that brings it', () => {
