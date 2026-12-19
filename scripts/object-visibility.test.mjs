@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { load } from './load-typescript.mjs';
 
-const { isObjectVisible, setObjectsHidden, showObjects, isolateSelection, showAll, exitIsolation, applyObjectVisibility } = await load('object-visibility');
+const { isObjectVisible, setObjectsHidden, showObjects, isolateSelection, isolateRefusal, showAll, exitIsolation, applyObjectVisibility } = await load('object-visibility');
 const { captureSceneObjects, restoreSceneObject } = await load('scene-state');
 const { encodeProject, decodeProject } = await load('project');
 const geometry = new THREE.BoxGeometry(), material = new THREE.MeshMatcapMaterial();
@@ -165,14 +167,17 @@ test('Isolate leaves a bake\'s originals hidden, with all they hold; Exit Isolat
   assert.deepEqual(flags(stowed), [[true, false], [false, false], [true, false]], 'nothing in the originals touched');
   exitIsolation(objects);
   assert.deepEqual(flags(objects), before);
-  // The originals isolated, or a shape in them: still hidden.
+  // The originals isolated, or a shape in them: nothing changes (they would stay hidden in an empty view: the test below).
   for (const chosen of [originals, spout, knob]) {
-    isolateSelection([chosen], objects);
-    assert.equal(shown(), '', `${chosen.name} isolated`);
-    assert.deepEqual(flags(stowed).map(([hidden]) => hidden), [true, false, true], `${chosen.name} isolated: nothing in the originals touched`);
-    exitIsolation(objects);
-    assert.deepEqual(flags(objects), before);
+    assert.equal(isolateSelection([chosen], objects), 0, `${chosen.name} isolated`);
+    assert.deepEqual(flags(objects), before, `${chosen.name} isolated: nothing touched`);
   }
+  // With a shape shown beside them, they stay hidden, as before.
+  isolateSelection([body, spout], objects);
+  assert.equal(shown(), 'Body', 'Body and Spout isolated');
+  assert.deepEqual(flags(stowed).map(([hidden]) => hidden), [true, false, true], 'nothing in the originals touched');
+  exitIsolation(objects);
+  assert.deepEqual(flags(objects), before);
   // A bake of a group whose originals held an earlier bake's: both stay hidden.
   const vase = model('Vase'), outer = model('Pot · originals', vase);
   outer.userData.bakeOriginals = true; pot.userData.parentId = outer.uuid;
@@ -190,4 +195,41 @@ test('Isolate leaves a bake\'s originals hidden, with all they hold; Exit Isolat
   assert.equal(shown(), 'Pot, Body, Spout · baked, Old, Spout · originals, Spout, Knob');
   exitIsolation(objects);
   assert.equal(shown(), 'Pot, Body, Spout · baked, Spout · originals, Spout');
+});
+
+// Isolate of a bake's hidden originals alone, or of shapes in them, left them hidden and isolated all else out of
+// view: an empty view, and no word why (the third review of 19 December). It does nothing now, and says why, on the
+// page's own button. Wrong cures tried, each failing: as before (isolated into an empty view); refused where any
+// object selected is in them (a shape shown beside them is isolated, as before); the words with the page's own Isolate
+// left as it was.
+test('Isolate of a bake\'s hidden originals alone, or of shapes in them, does nothing and says so', () => {
+  const pot = model('Pot'), body = model('Body', pot), baked = model('Spout · baked', pot);
+  const originals = model('Spout · originals', pot), spout = model('Spout', originals), knob = model('Knob', spout);
+  originals.userData.bakeOriginals = true;
+  const objects = [pot, body, baked, originals, spout, knob];
+  setObjectsHidden([originals], true); applyObjectVisibility(objects);
+  const before = flags(objects);
+  for (const [chosen, said] of [[[originals], 'Not isolated: Spout · originals is a bake\'s hidden originals · Show it first'],
+    [[spout], 'Not isolated: Spout is in Spout · originals, a bake\'s hidden originals · Show it first'],
+    [[spout, knob], 'Not isolated: Spout and Knob are in Spout · originals, a bake\'s hidden originals · Show them first']]) {
+    assert.equal(isolateRefusal(chosen, objects), said);
+    assert.equal(isolateSelection(chosen, objects), 0);
+    assert.deepEqual(flags(objects), before, 'nothing changed');
+  }
+  assert.equal(isolateRefusal([spout, body], objects), null, 'with a shape shown beside them');
+  assert.equal(isolateRefusal([], objects), null, 'nothing selected');
+  // The page's own Isolate says so, and changes nothing.
+  const source = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
+  const start = source.indexOf("  document.querySelector<HTMLButtonElement>('#isolate-selection')!.onclick"), end = source.indexOf("  document.querySelector<HTMLButtonElement>('#exit-isolation')", start);
+  assert.ok(start >= 0 && end > start, 'main-arrange.ts still sets Isolate\'s click, then Exit Isolate\'s');
+  const button = {}, reports = [], changes = [];
+  new Function('document', 'changeVisibility', 'report', 'isolateSelection', 'isolateRefusal', 'getSelected', 'objects', 'isInteracting', 'placementActive',
+    ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(
+    { querySelector: () => button }, (change, message) => changes.push(message), said => reports.push(said), isolateSelection, isolateRefusal, () => [originals], objects,
+    () => false, () => false);
+  button.onclick();
+  assert.deepEqual([reports.at(-1), changes.length], ['Not isolated: Spout · originals is a bake\'s hidden originals · Show it first', 0]);
+  // Shown again by the owner, they are any group's shapes.
+  setObjectsHidden([originals], false);
+  assert.equal(isolateRefusal([spout], objects), null);
 });
