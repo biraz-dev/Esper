@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
-import { page, sphere, group, wasm } from './slice-kit.mjs';
+import { page, sphere, group, wasm, withDescendants } from './slice-kit.mjs';
 
 // What a Slice's marks cost (docs/slice-pieces-apart.md, "Limits"). One connected form tells at most 24 groups apart
 // (each a bit of a mask that must stay exact in a float), and the display nests its groups at most 8 deep. A Slice
@@ -10,13 +10,14 @@ import { page, sphere, group, wasm } from './slice-kit.mjs';
 // both pieces: that is the form's own count, and the same with the marks taken off. The marks add nothing to it where
 // that can be said exactly: a set of pieces that holds every shape of the group just round it is folded by that group
 // (no group and no level of its own), and a set whose pieces are each a group is named by its pieces' bits together
-// (no group of its own).
+// (no group of its own). Where a form still holds too many, the refusal says what helps.
 //
 // Wrong cures these tests were run against: the release as it was (a bit and a level for every set); folding a set
 // into the group round it only (no naming by the pieces' bits: the knobs and the encodings below fail); naming sets by
 // their pieces' bits only (no folding into the group round it: the levels below fail); folding a set into a group
 // that holds other shapes too, or into a Shell; naming a set by the bits of only those pieces that have one; no check
-// on the rows Rust reads.
+// on the rows Rust reads; the new words for every refused form, or for every form a Slice's mark reaches, a piece
+// alone too.
 const { sdfScopeEncode } = await load('sdf-scope');
 const { meshSDF, sdfFormParts, sdfGroups, sdfPreviewShapes } = await load('sdf');
 const { previewProgram } = await load('sdf-raymarch');
@@ -25,9 +26,11 @@ const drawable = new THREE.MeshMatcapMaterial({ matcap: new THREE.Texture() });
 
 /** A ball sliced `count` times across everything, nothing selected (an upright line, one across, one aslant). */
 const LINES = [[[0.1, 2.9], [0.1, -2.9]], [[-3.9, -0.15], [3.9, -0.15]], [[-2.5, -2.45], [2.6, 2.65]]];
+const pages = new WeakMap();
 function slicedBall(count) {
   const objects = [sphere(0, 'Ball', 1.5)], tools = page(objects);
   for (const line of LINES.slice(0, count)) slice(tools, [], line);
+  pages.set(objects, tools);
   return objects;
 }
 function slice(tools, selected, [a, b]) { tools.selection.select(selected); tools.cut(tools.pixel(...a), tools.pixel(...b)); }
@@ -142,4 +145,42 @@ test('rows are counted too: a set whose pieces fill the 24 groups is refused, no
   // 24 pieces, each a Shell of one shape: 24 bits, and the set's row a 25th.
   const entries = Array.from({ length: 24 }, (_, i) => ({ groups: ['sliced 1 in the scene from P0', `P${i}`], operator: false, shells: [{ id: `P${i}`, wall: .1 }] }));
   assert.throws(() => sdfScopeEncode(entries), /^Error: At most 24 groups with their own cutters can meet in one connected SDF shape \(this one has 25\)/);
+});
+
+test('refused, a sliced form is told what helps; any other form is told what it always was', () => {
+  // 25 groups, each with a cutter of its own.
+  const plain = Array.from({ length: 25 }, (_, i) => [{ groups: [`G${i}`], operator: false }, cutter(`G${i}`)]).flat();
+  const always = 'At most 24 groups with their own cutters can meet in one connected SDF shape (this one has 25). Ungroup some cutters or move the groups apart.';
+  assert.throws(() => sdfScopeEncode(plain), error => error.message === always);
+  // One of them a piece of a Slice whose other pieces are elsewhere (moved off, a form of their own): no set here,
+  // and what it holds too many of is its own.
+  const lone = plain.map(entry => entry.operator || entry.groups[0] !== 'G0' ? entry : { ...entry, groups: ['sliced 1 in the scene from G0', ...entry.groups] });
+  assert.throws(() => sdfScopeEncode(lone), error => error.message === always);
+  // The same 25 groups as pieces of one Slice in place (each a set's piece in the scene).
+  const sliced = plain.map(entry => entry.operator ? entry : { ...entry, groups: ['sliced 1 in the scene from G0', ...entry.groups] });
+  assert.throws(() => sdfScopeEncode(sliced), error => {
+    assert.match(error.message, /^At most 24 groups with their own cutters can meet in one connected SDF shape \(this one has 25\)\. /);
+    assert.match(error.message, /\(this one has 25\)\. A Slice across the whole form copies them all into both pieces: /);
+    assert.match(error.message, /: undo, then select only the pieces to cut before slicing, /);
+    assert.match(error.message, /, or move pieces well apart, each farther than the whole form is wide\.$/);
+    assert.doesNotMatch(error.message, /Ungroup/);
+    return true;
+  });
+});
+
+test('what the refusal tells: a Slice of one selected piece copies that piece alone; a Slice across everything copies every group', () => {
+  const across = slicedBall(2), one = slicedBall(2);
+  slice(pages.get(across), [], LINES[2]);
+  slice(pages.get(one), [one.find(mesh => mesh.name === 'Ball')], LINES[2]);
+  const counts = [groupsUsed(across), groupsUsed(one), unmarked(one, groupsUsed)];
+  assert.deepEqual(counts, [[14], [7], [7]]);
+});
+
+test('what the refusal tells: a piece moved well apart, farther than the whole form is wide, is a form of its own; moved less, it is not', () => {
+  // (Each piece holds the whole shapes, so their boxes are the whole form's; the Blend reaches a little beyond.)
+  for (const [by, forms] of [[0.5, 1], [2.5, 1], [3.1, 1], [3.6, 2]]) {
+    const objects = slicedBall(1), other = objects.find(mesh => mesh.name === 'Ball · other side');
+    for (const mesh of withDescendants([other], objects)) { mesh.position.x += by; mesh.updateMatrixWorld(); }
+    assert.equal(sdfGroups(sdfFormParts(objects), objects, objects).length, forms, `moved ${by} (the ball is 3 wide, Blend 0.25)`);
+  }
 });

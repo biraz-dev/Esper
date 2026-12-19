@@ -363,7 +363,10 @@ export function sdfAssemblyReaches(scope: string | null, additive: readonly stri
  * step (rust/src/scope.rs), with one level fewer for the display. Otherwise,
  * where each of its pieces has a bit, its row names it by those bits together
  * (rust/src/scope.rs: the same members, the same tree). Only a set with a
- * piece that is a shape alone here gets a bit of its own.
+ * piece that is a shape alone here gets a bit of its own. A refused form that
+ * holds such a set is told what helps it (SLICED_TOO_MANY); one that holds a
+ * piece alone has no pieces in place to move apart, and is told what any form
+ * is.
  */
 export function sdfScopeEncode(entries: { groups?: readonly string[]; operator: boolean; assemblies?: readonly SDFAssembly[]; shells?: readonly SDFShell[] }[]) {
   const sliced = slicedHere(entries);
@@ -403,7 +406,7 @@ export function sdfScopeEncode(entries: { groups?: readonly string[]; operator: 
     groups.push(...sliced.sets.filter(id => !carriers.has(id) && !joint.has(id)), ...pieces);
   }
   const refuse = (count: number) => new Error(`At most ${MAX_SDF_SCOPES} groups with their own cutters can meet in one connected SDF shape (this one has ${count}). `
-    + 'Ungroup some cutters or move the groups apart.');
+    + (sliced?.sets.length ? SLICED_TOO_MANY : 'Ungroup some cutters or move the groups apart.'));
   const used = groups.filter(id => depth.has(id))
     .sort((a, b) => depth.get(a)! - depth.get(b)! || collator.compare(a, b));
   const nobody = used.length < groups.length ? 2 ** used.length : 0;
@@ -427,6 +430,19 @@ export function sdfScopeEncode(entries: { groups?: readonly string[]; operator: 
   }
   return { masks, assemblies: rows };
 }
+
+/**
+ * What helps a sliced form that holds too many groups (sdfScopeEncode's
+ * refusal; "them" are the groups with their own cutters its first sentence
+ * counts). With nothing selected a Slice cuts all it reaches, so a Slice across
+ * a whole form copies every such group into both pieces; with pieces selected
+ * it copies only theirs. A piece is a form of its own, with its own 24, only
+ * where no box of its shapes (each the whole shape's, as before the Slice),
+ * grown by the Blend, meets another piece's (src/sdf.ts connected()): moved
+ * farther than the whole form is wide, and its Blend more. Short, as the
+ * footer shows one line.
+ */
+const SLICED_TOO_MANY = 'A Slice across the whole form copies them all into both pieces: undo, then select only the pieces to cut before slicing, or move pieces well apart, each farther than the whole form is wide.';
 
 /** The sliced pieces of one evaluation: the sets with two pieces or more
  * among its shapes, the pieces of those that hold two shapes or more (each
