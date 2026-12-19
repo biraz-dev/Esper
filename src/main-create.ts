@@ -3,6 +3,8 @@
 // and hands it what it may reach (main-context.ts).
 import * as THREE from 'three';
 import { parentOf, withDescendants, reparent } from './hierarchy';
+import { bendsOf, keepingBends, lostBendsLine } from './sdf-deformation';
+import { keysFor } from './hotkeys';
 import { createLocatorGeometry, isLocator } from './locator';
 import { isModifier, type LatticeData } from './modifier-objects';
 import { type CurveData } from './curve-geometry';
@@ -132,7 +134,16 @@ export function createCreate(deps: CreateDeps) {
       const targets = getSelected().filter(mesh => mesh.userData.kind !== 'lattice' && mesh.userData.kind !== 'field');
       if (kind === 'lattice' && !targets.length) return;
       const roots = targets.filter(mesh => !targets.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
+      // A Field or Lattice bends what stands side by side: over shapes in
+      // different groups it would bend none of them.
+      if ((kind === 'field' || kind === 'lattice') && roots.length > 1 && !roots.every(object => parentOf(object, objects) === parentOf(roots[0], objects))) {
+        document.querySelector('#status')!.textContent = `A ${kind === 'field' ? 'Field' : 'Lattice'} bends shapes side by side: select shapes in one group, or group them first`;
+        return;
+      }
       modifiers.update();
+      // (What goes under it takes along a Field or Lattice beside it only when
+      // all that one bends goes too: sdf-deformation.ts keepingBends.)
+      const bent = bendsOf(objects), moving = () => keepingBends(roots, objects, false).moving;
       beginEdit();
       const mesh = new THREE.Mesh(createLocatorGeometry(), shadingMaterial());
       mesh.userData = { kind, shading: getActiveShading() };
@@ -154,7 +165,7 @@ export function createCreate(deps: CreateDeps) {
           // It bends its parent's branch: the one selected object, or a new
           // group holding the selection and the lattice (its siblings).
           mesh.userData.lattice = { offsets: Array(81).fill(0), targets: null } satisfies LatticeData;
-          if (roots.length > 1) mesh.userData.parentId = groupUnder(roots, 'Lattice group').uuid;
+          if (roots.length > 1) mesh.userData.parentId = groupUnder(moving(), 'Lattice group').uuid;
         } else {
           mesh.userData.field = normalizeField({ ...DEFAULT_FIELD, radius: Math.max(2.5, size.length() / 2) });
           mesh.userData.fieldTargets = targets.length <= 1 ? null : roots.map(object => object.uuid);
@@ -168,16 +179,17 @@ export function createCreate(deps: CreateDeps) {
         if (kind === 'scatter') mesh.userData.scatter = { ...DEFAULT_SCATTER };
       }
       registerObject(mesh, false);
-      if (kind !== 'lattice' && kind !== 'field' && roots.length) reparent(roots, mesh, objects);
+      if (kind !== 'lattice' && kind !== 'field' && roots.length) reparent(moving(), mesh, objects);
       modifiers.update();
       selection.select(mesh);
       commitEdit();
-      document.querySelector('#status')!.textContent = kind === 'lattice'
+      const lost = lostBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
+      document.querySelector('#status')!.textContent = (kind === 'lattice'
         ? `Lattice${roots.length > 1 ? ' · Grouped with the selection under Lattice group: it bends its siblings' : ''} · Click or Shift-click points · W/E/R transforms selected points · Escape returns to the cage`
         : kind === 'field' ? 'Field · Assign a transform in Options, then move/rotate/scale its influence sphere'
         : kind === 'radial' ? 'Radial · Children repeat around local Y · Count and radius are in Options'
         : kind === 'scatter' ? 'Scatter · Its children are the pieces · Pick the surface to cover in Options (or parent the Scatter to it)'
-        : 'Symmetry · Children use local +X mirrored across YZ · Delete keeps the children';
+        : 'Symmetry · Children use local +X mirrored across YZ · Delete keeps the children') + (lost ? ` · ${lost}` : '');
     });
   }
   function addCurve(data: CurveData, kind: 'curve' | 'circle' = 'curve') {

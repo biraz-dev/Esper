@@ -19,6 +19,7 @@ const { isLocator } = await load('locator');
 const { isModifier } = await load('modifier-objects');
 const { withDescendants, parentOf, reparent } = await load('hierarchy');
 const { isObjectHidden } = await load('object-visibility');
+const { bendsOf, keepingBends, lostBendsLine } = await load('sdf-deformation');
 const { defaultWall } = await load('hollower');
 
 function model(kind, x = 0, parameters = {}) {
@@ -214,7 +215,7 @@ function shellCommand(objects, selected) {
   const js = passage('  function groupUnder(', '  // Make Panels and Make blocks (main-make.ts).')
     + passage('  function shellSelection():', '  function shellCommand() {', 'main-arrange.ts');
   const scope = { THREE, objects, getSelected: () => selected, isInteracting: () => false, beginEdit() {}, shellForm, isModifier, isLocator, isSDF, normalizeSDF, withDescendants, parentOf, reparent,
-    sdfAddingSolids, isObjectHidden, normalizeShellSDF, defaultShellWall, shellShapeBounds: bounds, geometries: { null: new THREE.BufferGeometry() },
+    sdfAddingSolids, isObjectHidden, normalizeShellSDF, defaultShellWall, shellShapeBounds: bounds, bendsOf, keepingBends, lostBendsLine, keysFor: () => [], geometries: { null: new THREE.BufferGeometry() },
     shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', spawnScale: 1, NULL_SIZE: 25,
     worldBounds: mesh => isSDF(mesh) ? bounds(mesh) : new THREE.Box3().setFromCenterAndSize(mesh.position, new THREE.Vector3()),
     registerObject: (mesh, frame, name) => { mesh.name = name; objects.push(mesh); },

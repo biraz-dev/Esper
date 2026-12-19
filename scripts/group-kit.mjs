@@ -4,14 +4,15 @@ import * as THREE from 'three';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
 
-// The grouping commands as the page runs them, without WebGL: the Group command (G) and Ungroup, from main-arrange.ts
-// as they are, with what they call cut out of main.ts with them (registerObject, worldBounds, groupUnder,
-// removeObjects), and the Scene list's parenting (main.ts changeParent) and its drop on a row's edge (hierarchy.ts
-// reorderObject, as main.ts hands it to the Scene list); each one step of Undo, as the page keeps it (history.ts,
-// scene-state.ts). And a form's field at points, bent shapes and all, as the helper workers work it out
+// The commands that move shapes into a group or out of one, as the page runs them, without WebGL: the Group command
+// (G), Ungroup, Delete and Shell from main-arrange.ts as they are, Create's Lattice, Field, Symmetry, Radial and Scatter
+// from main-create.ts, and Bake SDF's stowing of what it stands in for from main-bake.ts, with what they call cut out of
+// main.ts with them (registerObject, worldBounds, groupUnder, removeObjects), and the Scene list's parenting (main.ts
+// changeParent) and its drop on a row's edge (the function main.ts hands it); each one step of Undo, as the page keeps it
+// (history.ts, scene-state.ts). And a form's field at points, bent shapes and all, as the helper workers work it out
 // (src/volume.ts volumeFieldAt; the page's own field takes no bent shape).
 export const { isSDF, sdfSeed, normalizeSDF, sdfJobObjects, sdfFormParts } = await load('sdf');
-const { isObjectHidden, applyObjectVisibility } = await load('object-visibility');
+const { isObjectHidden, applyObjectVisibility, setObjectsHidden } = await load('object-visibility');
 export const { withDescendants, parentOf, reparent, reorderObject, dropFromList } = await load('hierarchy');
 const { sourceGeometry } = await load('modifiers');
 const { primitiveBounds } = await load('sdf-primitives');
@@ -21,6 +22,12 @@ const { configureAffineBounds } = await load('affine-bounds');
 export const deformation = await load('sdf-deformation');
 export const { bendTargets, deformers } = deformation;
 const { createHistory } = await load('history');
+const { shellForm, defaultShellWall } = await load('export-selection');
+const { sdfAddingSolids, normalizeShellSDF } = await load('sdf-scope');
+const { modifierFit } = await load('object-extent');
+const { DEFAULT_FIELD, normalizeField } = await load('field');
+const { DEFAULT_RADIAL } = await load('radial');
+const { DEFAULT_SCATTER } = await load('scatter');
 export const { captureSceneObjects, restoreSceneObject } = await load('scene-state');
 const { volumeFieldAt } = await load('volume');
 const { createVolumeKernel } = await load('volume-kernel');
@@ -40,6 +47,8 @@ export function passage(from, to, file = 'main.ts') {
   return text.slice(start, end);
 }
 const transpiled = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+/** The Scene list's drop on a row's edge: the function main.ts hands the Scene list as it makes it. */
+const rowMove = () => `  const moveRow = ${passage('(object, target, before) => {\n    if (isInteracting()) return;', '  }, { onToggleVisibility:')}  };\n`;
 /** The commands' code as the tree holds it now. */
 export const pageCode = ({ group } = {}) => transpiled([
   passage('  function registerObject(', '  // A new object out of view says so'),
@@ -49,6 +58,10 @@ export const pageCode = ({ group } = {}) => transpiled([
   group ?? passage('  // G: the selection goes into a new Group null.', '  // An SDF shell:', 'main-arrange.ts'),
   passage('  // Alt+G: selected nulls go away', '  function deleteSelection() {', 'main-arrange.ts'),
   passage('  function deleteSelection() {', "  window.addEventListener('keydown', event => {", 'main-arrange.ts'),
+  passage('  function shellSelection():', '  // Alt+G: selected nulls go away', 'main-arrange.ts'),
+  rowMove(),
+  passage('  function addModifier(', '  function addCurve(', 'main-create.ts'),
+  passage('  const stowedOf = (form: readonly ModelMesh[]) => shellForm([], objects, form);', "  // The Hollower's form is stowed once per opening", 'main-bake.ts'),
 ].join('\n'));
 
 const KINDS = ['sphere', 'cube', 'cylinder', 'suzanne', 'null', 'stl', 'lattice', 'symmetry', 'curve', 'circle', 'radial', 'field', 'scatter', 'instance',
@@ -57,7 +70,9 @@ const KINDS = ['sphere', 'cube', 'cylinder', 'suzanne', 'null', 'stl', 'lattice'
 /**
  * The page around `objects`: `select(list)`, then `group()` (G), `ungroup()` (Alt+G), `parent(children, parent)` (P, or a
  * drop on a row's middle; null: Shift+P, or a drop on the Scene root), `reorder(object, target, before)` (a drop on a
- * row's edge), `remove()` (Delete); `undo()` and `redo()`. `reports`: what the footer said. `code`: the commands' code to run instead of the
+ * row's edge), `remove()` (Delete), `shell()` (Shell), `add(kind)` (Create's Lattice, Field, Symmetry, Radial or Scatter),
+ * `stow(form, label)` (Bake SDF hiding what it stands in for) and `stowLost()` (what that said was lost);
+ * `undo()` and `redo()`. `reports`: what the footer said. `code`: the commands' code to run instead of the
  * tree's (the tree before a change, say). After an Undo the scene's objects are new ones: find them again by id.
  */
 export function scenePage(objects, { code = pageCode() } = {}) {
@@ -65,20 +80,25 @@ export function scenePage(objects, { code = pageCode() } = {}) {
   const restore = rows => { objects.length = 0; objects.push(...rows.map(row => restoreSceneObject(row, new THREE.MeshMatcapMaterial()))); };
   const history = createHistory(() => captureSceneObjects(objects), restore, rows => JSON.stringify(rows.map(({ geometry, ...row }) => row)));
   const dependencies = { THREE, objects, isSDF, withDescendants, parentOf, reparent, dropFromList, sourceGeometry, primitiveBounds, isModifier, isLocator,
-    configureAffineBounds, applyObjectVisibility, isObjectHidden, history, ...deformation,
+    configureAffineBounds, applyObjectVisibility, isObjectHidden, setObjectsHidden, normalizeSDF, history, ...deformation,
     objectNumbers: Object.fromEntries(KINDS.map(kind => [kind, 0])),
     setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },
     disposeModifierDisplay() {}, disposeSDFGuide() {}, letGo() {}, setPickingInstance() {}, updateObjectCount() {}, modifiers: { update() {} },
     shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     isInteracting: () => false, beginEdit: () => history.begin(), commitEdit: () => history.commit(), outliner: { sync() {} },
+    reorderObject, createLocatorGeometry, shellForm, defaultShellWall, sdfAddingSolids, normalizeShellSDF, formatLength: value => `${value} mm`, modifierFit, DEFAULT_FIELD, normalizeField,
+    DEFAULT_RADIAL, DEFAULT_SCATTER, finishDrawing() {}, getActiveShading: () => 'white', withCurrentGeometry: (label, action) => action(),
+    workplane: { cancel() {}, orientation: new THREE.Quaternion(), position: new THREE.Vector3() },
     keysFor: id => ({ 'ungroup-selection': ['Alt+G'], undo: ['Ctrl+Z'] })[id] ?? [], report: message => reports.push(message),
     document: { querySelector: selector => { assert.equal(selector, '#status'); return status; } } };
   const scope = new Function(...Object.keys(dependencies), `
     let selected = [];
     const getSelected = () => selected;
     const selection = { select(chosen) { selected = !chosen ? [] : Array.isArray(chosen) ? [...chosen] : [chosen]; }, release() {} };
+    const shellShapeBounds = mesh => worldBounds(mesh);
     ${code}
-    return { selection, selected: () => selected, groupSelection, ungroupSelection, deleteSelection, changeParent };`)(...Object.values(dependencies));
+    return { selection, selected: () => selected, groupSelection, ungroupSelection, deleteSelection, changeParent, moveRow, shellCommand, addModifier, stowForm,
+      stowLost: () => typeof stowLost === 'string' ? stowLost : '' };`)(...Object.values(dependencies));
   const said = () => { if (status.textContent) { reports.push(status.textContent); status.textContent = ''; } };
   return {
     reports, selected: scope.selected,
@@ -87,8 +107,12 @@ export function scenePage(objects, { code = pageCode() } = {}) {
     ungroup() { scope.ungroupSelection(); },
     remove() { scope.deleteSelection(); },
     parent(children, parent) { scope.changeParent(children, parent); said(); },
-    // (As main.ts hands it to the Scene list.)
-    reorder(object, target, before) { history.begin(); reorderObject(object, target, before, objects); history.commit(); },
+    reorder(object, target, before) { scope.moveRow(object, target, before); said(); },
+    shell() { scope.shellCommand(); },
+    add(kind) { scope.addModifier(kind); said(); },
+    // Bake SDF's stowing of `form` (one edit), and what it said was lost.
+    stow(form, label) { history.begin(); scope.stowForm(form, label); history.commit(); },
+    stowLost: () => scope.stowLost(),
     undo() { history.undo(); },
     redo() { history.redo(); },
   };

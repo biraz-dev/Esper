@@ -17,7 +17,8 @@ import { resolveInstanceSources, instanceModels } from './instances';
 import { exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
 import { setWireDisplay } from './wire-display';
 import { isSDF, normalizeSDF, sdfOperationCode, volumeAsk, type SDFMeshing } from './sdf';
-import { scopedModifiers } from './sdf-deformation';
+import { bendsOf, keepingBends, lostBendsLine, scopedModifiers } from './sdf-deformation';
+import { keysFor } from './hotkeys';
 import { normalizeVolumeSettings, MAX_VOLUME_MEMORY_MB } from './volume-types';
 import { prepareVolumeConversion } from './volume-conversion';
 import { VOLUME_DETAIL_PRESETS, volumeDetailId } from './volume-quality';
@@ -156,10 +157,18 @@ export function createBake(deps: BakeDeps) {
   // edit: one Undo brings it back. The group, or null with nothing to stow.
   // (What stowForm hides of `form`.)
   const stowedOf = (form: readonly ModelMesh[]) => shellForm([], objects, form);
+  // A Field or Lattice beside them that bends nothing else goes in with them,
+  // so that shown again they are bent as they were; one that bends what
+  // stays too stays with it, and `stowLost` says what lost its bend
+  // (sdf-deformation.ts keepingBends).
+  let stowLost = '';
   function stowForm(form: readonly ModelMesh[], label: string): ModelMesh | null {
     const originals = stowedOf(form);
     if (!originals.length) return null;
-    const group = groupUnder(originals, `${label} · originals`);
+    const tops = originals.filter(mesh => !originals.some(other => other !== mesh && withDescendants([other], objects).includes(mesh))), bent = bendsOf(objects);
+    const also = keepingBends(tops, objects, false).moving.filter(mesh => !tops.includes(mesh));
+    const group = groupUnder([...originals, ...also], `${label} · originals`);
+    stowLost = lostBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
     setObjectsHidden([group], true); applyObjectVisibility(objects);
     return group;
   }
@@ -213,7 +222,7 @@ export function createBake(deps: BakeDeps) {
   // (`cutters`: those not hidden with its form that reach it, and so cut it.
   // `coarse`: its triangles are the mesher's lowest detail, all it took.
   // `bakedIn`: those whose cut is in its triangles and that are hidden with what it was made of.)
-  type Baked = { mesh: ModelMesh; group: ModelMesh | null; hid: boolean; voxel: number; wall: number; raised: boolean; lowered: boolean; cutters: ModelMesh[]; bakedIn: ModelMesh[]; coarse: boolean; subject: BakeSubject };
+  type Baked = { mesh: ModelMesh; group: ModelMesh | null; hid: boolean; voxel: number; wall: number; raised: boolean; lowered: boolean; cutters: ModelMesh[]; bakedIn: ModelMesh[]; coarse: boolean; subject: BakeSubject; lost: string };
   async function bakeSDFObject(positions: Float32Array, subject: BakeSubject, job: BakeJob,
     options: { wall?: number; deepest?: number; suffix: string; coarse?: boolean; bakedIn?: readonly ModelMesh[]; stowing: () => readonly ModelMesh[];
       stowed?: (group: ModelMesh | null) => ModelMesh | null }): Promise<Baked> {
@@ -277,21 +286,22 @@ export function createBake(deps: BakeDeps) {
       throw error;
     } finally { work.volumeConversionKey = null; job.stop = undefined; }
     beginEdit();
-    const made = stowForm(options.stowing(), subject.label), group = options.stowed ? options.stowed(made) : made, hid = group === made;
+    const made = stowForm(options.stowing(), subject.label), group = options.stowed ? options.stowed(made) : made, hid = group === made, lost = made ? stowLost : '';
     // An SDF: drawn from its volume, with no edges.
     setWireDisplay(mesh.material, 'off');
     registerObject(mesh, false, `${subject.label} · ${options.suffix}`);
     setupSDFGuide(mesh, renderer.domElement);
     selection.select(mesh);
     modifiers.update(); updateObjectCount(); commitEdit();
-    return { mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn: [...options.bakedIn ?? []], coarse: !!options.coarse, subject };
+    return { mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn: [...options.bakedIn ?? []], coarse: !!options.coarse, subject, lost };
   }
   // What a bake did, in one line, what is unusual first: the status bar
   // cuts a long line short (about 190 characters fit a laptop's window).
-  function bakeLine({ mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn, coarse, subject }: Baked) {
+  function bakeLine({ mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn, coarse, subject, lost }: Baked) {
     const exact = (value: number) => `${Number(value.toPrecision(3)).toLocaleString(undefined, { maximumSignificantDigits: 3 })} mm`;
     const held = subject.held, cut = `cut${cutters.length === 1 ? 's' : ''} it`;
     const first = [
+      lost,
       // (A mesh was cut by nothing: the SDF made of it is.)
       bakedIn.length ? `Cut${bakedIn.length === 1 ? '' : 's'} of ${listed(bakedIn)} baked in` : '',
       cutters.length ? `${listed(cutters)} ${subject.sources.length ? `still ${cut}` : `${cut} now`}` : '',

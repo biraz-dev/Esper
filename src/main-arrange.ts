@@ -174,7 +174,7 @@ export function createArrange(deps: ArrangeDeps) {
   // SDF (a mesh: To SDF makes one of it, or the Hollower hollows it). The
   // Hollower's Bake SDF is the other way to an SDF hollow: one new object
   // of the form as it looks, walled across what its cutters cut.
-  function shellSelection(): { group: ModelMesh } | { refused: string } {
+  function shellSelection(): { group: ModelMesh; lost: string } | { refused: string } {
     if (isInteracting()) return { refused: 'Finish what is in progress first.' };
     const chosen = shellForm(getSelected(), objects).filter(mesh => !isModifier(mesh) || isLocator(mesh));
     const members = withDescendants(chosen, objects);
@@ -190,16 +190,20 @@ export function createArrange(deps: ArrangeDeps) {
     }
     const mesh = members.find(object => !isSDF(object) && !isLocator(object) && !isModifier(object));
     if (mesh) return { refused: `${mesh.name} is a mesh: To SDF makes an SDF of it first, or the Hollower's Bake mesh hollows it as a mesh.` };
+    // (A Field or Lattice beside them comes in only when all it bends does:
+    // in a Shell, what else it bends would be hollowed. sdf-deformation.ts.)
+    const bent = bendsOf(objects), tops = chosen.filter(mesh => !chosen.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
+    const also = keepingBends(tops, objects, false).moving.filter(mesh => !tops.includes(mesh));
     beginEdit();
-    const group = groupUnder(chosen, 'Shell');
+    const group = groupUnder([...chosen, ...also], 'Shell');
     group.userData.sdf = normalizeShellSDF({ operation: 'shell' }, defaultShellWall(group, objects, shellShapeBounds));
     modifiers.update(); selection.select(group); updateObjectCount(); commitEdit();
-    return { group };
+    return { group, lost: lostBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo') };
   }
   function shellCommand() {
     const done = shellSelection();
     if ('refused' in done) { report(`Shell · ${done.refused}`); return; }
-    report(`Shell · ${done.group.name} hollows its SDFs to a ${formatLength(done.group.userData.sdf.wall)} wall · the Inspector sets it; a shape set to Subtract opens it`);
+    report(`Shell · ${done.group.name} hollows its SDFs to a ${formatLength(done.group.userData.sdf.wall)} wall · the Inspector sets it; a shape set to Subtract opens it${done.lost ? ` · ${done.lost}` : ''}`);
   }
   // A Panel cut (a null set to Panel, sdf-scope.ts) through the middle of
   // the selected SDFs (or the scene's), level with the workplane, its square

@@ -334,6 +334,7 @@ test('a greyed scene command says what would make it ready, in the words it uses
 const { exportObjects, exportSDFSources } = await load('export-selection');
 const { sdfAssemblies, sdfShells } = await load('sdf-scope');
 const { normalizeVolumeSettings } = await load('volume-types');
+const { bendsOf, keepingBends, lostBendsLine } = await load('sdf-deformation');
 const shellSelectionJS = between('  function shellSelection():', '  function shellCommand() {', 'main-arrange.ts');
 const bakeSubjectJS = between('  const listed = (meshes', '  // Mesh Master (mesh-master-panel.ts)', 'main-bake.ts');
 // Shell, run as it is: the objects it puts in its new group, or why it refuses.
@@ -341,7 +342,7 @@ function shellRun(selected, objects) {
   let grouped = null;
   const { scope } = sceneOf(objects, selected, { beginEdit() {}, groupUnder: roots => { grouped = roots; return { userData: {} }; },
     normalizeShellSDF: () => ({ operation: 'shell', wall: .1 }), defaultShellWall: () => .1, shellShapeBounds: () => null,
-    modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {} });
+    modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {}, bendsOf, keepingBends, lostBendsLine, keysFor: () => [] });
   const done = ran(shellSelectionJS, 'shellSelection', scope)();
   return done.group ? grouped.map(object => object.name) : done.refused;
 }
