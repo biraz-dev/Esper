@@ -1,7 +1,7 @@
 import { allocationsRefused, setGeometryCore } from './geometry-core';
 import { prepareHollow, type Hollow } from './hollower';
 import { printCheck } from './print-check';
-import { stopReply, stopsWork } from './worker-stop';
+import { refusedSince, stopReply, stopsWork } from './worker-stop';
 
 // The Hollower's worker: holds one prepared mesh (its sampled distance, in
 // its own copy of the Rust module) and answers for inner surfaces and for
@@ -30,8 +30,9 @@ scope.onmessage = event => {
     if (request.type === 'prepare') {
       hollow?.release(); hollow = null;
       try { hollow = prepareHollow(request.positions, request.samples); } catch (error) {
-        // Out of memory, or the module stopped: not a refusal of the form, but a stop (below).
-        if (stopsWork(error)) throw error;
+        // Out of memory (its own "Not enough memory to hollow at this detail." among it: an allocation refused
+        // meanwhile), or the module stopped: not a refusal of the form, but a stop (below).
+        if (stopsWork(error) || refusedSince(refused)) throw error;
         scope.postMessage({ id, type: 'refused', reason: error instanceof Error ? error.message : String(error) }); return;
       }
       scope.postMessage({ id, type: 'prepared', info: hollow.info, ms: ms() });

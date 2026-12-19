@@ -6,7 +6,7 @@ import { describePrintReport } from './print-check';
 import { trianglesSTL } from './stl';
 import { boxHoldsPage } from './box-presses';
 import { panelRefused } from './panel-refusal';
-import { moduleStopped, noRoom, OUT_OF_MEMORY, outOfMemory } from './worker-stop';
+import { moduleStopped, OUT_OF_MEMORY, outOfMemory, stoppedUnexpectedly } from './worker-stop';
 
 // The Hollower's panel. It takes what Export STL would write for the
 // selection, samples its distance once in its worker, and shows the inner
@@ -150,16 +150,21 @@ export function createHollowerPanel(host: HollowerHost) {
   function syncButtons() {
     const s = session, shown = s?.shown;
     const settled = !!shown && !shown.coarse && shown.cavities > 0 && same(shown, wanted);
-    bake.disabled = bakeSDF.disabled = exportButton.disabled = !settled || !!s?.finishing || !!s?.stopped;
+    // After a stop of the worker's module, Bake SDF still can: it asks nothing of the worker (the form itself becomes
+    // an SDF, on the page), and needs the least memory of the three. Bake mesh and Export STL need its hollow form.
+    bakeSDF.disabled = !settled || !!s?.finishing;
+    bake.disabled = exportButton.disabled = bakeSDF.disabled || !!s?.stopped;
   }
-  // A request the worker could not answer; out of memory, the page's own sentence, alone (it says what to do). After a
-  // stop of its module the worker holds nothing: the wall and simplicity go, and the panel says why until it is closed
-  // (the next opening starts afresh).
+  // A request the worker, or the page, could not answer; out of memory, the page's own sentence, alone (it says what to
+  // do). After a stop of its module the worker holds nothing: the wall and simplicity go, and the panel says why until
+  // it is closed (the next opening starts afresh); not for want of memory, in plain words, the cause kept.
   function failed(failure: unknown) {
     const s = session;
     if (!s || s.stopped || (failure as Error)?.name === 'AbortError') return;
-    setReport('fail', outOfMemory(failure) ? OUT_OF_MEMORY : `The Hollower stopped: ${(failure as Error).message}`);
-    if (moduleStopped(failure)) { s.stopped = true; controls.hidden = true; syncButtons(); }
+    const stopped = moduleStopped(failure);
+    setReport('fail', outOfMemory(failure) ? OUT_OF_MEMORY
+      : stopped ? stoppedUnexpectedly('The Hollower stopped', failure) : `The Hollower stopped: ${(failure as Error).message}`);
+    if (stopped) { s.stopped = true; controls.hidden = true; syncButtons(); }
   }
   function paint(surface: HollowInner) {
     const colour = new Float32Array(surface.walls.length * 3), rgb = [0, 0, 0];
@@ -303,7 +308,7 @@ export function createHollowerPanel(host: HollowerHost) {
     } catch (failure) {
       // (The file, and the scene's copy for a bake, are made here, on the page: a browser with no room for one is told
       // in the page's own sentence.)
-      failed(noRoom(failure) ? new Error(OUT_OF_MEMORY) : failure);
+      failed(failure);
     } finally {
       s.finishing = false; syncButtons();
     }

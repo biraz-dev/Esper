@@ -9,22 +9,33 @@ import { ball, fillMemory, moduleWithCeiling, workerOnThisThread } from './memor
 // Mesh, Convert to SDF), and went on with the module the stop had left. The owner's answer of 14 December: the page's
 // own sentence, and a fresh module after such a stop.
 // - Out of memory, the worker answers with the page's sentence (geometry-core.ts OUT_OF_MEMORY), never as a refusal of
-//   the mesh: whether Rust stopped (a trap, after an allocation the module was refused), a buffer in the module could
-//   not be made, or the worker's own copy of a result.
+//   the mesh: whatever stopped it or was said, once the module was refused an allocation while it answered (Rust
+//   stops when one is refused, and where its code is ready for one it says so in its own words), a buffer in the module
+//   could not be made, or the worker's own copy of a result. A limit of the module's own (a largest size) asks for
+//   nothing, and keeps its words.
 // - A trap leaves the module as the stop found it: what it was making stays allocated (its memory never shrinks), and a
 //   mesh it held stays borrowed, so that every later prepare stops at once. The worker goes on with a fresh copy, as the
 //   writer's verdict does since a044068 (master-verdict.ts), and says that what it held is gone (`stopped`).
-// - A buffer that could not be made leaves the module whole: the worker goes on with it, holding what it held.
+// - Where no trap came (a buffer that could not be made, the module's own code ready for it), the module is whole: the
+//   worker goes on with it, holding what it held.
 // - A trap that is not for want of memory is told in its own words, as before, and leaves a fresh module too.
 // The modules here are the page's own code with less room (memory-kit.mjs): a lower ceiling, or their memory used up
-// just as a call begins, and what stops them is their own code finding no more. Two tests stand in for what cannot be
-// made to happen so: a slip in the module's code, and the browser refusing the worker a copy.
+// just as a call begins, and what stops them is their own code finding no more (that call's own allocation refused,
+// not only the blocks taken to use the memory up). Four tests stand in for what cannot be made to happen so: a slip in
+// the module's code, the browser refusing the worker a copy, Mesh Master's code ready for a refused allocation, and the
+// mesher's largest size.
 // Wrong cures run against these, each in a scratch copy, and the tests that failed (counted in their order here): a
 // worker that renews its module but answers in the trap's own words (1, 2, 3, 5, 7, 8); one that says the sentence but
 // goes on with the stopped module (1, 2, 3, 6, 7, 8); one that calls every trap out of memory (6); one that renews after
 // any failure, and so drops a module that was whole (4, 5, 9); one that renews but keeps the mesh it held in the
 // stopped one (2); and one that tells only the module's own memory, or whose preparation refuses the mesh when its own
-// copy fails (5).
+// copy fails (5). Since review: one that tells the module's own reckoning as out of memory only when it stopped (10,
+// 11, 12); one whose preparation still refuses after an allocation was refused (10, 12), or only the Hollower's checks
+// (12); one that takes the module's own reckoning for a stop, and drops a module that was whole (4, 9, 10, 11, 12); one
+// that takes every refusal as it prepares for out of memory (7, 10, 12); and one that takes the Hollower's words for
+// out of memory, and so its mesher's largest size too (13). Using the memory up is refused too, inside the request: as
+// first written, tests 3 and 8 passed when the call armed then stopped not for want of memory, and 4 and 9 when it
+// failed so with no trap. They now ask that the call itself was refused, and fail both ways.
 
 const SAID = 'Not enough memory for mesh processing. Lower output detail.';
 const { getGeometryCore, setGeometryCore } = await load('geometry-core');
@@ -42,19 +53,24 @@ const told = reply => reply.type === 'error' ? reply.error : reply.type === 'ref
 // the call named by `armed` begins (once), so that the call finds no room; after a call named in `then` returns, the
 // one named there is armed. `giveBack` returns what was taken.
 function usedUpAt(module, { armed = '', then = {} } = {}) {
-  const exports = new WebAssembly.Instance(module).exports, core = { ...exports, armed, giveBack() {} };
+  const exports = new WebAssembly.Instance(module).exports, core = { ...exports, armed, giveBack() {}, filled: NaN };
   for (const name of ['nv_alloc', 'nv_print_check', 'nv_mm_mesh']) core[name] = (...args) => {
-    if (core.armed === name) { core.armed = ''; core.giveBack = fillMemory(exports); }
+    if (core.armed === name) { core.armed = ''; core.giveBack = fillMemory(exports); core.filled = exports.esper_alloc_refused(); }
     const result = exports[name](...args);
     if (then[name]) { core.armed = then[name]; delete then[name]; }
     return result;
   };
+  // Whether the call that found no room was itself refused an allocation. (Using the memory up is refused too, as it
+  // takes the last blocks: those refusals, inside the same request, must not stand in for the call's own.)
+  core.refusedItself = () => exports.esper_alloc_refused() > core.filled;
   setGeometryCore(core, () => new WebAssembly.Instance(module).exports);
   return core;
 }
 // After the answer: what it said, whether it says what the worker held is gone, what the next run made of a mesh, and
 // whether that ran on another module than `before`.
 const after = (reply, next, before) => ({ said: told(reply), stopped: reply.stopped === true, next: told(next), fresh: getGeometryCore() !== before });
+// The same, for a module used up at a call (`usedUpAt`), with whether that call was itself refused an allocation.
+const afterUsedUp = (reply, next, core) => ({ ...after(reply, next, core), refusedItself: core.refusedItself() });
 
 test('Mesh Master out of memory as it prepares: the page\'s sentence, not a refusal, and the next run on a fresh module', async () => {
   const master = await masterWorker();
@@ -99,7 +115,7 @@ test('Mesh Master out of memory checking a count for printing: the page\'s sente
     const reply = master({ id: 22, type: 'check', step: prepared.base });
     stopped.giveBack();
     const next = master({ id: 23, type: 'prepare', positions: ball(20), minAngle: 10 });
-    assert.deepEqual(after(reply, next, stopped), { said: SAID, stopped: true, next: 'prepared', fresh: true });
+    assert.deepEqual(afterUsedUp(reply, next, stopped), { said: SAID, stopped: true, next: 'prepared', fresh: true, refusedItself: true });
   } finally { setGeometryCore(kept); }
 });
 
@@ -113,7 +129,7 @@ test('Mesh Master without room for a buffer as it prepares: the page\'s sentence
     const reply = master({ id: 31, type: 'prepare', positions: ball(20), minAngle: 10 });
     whole.giveBack();
     const next = master({ id: 32, type: 'prepare', positions: ball(20), minAngle: 10 });
-    assert.deepEqual(after(reply, next, whole), { said: SAID, stopped: false, next: 'prepared', fresh: false });
+    assert.deepEqual(afterUsedUp(reply, next, whole), { said: SAID, stopped: false, next: 'prepared', fresh: false, refusedItself: true });
   } finally { setGeometryCore(kept); }
 });
 
@@ -181,7 +197,7 @@ test('The Hollower out of memory checking the hollow form for printing: the page
     const reply = hollower({ id: 62, type: 'finish', thickness: 3, radius: 0 });
     stopped.giveBack();
     const next = hollower({ id: 63, type: 'prepare', positions: ball(20, 25), samples: 20_000 });
-    assert.deepEqual(after(reply, next, stopped), { said: SAID, stopped: true, next: 'prepared', fresh: true });
+    assert.deepEqual(afterUsedUp(reply, next, stopped), { said: SAID, stopped: true, next: 'prepared', fresh: true, refusedItself: true });
   } finally { setGeometryCore(kept); }
 });
 
@@ -194,6 +210,93 @@ test('The Hollower without room for a buffer as it prepares: the page\'s sentenc
     const reply = hollower({ id: 71, type: 'prepare', positions: ball(20, 25), samples: 20_000 });
     whole.giveBack();
     const next = hollower({ id: 72, type: 'prepare', positions: ball(20, 25), samples: 20_000 });
+    assert.deepEqual(afterUsedUp(reply, next, whole), { said: SAID, stopped: false, next: 'prepared', fresh: false, refusedItself: true });
+  } finally { setGeometryCore(kept); }
+});
+
+// Where the module's own code is ready for a refused allocation (a reservation it tries), it says so in its own words,
+// or in those of what could not be made: the Hollower's "Not enough memory to hollow at this detail." (shown above the
+// advice to repair the mesh) and "The cavity is too large to mesh at this detail." (also said when a mesh would pass
+// the mesher's largest size, which asks for nothing). Whatever was said, an allocation refused meanwhile is the module
+// out of memory, and the page's sentence; but the module is whole, and goes on.
+test('The Hollower out of memory by its own reckoning as it prepares (its 3 million points): the page\'s sentence, not a refusal, and the module goes on whole; a refusal of the form keeps its own words', async () => {
+  try {
+    // An open form, as a module with room for it refuses it (asked first: each worker registers its own module).
+    const open = ball(10, 25).slice(9), roomy = await hollowerWorker();
+    roomy({ type: 'init', module: moduleWithCeiling(256) });
+    const refusal = told(roomy({ id: 1, type: 'prepare', positions: open.slice(), samples: 20_000 }));
+    assert.match(refusal, /^refused: /);
+    const hollower = await hollowerWorker();
+    hollower({ type: 'init', module: moduleWithCeiling(24) });
+    const whole = getGeometryCore();
+    // 2,420 triangles, measured on the panel's grid of 3 million points: its distances do not fit in 24 MiB.
+    const reply = hollower({ id: 91, type: 'prepare', positions: ball(10, 25), samples: 3_000_000 });
+    const next = hollower({ id: 92, type: 'prepare', positions: ball(10, 25), samples: 20_000 });
+    const refused = hollower({ id: 93, type: 'prepare', positions: open.slice(), samples: 20_000 });
+    assert.deepEqual({ ...after(reply, next, whole), refused: told(refused) }, { said: SAID, stopped: false, next: 'prepared', fresh: false, refused: refusal });
+  } finally { setGeometryCore(kept); }
+});
+
+test('The Hollower out of memory by its own reckoning making a wall at full detail: the page\'s sentence, and the module goes on whole', async () => {
+  const hollower = await hollowerWorker();
+  try {
+    hollower({ type: 'init', module: moduleWithCeiling(48) });
+    const whole = getGeometryCore();
+    // 8,820 triangles on the panel's 3 million points, then its first wall, 2.5 mm, whose cavity's mesh does not fit.
+    assert.equal(told(hollower({ id: 101, type: 'prepare', positions: ball(20, 25), samples: 3_000_000 })), 'prepared');
+    const reply = hollower({ id: 102, type: 'inner', thickness: 2.5, radius: 0, coarse: false });
+    const next = hollower({ id: 103, type: 'prepare', positions: ball(20, 25), samples: 20_000 });
     assert.deepEqual(after(reply, next, whole), { said: SAID, stopped: false, next: 'prepared', fresh: false });
+  } finally { setGeometryCore(kept); }
+});
+
+// (Mesh Master's own code is never ready for a refused allocation: it stops. As a change to it might be, its module
+// here is refused an allocation as it prepares, then refuses the mesh.)
+test('Mesh Master refused an allocation as it prepares, then refusing the mesh: the page\'s sentence, not the refusal; a refusal of the mesh alone keeps its own words', async () => {
+  const master = await masterWorker();
+  try {
+    const module = moduleWithCeiling(64), exports = new WebAssembly.Instance(module).exports;
+    let short = true;
+    const whole = { ...exports, nv_mm_prepare: (...args) => {
+      // More than its 64 MiB, asked for once.
+      if (short) { short = false; exports.nv_alloc(128 << 20); }
+      return exports.nv_mm_prepare(...args);
+    } };
+    master({ type: 'init', module });
+    setGeometryCore(whole, () => new WebAssembly.Instance(module).exports);
+    const open = ball(20).slice(9);
+    const reply = master({ id: 111, type: 'prepare', positions: open.slice(), minAngle: 10 });
+    const next = master({ id: 112, type: 'prepare', positions: open.slice(), minAngle: 10 });
+    assert.deepEqual(after(reply, next, whole), { said: SAID, stopped: false, next: 'refused: The mesh is not closed: an edge has a hole beside it, more than two triangles on it, or two wound the same way.', fresh: false });
+  } finally { setGeometryCore(kept); }
+});
+
+// A limit of the module's own asks for nothing, and keeps its words. Past the mesher's largest size (56 million floats:
+// a cavity's mesh of some 2.7 million triangles, too much to make here) the Hollower says "The cavity is too large to
+// mesh at this detail.", the words it also says when a reservation is refused (above). Its module here answers a wall
+// so, as it would at that size, nothing refused: its words, then, and it goes on with the form it holds.
+test('The Hollower at its mesher\'s largest size: its own words, not the page\'s sentence (a limit asks for nothing), and the module goes on whole', async () => {
+  const hollower = await hollowerWorker();
+  try {
+    const module = moduleWithCeiling(256), exports = new WebAssembly.Instance(module).exports;
+    const words = 'The cavity is too large to mesh at this detail.', bytes = new TextEncoder().encode(`${words}\0`);
+    // (The words where the module keeps its last error.)
+    const at = exports.nv_alloc(bytes.length);
+    new Uint8Array(exports.memory.buffer, at, bytes.length).set(bytes);
+    let answered = false, saying = false;
+    const whole = { ...exports,
+      nv_hollow_inner: (...args) => {
+        if (answered) return exports.nv_hollow_inner(...args);
+        answered = saying = true;
+        return -1;
+      },
+      nv_error: () => { const pointer = saying ? at : exports.nv_error(); saying = false; return pointer; } };
+    hollower({ type: 'init', module });
+    setGeometryCore(whole, () => new WebAssembly.Instance(module).exports);
+    assert.equal(told(hollower({ id: 121, type: 'prepare', positions: ball(20, 25), samples: 20_000 })), 'prepared');
+    const reply = hollower({ id: 122, type: 'inner', thickness: 2.5, radius: 0, coarse: false });
+    // The wall asked for again, of the form it holds.
+    const next = hollower({ id: 123, type: 'inner', thickness: 2.5, radius: 0, coarse: false });
+    assert.deepEqual(after(reply, next, whole), { said: words, stopped: false, next: 'inner', fresh: false });
   } finally { setGeometryCore(kept); }
 });

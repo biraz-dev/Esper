@@ -2,7 +2,7 @@ import { allocationsRefused, setGeometryCore } from './geometry-core';
 import { type Decimation } from './mesh-master';
 import { prepareAsMeshMaster } from './master-verdict';
 import { printCheck } from './print-check';
-import { stopReply } from './worker-stop';
+import { refusedSince, stopReply } from './worker-stop';
 
 // Mesh Master's worker: holds one decimation (every step of it, in its own
 // copy of the Rust module) and answers for the mesh after a step and for
@@ -30,7 +30,12 @@ scope.onmessage = event => {
       decimation?.release(); decimation = null;
       // (Taken as Export STL judges the sliced solids it writes: master-verdict.ts.)
       const prepared = prepareAsMeshMaster(request.positions, request.minAngle);
-      if ('refused' in prepared) { scope.postMessage({ id, type: 'refused', input: prepared.input, reason: prepared.refused }); return; }
+      if ('refused' in prepared) {
+        // Refused once the module was refused an allocation: out of memory (below), not a refusal of the mesh.
+        if (refusedSince(refused)) throw new Error(prepared.refused);
+        scope.postMessage({ id, type: 'refused', input: prepared.input, reason: prepared.refused });
+        return;
+      }
       decimation = prepared.decimation;
       const { input } = prepared;
       // Copies go: the decimation reads its own counts for every mesh after.

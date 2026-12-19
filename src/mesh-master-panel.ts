@@ -6,7 +6,7 @@ import { describePrintReport, type PrintReport } from './print-check';
 import { trianglesSTL } from './stl';
 import { boxHoldsPage } from './box-presses';
 import { panelRefused } from './panel-refusal';
-import { moduleStopped, noRoom, OUT_OF_MEMORY, outOfMemory } from './worker-stop';
+import { moduleStopped, noRoom, OUT_OF_MEMORY, outOfMemory, stoppedUnexpectedly } from './worker-stop';
 
 // Mesh Master's panel. It takes what Export STL would write for the
 // selection, cleans and decimates it in its worker, and shows the mesh at
@@ -87,14 +87,15 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
     return !!s?.shown && !s.stopped && s.checked?.step === s.step && s.shown.step === s.step && s.checked.report.passes;
   }
   function syncButtons() { bake.disabled = exportButton.disabled = !ready(); }
-  // A request the worker could not answer, in `said`'s words; out of memory, the page's own sentence, alone (it says
-  // what to do). After a stop of its module the worker holds nothing: the count goes, and the panel says why until it
-  // is closed (the next opening starts afresh).
+  // A request the worker, or the page, could not answer, in `said`'s words; out of memory, the page's own sentence,
+  // alone (it says what to do). After a stop of its module the worker holds nothing: the count goes, and the panel says
+  // why until it is closed (the next opening starts afresh); not for want of memory, in plain words, the cause kept.
   function failed(failure: unknown, said: string) {
     const s = session;
     if (!s || s.stopped || (failure as Error)?.name === 'AbortError') return;
-    setReport('fail', outOfMemory(failure) ? OUT_OF_MEMORY : `${said}: ${(failure as Error).message}`);
-    if (moduleStopped(failure)) { s.stopped = true; target.hidden = true; syncButtons(); }
+    const stopped = moduleStopped(failure);
+    setReport('fail', outOfMemory(failure) ? OUT_OF_MEMORY : stopped ? stoppedUnexpectedly(said, failure) : `${said}: ${(failure as Error).message}`);
+    if (stopped) { s.stopped = true; target.hidden = true; syncButtons(); }
   }
 
   function show(mesh: MasterMesh) {
