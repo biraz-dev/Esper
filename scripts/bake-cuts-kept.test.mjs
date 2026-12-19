@@ -254,6 +254,11 @@ test('every shape left out is named, and the cutters summed up', () => {
     ball('Other', 2.4, 0, 1), ball('Left', -2.4, 0, 1), ball('Top', 0, 2.4, .9)]);
   assert.equal(bakery(objects).refusal(['Ball', 'Cut', 'Nick', 'Notch'].map(name => named(objects, name))),
     'Nothing changed: Cut and 2 more also cut Other, Left and Top, which are not in the bake · Select them too, and bake again');
+  // In the scene's order, as the Scene list shows them side by side: Cut cuts Arm, and Nick Wing, made before Arm.
+  // (Wrong cures tried: cutter by cutter, as found; by name.)
+  const turned = scene([ball('Ball', 0, 0, 1.25), cutter('Cut', 1.2, 0, .5), cutter('Nick', -1.2, 0, .5), ball('Wing', -2.4, 0, 1), ball('Arm', 2.4, 0, 1)]);
+  assert.equal(bakery(turned).refusal(['Ball', 'Cut', 'Nick'].map(name => named(turned, name))),
+    'Nothing changed: Cut and Nick also cut Wing and Arm, which are not in the bake · Select them too, and bake again');
 });
 
 test('a cutter a mirror moves, and the shapes of a cutting group, are judged as the others: by their scope', () => {

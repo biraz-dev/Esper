@@ -118,7 +118,9 @@ export function createBake(deps: BakeDeps) {
       return moved(cutter) || moved(shape) ? 'may' : reach(cutter, shape);
     };
     const pairs = cutters.flatMap(cutter => left.flatMap(shape => { const how = cuts(cutter, shape); return how === 'no' ? [] : [{ cutter, shape, how }]; }));
-    return pairs.length ? { cutters: [...new Set(pairs.map(pair => pair.cutter))], shapes: [...new Set(pairs.map(pair => pair.shape))], may: pairs.some(pair => pair.how === 'may') } : null;
+    // (Each in the scene's order, as the Scene list shows them side by side, not cutter by cutter as found.)
+    const bitten = new Set(pairs.map(pair => pair.shape));
+    return pairs.length ? { cutters: [...new Set(pairs.map(pair => pair.cutter))], shapes: left.filter(shape => bitten.has(shape)), may: pairs.some(pair => pair.how === 'may') } : null;
   }
   // A bake of a piece of a Slice keeps the Slice's mark (docs/slice-pieces-apart.md), and so stays apart from the
   // Slice's other pieces, as the piece was: the new object lands at the scene's root, and with no mark it blended with
