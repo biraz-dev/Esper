@@ -328,21 +328,24 @@ export function createMainTools(deps: ToolsDeps) {
       // way it cuts nothing, and says what to do, of all of them at once:
       // done, the cut goes ahead (told one at a time, the owner met another
       // refusal after doing as the first said).
-      type Blocker = { mesh: ModelMesh; holder: ModelMesh; seen: boolean };
+      // `beyond`: one not selected that a Line's box does not meet, judged by all that lies beyond the line (a cut of
+      // its group whole would reach it): said to lie there, not to be reached.
+      type Blocker = { mesh: ModelMesh; holder: ModelMesh; seen: boolean; beyond?: boolean };
       const blockers: Blocker[] = [], holding = (within: ModelMesh[], mesh: ModelMesh) => within.find(member => withDescendants([member], objects).includes(mesh))!;
+      // Reached by the cutter itself (a line's box, not all that lies beyond the line: a shape far along the line is
+      // never cut).
+      const meets = (mesh: THREE.Mesh) => { const bounds = lineCutBounds(mesh); return !bounds.isEmpty() && (cut.shape === 'line' ? cutBoxReaches(cut, bounds) : cutSolidReaches(cut, bounds)); };
       if (roots.length > 1 && !reuse) {
         const own = new Set(withDescendants(roots, objects)), models = lineCutModels();
         for (const mesh of withDescendants(members, objects)) if (!own.has(mesh) && models.includes(mesh) && !affected.includes(mesh) && reached(mesh))
-          blockers.push({ mesh, holder: holding(members, mesh), seen: true });
+          blockers.push({ mesh, holder: holding(members, mesh), seen: true, ...(cut.shape === 'line' && !meets(mesh) ? { beyond: true } : {}) });
       }
       {
-        // Reached by the cutter itself (a line's box, not all that lies beyond the line: a shape far along the line is
-        // never cut). One inside the group of a bake's originals while that group is hidden (main-bake.ts stowForm), at
-        // any depth and whatever its own eye says, is a copy put by, which takes no part in the form: cut with its
-        // group, as any hidden shape was before (else a cut of a group it is in was refused for it, and its words would
-        // undo the bake: shown, a shape shows the groups above it, the originals over their baked copy). Shown again
-        // by the owner, that group's shapes are judged as any others.
-        const meets = (mesh: THREE.Mesh) => { const bounds = lineCutBounds(mesh); return !bounds.isEmpty() && (cut.shape === 'line' ? cutBoxReaches(cut, bounds) : cutSolidReaches(cut, bounds)); };
+        // A hidden one, by what the cutter itself reaches (meets). One inside the group of a bake's originals while that
+        // group is hidden (main-bake.ts stowForm), at any depth and whatever its own eye says, is a copy put by, which
+        // takes no part in the form: cut with its group, as any hidden shape was before (else a cut of a group it is in
+        // was refused for it, and its words would undo the bake: shown, a shape shows the groups above it, the
+        // originals over their baked copy). Shown again by the owner, that group's shapes are judged as any others.
         const putBy = (mesh: THREE.Mesh) => {
           for (let at: THREE.Mesh | null = mesh; at; at = parentOf(at, objects)) if (at.userData.bakeOriginals === true && at.userData.hidden === true) return true;
           return false;
@@ -372,8 +375,11 @@ export function createMainTools(deps: ToolsDeps) {
           return { mesh, why, fix };
         });
         const fixes = [...new Set(told.map(({ fix }) => fix))];
-        report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: it would reach ${told.map(({ mesh, why }, i) => `${mesh.name}${i ? '' : ' too'}, which is ${why}`)
-          .map((part, i, all) => i && i === all.length - 1 ? `and ${part}` : part).join(', ')} · ${fixes.length === 1
+        const named = (some: typeof told, first: boolean) => some.map(({ mesh, why }, i) => `${mesh.name}${i || !first ? '' : ' too'}, which is ${why}`)
+          .map((part, i, all) => i && i === all.length - 1 ? `and ${part}` : part).join(', ');
+        const reach = told.filter((_, i) => !blockers[i].beyond), past = told.filter((_, i) => blockers[i].beyond);
+        report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${[reach.length ? `it would reach ${named(reach, true)}` : '',
+          past.length ? `${named(past, false)}, ${past.length > 1 ? 'lie' : 'lies'} beyond the line too` : ''].filter(Boolean).join('; ')} · ${fixes.length === 1
           ? `${fixes[0]}${fixes[0] === 'Show it' ? '' : ','} and ${verb} again` : `${fixes.map((fix, i) => i ? fix[0].toLowerCase() + fix.slice(1) : fix).join('; ')}; then ${verb} again`}`);
         again(); return;
       }

@@ -402,6 +402,39 @@ test('a cut stopped for a shape not selected and one hidden says so of both at o
   }
 });
 
+// A shape not selected in a group a Line cut must take whole is judged by all that lies beyond the line, the side it
+// cuts away and the line drawn on, not by the cutter's box: a cut of the group whole would reach it. Where the box,
+// sized to what is selected, does not meet it, the refusal said "it would reach" it all the same (the review of 19
+// December). It says where it lies now; where the box meets it, as before. Wrong cures tried, each failing a test: the
+// words as they were; such a shape judged by the box (the cut then goes ahead); the new words for every shape not
+// selected (the test above fails).
+test('a shape not selected that the Line\'s box does not meet is said to lie beyond the line, not to be reached', () => {
+  for (const slice of [false, true]) {
+    // Pot holds Body and Far, 9 along the line; Other stands outside Pot. Body and Other selected.
+    const body = sphere(-.6, 'Body', .9), other = sphere(1.2, 'Other', .45), far = sphere(9, 'Far', .3), pot = group('Pot', [body, far]);
+    const objects = [pot, body, other, far], count = objects.length, tools = page(objects, { slice });
+    tools.selection.select([body, other]);
+    tools.cut(tools.pixel(-4, 0), tools.pixel(4, 0));
+    assert.equal(tools.reports.at(-1), `${slice ? 'Slice · Not sliced' : 'Line cut · Not cut'}: Far, which is not selected but is in Pot, lies beyond the line too`
+      + ` · Select Pot whole, or nothing, and ${slice ? 'slice' : 'cut'} again`);
+    assert.equal(objects.length, count, 'nothing added');
+    // Done as it says, the cut goes ahead, and reaches Far.
+    tools.selection.select([pot, other]);
+    tools.cut(tools.pixel(-4, 0), tools.pixel(4, 0));
+    assert.match(tools.reports.at(-1), slice ? /^Slice · Group is two pieces now/ : /^Line cut · Cutter added to Group/, 'as it says');
+  }
+  // With shapes the box meets, both are said: those it would reach, then those beyond the line.
+  const a = sphere(-2.2, 'A', .5), b = sphere(-1.2, 'B', .4), h = sphere(-.4, 'H', .3), c = sphere(2, 'C', .5), far = sphere(12, 'Far', .3), g = group('G', [a, b, h, far]);
+  h.userData.hidden = true;
+  const objects = [g, a, b, h, far, c];
+  applyObjectVisibility(objects);
+  const tools = page(objects, { slice: false });
+  tools.selection.select([a, c]);
+  tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+  assert.equal(tools.reports.at(-1), 'Line cut · Not cut: it would reach B too, which is not selected but is in G, and H, which is hidden in G;'
+    + ' Far, which is not selected but is in G, lies beyond the line too · Select G whole, or nothing; show H, or take H out of G; then cut again');
+});
+
 test('a shape a Field brings into a cut, hidden or not selected, is named with the Field that brings it', () => {
   // A Field at the scene's root bends A and H; A and C selected; H stands on the side the Line cuts away.
   for (const shown of [false, true]) {
