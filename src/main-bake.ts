@@ -56,7 +56,15 @@ export function createBake(deps: BakeDeps) {
   // before any meshing, as the selection can change while that runs. `form`:
   // the selection, or with nothing selected the scene's top-level objects
   // that are shown and hold something exported (not an empty null, a mood
-  // board, or what is hidden already). `sources`: the SDFs its mesh is made
+  // board, or what is hidden already). `chosen`: what it meshes, as Export
+  // STL would write it; for a bake, which hides `form` and everything beneath
+  // it, a selected shape's children too, as a group's are (each shown one
+  // that is no cutter: those still cut it, as for a shape alone), so that
+  // what is baked and what is hidden are the same (a knob beneath a ball
+  // was hidden with it and not baked: lost, unsaid). Mesh Master hides
+  // nothing, and starts from what Export STL writes: a selected shape alone.
+  // `label`: what it meshes, as the Scene list names it (`written`, less
+  // nulls and modifiers). `sources`: the SDFs its mesh is made
   // of. `held`: the finest detail a To SDF object among them holds, in scene
   // units (one scaled unevenly: as fine as keeps the count of its voxels).
   // `walled`: some of them are hollowed already (a Shell, a wall of their own).
@@ -120,10 +128,14 @@ export function createBake(deps: BakeDeps) {
     }
     return { mark: null, apart: named([...apart]) };
   }
-  function bakeSubject(): BakeSubject {
-    const chosen = [...getSelected()], written = exportObjects(chosen, objects).filter(mesh => !isLocator(mesh) && !isModifier(mesh)), holds = new Set(written);
-    const form = shellForm(chosen, objects).filter(root => !isObjectHidden(root, objects) && withDescendants([root], objects).some(mesh => holds.has(mesh)));
-    const label = chosen.length ? listed(written) : 'The scene';
+  function bakeSubject(hiding = true): BakeSubject {
+    const selected = [...getSelected()], cutting = sdfAssemblies(objects.filter(isSDF), objects);
+    const cuts = (mesh: THREE.Mesh) => isSDF(mesh) && (normalizeSDF(mesh.userData.sdf).operation !== 'union' || cutting.has(mesh));
+    const chosen = !hiding ? selected : [...new Set(selected.flatMap(object => withDescendants([object], objects)
+      .filter(mesh => mesh === object || !(isLocator(mesh) || isModifier(mesh) || cuts(mesh)))))];
+    const written = exportObjects(chosen, objects).filter(mesh => !isLocator(mesh) && !isModifier(mesh)), holds = new Set(written);
+    const form = shellForm(selected, objects).filter(root => !isObjectHidden(root, objects) && withDescendants([root], objects).some(mesh => holds.has(mesh)));
+    const label = selected.length ? listed(written) : 'The scene';
     const sources = exportSDFSources(written, objects, isSDF), stowed = new Set(withDescendants(form, objects));
     let held: BakeSubject['held'] = null;
     for (const mesh of sources) if (mesh.userData.kind === 'sdf-volume') {
@@ -131,7 +143,6 @@ export function createBake(deps: BakeDeps) {
       const voxel = normalizeVolumeSettings(mesh.userData.volume).voxelSize * Math.cbrt(Math.abs(mesh.matrixWorld.determinant()));
       if (voxel > 0 && !(held && held.voxel <= voxel)) held = { voxel, name: mesh.name };
     }
-    const cutting = sdfAssemblies(objects.filter(isSDF), objects);
     const blend = Math.max(0, ...sources.map(mesh => normalizeSDF(mesh.userData.sdf)).filter((sdf, i) => sdf.operation === 'union' && !cutting.has(sources[i])).map(sdf => sdf.blend));
     return { chosen, form, label, written, sources, spared: rootCutters().filter(mesh => !stowed.has(mesh) && !sources.includes(mesh)), held, walled: sdfShells(sources, objects).size > 0, blend,
       slice: bakeSlice(sources, stowed) };
@@ -150,7 +161,8 @@ export function createBake(deps: BakeDeps) {
   // for them, and so still reaches what is baked: said before and after.
   let panelSubject: BakeSubject | null = null, panelOwn: ModelMesh[] = [];
   async function collectExport(hollowing = false) {
-    const subject = bakeSubject();
+    // (The Hollower's bakes hide its form; Mesh Master's bake hides nothing.)
+    const subject = bakeSubject(hollowing);
     if (hollowing) { panelSubject = subject; panelStowed = null; panelOwn = []; }
     // The pieces of a Slice go in one at a time (the owner, 14 December): handed over together they would be the form
     // as drawn, cut healed, which is neither piece. Said in the panel, before anything is meshed.
