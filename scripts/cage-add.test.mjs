@@ -153,3 +153,16 @@ test('drawn on a surface, a Cage picked in Create is put down and sized by the d
   assert.match(centred.said.at(-2), /^Draw on surface · SDF Sphere · Press on a surface/);
   clearCageGrids(); setCageGridMaker(undefined);
 });
+
+test('Search offers Add Cage for each of the four forms, as their tiles do, and calls nothing else a cage', async () => {
+  // Seen failing: Search had no Add Cage, and the Lattice (a deformer) and Show/Hide Guides answered to "cage". Also
+  // on wrong versions, each run: the Lattice or Guides still answering to "cage", entries Search does not find by
+  // "cage", and an entry for the first form only.
+  const { buttonCommands } = await load('commands');
+  const commands = buttonCommands(), cages = commands.filter(command => command.selector?.startsWith('[data-add-cage='));
+  assert.deepEqual(cages.map(command => `${command.label} ${command.selector}`),
+    CAGE_FORMS.map(form => `Add Cage: ${form.label} [data-add-cage="${form.name}"]`));
+  assert.ok(cages.every(command => /\bcage\b/.test(command.keywords)), 'found by "cage"');
+  assert.deepEqual(commands.filter(command => !cages.includes(command) && /\bcage/i.test(`${command.label} ${command.keywords}`)).map(command => command.id), []);
+  assert.deepEqual([...source('main-commands.ts').matchAll(/keywords: '([^']*\bcage[^']*)'/g)].map(([, words]) => words), []);
+});
