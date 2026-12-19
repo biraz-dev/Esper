@@ -948,6 +948,9 @@ export async function meshSDFAsync(objects: THREE.Mesh[], settings: Partial<SDFM
         const geometry = sdfGeometry(buffer);
         // Thin shapes given fewer steps than they asked for beside this converted form (thin-shape.ts): the display says so.
         if (buffer.volume?.metrics.softened) geometry.userData.softened = buffer.volume.metrics.softened;
+        // What Finer where detailed did in this job, all of it (each converted shape of a job carries the job's total):
+        // an export adds each job's once (export-selection.ts meshExportSDFs).
+        if (buffer.volume?.metrics.refined) geometry.userData.refined = buffer.volume.metrics.refined;
         // These surfaces already evaluated operand deformation before blending,
         // unless their deformers bend the finished surface (sdfBentWhole).
         geometry.userData.preBooleanDeformation = !whole.has(mesh);

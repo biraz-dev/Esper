@@ -58,12 +58,22 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
  * the solids written: a piece whose side of the cut holds nothing is left
  * out, and the export line counts those written); `open`, those not
  * closed; `stopped`, that the search for an order with fewer of them lost was
- * cut short (solids-apart.ts ORDER_VERDICTS). Asked of an export: `closing`, shapes (by id) whose forms are
+ * cut short (solids-apart.ts ORDER_VERDICTS). Of every export, sliced or not
+ * (meshExportSDFs): `refined`, what Finer where detailed did, over every job
+ * of it, each job once. Asked of an export: `closing`, shapes (by id) whose forms are
  * written as one solid, as drawn, as a solid of theirs was not closed when
  * parted (main-files.ts selectionSTL); `unclosed`, how many forms were. */
 export type SlicedExport = { solids: number; joined: number; whole?: number; instanced?: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[]; near?: number[];
-  open?: number[]; stopped?: boolean; closing?: Set<string>; unclosed?: number };
-export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map(), names: new Map() });
+  open?: number[]; stopped?: boolean; closing?: Set<string>; unclosed?: number; refined?: Refined };
+/** What Finer where detailed did (rust/src/adaptive.rs): cells marked, cells meshed twice as finely, and the triangles
+ * there before and after. */
+export type Refined = { marked: number; cells: number; before: number; after: number };
+// (A record of its own begins its count afresh: an export written again, closingAgain, counts only its own jobs.)
+export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map(), names: new Map(), refined: { marked: 0, cells: 0, before: 0, after: 0 } });
+/** What the export line adds for Finer where detailed: how much of the form it meshed finer (nothing where none). */
+export function finerExportNote(refined: Refined | undefined): string {
+  return refined?.cells ? ` · Finer where detailed: ${refined.cells.toLocaleString()} cells meshed twice as finely, ${refined.before.toLocaleString()} triangles became ${refined.after.toLocaleString()}` : '';
+}
 /** What to ask of an export again after `told` wrote solids that are not closed (null: none): the forms that hold
  * them, as one solid each, as drawn. */
 export function closingAgain(told: SlicedExport): SlicedExport | null {
@@ -157,8 +167,19 @@ export async function slicedSolidCount<T extends THREE.Mesh>(meshes: readonly T[
  * of them is one surface, which the clean-up would join).
  */
 export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[], sources: T[], constraints: T[], cutters: T[], objects: T[],
-  mesh: (models: T[]) => Promise<Map<THREE.Mesh, THREE.BufferGeometry>>, told?: SlicedExport,
+  meshJob: (models: T[]) => Promise<Map<THREE.Mesh, THREE.BufferGeometry>>, told?: SlicedExport,
   offPage: OffPage = onThePage): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
+  // Each job meshed: what Finer where detailed did in it, added once to what the export says (every converted shape
+  // of a job carries the job's total, meshSDFAsync; a parted form is meshed in a job for each part).
+  const mesh = async (models: T[]) => {
+    const made = await meshJob(models);
+    const job = [...made.values()].find(geometry => geometry.userData.refined)?.userData.refined as Refined | undefined;
+    if (told && job?.cells) {
+      const sum = told.refined ?? { marked: 0, cells: 0, before: 0, after: 0 };
+      told.refined = { marked: sum.marked + job.marked, cells: sum.cells + job.cells, before: sum.before + job.before, after: sum.after + job.after };
+    }
+    return made;
+  };
   const exported = new Set<THREE.Mesh>(meshes), cutting = new Set<THREE.Mesh>(cutters), joined = new Set<THREE.Mesh>();
   const isBrought = (model: THREE.Mesh) => !exported.has(model) && !cutting.has(model) && !joined.has(model);
   const links = sources.some(isBrought) || told && meshes.some(isInstance) ? resolveInstanceSources(objects) : undefined;

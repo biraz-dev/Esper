@@ -9,7 +9,7 @@ import { markRepairedGeometry } from './mesh-repair-source';
 import { isLocator } from './locator';
 import { sourceGeometry, createModifiers } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { closingAgain, exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, slicedSolidCount, type SlicedExport } from './export-selection';
+import { closingAgain, exportObjects, exportSDFSources, finerExportNote, meshExportSDFs, slicedExport, slicedExportNote, slicedSolidCount, type SlicedExport } from './export-selection';
 import { setWireDisplay } from './wire-display';
 import { type SDFMeshing, isSDF, meshSDFAsync } from './sdf';
 import { MAX_VOLUME_MEMORY_MB, type VolumeMetrics } from './volume-types';
@@ -279,9 +279,8 @@ export function createFiles(deps: FilesDeps) {
       const coarsened = Math.max(1, ...exported.map(metrics => metrics.coarsened ?? 1)), cells = exported.some(metrics => metrics.coarsenedFor === 'cells');
       // Thin shapes that were given fewer steps than they asked for, so that the form beside them could be exported at all.
       const softened = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).softened] : []).find(Boolean);
-      // Finer where detailed: how much of the form it meshed finer (rust/src/adaptive.rs).
-      const refined = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).refined ?? []].flat() : []);
-      const finerNote = refined.length ? ` · Finer where detailed: ${refined.reduce((sum, r) => sum + r.cells, 0).toLocaleString()} cells meshed twice as finely, ${refined.reduce((sum, r) => sum + r.before, 0).toLocaleString()} triangles became ${refined.reduce((sum, r) => sum + r.after, 0).toLocaleString()}` : '';
+      // Finer where detailed: how much of the form it meshed finer, over every job of the export (rust/src/adaptive.rs).
+      const finerNote = finerExportNote(told.refined);
       status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${coarsened > 1
         ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
           : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${softenedNote(softened, nameOf, sceneLength)}${finerNote}${slicedExportNote(told)}`;
