@@ -252,7 +252,7 @@ export function createFiles(deps: FilesDeps) {
     const again = told && closingAgain(told);
     if (!told || !again) return file;
     const written = await selectionSTL(chosen, meshing, spared, again);
-    Object.assign(told, { whole: undefined, order: undefined, lost: undefined, near: undefined, open: undefined }, again);
+    Object.assign(told, { whole: undefined, order: undefined, lost: undefined, near: undefined, open: undefined, stopped: undefined }, again);
     return written;
   }
   // How many solids Export STL would write the sliced pieces of `chosen` as (none parted: 0), worked out as the

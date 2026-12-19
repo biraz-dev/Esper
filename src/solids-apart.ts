@@ -22,6 +22,11 @@ import { meshMasterPasses } from './master-verdict';
 /** How near a corner of one solid may lie to a corner of another before the
  * two count as one place, and how far such a corner is set back (mm). */
 export const SOLIDS_NEAR = .005, SOLIDS_BACK = .01;
+/** How many of Mesh Master's verdicts the order guard asks for each solid while it looks for a better order than the
+ * one given (solidsInOrder): past them it keeps the best order it has found, its lost solids named as ever, and says
+ * that not every order was tried. Eight solids whose set-backs all failed asked 64 verdicts without it (each tried
+ * first in turn, and every solid after it judged again): their count grew with the square of the solids'. */
+export const ORDER_VERDICTS = 2;
 
 /** What setSolidApart did: the solid's corners (each place once); how many
  * lay within `near` of a corner of the solids before it; how many moved and
@@ -313,8 +318,10 @@ export function setSolidApart(earlier: readonly Float32Array[], triangles: Float
  * back from those before it); `moved`, whether each was moved at all; `lost`,
  * the solids Mesh Master passes alone and fails as written, or whose set-back
  * turned triangles over; `near`, those that keep a corner within SOLIDS_NEAR
- * of a solid before them (a slicer may join them there); in the order kept. */
-export type SolidsInOrder = { order: number[]; placed: Float32Array[]; moved: boolean[]; lost: number[]; near: number[] };
+ * of a solid before them (a slicer may join them there); in the order kept;
+ * `stopped`, that the verdicts ran out (ORDER_VERDICTS) before every order
+ * worth trying was tried. */
+export type SolidsInOrder = { order: number[]; placed: Float32Array[]; moved: boolean[]; lost: number[]; near: number[]; stopped?: boolean };
 
 // The bits of a list of numbers, folded: placements of one solid told apart without keeping each.
 function fold(triangles: Float32Array) {
@@ -345,15 +352,24 @@ function fold(triangles: Float32Array) {
  * from the solids before it whose boxes come within reach of its own (no
  * corner of another can lie within SOLIDS_NEAR of one of it, however far
  * the set-back moves it: setSolidApart would move nothing for them).
+ *
+ * And the search is bounded: the order given is judged in full, and the
+ * search for a better one asks ORDER_VERDICTS verdicts a solid at most, in
+ * all. Where they run out, the order being tried is given up (incomplete, it
+ * is never kept), the best found so far is kept, and `stopped` says so.
  */
 export function solidsInOrder(alone: readonly Float32Array[], passes: (triangles: Float32Array) => boolean = meshMasterPasses,
   setApart: (earlier: readonly Float32Array[], triangles: Float32Array) => SetApart = setSolidApart): SolidsInOrder {
   const aloneVerdict: (boolean | undefined)[] = [], written = alone.map(() => new Map<string, boolean>()), boxes = alone.map(boxOf);
+  // (The verdicts asked, and how many may be: as many as the order given asks, then ORDER_VERDICTS a solid more.)
+  let asked = 0, limit = Infinity;
+  const verdict = (triangles: Float32Array) => { asked++; return passes(triangles); };
   // (Within reach: boxes within SOLIDS_NEAR, and room for the farthest a set-back moves a corner, ten times SOLIDS_BACK.)
   const margin = SOLIDS_NEAR + 10 * SOLIDS_BACK;
   const reach = (a: number, b: number) => [0, 1, 2].every(axis => boxes[a][axis] <= boxes[b][axis + 3] + margin && boxes[b][axis] <= boxes[a][axis + 3] + margin);
-  // (`bound`: give up once this many are lost; the placing is then incomplete, and never kept.)
-  const place = (order: number[], bound = Infinity) => {
+  // (`bound`: give up once this many are lost; the placing is then incomplete, and never kept. None where the
+  // verdicts ran out before it was placed.)
+  const place = (order: number[], bound = Infinity): SolidsInOrder | null => {
     const placed: Float32Array[] = [], moved: boolean[] = [], before: number[] = [], lost: number[] = [], near: number[] = [];
     for (const k of order) {
       if (lost.length + near.filter(j => !lost.includes(j)).length >= bound) break;
@@ -372,24 +388,34 @@ export function solidsInOrder(alone: readonly Float32Array[], passes: (triangles
       // (A solid set back the same way twice is judged once.)
       const key = fold(triangles);
       let now = written[k].get(key);
-      if (now === undefined) written[k].set(key, now = passes(triangles));
+      if (now === undefined) {
+        if (asked >= limit) return null;
+        written[k].set(key, now = verdict(triangles));
+      }
       if (now) continue;
-      if ((aloneVerdict[k] ??= passes(alone[k]))) lost.push(k);
+      if (aloneVerdict[k] === undefined) {
+        if (asked >= limit) return null;
+        aloneVerdict[k] = verdict(alone[k]);
+      }
+      if (aloneVerdict[k]) lost.push(k);
     }
     return { order, placed, moved, lost, near };
   };
   const losses = (placing: SolidsInOrder) => placing.lost.length + placing.near.filter(k => !placing.lost.includes(k)).length;
-  let kept = place(alone.map((_, k) => k));
-  while (losses(kept)) {
+  let kept = place(alone.map((_, k) => k))!, stopped = false;
+  limit = asked + ORDER_VERDICTS * alone.length;
+  search: while (losses(kept)) {
     let better: SolidsInOrder | null = null;
     for (const k of [...new Set([...kept.lost, ...kept.near])]) {
       const tried = place([k, ...kept.order.filter(j => j !== k)], losses(better ?? kept));
+      // (The verdicts ran out: the best placing found so far is kept.)
+      if (!tried) { stopped = true; if (better) kept = better; break search; }
       if (losses(tried) < losses(better ?? kept)) better = tried;
     }
     if (!better) break;
     kept = better;
   }
-  return kept;
+  return stopped ? { ...kept, stopped } : kept;
 }
 
 /** A shape's corners as meshed (three numbers a corner, in its own frame) and the matrix that places them in the world

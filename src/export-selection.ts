@@ -56,11 +56,12 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
  * those Mesh Master passes alone and fails as written (`order` holds only
  * the solids written: a piece whose side of the cut holds nothing is left
  * out, and the export line counts those written); `open`, those not
- * closed. Asked of an export: `closing`, shapes (by id) whose forms are
+ * closed; `stopped`, that not every order of them was tried (solids-apart.ts
+ * ORDER_VERDICTS). Asked of an export: `closing`, shapes (by id) whose forms are
  * written as one solid, as drawn, as a solid of theirs was not closed when
  * parted (main-files.ts selectionSTL); `unclosed`, how many forms were. */
 export type SlicedExport = { solids: number; joined: number; whole?: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[]; near?: number[];
-  open?: number[]; closing?: Set<string>; unclosed?: number };
+  open?: number[]; stopped?: boolean; closing?: Set<string>; unclosed?: number };
 export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map(), names: new Map() });
 /** What to ask of an export again after `told` wrote solids that are not closed (null: none): the forms that hold
  * them, as one solid each, as drawn. */
@@ -87,6 +88,7 @@ export function slicedExportNote(told: SlicedExport | undefined): string {
   return `${solids > 1 ? ` · ${solids} sliced pieces written as ${solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
     lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check in this file, though ${lost.length > 1 ? 'each passes' : 'it passes'} before being set apart at the cut${alone(lost.length)}` : ''}${
     near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there${alone(near.length)}` : ''}${
+    told.stopped ? ' · Not every order of the sliced pieces was tried, as that would take too long' : ''}${
     told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}${
     told.whole ? ` · Sliced pieces whose cut could not be followed are written as one solid, as drawn` : ''}${
     told.unclosed ? ` · Sliced pieces that would not close as separate solids are written as one solid, as drawn` : ''}`;
