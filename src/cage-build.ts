@@ -22,11 +22,26 @@ export interface CageBuilt {
   band: number;
   /** Its surface's box, in millimetres: least x, y and z, then greatest. */
   bounds: [number, number, number, number, number, number];
+  /**
+   * Each control point's place on its surface, as the lab's surface cage gives it (cage/surface-cage.js), in
+   * millimetres, three numbers a point in the record's order; and the way out of the form there, a unit
+   * vector. Both are NaN for a point with no place on the surface (one buried where branches run together).
+   */
+  points: Float32Array;
+  normals: Float32Array;
   /** Whether the engine that built it is the SIMD build; whether this is a drag's preview. */
   simd: boolean;
   preview: boolean;
-  /** How long its parts took, in milliseconds: the engine's build, the true pass, the grid, the surface. */
-  ms: { build: number; pass: number; grid: number; surface: number };
+  /**
+   * How long its parts took, in milliseconds: the engine's build, the true pass, the grid, the surface, and the
+   * control points' places.
+   */
+  ms: { build: number; pass: number; grid: number; surface: number; points: number };
+}
+
+/** A built grid's arrays, which the helper moves to the page rather than copying them. */
+export function cageTransfers(built: CageBuilt): ArrayBuffer[] {
+  return [built.grid, built.triangles, built.points, built.normals].map(array => array.buffer as ArrayBuffer);
 }
 
 export interface CageBuilder {
@@ -36,6 +51,26 @@ export interface CageBuilder {
    * in the lab's units: cage-module.ts, preview). Throws as the lab does on a cage it refuses.
    */
   build(model: CageModel, pixel?: number): CageBuilt;
+}
+
+/**
+ * The control points' places, in millimetres, and the way out at each: the field's slope there, measured across
+ * half a grid step either way (`step`, in the lab's units).
+ */
+function places(surface: ([number, number, number] | null)[], field: (x: number, y: number, z: number) => number, step: number) {
+  const points = new Float32Array(3 * surface.length).fill(NaN), normals = new Float32Array(3 * surface.length).fill(NaN);
+  const d = step / 2;
+  surface.forEach((point, id) => {
+    if (!point) return;
+    const [x, y, z] = point;
+    const slope = [field(x + d, y, z) - field(x - d, y, z), field(x, y + d, z) - field(x, y - d, z), field(x, y, z + d) - field(x, y, z - d)];
+    const length = Math.hypot(...slope);
+    for (let axis = 0; axis < 3; axis++) {
+      points[3 * id + axis] = point[axis] * CAGE_MM_PER_UNIT;
+      normals[3 * id + axis] = length > 0 ? slope[axis] / length : 0;
+    }
+  });
+  return { points, normals };
 }
 
 /**
@@ -66,9 +101,12 @@ export async function createCageBuilder(builds: { simd?: BufferSource; plain?: B
         if (value < bounds[axis]) bounds[axis] = value;
         if (value > bounds[axis + 3]) bounds[axis + 3] = value;
       }
+      const surfaced = performance.now();
+      // (After the grid and its surface, which they leave as they were.)
+      const { points, normals } = places(cage.surfacePoints(), cage.field, sampled.spacing);
       const band = new DataView(grid.buffer, grid.byteOffset, grid.byteLength).getFloat32(24, true);
-      return { grid, triangles, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, bounds, simd: cage.simd, preview,
-        ms: { build: built - start, pass: passed - built, grid: gridded - passed, surface: performance.now() - gridded } };
+      return { grid, triangles, points, normals, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, bounds, simd: cage.simd, preview,
+        ms: { build: built - start, pass: passed - built, grid: gridded - passed, surface: surfaced - gridded, points: performance.now() - surfaced } };
     },
   };
 }

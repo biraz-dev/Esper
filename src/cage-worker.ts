@@ -5,7 +5,7 @@
 // page, not copied.
 
 import { cageLab } from './generated/cage-scripts';
-import { createCageBuilder, type CageBuilder, type CageBuilt } from './cage-build';
+import { cageTransfers, createCageBuilder, type CageBuilder, type CageBuilt } from './cage-build';
 import type { CageModel } from './cage-module';
 
 export type CageRequest =
@@ -39,7 +39,7 @@ scope.onmessage = async ({ data: request }) => {
   try {
     if (!builder) throw new Error('The cage helper was not started.');
     const built = (await builder).build(request.model, request.pixel);
-    scope.postMessage({ id: request.id, type: 'built', built }, [built.grid.buffer, built.triangles.buffer]);
+    scope.postMessage({ id: request.id, type: 'built', built }, cageTransfers(built));
   } catch (error) {
     scope.postMessage({ id: request.id, type: 'error', error: error instanceof Error ? error.message : String(error) });
   }

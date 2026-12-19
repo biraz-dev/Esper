@@ -14,7 +14,7 @@ import { dragged, elevenCages, labFile, labScripts, movablePoint } from './cage-
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const labText = name => readFileSync(new URL(`../cage/${name}`, import.meta.url), 'utf8');
 const { cageLab } = await import('../src/generated/cage-scripts.js');
-const { createCageBuilder } = await load('cage-build');
+const { createCageBuilder, cageTransfers } = await load('cage-build');
 const { loadCageModule } = await load('cage-module');
 const { CAGE_FORMS, cageForm } = await load('cage-forms');
 const { instantiateVolumeKernel } = await load('volume-wasi');
@@ -118,15 +118,70 @@ test('while a point is dragged the grid is the engine\'s preview, as the lab sho
   assert.ok(settled.voxel < built.voxel, `${settled.voxel} against ${built.voxel}`);
 });
 
+// The control points' places on the surface, which the editor shows (docs/cage-in-esper.md, section 4): the lab's
+// surface cage (cage/surface-cage.js) worked out by the helper with every build, settled or dragged, and sent with
+// the grid. Measured on the note's eleven cages, settled and dragged: each place lies within 0.001 of a grid step
+// of the grid's zero (the engine's own tolerance when it seats a point).
+/** How `built`'s places and ways out differ from the lab's surface cage of `model`, built as the helper built it. */
+async function placesAgainstLab(built, model, pixel = 0) {
+  const module = await loadCageModule(builds, labScripts());
+  if (pixel) module.preview(model, pixel); else module.settle(model);
+  const lab = module.surfacePoints(), size = 3 * model.verts.length;
+  const said = { counts: [built.points?.length, built.normals?.length].join(' '), differ: 0, missing: 0, off: 0, inward: 0, notUnit: 0 };
+  if (said.counts !== `${size} ${size}`) return said;
+  const placed = [], ways = [];
+  lab.forEach((point, id) => {
+    const at = built.points.subarray(3 * id, 3 * id + 3), way = built.normals.subarray(3 * id, 3 * id + 3);
+    if (!point) {
+      said.missing++;
+      if (![...at, ...way].every(Number.isNaN)) said.differ++;
+      return;
+    }
+    if (!point.every((value, axis) => Math.abs(value * 25 - at[axis]) <= 1e-6 * Math.max(1, Math.abs(at[axis])))) said.differ++;
+    if (!(Math.abs(Math.hypot(...way) - 1) < 1e-3)) said.notUnit++;
+    placed.push(...at); ways.push(...way);
+  });
+  // On the grid's zero, and a grid step out along its way out is outside, a step in is inside.
+  const step = built.voxel, read = nano.sample(built.grid, new Float32Array(placed));
+  const out = nano.sample(built.grid, new Float32Array(placed.map((value, i) => value + step * ways[i])));
+  const inside = nano.sample(built.grid, new Float32Array(placed.map((value, i) => value - step * ways[i])));
+  read.forEach((value, i) => {
+    said.off = Math.max(said.off, Math.abs(value) / step);
+    if (!(out[i] > 0 && inside[i] < 0)) said.inward++;
+  });
+  return said;
+}
+
+test('each build carries its control points\' places on its surface, as the lab\'s surface cage gives them, with the way out there', async () => {
+  const crossing = labFile('examples/crossing.esper'), curl = cageForm('curl');
+  const moved = dragged(curl, movablePoint(labScripts(), curl), [0.05, 0.02, 0]);
+  for (const [name, model, pixel, missing] of [['box', cageForm('box'), 0, 0], ['horns', cageForm('horns'), 0, 0],
+    // (Crossing's branches run into each other: 5 of its 52 points have no place on its surface.)
+    ['crossing', crossing, 0, 5], ['curl dragged', moved, 4 / 340, 0]]) {
+    const built = builder.build(model, pixel), said = await placesAgainstLab(built, model, pixel);
+    const size = 3 * model.verts.length;
+    assert.equal(said.counts, `${size} ${size}`, `${name}: three numbers a control point, each`);
+    assert.deepEqual([said.differ, said.missing, said.inward, said.notUnit], [0, missing, 0, 0], `${name}: ${JSON.stringify(said)}`);
+    assert.ok(said.off < 0.01, `${name}: a place ${said.off} grid steps off the grid's zero`);
+    assert.ok(built.ms.points >= 0, `${name}: how long the places took`);
+  }
+  // Far out, the frame added back, as the grid's.
+  const box = cageForm('box'), far = { ...box, verts: box.verts.map(([x, y, z]) => [x + 3000, y, z]) }, built = builder.build(far);
+  const xs = [0, 1, 2, 3, 4, 5, 6, 7].map(id => built.points[3 * id]);
+  assert.ok(xs.every(x => x > 74_000 && x < 76_000), xs.join(' '));
+});
+
 test('a grid\'s arrays are its own, ready to be transferred, and later builds leave them alone', () => {
   const first = builder.build(cageForm('box')), grid = first.grid.slice(), triangles = first.triangles.slice();
-  for (const array of [first.grid, first.triangles]) assert.ok(array.byteOffset === 0 && array.buffer.byteLength === array.byteLength);
+  const points = first.points.slice(), normals = first.normals.slice(), arrays = [first.grid, first.triangles, first.points, first.normals];
+  for (const array of arrays) assert.ok(array.byteOffset === 0 && array.buffer.byteLength === array.byteLength);
   builder.build(cageForm('horns'));
-  assert.ok(first.grid.every((value, i) => value === grid[i]) && first.triangles.every((value, i) => value === triangles[i]));
+  const same = (array, kept) => array.every((value, i) => Object.is(value, kept[i]));
+  assert.ok(same(first.grid, grid) && same(first.triangles, triangles) && same(first.points, points) && same(first.normals, normals));
   // Sent as the helper sends it: moved, not copied (the helper keeps nothing of it).
   const { port1, port2 } = new MessageChannel();
-  port1.postMessage(first, [first.grid.buffer, first.triangles.buffer]);
-  assert.equal(first.grid.byteLength + first.triangles.byteLength, 0);
+  port1.postMessage(first, cageTransfers(first));
+  assert.equal(arrays.reduce((sum, array) => sum + array.byteLength, 0), 0);
   port1.close(); port2.close();
 });
 

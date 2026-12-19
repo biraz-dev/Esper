@@ -134,6 +134,8 @@ export interface CageModule {
    * cage has collapsed so that none has a place, the lab offers the control points themselves.
    */
   surfacePoints(): ([number, number, number] | null)[];
+  /** The latest build's field at a point in the lab's units, the frame included: below zero inside. */
+  field(x: number, y: number, z: number): number;
   /**
    * The latest build's surface as the lab exports it, at its usual density: nine numbers a triangle,
    * its corners, in the lab's units, the frame included.
@@ -230,6 +232,10 @@ export async function loadCageModule(
         const point = index === undefined ? null : surface.points[index];
         return point ? [point[0], point[1], point[2]] : null;
       });
+    },
+    field: (x, y, z) => {
+      const { origin } = built().sampled;
+      return engine.field(x - origin[0], y - origin[1], z - origin[2]);
     },
     // cage/surface-export.js, bake: the engine extracts the surface of its latest grid, at the density the
     // lab exports unless Fine is asked for, in the samples' own coordinates; the frame moves it back.
