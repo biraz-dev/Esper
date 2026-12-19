@@ -327,6 +327,23 @@ export function createMainTools(deps: ToolsDeps) {
           again(); return;
         }
       }
+      // Nor may any cut reach a shape that is not on show (hidden, or isolated
+      // out of view) where its cutter will cut: in a group taken whole, in the
+      // group the cut shapes share, or beneath the one shape cut. Nobody chose
+      // it, nor saw the cut reach it: hidden, it takes no part, and shown again
+      // it was found cut; isolated out of view, it is part of the form all the
+      // same. It cuts nothing, and says what to do.
+      {
+        const within = roots.length === 1 ? roots : reuse ? [shared!] : members, held = sdfAssemblies(objects.filter(isSDF), objects);
+        const unseen = withDescendants(within, objects).find(mesh => !mesh.visible && isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'
+          && !held.has(mesh) && reached(mesh));
+        if (unseen) {
+          const holder = within.find(member => withDescendants([member], objects).includes(unseen))!, inside = holder !== unseen;
+          report(`${name} · Not cut: it would reach ${unseen.name} too, which is ${isObjectHidden(unseen, objects) ? 'hidden' : 'isolated out of view'}${inside ? ` in ${holder.name}` : ''}`
+            + ` · Show it${inside ? `, or take it out of ${holder.name},` : ''} and cut again`);
+          again(); return;
+        }
+      }
       // A Slice makes two pieces only where what its cutter will cut lies on
       // each side of it, not where the cut passes all that by within its box.
       // That is the cut solids with all they hold, or all of the group they

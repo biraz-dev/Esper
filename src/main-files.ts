@@ -247,12 +247,13 @@ export function createFiles(deps: FilesDeps) {
     }
     // (The writer tells which order it wrote the solids in, and any still lost: the export line names those.)
     const file = await meshWorker.stl(parts, MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
-    // A file that is not closed never leaves Esper: where a solid of a parted form is not closed, the export is
-    // written again with that form as one solid, as drawn, and `told` says what that one did.
+    // A parted form is never written with a solid that is not closed: where one is not, the export is written again
+    // with that form as one solid, as drawn (which may be open too, as under a Symmetry at the cut), and `told` says
+    // what that one did.
     const again = told && closingAgain(told);
     if (!told || !again) return file;
     const written = await selectionSTL(chosen, meshing, spared, again);
-    Object.assign(told, { whole: undefined, order: undefined, lost: undefined, near: undefined, open: undefined, stopped: undefined }, again);
+    Object.assign(told, { whole: undefined, instanced: undefined, order: undefined, lost: undefined, near: undefined, open: undefined, stopped: undefined }, again);
     return written;
   }
   // How many solids Export STL would write the sliced pieces of `chosen` as (none parted: 0), worked out as the

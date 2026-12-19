@@ -49,7 +49,8 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
  * that another shape joins (each written as one solid, as drawn); `whole`, how
  * many forms with pieces apart were written as one solid all the same, as
  * drawn, as the sides of their cut could not be told (export-selection.ts
- * sidesOf); `parts`,
+ * sidesOf); `instanced`, how many forms with pieces apart were written as one
+ * solid, as drawn, as an instance exported shows those pieces together; `parts`,
  * for the writer, each such solid's shapes by id (solids numbered from 1);
  * `names`, each solid's piece as the Scene list names it. From the writer
  * (stl.ts SolidsWritten): `order`, the solids in the order written; `lost`,
@@ -60,7 +61,7 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
  * ORDER_VERDICTS). Asked of an export: `closing`, shapes (by id) whose forms are
  * written as one solid, as drawn, as a solid of theirs was not closed when
  * parted (main-files.ts selectionSTL); `unclosed`, how many forms were. */
-export type SlicedExport = { solids: number; joined: number; whole?: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[]; near?: number[];
+export type SlicedExport = { solids: number; joined: number; whole?: number; instanced?: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[]; near?: number[];
   open?: number[]; stopped?: boolean; closing?: Set<string>; unclosed?: number };
 export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map(), names: new Map() });
 /** What to ask of an export again after `told` wrote solids that are not closed (null: none): the forms that hold
@@ -90,8 +91,10 @@ export function slicedExportNote(told: SlicedExport | undefined): string {
     near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there${alone(near.length)}` : ''}${
     told.stopped ? ' · Not every order of the sliced pieces was tried, as that would take too long' : ''}${
     told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}${
+    told.instanced ? ` · Sliced pieces that an instance shows together are written as one solid, as drawn` : ''}${
     told.whole ? ` · Sliced pieces whose cut could not be followed are written as one solid, as drawn` : ''}${
-    told.unclosed ? ` · Sliced pieces that would not close as separate solids are written as one solid, as drawn` : ''}`;
+    // (Not "as one solid": the form as drawn can be open too, as under a Symmetry at the cut.)
+    told.unclosed ? ` · Sliced pieces that would not close as separate solids are written as drawn, which may be open too` : ''}`;
 }
 
 /** What Mesh Master and the Hollower say when the pieces of a Slice are handed to them together (`count`: how many
@@ -204,7 +207,9 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
       const split = apart.filter(part => solidsOf(part).some(entry => sdfPiecePaths(entry.groups).length)).map(part => solidsOf(part))
         .filter(part => part.length && members.has(part[0].mesh));
       const pieces = split.map(part => part.map(entry => entry.mesh));
-      if (pieces.length < 2 || shown.some(models => pieces.filter(part => part.some(model => models.has(model))).length > 1)) continue;
+      if (pieces.length < 2) continue;
+      // (An instance exported shows two of its pieces: its copy of them is one surface. One solid, as drawn.)
+      if (shown.some(models => pieces.filter(part => part.some(model => models.has(model))).length > 1)) { told.instanced = (told.instanced ?? 0) + 1; continue; }
       // (A form a solid of which was not closed when parted: one solid, as drawn.)
       if (told.closing && [...members].some(model => told.closing!.has(model.uuid))) { told.unclosed = (told.unclosed ?? 0) + 1; continue; }
       const sides = sidesOf(split, entries, objects, cutters);

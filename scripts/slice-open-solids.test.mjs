@@ -51,11 +51,13 @@ for (const [seed, what] of [[357, 'a cube in a group, sliced by a Line'], [337, 
   });
 }
 
-// A file that is not closed never leaves Esper. Where a solid of a parted form is not closed all the same (scene 656:
-// two Slices, the second across both pieces of the first; a small solid whose two shapes' seam the mesher left up to
-// 8e-6 mm apart, more than the writer welds within for a solid that small), the writer says so (stl.ts SolidsWritten
-// `open`), and the export is made again with that form as one solid, as drawn: the very file of the form unparted, and
-// the export line says so. (Judged of every solid the writer writes, each by itself, as a printing slicer reads it.)
+// A parted form is never written with a solid that is not closed. Where a solid of a parted form is not closed all the
+// same (scene 656: two Slices, the second across both pieces of the first; a small solid whose two shapes' seam the
+// mesher left up to 8e-6 mm apart, more than the writer welds within for a solid that small), the writer says so (stl.ts
+// SolidsWritten `open`), and the export is made again with that form as one solid, as drawn: the very file of the form
+// unparted, and the export line says so. (Judged of every solid the writer writes, each by itself, as a printing slicer
+// reads it.) The form as drawn may itself be open (under a Symmetry at the cut, say: scripts/slice-whole-words.test.mjs),
+// so the line does not say it is closed.
 const { isClosed } = await load('solids-apart');
 const { slicedExportNote } = await load('export-selection');
 test('a solid that would not close: its form is written as one solid, as drawn, and the line says so', async () => {
@@ -65,7 +67,7 @@ test('a solid that would not close: its form is written as one solid, as drawn, 
   assert.equal(asked.told.unclosed, 1, 'one form written whole for it');
   const bytes = view => new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
   assert.equal(firstDifference(bytes(asked.stl), bytes(drawn.stl)), -1, 'the file of the form unparted, to the byte');
-  assert.equal(slicedExportNote(asked.told), ' · Sliced pieces that would not close as separate solids are written as one solid, as drawn');
+  assert.equal(slicedExportNote(asked.told), ' · Sliced pieces that would not close as separate solids are written as drawn, which may be open too');
 });
 
 // The writer's judge: corners with the same numbers are one, and every edge is walked once each way.

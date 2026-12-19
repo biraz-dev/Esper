@@ -3,7 +3,7 @@
 // main() makes it where this code stood, and hands it what it may reach (main-context.ts).
 import * as THREE from 'three';
 import { withDescendants, parentOf } from './hierarchy';
-import { sdfAssemblies, sdfShells, sdfScopeGroups, sdfAssemblyReaches, sdfScopeReaches } from './sdf-scope';
+import { sdfAssemblies, sdfShells, sdfScopeGroups, sdfAssemblyReaches, sdfScopeReaches, sdfPiecesApart } from './sdf-scope';
 import { stlTriangles, downloadSTL } from './stl';
 import { createMeshMasterPanel } from './mesh-master-panel';
 import { createHollowerPanel } from './hollower-panel';
@@ -71,9 +71,55 @@ export function createBake(deps: BakeDeps) {
   // on cutting, live (those of them that reach the form are named when it is
   // baked: cuttersNear). Cutters grouped with the form's shapes stop reaching
   // what is baked, and are baked in; so are those the form holds.
+  // `slice`: the Slice's mark it keeps, if any (bakeSlice).
   const listed = (meshes: readonly THREE.Mesh[]) => meshes.length <= 2 ? meshes.map(mesh => mesh.name).join(' and ') : `${meshes[0].name} and ${meshes.length - 1} more`;
   type BakeSubject = { chosen: ModelMesh[]; form: ModelMesh[]; label: string; written: ModelMesh[]; sources: ModelMesh[]; spared: ModelMesh[];
-    held: { voxel: number; name: string } | null; walled: boolean; blend: number };
+    held: { voxel: number; name: string } | null; walled: boolean; blend: number; slice: BakeSlice | null };
+  // A bake of a piece of a Slice keeps the Slice's mark (docs/slice-pieces-apart.md), and so stays apart from the
+  // Slice's other pieces, as the piece was: the new object lands at the scene's root, and with no mark it blended with
+  // them as any shape does, and the welt along the cut came back (2.5 mm proud all round on a ball 100 mm across of
+  // Blend 10 mm). The mark is that of the outermost piece holding what it bakes that keeps it so where it lands (a
+  // quarter of a ball sliced twice: the second Slice's, which keeps it apart from the other three). Only where another
+  // piece of that Slice is left, shown or hidden (a bake of the whole form makes one form, as before), and never where
+  // the mark would keep apart a shape it blended with (part of a piece, the rest of which stays): then no mark. Worked
+  // out on the scene as it will be (sdfScopeGroups): the form hidden with its originals, a stand-in in the new object's
+  // place, hidden shapes as they will be when shown again. `sliceFirst` where the piece that was there before the Slice
+  // is baked, so that the pieces still stand where the form stood. `apart`: the pieces it was apart from that it
+  // blends with now, as the Scene list names them (the mark could not keep it apart from them there, as when its
+  // pieces stand in a group with a cutter of its own: it is outside that group now). Null in a scene with no Slice.
+  type BakeSlice = { mark: { sliceId: string; sliceFirst?: true } | null; apart: THREE.Mesh[] };
+  function bakeSlice(sources: readonly ModelMesh[], stowed: ReadonlySet<THREE.Mesh>): BakeSlice | null {
+    const marked = (object: THREE.Object3D) => typeof object.userData.sliceId === 'string';
+    if (!objects.some(marked)) return null;
+    const models = objects.filter(isSDF), cutting = sdfAssemblies(models, objects);
+    const adds = (model: THREE.Mesh) => normalizeSDF(model.userData.sdf).operation === 'union' && !cutting.has(model);
+    // (A hidden cutter cuts nothing, and makes no group of its own.)
+    const counted = models.filter(model => adds(model) || !isObjectHidden(model, objects));
+    const baked = sources.filter(adds), kept = counted.filter(model => adds(model) && !stowed.has(model) && !sources.includes(model));
+    // The pieces a shape stands in, outermost first.
+    const piecesOf = (model: THREE.Mesh) => {
+      const pieces: THREE.Mesh[] = [];
+      for (let at: THREE.Mesh | null = model; at; at = parentOf(at, objects)) if (marked(at)) pieces.unshift(at);
+      return pieces;
+    };
+    const before = sdfScopeGroups(counted, objects);
+    const apart = new Set(kept.filter(model => baked.some(shape => sdfPiecesApart(before.get(shape), before.get(model)))));
+    const blended = new Set(kept.filter(model => baked.some(shape => !sdfPiecesApart(before.get(shape), before.get(model)))));
+    const marks = [...new Set(baked.flatMap(shape => piecesOf(shape).map(piece => piece.userData.sliceId as string)))];
+    const outermost = (mark: string) => Math.min(...baked.map(shape => piecesOf(shape).findIndex(piece => piece.userData.sliceId === mark)).filter(at => at >= 0));
+    const named = (models: THREE.Mesh[]) => [...new Set(models.map(model => piecesOf(model).at(-1) ?? model))];
+    for (const mark of marks.sort((a, b) => outermost(a) - outermost(b))) {
+      if (!kept.some(model => piecesOf(model).some(piece => piece.userData.sliceId === mark))) continue;
+      const standIn = new THREE.Mesh();
+      standIn.userData = { kind: 'sdf-volume', sdf: normalizeSDF({ operation: 'union' }), sliceId: mark };
+      const after = sdfScopeGroups([...counted.filter(model => !stowed.has(model)), standIn], objects);
+      const apartNow = (model: THREE.Mesh) => sdfPiecesApart(after.get(standIn), after.get(model));
+      if (kept.some(model => blended.has(model) && apartNow(model))) continue;
+      const first = [...stowed].some(object => object.userData.sliceId === mark && object.userData.sliceFirst === true && !isObjectHidden(object, objects));
+      return { mark: { sliceId: mark, ...(first ? { sliceFirst: true as const } : {}) }, apart: named(kept.filter(model => apart.has(model) && !apartNow(model))) };
+    }
+    return { mark: null, apart: named([...apart]) };
+  }
   function bakeSubject(): BakeSubject {
     const chosen = [...getSelected()], written = exportObjects(chosen, objects).filter(mesh => !isLocator(mesh) && !isModifier(mesh)), holds = new Set(written);
     const form = shellForm(chosen, objects).filter(root => !isObjectHidden(root, objects) && withDescendants([root], objects).some(mesh => holds.has(mesh)));
@@ -87,7 +133,8 @@ export function createBake(deps: BakeDeps) {
     }
     const cutting = sdfAssemblies(objects.filter(isSDF), objects);
     const blend = Math.max(0, ...sources.map(mesh => normalizeSDF(mesh.userData.sdf)).filter((sdf, i) => sdf.operation === 'union' && !cutting.has(sources[i])).map(sdf => sdf.blend));
-    return { chosen, form, label, written, sources, spared: rootCutters().filter(mesh => !stowed.has(mesh) && !sources.includes(mesh)), held, walled: sdfShells(sources, objects).size > 0, blend };
+    return { chosen, form, label, written, sources, spared: rootCutters().filter(mesh => !stowed.has(mesh) && !sources.includes(mesh)), held, walled: sdfShells(sources, objects).size > 0, blend,
+      slice: bakeSlice(sources, stowed) };
   }
   // Mesh Master (mesh-master-panel.ts) and the Hollower (hollower-panel.ts)
   // start from what Export STL would write, hold the scene still while open,
@@ -261,6 +308,8 @@ export function createBake(deps: BakeDeps) {
       mesh.userData.kind = 'sdf-volume';
       mesh.userData.volume = converted.settings; mesh.userData.volumeMetrics = converted.metrics;
       mesh.userData.sdf = normalizeSDF({ blend, operation: 'union', wall });
+      // (A piece of a Slice keeps the Slice's mark: bakeSlice. Before its textures are asked for, as they depend on it.)
+      if (subject.slice?.mark) Object.assign(mesh.userData, subject.slice.mark);
       if (sdfDisplayOn()) {
         // (As its first frame will ask for them: through the same function (sdf.ts volumeAsk), in the scene as it
         // will be once what it stows is hidden and it is placed, with whatever is left live about it; else as
@@ -292,6 +341,7 @@ export function createBake(deps: BakeDeps) {
     const exact = (value: number) => `${Number(value.toPrecision(3)).toLocaleString(undefined, { maximumSignificantDigits: 3 })} mm`;
     const held = subject.held, cut = `cut${cutters.length === 1 ? 's' : ''} it`;
     const first = [
+      subject.slice?.apart.length ? `Not kept apart from ${listed(subject.slice.apart)}: they blend where they meet` : '',
       // (A mesh was cut by nothing: the SDF made of it is.)
       bakedIn.length ? `Cut${bakedIn.length === 1 ? '' : 's'} of ${listed(bakedIn)} baked in` : '',
       cutters.length ? `${listed(cutters)} ${subject.sources.length ? `still ${cut}` : `${cut} now`}` : '',
