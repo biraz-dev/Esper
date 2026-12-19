@@ -87,6 +87,8 @@ import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './gri
 import { createCageClient } from './cage-client';
 import { cageBounds, setCageGridMaker } from './cage-volumes';
 import { openedCage } from './cage-file';
+import { newCageMesh } from './cage-record';
+import { cageForm, type CageFormName } from './cage-forms';
 import { createGeometryResources } from './geometry-resources';
 import { createRenderLoop } from './render-loop';
 import { guidesShown, hideGuideObjects, setGuidesShown } from './guides-view';
@@ -736,7 +738,7 @@ async function main() {
   // Panel elements present from the start, looked up once.
   let paletteElements: { addButtons: HTMLButtonElement[]; byId: Map<string, HTMLElement> } | null = null;
   const palette = () => paletteElements ??= { byId: new Map(), addButtons: Array.from(document.querySelectorAll<HTMLButtonElement>(
-    '[data-add], [data-add-sdf], #add-symmetry, #add-radial, #add-field, #add-scatter, #add-contour, #add-relief, #add-instance, #add-curve, #add-circle, #add-panel-cut')) };
+    '[data-add], [data-add-sdf], [data-add-cage], #add-symmetry, #add-radial, #add-field, #add-scatter, #add-contour, #add-relief, #add-instance, #add-curve, #add-circle, #add-panel-cut')) };
   const paletteElement = <T extends HTMLElement = HTMLButtonElement>(id: string): T => {
     const { byId } = palette();
     let element = byId.get(id);
@@ -1083,6 +1085,10 @@ async function main() {
     mesh.userData = { kind: `sdf-${shape}`, shading: activeShading, sdf: { ...NEW_SDF, ...NEW_PRIMITIVE_SIZES[shape] } };
     return mesh;
   }
+  // A new Cage: one of the cage lab's starting forms (cage-forms.ts), at Scale 1, the lab's units read at 25 mm each.
+  function newCage(form: CageFormName) {
+    return newCageMesh(cageForm(form), modelMaterial(false), activeShading) as ModelMesh;
+  }
   // A shape's world box for a new shell's wall (defaultShellWall): a shape drawn without a mesh by its own extent.
   function shellShapeBounds(mesh: THREE.Mesh) { return sdf.drawn.has(mesh) ? worldBounds(mesh) : new THREE.Box3().setFromObject(mesh); }
   // SDFs that only cut: cutters, and the shapes inside a null set to
@@ -1273,7 +1279,7 @@ async function main() {
   });
   // Create: shapes, modifiers, curves, instances, Slice, Contour, Emboss and the Create buttons (main-create.ts).
   const { setScatterTarget, setInstanceSource, addCurve, addPolygon, cutSDF, reliefDialog, contourDialog } = createCreate({
-    isInteracting, finishDrawing, workplane, beginEdit: () => history?.begin(), newSDF, getSpawnScale: () => spawnScale, registerObject, modifiers,
+    isInteracting, finishDrawing, workplane, beginEdit: () => history?.begin(), newSDF, newCage, getSpawnScale: () => spawnScale, registerObject, modifiers,
     commitEdit, report, outOfView, modelMaterial, getActiveShading: () => activeShading, getSelected: () => selected, objects, cuttingSDFs, work,
     setSceneBusy, sdf, sdfWorker, arrivingWire, selection, letGo, updateObjectCount, withCurrentGeometry, shadingMaterial, groupUnder,
     getCreatingCurve: () => creatingCurve, setCreatingCurve: value => { creatingCurve = value; }, syncPalette, addObject,
@@ -1320,7 +1326,7 @@ async function main() {
     outliner, removeObjects, report, getPolygonEditor: () => polygonEditor, setPolygonEditor: value => { polygonEditor = value; },
     getScreenCut: () => screenCut, setScreenCut: value => { screenCut = value; }, addPolygon, invalidate, cuttingSDFs, objects, finishDrawing,
     getSurfaceDraw: () => surfaceDraw, setSurfaceDraw: value => { surfaceDraw = value; }, hasActiveGesture, groupUnder, shadingMaterial,
-    getActiveShading: () => activeShading, registerObject, objectNumbers, clipboardEntries, placeCopies, updateObjectCount, display, newSDF,
+    getActiveShading: () => activeShading, registerObject, objectNumbers, clipboardEntries, placeCopies, updateObjectCount, display, newSDF, newCage,
     getSpawnScale: () => spawnScale, getAlignmentControls: () => alignmentControls, setAlignmentControls: value => { alignmentControls = value; },
     withCurrentGeometry, addPanelCut, getMatrixPreview: () => matrixPreview, makeBlocks, sdf, worldBounds, getChannels: () => channels,
     setChannels: value => { channels = value; }, applyComponents, duplicateForDrag, abandonDuplicate, getObjectOptions: () => objectOptions,

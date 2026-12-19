@@ -20,6 +20,7 @@ import type { createView } from './view';
 import type { createWorkplane } from './workplane';
 import type { CylinderWasm } from './cylinder';
 import type { SDFShape, SDFWasm } from './sdf';
+import type { CageFormName } from './cage-forms';
 
 // Rust exports a small C-style interface, avoiding a Wasm binding dependency.
 export interface SphereWasm extends CylinderWasm, SDFWasm {
@@ -119,4 +120,7 @@ export interface Registry {
   cuttersNear(cutters: readonly ModelMesh[], box: THREE.Box3, slack?: number): ModelMesh[];
   outOfView(mesh: THREE.Mesh): boolean;
   newSDF(shape: SDFShape): ModelMesh;
+  newCage(form: CageFormName): ModelMesh;
 }
+/** What Draw on surface puts down: an SDF shape, or a Cage of one of the cage lab's starting forms. */
+export type DrawShape = SDFShape | `cage:${CageFormName}`;

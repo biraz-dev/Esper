@@ -43,10 +43,11 @@ import { updateSDFGuide, colorSDFGuide } from './sdf-guide';
 import { type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { isCage, isGridShape } from './grid-shape';
 import { junctionBlendOf } from './cage-record';
-import { cageBounds } from './cage-volumes';
+import { cageBottom, cageBounds } from './cage-volumes';
+import { CAGE_FORMS, type CageFormName } from './cage-forms';
 import { matches } from './hotkeys';
 import { boxHoldsPage } from './box-presses';
-import type { Stage, Edits, Chosen, Busy, Registry, Primitive } from './main-context';
+import type { Stage, Edits, Chosen, Busy, Registry, Primitive, DrawShape } from './main-context';
 import type { createProjectSession } from './project-session';
 import type { CeramicSettings } from './ceramic';
 import type { createMatrixPreview } from './matrix-preview';
@@ -58,7 +59,7 @@ export type ToolsDeps =
   Edits &
   Chosen &
   Pick<Busy, 'isInteracting' | 'isSceneBusy' | 'placementActive' | 'finishDrawing'> &
-  Pick<Registry, 'removeObjects' | 'cuttingSDFs' | 'groupUnder' | 'registerObject' | 'clipboardEntries' | 'placeCopies' | 'updateObjectCount' | 'newSDF' | 'worldBounds'> & {
+  Pick<Registry, 'removeObjects' | 'cuttingSDFs' | 'groupUnder' | 'registerObject' | 'clipboardEntries' | 'placeCopies' | 'updateObjectCount' | 'newSDF' | 'newCage' | 'worldBounds'> & {
   geometries: Record<Primitive, THREE.BufferGeometry>;
   getCylinderControls(): ReturnType<typeof createCylinderControls> | null;
   setCylinderControls(value: ReturnType<typeof createCylinderControls> | null): void;
@@ -128,7 +129,7 @@ export function createMainTools(deps: ToolsDeps) {
     componentTargets, getCurveEditor, setCurveEditor, addCurve, getCurvePenMark, setCurvePenMark, gizmoSuspended, getProjectSession, outliner,
     removeObjects, report, getPolygonEditor, setPolygonEditor, getScreenCut, setScreenCut, addPolygon, invalidate, cuttingSDFs, objects,
     finishDrawing, getSurfaceDraw, setSurfaceDraw, hasActiveGesture, groupUnder, shadingMaterial, getActiveShading, registerObject, objectNumbers,
-    clipboardEntries, placeCopies, updateObjectCount, display, newSDF, getSpawnScale, getAlignmentControls, setAlignmentControls, withCurrentGeometry,
+    clipboardEntries, placeCopies, updateObjectCount, display, newSDF, newCage, getSpawnScale, getAlignmentControls, setAlignmentControls, withCurrentGeometry,
     addPanelCut, getMatrixPreview, makeBlocks, sdf, worldBounds, getChannels, setChannels, applyComponents, duplicateForDrag, abandonDuplicate,
     getObjectOptions, setObjectOptions, meshModifiers, volumesShown, shellShapeBounds, cutSDF, makePanels, makePanelsReady, getPickingInstance,
     setPickingInstance, setScatterTarget, setInstanceSource, getPivotEditor, setPivotEditor, getSnapping, setSnapping, getEnvironment,
@@ -428,13 +429,19 @@ export function createMainTools(deps: ToolsDeps) {
   // (Centre, the default) or its base on it (Base, chosen beside the tool);
   // the drag from the press sizes it. Beside what it was drawn on in the
   // hierarchy, so that it joins that form. A shape picked in Create while
-  // the tool is out is the shape drawn, not one more at the origin.
-  let drawShape: SDFShape = 'sphere';
+  // the tool is out is the shape drawn, not one more at the origin: a Cage
+  // too, of the form picked.
+  let drawShape: DrawShape = 'sphere';
   const drawButton = document.querySelector<HTMLButtonElement>('#draw-on-surface')!;
-  const drawTiles = () => { for (const tile of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add-sdf]'))) if (tile.dataset.addSdf !== 'polygon') tile.setAttribute('aria-pressed', String(!!getSurfaceDraw()?.active && tile.dataset.addSdf === drawShape)); };
+  const drawTiles = () => {
+    for (const tile of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add-sdf]'))) if (tile.dataset.addSdf !== 'polygon') tile.setAttribute('aria-pressed', String(!!getSurfaceDraw()?.active && tile.dataset.addSdf === drawShape));
+    for (const tile of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add-cage]'))) tile.setAttribute('aria-pressed', String(!!getSurfaceDraw()?.active && `cage:${tile.dataset.addCage}` === drawShape));
+  };
+  const drawCage = () => drawShape.startsWith('cage:') ? drawShape.slice(5) as CageFormName : null;
+  const drawName = () => { const cage = drawCage(); return cage ? `Cage: ${CAGE_FORMS.find(entry => entry.name === cage)!.label}` : `SDF ${drawShape[0].toUpperCase()}${drawShape.slice(1)}`; };
   const surfaceRest = createSurfaceRestChoice({ container: document.querySelector('#tool-context'), report });
-  const drawHint = () => `Draw on surface · SDF ${drawShape[0].toUpperCase()}${drawShape.slice(1)}${surfaceRest.rest === 'base' ? ' · Base on the surface' : ''} · Press on a surface and drag for its size · A press on nothing turns the view · Create picks another shape · Escape puts the tool away`;
-  function chooseDrawShape(shape: SDFShape) { drawShape = shape; drawTiles(); report(drawHint()); }
+  const drawHint = () => `Draw on surface · ${drawName()}${surfaceRest.rest === 'base' ? ' · Base on the surface' : ''} · Press on a surface and drag for its size · A press on nothing turns the view · Create picks another shape · Escape puts the tool away`;
+  function chooseDrawShape(shape: DrawShape) { drawShape = shape; drawTiles(); report(drawHint()); }
   setSurfaceDraw(createSurfaceDraw({ canvas: renderer.domElement, button: drawButton, getCamera: () => view.camera,
     surfaceAt: (x, y) => selection.surfaceAt(x, y),
     canStart: () => !isInteracting() && !placementActive(), setNavigation: view.setNavigationEnabled, report,
@@ -442,24 +449,28 @@ export function createMainTools(deps: ToolsDeps) {
     place: (frame, size, on) => {
       const before = [...getSelected()], under = display.model(on) as ModelMesh;
       beginEdit();
-      const mesh = newSDF(drawShape) as ModelMesh;
+      const cage = drawCage(), mesh = cage ? newCage(cage) : newSDF(drawShape as SDFShape) as ModelMesh;
       mesh.userData.parentId = under?.userData.parentId ?? null;
-      // (Base: how far the shape's own box reaches below its middle, at its new size, lifted clear of the surface as it is sized.)
-      const rest = surfaceRest.rest, bottom = rest === 'base' ? primitiveBounds(mesh.userData.kind, mesh.userData.sdf).min.y : 0;
+      // (Base: how far the shape's own box reaches below its middle, at its new size, lifted clear of the surface as it is sized.
+      // A Cage's, as each step of the drag asks: its surface's once its grid has come, its points' until then.)
+      const rest = surfaceRest.rest, own = rest === 'base' && !cage ? primitiveBounds(mesh.userData.kind, mesh.userData.sdf).min.y : 0;
+      const bottom = () => rest === 'base' && cage ? cageBottom(mesh) : own;
       // The drag's length is the size as a ball's radius: while it lasts the shape is scaled to it, and as it ends
       // that scale goes into its sizes (Scale 1, sizes that read true in millimetres).
       const unit = NEW_PRIMITIVE_SIZES.sphere.radius!, made = { ...mesh.userData.sdf }, shape = drawShape;
       const sized = (value: number) => {
-        mesh.scale.setScalar(value / unit); mesh.position.copy(surfacePosition(frame, value / unit, bottom, rest)); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate();
+        mesh.scale.setScalar(value / unit); mesh.position.copy(surfacePosition(frame, value / unit, bottom(), rest)); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate();
       };
       mesh.quaternion.copy(frame.orientation); sized(size);
-      registerObject(mesh, false); modifiers.update();
+      // (A Cage named after its form, as Add > Cage names it.)
+      registerObject(mesh, false, cage ? CAGE_FORMS.find(entry => entry.name === cage)!.label : undefined); modifiers.update();
       return {
         resize: sized,
         commit: value => {
           sized(value ?? unit * getSpawnScale());
           // (The panels follow at once: the drag's own sync, while it lasted, showed the scale.)
-          mesh.userData.sdf = { ...made, ...scaledPrimitiveSizes(NEW_PRIMITIVE_SIZES[shape], mesh.scale.x) }; mesh.scale.setScalar(1); mesh.updateMatrixWorld();
+          // (A Cage has no sizes to take its scale: it keeps it.)
+          if (!cage) { mesh.userData.sdf = { ...made, ...scaledPrimitiveSizes(NEW_PRIMITIVE_SIZES[shape as SDFShape], mesh.scale.x) }; mesh.scale.setScalar(1); mesh.updateMatrixWorld(); }
           modifiers.update(); commitEdit(); syncPaletteSoon();
           report(`${mesh.name} · Drawn on ${under?.name ?? 'the surface'}${value === null ? ' at the usual size (drag for another)' : ''} · Press again for the next · Escape puts the tool away`);
         },

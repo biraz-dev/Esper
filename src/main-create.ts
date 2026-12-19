@@ -21,8 +21,9 @@ import { setWireDisplay, type WireDisplay } from './wire-display';
 import { type SDFShape, sdfSeed, NEW_SDF, isSDF, normalizeSDF } from './sdf';
 import { sliceRefusal, sliceTargets, sliceLeftOut, sliceSDFAsync } from './sdf-slice';
 import { disposeSDFGuide } from './sdf-guide';
+import { CAGE_FORMS, type CageFormName } from './cage-forms';
 import { type ModelMesh, type Shading } from './scene-state';
-import type { Stage, Edits, Chosen, Busy, Registry, Work, Primitive } from './main-context';
+import type { Stage, Edits, Chosen, Busy, Registry, Work, Primitive, DrawShape } from './main-context';
 import type { createSDFWorker } from './sdf-worker-client';
 import type { CeramicSettings } from './ceramic';
 import type { createSurfaceDraw } from './surface-draw';
@@ -35,7 +36,7 @@ export type CreateDeps =
   Pick<Edits, 'beginEdit' | 'commitEdit' | 'report' | 'syncPalette'> &
   Pick<Chosen, 'getSelected'> &
   Pick<Busy, 'isInteracting' | 'finishDrawing' | 'setSceneBusy' | 'placementActive'> &
-  Pick<Registry, 'newSDF' | 'registerObject' | 'outOfView' | 'cuttingSDFs' | 'updateObjectCount' | 'groupUnder' | 'clipboardEntries' | 'placeCopies'> & {
+  Pick<Registry, 'newSDF' | 'newCage' | 'registerObject' | 'outOfView' | 'cuttingSDFs' | 'updateObjectCount' | 'groupUnder' | 'clipboardEntries' | 'placeCopies'> & {
   getSpawnScale(): number;
   modelMaterial: (mesh?: boolean) => THREE.MeshMatcapMaterial;
   getActiveShading(): Shading;
@@ -50,13 +51,13 @@ export type CreateDeps =
   getSurfaceDraw(): ReturnType<typeof createSurfaceDraw> | null;
   getCurveEditor(): ReturnType<typeof createCurveEditor> | null;
   getPolygonEditor(): ReturnType<typeof createPolygonEditor> | null;
-  chooseDrawShape: (shape: SDFShape) => void;
+  chooseDrawShape: (shape: DrawShape) => void;
   getMarkingMenu(): ReturnType<typeof createMarkingMenu> | null;
 };
 
 export function createCreate(deps: CreateDeps) {
   const {
-    isInteracting, finishDrawing, workplane, beginEdit, newSDF, getSpawnScale, registerObject, modifiers, commitEdit, report, outOfView,
+    isInteracting, finishDrawing, workplane, beginEdit, newSDF, newCage, getSpawnScale, registerObject, modifiers, commitEdit, report, outOfView,
     modelMaterial, getActiveShading, getSelected, objects, cuttingSDFs, work, setSceneBusy, sdf, sdfWorker, arrivingWire, selection, letGo,
     updateObjectCount, withCurrentGeometry, shadingMaterial, groupUnder, getCreatingCurve, setCreatingCurve, syncPalette, addObject, getSurfaceDraw,
     getCurveEditor, getPolygonEditor, chooseDrawShape, placementActive, getMarkingMenu, clipboardEntries, placeCopies,
@@ -78,6 +79,19 @@ export function createCreate(deps: CreateDeps) {
     mesh.userData = { kind: 'sdf-polygon', shading: getActiveShading(), sdf: { ...NEW_SDF, ...NEW_PRIMITIVE_SIZES.polygon, contour } };
     mesh.position.copy(frame.position); mesh.quaternion.copy(frame.orientation);
     registerObject(mesh, false); modifiers.update(); return mesh;
+  }
+  // Add > Cage (docs/cage-in-esper.md): one of the cage lab's starting forms, placed as a new shape is, at the
+  // workplane, and named after its form. It shows once the cage helper has made its grid (cage-volumes.ts).
+  function addCage(form: CageFormName) {
+    if (isInteracting()) return;
+    finishDrawing(); workplane.cancel(); beginEdit();
+    const mesh = newCage(form);
+    // (The size Scale gives new objects with nothing selected: a Cage has no sizes to take it, so its scale does.)
+    if (getSpawnScale() !== 1) mesh.scale.setScalar(getSpawnScale());
+    mesh.position.copy(workplane.position); mesh.quaternion.copy(workplane.orientation);
+    registerObject(mesh, false, CAGE_FORMS.find(entry => entry.name === form)!.label); modifiers.update(); commitEdit();
+    report(outOfView(mesh) ? `${mesh.name} is out of view · F frames it`
+      : `Cage · ${mesh.name} · It shows once its form is made, in a moment · Blend, Add/Subtract/Intersect and Junction blend in the Inspector`);
   }
   async function cutSDF() {
     if (isInteracting() || !getSelected().length || !getSelected().every(isSDF)) return;
@@ -231,6 +245,11 @@ export function createCreate(deps: CreateDeps) {
       } else if (getSurfaceDraw()?.active) chooseDrawShape(button.dataset.addSdf as SDFShape);
       else addSDF(button.dataset.addSdf as SDFShape);
     };
+  }
+  // (While Draw on surface is out, the Cage chosen is the one it draws.)
+  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add-cage]'))) {
+    const form = button.dataset.addCage as CageFormName;
+    button.disabled = false; button.onclick = () => { if (getSurfaceDraw()?.active) chooseDrawShape(`cage:${form}`); else addCage(form); };
   }
   document.querySelector<HTMLButtonElement>('#add-lattice')!.onclick = () => addModifier('lattice');
   const symmetryButton = document.querySelector<HTMLButtonElement>('#add-symmetry')!;

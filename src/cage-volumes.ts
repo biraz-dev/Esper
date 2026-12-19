@@ -2,7 +2,7 @@ import { Box3, Vector3, type Mesh } from 'three';
 import type { CageBuilt } from './cage-build';
 import type { CageModel } from './cage-module';
 import type { CageRecord } from './cage-record';
-import { isCage } from './grid-shape';
+import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
 
 // Each Cage's grid on the page (docs/cage-in-esper.md): made by the cage helper
 // from the Cage's record (cage-client.ts, cage-build.ts), and kept under the
@@ -115,6 +115,14 @@ export const cageWaiting = (mesh: Mesh): boolean => isCage(mesh) && !cageShown(m
 export function cageBounds(mesh: Mesh): Box3 {
   const bounds = cageBuilt(mesh)?.bounds;
   return bounds ? new Box3(new Vector3(bounds[0], bounds[1], bounds[2]), new Vector3(bounds[3], bounds[4], bounds[5])) : new Box3();
+}
+
+/** How far below its own origin a Cage reaches, in millimetres (in its own frame, before its scale): its surface's
+ * lowest once its grid has come; until then its points' lowest, near that and not above it. (Draw on surface, Base.) */
+export function cageBottom(mesh: Mesh): number {
+  const bounds = cageBounds(mesh), points = recordOf(mesh)?.verts ?? [];
+  if (!bounds.isEmpty()) return bounds.min.y;
+  return points.length ? Math.min(...points.map(point => point[1])) * CAGE_MM_PER_UNIT : 0;
 }
 
 /** Every Cage among `meshes` with its own grid, as an export needs them: those coming waited for, those not asked
