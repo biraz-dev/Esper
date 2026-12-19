@@ -270,3 +270,83 @@ test('B: where the cut puts its cutter into the group the cut shapes share, noth
   assert.match(tools.reports.at(-1), /^Circle cut · Cutter added to Cup, with the cut solids/);
   assert.doesNotMatch(tools.reports.at(-1), /no longer bent/);
 });
+
+// A shape that is not on show (hidden, or isolated out of view) is not cut by a cut that would reach it where it
+// stands: in a group the cut takes in whole, in the group the cut shapes share, or beneath the one shape it cuts.
+// Hidden, a shape takes no part, and shown again it was found cut; isolated out of view, it is part of the form, and
+// nobody could see the cut reach it (the third review, 18 December: H lost 24.6% of itself, though nobody selected it
+// or could see it). The cut cuts nothing, names it, and says what to do. Wrong cures tried, each failing a test: a
+// check for hidden shapes alone (one isolated out of view is still cut), one made only where a selection limits the cut
+// (with nothing selected, still cut), one made only for a group taken in whole (the group the cut shapes share still
+// cut; so is a shape beneath the one cut), one that counts a hidden cutter as a shape, and one that stops at any shape
+// not on show, reached or not (each a cut refused for nothing).
+const { isolateSelection, applyObjectVisibility } = await load('object-visibility');
+/** G holds A and H; C stands beside G. H is hidden, or isolated out of view (A and C isolated). */
+function unseenScene(how) {
+  const a = sphere(-2, 'A', .65), h = sphere(-.7, 'H', .45), c = sphere(1.9, 'C', .55), g = group('G', [a, h]);
+  a.position.y = .1; h.position.y = -.1;
+  for (const ball of [a, h]) ball.updateMatrixWorld();
+  const objects = [g, a, h, c];
+  if (how === 'hidden') h.userData.hidden = true; else isolateSelection([a, c], objects);
+  applyObjectVisibility(objects);
+  return { objects, a, h, c, g };
+}
+const unseenWords = (how, holder) => `Line cut · Not cut: it would reach H too, which is ${how === 'hidden' ? 'hidden' : 'isolated out of view'} in ${holder} · Show it, or take it out of ${holder}, and cut again`;
+
+test('a cut that would reach a shape hidden, or isolated out of view, in a group it takes in whole cuts nothing and says so: with a selection or without, cut or Slice', () => {
+  for (const how of ['hidden', 'isolated']) for (const chosen of [false, true]) for (const slice of [false, true]) {
+    const { objects, a, h, c } = unseenScene(how), tools = page(objects, { slice }), count = objects.length;
+    const label = `${how}, ${chosen ? 'A and C selected' : 'nothing selected'}, ${slice ? 'Slice' : 'Line cut'}`;
+    tools.selection.select(chosen ? [a, c] : []);
+    tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+    assert.equal(tools.reports.at(-1), unseenWords(how, 'G'), label);
+    assert.equal(objects.length, count, `${label}: nothing added`);
+    assert.deepEqual([holder(a, objects), holder(h, objects), holder(c, objects)], ['G', 'G', 'the scene'], `${label}: nothing moved`);
+  }
+});
+
+test('nor where the cutter would go into the group the cut shapes share, with a shape there not on show', () => {
+  // G holds A, H and B, and the cut crosses all three, nothing selected: the cutter would go into G (as on the live site).
+  for (const how of ['hidden', 'isolated']) {
+    const a = sphere(-1.4, 'A', .5), h = sphere(0, 'H', .5), b = sphere(1.4, 'B', .5), g = group('G', [a, h, b]), objects = [g, a, h, b];
+    if (how === 'hidden') h.userData.hidden = true; else isolateSelection([a, b], objects);
+    applyObjectVisibility(objects);
+    const tools = page(objects, { slice: false }), count = objects.length;
+    tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+    assert.equal(tools.reports.at(-1), unseenWords(how, 'G'), how);
+    assert.equal(objects.length, count, `${how}: nothing added`);
+  }
+});
+
+test('nor where the cutter would go beneath the one shape cut, with a hidden shape beneath it', () => {
+  // H beneath A, the one shape the cut reaches: the cutter would go beneath A, and cut its branch. (Hidden only:
+  // isolating A isolates what is beneath it with it.)
+  const a = sphere(0, 'A', 1), h = sphere(.3, 'H', .4), objects = [a, h];
+  h.userData.parentId = a.uuid; h.userData.hidden = true;
+  applyObjectVisibility(objects);
+  const tools = page(objects, { slice: false }), count = objects.length;
+  tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+  assert.equal(tools.reports.at(-1), unseenWords('hidden', 'A'));
+  assert.equal(objects.length, count, 'nothing added');
+});
+
+test('a shape not on show that the cut does not reach, and a hidden cutter, do not stop a cut', () => {
+  // H hidden, wholly on the side of the line that is kept: the cut is made as before.
+  {
+    const { objects, h } = unseenScene('hidden');
+    h.position.y = -2; h.updateMatrixWorld();
+    const tools = page(objects, { slice: false });
+    tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+    assert.match(tools.reports.at(-1), /^Line cut · Cutter added to Group, a new group holding the cut solids/);
+  }
+  // A hidden cutter in G, which the cut reaches: a hidden cutter cuts nothing, and is not cut.
+  {
+    const a = sphere(-2, 'A', .65), c = sphere(1.9, 'C', .55), g = group('G', [a]), hidden = bite('Hidden bite', -1.4, g);
+    hidden.userData.hidden = true;
+    const objects = [g, a, hidden, c];
+    applyObjectVisibility(objects);
+    const tools = page(objects, { slice: false });
+    tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+    assert.match(tools.reports.at(-1), /^Line cut · Cutter added to Group, a new group holding the cut solids/);
+  }
+});
