@@ -86,7 +86,8 @@ test('an export written again, where a solid was not closed, counts only its own
 // the next export with nothing meshed: the same finer mesh, written to the same file, but its job's record held
 // nothing of Finer where detailed, so a second export said nothing of it (the review of 19 December). The kept mesh
 // keeps its count now. Wrong cures tried, each failing: the count not kept (as before); the kept count taken in place
-// of the export's, not added to it (two forms, both kept, say only one's).
+// of the export's, not added to it (two forms, both kept, say only one's); the job's running total kept with each
+// mesh, not that shape's own (two shapes meshed in one job, both kept, said more than they had).
 test('an export of a converted shape again, unchanged or moved, says what the first said of Finer where detailed', async () => {
   const geometry = new THREE.OctahedronGeometry(10).toNonIndexed();
   geometry.rotateX(0.37); geometry.rotateY(0.61);
@@ -112,4 +113,30 @@ test('an export of a converted shape again, unchanged or moved, says what the fi
   assert.deepEqual(said((await exportedSTL([other], [], { resolution: 2 })).told.refined), said(first.told.refined), 'the other alone');
   const both = await exportedSTL([crystal, other], [], { resolution: 2 });
   assert.deepEqual(said(both.told.refined), said(first.told.refined).map(count => 2 * count), 'two forms of the same');
+});
+
+test('two converted shapes meshed in one job, then both kept, say on every export what the first said', async () => {
+  // Two lone converted shapes of sizes of their own, 60 mm apart, meshed afresh in the first export's job, then each
+  // kept and given again. (The review of 19 December: a kept mesh holding its job's running total, not its own count,
+  // would say 13,599 cells and 194,440 triangles on the repeats, where the first export said 9,573 and 140,086.)
+  const crystalOf = async (name, size, x) => {
+    const geometry = new THREE.OctahedronGeometry(size);
+    geometry.rotateX(0.37); geometry.rotateY(0.61);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+    mesh.name = name; mesh.userData = { kind: 'stl' };
+    const converted = await prepareVolumeConversion(mesh, [mesh], { resolution: 2, decimation: 0 }, runner, 'convert', { voxelSize: .5 });
+    Object.assign(mesh.userData, { kind: 'sdf-volume', volume: converted.settings, sdf: normalizeSDF({ blend: 0, operation: 'union' }) });
+    mesh.position.x = x; mesh.updateMatrixWorld();
+    return mesh;
+  };
+  const crystals = [await crystalOf('Small crystal', 9.3, 0), await crystalOf('Large crystal', 12.7, 60)];
+  tick(crystals);
+  const first = await exportedSTL(crystals, [], { resolution: 2 });
+  assert.ok(first.finer.filter(job => job?.cells).length === 1 && first.told.refined.cells > 0, 'meshed finer, in one job');
+  assert.deepEqual(said(first.told.refined), said(sum(first.finer)));
+  for (const time of ['second', 'third']) {
+    const again = await exportedSTL(crystals, [], { resolution: 2 });
+    assert.equal(again.stl.byteLength, first.stl.byteLength, `${time} export: the same file`);
+    assert.deepEqual(said(again.told.refined), said(first.told.refined), `${time} export`);
+  }
 });

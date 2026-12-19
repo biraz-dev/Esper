@@ -15,8 +15,9 @@ import { bakery, formAt } from './bake-kit.mjs';
 // box of a baked shape of a smaller Blend; and not a piece of a Slice the baked form stays apart from.
 //
 // Wrong cures tried, each failing a test: no words (as before); the words wherever the Blends differ, near or not; any
-// neighbour near the baked form, whatever the Blend of what it meets; a piece the baked form stays apart from named.
-const { applyObjectVisibility } = await load('object-visibility');
+// neighbour near the baked form, whatever the Blend of what it meets; a piece the baked form stays apart from named;
+// the neighbour's box not grown by the Blend (one 5 mm clear, whose fillet grows, not named); a hidden neighbour named.
+const { applyObjectVisibility, setObjectsHidden } = await load('object-visibility');
 
 const id = n => `${n}0000000-0000-4000-8000-000000000000`;
 /** Ball, 100 mm across, Blend 0; Knob, 32 mm across, Blend 10 mm, beneath it; N, 72 mm across, Blend 0, touching Ball's
@@ -88,4 +89,21 @@ test('a piece of a Slice the baked form stays apart from is not named: it has no
   const done = await bakery(objects).bake([ball]);
   assert.equal(typeof done.mesh.userData.sliceId, 'string', 'it keeps the mark');
   assert.ok(done.line.startsWith('Bake SDF · Ball and Knob · baked'), done.line);
+});
+
+test('a neighbour within the baked Blend is named though its box is apart from the ball\'s; one hidden by its owner is not', async () => {
+  // N 5 mm clear of Ball: their boxes do not meet, but the baked Blend of 10 mm reaches across, and the fillet grows.
+  const near = scene({ nAt: [(50 + 5 + 36) / 40, 0] }), before = formAt(near.objects, RING);
+  const done = await bakery(near.objects).bake([near.ball]);
+  assert.ok(done.line.startsWith(`${NOTE}Ball and Knob · baked`), done.line);
+  done.mesh.uuid = id(9);
+  const after = formAt(near.objects, RING);
+  let added = 0;
+  for (let i = 0; i < before.length; i++) if (before[i] > .5 && after[i] < 0) added++;
+  assert.ok(added > 0, `the fillet grows: ${added} samples added`);
+  // N touching Ball but hidden takes no part, and is not named.
+  const hidden = scene();
+  setObjectsHidden([hidden.n], true); applyObjectVisibility(hidden.objects);
+  const line = (await bakery(hidden.objects).bake([hidden.ball])).line;
+  assert.ok(line.startsWith('Bake SDF · Ball and Knob · baked'), line);
 });
