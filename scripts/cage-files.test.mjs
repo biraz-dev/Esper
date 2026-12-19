@@ -310,7 +310,7 @@ const importJS = (() => {
 })();
 async function importing(name, data, { size = data.byteLength } = {}) {
   const registered = [], steps = [], status = { textContent: '' };
-  const file = { name, size, slice() { steps.push('head'); return { arrayBuffer: async () => new ArrayBuffer(84) }; },
+  const file = { name, size, slice(start, end) { steps.push('head'); return { arrayBuffer: async () => data.buffer.slice(data.byteOffset + start, data.byteOffset + Math.min(end, data.byteLength)) }; },
     arrayBuffer: async () => { steps.push('read'); return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength); } };
   const fileInput = { files: [file], value: name };
   const workplane = { position: new THREE.Vector3(5, 6, 7), orientation: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2), cancel() {} };
@@ -329,7 +329,7 @@ test('Import adds the lab\'s cage to the scene where the workplane is, named as 
   const text = labText('examples/crossing.esper'), bytes = new TextEncoder().encode(text);
   const { registered, steps, status, value } = await importing('crossing.esper', bytes);
   assert.equal(status, 'Imported crossing.esper');
-  assert.deepEqual(steps, ['busy', 'read', 'material false', 'begin', 'commit', 'framed', 'idle'], 'no mesh helper, made ready for none');
+  assert.deepEqual(steps, ['busy', 'head', 'read', 'material false', 'begin', 'commit', 'framed', 'idle'], 'no mesh helper, made ready for none');
   assert.equal(value, '');
   const [{ mesh, frame, called }] = registered;
   assert.deepEqual([registered.length, isCage(mesh), called, frame, mesh.userData.shading], [1, true, 'Crossing', false, 'gold']);
@@ -350,10 +350,18 @@ test('Import refuses an Esper project, a damaged cage file and one too large, ad
   damaged.model.creases = { '9/3': .5 };
   const asDamaged = await importing('damaged.esper', new TextEncoder().encode(JSON.stringify(damaged)));
   assert.deepEqual([asDamaged.status, asDamaged.registered.length], ['Unable to import: Invalid cage file: creases.', 0]);
-  // Too large is told from the size alone, before the file is read.
+  // Too large is told from the size and the file's first bytes, before the file is read.
   const large = await importing('large.esper', new Uint8Array(8), { size: CAGE_FILE_LIMIT + 1 });
-  assert.deepEqual([large.status, large.registered.length, large.steps.join()], ['Unable to import: This cage file exceeds the cage lab\'s 24 MB limit.', 0, 'busy,idle']);
+  assert.deepEqual([large.status, large.registered.length, large.steps.join()], ['Unable to import: This cage file exceeds the cage lab\'s 24 MB limit.', 0, 'busy,head,idle']);
   assert.deepEqual([cageFileRefusal(CAGE_FILE_LIMIT), cageFileRefusal(CAGE_FILE_LIMIT + 1)], [null, 'This cage file exceeds the cage lab\'s 24 MB limit.']);
+  // An Esper project larger than a cage file can be is told as a project, not as a cage file too large (seen
+  // failing: it was; and on a refusal that tells the size first, and on one only reworded), from its first
+  // bytes, before it is read.
+  const largeProject = await importing('scene.esper', project, { size: CAGE_FILE_LIMIT + 1 });
+  assert.deepEqual([largeProject.status, largeProject.registered.length, largeProject.steps.join()],
+    ['Unable to import: This is an Esper project: open it with Open project.', 0, 'busy,head,idle']);
+  assert.equal(cageFileRefusal(CAGE_FILE_LIMIT + 1, project.slice(0, 84)), 'This is an Esper project: open it with Open project.');
+  assert.equal(cageFileRefusal(CAGE_FILE_LIMIT + 1, new TextEncoder().encode(labText('examples/crossing.esper')).slice(0, 84)), 'This cage file exceeds the cage lab\'s 24 MB limit.');
   // An STL: its head read first, then the mesh helper, a mesh named for its file, and To SDF's helper made ready.
   const mesh = await importing('Vase.stl', new Uint8Array(84));
   assert.deepEqual([mesh.status, mesh.steps.join(), mesh.registered[0].called, mesh.registered[0].mesh.userData.kind],

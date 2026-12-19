@@ -153,3 +153,25 @@ test('a helper in trouble is put away, its grids refused as its trouble, and the
   helpers[2].onmessage({ data: { id: helpers[2].sent[1].id, type: 'built', built: built() } });
   assert.equal((await fifth).voxel, 1);
 });
+
+test('the Cages\' grids kept on the page come to 128 MiB at most, those used longest ago making way', async () => {
+  // (docs/cage-in-esper.md, section 4: "128 MiB at most".) Grids of known sizes, each for a box with one point
+  // moved its own way; kept or made again is told by whether the maker is asked again. Seen failing on the cap
+  // as it was, 256 MiB, and on caps a byte under and a byte over 128 MiB.
+  clearCageGrids();
+  const MiB = 1024 * 1024, sizes = [32 * MiB, 32 * MiB, 32 * MiB, 32 * MiB, 1];
+  let asked = 0;
+  setCageGridMaker({ build: model => { asked++; return { ...built(), grid: { byteLength: sizes[Math.round(model.verts[0][2] * 100)] }, triangles: { byteLength: 0 } }; } });
+  const box = cageForm('box'), cages = sizes.map((_, i) => newCageMesh({ ...box, verts: box.verts.map((p, n) => n ? p : [p[0], p[1], i / 100]) }, material, 'white'));
+  const [a, b, c, d, e] = cages;
+  for (const one of [a, b, c, d]) await cagesSettled([one]);
+  // Four of 32 MiB: 128 MiB, all kept.
+  await cagesSettled([a, b, c, d]);
+  assert.equal(asked, 4, 'a grid made way within 128 MiB');
+  // One byte more: the one used longest ago (a) makes way, the rest stay.
+  await cagesSettled([e]);
+  await cagesSettled([b, c, d, e]);
+  assert.equal(asked, 5, 'more than the one used longest ago made way');
+  await cagesSettled([a]);
+  assert.equal(asked, 6, 'kept past 128 MiB');
+});

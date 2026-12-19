@@ -84,10 +84,11 @@ export function createFiles(deps: FilesDeps) {
       // Open project's.
       const cage = /\.esper$/i.test(file.name);
       // Too large a file or too many triangles is told from its size and
-      // header, before a hundred megabytes of it are read. An STL, an OBJ
-      // and a 3MF all become the same imported mesh, its surface only.
-      const format = meshFormat(file.name);
-      const refusal = cage ? cageFileRefusal(file.size) : meshFileRefusal(format, file.size, await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]));
+      // header, before a hundred megabytes of it are read (and an Esper
+      // project from its first bytes). An STL, an OBJ and a 3MF all become
+      // the same imported mesh, its surface only.
+      const format = meshFormat(file.name), head = await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]);
+      const refusal = cage ? cageFileRefusal(file.size, head) : meshFileRefusal(format, file.size, head);
       if (refusal) throw new Error(refusal);
       const bytes = await Promise.race([file.arrayBuffer(), cancelled]);
       work.cancelFileRead = undefined;

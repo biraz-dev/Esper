@@ -37,8 +37,8 @@ export type CageShown = { key: string; built: CageBuilt };
 /** `used`: when it was last asked for, by a count (the least recently used make way first). */
 type Entry = { built?: CageBuilt; failure?: string; coming?: Promise<CageBuilt>; used: number };
 
-/** The most bytes of grids and triangles kept. */
-const LIMIT = 256 * 1024 * 1024;
+/** The most bytes of grids and triangles kept (docs/cage-in-esper.md, section 4). */
+const LIMIT = 128 * 1024 * 1024;
 const entries = new Map<string, Entry>(), keys = new WeakMap<object, string>(), last = new WeakMap<Mesh, CageShown>();
 let held = 0, clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean) => void = () => {};
 

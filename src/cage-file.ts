@@ -13,8 +13,14 @@ export function cageName(file: CageFile, fileName: string): string {
   return (file.name ?? fileName.replace(/\.esper$/i, '')).slice(0, 512) || 'Cage';
 }
 
-/** Why Import does not read a .esper file of `size` bytes, told before it is read: larger than a cage file can be. */
-export function cageFileRefusal(size: number): string | null {
+/** What Import says of an Esper project, which is Open project's. */
+const A_PROJECT = 'This is an Esper project: open it with Open project.';
+
+/** Why Import does not read a .esper file of `size` bytes, told before it is read from its first bytes (`head`):
+ * an Esper project (its format comes first, project.ts), whatever its size; or larger than a cage file can be. */
+export function cageFileRefusal(size: number, head?: Uint8Array | ArrayBuffer): string | null {
+  const start = head ? new TextDecoder().decode(head instanceof Uint8Array ? head : new Uint8Array(head)) : '';
+  if (/^\s*\{\s*"format"\s*:\s*"esper-project"/.test(start)) return A_PROJECT;
   return size > CAGE_FILE_LIMIT ? 'This cage file exceeds the cage lab\'s 24 MB limit.' : null;
 }
 
@@ -22,7 +28,7 @@ export function cageFileRefusal(size: number): string | null {
  * is Open project's. */
 export function importedCage(bytes: Uint8Array, fileName: string): { file: CageFile; name: string } {
   const read = decodeEsperFile(bytes);
-  if (!('cageFile' in read)) throw new Error('This is an Esper project: open it with Open project.');
+  if (!('cageFile' in read)) throw new Error(A_PROJECT);
   return { file: read.cageFile, name: cageName(read.cageFile, fileName) };
 }
 
