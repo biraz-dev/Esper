@@ -12,7 +12,7 @@ import { geometryFromMeshData, weldPositions } from './mesh-data';
 import { isLocator } from './locator';
 import { sourceGeometry } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
+import { cagesComing, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
 import { resolveInstanceSources, instanceModels } from './instances';
 import { exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
 import { setWireDisplay } from './wire-display';
@@ -103,6 +103,8 @@ export function createBake(deps: BakeDeps) {
   // for them, and so still reaches what is baked: said before and after.
   let panelSubject: BakeSubject | null = null, panelOwn: ModelMesh[] = [];
   async function collectExport(hollowing = false) {
+    // (Cages' grids still coming are waited for: they take part once they have come.)
+    const coming = cagesComing(objects); if (coming) await coming;
     const subject = bakeSubject();
     if (hollowing) { panelSubject = subject; panelStowed = null; panelOwn = []; }
     // The pieces of a Slice go in one at a time (the owner, 14 December): handed over together they would be the form
@@ -365,6 +367,9 @@ export function createBake(deps: BakeDeps) {
   async function bakeSDFCommand() {
     if (isInteracting()) return;
     workplane.cancel(); finishDrawing();
+    // (Cages' grids still coming are waited for, the scene held meanwhile: they take part once they have come.)
+    const coming = cagesComing(objects);
+    if (coming) { setSceneBusy(true); try { await coming; } finally { setSceneBusy(false); } }
     const subject = bakeSubject(), refused = bakeRefusal(subject);
     if (refused) { report(`Bake SDF · ${refused}`); return; }
     const job: BakeJob = { cancelled: false, panel: false };

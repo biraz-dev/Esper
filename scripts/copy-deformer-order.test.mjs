@@ -15,7 +15,8 @@ import { load } from './load-typescript.mjs';
 // and Emboss, the actual ones, run without WebGL as copy-order.test.mjs, screen-slice.test.mjs and relief.test.mjs run
 // them, with what they call (registerObject, clipboardEntries, placeCopies) cut out of main.ts with them.
 const { isSDF, sdfSeed, sdfJobObjects, normalizeSDF, DEFAULT_SDF } = await load('sdf');
-const { isGridShape } = await load('grid-shape');
+const { isGridShape, isCage } = await load('grid-shape');
+const { cageBounds } = await load('cage-volumes');
 const { sdfAssemblies } = await load('sdf-scope');
 const { isObjectHidden, applyObjectVisibility } = await load('object-visibility');
 const { withDescendants, parentOf, reparent } = await load('hierarchy');
@@ -96,7 +97,7 @@ const beforeJS = `
 const OBJECT_KINDS = ['sphere', 'cube', 'cylinder', 'suzanne', 'null', 'stl', 'lattice', 'symmetry', 'curve', 'circle', 'radial', 'field', 'scatter', 'instance',
   'sdf-sphere', 'sdf-cube', 'sdf-cone', 'sdf-cylinder', 'sdf-torus', 'sdf-polygon', 'sdf-volume'];
 /** What registering and placing a copy call, over a scene of `objects`. */
-const placing = (objects, history = null) => ({ objects, isSDF, isGridShape, withDescendants, sourceGeometry, relinkCopies, leaveIsolationBehind, applyObjectVisibility, configureAffineBounds,
+const placing = (objects, history = null) => ({ objects, isSDF, isGridShape, isCage, cageBounds, withDescendants, sourceGeometry, relinkCopies, leaveIsolationBehind, applyObjectVisibility, configureAffineBounds,
   objectNumbers: Object.fromEntries(OBJECT_KINDS.map(kind => [kind, 0])), setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} },
   frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} }, updateObjectCount() {}, modifiers: { update() {} }, history, commitEdit: () => history?.commit() });
 /** The page around Copy, Paste and the Shift+drag duplicate, over a scene of `objects`. `before`: copying as it stood.

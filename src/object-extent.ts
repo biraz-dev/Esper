@@ -8,7 +8,8 @@ import { isInstance } from './instances';
 import { isObjectHidden } from './object-visibility';
 import { isSDF, normalizeSDF } from './sdf';
 import { sdfAssemblies } from './sdf-scope';
-import { isGridShape, isGridShapeKind } from './grid-shape';
+import { isCage, isGridShape, isGridShapeKind } from './grid-shape';
+import { cageBounds } from './cage-volumes';
 
 /**
  * An object's own extent along its local axes, before its scale: what the
@@ -27,7 +28,11 @@ export function localExtent(object: THREE.Mesh): THREE.Vector3 | null {
     return Number.isFinite(radius) && radius > 0 ? new THREE.Vector3().setScalar(2 * radius) : null;
   }
   let size: THREE.Vector3;
-  if (kind.startsWith('sdf-') && !isGridShapeKind(kind)) {
+  if (isCage(object)) {
+    const bounds = cageBounds(object);
+    if (bounds.isEmpty()) return null;
+    size = bounds.getSize(new THREE.Vector3());
+  } else if (kind.startsWith('sdf-') && !isGridShapeKind(kind)) {
     try { size = primitiveBounds(kind, object.userData.sdf).getSize(new THREE.Vector3()); } catch { return null; }
   } else {
     const geometry = sourceGeometry(object), position = geometry?.getAttribute('position');
@@ -67,7 +72,7 @@ export function modifierFit(roots: THREE.Mesh[], objects: THREE.Mesh[], toFrame:
       if (isSDF(target)) {
         const sdf = normalizeSDF(target.userData.sdf);
         if (cuts(target)) continue;
-        const local = isGridShape(target)
+        const local = isCage(target) ? cageBounds(target) : isGridShape(target)
           ? (sourceGeometry(target).boundingBox ?? (sourceGeometry(target).computeBoundingBox(), sourceGeometry(target).boundingBox!))
           : primitiveBounds(target.userData.kind, target.userData.sdf);
         if (local.isEmpty()) continue;

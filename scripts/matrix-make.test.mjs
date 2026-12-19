@@ -530,7 +530,8 @@ async function makeBlocksPage(made, scene) {
   };
   const js = between('main.ts', '  function registerObject(', '  // A new object out of view says so') + between('main.ts', '  function worldBounds(', '  // A new null named `name` holding')
     + between('main-make.ts', '  let makeAsked = \'\', makeWaiting = false;', '  return { getStopPanels: () => stopPanels');
-  const { isSDF } = await load('sdf'), { isGridShape } = await load('grid-shape'), { isLocator } = await load('locator'), { isModifier } = await load('modifier-objects');
+  const { isSDF } = await load('sdf'), { isGridShape, isCage } = await load('grid-shape'), { isLocator } = await load('locator'), { isModifier } = await load('modifier-objects');
+  const { cageBounds } = await load('cage-volumes');
   const { parentOf, withDescendants } = await load('hierarchy'), kept = await load('matrix-kept');
   const ball = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
   ball.name = 'Ball'; ball.userData = { kind: 'sdf-sphere', shading: 'white', parentId: null };
@@ -544,7 +545,7 @@ async function makeBlocksPage(made, scene) {
     getHud: () => ({ basis: 'fired' }), STANDARD_104: { shrinkage: .07 }, ...kept, parentOf, withDescendants, isSDF, isLocator, isModifier,
     beginEdit: () => history.begin(), getHistory: () => history, selection: { select() {} }, requestAnimationFrame: callback => setTimeout(callback, 0),
     geometries: { null: new THREE.BufferGeometry() }, shadingMaterial: () => new THREE.MeshBasicMaterial(), modelMaterial: () => new THREE.MeshBasicMaterial(),
-    getActiveShading: () => 'white', getSpawnScale: () => 1, NULL_SIZE: 25, applyObjectVisibility() {}, updateObjectCount() {}, modifiers: { update() {} }, commitEdit() {}, isGridShape,
+    getActiveShading: () => 'white', getSpawnScale: () => 1, NULL_SIZE: 25, applyObjectVisibility() {}, updateObjectCount() {}, modifiers: { update() {} }, commitEdit() {}, isGridShape, isCage, cageBounds,
     objectNumbers: { null: 0, stl: 0, 'sdf-sphere': 1 }, configureAffineBounds() {}, setupLocator() {}, setupModifier() {}, setupSDFGuide() {},
     renderer: { domElement: null }, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, sourceGeometry: mesh => mesh.geometry, primitiveBounds: () => new THREE.Box3() };
   const press = new Function(...Object.keys(scope), `${js}; return makeBlocks;`)(...Object.values(scope));

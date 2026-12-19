@@ -1,8 +1,11 @@
 import type { Mesh } from 'three';
+import { cagesSettled, cageWaiting } from './cage-volumes';
+import { isCage } from './grid-shape';
 import { parentOf, withDescendants } from './hierarchy';
 
 // Parent IDs define the modeling hierarchy; Three.js meshes themselves remain
 // direct scene children. Visibility therefore follows that hierarchy explicitly.
+// (A Cage waiting for its grid is not shown either: isObjectHidden.)
 export function isObjectVisible(object: Mesh, objects: Mesh[]): boolean {
   if (object.userData.isolatedOut === true) return false;
   const visited = new Set<Mesh>();
@@ -10,20 +13,33 @@ export function isObjectVisible(object: Mesh, objects: Mesh[]): boolean {
     if (visited.has(current) || current.userData.hidden === true) return false;
     visited.add(current);
   }
-  return true;
+  return !cageWaiting(object);
 }
 
 // Whether the object's own eye, or an ancestor's, is closed. Hidden, an
 // object takes no part in the scene: an SDF neither adds to a form nor cuts
 // one (sdf.ts). Isolation is only a way of looking: a cutter isolated out
-// of view still cuts what is shown.
+// of view still cuts what is shown. A Cage whose grid has not come takes no
+// part yet either (cage-volumes.ts), and while no eye is closed over it,
+// its grid is asked for.
 export function isObjectHidden(object: Mesh, objects: Mesh[]): boolean {
+  return eyeClosed(object, objects) || cageWaiting(object);
+}
+function eyeClosed(object: Mesh, objects: Mesh[]): boolean {
   const visited = new Set<Mesh>();
   for (let current: Mesh | null = object; current && !visited.has(current); current = parentOf(current, objects)) {
     if (current.userData.hidden === true) return true;
     visited.add(current);
   }
   return false;
+}
+
+/** What an export waits for before it looks at the scene: the grids of the Cages among `objects` that take part once
+ * theirs have come (no eye closed over them), those not asked for asked for (cage-volumes.ts cagesSettled). Nothing,
+ * and no wait, where there is no such Cage. Why any could not be made is returned. */
+export function cagesComing(objects: Mesh[]): Promise<string[]> | undefined {
+  const cages = objects.filter(object => isCage(object) && !eyeClosed(object, objects));
+  return cages.length ? cagesSettled(cages) : undefined;
 }
 
 function setHidden(object: Mesh, hidden: boolean): boolean {

@@ -20,6 +20,7 @@ import { setupSDFGuide } from './sdf-guide';
 import { type ModelMesh, type Shading } from './scene-state';
 import { newCageMesh } from './cage-record';
 import { cageFileRefusal, importedCage } from './cage-file';
+import { cagesComing } from './object-visibility';
 import type { Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
 import type { createMeshWorker } from './mesh-worker-client';
 import type { createVolumeTextures } from './volume-textures';
@@ -278,6 +279,8 @@ export function createFiles(deps: FilesDeps) {
     workplane.cancel(); finishDrawing();
     work.exporting = true; setSceneBusy(true);
     try {
+      // (Cages' grids still coming are waited for, the scene held: they take part once they have come.)
+      const coming = cagesComing(objects); if (coming) await coming;
       const told = slicedExport();
       downloadSTL(await selectionSTL(getSelected(), sdf.meshing, undefined, told));
       const meshes = exportObjects(getSelected(), objects);

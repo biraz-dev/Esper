@@ -9,7 +9,8 @@ import { FIELD_RESULT, type SDFDeformation, type SDFDescriptor, type SDFJob, typ
 import { volumeDescriptor, retainVolumeResult, volumeSourcePositions } from './volume-source';
 import type { Softened } from './thin-shape';
 import { sourceGeometry } from './modifiers';
-import { isGridShape } from './grid-shape';
+import { isCage, isGridShape } from './grid-shape';
+import { cageBounds } from './cage-volumes';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { isObjectHidden, isObjectVisible } from './object-visibility';
 import { parentOf } from './hierarchy';
@@ -123,7 +124,7 @@ function placed(mesh: THREE.Mesh): Shape | null {
   const kind = SDF_SHAPES.findIndex(shape => mesh.userData.kind === `sdf-${shape}`);
   const absorbed = kind >= 0 ? absorbedPrimitive(mesh.userData.kind, mesh.userData.sdf, matrix) : null;
   const frame = absorbed?.matrix ?? matrix, primitive: PlacedParameters = absorbed?.parameters ?? mesh.userData.sdf;
-  const localBounds = isGridShape(mesh)
+  const localBounds = isCage(mesh) ? cageBounds(mesh) : isGridShape(mesh)
     ? (sourceGeometry(mesh).boundingBox ?? (sourceGeometry(mesh).computeBoundingBox(), sourceGeometry(mesh).boundingBox!)).clone()
     : primitiveBounds(mesh.userData.kind, primitive);
   const bounds = localBounds.clone().applyMatrix4(frame);

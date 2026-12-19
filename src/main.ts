@@ -83,7 +83,9 @@ import { createVolumeTextures, crispKey } from './volume-textures';
 import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, setSDFGuideRelease } from './sdf-guide';
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
-import { GRID_SHAPE_KINDS, isGridShape, type GridShapeKind } from './grid-shape';
+import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
+import { createCageClient } from './cage-client';
+import { cageBounds, setCageGridMaker } from './cage-volumes';
 import { openedCage } from './cage-file';
 import { createGeometryResources } from './geometry-resources';
 import { createRenderLoop } from './render-loop';
@@ -560,6 +562,13 @@ async function main() {
     viewport.dataset.isolated = String(isolated);
     viewport.dataset.visibleObjects = String(objects.filter(mesh => mesh.visible).length);
   } };
+  // Cages' grids come from the cage helper (cage-client.ts), started when the
+  // first Cage asks for its grid: as each comes, the scene is meshed and drawn
+  // again with it; one that could not be made is said.
+  setCageGridMaker(createCageClient(bytes), failure => {
+    if (failure) report(`Cage · Its form could not be made, so it takes no part: ${failure}`);
+    modifiers.update(); invalidate();
+  });
   // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)
   const sizedTo = (made: THREE.BufferGeometry, across: number) => {
     made.computeBoundingBox(); const size = made.boundingBox!.getSize(new THREE.Vector3()), scale = across / Math.max(size.x, size.y, size.z);
@@ -1181,7 +1190,7 @@ async function main() {
   function worldBounds(mesh: THREE.Mesh) {
     mesh.updateWorldMatrix(true, false);
     if (isSDF(mesh)) {
-      const local = isGridShape(mesh)
+      const local = isCage(mesh) ? cageBounds(mesh) : isGridShape(mesh)
         ? (sourceGeometry(mesh).boundingBox ?? (sourceGeometry(mesh).computeBoundingBox(), sourceGeometry(mesh).boundingBox!))
         : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
       if (!local.isEmpty()) return local.clone().applyMatrix4(mesh.matrixWorld);
