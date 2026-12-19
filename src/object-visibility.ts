@@ -65,8 +65,12 @@ export function isolateSelection(selected: Mesh[], objects: Mesh[]): number {
     for (let parent = parentOf(object, objects); parent && !reveal.has(parent); parent = parentOf(parent, objects)) reveal.add(parent);
   }
   const changed = new Set<Mesh>();
+  // A bake's originals, hidden (main-bake.ts stowForm), stay so with all they hold, even where they are isolated:
+  // shown, they would stand over their baked copy, in the form as well as in view. (Shown again by the owner, they
+  // are any group's shapes.)
+  const putBy = new Set(withDescendants(objects.filter(object => object.userData.bakeOriginals === true && object.userData.hidden === true), objects));
   // Hidden objects it must show are marked, so Exit Isolate hides them again.
-  for (const object of reveal) if (setHidden(object, false)) { object.userData.shownByIsolation = true; changed.add(object); }
+  for (const object of reveal) if (!putBy.has(object) && setHidden(object, false)) { object.userData.shownByIsolation = true; changed.add(object); }
   for (const object of objects) if ((object.userData.isolatedOut === true) !== !included.has(object)) {
     // This mask affects the object's own display only. An ancestor can stay
     // masked while a selected descendant is visible beneath it.

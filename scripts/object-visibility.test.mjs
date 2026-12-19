@@ -140,3 +140,54 @@ test('what isolation showed is kept through history and projects', () => {
   exitIsolation(restored); applyObjectVisibility(restored);
   assert.deepEqual(restored.map(object => [object.userData.hidden === true, object.visible]), [[true, false], [false, true]]);
 });
+
+// Isolate shows what it isolates, hidden or not, and its groups. A bake's originals, hidden (main-bake.ts stowForm), it
+// showed too, with the group that holds them: they took part in the form again beside their baked copy (the review of
+// 19 December). They stay hidden now, with all they hold, untouched, even where they or a shape in them are what is
+// isolated: shown, they would stand over their baked copy. Shown again by the owner, they are any group's shapes.
+//
+// Wrong cures tried, each failing: only the group of originals kept hidden (the flags of what it holds are changed:
+// shown at once, should the owner show the group while isolated); only what is isolated with what it holds (a shape in
+// the originals isolated shows them); any group of originals kept so, shown or not (the owner's own hidden knob in it,
+// shown again, stays hidden).
+test('Isolate leaves a bake\'s originals hidden, with all they hold; Exit Isolate as before', () => {
+  // Pot holds Body, Spout · baked, Old (hidden by the owner) and Spout · originals (hidden by the bake), which holds Spout
+  // and beneath it Knob, hidden by the owner before the bake.
+  const pot = model('Pot'), body = model('Body', pot), baked = model('Spout · baked', pot), old = model('Old', pot);
+  const originals = model('Spout · originals', pot), spout = model('Spout', originals), knob = model('Knob', spout);
+  originals.userData.bakeOriginals = true;
+  const objects = [pot, body, baked, old, originals, spout, knob], stowed = [originals, spout, knob];
+  setObjectsHidden([old, originals, knob], true); applyObjectVisibility(objects);
+  const before = flags(objects);
+  const shown = () => { applyObjectVisibility(objects); return objects.filter(object => object.visible).map(object => object.name).join(', '); };
+  isolateSelection([pot], objects);
+  assert.equal(shown(), 'Pot, Body, Spout · baked, Old', 'Old shown by isolation, as before; the originals not');
+  assert.deepEqual(flags(stowed), [[true, false], [false, false], [true, false]], 'nothing in the originals touched');
+  exitIsolation(objects);
+  assert.deepEqual(flags(objects), before);
+  // The originals isolated, or a shape in them: still hidden.
+  for (const chosen of [originals, spout, knob]) {
+    isolateSelection([chosen], objects);
+    assert.equal(shown(), '', `${chosen.name} isolated`);
+    assert.deepEqual(flags(stowed).map(([hidden]) => hidden), [true, false, true], `${chosen.name} isolated: nothing in the originals touched`);
+    exitIsolation(objects);
+    assert.deepEqual(flags(objects), before);
+  }
+  // A bake of a group whose originals held an earlier bake's: both stay hidden.
+  const vase = model('Vase'), outer = model('Pot · originals', vase);
+  outer.userData.bakeOriginals = true; pot.userData.parentId = outer.uuid;
+  const nested = [vase, outer, ...objects];
+  setObjectsHidden([outer], true); applyObjectVisibility(nested);
+  const was = flags(nested);
+  isolateSelection([vase], nested); applyObjectVisibility(nested);
+  assert.equal(nested.filter(object => object.visible).map(object => object.name).join(', '), 'Vase');
+  exitIsolation(nested);
+  assert.deepEqual(flags(nested), was);
+  setObjectsHidden([outer], false); pot.userData.parentId = null;
+  // Shown again by the owner: Isolate shows the knob hidden in them, as in any group, and Exit Isolate hides it again.
+  setObjectsHidden([originals], false);
+  isolateSelection([pot], objects);
+  assert.equal(shown(), 'Pot, Body, Spout · baked, Old, Spout · originals, Spout, Knob');
+  exitIsolation(objects);
+  assert.equal(shown(), 'Pot, Body, Spout · baked, Spout · originals, Spout');
+});
