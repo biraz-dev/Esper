@@ -127,3 +127,50 @@ test('Mesh Master starts from what Export STL writes, a selected shape alone, an
   const subject = bakery([lone, bite]).subject([lone]);
   assert.deepEqual([subject.chosen.map(mesh => mesh.name), subject.label], [['Lone'], 'Lone']);
 });
+
+// What is beneath the baked shape besides shapes and cutters (the review of 19 December, again): a group, a group set
+// to cut, a Field, a Symmetry. Its shapes are baked as any shapes beneath it; the group or modifier itself is not
+// taken, and a cutter in it, which does not add to the form, is never named as baked; all of it is hidden with the
+// shape. Wrong cure tried, failing each: groups and modifiers beneath taken as well (Export STL then writes all they
+// hold, a cutter too, which the line named as baked: "Ball and 3 more").
+const { createLocatorGeometry } = await load('locator');
+const ballAt = (name, x, y, radius, sdf = {}) => { const mesh = sphere(x, name, radius); mesh.position.y = y; Object.assign(mesh.userData.sdf, sdf); return mesh; };
+const holder = (name, userData) => {
+  const mesh = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshBasicMaterial());
+  mesh.userData = { shading: 'white', parentId: null, ...userData }; mesh.name = name; return mesh;
+};
+const beneath = (child, parent) => { child.userData.parentId = parent.uuid; return child; };
+const hard = { operation: 'subtract', blend: 0 };
+for (const [label, made, baked] of [
+  // G holds two knobs and a hole cut in one of them (its scope is G).
+  ['a group of knobs with a cutter of its own', ball => {
+    const g = beneath(holder('G', { kind: 'null' }), ball);
+    return [g, beneath(ballAt('K1', .6, -1.2, .4), g), beneath(ballAt('K2', -.6, -1.2, .4), g), beneath(ballAt('Hole', .6, -1.55, .2, hard), g)];
+  }, 'Ball and 2 more'],
+  // A group set to cut, beneath the ball, taking two bites from its top.
+  ['a group set to cut', ball => {
+    const bite = beneath(holder('Bite', { kind: 'null', sdf: { operation: 'subtract', blend: 0 } }), ball);
+    return [bite, beneath(ballAt('P', .9, .9, .4), bite), beneath(ballAt('Q', -.9, .9, .4), bite)];
+  }, 'Ball'],
+  // A Field beneath the ball (bending it and all beneath it) holds a nub with a notch cut in it.
+  ['a Field holding a nub with its own cut', ball => {
+    const field = beneath(holder('Field 1', { kind: 'field', fieldTargets: null, field: { radius: 1.5, strength: 1, translation: [.3, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } }), ball);
+    field.position.y = -1.3; field.updateMatrixWorld();
+    return [field, beneath(ballAt('Nub', .1, -1.3, .4), field), beneath(ballAt('Notch', .1, -1.65, .15, hard), field)];
+  }, 'Ball and Nub'],
+  // A Symmetry beneath the ball holds a hole (a shape mirrored there leaves the export open: left as it is).
+  ['a Symmetry holding a hole', ball => {
+    const mirror = beneath(holder('Sym', { kind: 'symmetry', symmetrySize: 1 }), ball);
+    return [mirror, beneath(ballAt('Hole', 1.3, -.2, .3, hard), mirror)];
+  }, 'Ball'],
+]) test(`Bake SDF of a shape with ${label} beneath it names what it baked, and hides it all`, async () => {
+  const ball = ballAt('Ball', 0, 0, 1.25), objects = [ball, ...made(ball)];
+  for (const object of objects) object.updateMatrixWorld();
+  enlarged(objects, SIZE);
+  for (const object of objects) if (object.userData.sdf?.operation === 'union') object.userData.sdf.blend = BLEND;
+  const done = await bakery(objects).bake([ball]);
+  assert.ok(done.line.startsWith(`Bake SDF · ${baked} · baked · originals hidden in "${baked} · originals" (Undo restores) · `), done.line);
+  assert.equal(objects.filter(object => isObjectHidden(object, objects)).map(object => object.name).join(', '),
+    [...objects.filter(object => object !== done.mesh && object !== done.group).map(object => object.name), `${baked} · originals`].join(', '));
+  assert.equal(parentOf(ball, objects), done.group);
+});
