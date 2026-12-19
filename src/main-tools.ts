@@ -337,15 +337,15 @@ export function createMainTools(deps: ToolsDeps) {
       }
       {
         // Reached by the cutter itself (a line's box, not all that lies beyond the line: a shape far along the line is
-        // never cut). One hidden only as a bake's originals (its own eye open, and each object above it that is hidden
-        // the group of a bake's originals: main-bake.ts stowForm) is a copy put by, which takes no part in the form:
-        // cut with its group, as any hidden shape was before (else a cut of a group it is in was refused for it, and
-        // its words would undo the bake).
+        // never cut). One inside the group of a bake's originals while that group is hidden (main-bake.ts stowForm), at
+        // any depth and whatever its own eye says, is a copy put by, which takes no part in the form: cut with its
+        // group, as any hidden shape was before (else a cut of a group it is in was refused for it, and its words would
+        // undo the bake: shown, a shape shows the groups above it, the originals over their baked copy). Shown again
+        // by the owner, that group's shapes are judged as any others.
         const meets = (mesh: THREE.Mesh) => { const bounds = lineCutBounds(mesh); return !bounds.isEmpty() && (cut.shape === 'line' ? cutBoxReaches(cut, bounds) : cutSolidReaches(cut, bounds)); };
         const putBy = (mesh: THREE.Mesh) => {
-          let hidden = false;
-          for (let at: THREE.Mesh | null = mesh; at; at = parentOf(at, objects)) if (at.userData.hidden === true) { if (at.userData.bakeOriginals !== true) return false; hidden = true; }
-          return hidden;
+          for (let at: THREE.Mesh | null = mesh; at; at = parentOf(at, objects)) if (at.userData.bakeOriginals === true && at.userData.hidden === true) return true;
+          return false;
         };
         const within = roots.length === 1 ? roots : reuse ? [shared!] : members, held = sdfAssemblies(objects.filter(isSDF), objects);
         for (const mesh of withDescendants(within, objects)) if (!mesh.visible && isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'
