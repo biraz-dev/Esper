@@ -219,6 +219,9 @@ export function createBake(deps: BakeDeps) {
     const originals = stowedOf(form);
     if (!originals.length) return null;
     const group = groupUnder(originals, `${label} · originals`);
+    // (Marked so, kept with it: a cut that takes in the group it stands in is not refused for what it holds, which is
+    // hidden only as a bake's originals: main-tools.ts.)
+    group.userData.bakeOriginals = true;
     setObjectsHidden([group], true); applyObjectVisibility(objects);
     return group;
   }

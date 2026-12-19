@@ -22,7 +22,7 @@ import { createCurveEditor } from './curve-editor';
 import { createPolygonEditor } from './polygon-editor';
 import { primitiveBounds, NEW_PRIMITIVE_SIZES, scaledPrimitiveSizes } from './sdf-primitives';
 import { createAlignmentControls } from './alignment-controls';
-import { type CutShape, createScreenCut, cutSolidReaches } from './screen-cut';
+import { type CutShape, createScreenCut, cutBoxReaches, cutSolidReaches } from './screen-cut';
 import { createSurfaceRestChoice, createSurfaceDraw, surfacePosition } from './surface-draw';
 import { isObjectHidden } from './object-visibility';
 import { createChannels } from './channels';
@@ -248,6 +248,8 @@ export function createMainTools(deps: ToolsDeps) {
     onActiveChange: () => { tools.setSuspended(gizmoSuspended()); getSelectionModes()?.setActive(!isSceneBusy() && !placementActive() && tools.tool === 'select'); getProjectSession()?.syncBusy(); syncPalette(); outliner.sync(getSelected()); invalidate(); },
     onCommit: cut => {
       const name = cut.shape === 'line' ? 'Line cut' : cut.shape === 'circle' ? 'Circle cut' : 'Polygon cut';
+      // (What it says: a Slice in its own words.)
+      const word = sliceMode ? 'Slice' : name, verb = sliceMode ? 'slice' : 'cut';
       const reached = (mesh: THREE.Mesh) => {
         const bounds = lineCutBounds(mesh);
         if (bounds.isEmpty()) return false;
@@ -257,7 +259,7 @@ export function createMainTools(deps: ToolsDeps) {
       const again = () => { if (cutHold.held) startCut(cut.shape, true); };
       const affected = lineCutTargets().filter(reached);
       const target = [...getSelected()].reverse().find(mesh => affected.includes(mesh)) ?? affected[0];
-      if (!target) { report(`${name} · ${cut.shape === 'line' ? 'The line' : 'It'} missed the solids to cut`); again(); return; }
+      if (!target) { report(`${word} · ${cut.shape === 'line' ? 'The line' : 'It'} missed the solids to ${verb}`); again(); return; }
       // A cutter with a parent cuts only that parent's branch (sdf-scope.ts).
       // One cut object keeps the cutter beneath it. Several go into a group
       // with the cutter, as the lattice does: the group they already share
@@ -317,32 +319,63 @@ export function createMainTools(deps: ToolsDeps) {
       const bendsLost = unbent.length ? ` · ${unbent.map(({ bend, lost }) => `${lost.map(mesh => mesh.name).join(', ')} ${lost.length > 1 ? 'are' : 'is'} no longer bent by ${bend.name}`).join(' · ')}`
         + ` · ${keysFor('undo')[0] ?? 'Undo'} puts ${unbent.length > 1 || unbent[0].lost.length > 1 ? 'them' : 'it'} back` : '';
       // A cut the selection limits must not cut a shape not selected that
-      // comes in with a group taken whole: it cuts nothing, and says so.
+      // comes in with a group taken whole (`seen`). Nor may any cut reach a
+      // shape that is not on show (hidden, or isolated out of view) where its
+      // cutter will cut: in a group taken whole, in the group the cut shapes
+      // share, or beneath the one shape cut. Nobody chose it, nor saw the cut
+      // reach it: hidden, it takes no part, and shown again it was found cut;
+      // isolated out of view, it is part of the form all the same. Either
+      // way it cuts nothing, and says what to do, of all of them at once:
+      // done, the cut goes ahead (told one at a time, the owner met another
+      // refusal after doing as the first said).
+      type Blocker = { mesh: ModelMesh; holder: ModelMesh; seen: boolean };
+      const blockers: Blocker[] = [], holding = (within: ModelMesh[], mesh: ModelMesh) => within.find(member => withDescendants([member], objects).includes(mesh))!;
       if (roots.length > 1 && !reuse) {
         const own = new Set(withDescendants(roots, objects)), models = lineCutModels();
-        const spilled = withDescendants(members, objects).find(mesh => !own.has(mesh) && models.includes(mesh) && !affected.includes(mesh) && reached(mesh));
-        if (spilled) {
-          const holder = members.find(member => withDescendants([member], objects).includes(spilled))!;
-          report(`${name} · Not cut: it would reach ${spilled.name} too, which is not selected but is in ${holder.name} · Select ${holder.name} whole, or nothing, and cut again`);
-          again(); return;
-        }
+        for (const mesh of withDescendants(members, objects)) if (!own.has(mesh) && models.includes(mesh) && !affected.includes(mesh) && reached(mesh))
+          blockers.push({ mesh, holder: holding(members, mesh), seen: true });
       }
-      // Nor may any cut reach a shape that is not on show (hidden, or isolated
-      // out of view) where its cutter will cut: in a group taken whole, in the
-      // group the cut shapes share, or beneath the one shape cut. Nobody chose
-      // it, nor saw the cut reach it: hidden, it takes no part, and shown again
-      // it was found cut; isolated out of view, it is part of the form all the
-      // same. It cuts nothing, and says what to do.
       {
+        // Reached by the cutter itself (a line's box, not all that lies beyond the line: a shape far along the line is
+        // never cut). One hidden only as a bake's originals (its own eye open, and each object above it that is hidden
+        // the group of a bake's originals: main-bake.ts stowForm) is a copy put by, which takes no part in the form:
+        // cut with its group, as any hidden shape was before (else a cut of a group it is in was refused for it, and
+        // its words would undo the bake).
+        const meets = (mesh: THREE.Mesh) => { const bounds = lineCutBounds(mesh); return !bounds.isEmpty() && (cut.shape === 'line' ? cutBoxReaches(cut, bounds) : cutSolidReaches(cut, bounds)); };
+        const putBy = (mesh: THREE.Mesh) => {
+          let hidden = false;
+          for (let at: THREE.Mesh | null = mesh; at; at = parentOf(at, objects)) if (at.userData.hidden === true) { if (at.userData.bakeOriginals !== true) return false; hidden = true; }
+          return hidden;
+        };
         const within = roots.length === 1 ? roots : reuse ? [shared!] : members, held = sdfAssemblies(objects.filter(isSDF), objects);
-        const unseen = withDescendants(within, objects).find(mesh => !mesh.visible && isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'
-          && !held.has(mesh) && reached(mesh));
-        if (unseen) {
-          const holder = within.find(member => withDescendants([member], objects).includes(unseen))!, inside = holder !== unseen;
-          report(`${name} · Not cut: it would reach ${unseen.name} too, which is ${isObjectHidden(unseen, objects) ? 'hidden' : 'isolated out of view'}${inside ? ` in ${holder.name}` : ''}`
-            + ` · Show it${inside ? `, or take it out of ${holder.name},` : ''} and cut again`);
-          again(); return;
-        }
+        for (const mesh of withDescendants(within, objects)) if (!mesh.visible && isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'
+          && !held.has(mesh) && !putBy(mesh) && meets(mesh)) blockers.push({ mesh, holder: holding(within, mesh), seen: false });
+      }
+      if (blockers.length) {
+        const one = blockers.length === 1, chosen = new Set(withDescendants(getSelected(), objects)), limiting = getSelected().length > 0;
+        const told = blockers.map(({ mesh, holder, seen }) => {
+          const who = one ? 'it' : mesh.name, inside = holder !== mesh;
+          // (One a Field or Lattice brings in: it bends it with a shape cut.)
+          const bend = inside ? undefined : members.find(other => ['field', 'lattice'].includes(other.userData.kind as string) && bendTargets(other, objects).includes(mesh));
+          const by = bend && `${bend.name} bends it with ${bendTargets(bend, objects).find(other => other !== mesh)?.name ?? 'a shape cut'}`;
+          const state = seen ? 'not selected' : isObjectHidden(mesh, objects) ? 'hidden' : 'isolated out of view';
+          const why = inside ? `${state}${seen ? ' but is' : ''} in ${holder.name}` : by ? `${state}${seen ? ' but' : ', and'} ${by}` : state;
+          // What it takes: chosen and on show where the cutter goes (shown, and the group it is in selected whole where
+          // a selection limits the cut, unless another of them asks so already), or out of there. (Out of the group the
+          // outermost object that keeps it from show, below the group: the one hidden or isolated.)
+          const out = (() => { let at: THREE.Mesh = mesh; for (let up = parentOf(at, objects); up && up !== holder; up = parentOf(up, objects)) if (!up.visible) at = up; return at; })();
+          const away = out === mesh ? who : out.name;
+          const limited = limiting && !chosen.has(mesh) && !blockers.some(other => other.seen && other.holder === holder);
+          const fix = seen ? `Select ${inside ? `${holder.name} whole` : `${who} too`}, or nothing`
+            : !limited ? inside ? `Show ${who}, or take ${away} out of ${holder.name}` : `Show ${who}`
+            : inside ? `Show ${who} and select ${holder.name} whole, or take ${away} out of ${holder.name}` : `Show ${who}, select ${who} too`;
+          return { mesh, why, fix };
+        });
+        const fixes = [...new Set(told.map(({ fix }) => fix))];
+        report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: it would reach ${told.map(({ mesh, why }, i) => `${mesh.name}${i ? '' : ' too'}, which is ${why}`)
+          .map((part, i, all) => i && i === all.length - 1 ? `and ${part}` : part).join(', ')} · ${fixes.length === 1
+          ? `${fixes[0]}${fixes[0] === 'Show it' ? '' : ','} and ${verb} again` : `${fixes.map((fix, i) => i ? fix[0].toLowerCase() + fix.slice(1) : fix).join('; ')}; then ${verb} again`}`);
+        again(); return;
       }
       // A Slice makes two pieces only where what its cutter will cut lies on
       // each side of it, not where the cut passes all that by within its box.
@@ -353,7 +386,7 @@ export function createMainTools(deps: ToolsDeps) {
         const cutting = cuttingSDFs(), solids = withDescendants(reuse ? [shared!] : members, objects)
           .filter(mesh => isSDF(mesh) && !cutting.has(mesh) && !isObjectHidden(mesh, objects));
         if (!cutParts(wasm as unknown as SDFWasm, solids, objects, cut)) {
-          report(`${name} · ${cut.shape === 'line' ? 'The line' : 'It'} does not cross the solids: nothing to part`); again(); return;
+          report(`${word} · ${cut.shape === 'line' ? 'The line' : 'It'} does not cross the solids: nothing to part`); again(); return;
         }
       }
       const keepSelected = getSelected().filter(mesh => affected.includes(mesh));

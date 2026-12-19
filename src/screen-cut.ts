@@ -121,16 +121,32 @@ export function screenCutPolygon(camera: THREE.Camera, points: THREE.Vector2[],
     sdf: { contour, height: Math.min(1000, (frame.far - frame.near) / scale) } };
 }
 
+// `bounds` (a world box) in a cutter's own space: the box about its corners there.
+function boundsIn(bounds: THREE.Box3, position: THREE.Vector3, orientation: THREE.Quaternion, scale: number) {
+  const inverse = new THREE.Matrix4().compose(position, orientation, new THREE.Vector3().setScalar(scale)).invert();
+  const local = new THREE.Box3();
+  for (let corner = 0; corner < 8; corner++) local.expandByPoint(new THREE.Vector3(corner & 1 ? bounds.max.x : bounds.min.x,
+    corner & 2 ? bounds.max.y : bounds.min.y, corner & 4 ? bounds.max.z : bounds.min.z).applyMatrix4(inverse));
+  return local;
+}
+
+/** Whether a line's cutter passes through `bounds` (a world box): its box
+ * (screenCutBox: two units wide at `position`, turned by `orientation`, at
+ * `size` to the unit; its face on the line), not all that lies beyond the
+ * line. The box's corners, in the cutter's own space, within its cube. */
+export function cutBoxReaches(cut: ScreenCutBox, bounds: THREE.Box3): boolean {
+  if (bounds.isEmpty()) return false;
+  const local = boundsIn(bounds, cut.position, cut.orientation, cut.size);
+  return local.max.x >= -1 && local.min.x <= 1 && local.max.y >= -1 && local.min.y <= 1 && local.max.z >= -1 && local.min.z <= 1;
+}
+
 /** Whether a placed cutter passes through `bounds` (a world box): the box's
  * corners, in the cutter's own space, about its axis within its width and
  * along it within its length. (A cylinder by its radius; a polygon by the
  * box about its outline.) */
 export function cutSolidReaches(cut: ScreenCutSolid, bounds: THREE.Box3): boolean {
   if (bounds.isEmpty()) return false;
-  const inverse = new THREE.Matrix4().compose(cut.position, cut.orientation, new THREE.Vector3().setScalar(cut.scale)).invert();
-  const local = new THREE.Box3();
-  for (let corner = 0; corner < 8; corner++) local.expandByPoint(new THREE.Vector3(corner & 1 ? bounds.max.x : bounds.min.x,
-    corner & 2 ? bounds.max.y : bounds.min.y, corner & 4 ? bounds.max.z : bounds.min.z).applyMatrix4(inverse));
+  const local = boundsIn(bounds, cut.position, cut.orientation, cut.scale);
   const half = (cut.sdf.height ?? 0) / 2;
   if (local.max.y < -half || local.min.y > half) return false;
   if (cut.kind === 'sdf-cylinder') {

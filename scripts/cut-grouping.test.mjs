@@ -135,7 +135,9 @@ test('a cut the selection limits, that would reach a shape not selected in a gro
     tools.selection.select([a, b]);
     tools.circle(tools.pixel(0, 0), 45);
     assert.equal(objects.length, count, `${slice ? 'Slice' : 'Circle cut'}: nothing added`);
-    assert.equal(tools.reports.at(-1), `Circle cut · Not cut: it would reach Inner too, which is not selected but is in Left set · Select Left set whole, or nothing, and cut again`);
+    // (A Slice in its own words.)
+    assert.equal(tools.reports.at(-1), slice ? 'Slice · Not sliced: it would reach Inner too, which is not selected but is in Left set · Select Left set whole, or nothing, and slice again'
+      : 'Circle cut · Not cut: it would reach Inner too, which is not selected but is in Left set · Select Left set whole, or nothing, and cut again');
     assert.deepEqual([holder(a, objects), holder(inner, objects), holder(b, objects)], ['Left set', 'Left set', 'the scene']);
   }
 });
@@ -291,17 +293,26 @@ function unseenScene(how) {
   applyObjectVisibility(objects);
   return { objects, a, h, c, g };
 }
-const unseenWords = (how, holder) => `Line cut · Not cut: it would reach H too, which is ${how === 'hidden' ? 'hidden' : 'isolated out of view'} in ${holder} · Show it, or take it out of ${holder}, and cut again`;
+// (A Slice says so in its own words. Where a selection limits the cut, H shown would not be selected, and would stop
+// the cut again for that: the words ask for its group whole as well.)
+const unseenWords = (how, holder, { slice = false, limited = false } = {}) => `${slice ? 'Slice · Not sliced' : 'Line cut · Not cut'}: it would reach H too, which is ${
+  how === 'hidden' ? 'hidden' : 'isolated out of view'} in ${holder} · Show it${limited ? ` and select ${holder} whole` : ''}, or take it out of ${holder}, and ${slice ? 'slice' : 'cut'} again`;
+const shownAgain = (h, objects) => { delete h.userData.hidden; delete h.userData.isolatedOut; applyObjectVisibility(objects); };
 
 test('a cut that would reach a shape hidden, or isolated out of view, in a group it takes in whole cuts nothing and says so: with a selection or without, cut or Slice', () => {
   for (const how of ['hidden', 'isolated']) for (const chosen of [false, true]) for (const slice of [false, true]) {
-    const { objects, a, h, c } = unseenScene(how), tools = page(objects, { slice }), count = objects.length;
+    const { objects, a, h, c, g } = unseenScene(how), tools = page(objects, { slice }), count = objects.length;
     const label = `${how}, ${chosen ? 'A and C selected' : 'nothing selected'}, ${slice ? 'Slice' : 'Line cut'}`;
     tools.selection.select(chosen ? [a, c] : []);
     tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
-    assert.equal(tools.reports.at(-1), unseenWords(how, 'G'), label);
+    assert.equal(tools.reports.at(-1), unseenWords(how, 'G', { slice, limited: chosen }), label);
     assert.equal(objects.length, count, `${label}: nothing added`);
     assert.deepEqual([holder(a, objects), holder(h, objects), holder(c, objects)], ['G', 'G', 'the scene'], `${label}: nothing moved`);
+    // Done as it says (H shown, and with a selection G selected whole), the cut goes ahead: no other refusal follows.
+    shownAgain(h, objects);
+    tools.selection.select(chosen ? [g, c] : []);
+    tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+    assert.match(tools.reports.at(-1), slice ? /^Slice · Group is two pieces now/ : /^Line cut · Cutter added to Group/, `${label}, as it says`);
   }
 });
 
@@ -339,6 +350,21 @@ test('a shape not on show that the cut does not reach, and a hidden cutter, do n
     tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
     assert.match(tools.reports.at(-1), /^Line cut · Cutter added to Group, a new group holding the cut solids/);
   }
+  // H hidden on the side that is cut away, but far along the line, beyond the cutter's box (the review of 19 December:
+  // all beyond the line was taken for what the cutter reaches, and the cut was refused for it). Nearer, within the box,
+  // it still stops the cut. (A and C selected, as in the review.)
+  for (const [x, stops] of [[40, false], [12, false], [6, true]]) {
+    const a = sphere(-2, 'A', .65), h = sphere(x, 'H', .45), c = sphere(1.9, 'C', .55), g = group('G', [a, h]);
+    a.position.y = .1; h.position.y = .6;
+    for (const ball of [a, h]) ball.updateMatrixWorld();
+    h.userData.hidden = true;
+    const objects = [g, a, h, c];
+    applyObjectVisibility(objects);
+    const tools = page(objects, { slice: false });
+    tools.selection.select([a, c]);
+    tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+    assert.match(tools.reports.at(-1), stops ? /^Line cut · Not cut: it would reach H too/ : /^Line cut · Cutter added to Group/, `H at x = ${x}`);
+  }
   // A hidden cutter in G, which the cut reaches: a hidden cutter cuts nothing, and is not cut.
   {
     const a = sphere(-2, 'A', .65), c = sphere(1.9, 'C', .55), g = group('G', [a]), hidden = bite('Hidden bite', -1.4, g);
@@ -348,5 +374,70 @@ test('a shape not on show that the cut does not reach, and a hidden cutter, do n
     const tools = page(objects, { slice: false });
     tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
     assert.match(tools.reports.at(-1), /^Line cut · Cutter added to Group, a new group holding the cut solids/);
+  }
+});
+
+// The refusals' words (the review of 19 December): one refusal names all that stops the cut, and what to do, so that
+// done, the cut goes ahead (told one at a time, the owner did as the first said and met a second); a shape a Field
+// brings in says so; a Slice speaks as a Slice. Wrong cures tried, each failing a test: the two refusals as they were,
+// one after the other; both named but the advice of the first alone; the Field's shape named with no reason, or as in
+// a group of its own ("is in H").
+test('a cut stopped for a shape not selected and one hidden says so of both at once: done as it says, the cut goes ahead', () => {
+  for (const slice of [false, true]) {
+    // G holds A, B and a hidden H; A and C selected.
+    const a = sphere(-2.2, 'A', .5), b = sphere(-1.2, 'B', .4), h = sphere(-.4, 'H', .3), c = sphere(2, 'C', .5), g = group('G', [a, b, h]);
+    h.userData.hidden = true;
+    const objects = [g, a, b, h, c], count = objects.length;
+    applyObjectVisibility(objects);
+    const tools = page(objects, { slice });
+    tools.selection.select([a, c]);
+    tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+    assert.equal(tools.reports.at(-1), `${slice ? 'Slice · Not sliced' : 'Line cut · Not cut'}: it would reach B too, which is not selected but is in G, and H, which is hidden in G`
+      + ` · Select G whole, or nothing; show H, or take H out of G; then ${slice ? 'slice' : 'cut'} again`);
+    assert.equal(objects.length, count, 'nothing added');
+    shownAgain(h, objects);
+    tools.selection.select([g, c]);
+    tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+    assert.match(tools.reports.at(-1), slice ? /^Slice · Group is two pieces now/ : /^Line cut · Cutter added to Group/, 'as it says');
+  }
+});
+
+test('a shape a Field brings into a cut, hidden or not selected, is named with the Field that brings it', () => {
+  // A Field at the scene's root bends A and H; A and C selected; H stands on the side the Line cuts away.
+  for (const shown of [false, true]) {
+    const a = sphere(-2, 'A', .65), h = sphere(-2, 'H', .45), c = sphere(1.9, 'C', .55);
+    h.position.y = 1.2; h.updateMatrixWorld();
+    if (!shown) h.userData.hidden = true;
+    const bend = field([a, h]), objects = [a, h, c, bend], count = objects.length;
+    applyObjectVisibility(objects);
+    const tools = page(objects, { slice: false });
+    tools.selection.select([a, c]);
+    tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+    assert.equal(tools.reports.at(-1), shown ? 'Line cut · Not cut: it would reach H too, which is not selected but Field 1 bends it with A · Select it too, or nothing, and cut again'
+      : 'Line cut · Not cut: it would reach H too, which is hidden, and Field 1 bends it with A · Show it, select it too, and cut again');
+    assert.equal(objects.length, count, 'nothing added');
+    shownAgain(h, objects);
+    tools.selection.select([a, c, h]);
+    tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+    assert.match(tools.reports.at(-1), /^Line cut · Cutter added to Group/, 'as it says');
+  }
+});
+
+test('a Slice says what became of it as a Slice', () => {
+  // H hidden beneath A, the one shape the Slice reaches.
+  {
+    const a = sphere(0, 'A', 1), h = sphere(.3, 'H', .4), objects = [a, h];
+    h.userData.parentId = a.uuid; h.userData.hidden = true;
+    applyObjectVisibility(objects);
+    const tools = page(objects, { slice: true });
+    tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+    assert.equal(tools.reports.at(-1), unseenWords('hidden', 'A', { slice: true }));
+  }
+  // A line that misses what is selected.
+  {
+    const a = sphere(0, 'A', 1), objects = [a], tools = page(objects, { slice: true });
+    tools.selection.select([a]);
+    tools.cut(tools.pixel(-4, 2.5), tools.pixel(4, 2.5));
+    assert.equal(tools.reports.at(-1), 'Slice · The line missed the solids to slice');
   }
 });
