@@ -82,9 +82,10 @@ export function createBake(deps: BakeDeps) {
   // what is baked, and are baked in; so are those the form holds.
   // `slice`: the Slice's mark it keeps, if any (bakeSlice).
   // `taken`: for a bake that hides what it stands for, the cuts it would take away from shapes it leaves out (cutsTaken).
+  // `grows`: for such a bake, the neighbours whose fillet with it may grow (filletsGrown).
   const listed = (meshes: readonly THREE.Mesh[]) => meshes.length <= 2 ? meshes.map(mesh => mesh.name).join(' and ') : `${meshes[0].name} and ${meshes.length - 1} more`;
   type BakeSubject = { chosen: ModelMesh[]; form: ModelMesh[]; label: string; written: ModelMesh[]; sources: ModelMesh[]; spared: ModelMesh[];
-    held: { voxel: number; name: string } | null; walled: boolean; blend: number; slice: BakeSlice | null; taken: CutsTaken | null };
+    held: { voxel: number; name: string } | null; walled: boolean; blend: number; slice: BakeSlice | null; taken: CutsTaken | null; grows: ModelMesh[] };
   // A bake must never take a cut away from a shape it leaves out (the review of 19 December): it hides what it stands
   // for (`stowed`), the cutters there with it, and a hidden cutter cuts nothing. With a cutter selected that had a knob
   // beneath it, the bake took the two and hid the cutter, and the hole it made in a ball not selected closed, unsaid
@@ -129,8 +130,8 @@ export function createBake(deps: BakeDeps) {
   // pieces stand in a group with a cutter of its own: it is outside that group now): those shown (a hidden piece takes
   // no part), that a Blend reaches (the largest of the new object's own, `blend`, and of the shapes shown that stay; a
   // piece's box grown by it meets what is baked). With no Blend about them they only meet, and nothing is said.
-  // Null in a scene with no Slice.
-  type BakeSlice = { mark: { sliceId: string; sliceFirst?: true } | null; apart: THREE.Mesh[] };
+  // `still`: the shapes it stays apart from. Null in a scene with no Slice.
+  type BakeSlice = { mark: { sliceId: string; sliceFirst?: true } | null; apart: THREE.Mesh[]; still: ReadonlySet<THREE.Mesh> };
   function bakeSlice(sources: readonly ModelMesh[], stowed: ReadonlySet<THREE.Mesh>, blend: number): BakeSlice | null {
     const marked = (object: THREE.Object3D) => typeof object.userData.sliceId === 'string';
     if (!objects.some(marked)) return null;
@@ -163,9 +164,26 @@ export function createBake(deps: BakeDeps) {
       const apartNow = (model: THREE.Mesh) => sdfPiecesApart(after.get(standIn), after.get(model));
       if (kept.some(model => blended.has(model) && apartNow(model))) continue;
       const first = [...stowed].some(object => object.userData.sliceId === mark && object.userData.sliceFirst === true && !isObjectHidden(object, objects));
-      return { mark: { sliceId: mark, ...(first ? { sliceFirst: true as const } : {}) }, apart: named(kept.filter(model => apart.has(model) && !apartNow(model))) };
+      return { mark: { sliceId: mark, ...(first ? { sliceFirst: true as const } : {}) }, apart: named(kept.filter(model => apart.has(model) && !apartNow(model))),
+        still: new Set(kept.filter(apartNow)) };
     }
-    return { mark: null, apart: named([...apart]) };
+    return { mark: null, apart: named([...apart]), still: new Set() };
+  }
+  // A baked form has one Blend, the largest of what it bakes (bakeSubject), so a fillet with a neighbour left out can
+  // grow where the baked shapes' Blends differ (the review of 19 December): a ball of Blend 0 with a knob of Blend 10 mm
+  // beneath it, beside a neighbour of Blend 0 touching the ball, had no fillet there in some fold orders (each fillet
+  // takes the largest Blend folded so far: rust/src/sdf.rs) and has one of 10 mm after the bake. The rule stays, so
+  // that the rest meets the baked form as it met the form; the bake's line says so (bakeLine). Only where it may: a
+  // neighbour shown and left out, of a smaller Blend than `blend` (the new object's), whose box grown by it meets the
+  // box of a baked shape of a smaller Blend too (as bakeSlice judges reach); not a piece it stays apart from.
+  function filletsGrown(sources: readonly ModelMesh[], stowed: ReadonlySet<THREE.Mesh>, blend: number, slice: BakeSlice | null): ModelMesh[] {
+    const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
+    const adds = (model: THREE.Mesh) => normalizeSDF(model.userData.sdf).operation === 'union' && !held.has(model);
+    const below = (model: THREE.Mesh) => normalizeSDF(model.userData.sdf).blend < blend;
+    const low = sources.filter(model => adds(model) && below(model)).map(model => worldBounds(model));
+    if (!low.length) return [];
+    return models.filter(model => adds(model) && below(model) && !stowed.has(model) && !sources.includes(model) && !isObjectHidden(model, objects)
+      && !slice?.still.has(model) && low.some(box => worldBounds(model).expandByScalar(blend).intersectsBox(box)));
   }
   function bakeSubject(hiding = true): BakeSubject {
     const selected = [...getSelected()], cutting = sdfAssemblies(objects.filter(isSDF), objects);
@@ -185,8 +203,9 @@ export function createBake(deps: BakeDeps) {
     const blend = Math.max(0, ...sources.map(mesh => normalizeSDF(mesh.userData.sdf)).filter((sdf, i) => sdf.operation === 'union' && !cutting.has(sources[i])).map(sdf => sdf.blend));
     // (A form with a wall in it is baked with no blend: bakeSDFObject.)
     const walled = sdfShells(sources, objects).size > 0;
+    const slice = bakeSlice(sources, stowed, walled ? 0 : blend);
     return { chosen, form, label, written, sources, spared: rootCutters().filter(mesh => !stowed.has(mesh) && !sources.includes(mesh)), held, walled, blend,
-      slice: bakeSlice(sources, stowed, walled ? 0 : blend), taken: hiding ? cutsTaken(stowed) : null };
+      slice, taken: hiding ? cutsTaken(stowed) : null, grows: hiding ? filletsGrown(sources, stowed, walled ? 0 : blend, slice) : [] };
   }
   // What a bake that would take a cut away says (cutsTaken): `where`, what it leaves them out of.
   const takenSaid = ({ cutters, shapes }: CutsTaken, where: string) =>
@@ -406,6 +425,7 @@ export function createBake(deps: BakeDeps) {
     const held = subject.held, cut = `cut${cutters.length === 1 ? 's' : ''} it`;
     const first = [
       subject.slice?.apart.length ? `Not kept apart from ${listed(subject.slice.apart)}: they blend where they meet` : '',
+      subject.grows.length ? `Its fillet${subject.grows.length === 1 ? '' : 's'} with ${listed(subject.grows)} may grow: the baked form has one Blend, ${formatLength(normalizeSDF(mesh.userData.sdf).blend)}` : '',
       // (A mesh was cut by nothing: the SDF made of it is.)
       bakedIn.length ? `Cut${bakedIn.length === 1 ? '' : 's'} of ${listed(bakedIn)} baked in` : '',
       cutters.length ? `${listed(cutters)} ${subject.sources.length ? `still ${cut}` : `${cut} now`}` : '',
