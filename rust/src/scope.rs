@@ -43,6 +43,12 @@
 //! that holds several shapes and has no cutter, shell or assembly of its own
 //! is kept together by a row with operation 6, a group with no rule but
 //! that: its shapes blend with each other first.
+//!
+//! Where every piece is a group with a bit of its own, the pieces' row may
+//! name them by those bits together instead of a bit of their own: its group
+//! is then every operand with any of them, the same members, and the tree is
+//! the one a bit of their own makes, so pieces cost no bit of the 24. Only a
+//! Slice's pieces are named so; every other row names one bit.
 
 /// The most groups one evaluation tells apart: masks stay exact in an f32.
 pub const MAX_SCOPES: u32 = 24;
@@ -83,7 +89,7 @@ pub struct Group {
 /// a piece that holds several shapes (see the module notes).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Assembly {
-    /// Its members' bit.
+    /// Its members' bit (for a Slice's pieces, or their pieces' bits together).
     pub bit: u32,
     /// The bit of the group it cuts, or 0 for everything (0 for a shell and
     /// a piece). For a Slice's pieces, where they stand in the fold: one
@@ -118,7 +124,10 @@ impl Assembly {
     /// A setting in range can exceed MAX_SCENE_BLEND here, on a small group.
     pub fn read_normalized(values: &[f64]) -> Option<Self> {
         let [bit, scope, operation, blend] = values.try_into().ok()?;
-        let bit_ok = valid(bit) && (bit as u32).is_power_of_two();
+        // (A Slice's pieces may be named by their pieces' bits together.)
+        let bit_ok = valid(bit)
+            && ((bit as u32).is_power_of_two()
+                || operation == f64::from(APART) && (bit as u32).count_ones() > 1);
         // (A Slice's pieces and a piece cut nothing and have no width; the
         // pieces' scope number is no group but where they stand.)
         let known = [1., 2., 3., f64::from(SHELL)].contains(&operation)
@@ -532,11 +541,111 @@ mod tests {
             [4., 0., 5., 0.1],
             [4., 2., 6., 0.],
             [4., 0., 6., 0.1],
-            [3., 0., 5., 0.],
+            [0., 0., 5., 0.],
+            [3., 0., 6., 0.],
+            [3., 0., 4., 0.1],
+            [3., 3., 5., 0.1],
         ] {
             assert_eq!(Assembly::read(&bad), None);
             assert_eq!(Assembly::read_normalized(&bad), None);
         }
+        // The pieces of one Slice named by their pieces' bits together (each
+        // piece a group of its own): several bits, for that row alone.
+        assert_eq!(
+            Assembly::read(&[6., 2., 5., 0.]).map(|a| (a.bit, a.scope, a.operation)),
+            Some((6, 2, APART))
+        );
+    }
+
+    #[test]
+    fn pieces_named_by_their_own_bits_make_the_tree_a_bit_of_their_own_makes() {
+        // Rows as the kernel reads them (sdf_set_assemblies, the helpers).
+        let read = |rows: &[[f64; 4]]| -> Vec<Assembly> {
+            rows.iter()
+                .map(|row| Assembly::read(row).expect("a row the kernel reads"))
+                .collect()
+        };
+        // Each piece a group with its own cutter (bits 2 and 4), the pieces
+        // a bit of their own (1) or their pieces' bits together (6); shape 2
+        // is another shape and cutter 5 cuts everything. The same tree,
+        // standing at their first shape or where shape 1 stands.
+        let own = [
+            (true, 3),
+            (true, 5),
+            (true, 0),
+            (false, 2),
+            (false, 4),
+            (false, 0),
+        ];
+        let joint = [
+            (true, 2),
+            (true, 4),
+            (true, 0),
+            (false, 2),
+            (false, 4),
+            (false, 0),
+        ];
+        let tree = build(&joint, &read(&[[6., 0., 5., 0.]]));
+        assert_eq!(tree, build(&own, &read(&[[1., 0., 5., 0.]])));
+        assert!(tree.unwrap().groups[1].apart);
+        assert_eq!(
+            build(&joint, &read(&[[6., 2., 5., 0.]])),
+            build(&own, &read(&[[1., 2., 5., 0.]]))
+        );
+        // Round them a group with its own cutter (bit 1, cutter 4 below)
+        // that holds shape 3 too; the pieces stand where shape 2 stands.
+        let own = [
+            (true, 7),
+            (true, 0),
+            (true, 11),
+            (true, 1),
+            (false, 1),
+            (false, 4),
+            (false, 8),
+        ];
+        let joint = [
+            (true, 5),
+            (true, 0),
+            (true, 9),
+            (true, 1),
+            (false, 1),
+            (false, 4),
+            (false, 8),
+        ];
+        let tree = build(&joint, &read(&[[12., 3., 5., 0.]]));
+        assert_eq!(tree, build(&own, &read(&[[2., 3., 5., 0.]])));
+        assert_eq!(
+            tree.unwrap().groups[0].items,
+            vec![Item::Operand(1), Item::Group(1)]
+        );
+        // Pieces that hold several shapes (bits 2 and 4, no rule of their
+        // own), and inside the second an earlier Slice's pieces (bit 8),
+        // each a shape alone, which keep a bit of their own.
+        let own = [
+            (true, 3),
+            (true, 3),
+            (true, 0),
+            (true, 13),
+            (true, 13),
+            (true, 5),
+        ];
+        let joint = [
+            (true, 2),
+            (true, 2),
+            (true, 0),
+            (true, 12),
+            (true, 12),
+            (true, 4),
+        ];
+        let rows = |pieces: f64| {
+            read(&[
+                [pieces, 4., 5., 0.],
+                [2., 0., 6., 0.],
+                [4., 0., 6., 0.],
+                [8., 5., 5., 0.],
+            ])
+        };
+        assert_eq!(build(&joint, &rows(6.)), build(&own, &rows(1.)));
     }
 
     /// The row of a Slice's pieces that stand where operand `first` does.
