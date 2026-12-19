@@ -82,34 +82,41 @@ export function closingAgain(told: SlicedExport): SlicedExport | null {
   for (const [id, number] of told.parts) if (told.open.includes(number)) closing.add(id);
   return { ...slicedExport(), closing };
 }
-/** What the export line adds for sliced pieces written together (nothing where there are none). */
-export function slicedExportNote(told: SlicedExport | undefined): string {
+/** What the export line adds for sliced pieces written together (nothing where there are none). `part`: the warnings
+ * alone, or what was written alone (main-files.ts puts what was meshed coarser and what may come out softened between
+ * them), or both. */
+export function slicedExportNote(told: SlicedExport | undefined, part: 'warnings' | 'written' | 'all' = 'all'): string {
   if (!told) return '';
   const names = (numbers: number[] | undefined) => (numbers ?? []).map(number => told.names?.get(number) ?? `piece ${number}`);
-  const listed = (pieces: string[]) => pieces.length > 1 ? `${pieces.slice(0, -1).join(', ')} and ${pieces[pieces.length - 1]}` : pieces[0];
+  const listed = (pieces: string[], and = 'and') => pieces.length > 1 ? `${pieces.slice(0, -1).join(', ')} ${and} ${pieces[pieces.length - 1]}` : pieces[0];
   const lost = names(told.lost), named = listed(lost);
+  const near = names(told.near?.filter(number => !told.lost?.includes(number))), nearNamed = listed(near);
   // What exporting such a piece by itself gives: a file of it alone, meshed without the other pieces' shapes, so where
   // it blends with another shape it can come out a little otherwise than in this file (each part's job here holds the
-  // whole form, and a fillet takes the largest Blend folded before it).
+  // whole form, and a fillet takes the largest Blend folded before it). Said once, after the last warning it is for,
+  // naming the pieces where two warnings ask it (the third review: it was said twice).
   const alone = (count: number) => `; for a file of ${count > 1 ? 'each' : 'it'} alone, select ${count > 1 ? 'each' : 'it'} and export it: it is meshed without the other pieces, so where it blends with another shape it can come out a little different; check it in Mesh Master`;
-  const near = names(told.near?.filter(number => !told.lost?.includes(number))), nearNamed = listed(near);
+  const both = lost.length && near.length, advice = (count: number) => both ? '' : alone(count);
+  const once = both ? `; for a file of ${listed([...lost, ...near], 'or')} alone, select it and export it: it is meshed without the other pieces, so where it blends with another shape it can come out a little different; check it in Mesh Master` : '';
   // (The solids written: a piece whose side of the cut holds nothing is left out of the file. Before the writer has
   // told, the pieces parted.)
   const solids = told.order?.length ?? told.solids;
   // What the owner must act on first, as the footer shows about 190 characters (the whole line on hover): a piece that
   // fails the print check, pieces that would not close, a cut that could not be followed, a piece a slicer may join to
   // another; then what was written; the search cut short last.
-  return `${
-    lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check in this file, though ${lost.length > 1 ? 'each passes' : 'it passes'} before being set apart at the cut${alone(lost.length)}` : ''}${
+  const warnings = `${
+    lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check in this file, though ${lost.length > 1 ? 'each passes' : 'it passes'} before being set apart at the cut${advice(lost.length)}` : ''}${
     // (Not "as one solid": the form as drawn can be open too, as under a Symmetry at the cut.)
     told.unclosed ? ` · Sliced pieces that would not close as separate solids are written as drawn, which may be open too` : ''}${
     told.whole ? ` · Sliced pieces whose cut could not be followed are written as one solid, as drawn` : ''}${
-    near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there${alone(near.length)}` : ''}${
+    near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there${advice(near.length)}${once}` : ''}`;
+  const written = `${
     solids > 1 ? ` · ${solids} sliced pieces written as ${solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
     told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}${
     told.instanced ? ` · Sliced pieces that an instance shows together are written as one solid, as drawn` : ''}${
     // (The search tries some orders, not all, bound or not: solids-apart.ts solidsInOrder.)
     told.stopped ? ' · The search for an order with fewer failing pieces was cut short, to save time' : ''}`;
+  return part === 'warnings' ? warnings : part === 'written' ? written : warnings + written;
 }
 
 /** What Mesh Master and the Hollower say when the pieces of a Slice are handed to them together (`count`: how many

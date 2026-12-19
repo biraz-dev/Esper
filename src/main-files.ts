@@ -280,11 +280,15 @@ export function createFiles(deps: FilesDeps) {
       // Thin shapes that were given fewer steps than they asked for, so that the form beside them could be exported at all.
       const softened = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).softened] : []).find(Boolean);
       // Finer where detailed: how much of the form it meshed finer, over every job of the export (rust/src/adaptive.rs).
-      // Said last, as it asks nothing of anyone: the sliced pieces' notes, which can, before it.
+      // Said last, as it asks nothing of anyone. First, as the footer shows about 190 characters, the sliced pieces'
+      // warnings, which ask most (the third review: a softened note before them pushed a failing piece out of view);
+      // then what was meshed coarser or may come out softened; then what was written.
       const finerNote = finerExportNote(told.refined);
-      status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${coarsened > 1
+      status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${
+        slicedExportNote(told, 'warnings')}${coarsened > 1
         ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
-          : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${softenedNote(softened, nameOf, sceneLength)}${slicedExportNote(told)}${finerNote}`;
+          : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${
+        softenedNote(softened, nameOf, sceneLength)}${slicedExportNote(told, 'written')}${finerNote}`;
     } catch (error) {
       status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
         : `Unable to export: ${error instanceof Error ? error.message : String(error)}`;
