@@ -13,7 +13,7 @@ import { exportedSTL, stlTriangles } from './slice-export-kit.mjs';
 
 const { sdfFormParts } = await load('sdf');
 const { sdfAssemblies, sdfShells, sdfScopeGroups, sdfPiecesApart, sdfScopeReaches, sdfAssemblyReaches } = await load('sdf-scope');
-const { sdfOperationCode } = await load('sdf');
+const { sdfOperationCode, sdfCutReach } = await load('sdf');
 const { scopedModifiers } = await load('sdf-deformation');
 const { resolveInstanceSources, instanceModels } = await load('instances');
 const { panelRefusal } = await load('panel-refusal');
@@ -76,7 +76,7 @@ export function bakery(objects) {
     beginEdit() {}, commitEdit() {}, shadingMaterial: () => new THREE.MeshBasicMaterial(), modelMaterial: () => new THREE.MeshBasicMaterial(),
     activeShading: 'white', getActiveShading: () => 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     sdfDisplayOn: () => false, volumeTextures: null, volumeSourcePositions: null, volumeDescriptor: null, volumeAsk: null, work: {},
-    sdf: { meshing: { resolution: 2, decimation: 0 } }, sdfWorker: runner, sdfScopeReaches, sdfAssemblyReaches, sdfOperationCode, scopedModifiers,
+    sdf: { meshing: { resolution: 2, decimation: 0 } }, sdfWorker: runner, sdfScopeReaches, sdfAssemblyReaches, sdfOperationCode, sdfCutReach, scopedModifiers,
     resolveInstanceSources, instanceModels, panelRefusal };
   const scope = new Function(...Object.keys(deps), `
     let selected = [];

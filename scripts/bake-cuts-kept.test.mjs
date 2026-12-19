@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
-import { sphere } from './slice-kit.mjs';
+import { group, sphere } from './slice-kit.mjs';
 import { enlarged } from './slice-export-kit.mjs';
 import { bakery, formAt } from './bake-kit.mjs';
 
@@ -12,13 +12,21 @@ import { bakery, formAt } from './bake-kit.mjs';
 // file); selecting the cutter and its knob together did the same before. Such a bake now does nothing, and says which:
 // the Bake SDF command at once, the Hollower as it opens (its bakes hide the form too). Mesh Master hides nothing.
 // A cutter cuts a shape there as a cut's reach is judged: by its scope (one beneath a shape cuts only that shape's
-// branch), then by boxes; one that keeps only what is inside it (Intersect) by its scope alone.
+// branch), then as far as the Blend the cut is made with, the larger of its own and the Blend of the shapes it cuts
+// (sdf.ts sdfCutReach): two balls exactly, other shapes by boxes, said then as "may also cut"; one that keeps only what
+// is inside it (Intersect), or that a mirror moves, by its scope. A hidden shape counts as a shown one (shown again, it
+// would be found with its cut gone), but not one in a bake's hidden originals, a copy put by.
 //
 // Wrong cures tried, each failing a test: no such refusal (as before); only the selected cutters judged, not those
 // beneath what is baked; boxes alone, not the cutter's scope; an Intersect cutter judged by its box; the Hollower not
-// asked; a hidden shape counted as cut.
+// asked; a cut's reach by the cutter's own Blend alone; the Blend folded over all the scene, not the form it cuts; no
+// room for the fillets of the shape cut; boxes alone, two balls not told exactly; every cut said as fact, or as fact
+// though a cutter that stays may cut there too; a hidden shape, or one isolated out of view, not counted; a bake's
+// hidden originals counted; the shapes summed up as the cutters are; a cutter a mirror moves judged by its box; the
+// shapes of a cutting group not counted as cutters.
 const { applyObjectVisibility } = await load('object-visibility');
 const { panelRefused } = await load('panel-refusal');
+const { createLocatorGeometry } = await load('locator');
 
 const at = (mesh, x, y) => { mesh.position.set(x, y, 0); mesh.updateMatrixWorld(); return mesh; };
 const ball = (name, x, y, radius, sdf = {}) => { const mesh = sphere(0, name, radius); Object.assign(mesh.userData.sdf, sdf); return at(mesh, x, y); };
@@ -64,7 +72,7 @@ test('Bake SDF of a cutter with a shape beneath it, which also cuts a ball not i
   assert.equal(bakes.refusal([cut, knob]), said, 'the cutter and its knob selected');
   // The Hollower, as it opens: its bakes hide the form too.
   await assert.rejects(bakes.collect([cut], true), error => {
-    assert.deepEqual(panelRefused(error), { message: 'Cut also cuts Ball, which is not in this form: the Hollower\'s bakes would hide it, and the cut would close.',
+    assert.deepEqual(panelRefused(error), { message: 'Cut also cuts Ball, which is not in this form: the Hollower\'s bakes would hide Cut, and the cut would close.',
       detail: 'Select Ball too, and open the Hollower again.' });
     return true;
   });
@@ -117,8 +125,150 @@ test('an Intersect cutter takes away all that lies outside it: one hidden by a b
   assert.equal(bakery(objects).refusal([keep]), 'Nothing changed: Keep also cuts Ball, which is not in the bake · Select Ball too, and bake again');
 });
 
-test('a hidden shape takes no part: a cut it would lose is no reason to refuse', () => {
-  const objects = reviewed(), ballShape = named(objects, 'Ball');
+
+// Shapes in millimetres as they stand: `kind` a shape's kind, `sdf` its settings.
+const made = (name, kind, x, y, sdf) => { const mesh = sphere(0, name, 1); mesh.userData.kind = kind; mesh.userData.sdf = sdf; return at(mesh, x, y); };
+/** How many of `points` changed side, inside to outside or outside to inside (nothing allowed for noise). */
+function flipped(objects, points, before) {
+  const after = formAt(objects, points);
+  let count = 0;
+  for (let i = 0; i < before.length; i++) if (before[i] < 0 !== after[i] < 0) count++;
+  return count;
+}
+/** Samples `step` apart over a box from `low` to `high`, off the grid's own steps. */
+function samples(low, high, step) {
+  const points = [];
+  for (let x = low[0]; x <= high[0]; x += step) for (let y = low[1]; y <= high[1]; y += step) for (let z = low[2]; z <= high[2]; z += step) points.push(x + .013, y + .021, z + .017);
+  return Float32Array.from(points);
+}
+
+// The review's scene: Ball (100 mm across) and Cut (a Subtract ball 50 mm across, Blend 0) cutting its right side are
+// selected; Other (80 mm across) stands to the right, its surface `gap` mm clear of Cut's; Ball and Other of Blend
+// `blend`. Far (Blend 10) stands well away, in a form of its own. `more`: other shapes, at 1/40 of their size.
+function reaching(blend, gap, more = []) {
+  const objects = scene([ball('Ball', 0, 0, 1.25), cutter('Cut', 1.25, 0, .625), ball('Other', (115 + gap) / 40, 0, 1), ball('Far', 0, 8, 1), ...more]);
+  for (const name of ['Ball', 'Other']) named(objects, name).userData.sdf.blend = blend;
+  return objects;
+}
+const baking = objects => ['Ball', 'Cut'].map(name => named(objects, name));
+
+test('a cut reaches as far as the Blend it is made with: a cutter of Blend 0 among shapes of Blend 10 mm bites a neighbour 8 mm clear of it', async () => {
+  // The mesher cuts with the larger of the cutter's Blend and the Blend its group folds, the largest of the shapes in
+  // the form it cuts (rust/src/sdf.rs scoped_group); Far, in a form of its own, takes no part in that.
+  const refused = [];
+  for (const blend of [10, 4, 0]) for (const gap of [.5, 2, 5, 8]) {
+    const objects = reaching(blend, gap), said = bakery(objects).refusal(baking(objects));
+    if (said === null) continue;
+    refused.push(`${blend}/${gap}`);
+    assert.equal(said, 'Nothing changed: Cut also cuts Other, which is not in the bake · Select Other too, and bake again', `Blend ${blend}, ${gap} mm clear`);
+  }
+  assert.equal(refused.join(' '), '10/0.5 10/2 10/5 10/8 4/0.5 4/2', 'refused (Blend / mm clear)');
+  // With Cap, a cutter not baked, biting Other where Cut reaches it, what Cut cuts there may be cut still: said so.
+  const capped = reaching(10, .5, [cutter('Cap', 2, 0, .25)]);
+  assert.equal(bakery(capped).refusal(baking(capped)), 'Nothing changed: Cut may also cut Other, which is not in the bake · Select Other too, and bake again');
+  // What the bake would do (the kit's bake goes ahead), on samples half a millimetre apart between Cut and Other: at
+  // Blend 10, 5 mm clear, part of Other's bite comes back; at Blend 4, 5 mm clear, the cut reaches 1 mm short of Other,
+  // and nothing changes there.
+  const points = samples([75, -20, -20], [100, 20, 20], .5);
+  for (const [blend, gives] of [[10, true], [4, false]]) {
+    const objects = reaching(blend, 5), before = formAt(objects, points);
+    await bakery(objects).bake(baking(objects));
+    const count = flipped(objects, points, before);
+    assert.equal(count > 0, gives, `Blend ${blend}, 5 mm clear: ${count} of ${points.length / 3} samples changed`);
+  }
+});
+
+test('boxes that meet where two balls do not: two balls are judged exactly, and the bake goes ahead with nothing changed', async () => {
+  // The review's scene, Blend 0 everywhere: Cut (a Subtract ball 30 mm across) at (40, 40) mm cuts Ball (100 mm across);
+  // Other (80 mm across) at (95, 0). Their boxes meet at a corner; the balls are 13 mm apart.
+  const objects = scene([ball('Ball', 0, 0, 1.25), cutter('Cut', 1, 1, .375), ball('Other', 2.375, 0, 1)]);
+  for (const object of objects) object.userData.sdf.blend = 0;
+  const chosen = baking(objects);
+  assert.equal(bakery(objects).refusal(chosen), null);
+  const points = grid(objects), before = formAt(objects, points);
+  await bakery(objects).bake(chosen);
+  assert.deepEqual(changed(objects, points, before), { lost: 0, added: 0 }, `of ${points.length / 3} samples`);
+});
+
+// A base 200 mm wide and 20 mm thick (its top at 10 mm) with Knob, a ball 16 mm across, standing on it; Shave, a
+// Subtract box 20 mm across of Blend 0, sunk 2 mm into the base's top, its box 0.5 mm farther from Knob's than the
+// Blend of 10 mm the two shapes have. Base and Shave are selected.
+function shaving() {
+  const base = made('Base', 'sdf-cube', 0, 0, { blend: 10, operation: 'union', width: 200, height: 20, depth: 200 });
+  const knob = made('Knob', 'sdf-sphere', 0, 18, { blend: 10, operation: 'union', radius: 8 });
+  const shave = made('Shave', 'sdf-cube', 28.5, 18, { blend: 0, operation: 'subtract', width: 20, height: 20, depth: 20 });
+  const objects = [base, knob, shave];
+  applyObjectVisibility(objects);
+  return { objects, chosen: [base, shave] };
+}
+
+test('a cut told only by boxes is said as one that may cut: Shave reaches the fillet between Base and Knob, though not Knob itself', async () => {
+  // Shave cuts with Blend 10 (its group's), which reaches 10 mm past it; the fillet where Knob meets Base lies within
+  // 10 mm of Knob. Boxes cannot say whether they meet, so the words do not say it as fact.
+  const { objects, chosen } = shaving(), bakes = bakery(objects);
+  assert.equal(bakes.refusal(chosen), 'Nothing changed: Shave may also cut Knob, which is not in the bake · Select Knob too, and bake again');
+  await assert.rejects(bakes.collect(chosen, true), error => {
+    assert.deepEqual(panelRefused(error), { message: 'Shave may also cut Knob, which is not in this form: the Hollower\'s bakes would hide Shave, and any cut there would close.',
+      detail: 'Select Knob too, and open the Hollower again.' });
+    return true;
+  });
+  // And it does: with Shave cutting Base alone, in a group with it (the form as the bake would leave it, without the
+  // bake's own noise), the fillet facing Shave changes, on samples a quarter of a millimetre apart outside Shave's box.
+  const points = samples([8, 10, -10], [18.4, 20, 10], .25), before = formAt(objects, points);
+  const kept = group('Kept', chosen), count = flipped([...objects, kept], points, before);
+  assert.ok(count > 0, `${count} of ${points.length / 3} samples changed`);
+});
+
+test('a hidden shape counts as a shown one: shown again, it would be found with its cut gone', async () => {
+  // The review's scene with Ball hidden by its owner, and Cut selected; the Hollower the same.
+  const objects = reviewed(), ballShape = named(objects, 'Ball'), cut = named(objects, 'Cut');
   ballShape.userData.hidden = true; applyObjectVisibility(objects);
-  assert.equal(bakery(objects).refusal([named(objects, 'Cut')]), null);
+  const bakes = bakery(objects);
+  assert.equal(bakes.refusal([cut]), 'Nothing changed: Cut also cuts Ball, which is hidden · Show Ball and select it too, and bake again');
+  await assert.rejects(bakes.collect([cut], true), error => {
+    assert.deepEqual(panelRefused(error), { message: 'Cut also cuts Ball, which is hidden: the Hollower\'s bakes would hide Cut, and the cut would close.',
+      detail: 'Show Ball and select it too, and open the Hollower again.' });
+    return true;
+  });
+  // With nothing selected everything shown is baked: showing Ball is enough.
+  assert.equal(bakes.refusal([]), 'Nothing changed: Cut also cuts Ball, which is hidden · Show Ball, and bake again');
+  // A shape isolated out of view counts too, beside one only left out.
+  const more = scene([ball('Ball', 0, 0, 1.25), cutter('Cut', 1.2, 0, .5), ball('Other', 2.4, 0, 1), cutter('Nick', -1.2, 0, .5), ball('Left', -2.4, 0, 1)]);
+  named(more, 'Other').userData.isolatedOut = true; applyObjectVisibility(more);
+  assert.equal(bakery(more).refusal(['Ball', 'Cut', 'Nick'].map(name => named(more, name))),
+    'Nothing changed: Cut and Nick also cut Left, which is not in the bake, and Other, which is isolated out of view · Show Other and select it and Left too, and bake again');
+});
+
+test('a shape in a bake\'s hidden originals takes no part: a copy put by, from which no cut is taken', async () => {
+  // Ball and Cut baked (their originals put by, hidden); Hole, which cuts where the original Ball stands, baked next
+  // with the baked ball.
+  const objects = scene([ball('Ball', 0, 0, 1.25), cutter('Cut', 1.2, 0, .5), cutter('Hole', -1.2, 0, .5)]);
+  const first = await bakery(objects).bake(baking(objects));
+  assert.equal(first.group.userData.bakeOriginals === true && first.group.userData.hidden === true, true, 'the originals put by');
+  assert.equal(bakery(objects).refusal([named(objects, 'Hole'), first.mesh]), null);
+});
+
+test('every shape left out is named, and the cutters summed up', () => {
+  // The review's scene: Ball and three cutters selected, each cutting a shape left out.
+  const objects = scene([ball('Ball', 0, 0, 1.25), cutter('Cut', 1.2, 0, .5), cutter('Nick', -1.2, 0, .5), cutter('Notch', 0, 1.2, .4),
+    ball('Other', 2.4, 0, 1), ball('Left', -2.4, 0, 1), ball('Top', 0, 2.4, .9)]);
+  assert.equal(bakery(objects).refusal(['Ball', 'Cut', 'Nick', 'Notch'].map(name => named(objects, name))),
+    'Nothing changed: Cut and 2 more also cut Other, Left and Top, which are not in the bake · Select them too, and bake again');
+});
+
+test('a cutter a mirror moves, and the shapes of a cutting group, are judged as the others: by their scope', () => {
+  // A Symmetry holds Ball, Cut and Other: Cut bites Ball's right side, and its mirror Other, which Cut's box is far from.
+  const mirror = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshBasicMaterial());
+  mirror.userData = { kind: 'symmetry', symmetrySize: 1, shading: 'white', parentId: null }; mirror.name = 'Mirror';
+  const mirrored = [made('Ball', 'sdf-sphere', 70, 0, { blend: 10, operation: 'union', radius: 50 }), made('Other', 'sdf-sphere', -70, 0, { blend: 10, operation: 'union', radius: 40 }),
+    made('Cut', 'sdf-sphere', 115, 0, { blend: 0, operation: 'subtract', radius: 20 })];
+  for (const mesh of mirrored) under(mesh, mirror);
+  const objects = [mirror, ...mirrored];
+  applyObjectVisibility(objects);
+  assert.equal(bakery(objects).refusal(baking(objects)), 'Nothing changed: Cut may also cut Other, which is not in the bake · Select Other too, and bake again');
+  // Bite, a null set to Subtract, holds P, which cuts Ball and Other: Ball and Bite selected.
+  const bite = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshBasicMaterial());
+  bite.userData = { kind: 'null', shading: 'white', parentId: null, sdf: { operation: 'subtract', blend: 0 } }; bite.name = 'Bite';
+  const grouped = scene([ball('Ball', 0, 0, 1.25), ball('Other', 2.4, 0, 1), bite, under(ball('P', 1.2, 0, .5), bite)]);
+  assert.equal(bakery(grouped).refusal([named(grouped, 'Ball'), bite]), 'Nothing changed: P may also cut Other, which is not in the bake · Select Other too, and bake again');
 });
