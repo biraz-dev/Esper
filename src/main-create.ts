@@ -187,7 +187,7 @@ export function createCreate(deps: CreateDeps) {
       selection.select(mesh);
       commitEdit();
       document.querySelector('#status')!.textContent = kind === 'lattice'
-        ? `Lattice${roots.length > 1 ? ' · Grouped with the selection under Lattice group: it bends its siblings' : ''} · Click or Shift-click points · W/E/R transforms selected points · Escape returns to the cage`
+        ? `Lattice${roots.length > 1 ? ' · Grouped with the selection under Lattice group: it bends its siblings' : ''} · Click or Shift-click points · W/E/R transforms selected points · Escape returns to the lattice`
         : kind === 'field' ? 'Field · Assign a transform in Options, then move/rotate/scale its influence sphere'
         : kind === 'radial' ? 'Radial · Children repeat around local Y · Count and radius are in Options'
         : kind === 'scatter' ? 'Scatter · Its children are the pieces · Pick the surface to cover in Options (or parent the Scatter to it)'

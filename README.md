@@ -1587,10 +1587,10 @@ handles, transforms, hierarchy, copies, undo/redo, and cancellation.
   lattice is saved as before, so older versions open it).
 - You can still drag a selected dot to move the selected points in the camera's
   view plane. **Escape** cancels an active point gesture; otherwise it clears
-  point selection and returns the transform tools to the whole cage. Reselecting
-  the lattice in the outliner also returns to cage transforms. **Q/W/E/R** and
+  point selection and returns the transform tools to the whole lattice. Reselecting
+  the lattice in the outliner also returns to lattice transforms. **Q/W/E/R** and
   the scale slider then transform its influence frame independently of the model,
-  about the cage's own pivot. Fixed lattice points cannot be deleted or parented;
+  about the lattice's own pivot. Fixed lattice points cannot be deleted or parented;
   exit point selection for those object operations. Point selection is retained
   through undo/redo, but creates no document edit by itself.
 - With multiple models selected (additive shapes, cutters, anything),

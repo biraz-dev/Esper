@@ -801,7 +801,7 @@ async function main() {
     paletteElement('lattice-hint').hidden = !(selected.length === 1 && selected[0].userData.kind === 'lattice');
     if (selected.length === 1 && selected[0].userData.kind === 'lattice') paletteElement('lattice-size').textContent = latticeDivisions(selected[0]).join('×');
     paletteElement('curve-hint').hidden = !(selected.length === 1 && isCurve(selected[0]));
-    paletteElement('lattice-selection').textContent = points.length ? `${points.length} point${points.length === 1 ? '' : 's'} selected` : 'Whole cage';
+    paletteElement('lattice-selection').textContent = points.length ? `${points.length} point${points.length === 1 ? '' : 's'} selected` : 'Whole lattice';
     // A Cage's points (cage-handles.ts): how many are chosen, and how many of those are pinned.
     const cage = selected.length === 1 && isCage(selected[0]);
     paletteElement('cage-hint').hidden = !cage;
