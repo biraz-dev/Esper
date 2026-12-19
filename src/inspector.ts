@@ -57,7 +57,7 @@ export function createInspector(options: Options) {
   const visibility = section('inspector-visibility');
   for (const id of ['hide-selection', 'show-selection', 'isolate-selection', 'show-all']) move(id, visibility);
   move('drop-to-floor', section('inspector-floor'));
-  for (const id of ['lattice-hint', 'curve-hint']) move(id, section('inspector-hints'));
+  for (const id of ['lattice-hint', 'cage-hint', 'curve-hint']) move(id, section('inspector-hints'));
   // Quality is a view preference, not a property of an ordinary selected mesh.
   const mesher = document.getElementById('sdf-mesher');
   if (mesher) document.querySelector('#view-quality')?.append(mesher);
@@ -77,6 +77,7 @@ export function createInspector(options: Options) {
     const selected = options.getSelected(), targets = options.getTargets();
     const point = targets[0];
     const pointKind = point?.userData.latticePoint !== undefined ? 'lattice points'
+      : point?.userData.cagePoint !== undefined ? 'cage points'
       : point?.userData.polygonPoint !== undefined ? 'contour points'
       : point?.userData.curvePoint !== undefined ? 'curve points' : '';
     const pivot = targets.some(target => target.userData.pivotOwner !== undefined);

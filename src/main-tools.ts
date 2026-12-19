@@ -14,6 +14,7 @@ import { createCylinderHandles } from './cylinder-handles';
 import { sourceGeometry, type createModifiers } from './modifiers';
 import { isCurve, type LatticeData, latticeCount, latticePoint, resizeLattice, updateModifierDisplay } from './modifier-objects';
 import { createLatticeHandles } from './lattice-handles';
+import { createCageHandles } from './cage-handles';
 import { createSelectionModes } from './selection-modes';
 import { installMatrixBar } from './matrix-bar';
 import { mergeWeightedSelection } from './selection-math';
@@ -70,6 +71,8 @@ export type ToolsDeps =
   setSelectionModes(value: ReturnType<typeof createSelectionModes> | null): void;
   getLatticeHandles(): ReturnType<typeof createLatticeHandles> | null;
   setLatticeHandles(value: ReturnType<typeof createLatticeHandles> | null): void;
+  getCageHandles(): ReturnType<typeof createCageHandles> | null;
+  setCageHandles(value: ReturnType<typeof createCageHandles> | null): void;
   beginTransform: () => void;
   endTransform: () => void;
   getCurveEditor(): ReturnType<typeof createCurveEditor> | null;
@@ -125,7 +128,7 @@ export function createMainTools(deps: ToolsDeps) {
   const {
     wasm, geometries, syncPalette, getCylinderControls, setCylinderControls, beginEdit, getHistory, editableCylinder, commitEdit, isInteracting,
     workplane, getCylinderHandles, setCylinderHandles, renderer, view, isSceneBusy, tools, placementActive, getSelectionModes, setSelectionModes,
-    getLatticeHandles, setLatticeHandles, getSelected, beginTransform, modifiers, selection, syncPaletteSoon, endTransform, visibleSelected,
+    getLatticeHandles, setLatticeHandles, getCageHandles, setCageHandles, getSelected, beginTransform, modifiers, selection, syncPaletteSoon, endTransform, visibleSelected,
     componentTargets, getCurveEditor, setCurveEditor, addCurve, getCurvePenMark, setCurvePenMark, gizmoSuspended, getProjectSession, outliner,
     removeObjects, report, getPolygonEditor, setPolygonEditor, getScreenCut, setScreenCut, addPolygon, invalidate, cuttingSDFs, objects,
     finishDrawing, getSurfaceDraw, setSurfaceDraw, hasActiveGesture, groupUnder, shadingMaterial, getActiveShading, registerObject, objectNumbers,
@@ -167,6 +170,13 @@ export function createMainTools(deps: ToolsDeps) {
     () => { const points = getLatticeHandles()?.targets ?? []; tools.setSelected(points.length ? points : visibleSelected()); syncPalette(); }));
 
   function syncComponentTools() { const points = componentTargets(); tools.setSelected(points.length ? points : visibleSelected()); syncPalette(); }
+  // A Cage's points (docs/cage-in-esper.md, section 4), as a Lattice's: shown while the one Cage is selected.
+  setCageHandles(createCageHandles({ canvas: renderer.domElement, getCamera: () => view.camera,
+    getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCage(getSelected()[0]) ? getSelected()[0] : null,
+    onStart: beginTransform, onChange: () => { modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); syncPaletteSoon(); },
+    onEnd: endTransform, setNavigation: view.setNavigationEnabled,
+    canEdit: () => !isSceneBusy() && !tools.interacting && !placementActive() && !getSelectionModes()?.interacting, isVisible: () => !workplane.placing,
+    onSelectionChange: syncComponentTools, onMoved: () => tools.sync() }));
   setCurveEditor(createCurveEditor({
     canvas: renderer.domElement, getCamera: () => view.camera,
     getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCurve(getSelected()[0]) ? getSelected()[0] : null,
@@ -518,6 +528,7 @@ export function createMainTools(deps: ToolsDeps) {
         object.updateWorldMatrix(true, false);
         return Array.from({ length: latticeCount(object) }, (_, i) => ({ id: String(i), position: latticePoint(object, i).applyMatrix4(object.matrixWorld) }));
       }
+      if (object && isCage(object)) return getCageHandles()!.candidates();
       if (object && isCurve(object)) return getCurveEditor()!.candidates();
       if (object?.userData.kind === 'sdf-polygon') return getPolygonEditor()!.candidates();
       // A shape drawn without a mesh is found by its own extent.
@@ -531,6 +542,10 @@ export function createMainTools(deps: ToolsDeps) {
         const current = getLatticeHandles()!.targets.map(point => ({ id: String(point.userData.latticePoint), weight: point.userData.selectionWeight ?? 1 }));
         const next = mergeWeightedSelection(current, hits, operation);
         getLatticeHandles()!.selectPoints(next.map(point => Number(point.id)), next.map(point => point.weight));
+      } else if (object && isCage(object)) {
+        const current = getCageHandles()!.targets.map(point => ({ id: String(point.userData.cagePoint), weight: point.userData.selectionWeight ?? 1 }));
+        const next = mergeWeightedSelection(current, hits, operation);
+        getCageHandles()!.selectPoints(next.map(point => Number(point.id)), next.map(point => point.weight));
       } else if (object && isCurve(object)) {
         const current = getCurveEditor()!.targets.map(point => ({ id: String(point.userData.curvePoint), weight: point.userData.selectionWeight ?? 1 }));
         const next = mergeWeightedSelection(current, hits, operation);
@@ -572,7 +587,8 @@ export function createMainTools(deps: ToolsDeps) {
     abandonDuplicate: duplicate => abandonDuplicate(duplicate as NonNullable<ReturnType<typeof duplicateForDrag>>) }));
   // Every number field takes arithmetic, units and relative changes.
   upgradeNumberInputs(document);
-  setObjectOptions(createOptions({ getSelected: () => getSelected(), getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => beginEdit(),
+  setObjectOptions(createOptions({ getSelected: () => getSelected(),
+    cagePointsOnSurface: { get: () => getCageHandles()?.onSurface ?? true, set: on => { getCageHandles()?.setOnSurface(on); invalidate(); } }, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => beginEdit(),
     onChange: (mesh, patch) => {
       if (mesh.userData.kind === 'radial') mesh.userData.radial = normalizeRadial({ ...mesh.userData.radial, ...patch });
       else if (mesh.userData.kind === 'scatter') mesh.userData.scatter = normalizeScatter({ ...mesh.userData.scatter, ...patch });
@@ -657,7 +673,7 @@ export function createMainTools(deps: ToolsDeps) {
       modifiers.update(); syncPalette();
     } }));
   setPivotEditor(createPivotEditor({ getSelected: visibleSelected,
-    canEdit: () => !isInteracting() && !placementActive() && !getLatticeHandles()?.targets.length && !getCurveEditor()?.targets.length && !getPolygonEditor()?.targets.length,
+    canEdit: () => !isInteracting() && !placementActive() && !getLatticeHandles()?.targets.length && !getCageHandles()?.targets.length && !getCurveEditor()?.targets.length && !getPolygonEditor()?.targets.length,
     onSelectionChange: () => { syncComponentTools(); if (getPivotEditor()?.editing && (tools.tool === 'select' || tools.tool === 'scale')) tools.setTool('translate'); },
     onStart: beginTransform, onEnd: endTransform, withGeometry: action => { void withCurrentGeometry('Center pivot', action, getSelected()); } }));
   setSnapping(createSnapping({ canvas: renderer.domElement, getCamera: () => view.camera,

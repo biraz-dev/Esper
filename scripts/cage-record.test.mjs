@@ -179,6 +179,25 @@ function standInPage() {
   return { element: found, restore() { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete globalThis[key]; else globalThis[key] = value; } };
 }
 
+test('the Options panel\'s Points on surface tick shows a Cage\'s points on its surface or as its control cage: a way of viewing, with no Undo step', () => {
+  const page = standInPage();
+  try {
+    let onSurface = true, selected = [newCageMesh(record(), material(), 'white')];
+    const steps = [];
+    const panel = createOptions({ getSelected: () => selected, onStart: () => steps.push('start'), onEnd: () => steps.push('end'),
+      onChange: () => steps.push('change'), isBusy: () => false, cagePointsOnSurface: { get: () => onSurface, set: on => { onSurface = on; } } });
+    const tick = page.element('#cage-points-on-surface');
+    panel.sync();
+    assert.deepEqual([tick.checked, tick.disabled], [true, false]);
+    tick.checked = false; tick.onchange();
+    assert.deepEqual([onSurface, tick.checked, steps.length], [false, false, 0]);
+    tick.checked = true; tick.onchange();
+    assert.deepEqual([onSurface, tick.checked, steps.length], [true, true, 0]);
+    selected = [ball()]; panel.sync();
+    assert.equal(tick.disabled, true, 'no Cage selected');
+  } finally { page.restore(); }
+});
+
 test('the Options panel shows a Cage\'s Junction blend in millimetres, while Cages alone are selected', () => {
   const page = standInPage();
   try {

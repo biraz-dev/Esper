@@ -39,7 +39,7 @@ function pickingPage() {
     createSelection: (all, canvas, camera, onSelect) => ({ select: value => onSelect(value ? Array.isArray(value) ? [...new Set(value)] : [value] : []) }),
     renderer: { domElement: {} }, view: { camera: {} }, display: {}, gpuDrawn: new Set(), raymarch: { picks: false }, meshlessModels: () => new Set(),
     workplane: { position: new THREE.Vector3(), orientation: new THREE.Quaternion(), cancel() {}, pick: () => false, hover() {}, placing: false },
-    isInteracting: () => false, finishDrawing() {}, isCurve: () => false, curveEditor: null, latticeHandles: null, polygonEditor: null, pivotEditor: null,
+    isInteracting: () => false, finishDrawing() {}, isCurve: () => false, curveEditor: null, latticeHandles: null, cageHandles: null, polygonEditor: null, pivotEditor: null,
     tools: { setSelected() {} }, syncPalette() {}, outliner: { sync() {} }, modifiers: { update() {} },
     // (What the page's files ask, src/box-presses.ts: whether a box holds the page.)
     document: { activeElement: null, querySelector: () => ({ textContent: '' }) }, boxHoldsPage: () => !!boxes.holding,
@@ -233,7 +233,7 @@ function openingPage() {
   let meshing = { resolution: 2, decimation: 0 };
   const position = new THREE.Vector3(), orientation = new THREE.Quaternion();
   const dependencies = {
-    THREE, createHistory, boardHistoryKey, boardHistoryMemory, NO_PINS, normalizePins, hasPins, pinsKey, boards: null,
+    THREE, createHistory, boardHistoryKey, boardHistoryMemory, NO_PINS, normalizePins, hasPins, pinsKey, boards: null, cageHandles: null,
     captureScene: () => ({ name: scene.name }), restoreScene: state => { scene.name = state.name; }, sceneHistoryKey: state => state.name,
     environment, settings: { setState: patch => { Object.assign(environment, patch); } },
     sdf: { get meshing() { return { ...meshing }; }, setMeshing: patch => { meshing = { ...meshing, ...patch }; }, whenIdle: async () => {} },

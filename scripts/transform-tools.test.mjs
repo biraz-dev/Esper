@@ -38,7 +38,7 @@ test('scale handles grow with the pointer\'s travel outward: calm, symmetric, ne
 });
 
 test('paint falloff blends component world positions without changing ordinary object transforms', () => {
-  for (const kind of ['latticePoint', 'curvePoint']) {
+  for (const kind of ['latticePoint', 'cagePoint', 'curvePoint']) {
     const point = new THREE.Mesh(); point.userData[kind] = 0; point.userData.selectionWeight = .25;
     point.position.set(1, 2, 3);
     const start = captureTransform(point);

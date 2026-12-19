@@ -330,6 +330,7 @@
       </div>
 
       <small id="lattice-hint" hidden>Lattice <span id="lattice-size">3×3×3</span> · <span id="lattice-selection">Whole cage</span> · Click / Shift-click points · W/E/R transforms selection · Escape returns to cage</small>
+      <small id="cage-hint" hidden>Cage · <span id="cage-selection">Whole cage</span> · Click / Shift-click points · W/E/R transforms selection · Escape returns to the whole cage</small>
       <small id="curve-hint" hidden>Bézier · Click / Shift-click knots or handles · W/E/R edits selection · Copy count is in Inspector · Escape returns to the curve</small>
     </div>
     <dialog id="rename-dialog" aria-labelledby="rename-title">

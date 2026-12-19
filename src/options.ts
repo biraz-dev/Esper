@@ -45,6 +45,9 @@ type Options = {
   assemblyReach?: (object: Mesh) => { group: string | null; shapes: number };
   /** For an SDF: the name of the subtracting group (assembly) it is part of, or null. */
   assemblyOf?: (object: Mesh) => string | null;
+  /** Points on surface (cage-handles.ts): a Cage's points shown on its surface (the default), or as its control cage.
+   * A way of viewing, the same for every Cage: neither undone nor saved. */
+  cagePointsOnSurface?: { get: () => boolean; set: (on: boolean) => void };
 };
 
 // Selection-specific modeling parameters, separate from object transforms.
@@ -162,6 +165,7 @@ export function createOptions(options: Options) {
         <div id="cage-options" class="option-fields" hidden>
           <h3>Cage</h3>
           <label title="Softens where the cage's own branches meet, as Blend softens where shapes meet. 0 keeps a hard edge.">Junction blend <input id="cage-junction-blend" type="number" min="0" max="${CAGE_BLEND_LIMIT * CAGE_MM_PER_UNIT}" step="any" data-quantity="length" aria-label="Cage junction blend"></label>
+          <label class="check" title="Shows the cage's points on its surface, where they are easiest to reach. Off, the control cage around the form, which reaches points buried inside it. A way of viewing: neither undone nor saved."><input id="cage-points-on-surface" type="checkbox" checked aria-label="Cage points on surface"> Points on surface</label>
         </div>
         <div id="sdf-primitive-options" class="option-fields" hidden>
           <h3>Shape</h3>
@@ -221,6 +225,7 @@ export function createOptions(options: Options) {
   const sdfBlend = panel.querySelector<HTMLInputElement>('#sdf-blend')!;
   const cageOptions = panel.querySelector<HTMLElement>('#cage-options')!;
   const junctionBlend = panel.querySelector<HTMLInputElement>('#cage-junction-blend')!;
+  const pointsOnSurface = panel.querySelector<HTMLInputElement>('#cage-points-on-surface')!;
   const sdfSlider = panel.querySelector<HTMLInputElement>('#sdf-blend-slider')!;
   const sdfOperationButtons = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-sdf-operation]'));
   const scopeHint = panel.querySelector<HTMLElement>('#sdf-scope-hint')!;
@@ -406,6 +411,7 @@ export function createOptions(options: Options) {
     options.onEnd(); sync();
   };
   junctionBlend.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); junctionBlend.blur(); } };
+  pointsOnSurface.onchange = () => { options.cagePointsOnSurface?.set(pointsOnSurface.checked); sync(); };
   sdfSlider.onblur = finishBlend;
   // Hard edge: a cutter set to Intersect keeps what is inside it with no
   // blend at the cut (src/sdf.ts, docs/hard-edge-cutter.md). One edit for
@@ -610,6 +616,9 @@ export function createOptions(options: Options) {
     const cages = cageTargets(), junction = cages.length ? junctionOf(cages[0]) : NaN;
     setProperty(cageOptions, 'hidden', !cages.length);
     setProperty(junctionBlend, 'disabled', options.isBusy() || !cages.length);
+    // (Asked of the Cage's points only while a Cage is selected: hidden, the tick shows nothing.)
+    if (cages.length) setProperty(pointsOnSurface, 'checked', options.cagePointsOnSurface?.get() ?? true);
+    setProperty(pointsOnSurface, 'disabled', !cages.length || !options.cagePointsOnSurface);
     if (cages.length && document.activeElement !== junctionBlend) {
       const mixed = cages.some(object => junctionOf(object) !== junction);
       setValue(junctionBlend, mixed || !Number.isFinite(junction) ? '' : String(junction));
