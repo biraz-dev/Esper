@@ -40,7 +40,7 @@ export PATH="$CARGO_HOME/bin:$PATH"
 ```sh
 npm run wasm         # Prepare both CPU Wasm kernels for the numerical tests, and the cage engine
 npm test             # Rust, actual Wasm kernels, and editor/history regression tests
-npm run test:cage    # The cage engine's Rust tests and the cage lab's own Node tests (needs Python 3)
+npm run test:cage    # The cage engine's Rust tests, the cage lab's own Node tests, and Esper's cage builds against the lab's (needs Python 3)
 npm run check        # TypeScript type checking
 npm run build        # Compile the Rust Wasm module, type-check, build into dist/
 npm run build:web    # Cacheable website build only
