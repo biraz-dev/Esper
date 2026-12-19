@@ -101,8 +101,8 @@ test('while it looks for a better order the guard asks at most two verdicts a so
   // Eight solids that fail as written wherever they are set back, and pass alone: every order loses seven. Without a
   // bound each was tried first in turn, and every solid after it judged again, set back anew: 64 verdicts, their count
   // growing with the square of the solids'. Now the order given is judged in full (14 verdicts) and the search asks 16
-  // more at most: then the order given is kept, its lost solids named as ever, and the guard says not every order was
-  // tried.
+  // more at most: then the order given is kept, its lost solids named as ever, and the line says the search was cut
+  // short (not that every order was not tried: the search tries only some, bound or not; the review of 19 December).
   // (Seen failing on the wrong cures: the bound counted from the first verdict, so the order given is not judged in
   // full; the order being tried when the verdicts ran out kept, half placed; the search stopped without saying so.)
   const eight = Array.from({ length: 8 }, (_, n) => new Float32Array([n + 1, 0, 0, 0, 1, 0, 0, 0, 1]));
@@ -117,8 +117,8 @@ test('while it looks for a better order the guard asks at most two verdicts a so
   assert.deepEqual([kept.order.join(' '), kept.lost.join(' ')], ['0 1 2 3 4 5 6 7', '1 2 3 4 5 6 7'], 'the order given, its lost solids named');
   // The export line says so, and only then.
   const told = { ...slicedExport(), order: [1, 2], lost: [2] };
-  assert.match(slicedExportNote({ ...told, stopped: true }), / · Not every order of the sliced pieces was tried, as that would take too long$/);
-  assert.doesNotMatch(slicedExportNote(told), /Not every order/);
+  assert.match(slicedExportNote({ ...told, stopped: true }), / · The search for an order with fewer failing pieces was cut short, to save time$/);
+  assert.doesNotMatch(slicedExportNote(told), /search|order/);
   // (A search that ends before the verdicts run out says nothing: the tests above, and slice-solids-order.test.mjs.)
   assert.equal('stopped' in solidsInOrder(solids.slice(0, 3), () => true, setBack), false);
 });

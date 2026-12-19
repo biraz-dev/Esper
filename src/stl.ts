@@ -153,7 +153,7 @@ export function writeSTL(surfaces: STLSurface[], memoryLimitMB = 128, written?: 
       written.order = kept.order.map(k => solids[k].number);
       written.lost = kept.lost.map(k => solids[k].number); written.near = kept.near.map(k => solids[k].number);
       written.open = solids.flatMap(({ number }, k) => isClosed(alone[k]) ? [] : [number]);
-      // (Not every order was tried: the verdicts ran out, solidsInOrder.)
+      // (The search for a better order was cut short: the verdicts ran out, solidsInOrder.)
       if (kept.stopped) written.stopped = true;
     }
   } else files.push(writeTogether(surfaces, memoryLimitMB));

@@ -24,7 +24,7 @@ import { meshMasterPasses } from './master-verdict';
 export const SOLIDS_NEAR = .005, SOLIDS_BACK = .01;
 /** How many of Mesh Master's verdicts the order guard asks for each solid while it looks for a better order than the
  * one given (solidsInOrder): past them it keeps the best order it has found, its lost solids named as ever, and says
- * that not every order was tried. Eight solids whose set-backs all failed asked 64 verdicts without it (each tried
+ * the search was cut short (it tries some orders, not all, bound or not: each lost solid first in turn, round by round). Eight solids whose set-backs all failed asked 64 verdicts without it (each tried
  * first in turn, and every solid after it judged again): their count grew with the square of the solids'. */
 export const ORDER_VERDICTS = 2;
 
@@ -319,8 +319,8 @@ export function setSolidApart(earlier: readonly Float32Array[], triangles: Float
  * the solids Mesh Master passes alone and fails as written, or whose set-back
  * turned triangles over; `near`, those that keep a corner within SOLIDS_NEAR
  * of a solid before them (a slicer may join them there); in the order kept;
- * `stopped`, that the verdicts ran out (ORDER_VERDICTS) before every order
- * worth trying was tried. */
+ * `stopped`, that the verdicts ran out (ORDER_VERDICTS) before the search
+ * for an order with fewer lost solids was done. */
 export type SolidsInOrder = { order: number[]; placed: Float32Array[]; moved: boolean[]; lost: number[]; near: number[]; stopped?: boolean };
 
 // The bits of a list of numbers, folded: placements of one solid told apart without keeping each.
