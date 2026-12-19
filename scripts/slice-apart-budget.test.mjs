@@ -206,6 +206,23 @@ test('refused, a form sliced across that was too full before is told what any fo
   assert.throws(() => sdfScopeEncode(shells), error => error.message === refusal(25, ANY_FORM));
 });
 
+// A cutter whose group holds no shape of the form (an empty group's, or one about shapes of another form) costs the
+// form a bit of its own ("nobody"'s), and the refusal counts it: "(this one has 24)" under "At most 24" was told
+// before, and a form too full before its Slice by that bit was told the Slice made them too many (the review of 19
+// December). Wrong cures tried, each failing: the bit counted in the words only, or in the Slice's judgement only.
+test('a cutter of an empty group costs a bit: counted in what the refusal says, and in whether a Slice made too many', () => {
+  const form = inner => ['A', 'B'].flatMap(piece => [cutter(piece),
+    ...Array.from({ length: inner }, (_, i) => [{ groups: [`sliced 1 in the scene from A`, piece, `${piece}${i}`], operator: false }, cutter(`${piece}${i}`)]).flat()]);
+  // One piece alone: 23 groups of its own and its cutter's, 24, fits; with the empty group's cutter too, 25.
+  const lone = form(23).filter(entry => !(entry.groups[0] === 'B' || /^B\d/.test(entry.groups[0]) || entry.groups[1] === 'B'));
+  assert.doesNotThrow(() => sdfScopeEncode(lone));
+  assert.throws(() => sdfScopeEncode([...lone, cutter('Empty')]), error => error.message === refusal(25, ANY_FORM));
+  // Both pieces with it: one piece gone, still 25: what helps any form.
+  assert.throws(() => sdfScopeEncode([...form(23), cutter('Empty')]), error => error.message === refusal(49, ANY_FORM));
+  // With 22 groups in each piece, one piece gone leaves 24 with it: the Slice made them too many.
+  assert.throws(() => sdfScopeEncode([...form(22), cutter('Empty')]), error => error.message === refusal(47, SLICE_MADE));
+});
+
 test('what the refusal tells: a Slice of one selected piece copies that piece alone; a Slice across everything copies every group', () => {
   const across = slicedBall(2), one = slicedBall(2);
   slice(pages.get(across), [], LINES[2]);

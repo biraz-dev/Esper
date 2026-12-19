@@ -409,16 +409,17 @@ export function sdfScopeEncode(entries: { groups?: readonly string[]; operator: 
   // Whether a Slice is what made too many: the form would fit with any one piece of a set gone (moved away, a form of
   // its own; or the Slice undone): its groups, and the set's own bit where two pieces were all it had. Otherwise
   // what helps any form helps this one, as where it was too full before its Slice. (Of the groups refusal only: the
-  // rows Rust reads are another count.)
+  // rows Rust reads are another count.) The bit of the cutters whose group holds no shape here (`nobody`) stays.
   const doubled = () => !!sliced && sliced.sets.some(set => {
     const shapes = paths.filter((_, at) => !entries[at].operator), pieces = [...sliced.members.get(set)!];
     const within = (piece: string) => used.filter(id => shapes.every(path => !path?.includes(id) || (path.includes(piece) && path.indexOf(piece) <= path.indexOf(id)))).length;
-    return used.length - (pieces.length === 2 && used.includes(set) ? 1 : 0) - Math.min(...pieces.map(within)) <= MAX_SDF_SCOPES;
+    return count - (pieces.length === 2 && used.includes(set) ? 1 : 0) - Math.min(...pieces.map(within)) <= MAX_SDF_SCOPES;
   });
   const used = groups.filter(id => depth.has(id))
     .sort((a, b) => depth.get(a)! - depth.get(b)! || collator.compare(a, b));
-  const nobody = used.length < groups.length ? 2 ** used.length : 0;
-  if (used.length + (nobody ? 1 : 0) > MAX_SDF_SCOPES) throw refuse(used.length, doubled());
+  // (Those cutters' bit is one more, and counted as such: an empty group's cutter, say, adds one.)
+  const nobody = used.length < groups.length ? 2 ** used.length : 0, count = used.length + (nobody ? 1 : 0);
+  if (count > MAX_SDF_SCOPES) throw refuse(count, doubled());
   const bits = new Map(used.map((id, i) => [id, 2 ** i]));
   const masks = entries.map((entry, at) => entry.operator
     ? entry.groups?.length ? bits.get(entry.groups[0]) ?? nobody : 0
