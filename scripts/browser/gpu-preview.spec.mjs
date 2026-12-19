@@ -1,7 +1,7 @@
 import { clickControl, revealControl, closeWorkspaceSheets, selectControl } from './workspace-actions.mjs';
 import { test as base, expect } from '@playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { binarySTL, boxTriangles, icosphereTriangles, torusTriangles } from '../volume-experiment-fixtures.mjs';
+import { binarySTL, boxTriangles, icosphereTriangles, stlTriangles, torusTriangles } from '../volume-experiment-fixtures.mjs';
 import { sculptSTL } from '../sculpt-fixture.mjs';
 import { asFirstOpened } from '../../playwright.config.mjs';
 
@@ -1680,6 +1680,172 @@ for (const [name, bend] of Object.entries(bends)) {
       expect(await previews(page), 'still drawn on the GPU').toBe('1');
       await expect(page.locator('#status')).not.toContainText('drawn as meshes for this session');
     }
+  });
+}
+});
+
+// The distance from a point to a surface given as triangles (nine numbers each, as stlTriangles gives them), less
+// than nothing inside it (told by the face of the nearest triangle: an export's faces look outwards).
+function surfaceDistance(triangles, [px, py, pz]) {
+  let nearest = Infinity, side = 1;
+  const gap = (p, a, b, c) => { const low = Math.min(a, b, c), high = Math.max(a, b, c); return p < low ? low - p : p > high ? p - high : 0; };
+  for (let i = 0; i < triangles.length; i += 9) {
+    const t = triangles, gx = gap(px, t[i], t[i + 3], t[i + 6]), gy = gap(py, t[i + 1], t[i + 4], t[i + 7]), gz = gap(pz, t[i + 2], t[i + 5], t[i + 8]);
+    // (Not a triangle whose box lies farther off than the nearest so far.)
+    if (gx * gx + gy * gy + gz * gz >= nearest) continue;
+    // Its point nearest p, a + u ab + v ac, by the region p lies in (Ericson, Real-Time Collision Detection, 5.1.5).
+    const abx = t[i + 3] - t[i], aby = t[i + 4] - t[i + 1], abz = t[i + 5] - t[i + 2];
+    const acx = t[i + 6] - t[i], acy = t[i + 7] - t[i + 1], acz = t[i + 8] - t[i + 2];
+    const apx = px - t[i], apy = py - t[i + 1], apz = pz - t[i + 2];
+    const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+    const abab = abx * abx + aby * aby + abz * abz, abac = abx * acx + aby * acy + abz * acz, acac = acx * acx + acy * acy + acz * acz;
+    const d3 = d1 - abab, d4 = d2 - abac, d5 = d1 - abac, d6 = d2 - acac;
+    const va = d3 * d6 - d5 * d4, vb = d5 * d2 - d1 * d6, vc = d1 * d4 - d3 * d2;
+    let u = 0, v = 0;
+    if (d1 <= 0 && d2 <= 0) { u = 0; v = 0; }
+    else if (d3 >= 0 && d4 <= d3) { u = 1; v = 0; }
+    else if (vc <= 0 && d1 >= 0 && d3 <= 0) { u = d1 / (d1 - d3); v = 0; }
+    else if (d6 >= 0 && d5 <= d6) { u = 0; v = 1; }
+    else if (vb <= 0 && d2 >= 0 && d6 <= 0) { u = 0; v = d2 / (d2 - d6); }
+    else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { v = (d4 - d3) / (d4 - d3 + d5 - d6); u = 1 - v; }
+    else { u = vb / (va + vb + vc); v = vc / (va + vb + vc); }
+    const qx = abx * u + acx * v - apx, qy = aby * u + acy * v - apy, qz = abz * u + acz * v - apz, squared = qx * qx + qy * qy + qz * qz;
+    if (squared < nearest) {
+      nearest = squared;
+      side = (aby * acz - abz * acy) * apx + (abz * acx - abx * acz) * apy + (abx * acy - aby * acx) * apz < 0 ? -1 : 1;
+    }
+  }
+  return side * Math.sqrt(nearest);
+}
+
+// A ball sliced in place inside a group that a Field or a Lattice bends, drawn by the GPU: the group's program closes
+// each piece into the pieces with no blend (a step 6, rust/src/sdf.rs preview_program; docs/slice-pieces-apart.md).
+// The shader that stands in for a bent group's own program runs that step in a variant of its own (sdf-raymarch.ts
+// INTERPRETER_APART; ?sdf-compiled=off keeps it), the plain one being at the edge of what software WebGL compiles
+// (the test above), and the group's own program in its own code. Drawn by each as the
+// owner works, bent and whole, then sliced, on the small view of the test above (for its reasons): the graphics
+// context is never lost, the form is drawn on the GPU by a program for a Slice's pieces (not as meshes), and there
+// is no welt at the cut. A click picks the surface where the GPU draws it (sdf-raymarch.ts pick: where the display's
+// ray meets it). Clicks just either side of the cut, and well away from it, are measured against the mesher's
+// surface of the ball before the Slice (its STL export), and lie as near it at the cut as away from it: in place,
+// the two pieces are that ball, exactly, outside it. Two that blended into each other would stand out by a quarter
+// of their Blend along the cut (1.5 mm, a new ball's Blend being 6), as far for a millimetre and a half either side.
+const slicedBends = {
+  // (A push and a stretch upwards: they keep each point's x and z, so the cut drawn upright in the front view stays
+  // there, upright.)
+  Field: async page => {
+    await clickControl(page, '#add-field'); await idle(page); await edit(page, 'field-ty', 8.75); await edit(page, 'field-sy', 1.25);
+  },
+  // (Its top middle lifted, as in the scenes above: its points move only up or down.)
+  Lattice: async page => { await clickControl(page, '#add-lattice'); await idle(page); await liftLattice(page, 40); },
+};
+test.describe(() => {
+test.use({ viewport: { width: 1024, height: 768 }, deviceScaleFactor: .25 });
+for (const [name, bend] of Object.entries(slicedBends)) for (const compiled of [false, true]) {
+  comparison(`a ball sliced in place in a group a ${name} bends is drawn on the GPU by ${compiled ? 'its own program' : 'the shader that stands in'}, keeping its graphics context, with no welt at the cut`, async ({ page }) => {
+    // (Each wait ends half a minute before the test's own limit at the latest, as in the test above.)
+    test.setTimeout(420_000);
+    const end = Date.now() + 390_000, within = most => Math.max(1_000, Math.min(most, end - Date.now()));
+    await page.addInitScript(() => {
+      window.esperContextLost = 0; window.esperPrograms = []; window.esperReads = [];
+      document.addEventListener('webglcontextlost', () => window.esperContextLost++, true);
+      const proto = WebGL2RenderingContext.prototype, linked = new Map(), { linkProgram, useProgram, readPixels } = proto;
+      // The display's programs, as each is first drawn: its size, whether bent, whether it closes the pieces of a
+      // Slice (JUST_INSIDE is in that step alone), whether a group's own; and how long that first draw took.
+      proto.linkProgram = function (program) {
+        const source = (this.getAttachedShaders(program) ?? []).map(shader => this.getShaderSource(shader)).join('\n');
+        if (source.includes('#define ESPER_SDF_DISPLAY')) {
+          linked.set(program, { length: source.length, lines: source.split('\n').length, bent: source.includes('#define WARPED'),
+            apart: source.includes('-1.17549435e-38'), own: source.includes('#define ESPER_SDF_COMPILED') });
+        }
+        return linkProgram.call(this, program);
+      };
+      proto.useProgram = function (program) {
+        const record = linked.get(program);
+        if (record && record.took === undefined) {
+          record.took = null; window.esperPrograms.push(record);
+          const at = performance.now(); requestAnimationFrame(() => { record.took = Math.round(performance.now() - at); });
+        }
+        return useProgram.call(this, program);
+      };
+      // (A pick reads back one pixel of floats, twice: first where the ray met the surface, and whose surface it is.)
+      proto.readPixels = function (...input) {
+        const done = readPixels.apply(this, input), [, , width, height, , , pixels] = input;
+        if (width === 1 && height === 1 && pixels instanceof Float32Array) window.esperReads.push([...pixels.subarray(0, 4)]);
+        return done;
+      };
+    });
+    const view = page.locator('#viewport');
+    // (A lost context stands the display down: the shapes are drawn as meshes, main.ts standDown.)
+    const drawn = async () => await page.evaluate(() => window.esperContextLost) ? 'its graphics context lost' : previews(page);
+    const by = () => view.getAttribute('data-gpu-compiled'), program = compiled ? 'by its own program' : 'by the shader that stands in';
+    await start(page, false, compiled ? '' : '?sdf-compiled=off');
+    await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+    await key(page, 'g');
+    await bend(page);
+    // Seen from the front (no perspective), framed on the ball, the guides hidden (Form only: a click finds the form
+    // alone), nothing selected.
+    await row(page, 'SDF Sphere 1').click(); await idle(page);
+    await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click'); await key(page, 'f'); await key(page, 'h');
+    let box = await canvas(page).boundingBox();
+    await page.mouse.click(box.x + box.width - 200, box.y + box.height - 120); await idle(page);
+    await pure(page, true);
+    await expect.poll(drawn, { timeout: within(120_000), message: 'drawn bent on the GPU' }).toBe('1');
+    await expect.poll(by, { timeout: within(120_000), message: program }).toBe(compiled ? '1' : '0');
+    // The mesher's surface of the ball, bent and whole.
+    const pending = page.waitForEvent('download', { timeout: within(120_000) }); await clickControl(page, '#export-stl');
+    const whole = stlTriangles(await readFile(await (await pending).path())); await idle(page);
+    // Sliced upright, a little right of its middle.
+    box = await canvas(page).boundingBox();
+    const x = box.x + box.width / 2 + 30, y = box.y + box.height / 2;
+    await clickControl(page, '#screen-cut-slice'); await clickControl(page, '#screen-cut');
+    await page.mouse.move(x, y - 250); await page.mouse.down(); await page.mouse.move(x, y + 250, { steps: 6 }); await page.mouse.up(); await idle(page);
+    await expect(page.locator('#status')).toContainText('SDF Sphere 1 is two pieces now');
+    // Drawn sliced, by a program for the pieces of a Slice (its first frame done).
+    const apart = () => page.evaluate(own => window.esperPrograms.some(record => record.bent && record.apart && record.own === own && record.took !== null), compiled);
+    await expect.poll(apart, { timeout: within(240_000), message: `drawn ${program}, bent, for the pieces of a Slice` }).toBe(true);
+    await idle(page);
+    console.log(test.info().title, JSON.stringify(await page.evaluate(() => window.esperPrograms)));
+    await expect.poll(drawn, { timeout: within(120_000), message: 'drawn sliced on the GPU' }).toBe('1');
+    await expect.poll(by, { timeout: within(120_000), message: program }).toBe(compiled ? '1' : '0');
+    // Clicks in a row 40 px above the middle and in one below it, either side of the cut: 2 and 6 px from it (well
+    // within a blend's reach there) and 64 px (beyond it). The GPU decides each, one piece on each side of the cut.
+    // (A pick waits for all the GPU has been given, so a context lost drawing the pieces is lost by the first click's
+    // end, if not before: the software renderer's first frame with a new shader is not waited for.)
+    const picks = [];
+    for (const dy of [-40, 40]) for (const dx of [-64, -6, -2, 2, 6, 64]) {
+      await page.evaluate(() => { window.esperReads = []; });
+      await page.mouse.click(x + dx, y + dy);
+      await expect.poll(() => page.evaluate(() => window.esperReads.length), { timeout: within(30_000), message: 'a click picks from what the GPU draws' }).toBeGreaterThanOrEqual(2);
+      await idle(page);
+      expect(await page.evaluate(() => window.esperContextLost), 'drawn sliced, its graphics context kept').toBe(0);
+      expect(await canvas(page).getAttribute('data-pick'), `a click ${dx} px from the cut, decided by the GPU`).toBe('gpu');
+      const [[px, py, pz, code]] = (await page.evaluate(() => window.esperReads)).slice(-2);
+      picks.push({ dx, dy, point: [px, py, pz], code });
+    }
+    // (Where the cut lies: midway between the clicks 2 px either side of it.)
+    const cut = picks.filter(pick => Math.abs(pick.dx) === 2).reduce((sum, pick) => sum + pick.point[0], 0) / 4;
+    for (const pick of picks) Object.assign(pick, { fromCut: pick.point[0] - cut, off: surfaceDistance(whole, pick.point) });
+    const near = picks.filter(pick => Math.abs(pick.dx) <= 6), far = picks.filter(pick => Math.abs(pick.dx) > 6);
+    const most = (list, what) => Math.max(...list.map(pick => Math.abs(pick[what])));
+    const pixels = await canvas(page).evaluate(element => `${element.width}x${element.height}`);
+    console.log(test.info().title, pixels, JSON.stringify(picks.map(({ dx, dy, code, fromCut, off }) => ({ dx, dy, code, fromCut: +fromCut.toFixed(3), off: +off.toFixed(3) }))));
+    expect(most(near, 'fromCut'), 'the clicks at the cut lie within a millimetre and a half of it').toBeLessThan(1.5);
+    expect(Math.min(...far.map(pick => Math.abs(pick.fromCut))), 'the others beyond the reach of its Blend, 6 mm').toBeGreaterThan(7);
+    expect(most(far, 'off'), 'away from the cut, the GPU draws the surface the mesher makes').toBeLessThan(.5);
+    expect(most(near, 'off'), 'no welt at the cut: there, as near the mesher\'s surface as away from it').toBeLessThan(most(far, 'off') + .25);
+    for (const side of [-1, 1]) expect(new Set(picks.filter(pick => Math.sign(pick.dx) === side).map(pick => pick.code)).size, 'one piece on each side of the cut').toBe(1);
+    expect(picks.find(pick => pick.dx === -2).code, 'and the other across it').not.toBe(picks.find(pick => pick.dx === 2).code);
+    // Turned, then at rest: still drawn on the GPU, the context never lost.
+    const facing = await page.locator('.view-cube-body').getAttribute('style'), from = { x: box.x + box.width * .3, y: box.y + box.height * .7 };
+    await page.keyboard.down('Alt'); await page.mouse.move(from.x, from.y); await page.mouse.down();
+    for (let i = 1; i <= 3; i++) await page.mouse.move(from.x + i * 32, from.y - i * 12, { steps: 1 });
+    await page.mouse.up(); await page.keyboard.up('Alt'); await idle(page);
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 2000))); await idle(page);
+    expect(await page.locator('.view-cube-body').getAttribute('style'), 'the view turned').not.toBe(facing);
+    expect(await page.evaluate(() => window.esperContextLost), 'the graphics context is never lost').toBe(0);
+    expect(await previews(page), 'still drawn on the GPU').toBe('1');
+    await expect(page.locator('#status')).not.toContainText('drawn as meshes for this session');
   });
 }
 });
