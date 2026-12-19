@@ -34,9 +34,9 @@ const vec4s = (array, count) => Array.from({ length: count }, (_, i) => ({ x: ar
 // `distance(i)`, and for a converted mesh how near its grid's box lies (in
 // its own units, 0 within the box): `bound(i)`. One whose box lies strictly
 // farther than the value and blend is left out (volumeSkips).
-// With the branch of the interpreter for groups that hold a Slice's pieces
-// (INTERPRETER_APART: step 6, a piece closing into the pieces with no blend),
-// which no other program reaches.
+// With the interpreter's changes for groups that hold a Slice's pieces
+// (INTERPRETER_APART: step 6, a piece closing into the pieces as a close does,
+// but with no blend), which no other program reaches.
 function interpret(program, steps, head, distance, bound = () => 0) {
   const skips = (i, value, k) => bound(i) * head[i].w > Math.max(value, 0) + k;
   const values = Array(DEPTH).fill(0), owners = Array(DEPTH).fill(0), blends = Array(DEPTH).fill(0), empty = Array(DEPTH).fill(false);
@@ -50,7 +50,7 @@ function interpret(program, steps, head, distance, bound = () => 0) {
       if (!empty[top] && head[i].x > 5.5 && skips(i, values[top], Math.max(blends[top], head[i].z))) { blends[top] = Math.max(blends[top], head[i].z); continue; }
       value = distance(i); owner = y; blend = head[i].z; folds = true;
     }
-    else if (x < 2.5) { const none = empty[top]; value = values[top]; owner = owners[top]; blend = blends[top]; top--; if (none) continue; folds = true; }
+    else if (x < 2.5 || x > 5.5) { const none = empty[top]; value = values[top]; owner = owners[top]; blend = blends[top]; top--; if (none) continue; folds = true; }
     else if (x < 3.5) {
       const i = Math.trunc(y + 0.5);
       operation = z;
@@ -58,25 +58,13 @@ function interpret(program, steps, head, distance, bound = () => 0) {
       if (!empty[top] && subtracts && head[i].x > 5.5 && skips(i, -values[top], Math.max(operation > 2.5 ? 0 : Math.max(blends[top], head[i].z), w))) continue;
       value = distance(i); own = head[i].z; rim = w; folds = false;
     }
-    else if (x > 5.5) {
-      const none = empty[top];
-      value = values[top]; owner = owners[top]; blend = blends[top]; top--;
-      if (none) continue;
-      if (empty[top]) { values[top] = value; owners[top] = owner; blends[top] = blend; empty[top] = false; }
-      else {
-        if (values[top] === 0 && value === 0) values[top] = JUST_INSIDE;
-        else if (value < values[top]) { values[top] = value; owners[top] = owner; }
-        blends[top] = Math.max(blends[top], blend);
-      }
-      continue;
-    }
     else if (x > 4.5) { if (!empty[top]) values[top] = Math.max(values[top], -values[top] - w); continue; }
     else { const none = empty[top]; value = values[top]; top--; if (none) continue; operation = z; own = w; rim = y; folds = false; }
     if (folds) {
       if (empty[top]) { values[top] = value; owners[top] = owner; blends[top] = blend; empty[top] = false; }
       else {
-        const kk = Math.max(blends[top], blend), m = smoothMin(values[top], value, kk);
-        values[top] = m.x; blends[top] = kk; if (m.y < 0.5) owners[top] = owner;
+        const kk = Math.max(blends[top], blend), m = smoothMin(values[top], value, x > 5.5 ? 0 : kk);
+        values[top] = x > 5.5 && value === 0 && m.x === 0 && m.y > 0.5 ? JUST_INSIDE : m.x; blends[top] = kk; if (m.y < 0.5) owners[top] = owner;
       }
     } else if (!empty[top]) {
       const kk = operation > 2.5 ? 0 : Math.max(blends[top], own);
@@ -439,11 +427,18 @@ test('a form that holds a Slice\'s pieces draws with an interpreter of its own u
     const standIn = box.material;
     assert.notEqual(standIn, plain);
     assert.equal(standIn.defines.ESPER_SDF_COMPILED, undefined, 'an interpreter while it compiles');
-    assert.match(standIn.fragmentShader, /A piece of a Slice closes into the pieces with no blend/);
-    // But for that step it is the interpreter every group has.
-    const branch = standIn.fragmentShader.indexOf('} else if (instruction.x > 5.5) {'), after = standIn.fragmentShader.indexOf('} else if (instruction.x > 4.5) {');
-    assert.ok(branch > 0 && after > branch);
-    assert.equal(standIn.fragmentShader.slice(0, branch) + standIn.fragmentShader.slice(after), text);
+    assert.match(standIn.fragmentShader, /closes into the pieces with no blend/);
+    // But for that step it is the interpreter every group has, with no block of its own (a bent group's shader holds
+    // the interpreter wherever it reads the field, and a block of its own lost the software renderer its graphics
+    // context: gpu-preview.spec.mjs). The close takes the step too, and for it alone its fold has no blend and is just
+    // inside where both read exactly nothing. Those three put back, and the line that says so taken out, it is the
+    // plain interpreter to the letter.
+    const back = standIn.fragmentShader
+      .replace('\n        // (Or 6: a piece of a Slice closes into the pieces with no blend.)', '')
+      .replace('instruction.x < 2.5 || instruction.x > 5.5)', 'instruction.x < 2.5)')
+      .replace('smoothMin(values[top], value, instruction.x > 5.5 ? 0.0 : k)', 'smoothMin(values[top], value, k)')
+      .replace(`values[top] = instruction.x > 5.5 && value == 0.0 && m.x == 0.0 && m.y > 0.5 ? ${JUST_INSIDE} : m.x;`, 'values[top] = m.x;');
+    assert.equal(back, text);
     // Compiled, it draws with its own program.
     stand.ready = true;
     await new Promise(resolve => setTimeout(resolve, 80));
