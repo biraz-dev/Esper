@@ -55,7 +55,9 @@ export const AFTER = ['in place', 'in place', 'in place', 'a hair', 'far', 'hidd
  * (hidden in "… · originals" in its group, marked as a bake's, and a copy standing for it at the top of the Scene list:
  * the copy is the shape itself, not a converted mesh); 'hidden', the shape hidden by hand, and it and its copies shown
  * again after the Slice (where the Slice was let go ahead: the cutter misses it); 'hidden far', the same with the
- * shape moved off first, 8 to 20 across, where a Line's box may miss it (it reaches twice the form's diagonal). `whole()`: the scene with the
+ * shape moved off first, 8 to 20 across, where a Line's box may miss it (it reaches twice the form's diagonal);
+ * 'nested', a shape of the form put beneath another (a knob beneath a ball), whatever groups they are in (the Slice
+ * search breaks its rules in scenes 239 and 326 of these, as it did before the mends of 19 December: not looked into). `whole()`: the scene with the
  * first Slice undone as the note has it (the first piece's slice cutters moved far off, the other pieces taken out).
  */
 export function makeScene(seed, options = {}) {
@@ -124,7 +126,13 @@ export function makeScene(seed, options = {}) {
     }
     // (Only where asked: the scenes of the usual search take the same random numbers as ever.)
     let hiddenBefore = false;
-    const grouped = options.before && set ? shapes.filter(mesh => mesh.userData.parentId === set.uuid) : [];
+    const adding = options.before === 'nested' ? shapes.filter(mesh => mesh.userData.sdf.operation === 'union') : [];
+    if (adding.length > 1) {
+      const child = pick(adding), parent = pick(adding.filter(mesh => mesh !== child));
+      under(child, parent);
+      made.push(`${child.name} beneath ${parent.name}`);
+    }
+    const grouped = options.before && options.before !== 'nested' && set ? shapes.filter(mesh => mesh.userData.parentId === set.uuid) : [];
     if (grouped.length) {
       const chosen = pick(grouped);
       if (options.before === 'baked') {
