@@ -114,14 +114,15 @@ test('where no order keeps every piece that passes alone passing, the order give
   assert.deepEqual(both.told.lost, [2]);
   const name = both.told.names.get(2);
   assert.ok(objects.some(object => object.name === name && typeof object.userData.sliceId === 'string'), `the piece is named as the Scene list names it (${name})`);
-  assert.equal(slicedExportNote(both.told), ` · 4 sliced pieces written as 4 separate solids, set 0.01 mm apart at the cut · ${name} fails Mesh Master's print check in this file, though it passes before being set apart at the cut; for a file of it alone, select it and export it: it is meshed without the other pieces, so where it blends with another shape it can come out a little different; check it in Mesh Master`);
+  // (What the owner must act on first: scripts/export-line-order.test.mjs.)
+  assert.equal(slicedExportNote(both.told), ` · ${name} fails Mesh Master's print check in this file, though it passes before being set apart at the cut; for a file of it alone, select it and export it: it is meshed without the other pieces, so where it blends with another shape it can come out a little different; check it in Mesh Master · 4 sliced pieces written as 4 separate solids, set 0.01 mm apart at the cut`);
   // The file is the one written with no guard: the order given is kept on a tie.
   assert.equal(hash(both.stl), PINS[770]);
 });
 
 test('the export line names every piece still lost', () => {
   assert.equal(slicedExportNote({ solids: 4, joined: 0, parts: new Map(), names: new Map([[2, 'Pot · other side'], [4, 'Lid']]), lost: [2, 4] }),
-    ' · 4 sliced pieces written as 4 separate solids, set 0.01 mm apart at the cut · Pot · other side and Lid fail Mesh Master\'s print check in this file, though each passes before being set apart at the cut; for a file of each alone, select each and export it: it is meshed without the other pieces, so where it blends with another shape it can come out a little different; check it in Mesh Master');
+    ' · Pot · other side and Lid fail Mesh Master\'s print check in this file, though each passes before being set apart at the cut; for a file of each alone, select each and export it: it is meshed without the other pieces, so where it blends with another shape it can come out a little different; check it in Mesh Master · 4 sliced pieces written as 4 separate solids, set 0.01 mm apart at the cut');
 });
 
 const TOOLS = {
@@ -259,7 +260,7 @@ test('a placement that leaves corners near or turns triangles counts as lost how
   const stuck = solidsInOrder([a, b], () => true, (earlier, triangles) => ({ corners: 3, coincided: 1, moved: 1, farthest: .01, near: 1, turned: 0 }));
   assert.deepEqual([stuck.order, stuck.near, stuck.lost], [[0, 1], [1], []], 'where every order leaves one near, the order given is kept and the solid named as near');
   assert.equal(slicedExportNote({ solids: 2, joined: 0, parts: new Map(), names: new Map([[2, 'Ball · other side']]), near: [2], lost: [] }),
-    ' · 2 sliced pieces written as 2 separate solids, set 0.01 mm apart at the cut · Ball · other side still lies within 0.005 mm of the piece written before it, so a slicer may join them there; for a file of it alone, select it and export it: it is meshed without the other pieces, so where it blends with another shape it can come out a little different; check it in Mesh Master');
+    ' · Ball · other side still lies within 0.005 mm of the piece written before it, so a slicer may join them there; for a file of it alone, select it and export it: it is meshed without the other pieces, so where it blends with another shape it can come out a little different; check it in Mesh Master · 2 sliced pieces written as 2 separate solids, set 0.01 mm apart at the cut');
 });
 
 // Mesh Master's verdict is asked of the cleaned mesh alone: the decimation it goes on to make changes nothing before
