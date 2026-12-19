@@ -16,6 +16,13 @@ import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
 // waits for the grid it asked for before it asks for another: changed again
 // meanwhile, it asks for its newest record only, so nothing queues.
 //
+// A cage the engine refuses is refused for good: its reason is kept and said,
+// and the Cage takes no part. Trouble in the helper (its engine not fetched,
+// say: cage-requests.ts) is no fault of the cage's and is not kept: it is said,
+// and the Cage, looked at again, asks again once a wait has passed, a second at
+// first and twice as long each time it is in trouble again, to a minute. An
+// export asks at once (cagesSettled).
+//
 // While a Cage's points are dragged (cage-handles.ts), the drag chain of the
 // note's section 4: each pose is shown by the engine's quicker preview, made
 // for the newest pose only, one at a time, shown by that Cage alone under a key
@@ -33,14 +40,24 @@ type Entry = { built?: CageBuilt; failure?: string; coming?: Promise<CageBuilt>;
 /** The most bytes of grids and triangles kept. */
 const LIMIT = 256 * 1024 * 1024;
 const entries = new Map<string, Entry>(), keys = new WeakMap<object, string>(), last = new WeakMap<Mesh, CageShown>();
-let held = 0, clock = 0, maker: CageGridMaker | undefined, told: (failure?: string) => void = () => {};
+let held = 0, clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean) => void = () => {};
 
-/** Where Cages' grids are made from now on (none: nowhere), and what is told when one comes, or could not be made. */
-export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (failure?: string) => void = () => {}) {
+/** Where Cages' grids are made from now on (none: nowhere), and what is told when one comes, or could not be made:
+ * why, and whether it is to be asked for again (`again`: the helper was in trouble, not the cage). */
+export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (failure?: string, again?: boolean) => void = () => {}) {
   maker = next; told = onChange;
 }
 /** Forgets every grid made (for tests). */
-export function clearCageGrids() { entries.clear(); held = 0; }
+export function clearCageGrids() { entries.clear(); troubled.clear(); held = 0; }
+
+/** The name of an error that is the cage helper's trouble, not the cage's: kept by nobody, asked again. */
+export const CAGE_HELPER_TROUBLE = 'CageHelperTrouble';
+/** Trouble in the cage helper, said as `message` (cage-requests.ts). */
+export const cageHelperTrouble = (message: string): Error => Object.assign(new Error(message), { name: CAGE_HELPER_TROUBLE });
+/** The first wait before a Cage whose helper was in trouble asks again, and the longest, in milliseconds. */
+const FIRST_WAIT = 1000, LONGEST_WAIT = 60_000;
+/** For each key whose grid did not come for the helper's trouble: when it may be asked for again, and the wait. */
+const troubled = new Map<string, { after: number; wait: number }>();
 
 /** The key a Cage's grid is kept under: its record's content, by two hashes of its text, and its length. A record
  * is never changed in place, only replaced (cage-record.ts), so each is worked out once. */
@@ -83,10 +100,16 @@ function requested(record: CageRecord): Promise<CageBuilt> {
   const made: Entry = { used: ++clock }, from = maker;
   made.coming = (async () => from.build(structuredClone(record) as unknown as CageModel))().then(built => {
     if (entries.get(key) !== made) return built;
-    keep(key, made, built); told();
+    troubled.delete(key); keep(key, made, built); told();
     return built;
   }, error => {
-    if (entries.get(key) === made) { made.failure = reason(error); delete made.coming; told(made.failure); }
+    if (entries.get(key) !== made) throw error;
+    if (error instanceof Error && error.name === CAGE_HELPER_TROUBLE) {
+      // (Not kept: asked for again once the wait has passed, twice as long as the last.)
+      const wait = Math.min(LONGEST_WAIT, 2 * (troubled.get(key)?.wait ?? FIRST_WAIT / 2));
+      troubled.set(key, { after: performance.now() + wait, wait });
+      entries.delete(key); told(reason(error), true);
+    } else { made.failure = reason(error); delete made.coming; told(made.failure); }
     throw error;
   });
   entries.set(key, made);
@@ -169,7 +192,7 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
     if (!drag.busy && drag.tried !== record) preview(mesh, record, drag);
     return before;
   }
-  if (!entry && maker && answered(mesh)) {
+  if (!entry && maker && answered(mesh) && !(performance.now() < (troubled.get(key)?.after ?? 0))) {
     asked.set(mesh, key);
     requested(record).catch(() => { /* Told, and the Cage takes no part. */ });
   }

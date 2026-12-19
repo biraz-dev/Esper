@@ -42,6 +42,14 @@ export function cagesComing(objects: Mesh[]): Promise<string[]> | undefined {
   return cages.length ? cagesSettled(cages) : undefined;
 }
 
+/** What an export says of the Cages it left out (`reasons`, cagesComing's, one for each): nothing where none was. */
+export function cagesLeftOut(reasons: readonly string[]): string {
+  if (!reasons.length) return '';
+  const why = [...new Set(reasons)].join(' ');
+  return reasons.length === 1 ? `A Cage was left out: its form could not be made (${why})`
+    : `${reasons.length} Cages were left out: their forms could not be made (${why})`;
+}
+
 function setHidden(object: Mesh, hidden: boolean): boolean {
   if ((object.userData.hidden === true) === hidden) return false;
   object.userData.hidden = hidden; return true;

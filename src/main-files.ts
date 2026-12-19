@@ -20,7 +20,7 @@ import { setupSDFGuide } from './sdf-guide';
 import { type ModelMesh, type Shading } from './scene-state';
 import { newCageMesh } from './cage-record';
 import { cageFileRefusal, importedCage } from './cage-file';
-import { cagesComing } from './object-visibility';
+import { cagesComing, cagesLeftOut } from './object-visibility';
 import type { Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
 import type { createMeshWorker } from './mesh-worker-client';
 import type { createVolumeTextures } from './volume-textures';
@@ -279,8 +279,9 @@ export function createFiles(deps: FilesDeps) {
     workplane.cancel(); finishDrawing();
     work.exporting = true; setSceneBusy(true);
     try {
-      // (Cages' grids still coming are waited for, the scene held: they take part once they have come.)
-      const coming = cagesComing(objects); if (coming) await coming;
+      // (Cages' grids still coming are waited for, the scene held: they take part once they have come. Those that
+      // could not be made are left out, and said.)
+      const coming = cagesComing(objects), leftOut = cagesLeftOut(coming ? await coming : []);
       const told = slicedExport();
       downloadSTL(await selectionSTL(getSelected(), sdf.meshing, undefined, told));
       const meshes = exportObjects(getSelected(), objects);
@@ -297,7 +298,7 @@ export function createFiles(deps: FilesDeps) {
       const finerNote = refined.length ? ` · Finer where detailed: ${refined.reduce((sum, r) => sum + r.cells, 0).toLocaleString()} cells meshed twice as finely, ${refined.reduce((sum, r) => sum + r.before, 0).toLocaleString()} triangles became ${refined.reduce((sum, r) => sum + r.after, 0).toLocaleString()}` : '';
       status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${coarsened > 1
         ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
-          : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${softenedNote(softened, nameOf, sceneLength)}${finerNote}${slicedExportNote(told)}`;
+          : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${softenedNote(softened, nameOf, sceneLength)}${finerNote}${slicedExportNote(told)}${leftOut ? ` · ${leftOut}` : ''}`;
     } catch (error) {
       status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
         : `Unable to export: ${error instanceof Error ? error.message : String(error)}`;

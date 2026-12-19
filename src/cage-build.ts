@@ -44,6 +44,31 @@ export function cageTransfers(built: CageBuilt): ArrayBuffer[] {
   return [built.grid, built.triangles, built.points, built.normals].map(array => array.buffer as ArrayBuffer);
 }
 
+/** What the cage helper answers a request for a grid (cage-worker.ts): the grid, or why there is none. */
+export type CageReply = { id: number } & ({ type: 'built'; built: CageBuilt } | { type: 'error'; error: string; helper?: boolean });
+
+/**
+ * The helper's answer to a request for `request.model`'s grid, from its engine (`engine`: still starting, or
+ * failed). A cage the engine refuses is refused with its reason. An engine that never started (its build not
+ * fetched, say) is no fault of the cage's: the answer says so (`helper`), and the page puts this helper away and
+ * starts another (cage-requests.ts).
+ */
+export async function cageAnswer(engine: Promise<CageBuilder> | undefined, request: { id: number; model: CageModel; pixel?: number }): Promise<CageReply> {
+  const said = (error: unknown) => error instanceof Error ? error.message : String(error);
+  let builder: CageBuilder;
+  try {
+    if (!engine) throw new Error('The cage helper was not started.');
+    builder = await engine;
+  } catch (error) {
+    return { id: request.id, type: 'error', error: said(error), helper: true };
+  }
+  try {
+    return { id: request.id, type: 'built', built: builder.build(request.model, request.pixel) };
+  } catch (error) {
+    return { id: request.id, type: 'error', error: said(error) };
+  }
+}
+
 export interface CageBuilder {
   readonly simd: boolean;
   /**

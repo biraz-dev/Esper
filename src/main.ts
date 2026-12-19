@@ -568,9 +568,11 @@ async function main() {
   } };
   // Cages' grids come from the cage helper (cage-client.ts), started when the
   // first Cage asks for its grid: as each comes, the scene is meshed and drawn
-  // again with it; one that could not be made is said.
-  setCageGridMaker(createCageClient(bytes), failure => {
-    if (failure) report(`Cage · Its form could not be made, so it takes no part: ${failure}`);
+  // again with it; one that could not be made is said, and so is trouble in the
+  // helper, after which the Cage tries again (cage-volumes.ts).
+  setCageGridMaker(createCageClient(bytes), (failure, again) => {
+    if (failure) report(again ? `Cage · The cage helper could not make its form just now, so it takes no part until it tries again: ${failure}`
+      : `Cage · Its form could not be made, so it takes no part: ${failure}`);
     modifiers.update(); invalidate();
   });
   // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)

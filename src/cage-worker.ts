@@ -2,16 +2,17 @@
 // starts it when the first Cage asks for its grid (cage-client.ts), and it then
 // loads the cage engine: the SIMD build where this browser takes it, otherwise
 // the plain one, as the lab does. Each grid's arrays are transferred to the
-// page, not copied.
+// page, not copied. An engine that never started is said as the helper's
+// trouble, so that the page puts this helper away (cage-requests.ts).
 
 import { cageLab } from './generated/cage-scripts';
-import { cageTransfers, createCageBuilder, type CageBuilder, type CageBuilt } from './cage-build';
+import { cageAnswer, cageTransfers, createCageBuilder, type CageBuilder, type CageReply } from './cage-build';
 import type { CageModel } from './cage-module';
 
+export type { CageReply };
 export type CageRequest =
   | { type: 'init'; simd: string; plain: string; geometry: ArrayBuffer }
   | { type: 'build'; id: number; model: CageModel; pixel?: number };
-export type CageReply = { id: number } & ({ type: 'built'; built: CageBuilt } | { type: 'error'; error: string });
 
 const scope = self as unknown as {
   onmessage: (event: MessageEvent<CageRequest>) => void;
@@ -34,13 +35,10 @@ scope.onmessage = async ({ data: request }) => {
       const builds = WebAssembly.validate(simd) ? { simd } : { plain: await bytesOf(request.plain) };
       return createCageBuilder(builds, request.geometry, cageLab());
     })();
+    // (Its failure is said to each request, cageAnswer: none goes unheard.)
+    builder.catch(() => {});
     return;
   }
-  try {
-    if (!builder) throw new Error('The cage helper was not started.');
-    const built = (await builder).build(request.model, request.pixel);
-    scope.postMessage({ id: request.id, type: 'built', built }, cageTransfers(built));
-  } catch (error) {
-    scope.postMessage({ id: request.id, type: 'error', error: error instanceof Error ? error.message : String(error) });
-  }
+  const reply = await cageAnswer(builder, request);
+  scope.postMessage(reply, reply.type === 'built' ? cageTransfers(reply.built) : []);
 };
