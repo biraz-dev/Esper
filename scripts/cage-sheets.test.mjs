@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { labFile } from './cage-grids.mjs';
 import { load } from './load-typescript.mjs';
 import { exportedSTL, stlTriangles, printReady, volumeOf } from './slice-export-kit.mjs';
+import { wasm } from './slice-kit.mjs';
 
 // A dragged cage can leave sheets in the engine's grid that hold nothing: a point pulled out into a spike
 // thinner than a grid step, a fold, branches taken through each other leave skins buried in the clay. The
@@ -29,7 +30,10 @@ const { createCageBuilder } = await load('cage-build');
 const { newCageMesh } = await load('cage-record');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageBuilt } = await load('cage-volumes');
 const { loadCageModule } = await load('cage-module');
-const { sdfSeed, NEW_SDF, normalizeSDF } = await load('sdf');
+const { sdfSeed, NEW_SDF, normalizeSDF, sdfFieldAtAsync } = await load('sdf');
+const { needsVolumeCPU } = await load('sdf-job'), { executeSDFJob } = await load('sdf-job-executor'), { executeVolumeJob, executeFieldJob } = await load('volume');
+const { instantiateVolumeKernel } = await load('volume-wasi'), { createVolumeKernel } = await load('volume-kernel');
+const { NEAR_TEXELS } = await load('volume-texture');
 const { defaultVolumeSettings, volumeAllowanceMB } = await load('volume-types');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 const material = new THREE.MeshMatcapMaterial();
@@ -46,9 +50,9 @@ const CROSSED = posed('review/concave-inset-after.esper', 16, [1.267409025628119
 const BURIED = posed('examples/needle.esper', 16, [-0.9840291332875192, -0.9840291332875192, -1.4015566852539778]);
 
 /**
- * The grid's nodes that read under a quarter of a step with no node of the other sign within four
- * nodes (a cube of nine a side), outside and inside, judged by the sign bit as the mesher judges it:
- * values that measure to a sheet, not to the surface.
+ * The grid's nodes (or the display's texels) that read under a quarter of a step with no node of the
+ * other sign within four nodes (a cube of nine a side), outside and inside, judged by the sign bit as
+ * the mesher judges it: values that measure to a sheet, not to the surface.
  */
 function sheetNodes({ values, dims: [nx, ny, nz], spacing }) {
   const inside = v => v < 0 || Object.is(v, -0);
@@ -145,4 +149,37 @@ test('a Cage in a Shell group with a skin buried in it keeps the clay of its own
   const own = await clay(shelled(converted)), cage = await clay(shelled(cageOf(BURIED)));
   // Measured: 4,018 mm³ against 4,013; 6% more round the buried skin before.
   assert.ok(Math.abs(cage / own - 1) < 0.01, `the Cage's Shell holds ${cage.toFixed(0)} mm³ against ${own.toFixed(0)}`);
+});
+
+// The display's near texture of each pose, as the page builds it from the Cage's grid (volume-kernel.ts
+// texture), against the mesher's distances at its texels (as the geometry worker answers a field job): the
+// display reads what the mesher reads, so it has no sheet to stop on where the mesher makes no surface
+// (a ray marched over the display stops where its values come near zero, sign change or not). Measured: the
+// texels within two steps of the surface match the mesher's distances to 8 ten-thousandths of a step (their
+// half floats), and no sign differs where neither reads zero. Seen failing on the pass before it left out such sheets: the textures held
+// 1,527, 1,457 and 79 texels of sheet, the mesher reading the same values there.
+test('the display reads the mesher\'s distances from a Cage\'s grid, and so has no sheet to stop on', async () => {
+  const kernel = createVolumeKernel(await instantiateVolumeKernel(generated('sphere.wasm')));
+  // (As the geometry worker answers: a field job by executeFieldJob, the kernel loaded where the job needs it, sdf-worker.ts.)
+  const runner = { async run(job) { return job.field ? executeFieldJob(wasm, needsVolumeCPU(job) ? kernel : undefined, job) : needsVolumeCPU(job) ? executeVolumeJob(wasm, kernel, job) : executeSDFJob(wasm, job); } };
+  for (const [name, model] of [['a spike', SPIKE], ['a crossing', CROSSED], ['a buried skin', BURIED]]) {
+    clearCageGrids(); setCageGridMaker(builder);
+    const cage = cageOf(model);
+    assert.deepEqual(await cagesSettled([cage]), []);
+    const near = kernel.texture(cageBuilt(cage).grid, NEAR_TEXELS, 2048), [nx, ny, nz] = near.counts, step = near.spacing;
+    const values = Float32Array.from(near.texels, bits => THREE.DataUtils.fromHalfFloat(bits) * near.band);
+    assert.deepEqual(sheetNodes({ values, dims: near.counts, spacing: step }), { outside: 0, buried: 0 }, name);
+    // Every fifth texel within two steps of the surface, where the Cage stands.
+    const texels = [], points = [], at = new THREE.Vector3();
+    for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+      const t = x + nx * (y + ny * z);
+      if (t % 5 || !(Math.abs(values[t]) < 2 * step)) continue;
+      at.set(near.origin[0] + x * step, near.origin[1] + y * step, near.origin[2] + z * step).applyMatrix4(cage.matrixWorld);
+      texels.push(t); points.push(at.x, at.y, at.z);
+    }
+    const mesher = await sdfFieldAtAsync([cage], [cage], runner)(Float32Array.from(points), 0);
+    let worst = 0, signs = 0;
+    texels.forEach((t, i) => { worst = Math.max(worst, Math.abs(values[t] - mesher[i])); if (values[t] && mesher[i] && (values[t] < 0) !== (mesher[i] < 0)) signs++; });
+    assert.ok(texels.length > 5000 && worst < 2e-3 * step && signs === 0, `${name}: ${texels.length} texels, the farthest ${(worst / step).toExponential(2)} of a step from the mesher's, ${signs} of the other sign`);
+  }
 });
