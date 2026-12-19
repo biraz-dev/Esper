@@ -37,10 +37,12 @@ test('npm run wasm builds the cage engine with SIMD and plain, and Esper keeps i
   assert.equal(features(module('sphere.wasm')).has('simd128'), false);
   for (const [name, compiled] of [['cage.wasm', simd], ['cage-plain.wasm', plain]]) {
     const calls = new Set(WebAssembly.Module.exports(compiled).map(entry => entry.name));
-    // The calls a drag and its settled grid need, as the lab's page makes them.
+    // The calls a drag and its settled grid need, as the lab's page makes them, and the
+    // true-distance pass's (cage/true_distance.rs).
     const missing = ['memory', 'input_ptr', 'junction_input', 'prepare', 'prepare_for_view', 'prepare_exact_edit',
       'field', 'grid_size', 'grid_spacing', 'orbit_distances', 'chart_indices', 'chart_vertices', 'project_charts',
-      'project_contact_charts', 'subdivision_plan', 'subdivision_evaluate'].filter(call => !calls.has(call));
+      'project_contact_charts', 'subdivision_plan', 'subdivision_evaluate', 'grid_origin', 'true_distances',
+    ].filter(call => !calls.has(call));
     assert.equal(missing.join(', '), '', `${name} lacks calls`);
     // Without the project parts: none of the calls only they bring (Signed Extrude's, for one).
     assert.equal(calls.has('inward_begin'), false, `${name} has the project parts`);
