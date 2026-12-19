@@ -13,6 +13,7 @@ const { previewGroup, previewProgram, specializedProgram, programKey } = await l
 const { encodeProject } = await load('project');
 const { captureSceneObjects } = await load('scene-state');
 const { createLocatorGeometry } = await load('locator');
+const { applyObjectVisibility } = await load('object-visibility');
 const { defaultVolumeSettings } = await load('volume-types');
 
 /** A generator of numbers from 0 up to 1, the same for the same `seed`. */
@@ -49,7 +50,12 @@ export const AFTER = ['in place', 'in place', 'in place', 'a hair', 'far', 'hidd
  * Scene number `seed`. `objects`: the scene. `slices`: each Slice made, in order ({ kind, first, piece, cutter, twin,
  * held }: the piece that was there, its other side, their cutters, and the ids of the shapes each of the two held
  * just after the Slice). `after`: what was done then. `made`: in words.
- * `plain`: no converted mesh and nothing bent, so the mesher's own field can be asked. `whole()`: the scene with the
+ * `plain`: no converted mesh and nothing bent, so the mesher's own field can be asked. `options.before`, done before
+ * the Slice to a shape of the form's group (the review of 19 December): 'baked', the shape left as Bake SDF leaves it
+ * (hidden in "… · originals" in its group, marked as a bake's, and a copy standing for it at the top of the Scene list:
+ * the copy is the shape itself, not a converted mesh); 'hidden', the shape hidden by hand, and it and its copies shown
+ * again after the Slice (where the Slice was let go ahead: the cutter misses it); 'hidden far', the same with the
+ * shape moved off first, 8 to 20 across, where a Line's box may miss it (it reaches twice the form's diagonal). `whole()`: the scene with the
  * first Slice undone as the note has it (the first piece's slice cutters moved far off, the other pieces taken out).
  */
 export function makeScene(seed, options = {}) {
@@ -116,6 +122,30 @@ export function makeScene(seed, options = {}) {
         field: { radius: 10, strength: 1, translation: [between(-.2, .2), between(-.2, .2), 0], rotation: [0, 0, 0], scale: [1, 1, 1] } };
       bend.name = 'Field 1'; objects.push(bend); plain = false; made.push('a Field bending the first shape');
     }
+    // (Only where asked: the scenes of the usual search take the same random numbers as ever.)
+    let hiddenBefore = false;
+    const grouped = options.before && set ? shapes.filter(mesh => mesh.userData.parentId === set.uuid) : [];
+    if (grouped.length) {
+      const chosen = pick(grouped);
+      if (options.before === 'baked') {
+        const originals = under(holder(`${chosen.name} · originals`), set);
+        Object.assign(originals.userData, { bakeOriginals: true, hidden: true });
+        // (Its geometry shared: a converted shape's is its source.)
+        const baked = new THREE.Mesh(chosen.geometry, material());
+        baked.userData = { ...structuredClone(chosen.userData), parentId: null }; baked.name = `${chosen.name} · baked`;
+        baked.position.copy(chosen.position); baked.quaternion.copy(chosen.quaternion); baked.scale.copy(chosen.scale); baked.updateMatrixWorld();
+        under(chosen, originals); objects.push(originals, baked);
+        made.push(`${chosen.name} baked first`);
+      } else if (options.before === 'hidden' || options.before === 'hidden far') {
+        if (options.before === 'hidden far') {
+          chosen.position.add(new THREE.Vector3(between(-1, 1), between(-1, 1), between(-1, 1)).normalize().multiplyScalar(between(8, 20))); chosen.updateMatrixWorld();
+        }
+        Object.assign(chosen.userData, { hidden: true, hiddenBefore: true }); hiddenBefore = true;
+        made.push(`${chosen.name} hidden first${options.before === 'hidden far' ? ', moved off' : ''}, shown again after`);
+      }
+      // (What it holds hidden with it, as the page shows it.)
+      applyObjectVisibility(objects);
+    }
     const scene = { seed, objects, shapes, slices: [], after: 'not sliced', made, plain, tools: null };
     if (options.slices === 0) return scene;
 
@@ -146,6 +176,10 @@ export function makeScene(seed, options = {}) {
     const firstSlice = slice(chance(.6) ? [] : chance(.5) && set ? [set] : [pick(shapes)]);
     if (!firstSlice) return scene;
     scene.slices.push(firstSlice);
+    if (hiddenBefore) {
+      for (const object of objects) if (object.userData.hiddenBefore === true) { delete object.userData.hiddenBefore; delete object.userData.hidden; }
+      applyObjectVisibility(objects);
+    }
     made.push(`sliced by a ${firstSlice.kind === 'polygon' ? 'Poly' : firstSlice.kind === 'line' ? 'Line' : 'Circle'}`);
     scene.after = options.after ?? pick(AFTER);
     const { first, piece } = firstSlice, branch = root => withDescendants([root], objects);

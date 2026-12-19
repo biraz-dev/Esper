@@ -210,7 +210,8 @@ export function judge(scene, { count = 300, pairs = 30 } = {}) {
 export function search(from, to, options) {
   const tally = {}, faults = [];
   for (let seed = from; seed <= to; seed++) {
-    const scene = makeScene(seed);
+    // (SLICE_SEARCH_BEFORE: what is done to a shape of the form's group before the Slice, slice-search-kit.mjs makeScene.)
+    const scene = makeScene(seed, process.env.SLICE_SEARCH_BEFORE ? { before: process.env.SLICE_SEARCH_BEFORE } : {});
     if (!scene.slices.length) { tally['scenes Slice refused'] = (tally['scenes Slice refused'] ?? 0) + 1; continue; }
     const result = judge(scene, options);
     for (const [key, value] of Object.entries(result.tally)) tally[key] = key.startsWith('widest') ? Math.max(tally[key] ?? 0, value) : (tally[key] ?? 0) + value;
