@@ -15,6 +15,7 @@ import { isModifier } from './modifier-objects';
 import { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
 import { resolveInstanceSources, instanceModels } from './instances';
 import { exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
+import { panelRefusal } from './panel-refusal';
 import { setWireDisplay } from './wire-display';
 import { isSDF, normalizeSDF, sdfOperationCode, volumeAsk, type SDFMeshing } from './sdf';
 import { scopedModifiers } from './sdf-deformation';
@@ -80,9 +81,36 @@ export function createBake(deps: BakeDeps) {
   // baked: cuttersNear). Cutters grouped with the form's shapes stop reaching
   // what is baked, and are baked in; so are those the form holds.
   // `slice`: the Slice's mark it keeps, if any (bakeSlice).
+  // `taken`: for a bake that hides what it stands for, the cuts it would take away from shapes it leaves out (cutsTaken).
   const listed = (meshes: readonly THREE.Mesh[]) => meshes.length <= 2 ? meshes.map(mesh => mesh.name).join(' and ') : `${meshes[0].name} and ${meshes.length - 1} more`;
   type BakeSubject = { chosen: ModelMesh[]; form: ModelMesh[]; label: string; written: ModelMesh[]; sources: ModelMesh[]; spared: ModelMesh[];
-    held: { voxel: number; name: string } | null; walled: boolean; blend: number; slice: BakeSlice | null };
+    held: { voxel: number; name: string } | null; walled: boolean; blend: number; slice: BakeSlice | null; taken: CutsTaken | null };
+  // A bake must never take a cut away from a shape it leaves out (the review of 19 December): it hides what it stands
+  // for (`stowed`), the cutters there with it, and a hidden cutter cuts nothing. With a cutter selected that had a knob
+  // beneath it, the bake took the two and hid the cutter, and the hole it made in a ball not selected closed, unsaid
+  // (3.65% more in the file). Such a bake does nothing, and says which (bakeRefusal; the Hollower as it opens). A cutter
+  // cuts a shape here as a cut's reach is judged: by its scope (sdf-scope.ts: a grouped one only its own branch), then
+  // by its box grown by its Blend meeting the shape's; by its scope alone where boxes cannot tell (one that keeps only
+  // what is inside it, Intersect, takes all the rest away; a Field, Lattice, mirror or array moves the cutter or the
+  // shape off its box). The shapes are those shown that stay live (a hidden one takes no part); null with none.
+  type CutsTaken = { cutters: ModelMesh[]; shapes: ModelMesh[] };
+  function cutsTaken(stowed: ReadonlySet<THREE.Mesh>): CutsTaken | null {
+    // (Those that cut now, as main.ts cuttingSDFs has them: a hidden one cuts nothing.)
+    const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
+    const cutters = models.filter(model => stowed.has(model) && (normalizeSDF(model.userData.sdf).operation !== 'union' || held.has(model)) && !isObjectHidden(model, objects));
+    if (!cutters.length) return null;
+    const paths = sdfScopeGroups(models, objects);
+    const left = models.filter(model => !stowed.has(model) && !held.has(model) && normalizeSDF(model.userData.sdf).operation === 'union' && !isObjectHidden(model, objects));
+    const moved = (mesh: THREE.Mesh) => scopedModifiers(mesh, objects).length > 0;
+    const cuts = (cutter: ModelMesh, shape: ModelMesh) => {
+      const assembly = held.get(cutter)?.[0];
+      if (!(assembly ? sdfAssemblyReaches(assembly.scope, paths.get(shape)) : sdfScopeReaches(paths.get(cutter), paths.get(shape)))) return false;
+      return (assembly?.operation ?? normalizeSDF(cutter.userData.sdf).operation) === 'intersect' || moved(cutter) || moved(shape)
+        || cuttersNear([cutter], worldBounds(shape)).length > 0;
+    };
+    const pairs = cutters.flatMap(cutter => left.filter(shape => cuts(cutter, shape)).map(shape => ({ cutter, shape })));
+    return pairs.length ? { cutters: [...new Set(pairs.map(pair => pair.cutter))], shapes: [...new Set(pairs.map(pair => pair.shape))] } : null;
+  }
   // A bake of a piece of a Slice keeps the Slice's mark (docs/slice-pieces-apart.md), and so stays apart from the
   // Slice's other pieces, as the piece was: the new object lands at the scene's root, and with no mark it blended with
   // them as any shape does, and the welt along the cut came back (2.5 mm proud all round on a ball 100 mm across of
@@ -158,8 +186,12 @@ export function createBake(deps: BakeDeps) {
     // (A form with a wall in it is baked with no blend: bakeSDFObject.)
     const walled = sdfShells(sources, objects).size > 0;
     return { chosen, form, label, written, sources, spared: rootCutters().filter(mesh => !stowed.has(mesh) && !sources.includes(mesh)), held, walled, blend,
-      slice: bakeSlice(sources, stowed, walled ? 0 : blend) };
+      slice: bakeSlice(sources, stowed, walled ? 0 : blend), taken: hiding ? cutsTaken(stowed) : null };
   }
+  // What a bake that would take a cut away says (cutsTaken): `where`, what it leaves them out of.
+  const takenSaid = ({ cutters, shapes }: CutsTaken, where: string) =>
+    `${listed(cutters)} also cut${cutters.length === 1 ? 's' : ''} ${listed(shapes)}, which ${shapes.length === 1 ? 'is' : 'are'} not in ${where}`;
+  const takenFix = ({ shapes }: CutsTaken) => `Select ${shapes.length === 1 ? shapes[0].name : 'them'} too`;
   // Mesh Master (mesh-master-panel.ts) and the Hollower (hollower-panel.ts)
   // start from what Export STL would write, hold the scene still while open,
   // show their own meshes and bake new mesh objects.
@@ -181,6 +213,10 @@ export function createBake(deps: BakeDeps) {
     // as drawn, cut healed, which is neither piece. Said in the panel, before anything is meshed.
     const pieces = await slicedSolids(subject.chosen);
     if (pieces) throw onePieceAtATime(pieces, hollowing ? 'The Hollower' : 'Mesh Master');
+    // (Its bakes hide the form with its cutters: one that cuts a shape left out would take that cut away. Said before
+    // anything is meshed.)
+    if (subject.taken) throw panelRefusal(`${takenSaid(subject.taken, 'this form')}: the Hollower's bakes would hide ${subject.taken.cutters.length === 1 ? 'it' : 'them'}, and the cut would close.`,
+      `${takenFix(subject.taken)}, and open the Hollower again.`);
     const positions = stlTriangles(await selectionSTL(subject.chosen));
     if (!hollowing || !subject.spared.length) return { positions, label: subject.label };
     // (Those that reach the form as collected, with a voxel's slack: a cut face lies on its cutter's own surface.)
@@ -388,13 +424,15 @@ export function createBake(deps: BakeDeps) {
   // Why the Bake SDF command cannot take a form, by what it holds, before
   // anything is meshed; null when it can. (The Hollower shows a form first,
   // and says there what it cannot take.)
-  function bakeRefusal({ written, sources, spared, walled }: BakeSubject): string | null {
+  function bakeRefusal({ written, sources, spared, walled, taken }: BakeSubject): string | null {
     const links = resolveInstanceSources(objects), models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
     const mesh = written.find(object => instanceModels(object, objects, links).some(model => !isSDF(model) && !isLocator(model) && !isModifier(model)));
     if (mesh) return `${mesh.name} is a mesh: To SDF makes an SDF of it first`;
     if (!sources.length) return 'Nothing shown to bake';
     if (!sources.some(model => normalizeSDF(model.userData.sdf).operation === 'union' && !held.has(model)))
       return `${listed(written)} only cut${written.length === 1 ? 's' : ''}: select the shapes ${written.length === 1 ? 'it cuts' : 'they cut'} too`;
+    // (Hidden with what it bakes, a cutter would cut them no longer: cutsTaken.)
+    if (taken) return `Nothing changed: ${takenSaid(taken, 'the bake')} · ${takenFix(taken)}, and bake again`;
     // One To SDF object with nothing a bake would add to it (no cutter baked
     // in, no deformer, mirror or array, no Shell around it): a bake would
     // only copy it, and its Wall and Detail are live already.
