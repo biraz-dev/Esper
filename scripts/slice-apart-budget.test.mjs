@@ -158,14 +158,52 @@ test('refused, a sliced form is told what helps; any other form is told what it 
   assert.throws(() => sdfScopeEncode(lone), error => error.message === always);
   // The same 25 groups as pieces of one Slice in place (each a set's piece in the scene).
   const sliced = plain.map(entry => entry.operator ? entry : { ...entry, groups: ['sliced 1 in the scene from G0', ...entry.groups] });
-  assert.throws(() => sdfScopeEncode(sliced), error => {
-    assert.match(error.message, /^At most 24 groups with their own cutters can meet in one connected SDF shape \(this one has 25\)\. /);
-    assert.match(error.message, /\(this one has 25\)\. A Slice across the whole form copies them all into both pieces: /);
-    assert.match(error.message, /: undo, then select only the pieces to cut before slicing, /);
-    assert.match(error.message, /, or move pieces well apart, each farther than the whole form is wide\.$/);
-    assert.doesNotMatch(error.message, /Ungroup/);
-    return true;
-  });
+  // (Short, as the footer shows one line: the review of 19 December.)
+  assert.throws(() => sdfScopeEncode(sliced), error => error.message === 'At most 24 groups with their own cutters can meet in one connected SDF shape (this one has 25). '
+    + SLICE_MADE);
+});
+
+// The Slice's words only where a Slice is what made too many (the review of 19 December): they were given for any
+// refused form a set stood in, too full before its Slice or not, and they spoke of a Slice across the whole form and
+// of selecting only the pieces to cut, though a Slice of one selected shape had done it. Now: where the form would
+// fit with any one piece of a set gone (moved away, or the Slice undone), and only for the groups. Wrong cures
+// tried, each failing a test: the words wherever a set is in place (as before); only where a set holds every shape of
+// the form (a Slice across everything reaches only some knobs, and a Slice of one shape none); one piece gone judged
+// to fit only below 24, not at it; the words for the rows refusal too.
+const SLICE_MADE = 'Slicing made them too many: undo, or move one piece away by more than the form\'s width and Blend.';
+const refusal = (count, words) => `At most 24 groups with their own cutters can meet in one connected SDF shape (this one has ${count}). ${words}`;
+const ANY_FORM = 'Ungroup some cutters or move the groups apart.';
+test('refused, a form a Slice made too full is told to undo or move a piece away, whether it sliced one shape or everything', () => {
+  // A ball with 23 knob groups round it (each a small ball and a hard hole); the ball alone selected and sliced: 25.
+  const objects = [sphere(0, 'Ball', 1.5)], tools = page(objects);
+  addKnobs(objects, 23);
+  slice(tools, [objects[0]], LINES[0]);
+  assert.ok(objects.some(mesh => mesh.name === 'Ball · other side'), tools.reports.at(-1));
+  assert.deepEqual(groupsUsed(objects), [refusal(25, SLICE_MADE)]);
+  // The same form sliced with nothing selected: the knobs the Slice reaches are copied too (37).
+  const across = [sphere(0, 'Ball', 1.5)];
+  addKnobs(across, 23);
+  slice(page(across), [], LINES[0]);
+  assert.deepEqual(groupsUsed(across), [refusal(37, SLICE_MADE)]);
+  // With 25 knobs it was too full before its Slice: what helps any form.
+  const full = [sphere(0, 'Ball', 1.5)], again = page(full);
+  addKnobs(full, 25);
+  slice(again, [full[0]], LINES[0]);
+  assert.deepEqual(groupsUsed(full), [refusal(27, ANY_FORM)]);
+});
+
+test('refused, a form sliced across that was too full before is told what any form is; one that fitted before, what to undo', () => {
+  // One Slice in place, its two pieces each a group with one cutter (the Slice's) holding `inner` groups of their own.
+  const form = inner => ['A', 'B'].flatMap(piece => [cutter(piece),
+    ...Array.from({ length: inner }, (_, i) => [{ groups: [`sliced 1 in the scene from A`, piece, `${piece}${i}`], operator: false }, cutter(`${piece}${i}`)]).flat()]);
+  // 2 + 2 × 23 groups: with one piece gone 24 (23 and the group the Slice's cutter made), and the Slice's words.
+  assert.throws(() => sdfScopeEncode(form(23)), error => error.message === refusal(48, SLICE_MADE));
+  // 2 + 2 × 25: 26 with one piece gone.
+  assert.throws(() => sdfScopeEncode(form(25)), error => error.message === refusal(52, ANY_FORM));
+  // Refused for the rows Rust reads (24 pieces each a Shell, and the set's row), what helps any form: a piece moved
+  // away takes only its own rows.
+  const shells = Array.from({ length: 24 }, (_, i) => ({ groups: ['sliced 1 in the scene from P0', `P${i}`], operator: false, shells: [{ id: `P${i}`, wall: .1 }] }));
+  assert.throws(() => sdfScopeEncode(shells), error => error.message === refusal(25, ANY_FORM));
 });
 
 test('what the refusal tells: a Slice of one selected piece copies that piece alone; a Slice across everything copies every group', () => {
