@@ -8,7 +8,8 @@ import { rng, seeded } from './slice-search-kit.mjs';
 // Sliced pieces stay apart (docs/slice-pieces-apart.md, "How the engine reads it"): how a Slice's mark on its pieces
 // reaches the engine. Two pieces or more of one Slice that stand in the same group are a set: a group round them in
 // their shapes' paths (src/sdf-scope.ts sdfScopeGroups), which an evaluation that holds two of its pieces turns into
-// a bit and a row Rust reads as "these join with no blend" (sdfScopeEncode, rust/src/scope.rs). Wherever there is no
+// a row Rust reads as "these join with no blend" (sdfScopeEncode, rust/src/scope.rs), on a bit of its own only where
+// no group's bit can name it (scripts/slice-apart-budget.test.mjs). Wherever there is no
 // such set, the paths, masks and rows are exactly those of the same shapes with no mark.
 const { sdfScopeGroups, sdfScopeEncode } = await load('sdf-scope');
 const { meshSDF, sdfFieldAt, sdfFormParts, sdfSeed, sdfPreviewShapes } = await load('sdf');
@@ -113,19 +114,21 @@ test('a mark on a cutter, or on a group that cuts, means nothing', () => {
   assert.notDeepEqual(plain, paths(cutting));
 });
 
-test('a set with two pieces in one evaluation is a row Rust reads as "no blend between these" (bit, place, 5, 0), its bit on every shape of both', () => {
+test('a set with two pieces in one evaluation is a row Rust reads as "no blend between these" (bits, place, 5, 0): its pieces\' bits together, every mask as unmarked', () => {
   const { objects, ball, other, cutter, twin } = sliced();
   const models = [ball, other, cutter, twin], encoded = sdfScopeEncode(entries(objects, models));
-  // Three groups: the set outermost (bit 1), then the two pieces, each with its cutter, in the order of their ids.
+  // Two groups: the two pieces, each with its cutter, in the order of their ids. The set takes no bit of its own: its
+  // row names it by both pieces' bits together (rust/src/scope.rs: the same members, so the same tree as a bit of its
+  // own made; scripts/slice-apart-budget.test.mjs).
   const [first, second] = ball.uuid < other.uuid ? [ball, other] : [other, ball];
-  const bit = piece => piece === first ? 2 : 4;
-  assert.deepEqual(encoded.masks, [1 | bit(ball), 1 | bit(other), bit(ball), bit(other)]);
+  const bit = piece => piece === first ? 1 : 2;
+  assert.deepEqual(encoded.masks, [bit(ball), bit(other), bit(ball), bit(other)]);
   // (Its second number: where the piece that was there, the ball, stands among the shapes given. See below.)
-  assert.deepEqual(encoded.assemblies, [[1, 1, 5, 0]]);
+  assert.deepEqual(encoded.assemblies, [[1 | 2, 1, 5, 0]]);
   assert.ok(second);
-  // The same shapes not marked: two groups and no row.
+  // The same shapes not marked: the same two groups, the same masks, and no row.
   const plain = unmarked(objects), same = sdfScopeEncode(entries(plain, models.map(mesh => plain.find(object => object.uuid === mesh.uuid))));
-  assert.deepEqual(same.masks, [bit(ball) / 2, bit(other) / 2, bit(ball) / 2, bit(other) / 2]);
+  assert.deepEqual(same.masks, [bit(ball), bit(other), bit(ball), bit(other)]);
   assert.deepEqual(same.assemblies, []);
 });
 
@@ -160,11 +163,12 @@ test('a piece that holds several shapes and is a group only by its mark is kept 
   const encoded = sdfScopeEncode(shapes.map(mesh => ({ groups: found.get(mesh), operator: false })));
   // (The set stands where the pair that was there stands: at its first shape, the first one given.)
   assert.deepEqual(encoded.assemblies.map(row => row.slice(1)), [[1, 5, 0], [0, 6, 0], [0, 6, 0]]);
-  assert.deepEqual(encoded.assemblies.map(row => row[0]).sort(), [1, 2, 4]);
-  // Each shape: the set's bit and its own piece's.
+  // Each piece a group (bits 1 and 2); the set no bit of its own, its row both pieces' bits together.
+  assert.deepEqual(encoded.assemblies.map(row => row[0]), [1 | 2, 1, 2]);
+  // Each shape: its own piece's bit.
   const other = named(objects, 'Pair · other side');
-  const pieceBit = mesh => encoded.masks[shapes.indexOf(mesh)] & ~1;
-  assert.ok(encoded.masks.every(mask => mask & 1));
+  const pieceBit = mesh => encoded.masks[shapes.indexOf(mesh)];
+  assert.ok(encoded.masks.every(mask => mask === 1 || mask === 2));
   assert.equal(pieceBit(left), pieceBit(right));
   const copies = shapes.filter(mesh => mesh.userData.parentId === other.uuid);
   assert.equal(copies.length, 2);
@@ -258,7 +262,8 @@ test('a set stands in the fold where the piece that was there stands: its row sa
   // No piece says it was there (a scene from before this was kept, or that piece is elsewhere): no place, and
   // the set stands at its first shape like any group.
   delete ball.userData.sliceFirst;
-  assert.deepEqual(row([other, twin, ball, cutter]), [1, 0, 5, 0]);
+  // (Its first number: the two pieces' bits together, each piece a group with its cutter.)
+  assert.deepEqual(row([other, twin, ball, cutter]), [1 | 2, 0, 5, 0]);
   assert.ok(!sdfScopeGroups(objects.filter(isSDF), objects).get(other)[0].includes(' from '));
   // Should two pieces of one set ever both say so, the first by id is taken.
   ball.userData.sliceFirst = other.userData.sliceFirst = true;

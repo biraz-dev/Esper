@@ -24,6 +24,7 @@ const ALLOWED = [
   ['src/main-bake.ts', "for (const mesh of sources) if (mesh.userData.kind === 'sdf-volume')", "a bake keeps the finest Detail of the converted meshes in it, a setting of a converted mesh's own"],
   ['src/main-bake.ts', "listed(subject.sources.filter(mesh => mesh.userData.kind === 'sdf-volume'))", 'names the converted meshes whose Detail could be lowered'],
   ['src/main-bake.ts', "lone.userData.kind === 'sdf-volume'", 'a lone converted mesh needs no bake, its Wall and Detail being live; a lone Cage still bakes into one'],
+  ['src/main-bake.ts', "standIn.userData = { kind: 'sdf-volume'", 'a stand-in for the converted mesh Bake SDF makes, to judge where its Slice mark keeps it apart'],
   ['src/main-make.ts', "targets.some(mesh => mesh.userData.kind === 'sdf-volume')", "advises a finer Detail on a converted mesh, a setting a Cage does not have"],
   ['src/main-tools.ts', "else if (mesh.userData.kind === 'sdf-volume' && Object.keys(patch)", "applies Detail, Smooth and the converted mesh's other settings for its conversion"],
   ['src/main-tools.ts', "volumeScene: getSelected().some(mesh => mesh.userData.kind === 'sdf-volume')", "whether a converted mesh's own Detail settings are selected"],

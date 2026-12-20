@@ -15,6 +15,7 @@ import { createProgramKeeper } from './program-keeper';
 import { createCeramicLibrary, ceramicOf } from './ceramic-materials';
 import { createCeramicPainter, createCheckedPainter } from './ceramic-gpu';
 import { createPointerFrames, keyWantsFrame } from './pointer-frames';
+import { titledByText } from './dom-sync';
 import { DEFAULT_CERAMIC, MATCAP_STAND_INS, ceramicKey, parseCeramic, type CeramicSettings } from './ceramic';
 import { createCeramicControls, drawCeramicSwatch } from './ceramic-controls';
 import { createMatcapTransform } from './light';
@@ -2117,6 +2118,8 @@ async function main() {
   warmGizmo();
 }
 
+// The footer's line is cut short where it is too long for the window: the whole of it reads on hover.
+titledByText(document.querySelector<HTMLElement>('#status')!);
 main().catch((error: unknown) => {
   console.error(error);
   document.querySelector('#status')!.textContent = `Unable to start: ${error instanceof Error ? error.message : String(error)}`;

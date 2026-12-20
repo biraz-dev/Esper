@@ -1448,6 +1448,9 @@ impl<'j> Reader<'_, 'j> {
         // Which piece of a Slice was there before it, kept only while so.
         let was_there = row.get("sliceFirst", doc);
         let slice_first = !was_there.nullish() && self.bool(was_there, "slice first piece")?;
+        // The group a bake hid its originals in (absent on every other object).
+        let put_by = row.get("bakeOriginals", doc);
+        let bake_originals = !put_by.nullish() && self.bool(put_by, "bake originals")?;
 
         out.raw("{");
         let mut first = true;
@@ -1520,6 +1523,10 @@ impl<'j> Reader<'_, 'j> {
         }
         if slice_first {
             out.key(&mut first, "sliceFirst");
+            out.raw("true");
+        }
+        if bake_originals {
+            out.key(&mut first, "bakeOriginals");
             out.raw("true");
         }
 

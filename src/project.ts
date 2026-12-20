@@ -39,6 +39,8 @@ export type ProjectObjectSnapshot = {
   sliceId?: string;
   /** On the piece of a Slice that was there before it: its pieces stand in the fold where it stands (sdf-scope.ts). */
   sliceFirst?: true;
+  /** On the group a bake hid its originals in (main-bake.ts stowForm): a cut is not refused for what it holds (main-tools.ts). */
+  bakeOriginals?: true;
   scatter?: ScatterData;
   /** A Cage's model, the cage lab's, kept whole (a Cage's only; cage-record.ts). */
   cage?: CageRecord;

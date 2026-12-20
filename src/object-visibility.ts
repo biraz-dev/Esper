@@ -81,16 +81,40 @@ export function showObjects(targets: Mesh[], objects: Mesh[]): number {
   return changed.size;
 }
 
+// The group of a bake's originals, hidden (main-bake.ts stowForm), that `object` is or is in, at any depth (the
+// outermost such), or null.
+function putByIn(object: Mesh, objects: Mesh[]): Mesh | null {
+  let found: Mesh | null = null;
+  for (let at: Mesh | null = object; at; at = parentOf(at, objects)) if (at.userData.bakeOriginals === true && at.userData.hidden === true) found = at;
+  return found;
+}
+/** Why Isolate does nothing for `selected` (null: it isolates): all of it is a bake's hidden originals, or in them,
+ * which stay hidden however they are isolated (isolateSelection), so that all else went out of view and the view was
+ * left empty, unsaid (the third review of 19 December). */
+export function isolateRefusal(selected: Mesh[], objects: Mesh[]): string | null {
+  const live = new Set(objects), targets = selected.filter(object => live.has(object)), groups = targets.map(object => putByIn(object, objects));
+  if (!targets.length || groups.some(group => !group)) return null;
+  const names = targets.map(object => object.name), all = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  const one = new Set(groups).size === 1 ? groups[0]! : null, inside = !targets.some(object => groups.includes(object));
+  const said = targets.length === 1 && !inside ? `${all} is a bake's hidden originals`
+    : one && inside ? `${all} ${targets.length > 1 ? 'are' : 'is'} in ${one.name}, a bake's hidden originals` : `${all} are a bake's hidden originals, or in them`;
+  return `Not isolated: ${said} · Show ${targets.length > 1 ? 'them' : 'it'} first`;
+}
+
 export function isolateSelection(selected: Mesh[], objects: Mesh[]): number {
   const live = new Set(objects), targets = selected.filter(object => live.has(object));
-  if (!targets.length) return 0;
+  if (!targets.length || isolateRefusal(targets, objects)) return 0;
   const included = new Set(withDescendants(targets, objects)), reveal = new Set(included);
   for (const object of included) {
     for (let parent = parentOf(object, objects); parent && !reveal.has(parent); parent = parentOf(parent, objects)) reveal.add(parent);
   }
   const changed = new Set<Mesh>();
+  // A bake's originals, hidden (main-bake.ts stowForm), stay so with all they hold, even where they are isolated:
+  // shown, they would stand over their baked copy, in the form as well as in view. (Shown again by the owner, they
+  // are any group's shapes.)
+  const putBy = new Set(withDescendants(objects.filter(object => object.userData.bakeOriginals === true && object.userData.hidden === true), objects));
   // Hidden objects it must show are marked, so Exit Isolate hides them again.
-  for (const object of reveal) if (setHidden(object, false)) { object.userData.shownByIsolation = true; changed.add(object); }
+  for (const object of reveal) if (!putBy.has(object) && setHidden(object, false)) { object.userData.shownByIsolation = true; changed.add(object); }
   for (const object of objects) if ((object.userData.isolatedOut === true) !== !included.has(object)) {
     // This mask affects the object's own display only. An ancestor can stay
     // masked while a selected descendant is visible beneath it.

@@ -14,7 +14,9 @@ scope.onmessage = event => {
   const { id, task } = event.data;
   try {
     const result = executeMeshTask(task);
-    const transfer = 'stl' in result ? [result.stl.buffer] : [...new Set([result.data.positions.buffer, result.data.normals.buffer])];
+    const transfer = 'stl' in result ? [result.stl.buffer] : 'apart' in result ? []
+      : 'joined' in result ? [result.joined.positions.buffer, result.joined.normals.buffer, result.joined.index.buffer]
+      : [...new Set([result.data.positions.buffer, result.data.normals.buffer])];
     scope.postMessage({ type: 'result', id, ...result }, transfer as ArrayBuffer[]);
   } catch (error) {
     // After a trap, the next task runs on a fresh instance of the module.

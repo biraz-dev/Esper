@@ -17,7 +17,8 @@ import { parentOf } from './hierarchy';
 import { isCurve } from './modifier-objects';
 import type { CurveData } from './curve-geometry';
 import { deformationDescriptor, deformers, latticeReach, scopedModifiers } from './sdf-deformation';
-import { SDF_SHAPES, absorbedPrimitive, primitiveBounds, primitiveDistance, primitiveRecord, SDF_SHAPE_RECORD, normalizePrimitiveParameters, type PlacedParameters, type SDFPrimitiveParameters } from './sdf-primitives';
+import { SDF_SHAPES, absorbedPrimitive, primitiveBounds, primitiveDistance, primitiveParameters, primitiveRecord, SDF_SHAPE_RECORD, normalizePrimitiveParameters, type PlacedParameters,
+  type SDFPrimitiveParameters } from './sdf-primitives';
 import { MAX_SHELL_WALL, MIN_SCOPE_LENGTH, sdfAssemblies, sdfAssemblyReaches, sdfPiecePaths, sdfPiecesApart, sdfScopeEncode, sdfScopeGroups, sdfScopeReaches, sdfShells, type SDFAssembly, type SDFShell } from './sdf-scope';
 import { inUpdatePass, passMemo } from './update-pass';
 import { buildLayers, canSpread, finishLayers, joinFinished, latticeCells, layerWork, LIMIT_MESSAGE, setAssemblies, splitLayers, SPREAD_CELLS, type LayerHelpers,
@@ -485,6 +486,78 @@ export function sdfGroups(objects: THREE.Mesh[], context: THREE.Mesh[] = objects
   return [...separate, shapes.filter(entry => !apart.has(entry))];
 }
 
+// A ball's middle and radius in world units, where its distance is a true one: a sphere scaled alike every way (one
+// scaled unevenly is evaluated as an ellipsoid: absorbedPrimitive), not slanted, not bent. Null for any other shape.
+function trueBall(entry: Shape): { centre: THREE.Vector3; radius: number } | null {
+  if (entry.mesh.userData.kind !== 'sdf-sphere' || entry.absorbed || entry.reach) return null;
+  const e = entry.frame.elements, columns = [0, 4, 8].map(i => new THREE.Vector3(e[i], e[i + 1], e[i + 2])), [sx, sy, sz] = columns.map(column => column.length());
+  const alike = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(a, b);
+  if (!(sx > 0) || !alike(sx, sy) || !alike(sx, sz) || [[0, 1], [0, 2], [1, 2]].some(([a, b]) => Math.abs(columns[a].dot(columns[b])) > 1e-6 * sx * sx)) return null;
+  return { centre: new THREE.Vector3(e[12], e[13], e[14]), radius: primitiveParameters('sdf-sphere', entry.primitive).radius * sx };
+}
+
+/**
+ * Whether a cutter cuts a solid, as the mesher folds them (rust/src/sdf.rs scoped_group), for Bake SDF's refusal
+ * (main-bake.ts cutsTaken): 'no' where it cannot, 'yes' where it does, 'may' where boxes alone cannot tell. `models`: the
+ * shapes that take part (the solids as though shown, and the cutters that cut); `hierarchy`: every scene object;
+ * `stays`: the cutters that go on cutting (one that is hidden too can hide nothing a cutter hidden with it cut).
+ * A cut reaches past its cutter's surface by the Blend it is made with: none for a hard one, else the larger of the
+ * cutter's own (its cutting null's, for a shape in one) and the Blend its group folds, the largest of the solids in its
+ * scope that make one form with the solid (connected). (The review of 19 December: a cutter of Blend 0 among shapes of
+ * Blend 10 mm bit a neighbour up to 10 mm past its own surface, where its box was grown by its own Blend alone.)
+ * Within that reach it changes the form where the solid's surface is, or its fillet with another shape of its form,
+ * within the largest Blend of that form. So it is judged by boxes grown by those Blends in each shape's own frame (as
+ * connected() grows them): apart, 'no'; else 'may'. Two balls (scaled alike every way, not bent; the solid with no wall,
+ * in no Shell) are told exactly: 'no' where the reach is clear of the solid and its fillets; 'yes' where the cutter
+ * overlaps the solid, or reaches it with the solid alone in its form; else 'may'. One that keeps only what is inside it
+ * (Intersect) takes away all of a solid its box is apart from: 'yes'; else 'may'. 'yes' only where no other cutter that
+ * stays may have taken that part away already. A bent shape is judged by its box grown as far as it can be moved; a
+ * mirror or array that copies a shape elsewhere is the caller's to judge (by scope alone).
+ */
+export function sdfCutReach(models: THREE.Mesh[], hierarchy: THREE.Mesh[], stays: (cutter: THREE.Mesh) => boolean = () => true): (cutter: THREE.Mesh, target: THREE.Mesh) => 'no' | 'may' | 'yes' {
+  const shapes = shapesOf(models, hierarchy), byMesh = new Map(shapes.map(entry => [entry.mesh, entry] as const));
+  // (Bent shapes join their forms by their bounds grown as far as their deformers can move them, as sdfGroups' bentApart.)
+  for (const entry of shapes) {
+    const reach = (deformationDescriptor(entry.mesh, hierarchy) ?? []).reduce((sum, deformation) => sum + deformationReach(deformation), 0);
+    if (reach > 0) { entry.reach = reach; entry.bounds = entry.bounds.clone().expandByScalar(reach); }
+  }
+  const forms = new Map<Shape, Shape[]>();
+  for (const component of connected(shapes)) { const solids = component.filter(solid); for (const entry of solids) forms.set(entry, solids); }
+  const largest = (some: Shape[]) => some.reduce((most, entry) => Math.max(most, entry.blend), 0);
+  // An assembly's shapes blend into one before it cuts, which lies within a quarter of their largest Blend of them.
+  const united = new Map<string, number>();
+  for (const entry of shapes) { const id = entry.assemblies?.[0]?.id; if (id !== undefined) united.set(id, Math.max(united.get(id) ?? 0, entry.blend)); }
+  const cutting = shapes.filter(entry => !solid(entry)), known = new Map<Shape, Map<Shape[], { keeps: boolean; k: number; grown: number }>>();
+  // How a cutter cuts a form: whether it keeps what is inside it, the Blend it cuts with (`k`), and how far past its own
+  // box its shape can cut (never less than its own Blend and its cutting nulls', as these were judged before).
+  const cutOf = (cutter: Shape, form: Shape[]) => {
+    let byForm = known.get(cutter), found = byForm?.get(form);
+    if (found) return found;
+    const assembly = cutter.assemblies?.[0], code = assembly ? assembly.operation === 'intersect' ? 2 : assembly.hardCut ? 3 : 1 : cutter.operation;
+    const k = code === 3 || code === 4 ? 0 : Math.max(assembly?.blend ?? cutter.blend, largest(form.filter(other => cuts(cutter, other))));
+    found = { keeps: code === 2 || code === 4, k, grown: Math.max(cutter.blend, ...(cutter.assemblies ?? []).map(above => above.blend), k + (assembly ? (united.get(assembly.id) ?? 0) / 4 : 0)) };
+    if (!byForm) known.set(cutter, byForm = new Map());
+    byForm.set(form, found);
+    return found;
+  };
+  return (cutterMesh, targetMesh) => {
+    const cutter = byMesh.get(cutterMesh), target = byMesh.get(targetMesh);
+    if (!cutter || !target || solid(cutter) || !solid(target)) return 'may';
+    if (!cuts(cutter, target)) return 'no';
+    const form = forms.get(target) ?? [target], { keeps, k, grown } = cutOf(cutter, form), fillet = form.length > 1 ? largest(form) : 0;
+    const alone = () => !cutting.some(other => other !== cutter && stays(other.mesh) && cuts(other, target)
+      && (cutOf(other, form).keeps || expandedBounds(other, cutOf(other, form).grown).intersectsBox(target.bounds)));
+    if (keeps) return !cutter.assemblies?.length && !cutter.bounds.intersectsBox(target.bounds) && alone() ? 'yes' : 'may';
+    const a = !cutter.assemblies?.length && trueBall(cutter), b = !target.shells?.length && trueBall(target);
+    if (a && b) {
+      const apart = a.centre.distanceTo(b.centre);
+      if (apart >= a.radius + k + b.radius + fillet) return 'no';
+      return (apart < a.radius + b.radius || form.length === 1 && apart < a.radius + k + b.radius) && alone() ? 'yes' : 'may';
+    }
+    return expandedBounds(cutter, grown).intersectsBox(expandedBounds(target, fillet)) ? 'may' : 'no';
+  };
+}
+
 // One group's build: its records, lattice and what finishing it needs.
 type GroupBuild = {
   group: Shape[]; meshing: SDFMeshing; unit: number; frame: THREE.Matrix4; modern: boolean;
@@ -950,6 +1023,9 @@ export async function meshSDFAsync(objects: THREE.Mesh[], settings: Partial<SDFM
         const geometry = sdfGeometry(buffer);
         // Thin shapes given fewer steps than they asked for beside this converted form (thin-shape.ts): the display says so.
         if (buffer.volume?.metrics.softened) geometry.userData.softened = buffer.volume.metrics.softened;
+        // What Finer where detailed did in this job, all of it (each converted shape of a job carries the job's total):
+        // an export adds each job's once (export-selection.ts meshExportSDFs).
+        if (buffer.volume?.metrics.refined) geometry.userData.refined = buffer.volume.metrics.refined;
         // These surfaces already evaluated operand deformation before blending,
         // unless their deformers bend the finished surface (sdfBentWhole).
         geometry.userData.preBooleanDeformation = !whole.has(mesh);

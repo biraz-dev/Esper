@@ -11,7 +11,7 @@ import { formatLength } from './hollower';
 import { dropToFloor, notDropped } from './floor';
 import { createLocatorGeometry, isLocator } from './locator';
 import { isModifier } from './modifier-objects';
-import { applyObjectVisibility, setObjectsHidden, showObjects, isolateSelection, exitIsolation, showAll, isObjectHidden, isObjectVisible } from './object-visibility';
+import { applyObjectVisibility, setObjectsHidden, showObjects, isolateSelection, isolateRefusal, exitIsolation, showAll, isObjectHidden, isObjectVisible } from './object-visibility';
 import { shellForm, defaultShellWall } from './export-selection';
 import { isSDF, normalizeSDF, sdfSolidBounds } from './sdf';
 import { type ModelMesh, type Shading } from './scene-state';
@@ -90,7 +90,12 @@ export function createArrange(deps: ArrangeDeps) {
   }
   document.querySelector<HTMLButtonElement>('#hide-selection')!.onclick = () => changeVisibility(() => setObjectsHidden(getSelected(), true), 'Selection hidden · Use the Outliner eyes or Show All to reveal it');
   document.querySelector<HTMLButtonElement>('#show-selection')!.onclick = () => changeVisibility(() => showObjects(getSelected(), objects), 'Selection shown');
-  document.querySelector<HTMLButtonElement>('#isolate-selection')!.onclick = () => changeVisibility(() => isolateSelection(getSelected(), objects), 'Selection isolated · Exit Isolate returns to the scene as it was');
+  // (A bake's hidden originals alone stay hidden: isolated, they left an empty view. Isolate does nothing, and says why.)
+  document.querySelector<HTMLButtonElement>('#isolate-selection')!.onclick = () => {
+    const refused = isolateRefusal(getSelected(), objects);
+    if (!refused) changeVisibility(() => isolateSelection(getSelected(), objects), 'Selection isolated · Exit Isolate returns to the scene as it was');
+    else if (!isInteracting() && !placementActive()) report(refused);
+  };
   document.querySelector<HTMLButtonElement>('#exit-isolation')!.onclick = () => changeVisibility(() => exitIsolation(objects), 'Isolation ended · What was hidden stays hidden; Show All reveals it');
   document.querySelector<HTMLButtonElement>('#show-all')!.onclick = () => changeVisibility(() => showAll(objects), 'All objects shown');
   // An in-app clipboard snapshots the object, not its outline/manipulator.
@@ -254,7 +259,9 @@ export function createArrange(deps: ArrangeDeps) {
       if (work.meshOperation) { work.ioVersion++; work.cancelFileRead?.(); meshWorker.cancel(); }
       if (work.volumeConversionKey) sdfWorker.cancel?.(work.volumeConversionKey);
       if (work.conversionRepairing) { work.ioVersion++; meshWorker.cancel(); }
-      if (work.exporting) sdfWorker.cancel?.('export');
+      // (Export STL, and Bake SDF meshing the form: the mesher's jobs, and the mesh worker's part, the writer's above
+      // all, which can take seconds. Stopped, the export downloads nothing and says it was cancelled.)
+      if (work.exporting) { sdfWorker.cancel?.('export'); meshWorker.cancel(); }
       if (work.slicing) sdfWorker.cancel?.('slice');
       return;
     }

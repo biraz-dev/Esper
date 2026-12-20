@@ -226,6 +226,16 @@ test('Bake SDF says why it will not take a form, and changes nothing: nothing sh
   for (const axis of ['x', 'y', 'z']) await edit(page, `channel-s${axis}`, 3);
   await clickControl(page, '#sdf-subtract'); await settled(page);
   await row(page, 'SDF Sphere 2').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] }); await settled(page);
+  // Where they stand, the cube also reaches Suzanne 1, hidden above: the bake would hide the cube, and Suzanne shown
+  // again would have lost its cut, so the bake stops and says so first (the owner's choice of 19 December).
+  await refused('Nothing changed: SDF Cube 1 may also cut Suzanne 1, which is hidden · Show Suzanne 1 and select it too, and bake again', ['Suzanne 1', 'SDF Sphere 1', 'SDF Sphere 2', 'SDF Cube 1']);
+  // Moved well clear of everything hidden, the bake is left with a form that has nothing left of it once meshed.
+  for (const name of ['SDF Sphere 2', 'SDF Cube 1']) {
+    await row(page, name).click(); await settled(page);
+    const x = Number(await (await revealControl(page, '#channel-px')).inputValue());
+    await edit(page, 'channel-px', x + 1000);
+  }
+  await row(page, 'SDF Sphere 2').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] }); await settled(page);
   await refused('Nothing changed: nothing of the form is left to bake (its cutters take it all away)', ['Suzanne 1', 'SDF Sphere 1', 'SDF Sphere 2', 'SDF Cube 1']);
   await expect(row(page, 'SDF Sphere 2')).toHaveAttribute('data-visible', 'true');
 });
