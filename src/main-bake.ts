@@ -12,8 +12,8 @@ import { geometryFromMeshData, weldPositions } from './mesh-data';
 import { isLocator } from './locator';
 import { sourceGeometry } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { cageFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, formsAwaited, formsComingSaid, formsComingWhen, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
-import { cageBounds, cageGuessBounds, cagesSettled, cageTroubled, type CageLeftOut } from './cage-volumes';
+import { cageFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, eyeClosed, formsAwaited, formsComingSaid, formsComingWhen, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
+import { cageAwaited, cageBounds, cageGuessBounds, cagesSettled, cageTroubled, type CageLeftOut } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
 import { exportCages, exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
@@ -347,7 +347,8 @@ export function createBake(deps: BakeDeps) {
   async function collectExport(hollowing = false) {
     // (The grids still coming of the Cages that go into what it meshes are waited for (exportCages): they take part once
     // they have come. Those that could not be made are left out, and said, by name. For the Hollower, whose bakes hide
-    // its form, then those with no grid yet where its rules meet them (unmadeMet), before it is judged. The wait is a job
+    // its form, then those with no grid yet where its rules meet them (unmadeMet), before it is judged, and once the form
+    // is meshed, those a cutter its bakes would hide may cut (collectForm). The wait is a job
     // of the panel's (`panel`: the page's Escape leaves it to the panel, main-arrange.ts), which the panel's closing stops
     // (cancelBake), and nothing is meshed: closed, the panel held the scene until the forms came, and then the selection
     // was meshed for nothing.)
@@ -359,10 +360,11 @@ export function createBake(deps: BakeDeps) {
     const coming = cagesComing(objects, exportCages(chosenOf(hollowing), objects)), leftOut = cagesLeftOut(coming ? await waited(coming) : []);
     const unmade = hollowing ? unmadeMet(bakeSubject(true)) : [];
     if (unmade.length) await waited(cagesSettled(unmade));
-    const collected = await collectForm(hollowing);
+    const collected = await collectForm(hollowing, waited);
     return leftOut ? { ...collected, note: collected.note ? `${collected.note}. ${leftOut}` : leftOut } : collected;
   }
-  async function collectForm(hollowing: boolean) {
+  // (`waited`: collectExport's wait for Cages' forms, which the panel's closing stops.)
+  async function collectForm(hollowing: boolean, waited: (wait: Promise<CageLeftOut[]>) => Promise<CageLeftOut[]>) {
     // (The Hollower's bakes hide its form; Mesh Master's bake hides nothing.)
     const subject = bakeSubject(hollowing);
     if (hollowing) { panelSubject = subject; panelStowed = null; panelOwn = []; }
@@ -392,9 +394,23 @@ export function createBake(deps: BakeDeps) {
       note: `${listed(cutters)} will cut what Bake SDF makes of this form, as ${one ? 'it cuts every SDF it reaches' : 'they cut every SDF they reach'} (hide ${one ? 'it' : 'them'} first to keep the form whole)` };
     // Its own: a plain cutter (not one of a cutting null's) that reaches no other solid that is shown and stays.
     const models = objects.filter(isSDF), held = sdfAssemblies(models, objects), form = new Set<THREE.Mesh>(withDescendants(subject.form, objects));
-    const others = models.filter(model => !form.has(model) && !subject.sources.includes(model as ModelMesh) && !held.has(model)
-      && normalizeSDF(model.userData.sdf).operation === 'union' && isObjectVisible(model, objects));
-    panelOwn = cutters.filter(cutter => !held.has(cutter) && !others.some(other => cuttersNear([cutter], worldBounds(other)).length));
+    const stays = (model: THREE.Mesh) => !form.has(model) && !subject.sources.includes(model as ModelMesh) && !held.has(model)
+      && normalizeSDF(model.userData.sdf).operation === 'union';
+    // A Cage that stays, on show but for its grid, has no box while its own grid is still to come: whether a plain cutter
+    // here cuts it nobody can tell, and hidden with the originals the cutter would cut it no more, so that once the Cage
+    // came its cut was filled in, unsaid (7% more of a Cage beside Ball, still being made as the Hollower opened: the
+    // review of 20 December; stage 1 waited for every Cage on show first). Those whose guess box (cage-volumes.ts
+    // cageGuessBounds, which holds the surface each will have) such a cutter reaches are waited for here, and then judged
+    // by their forms; not a Cage out of every such cutter's reach. One the cage helper could not make just now, still
+    // with no form, is asked for again later and takes part once it comes: judged by its guess box, it keeps its cutter.
+    // (One whose form could not be made takes no part, and keeps nothing.)
+    const guessed = (mesh: THREE.Mesh) => { mesh.updateWorldMatrix(true, false); return cageGuessBounds(mesh).applyMatrix4(mesh.matrixWorld); };
+    const plain = cutters.filter(cutter => !held.has(cutter)), awaited = models.filter(model => stays(model) && isCage(model) && cageAwaited(model)
+      && !eyeClosed(model, objects) && model.userData.isolatedOut !== true && cuttersNear(plain, guessed(model)).length > 0);
+    if (awaited.length) await waited(cagesSettled(awaited));
+    const formless = (model: THREE.Mesh) => cageFormless(model, objects) === 'coming' && model.userData.isolatedOut !== true;
+    const others = models.filter(model => stays(model) && (isObjectVisible(model, objects) || formless(model)));
+    panelOwn = plain.filter(cutter => !others.some(other => cuttersNear([cutter], formless(other) ? guessed(other) : worldBounds(other)).length));
     const kept = cutters.filter(cutter => !panelOwn.includes(cutter)), notes: string[] = [];
     if (panelOwn.length) { const one = panelOwn.length === 1; notes.push(`${listed(panelOwn)} ${one ? 'cuts' : 'cut'} this form: a bake keeps the cut as shown, walled, and hides ${one ? 'it' : 'them'} with the originals (to open the wall there instead, cut the baked form)`); }
     if (kept.length) { const one = kept.length === 1; notes.push(`${listed(kept)} ${one ? 'cuts' : 'cut'} this form and other shapes: a bake keeps the cut as shown, walled, and ${one ? 'it stays' : 'they stay'}, still reaching what is baked`); }

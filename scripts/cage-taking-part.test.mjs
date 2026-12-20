@@ -381,6 +381,67 @@ test('a Cage on show still being made that a bake\'s rules meet is waited for, a
   assert.equal(wrong.length, 0, wrong.join('\n'));
 });
 
+// The Hollower's bakes hide, with its form, a cutter at the scene's root that cuts nothing else on show (main-bake.ts
+// panelOwn: left cutting, it would cut the baked wall again); one that cuts another shape too stays, for it. A Cage on
+// show still being made counts as hidden until its grid has come, and the Hollower waits first only for the Cages that go
+// into what it meshes: Dent, biting Ball and a Cage beside it still being made, was hidden with the originals, and once the
+// Cage came Dent's bite in it was filled in, unsaid (7% more of it: the review of item E, 20 December). Now the Hollower
+// waits for such a Cage once it knows which cutters reach its form, where one of them reaches the Cage's guess box, and
+// judges the cutter by the Cage's form; one the cage helper could not make just now is judged by its guess box, and its
+// cutter stays. (Wrong cures this catches: no wait, as before; a wait for every Cage on show, as stage 1 did, which waits
+// for a Cage far off; a Cage still being made judged by its guess box with no wait, which keeps a cutter whose reach
+// its form is out of; no guess box after the wait, which hides the cutter of a Cage the helper could not make.)
+test('the Hollower waits for a Cage still being made that a cutter it would hide may cut, and keeps the cutter for it', async () => {
+  // Dent, a ball 24 mm across set to Subtract at the scene's root, at x 52, bites Ball's right side (its box from x 40 to
+  // 64); Cage 1, the Rounded box (its points 36 mm across, its surface 30, its guess box 54), at x `at`.
+  const scene = at => {
+    const dent = sphere(1.3, 'Dent', .3);
+    enlarged([dent], 40); dent.userData.sdf = { ...dent.userData.sdf, blend: 0, operation: 'subtract' };
+    return { ...bakeScene(() => [dent, cage('Cage 1', [at, 0, 0])]), dent };
+  };
+  const own = 'Dent cuts this form: a bake keeps the cut as shown, walled, and hides it with the originals (to open the wall there instead, cut the baked form)';
+  const kept = 'Dent cuts this form and other shapes: a bake keeps the cut as shown, walled, and it stays, still reaching what is baked';
+  // (Each Cage made a moment after it is asked for.)
+  const slow = () => { clearCageGrids(); setCageGridMaker({ build: model => later(60).then(() => builder.build(model)) }); };
+  const opened = (objects, ball) => Promise.race([bakery(objects).collect([ball], true).then(done => done.note, error => `refused: ${error.message}`), later(3000).then(() => 'still waiting')]);
+  const wrong = [];
+  // Cage 1 at x 72, across Dent: Dent bites it too, and stays.
+  slow();
+  {
+    const { objects, ball } = scene(72), note = await opened(objects, ball);
+    if (note !== kept) wrong.push(`Cage 1 at x 72, still being made: ${note}`);
+  }
+  // The same through the Hollower's Bake SDF: Dent is left cutting, so that Cage 1 keeps its bite.
+  slow();
+  {
+    const { objects, ball, dent } = scene(72), done = await bakery(objects).bake([ball], { wall: 3 });
+    const hidden = visibility.isObjectHidden(dent, objects);
+    if (hidden || done.bakedIn.length || !done.line.startsWith('Dent still cuts it · Bake SDF · Ball · hollow · ')) wrong.push(`the Hollower's Bake SDF, Cage 1 at x 72: Dent ${hidden ? 'hidden' : 'live'}: ${done.line}`);
+  }
+  // Cage 1 at x 86: Dent reaches its guess box (from x 59) and not its surface (from x 71). Waited for, it is judged by its
+  // form: out of Dent's reach, so Dent is the Hollower's own.
+  slow();
+  {
+    const { objects, ball } = scene(86), note = await opened(objects, ball);
+    if (note !== own) wrong.push(`Cage 1 at x 86, still being made: ${note}`);
+  }
+  // Cage 1 250 mm off, the cage helper never answering: out of Dent's reach, not waited for.
+  await helper('coming');
+  {
+    const { objects, ball } = scene(250), note = await opened(objects, ball);
+    if (note !== own) wrong.push(`Cage 1 250 mm off, the helper never answering: ${note}`);
+  }
+  // Cage 1 at x 72, the cage helper in trouble: asked for again, its form still does not come. It takes part once it
+  // does, so Dent, which may cut it, stays.
+  {
+    const { objects, ball } = scene(72);
+    await helper('troubled', objects);
+    const note = await opened(objects, ball);
+    if (note !== kept) wrong.push(`Cage 1 at x 72, the helper in trouble: ${note}`);
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
 // Shell and Matrix, with nothing on show that would make a form, called a Cage still being made hidden, and asked for it
 // to be shown ("Nothing shown to hollow: the SDF shapes are hidden (show them, or select them)"; Matrix: "the shapes that
 // make the form are hidden (show them)"), as isObjectHidden counts a Cage while its grid is coming. Now both say that its
