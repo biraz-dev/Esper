@@ -1903,8 +1903,6 @@ async function main() {
       // Options speak of. Matrix's look along a pull, below, judges every one asked for, as it did.)
       const asked = [...volumesShown.values()], shownShapes = new Set(previewed.flatMap(group => group.shapes.map(mesh => mesh.uuid)));
       for (const id of volumesShown.keys()) if (!shownShapes.has(id)) volumesShown.delete(id);
-      // (What each Cage drawn is drawn from: a new form while it is dragged, Stats' Cages line counts.)
-      if (volumesShown.size) for (const mesh of objects) if (isCage(mesh) && volumesShown.has(mesh.uuid)) cageDrawn(mesh, volumesShown.get(mesh.uuid)!.volume);
       // What it cannot draw is meshed (meshlessModels), from the next frame,
       // asked for when that changes; what waits for its textures shows the
       // mesh it has meanwhile (its import, at first).
@@ -1935,6 +1933,8 @@ async function main() {
       raymarch.show(previewed, pixel, renderMode.active ? 0 : 1.5 * rows / Math.max(1, renderer.domElement.clientHeight),
         camera instanceof THREE.PerspectiveCamera ? camera.getWorldPosition(new THREE.Vector3()) : undefined,
         renderMode.active ? null : matrixPreview.shading() ?? (surfaceAnalysis.enabled ? surfaceAnalysis.shading : null));
+      // (What each Cage drawn was drawn from: a new form while it is dragged, Stats' Cages line counts.)
+      if (volumesShown.size) for (const mesh of objects) if (isCage(mesh) && volumesShown.has(mesh.uuid)) cageDrawn(mesh, volumesShown.get(mesh.uuid)!.volume);
     } else if (raymarch.shown) raymarch.hide();
     if (!previewed.length) previewHolds = false;
     previewing = previewed.length > 0;
