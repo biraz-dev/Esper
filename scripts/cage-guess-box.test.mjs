@@ -65,17 +65,28 @@ test('a Cage\'s surface lies inside its guess box, over the eleven cages and 300
   assert.ok(furthest.share > 0.05, `the furthest reach past the control points' box is ${(100 * furthest.share).toFixed(2)}%`);
 });
 
+// (Grown by a quarter of the longest side on every side, the short ones too: the search above measures how far a surface
+// reaches past its points' box as a share of the longest side, whichever side it reaches past, so a margin taken from
+// each side's own length, or from the shortest, is not the one it holds. On the Rounded box, a cube, every such rule
+// gives the same box; the Handle (125 by 100 by 34 mm of points) and a Rounded box squashed to a slab tell them apart.
+// Wrong cures this catches, each run: each side grown by a quarter of its own length; every side by a quarter of the
+// shortest.)
 test('a Cage\'s guess box follows its points and their millimetres, and is empty with no points', async () => {
   const { cageForm } = await load('cage-forms');
-  const record = cageForm('box'), mesh = newCageMesh(record, new THREE.MeshMatcapMaterial(), 'white');
-  const points = new THREE.Box3().setFromPoints(record.verts.map(point => new THREE.Vector3(...point).multiplyScalar(25)));
-  const longest = Math.max(...points.getSize(new THREE.Vector3()).toArray()), guess = cageGuessBounds(mesh);
-  // (Grown by a quarter of the longest side on every side: in its own frame, before its scale.)
-  for (const axis of [0, 1, 2]) {
-    assert.ok(Math.abs(guess.min.getComponent(axis) - (points.min.getComponent(axis) - longest / 4)) < 1e-9, `axis ${axis} below`);
-    assert.ok(Math.abs(guess.max.getComponent(axis) - (points.max.getComponent(axis) + longest / 4)) < 1e-9, `axis ${axis} above`);
+  const box = cageForm('box'), slab = { ...box, verts: box.verts.map(([x, y, z]) => [3 * x, y / 4, z]) };
+  const wrong = [];
+  for (const [name, record] of [['the Rounded box', box], ['the Handle', cageForm('handle')], ['the Rounded box squashed to a slab', slab]]) {
+    const points = new THREE.Box3().setFromPoints(record.verts.map(point => new THREE.Vector3(...point).multiplyScalar(25)));
+    const longest = Math.max(...points.getSize(new THREE.Vector3()).toArray()), guess = cageGuessBounds(newCageMesh(record, new THREE.MeshMatcapMaterial(), 'white'));
+    // (In its own frame, before its scale.)
+    for (const axis of [0, 1, 2]) {
+      if (Math.abs(guess.min.getComponent(axis) - (points.min.getComponent(axis) - longest / 4)) > 1e-9) wrong.push(`${name}, axis ${axis} below: ${guess.min.getComponent(axis)}`);
+      if (Math.abs(guess.max.getComponent(axis) - (points.max.getComponent(axis) + longest / 4)) > 1e-9) wrong.push(`${name}, axis ${axis} above: ${guess.max.getComponent(axis)}`);
+    }
   }
-  mesh.userData.cage = { ...record, verts: [] };
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+  const mesh = newCageMesh(box, new THREE.MeshMatcapMaterial(), 'white');
+  mesh.userData.cage = { ...box, verts: [] };
   assert.ok(cageGuessBounds(mesh).isEmpty());
   // (Not a Cage: no box.)
   assert.ok(cageGuessBounds(new THREE.Mesh()).isEmpty());
