@@ -15,6 +15,12 @@ import { makeScene, whole, samples, own, sdfFieldAt, sdfFormParts, JUST_INSIDE, 
 //             (just inside where two of them read exactly nothing): however they have been moved, they never blend.
 //   unmarked  where no two pieces of one Slice share a form (one hidden, or pulled far away), the scene's value is
 //             what it is with every mark taken off, bit for bit.
+//   twin      in every scene, whatever else is judged in it: each Slice's other side keeps what its cutter takes away
+//             by an exact copy of that cutter, as the Slice wrote them: the cutter a hard cut, the copy of the same
+//             shape and sizes, place, turn and size (moved with its piece where the scene moved it), set to keep what is
+//             inside it with Hard edge ticked, its eye as the cutter's, in that piece. A copy a hair off loses or adds a
+//             sliver at the cut, which no other rule sees where alone is left out: there the meaning reads the copy
+//             as it stands (the fourth round's check).
 //
 // One case is counted and not held to the form: two pieces in place whose piece that was there before is hidden (the
 // other side sliced again, the first piece's eye shut). They stand in the fold at the first of them by id, as any
@@ -79,6 +85,44 @@ function pieces(scene) {
 
 const bits = array => new Uint32Array(array.buffer, array.byteOffset, array.length);
 
+/** Whether `a` and `b` are the same to the bit: numbers (0 and -0 apart), and lists and records of them. */
+const exact = (a, b) => {
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, i) => exact(value, b[i]));
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && exact(a[key], b[key]));
+  }
+  return Object.is(a, b);
+};
+/** Where each Slice's other side's copy of its cutter (its twin) is not that cutter as the Slice wrote them (see the top
+ * of the file), in words: what differs. */
+function twinFaults(scene) {
+  const faults = [], branch = root => withDescendants([root], scene.objects);
+  scene.slices.forEach(({ cutter, twin, piece }, n) => {
+    const said = `twin: Slice ${n + 1}'s copy of its cutter`;
+    if (!twin) { faults.push(`${said} is not there`); return; }
+    const { operation: cuts, ...shape } = cutter.userData.sdf, { operation: keeps, hardEdge, ...kept } = twin.userData.sdf;
+    // (Moved with its piece after the Slice, by what the scene added to the place of every shape in it.)
+    const shift = scene.moved && branch(scene.moved.root).includes(twin) && !branch(scene.moved.root).includes(cutter) ? scene.moved.offset : null;
+    const place = shift ? cutter.position.clone().add(shift) : cutter.position;
+    // (The field works each shape's matrix out afresh from its place, turn and size: sdf.ts placed. Its stored matrix is
+    // whatever was worked out last, so it is not compared; that it is worked out so is.)
+    const differs = [
+      cuts !== 'subtract' || shape.hardCut !== true ? 'the cutter is no hard cut' : '',
+      keeps !== 'intersect' || hardEdge !== true ? 'it does not keep what is inside it with Hard edge ticked' : '',
+      twin.userData.kind !== cutter.userData.kind || !exact(kept, shape) ? 'shape or sizes' : '',
+      !exact(twin.position.toArray(), place.toArray()) ? 'place' : '',
+      !exact(twin.quaternion.toArray(), cutter.quaternion.toArray()) ? 'turn' : '',
+      !exact(twin.scale.toArray(), cutter.scale.toArray()) ? 'size' : '',
+      twin.matrixAutoUpdate !== true || cutter.matrixAutoUpdate !== true ? 'a matrix not worked out from its place, turn and size' : '',
+      (twin.userData.hidden === true) !== (cutter.userData.hidden === true) ? 'its eye' : '',
+      twin.userData.parentId !== piece.uuid ? 'not in the other side' : '',
+    ].filter(Boolean);
+    if (differs.length) faults.push(`${said} differs from it: ${differs.join(', ')}`);
+  });
+  return faults;
+}
+
 /** One scene judged: what was counted, and every sample that broke a rule (`faults`, in words). `engine`: how the scene
  * as it is reads at the samples (the field under judgement; a test of the judge hands it a wrong one). */
 export function judge(scene, { count = 300, pairs = 30, engine = fieldOf } = {}) {
@@ -87,6 +131,9 @@ export function judge(scene, { count = 300, pairs = 30, engine = fieldOf } = {})
   const { tops, leaves } = pieces(scene);
   const kinds = [...new Set(scene.slices.map(slice => slice.kind))].sort().join('+');
   add('scenes'); add('samples', total);
+  // Each Slice's copy of its cutter, before anything else (see the top of the file).
+  faults.push(...twinFaults(scene));
+  add('twin: copies held to their cutters', scene.slices.length);
   // A piece that no longer holds a shape it held just after its own Slice: a later Slice took it away (see the top of the file).
   const solid = object => isSDF(object) && object.userData.sdf.operation === 'union';
   const taken = scene.slices.some(slice => [slice.first, slice.piece].some((root, k) => {
@@ -354,6 +401,44 @@ test('a later Slice that takes whole a shape with a wall of its own, two pieces 
   // The ring before that Slice, round the pieces from outside them, and scene 1's walled shape sliced itself (each of
   // its pieces holds only itself): both judged alone.
   for (const seed of [1276, 1]) assert.equal(judge(nested(seed)).tally['alone: scenes'], 1, `scene ${seed}`);
+});
+
+test('each Slice\'s other side keeps an exact copy of its cutter: a copy a hair off is found in every scene, where alone is left out too', () => {
+  // The fourth round's check planted a fault in the Slice (main-tools.ts): the other side's copy of the cutter scaled
+  // by 0.99, so that piece lost a sliver at the cut. The search found it wherever alone ran and a sample fell in the
+  // sliver, but not in the pick scenes where alone is left out, as their meaning reads the copy as it stands: broad
+  // 4356, 1463 and 1507, nested 326, 673, 1069 and 574. Each is found now, as is a copy a hair off in any other way,
+  // and in a scene alone and together never see (broad 1 and 24, a piece moved far off and by a hair after its Slice).
+  // Wrong guards tried, each failing here: the scale alone compared; place, turn and size compared but not the shape's
+  // own sizes, its operation, Hard edge, eye or piece; numbers compared within a millionth; the copy held to its cutter
+  // only in pick scenes where alone is left out; a copy moved with its piece after the Slice not allowed for.
+  const copyFaults = faults => ruled(faults, 'twin:');
+  const scenes = [[4356], [1463], [1507], [326, 'nested'], [673, 'nested'], [1069, 'nested'], [574, 'nested'], [1], [24]];
+  const made = ([seed, before]) => makeScene(seed, before ? { before } : {});
+  for (const which of scenes) {
+    const clean = judge(made(which));
+    assert.equal(clean.faults.length, 0, `scene ${which.join(' ')}: ${clean.faults[0]}`);
+    const scene = made(which), { twin } = scene.slices[0];
+    twin.scale.multiplyScalar(.99); twin.updateMatrixWorld();
+    assert.ok(copyFaults(judge(scene).faults) > 0, `scene ${which.join(' ')} (${scene.made.join('; ')}): the copy scaled by 0.99 is not found`);
+  }
+  assert.deepEqual([made([1]).after, made([24]).after], ['far', 'a hair']);
+  // Broad 4356 (pick 6, alone left out), its first Slice a Line: its copy a hair off in each other way.
+  const hairs = {
+    'moved a billionth': twin => { twin.position.x += 1e-9; },
+    'turned a billionth of a radian': twin => { twin.rotateY(1e-9); },
+    'a hundredth narrower': twin => { twin.userData.sdf = { ...twin.userData.sdf, width: twin.userData.sdf.width * .99 }; },
+    'Hard edge unticked': twin => { twin.userData.sdf = { ...twin.userData.sdf, hardEdge: false }; },
+    'set to Subtract': twin => { twin.userData.sdf = { ...twin.userData.sdf, operation: 'subtract' }; },
+    'its eye shut': twin => { twin.userData.hidden = true; twin.visible = false; },
+    'out of its piece': twin => { twin.userData.parentId = null; },
+  };
+  for (const [what, change] of Object.entries(hairs)) {
+    const scene = made([4356]), { twin, kind } = scene.slices[0];
+    assert.equal(kind, 'line');
+    change(twin); twin.updateMatrixWorld();
+    assert.ok(copyFaults(judge(scene).faults) > 0, `the copy ${what} is not found`);
+  }
 });
 
 const [from, to] = (process.env.SLICE_SEARCH ?? '1-400').split('-').map(Number);

@@ -49,7 +49,8 @@ export const AFTER = ['in place', 'in place', 'in place', 'a hair', 'far', 'hidd
 /**
  * Scene number `seed`. `objects`: the scene. `slices`: each Slice made, in order ({ kind, first, piece, cutter, twin,
  * held }: the piece that was there, its other side, their cutters, and the ids of the shapes each of the two held
- * just after the Slice). `after`: what was done then. `made`: in words.
+ * just after the Slice). `after`: what was done then; `moved`, where that moved a piece ({ root, offset }: the piece,
+ * and what was added to the place of each shape in it). `made`: in words.
  * `plain`: no converted mesh and nothing bent, so the mesher's own field can be asked. `options.before`, done before
  * the Slice to a shape of the form's group (the review of 19 December): 'baked', the shape left as Bake SDF leaves it
  * (hidden in "… · originals" in its group, marked as a bake's, and a copy standing for it at the top of the Scene list:
@@ -193,7 +194,8 @@ export function makeScene(seed, options = {}) {
     made.push(`sliced by a ${firstSlice.kind === 'polygon' ? 'Poly' : firstSlice.kind === 'line' ? 'Line' : 'Circle'}`);
     scene.after = options.after ?? pick(AFTER);
     const { first, piece } = firstSlice, branch = root => withDescendants([root], objects);
-    const moved = (root, offset) => { for (const mesh of branch(root)) { mesh.position.add(offset); mesh.updateMatrixWorld(); } };
+    // (What was moved, kept as `moved`: the judge holds the other side's copy of the cutter to the cutter moved so.)
+    const moved = (root, offset) => { scene.moved = { root, offset }; for (const mesh of branch(root)) { mesh.position.add(offset); mesh.updateMatrixWorld(); } };
     const direction = () => new THREE.Vector3(between(-1, 1), between(-1, 1), between(-1, 1)).normalize();
     const nearCut = reach => piece.position.clone().lerp(first.position, .5).add(new THREE.Vector3(between(-reach, reach), between(-reach, reach), between(-reach, reach)));
     switch (scene.after) {
