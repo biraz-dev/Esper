@@ -15,7 +15,7 @@ const { createCageBuilder } = await load('cage-build');
 const { CAGE_FORMS, cageForm } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
 const { isCage, CAGE_MM_PER_UNIT } = await load('grid-shape');
-const { cageBottom, cageBounds, setCageGridMaker, clearCageGrids, cagesSettled } = await load('cage-volumes');
+const { cageBottom, cageBounds, setCageGridMaker, clearCageGrids, cagesSettled, cageTroubled, cageHelperTrouble } = await load('cage-volumes');
 const { primitiveBounds, NEW_PRIMITIVE_SIZES, scaledPrimitiveSizes } = await load('sdf-primitives');
 const { surfacePosition } = await load('surface-draw');
 const { NEW_SDF, normalizeSDF } = await load('sdf');
@@ -48,7 +48,7 @@ function page({ spawn = 1, drawing = false, busy = false } = {}) {
   const steps = [], registered = [], chosen = [], tiles = CAGE_FORMS.map(form => ({ dataset: { addCage: form.name }, disabled: true }));
   const workplane = { position: new THREE.Vector3(5, 6, 7), orientation: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2),
     cancel: () => steps.push('workplane put away') };
-  const scope = { THREE, CAGE_FORMS, cageForm, newCageMesh, modelMaterial: wire => { steps.push(`material, wire ${wire}`); return new THREE.MeshMatcapMaterial(); },
+  const scope = { THREE, CAGE_FORMS, cageForm, newCageMesh, cageTroubled, modelMaterial: wire => { steps.push(`material, wire ${wire}`); return new THREE.MeshMatcapMaterial(); },
     activeShading: 'gold', isInteracting: () => busy, finishDrawing: () => steps.push('drawing finished'), workplane, beginEdit: () => steps.push('edit begun'),
     getSpawnScale: () => spawn, registerObject: (mesh, frame, name) => { mesh.name = name; registered.push(mesh); steps.push(`registered, framed ${frame}`); },
     modifiers: { update: () => steps.push('updated') }, commitEdit: () => steps.push('edit committed'), report: text => steps.push(text), outOfView: () => false,
@@ -80,6 +80,25 @@ test('a Cage tile adds that form where the workplane is, as a new shape is added
   // While Draw on surface is out, a tile picks the Cage it draws, and adds nothing.
   const drawing = page({ drawing: true }); drawing.tiles[3].onclick();
   assert.deepEqual([drawing.chosen, drawing.registered.length], [['cage:horns'], 0]);
+});
+
+// Added again while the cage helper keeps failing (its engine not fetched, say: cage-requests.ts), a Cage of a form the
+// helper could not make just now promised to show "in a moment", and stayed with no form for as long as the trouble
+// lasted, a minute at most between tries. It says so now, in the words the page says it in when the helper fails
+// (main.ts). A Cage not asked for yet keeps its words. (Wrong cure this catches: the words changed for every Cage added
+// while any Cage has no form.)
+test('a Cage added while the cage helper keeps failing says so plainly, and does not promise to show in a moment', async () => {
+  clearCageGrids(); setCageGridMaker({ build: () => { throw cageHelperTrouble('The cage helper stopped.'); } });
+  try {
+    const first = page(); first.tiles[1].onclick();
+    assert.match(first.steps.at(-1), /^Cage · Rounded box · It shows once its form is made, in a moment · /);
+    await cagesSettled(first.registered);
+    const again = page(); again.tiles[1].onclick();
+    assert.equal(again.steps.at(-1), 'Cage · Rounded box · The cage helper could not make its form just now, so it takes no part until it tries again · '
+      + 'Blend, Add/Subtract/Intersect and Junction blend in the Inspector');
+    const other = page(); other.tiles[0].onclick();
+    assert.match(other.steps.at(-1), /^Cage · Curled tentacle · It shows once its form is made, in a moment · /, 'another form, not asked for yet');
+  } finally { clearCageGrids(); setCageGridMaker(undefined); }
 });
 
 test('drawn on a surface with its base on it, a Cage stands on its own lowest point: its points\' until its grid comes, then its surface\'s', async () => {

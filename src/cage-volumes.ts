@@ -213,6 +213,16 @@ export function cageFailure(mesh: Mesh): string | undefined {
   return record ? entries.get(cageKey(record))?.failure : undefined;
 }
 
+/** Whether the cage helper could not make `mesh`'s grid when it was last asked, for its own trouble (not the cage's),
+ * and the grid has not come since: asked for again after a wait, it may not come then either, so nobody is promised it
+ * in a moment. */
+export function cageTroubled(mesh: Mesh): boolean {
+  const record = recordOf(mesh);
+  if (!record) return false;
+  const key = cageKey(record), entry = entries.get(key);
+  return troubled.has(key) && !entry?.built && entry?.failure === undefined;
+}
+
 /** A Cage's extent in its own frame, in millimetres: the box of the surface it shows (empty while it has none). */
 export function cageBounds(mesh: Mesh): Box3 {
   const bounds = cageBuilt(mesh)?.bounds;

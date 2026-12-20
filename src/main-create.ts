@@ -22,6 +22,7 @@ import { type SDFShape, sdfSeed, NEW_SDF, isSDF, normalizeSDF } from './sdf';
 import { sliceRefusal, sliceTargets, sliceLeftOut, sliceSDFAsync } from './sdf-slice';
 import { disposeSDFGuide } from './sdf-guide';
 import { CAGE_FORMS, type CageFormName } from './cage-forms';
+import { cageTroubled } from './cage-volumes';
 import { type ModelMesh, type Shading } from './scene-state';
 import type { Stage, Edits, Chosen, Busy, Registry, Work, Primitive, DrawShape } from './main-context';
 import type { createSDFWorker } from './sdf-worker-client';
@@ -90,8 +91,11 @@ export function createCreate(deps: CreateDeps) {
     if (getSpawnScale() !== 1) mesh.scale.setScalar(getSpawnScale());
     mesh.position.copy(workplane.position); mesh.quaternion.copy(workplane.orientation);
     registerObject(mesh, false, CAGE_FORMS.find(entry => entry.name === form)!.label); modifiers.update(); commitEdit();
+    // (A form the cage helper could not make just now, added again: no moment is promised, in the words the page says it
+    // in when the helper fails, main.ts.)
     report(outOfView(mesh) ? `${mesh.name} is out of view · F frames it`
-      : `Cage · ${mesh.name} · It shows once its form is made, in a moment · Blend, Add/Subtract/Intersect and Junction blend in the Inspector`);
+      : `Cage · ${mesh.name} · ${cageTroubled(mesh) ? 'The cage helper could not make its form just now, so it takes no part until it tries again'
+        : 'It shows once its form is made, in a moment'} · Blend, Add/Subtract/Intersect and Junction blend in the Inspector`);
   }
   async function cutSDF() {
     if (isInteracting() || !getSelected().length || !getSelected().every(isSDF)) return;

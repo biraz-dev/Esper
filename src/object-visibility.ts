@@ -1,5 +1,5 @@
 import type { Mesh } from 'three';
-import { cageFailure, cagesSettled, cageWaiting } from './cage-volumes';
+import { cageFailure, cagesSettled, cageTroubled, cageWaiting } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { parentOf, withDescendants } from './hierarchy';
 
@@ -43,7 +43,8 @@ export function cagesComing(objects: Mesh[]): Promise<string[]> | undefined {
 }
 
 /** A Cage on show with no form to show (cage-volumes.ts): 'coming' while its form is still being made (or is to be
- * asked for again after the helper's trouble), 'failed' where it could not be made; '' for any other object, and for a
+ * asked for again after the helper's trouble: cageTroubled, said so by formsComingSaid), 'failed' where it could not be
+ * made; '' for any other object, and for a
  * Cage with an eye closed over it, which is hidden as any shape is. Such a Cage takes no part, but it is not hidden: it
  * is never said to be, nor is anyone told to show it. (Its eye is looked at first: a hidden Cage's grid is not asked for.) */
 export function cageFormless(object: Mesh, objects: Mesh[]): '' | 'coming' | 'failed' {
@@ -64,11 +65,21 @@ export function cageRefused(object: Mesh): boolean {
   return isCage(object) && cageFailure(object) !== undefined;
 }
 
-/** Cages whose forms are still being made (cageFormless), said by name: "Cage 1's form is still being made". */
+/** Cages whose forms are still being made (cageFormless), said by name: "Cage 1's form is still being made". Those the
+ * cage helper could not make when last asked (cage-volumes.ts cageTroubled) are said so: "the cage helper could not make
+ * Cage 1's form just now". */
 export function formsComingSaid(cages: readonly Mesh[]): string {
-  const names = cages.map(cage => cage.name);
-  return names.length === 1 ? `${names[0]}'s form is still being made`
-    : `the forms of ${names.slice(0, -1).join(', ')} and ${names.at(-1)} are still being made`;
+  const troubled = cages.filter(cageTroubled), coming = cages.filter(cage => !troubled.includes(cage));
+  const forms = (some: readonly Mesh[]) => some.length === 1 ? `${some[0].name}'s form`
+    : `the forms of ${some.slice(0, -1).map(cage => cage.name).join(', ')} and ${some.at(-1)!.name}`;
+  return [coming.length ? `${forms(coming)} ${coming.length === 1 ? 'is' : 'are'} still being made` : '',
+    troubled.length ? `the cage helper could not make ${forms(troubled)} just now` : ''].filter(Boolean).join(', and ');
+}
+/** When to try again after formsComingSaid: "in a moment" while each form is only being made; "later" once the cage
+ * helper could not make one, which is asked for again after a wait (a second at first, up to a minute) and may not come
+ * then either. */
+export function formsComingWhen(cages: readonly Mesh[]): string {
+  return cages.some(cageTroubled) ? 'later' : 'in a moment';
 }
 
 /** cagesComing's wait, which Escape stops (main-arrange.ts, by main-bake.ts cancelBake): `job` stands for it while it

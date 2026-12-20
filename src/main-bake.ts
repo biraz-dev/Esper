@@ -13,7 +13,7 @@ import { isLocator } from './locator';
 import { sourceGeometry } from './modifiers';
 import { isModifier } from './modifier-objects';
 import { cageFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
-import { cageBounds } from './cage-volumes';
+import { cageBounds, cageTroubled } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
 import { exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
@@ -134,7 +134,8 @@ export function createBake(deps: BakeDeps) {
     // (A Cage whose form could not be made takes no part, whatever its eye says: it has no form to keep a cut in, and
     // the bake leaves it out and says so, bakeSDFCommand. One with no grid yet has no box: any cut there "may". That is a
     // Cage hidden by its eye whose grid has never been made, and after the bake's wait, one on show the helper could not
-    // make just now, in trouble, which takes part again in a moment: a cut there lost would be lost unsaid.)
+    // make just now, in trouble, which is asked for again after a wait and takes part once it comes: a cut there lost
+    // would be lost unsaid.)
     const solids = models.filter(model => !held.has(model) && normalizeSDF(model.userData.sdf).operation === 'union' && !putBy(model)
       && !cageRefused(model));
     const left = solids.filter(model => !stowed.has(model)), reach = sdfCutReach([...solids, ...models.filter(cut)], objects, mesh => !stowed.has(mesh));
@@ -254,36 +255,45 @@ export function createBake(deps: BakeDeps) {
   // What a bake that would take a cut away says (cutsTaken): `where`, what it leaves them out of. Every shape is named,
   // and whether it is hidden: each is to be selected or shown (the review of 19 December: "Select them too" named two
   // of three); the cutters may be summed up. Where boxes alone tell, "may also cut". A Cage on show with no form, after
-  // the wait (`coming`: the helper could not make it just now), is said so, never hidden, and is to be baked again in a
-  // moment, when it has come.
+  // the wait, is said so, never hidden (`coming`: still being made, to be baked again in a moment, when it has come).
+  // One the cage helper could not make just now (`trouble`, cage-volumes.ts cageTroubled), its eye open or closed, is
+  // said so: shown, it would take no part either, and "Show it" led the owner in a circle (the reviews of 20 December).
   const every = (meshes: readonly THREE.Mesh[]) => meshes.length > 1 ? `${meshes.slice(0, -1).map(mesh => mesh.name).join(', ')} and ${meshes.at(-1)!.name}` : meshes[0]?.name ?? '';
-  const unseen = (mesh: THREE.Mesh) => cageFormless(mesh, objects) === 'coming' ? 'coming'
+  const unseen = (mesh: THREE.Mesh) => isCage(mesh) && cageUnmade(mesh) && cageTroubled(mesh) ? 'trouble' : cageFormless(mesh, objects) === 'coming' ? 'coming'
     : isObjectHidden(mesh, objects) ? 'hidden' : isObjectVisible(mesh, objects) ? '' : 'isolated out of view';
-  const unmadeSaid = (some: readonly THREE.Mesh[], names: string) => `${names}, whose form${some.length === 1 ? '' : 's'} could not be made just now`;
+  const unmade = (why: string) => why === 'coming' || why === 'trouble';
+  const unmadeSaid = (some: readonly THREE.Mesh[], names: string, why: string) => `${names}, whose form${some.length === 1 ? '' : 's'} ${why === 'trouble'
+    ? 'the cage helper could not make just now' : some.length === 1 ? 'is still being made' : 'are still being made'}`;
+  // (Words that say so, for bakeSDFCommand.)
+  const HELPER_SAID = /the cage helper could not make/;
   const takenSaid = ({ cutters, shapes, may }: CutsTaken, where: string) => {
-    const said = [`not in ${where}`, 'hidden', 'isolated out of view', 'coming'].flatMap(why => {
+    const said = [`not in ${where}`, 'hidden', 'isolated out of view', 'coming', 'trouble'].flatMap(why => {
       const some = shapes.filter(shape => (unseen(shape) || `not in ${where}`) === why);
-      return !some.length ? [] : why === 'coming' ? [unmadeSaid(some, every(some))] : [`${every(some)}, which ${some.length === 1 ? 'is' : 'are'} ${why}`];
+      return !some.length ? [] : unmade(why) ? [unmadeSaid(some, every(some), why)] : [`${every(some)}, which ${some.length === 1 ? 'is' : 'are'} ${why}`];
     });
     return `${listed(cutters)} ${may ? 'may also cut' : `also cut${cutters.length === 1 ? 's' : ''}`} ${said.map((part, i) => i && i === said.length - 1 ? `and ${part}` : part).join(', ')}`;
   };
   // The neighbours whose fillet may grow (filletsGrown), each hidden or isolated out of view said to be so, as takenSaid
   // says them: "Its fillet with N, which is hidden".
   const filletsSaid = (grows: readonly THREE.Mesh[]) => {
-    const said = ['', 'hidden', 'isolated out of view', 'coming'].flatMap(why => {
+    const said = ['', 'hidden', 'isolated out of view', 'coming', 'trouble'].flatMap(why => {
       const some = grows.filter(mesh => unseen(mesh) === why);
-      return !some.length ? [] : why === 'coming' ? [unmadeSaid(some, listed(some))] : [`${listed(some)}${why && `, which ${some.length === 1 ? 'is' : 'are'} ${why}`}`];
+      return !some.length ? [] : unmade(why) ? [unmadeSaid(some, listed(some), why)] : [`${listed(some)}${why && `, which ${some.length === 1 ? 'is' : 'are'} ${why}`}`];
     });
     return `Its fillet${grows.length === 1 ? '' : 's'} with ${said.join(', and with ')}${grows.some(unseen) ? ',' : ''}`;
   };
-  // (Shown, one is in a bake of everything shown; else it is to be selected too. `again`: what to do then. A Cage the
-  // helper could not make just now is asked for again in a moment: then it is judged as any shape.)
-  const takenFix = ({ shapes }: CutsTaken, again: string) => {
-    const later = shapes.some(shape => unseen(shape) === 'coming'), rest = shapes.filter(shape => unseen(shape) !== 'coming');
+  // (Shown, one is in a bake of everything shown; else it is to be selected too. `again`: what to do then. A Cage still
+  // being made comes in a moment, and is then judged as any shape. One the cage helper could not make just now is asked
+  // for again after a wait, and may not come then either: no moment is promised, and with `leave` (Bake SDF's) the way
+  // out that works at once is given too, the cutters left out of the bake, cutting still. Not the Hollower's: its bakes
+  // hide a cutter left out that cuts nothing else on show.)
+  const takenFix = ({ cutters, shapes }: CutsTaken, again: string, leave = false) => {
+    const formless = shapes.filter(shape => unmade(unseen(shape))), rest = shapes.filter(shape => !formless.includes(shape));
     const show = rest.filter(unseen), seen = rest.filter(shape => !unseen(shape)), it = show.length === 1 ? 'it' : 'them';
-    const fix = !rest.length ? '' : !show.length ? `Select ${rest.length === 1 || later ? every(rest) : 'them'} too`
+    const fix = !rest.length ? '' : !show.length ? `Select ${rest.length === 1 || formless.length ? every(rest) : 'them'} too`
       : !getSelected().length ? `Show ${every(show)}` : `Show ${every(show)} and select ${seen.length ? `${it} and ${every(seen)}` : it} too`;
-    const when = later ? `${again} in a moment` : again;
+    const when = !formless.length ? again : !formless.some(shape => unseen(shape) === 'trouble') ? `${again} in a moment`
+      : `${again} later${leave ? `, or leave ${listed(cutters)} out of the bake: ${cutters.length === 1 ? 'it goes' : 'they go'} on cutting` : ''}`;
     return fix ? `${fix}, and ${when}` : `${when[0].toUpperCase()}${when.slice(1)}`;
   };
   // Mesh Master (mesh-master-panel.ts) and the Hollower (hollower-panel.ts)
@@ -538,7 +548,7 @@ export function createBake(deps: BakeDeps) {
     if (!sources.some(model => normalizeSDF(model.userData.sdf).operation === 'union' && !held.has(model)))
       return `${listed(written)} only cut${written.length === 1 ? 's' : ''}: select the shapes ${written.length === 1 ? 'it cuts' : 'they cut'} too`;
     // (Hidden with what it bakes, a cutter would cut them no longer: cutsTaken.)
-    if (taken) return `Nothing changed: ${takenSaid(taken, 'the bake')} · ${takenFix(taken, 'bake again')}`;
+    if (taken) return `Nothing changed: ${takenSaid(taken, 'the bake')} · ${takenFix(taken, 'bake again', true)}`;
     // One To SDF object with nothing a bake would add to it (no cutter baked
     // in, no deformer, mirror or array, no Shell around it): a bake would
     // only copy it, and its Wall and Detail are live already.
@@ -599,8 +609,11 @@ export function createBake(deps: BakeDeps) {
       } finally { if (work.baking === job) work.baking = null; setSceneBusy(false); }
     }
     // (A Cage left out is said whether the bake goes ahead or not: a bake of nothing but a Cage whose form could not be
-    // made said only that nothing shown was there to bake.)
-    const subject = bakeSubject(), refused = bakeRefusal(subject), andLeftOut = leftOut ? ` · ${leftOut}` : '';
+    // made said only that nothing shown was there to bake. Not after a refusal that says already that the cage helper
+    // could not make a Cage's form just now, unless a Cage's form could not be made for good: it named the Cage twice,
+    // the end past what the footer shows.)
+    const subject = bakeSubject(), refused = bakeRefusal(subject);
+    const andLeftOut = leftOut && !(refused && HELPER_SAID.test(refused) && !objects.some(mesh => cageFormless(mesh, objects) === 'failed')) ? ` · ${leftOut}` : '';
     if (refused) { report(`Bake SDF · ${refused}${andLeftOut}`); return; }
     work.baking = job; work.exporting = true; setSceneBusy(true);
     report(`Bake SDF · Meshing ${subject.label} · Escape cancels`);

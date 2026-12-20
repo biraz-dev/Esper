@@ -25,7 +25,7 @@ import { primitiveBounds, NEW_PRIMITIVE_SIZES, scaledPrimitiveSizes } from './sd
 import { createAlignmentControls } from './alignment-controls';
 import { type CutShape, createScreenCut, cutBoxReaches, cutSolidReaches } from './screen-cut';
 import { createSurfaceRestChoice, createSurfaceDraw, surfacePosition } from './surface-draw';
-import { cageFormless, cageUnmade, formsComingSaid, isObjectHidden } from './object-visibility';
+import { cageFormless, cageUnmade, formsComingSaid, formsComingWhen, isObjectHidden } from './object-visibility';
 import { createChannels } from './channels';
 import { createOptions } from './options';
 import { normalizeRadial } from './radial';
@@ -257,13 +257,13 @@ export function createMainTools(deps: ToolsDeps) {
   setScreenCut(createScreenCut({ canvas: renderer.domElement, buttons: cutButtons, getCamera: () => view.camera,
     getBounds: () => lineCutTargets().reduce((bounds, mesh) => bounds.union(lineCutBounds(mesh)), new THREE.Box3()),
     // (Nothing to cut but Cages with no form, cageFormless: said so, rather than that there is no solid. Those still
-    // being made first: they come in a moment.)
+    // being made first: they come in a moment, or later where the cage helper could not make them just now.)
     whyEmpty: () => {
       const formless = lineCutTargets().filter(mesh => cageFormless(mesh, objects)), coming = formless.filter(mesh => cageFormless(mesh, objects) === 'coming');
-      const some = coming.length ? coming : formless, one = some.length === 1;
-      if (!some.length) return undefined;
-      const whose = one ? `${some[0].name}'s form` : `The forms of ${some.slice(0, -1).map(mesh => mesh.name).join(', ')} and ${some.at(-1)!.name}`;
-      return coming.length ? `${whose} ${one ? 'is' : 'are'} still being made · Try again in a moment` : `${whose} could not be made, and a shape with no form takes no part`;
+      if (coming.length) { const said = formsComingSaid(coming); return `${said[0].toUpperCase()}${said.slice(1)} · Try again ${formsComingWhen(coming)}`; }
+      if (!formless.length) return undefined;
+      const whose = formless.length === 1 ? `${formless[0].name}'s form` : `The forms of ${formless.slice(0, -1).map(mesh => mesh.name).join(', ')} and ${formless.at(-1)!.name}`;
+      return `${whose} could not be made, and a shape with no form takes no part`;
     },
     canStart: () => !isSceneBusy() && !hasActiveGesture() && !placementActive(), setNavigation: view.setNavigationEnabled, report,
     // (The gizmo's own press handler has run by then: tools.ts listens first.)
@@ -282,11 +282,12 @@ export function createMainTools(deps: ToolsDeps) {
       const again = () => { if (cutHold.held) startCut(cut.shape, true); };
       // A Cage whose form is still being made (object-visibility.ts cageFormless) takes no part yet, and what the cut
       // would reach of it nobody can tell until its grid has come: among what the cut may take, or where its cutter
-      // will cut, it stops the cut, said plainly, to be made again in a moment (never "hidden": its eye is open). One
-      // whose form could not be made takes no part, as a hidden shape takes none, and stops nothing.
+      // will cut, it stops the cut, said plainly, to be made again in a moment, or later where the cage helper could not
+      // make its form just now (never "hidden": its eye is open). One whose form could not be made takes no part, as a
+      // hidden shape takes none, and stops nothing.
       const stillComing = (meshes: readonly THREE.Mesh[]) => {
         const coming = meshes.filter(mesh => cageFormless(mesh, objects) === 'coming');
-        if (coming.length) report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${formsComingSaid(coming)} · ${sliceMode ? 'Slice' : 'Cut'} again in a moment`);
+        if (coming.length) report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${formsComingSaid(coming)} · ${sliceMode ? 'Slice' : 'Cut'} again ${formsComingWhen(coming)}`);
         return coming.length > 0;
       };
       if (stillComing(lineCutTargets())) { again(); return; }

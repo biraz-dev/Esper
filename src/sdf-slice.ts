@@ -4,7 +4,7 @@ import { isSDF, MAX_SDF_SHAPES, meshSDF, meshSDFAsync, normalizeSDF, sdfFieldAt,
 import { cutSolidReaches, type ScreenCut } from './screen-cut';
 import type { SDFRunner } from './sdf-job';
 import { stitchTriangleSeams } from './mesh-seams';
-import { cageFormless, formsComingSaid, isObjectHidden } from './object-visibility';
+import { cageFormless, formsComingSaid, formsComingWhen, isObjectHidden } from './object-visibility';
 import { sdfAssemblies, sdfAssemblyReaches, sdfScopeGroups, sdfScopeReaches } from './sdf-scope';
 import { parentOf } from './hierarchy';
 import { inUpdatePass } from './update-pass';
@@ -69,10 +69,11 @@ export function sliceRefusal(selected: readonly THREE.Mesh[], objects: THREE.Mes
   // A Cage on show with no form is not hidden (object-visibility.ts cageFormless). One whose form is still being made,
   // the cutter or a shape the Slice would take, or one whose cut would reach such a shape (cutsComing): what it would
   // make of it nobody can tell until its grid has come (the pieces are baked now: they were baked without its cut), so
-  // it is said plainly, to be sliced again in a moment. One whose form could not be made takes no part, and is said so.
+  // it is said plainly, to be sliced again in a moment, or later where the cage helper could not make its form just now.
+  // One whose form could not be made takes no part, and is said so.
   const coming = new Set([cutter, ...chosen.length ? chosen : objects.filter(mesh => isSDF(mesh) && mesh !== cutter)].filter(mesh => cageFormless(mesh, objects) === 'coming'));
   for (const cage of cutsComing(sliceTargets(selected, objects), cutter, objects)) coming.add(cage);
-  if (coming.size) return `${formsComingSaid([...coming])} · Slice again in a moment`;
+  if (coming.size) return `${formsComingSaid([...coming])} · Slice again ${formsComingWhen([...coming])}`;
   if (cageFormless(cutter, objects)) return `${cutter.name}'s form could not be made, and a cutter with no form cuts nothing · Select another cutter last`;
   if (isObjectHidden(cutter, objects)) return `${hiddenWhere(cutter, objects)} is hidden, and a hidden cutter cuts nothing · Show it, or select a shown cutter last`;
   if (!chosen.length) {

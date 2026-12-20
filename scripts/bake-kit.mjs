@@ -20,7 +20,7 @@ const { resolveInstanceSources, instanceModels } = await load('instances');
 const { panelRefusal } = await load('panel-refusal');
 const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cageRefused, cageUnmade } = await load('object-visibility');
 const { isGridShape, isCage } = await load('grid-shape');
-const { cageBounds } = await load('cage-volumes');
+const { cageBounds, cageTroubled } = await load('cage-volumes');
 const { exportObjects, exportSDFSources, shellForm, onePieceAtATime, slicedSolidCount } = await load('export-selection');
 const { isLocator, createLocatorGeometry } = await load('locator');
 const { isModifier } = await load('modifier-objects');
@@ -83,7 +83,7 @@ export function bakery(objects) {
   const selectionSTL = async (chosen, meshing = { resolution: 2 }) => (await exportedSTL(objects, chosen, { resolution: meshing.resolution ?? 2, apart: false })).stl;
   const deps = { isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, setSceneBusy: on => busy.push(on), report: message => reports.push(message), MESHER_LIMIT,
     THREE, objects, isSDF, normalizeSDF, sdfAssemblies, sdfShells, sdfScopeGroups, sdfPiecesApart, isObjectVisible, selectionSTL, stlTriangles,
-    onePieceAtATime, slicedSolidCount, isGridShape, isCage, cageBounds, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cageRefused, cageUnmade,
+    onePieceAtATime, slicedSolidCount, isGridShape, isCage, cageBounds, cageTroubled, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cageRefused, cageUnmade,
     isObjectHidden, setObjectsHidden, applyObjectVisibility, exportObjects, exportSDFSources, shellForm, isLocator, isModifier, sourceGeometry, primitiveBounds,
     configureAffineBounds, withDescendants, parentOf, reparent, normalizeVolumeSettings, MAX_VOLUME_MEMORY_MB, hollowVoxelSize, bakeTriangleRefusal, bakeVoxelSize,
     bakeWall, formatLength, BAKE_WALL_VOXELS, bakeFailure, weldPositions, prepareVolumeConversion, VOLUME_DETAIL_PRESETS, volumeDetailId,
