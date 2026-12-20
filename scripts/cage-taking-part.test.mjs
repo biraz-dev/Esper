@@ -183,7 +183,24 @@ async function exported(objects, selected = [], patience = 400) {
 }
 /** A shape set to Subtract. */
 const cutting = mesh => { mesh.userData.sdf.operation = 'subtract'; return mesh; };
+/** A shape set to Intersect. */
+const intersecting = mesh => { mesh.userData.sdf.operation = 'intersect'; return mesh; };
+/** A null set to Subtract (a cutting null) holding `members`: their cut is its. */
+const cuttingNull = (name, members) => { const knife = group(name, members); knife.userData.sdf = { operation: 'subtract', blend: 0 }; return knife; };
+/** Copy, an instance of `source` at x `x`, its picked source `source` itself. */
+function instanceOf(source, x) {
+  const copy = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
+  copy.userData = { kind: 'instance', instanceSourceId: source.uuid, parentId: null, shading: 'white' }; copy.name = 'Copy';
+  copy.position.x = x; copy.updateMatrixWorld();
+  return copy;
+}
 
+// (Wrong cures the scenes below catch, each run: every Cage cutter waited for, wherever it cuts (Cage 1 set to Subtract in
+// a group of its own); the shapes written alone, no cutters (Cage 1 set to Subtract biting Ball); a Cage held in a cutting
+// null not taken for a cutter (Knife's scenes: the file written while the Cage is made holds Ball without Knife's bite,
+// 2.6% more, unsaid: the review of item E); Cages set to Intersect not taken for cutters (Ball written whole); an
+// instance not followed to the Cage it copies (Copy's scenes: the file failed in words that do not say why); a Cage
+// cutter hidden by its eye waited for, and named once its form was refused, though it takes no part.)
 test('Export STL waits for, and names, only the Cages that go into what it writes', async () => {
   const wrong = [];
   const waitingFor = 'Export STL · Waiting for Cage 1\'s form · Escape cancels';
@@ -201,6 +218,32 @@ test('Export STL waits for, and names, only the Cages that go into what it write
     ['Ball and Cage 1 selected', () => { const ball = sphere(0, 'Ball', 50), c = cage('Cage 1', [300, 0, 0]); return { objects: [ball, c], selected: [ball, c] }; }, true],
     ['Pot selected, Cage 1 in it', () => { const ball = sphere(0, 'Ball', 50), c = cage('Cage 1', [300, 0, 0]), pot = group('Pot', [ball, c]); return { objects: [pot, ball, c], selected: [pot] }; }, true],
     ['nothing selected', () => ({ objects: [sphere(0, 'Ball', 50), cage('Cage 1', [300, 0, 0])] }), true],
+    // (A cutter hidden by its eye cuts nothing, as any hidden shape takes no part: not waited for.)
+    ['Ball selected, Cage 1 set to Subtract at the scene\'s root, biting it, hidden by its eye', () => {
+      const ball = sphere(0, 'Ball', 50); return { objects: [ball, cutting(cage('Cage 1', [40, 0, 0], { hidden: true }))], selected: [ball] };
+    }, false],
+    ['Ball selected, Cage 1 set to Intersect at the scene\'s root', () => { const ball = sphere(0, 'Ball', 50); return { objects: [ball, intersecting(cage('Cage 1', [40, 0, 0]))], selected: [ball] }; }, true],
+    // Cage 1, set to Add, held in Knife, a null set to Subtract: Knife cuts with it, as far as Knife's scope reaches.
+    ['Ball selected, Cage 1 in Knife, a null set to Subtract at the scene\'s root', () => {
+      const ball = sphere(0, 'Ball', 50), c = cage('Cage 1', [40, 0, 0]), knife = cuttingNull('Knife', [c]); return { objects: [ball, knife, c], selected: [ball] };
+    }, true],
+    ['Ball selected, Ball and Knife (holding Cage 1) in Pot', () => {
+      const ball = sphere(0, 'Ball', 50), c = cage('Cage 1', [40, 0, 0]), knife = cuttingNull('Knife', [c]), pot = group('Pot', [ball, knife]);
+      return { objects: [pot, ball, knife, c], selected: [ball] };
+    }, true],
+    ['Ball selected, Knife (holding Cage 1) in a group of its own', () => {
+      const ball = sphere(0, 'Ball', 50), c = cage('Cage 1', [40, 0, 0]), knife = cuttingNull('Knife', [c]), other = group('Other', [knife]);
+      return { objects: [ball, other, knife, c], selected: [ball] };
+    }, false],
+    // Copy, an instance of Cage 1: written as its source is, a hidden one too (export-selection.ts exportSDFSources).
+    ['Copy selected, an instance of Cage 1, which is hidden by its eye', () => {
+      const c = cage('Cage 1', [0, 0, 0], { hidden: true }), copy = instanceOf(c, 100); return { objects: [c, copy], selected: [copy] };
+    }, true],
+    ['Copy selected, an instance of Cage 1, which is on show', () => { const c = cage('Cage 1'), copy = instanceOf(c, 100); return { objects: [c, copy], selected: [copy] }; }, true],
+    ['Ball and Copy selected, Copy an instance of Cage 1, which is hidden by its eye', () => {
+      const ball = sphere(-120, 'Ball', 50), c = cage('Cage 1', [0, 0, 0], { hidden: true }), copy = instanceOf(c, 100);
+      return { objects: [ball, c, copy], selected: [ball, copy] };
+    }, true],
   ];
   for (const [name, make, waits] of scenes) {
     const { objects, selected = [] } = make();
