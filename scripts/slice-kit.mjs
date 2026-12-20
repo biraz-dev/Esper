@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
+import { objectNumbers } from './object-numbers.mjs';
 
 // The cut tools' Slice (src/main.ts, the screen cut's onCommit and the Slice
 // switch), the actual code run without WebGL, as relief.test.mjs runs Emboss:
@@ -51,9 +52,6 @@ const sliceJS = ts.transpileModule([
   between('  const cutButtons: Record<CutShape', '  // Ctrl+Shift held a moment', 'main-tools.ts'),
 ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
-const OBJECT_KINDS = ['sphere', 'cube', 'cylinder', 'suzanne', 'null', 'stl', 'lattice', 'symmetry', 'curve', 'circle', 'radial', 'field', 'scatter', 'instance',
-  'sdf-sphere', 'sdf-cube', 'sdf-cone', 'sdf-cylinder', 'sdf-torus', 'sdf-polygon', 'sdf-volume'];
-
 /** A scene of `objects` and the page around the cut tools, Slice on or off: `cut(start, end)` draws a line (screen pixels; the front view,
  * or the view from `eye` toward the middle). */
 export function page(objects, { slice = true, eye = [0, 0, 10] } = {}) {
@@ -67,7 +65,7 @@ export function page(objects, { slice = true, eye = [0, 0, 10] } = {}) {
   const viewport = { width: 800, height: 600 };
   const dependencies = { THREE, wasm, ...sliceModule, objects, isSDF, isGridShape, isCage, cageBounds, cageFormless, formsComingSaid, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, applyObjectVisibility, withDescendants, parentOf, reparent,
     sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutBoxReaches, cutSolidReaches, configureAffineBounds, bendTargets, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
-    objectNumbers: Object.fromEntries(OBJECT_KINDS.map(kind => [kind, 0])),
+    objectNumbers: objectNumbers(),
     setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },
     updateObjectCount() {}, modifiers: { update() {} }, history: null, commitEdit() {}, report: message => reports.push(message),
     shadingMaterial: () => new THREE.MeshBasicMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,

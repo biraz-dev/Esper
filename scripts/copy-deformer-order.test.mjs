@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
+import { objectNumbers } from './object-numbers.mjs';
 
 // A copy is bent as its original is. Lattices and Fields bend an object in the order they stand in the Scene list
 // (src/sdf-deformation.ts scopedModifiers; src/modifiers.ts for a mesh), and the copies of one placing are listed level
@@ -94,11 +95,9 @@ const beforeJS = `
     return copies;
   }`;
 
-const OBJECT_KINDS = ['sphere', 'cube', 'cylinder', 'suzanne', 'null', 'stl', 'lattice', 'symmetry', 'curve', 'circle', 'radial', 'field', 'scatter', 'instance',
-  'sdf-sphere', 'sdf-cube', 'sdf-cone', 'sdf-cylinder', 'sdf-torus', 'sdf-polygon', 'sdf-volume'];
 /** What registering and placing a copy call, over a scene of `objects`. */
 const placing = (objects, history = null) => ({ objects, isSDF, isGridShape, isCage, cageBounds, withDescendants, sourceGeometry, relinkCopies, leaveIsolationBehind, applyObjectVisibility, configureAffineBounds,
-  objectNumbers: Object.fromEntries(OBJECT_KINDS.map(kind => [kind, 0])), setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} },
+  objectNumbers: objectNumbers(), setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} },
   frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} }, updateObjectCount() {}, modifiers: { update() {} }, history, commitEdit: () => history?.commit() });
 /** The page around Copy, Paste and the Shift+drag duplicate, over a scene of `objects`. `before`: copying as it stood.
  * `history`: the page's, if it keeps one. */

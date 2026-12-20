@@ -36,6 +36,7 @@ const { applyObjectVisibility, isObjectVisible, isolateSelection, isolateRefusal
 const { captureSceneObjects, restoreSceneObject } = await load('scene-state');
 const { encodeProject, decodeProject } = await load('project');
 const { createLocatorGeometry, isLocator } = await load('locator');
+const { isCage } = await load('grid-shape');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 
 /** The cage helper: never answering (each Cage's form still being made), refusing every cage (as the engine refuses one
@@ -264,6 +265,34 @@ test('Bake SDF of a shape with a Cage beneath it bakes the Cage too; its origina
     tools.cut(tools.pixel(-4, .5), tools.pixel(4, .5));
     assert.match(tools.reports.at(-1), /^Line cut · Cutter added beneath Ball and Cage 1 · baked · /, how);
   }
+});
+
+// The slice kit names a Cage's copies as the page does: main.ts numbers every kind of object it makes, a Cage among them
+// (GRID_SHAPE_KINDS). The kit kept a list of kinds of its own with no Cage, so a copy of a Cage was named "SDF Cage NaN",
+// and with a second such copy the search for a free name never ended: a Slice of a group holding a Cage sliced before
+// ran for ever. (A single copy is asked about first, so that a kit that cannot name it fails here rather than looking
+// for ever.)
+test('the slice kit names a Cage\'s copies as the page does, and a second Slice across both pieces of a Cage ends', async () => {
+  helper('making');
+  {
+    const c = cage('Cage 1'), objects = [c];
+    await cagesSettled(objects); applyObjectVisibility(objects);
+    const tools = page(objects, { slice: false });
+    assert.equal(tools.copy([c]).map(mesh => mesh.name).join(', '), 'SDF Cage 1');
+    assert.equal(tools.copy([c, objects.at(-1)]).map(mesh => mesh.name).join(', '), 'SDF Cage 2, SDF Cage 3');
+  }
+  // The review's scene: a Curled tentacle Cage sliced, then both pieces sliced again with nothing selected, which puts
+  // them into a new group and copies it whole.
+  const c = newCageMesh(cageForm('curl'), new THREE.MeshMatcapMaterial(), 'white');
+  c.userData.parentId = null; c.name = 'Cage 1'; c.updateMatrixWorld();
+  const objects = [c];
+  await cagesSettled(objects);
+  const first = cutDown(objects, { slice: true, selected: [c] });
+  assert.match(first.line, /^Slice · Cage 1 is two pieces now/, first.all);
+  await cagesSettled(objects);
+  const second = cutDown(objects, { slice: true, across: [[-3, .1], [4, .1]] });
+  assert.match(second.line, /^Slice · Group is two pieces now/, second.all);
+  assert.equal(objects.filter(isCage).map(mesh => mesh.name).sort().join(', '), 'Cage 1, Cage 1 · other side, SDF Cage 1, SDF Cage 2');
 });
 
 test('Isolate takes a Cage as any shape: one whose form is still being made shows once it comes', async () => {
