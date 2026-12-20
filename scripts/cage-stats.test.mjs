@@ -348,6 +348,35 @@ test('a Cage made afresh by Undo keeps its figures; one whose form is still bein
   });
 });
 
+// The figures a Cage keeps by its id are of the settled grid it showed last: said only while it still shows that grid
+// (its record's new one coming). Wrong cures caught: the kept figures said whenever the record's own grid has not come
+// (a Cage refused, or made afresh in a pose not yet made, takes no part, and the line looked healthy), or said
+// whenever the Cage's mesh showed that grid once (refused since); and never said (while the Cage shows it).
+test('a Cage whose new form could not be made says so, and one made afresh in a pose not yet made that it is being made', async () => {
+  clearCageGrids();
+  let refusing = false, answering = true;
+  setCageGridMaker({ build: () => !answering ? new Promise(() => {})
+    : refusing ? Promise.reject(new Error('The cage has reached its limit of 512 local contact widths.')) : stubBuilt() });
+  const box = cage('box', 'Rounded box');
+  await shown(box);
+  const shows = 'Rounded box · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms · cage helper 96 MB';
+  assert.equal(cagesReadout([box], []), shows);
+  // Its record changed (its Junction blend, say) to one the engine refuses: it takes no part, and the line says why.
+  refusing = true; moved(box); await shown(box);
+  assert.equal(cageShown(box), undefined, 'the Cage refused takes part');
+  assert.equal(cagesReadout([box], []), 'Rounded box · Detail Balanced · its form could not be made · cage helper 96 MB');
+  // Changed again, its new grid coming: meanwhile it shows the grid it had, and the line that grid's figures.
+  refusing = false; answering = false; moved(box); await shown(box);
+  assert.ok(cageShown(box), 'the Cage shows the grid it had');
+  assert.equal(cagesReadout([box], []), shows, 'the figures of the grid it shows');
+  // Made afresh under the same id in that pose (a project opened again, say): it takes no part until its grid comes.
+  const again = newCageMesh(box.userData.cage, material, 'white');
+  again.uuid = box.uuid; again.name = box.name;
+  cageShown(again); await settled();
+  assert.equal(cageShown(again), undefined, 'the Cage made afresh takes part before its grid has come');
+  assert.equal(cagesReadout([again], []), 'Rounded box · Detail Balanced · its form is still being made · cage helper 96 MB');
+});
+
 // The frame loop's word to cage-volumes (src/main.ts, after the GPU display has drawn a frame), cut out and run: what
 // each Cage drawn was drawn from, and whether those were its own textures or others standing in while its own are made
 // (a drag's time behind the hand ends only with its own). It looks only at what the display drew from textures

@@ -343,16 +343,20 @@ export function cageBottom(mesh: Mesh): number {
 
 /** What Stats' Cages line says (main-stats.ts cagesReadout), read only: the id of the Cage dragged last; the bytes the
  * cage helper holds, as its last grid said (none until one has, nor once the helper was in trouble and put away); and
- * of a Cage: the samples of the settled grid it shows (or showed last, while its record's grid is coming or its points
- * are dragged) and the helper's milliseconds for that grid, its last drag or the one under way, and why its form could
- * not be made. */
+ * of a Cage: the samples of the settled grid it shows (or showed last, while it still shows that grid: its record's
+ * grid coming, or its points dragged; none while it shows nothing) and the helper's milliseconds for that grid, its
+ * last drag or the one under way, and why its form could not be made. */
 export function cageReport() {
   return {
     draggedLast,
     helperBytes: helperMemory && helperMemory.engine + helperMemory.geometry,
     of(mesh: Mesh) {
-      const record = recordOf(mesh), own = record && entries.get(cageKey(record))?.built, kept = figures.get(mesh.uuid);
-      const settled = own ? { samples: samplesOf(own), ms: msOf(own) } : kept, count = kept?.drag;
+      const record = recordOf(mesh), entry = record && entries.get(cageKey(record)), own = entry?.built, kept = figures.get(mesh.uuid);
+      // (The figures kept are of the settled grid it showed last: said only while it still shows that grid, its points
+      // dragged or its record's own grid coming. One whose own grid could not be made takes no part, nor does one made
+      // afresh, a project opened again say, until its own grid has come: the line says so instead.)
+      const showing = !own && last.has(mesh) && (drags.has(mesh) || entry?.failure === undefined);
+      const settled = own ? { samples: samplesOf(own), ms: msOf(own) } : showing ? kept : undefined, count = kept?.drag;
       // (A drag let go, or read, while the form on screen was behind the hand: counted to its last new form.)
       const drag: CageDragFigures | undefined = count && { forms: count.forms, helperMs: count.helperMs, answered: count.answered,
         ms: count.behind + (count.owed !== undefined && count.to !== undefined && count.to > count.owed ? count.to - count.owed : 0) };
