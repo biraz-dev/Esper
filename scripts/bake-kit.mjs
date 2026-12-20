@@ -1,6 +1,6 @@
 // Bake SDF as the page runs it, for the tests of what a bake takes and hides (scripts/slice-bake-piece.test.mjs,
 // scripts/bake-children.test.mjs, scripts/bake-cuts-kept.test.mjs): main-bake.ts's own code (bakeSubject, collectExport,
-// stowForm, the Hollower's form, bakeSDFObject, bakeLine, bakeRefusal), with the helpers main.ts hands it (registerObject, cuttingSDFs, worldBounds, groupUnder,
+// stowForm, the Hollower's form, bakeSDFObject, bakeLine, bakeRefusal, the Bake SDF command), with the helpers main.ts hands it (registerObject, cuttingSDFs, worldBounds, groupUnder,
 // rootCutters, cuttersNear) and main-files.ts's slicedSolids, its meshing and conversion done here as the helper
 // workers do them (Export STL's meshing: slice-export-kit.mjs exportedSTL). With no GPU display: no textures asked.
 import assert from 'node:assert/strict';
@@ -18,7 +18,7 @@ const { sdfOperationCode, sdfCutReach } = await load('sdf');
 const { scopedModifiers } = await load('sdf-deformation');
 const { resolveInstanceSources, instanceModels } = await load('instances');
 const { panelRefusal } = await load('panel-refusal');
-const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesLeftOut, cageFormless } = await load('object-visibility');
+const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesLeftOut, cageFormless, cageRefused, cageUnmade } = await load('object-visibility');
 const { isGridShape, isCage } = await load('grid-shape');
 const { cageBounds } = await load('cage-volumes');
 const { exportObjects, exportSDFSources, shellForm, onePieceAtATime, slicedSolidCount } = await load('export-selection');
@@ -55,7 +55,9 @@ const bakeJS = ts.transpileModule([
   between('  const stowedOf = ', '  // `stow`: the baked mesh stands in for the Hollower\'s form', 'main-bake.ts'),
   between('  const bakeCancelled = ', '  // Why the Bake SDF command cannot take a form', 'main-bake.ts'),
   between('  // Why the Bake SDF command cannot take a form', '  // The bake\'s own mesh detail', 'main-bake.ts'),
+  between('  // The bake\'s own mesh detail', '  const panelHost = {', 'main-bake.ts'),
 ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const { MESHER_LIMIT } = await load('hollower');
 
 /** The bake around `objects`: `bake(chosen, { wall })` bakes what Export STL writes of what a bake of `chosen` takes, as
  * drawn (nothing chosen: the scene's form), as the Bake SDF command does; with a wall, the Hollower opened on `chosen`
@@ -63,12 +65,16 @@ const bakeJS = ts.transpileModule([
  * and its line. (The command's refusal is not asked first: `refusal`.) `subject(chosen, hiding)`: what such a bake would
  * stand for (bakeSubject), worked out before anything is meshed. `refusal(chosen)`: why the Bake SDF command would not
  * take it (bakeRefusal; null: it would). `collect(chosen, hollowing)`: what Mesh Master (or with `hollowing`, the
- * Hollower) is opened on. */
+ * Hollower) is opened on. `command(chosen)`: the Bake SDF command on `chosen`, as a key runs it, and its last line (all
+ * it said: `reports`; the work under way, which Escape stops: `work`; each time it held the scene or let it go: `busy`). */
 export function bakery(objects) {
+  const reports = [], busy = [];
+  const work = { volumeConversionKey: null, conversionRepairing: false, meshOperation: null, ioVersion: 0, exporting: false, slicing: false, baking: null, cancelFileRead: undefined };
   // (Export STL's meshing of what is chosen, as drawn, at the detail asked for: main-files.ts selectionSTL.)
   const selectionSTL = async (chosen, meshing = { resolution: 2 }) => (await exportedSTL(objects, chosen, { resolution: meshing.resolution ?? 2, apart: false })).stl;
-  const deps = { THREE, objects, isSDF, normalizeSDF, sdfAssemblies, sdfShells, sdfScopeGroups, sdfPiecesApart, isObjectVisible, selectionSTL, stlTriangles,
-    onePieceAtATime, slicedSolidCount, isGridShape, isCage, cageBounds, cagesComing, cagesLeftOut, cageFormless,
+  const deps = { isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, setSceneBusy: on => busy.push(on), report: message => reports.push(message), MESHER_LIMIT,
+    THREE, objects, isSDF, normalizeSDF, sdfAssemblies, sdfShells, sdfScopeGroups, sdfPiecesApart, isObjectVisible, selectionSTL, stlTriangles,
+    onePieceAtATime, slicedSolidCount, isGridShape, isCage, cageBounds, cagesComing, cagesLeftOut, cageFormless, cageRefused, cageUnmade,
     isObjectHidden, setObjectsHidden, applyObjectVisibility, exportObjects, exportSDFSources, shellForm, isLocator, isModifier, sourceGeometry, primitiveBounds,
     configureAffineBounds, withDescendants, parentOf, reparent, normalizeVolumeSettings, MAX_VOLUME_MEMORY_MB, hollowVoxelSize, bakeTriangleRefusal, bakeVoxelSize,
     bakeWall, formatLength, BAKE_WALL_VOXELS, bakeFailure, weldPositions, prepareVolumeConversion, VOLUME_DETAIL_PRESETS, volumeDetailId,
@@ -76,17 +82,19 @@ export function bakery(objects) {
     scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} }, updateObjectCount() {}, modifiers: { update() {} },
     beginEdit() {}, commitEdit() {}, shadingMaterial: () => new THREE.MeshBasicMaterial(), modelMaterial: () => new THREE.MeshBasicMaterial(),
     activeShading: 'white', getActiveShading: () => 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
-    sdfDisplayOn: () => false, volumeTextures: null, volumeSourcePositions: null, volumeDescriptor: null, volumeAsk: null, work: {},
+    sdfDisplayOn: () => false, volumeTextures: null, volumeSourcePositions: null, volumeDescriptor: null, volumeAsk: null, work,
     sdf: { meshing: { resolution: 2, decimation: 0 } }, sdfWorker: runner, sdfScopeReaches, sdfAssemblyReaches, sdfOperationCode, sdfCutReach, scopedModifiers,
     resolveInstanceSources, instanceModels, panelRefusal };
   const scope = new Function(...Object.keys(deps), `
     let selected = [];
     const getSelected = () => selected, selection = { select(chosen) { selected = !chosen ? [] : Array.isArray(chosen) ? [...chosen] : [chosen]; } };
     ${bakeJS}
-    return { choose: chosen => { selected = [...chosen]; }, bakeSubject, collectExport, bakeSDFObject, bakeLine, bakeRefusal,
+    return { choose: chosen => { selected = [...chosen]; }, bakeSubject, collectExport, bakeSDFObject, bakeLine, bakeRefusal, bakeSDFCommand, cancelBake,
       hollowerBake: (positions, wall) => bakeSDFObject(positions, panelSubject, { cancelled: false, panel: true },
         { wall, suffix: 'hollow', bakedIn: panelOwn, stowing: panelForm, stowed: made => panelStowed ??= made }) };`)(...Object.values(deps));
   return {
+    reports, work, busy,
+    async command(chosen = []) { scope.choose(chosen); await scope.bakeSDFCommand(); return reports.at(-1); },
     subject(chosen = [], hiding = true) { scope.choose(chosen); return scope.bakeSubject(hiding); },
     refusal(chosen = []) { scope.choose(chosen); return scope.bakeRefusal(scope.bakeSubject()); },
     async collect(chosen = [], hollowing = false) { scope.choose(chosen); return scope.collectExport(hollowing); },

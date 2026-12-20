@@ -58,6 +58,12 @@ export function cageUnmade(object: Mesh): boolean {
   return cageWaiting(object) && cageFailure(object) === undefined;
 }
 
+/** A Cage whose grid the cage engine refused (cage-volumes.ts cageFailure), whatever its eye says: it has no form to
+ * give, shown or not, until its record changes. */
+export function cageRefused(object: Mesh): boolean {
+  return isCage(object) && cageFailure(object) !== undefined;
+}
+
 /** Cages whose forms are still being made (cageFormless), said by name: "Cage 1's form is still being made". */
 export function formsComingSaid(cages: readonly Mesh[]): string {
   const names = cages.map(cage => cage.name);
