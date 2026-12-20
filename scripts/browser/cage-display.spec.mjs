@@ -73,3 +73,57 @@ comparison('a Cage is drawn on the GPU from its grid, and pushed and turned by a
   expect(await previews(page), 'still drawn on the GPU').toBe('1');
   await expect(page.locator('#status')).not.toContainText('drawn as meshes for this session');
 });
+
+// Stats' Cages line (main-stats.ts cagesReadout; scripts/cage-stats.test.mjs) counts a drag's new forms where the GPU
+// display draws them (main.ts, cage-volumes.ts cageDrawn): with Stats open, a point of a Rounded box is taken and moved
+// as a hand moves it, and held until Stats says the drag under way has drawn a new form; let go, it says the last drag's.
+const cagesLine = page => page.locator('#hud-performance dt').filter({ hasText: /^Cages$/ }).locator('xpath=following-sibling::dd[1]');
+comparison('Stats counts the new forms a Cage\'s drag draws on the GPU, while it is dragged and once it is let go', async ({ page }) => {
+  // (Each wait ends half a minute before the test's own limit at the latest, so that a slow runner is told what it was waiting for.)
+  test.setTimeout(300_000);
+  const end = Date.now() + 270_000, within = most => Math.max(1_000, Math.min(most, end - Date.now()));
+  await page.goto('./'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
+  if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  // The GPU draws the SDF shapes (the tests otherwise draw their meshes: playwright.config.mjs).
+  if (!await page.locator('#settings-performance').isVisible()) await clickControl(page, '#show-settings');
+  if (!await page.locator('#settings-troubleshooting').evaluate(details => details.open)) await clickControl(page, '#settings-troubleshooting > summary');
+  await page.locator('#settings-draw-meshes').setChecked(false); await idle(page);
+  await clickControl(page, '#hide-settings'); await idle(page);
+  await clickControl(page, '[data-add-cage="box"]');
+  const row = page.locator('#object-list button[data-object-id]').filter({ hasText: 'Rounded box' });
+  await expect(row).toHaveCount(1);
+  await expect.poll(() => previews(page), { timeout: within(120_000), message: 'the Cage drawn on the GPU once its grid has come' }).toBe('1');
+  await idle(page);
+  // Chosen alone in the Scene list (its points shown), and Stats open.
+  await clickControl(page, row); await idle(page);
+  await clickControl(page, '#hud-toggle'); await closeWorkspaceSheets(page);
+  const line = cagesLine(page);
+  await expect(line).toHaveText(/^Rounded box · Detail Balanced · 1\.2 million samples · settled in \d+ ms · cage helper \d+ MB$/, { timeout: within(60_000) });
+  // The point nearest the middle of the view that nothing covers.
+  const start = await page.evaluate(() => {
+    const view = document.querySelector('#viewport > canvas').getBoundingClientRect(), middle = [view.left + view.width / 2, view.top + view.height / 2];
+    const free = [...document.querySelectorAll('#viewport button[data-cage-point]')].map(button => {
+      const at = button.getBoundingClientRect();
+      return { button, x: at.left + at.width / 2, y: at.top + at.height / 2 };
+    }).filter(({ button, x, y }) => document.elementFromPoint(x, y) === button);
+    free.sort((a, b) => Math.hypot(a.x - middle[0], a.y - middle[1]) - Math.hypot(b.x - middle[0], b.y - middle[1]));
+    return free.length ? { x: free[0].x, y: free[0].y } : null;
+  });
+  expect(start, 'a point of the Cage to take').not.toBeNull();
+  // Moved in 20 steps a little apart (the first does not start a drag: a press moves nothing until 4 pixels), then held.
+  await page.mouse.move(start.x, start.y); await page.mouse.down();
+  for (let step = 1; step <= 20; step++) {
+    await page.mouse.move(start.x + 2 * step, start.y - step);
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 60)));
+  }
+  await expect(line, 'the drag under way, in Stats').toHaveText(
+    / · this drag [\d.]+ new forms? a second \(\d+ in [\d.]+ s; the helper \d+ ms a pose\) · cage helper \d+ MB$/, { timeout: within(90_000) });
+  await page.mouse.up(); await idle(page);
+  const after = /^Rounded box · Detail Balanced · [\d.]+ million samples · settled in \d+ ms · last drag [\d.]+ new forms? a second \((\d+) in [\d.]+ s; the helper \d+ ms a pose\) · cage helper \d+ MB$/;
+  await expect(line, 'the drag let go, in Stats').toHaveText(after, { timeout: within(60_000) });
+  const forms = Number(after.exec(await line.textContent())[1]);
+  expect(forms, 'new forms drawn: at least one, and no more than the poses the hand made').toBeGreaterThanOrEqual(1);
+  expect(forms).toBeLessThanOrEqual(19);
+  expect(await previews(page), 'still drawn on the GPU').toBe('1');
+});
