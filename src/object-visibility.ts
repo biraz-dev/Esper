@@ -115,13 +115,17 @@ export function formsAwaited(objects: Mesh[], cages: readonly Mesh[] = objects.f
  * form (cageFormless: on show, no eye closed over them): those still being made, by name (formsComingSaid), and when to
  * try `again`, if given ("Cage 1's form is still being made (Shell again in a moment)"); or else those whose forms could
  * not be made ("Cage 1's form could not be made, and a shape with no form takes no part"). Never that such a Cage is
- * hidden: both said so, and to show it, as isObjectHidden counts it until its grid has come. '' where there is no such
- * Cage. */
-export function formlessSaid(shapes: readonly Mesh[], objects: Mesh[], again = ''): string {
+ * hidden: both said so, and to show it, as isObjectHidden counts it until its grid has come. Then, where one at least of
+ * `among` (by default `shapes`) is hidden by its eye, `hidden`, what the caller says of those ("...; the other SDF
+ * shapes are hidden (show them, or select them)"): with the Cage's words alone, a hidden Ball went unsaid, and the Shell
+ * made once the Cage came held the Cage alone, unexplained (the review of item E, 20 December). '' where there is no
+ * such Cage. */
+export function formlessSaid(shapes: readonly Mesh[], objects: Mesh[], again = '', hidden = '', among: readonly Mesh[] = shapes): string {
   const coming = shapes.filter(shape => cageFormless(shape, objects) === 'coming');
-  if (coming.length) return `${formsComingSaid(coming)}${again ? ` (${again} ${formsComingWhen(coming)})` : ''}`;
-  const failed = shapes.filter(shape => cageFormless(shape, objects) === 'failed');
-  return failed.length ? `${formsOf(failed)} could not be made, and a shape with no form takes no part` : '';
+  const failed = coming.length ? [] : shapes.filter(shape => cageFormless(shape, objects) === 'failed');
+  const said = coming.length ? `${formsComingSaid(coming)}${again ? ` (${again} ${formsComingWhen(coming)})` : ''}`
+    : failed.length ? `${formsOf(failed)} could not be made, and a shape with no form takes no part` : '';
+  return said && hidden && among.some(shape => eyeClosed(shape, objects)) ? `${said}; ${hidden}` : said;
 }
 /** When to try again after formsComingSaid: "in a moment" while each form is only being made; "later" once the cage
  * helper could not make one, which is asked for again after a wait (a second at first, up to a minute) and may not come

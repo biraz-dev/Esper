@@ -1100,13 +1100,14 @@ export type FormOutOfView = '' | 'hidden' | 'isolated' | { said: string };
  * Cages on show with no form are among them (a Cage still being made is hidden to isObjectHidden until its grid has
  * come), what to say of those (`said`: "Cage 1's form is still being made", object-visibility.ts formlessSaid), never
  * that they are hidden: one still being made in view first, as the form comes with it; else, where the rest are
- * hidden, one whose form could not be made. */
+ * hidden, one whose form could not be made. Then, where any of the others is hidden by its eye, in view or not, that they
+ * are hidden, as 'hidden' says it (matrix-preview.ts). */
 export function sdfFormOutOfView(objects: THREE.Mesh[]): FormOutOfView {
   const adding = sdfAddingParts(objects.filter(isSDF), objects);
   if (!adding.length || adding.some(mesh => isObjectVisible(mesh, objects))) return '';
-  const inView = adding.filter(mesh => mesh.userData.isolatedOut !== true);
-  if (inView.some(mesh => cageFormless(mesh, objects) === 'coming')) return { said: formlessSaid(inView, objects) };
-  if (adding.every(mesh => isObjectHidden(mesh, objects))) { const said = formlessSaid(inView, objects); return said ? { said } : 'hidden'; }
+  const inView = adding.filter(mesh => mesh.userData.isolatedOut !== true), hidden = 'the other shapes that make the form are hidden (show them)';
+  if (inView.some(mesh => cageFormless(mesh, objects) === 'coming')) return { said: formlessSaid(inView, objects, '', hidden, adding) };
+  if (adding.every(mesh => isObjectHidden(mesh, objects))) { const said = formlessSaid(inView, objects, '', hidden, adding); return said ? { said } : 'hidden'; }
   return adding.some(mesh => mesh.userData.isolatedOut === true && !isObjectHidden(mesh, objects)) ? 'isolated' : '';
 }
 

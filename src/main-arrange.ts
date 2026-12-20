@@ -176,9 +176,11 @@ export function createArrange(deps: ArrangeDeps) {
     if (!solids.length) {
       // (With nothing selected it takes what is shown, shellForm. Where every shape that would add to a form is hidden,
       // there are shapes all the same: it says they are hidden, not that there are none. A Cage on show with no form yet
-      // is not hidden, nor one whose form could not be made: it says which, object-visibility.ts formlessSaid.)
+      // is not hidden, nor one whose form could not be made: it says which, object-visibility.ts formlessSaid, and then
+      // that the rest are hidden, where they are.)
       const adding = getSelected().length ? [] : sdfAddingSolids(objects.filter(mesh => isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'), objects);
-      const unseen = adding.length > 0 && adding.every(mesh => isObjectHidden(mesh, objects)), formless = unseen ? formlessSaid(adding, objects, 'Shell again') : '';
+      const unseen = adding.length > 0 && adding.every(mesh => isObjectHidden(mesh, objects));
+      const formless = unseen ? formlessSaid(adding, objects, 'Shell again', 'the other SDF shapes are hidden (show them, or select them)') : '';
       return { refused: formless ? `Nothing shown to hollow: ${formless}.` : unseen
         ? 'Nothing shown to hollow: the SDF shapes are hidden (show them, or select them).'
         : 'No SDF shapes to hollow: an SDF shell hollows SDF shapes (To SDF makes one of a mesh).' };

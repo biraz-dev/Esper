@@ -490,9 +490,13 @@ test('the Hollower waits for a Cage still being made that a cutter it would hide
 // make the form are hidden (show them)"), as isObjectHidden counts a Cage while its grid is coming. Now both say that its
 // form is still being made, by name, or that the cage helper could not make it just now, with when to try again; one
 // whose form could not be made is said so, never to be still being made, nor hidden (object-visibility.ts formlessSaid).
-// A Cage whose eye is closed is hidden as any shape is. (Wrong cures this catches: every Cage with no grid said to be
-// still being made, one refused for good too; the words changed in Shell alone, or in Matrix alone; a Cage hidden by its
-// eye said to be still being made.) Matrix's line itself: scripts/matrix-out-of-view.test.mjs.
+// A Cage whose eye is closed is hidden as any shape is. Where the other shapes that would make the form are hidden by
+// their eyes, that is said too, after the Cage, as it was before (the review of item E, 20 December: with Ball hidden and
+// Cage 1 still being made, Ball went unsaid, and "Shell again in a moment" then hollowed Cage 1 alone). (Wrong cures this
+// catches: every Cage with no grid said to be still being made, one refused for good too; the words changed in Shell
+// alone, or in Matrix alone; a Cage hidden by its eye said to be still being made; a Cage whose form could not be made
+// counted among the hidden shapes; Matrix asking only the shapes in view whether they are hidden.) Matrix's line itself:
+// scripts/matrix-out-of-view.test.mjs.
 const arrangeSource = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
 const shellStart = arrangeSource.indexOf('  function shellSelection():'), shellEnd = arrangeSource.indexOf('  function shellCommand() {', shellStart);
 assert.ok(shellStart >= 0 && shellEnd > shellStart, 'main-arrange.ts still has shellSelection, then shellCommand');
@@ -512,6 +516,9 @@ function shelled(objects, selected = []) {
 test('Shell and Matrix say a Cage\'s form is still being made, or could not be made, never that it is hidden', async () => {
   const wrong = [];
   const refusing = { build: () => { throw new Error('This cell would fold over.'); } };
+  // (Ball hidden by its eye, Cage 1 beside it; what each says of the other shapes, hidden.)
+  const hiddenBall = () => { const ball = sphere(0, 'Ball', 50); ball.userData.hidden = true; return [ball, cage('Cage 1', [120, 0, 0])]; };
+  const shellHidden = 'the other SDF shapes are hidden (show them, or select them)', matrixHidden = 'the other shapes that make the form are hidden (show them)';
   // [scene, how the helper stands, what Shell says with nothing selected, what Matrix says of the form out of view]
   const scenes = [
     ['Cage 1 alone', 'coming', () => [cage('Cage 1')],
@@ -522,14 +529,29 @@ test('Shell and Matrix say a Cage\'s form is still being made, or could not be m
       'Nothing shown to hollow: Cage 1\'s form could not be made, and a shape with no form takes no part.', { said: 'Cage 1\'s form could not be made, and a shape with no form takes no part' }],
     ['Cage 1 alone, hidden by its eye', 'coming', () => [cage('Cage 1', [0, 0, 0], { hidden: true })],
       'Nothing shown to hollow: the SDF shapes are hidden (show them, or select them).', 'hidden'],
-    ['Ball hidden by its eye, Cage 1 beside it', 'coming', () => { const ball = sphere(0, 'Ball', 50); ball.userData.hidden = true; return [ball, cage('Cage 1', [120, 0, 0])]; },
+    ['Ball hidden by its eye, Cage 1 beside it', 'coming', hiddenBall,
+      `Nothing shown to hollow: Cage 1's form is still being made (Shell again in a moment); ${shellHidden}.`, { said: `Cage 1's form is still being made; ${matrixHidden}` }],
+    ['Ball hidden by its eye, Cage 1 beside it', 'troubled', hiddenBall,
+      `Nothing shown to hollow: the cage helper could not make Cage 1's form just now (Shell again later); ${shellHidden}.`,
+      { said: `the cage helper could not make Cage 1's form just now; ${matrixHidden}` }],
+    ['Ball hidden by its eye, Cage 1 beside it', 'refused', hiddenBall,
+      `Nothing shown to hollow: Cage 1's form could not be made, and a shape with no form takes no part; ${shellHidden}.`,
+      { said: `Cage 1's form could not be made, and a shape with no form takes no part; ${matrixHidden}` }],
+    // (Ball hidden and isolated out of view, Cage 1 isolated: hidden all the same, though not in view.)
+    ['Ball hidden by its eye, Cage 1 beside it and isolated', 'coming', () => { const objects = hiddenBall(); visibility.isolateSelection([objects[1]], objects); return objects; },
+      `Nothing shown to hollow: Cage 1's form is still being made (Shell again in a moment); ${shellHidden}.`, { said: `Cage 1's form is still being made; ${matrixHidden}` }],
+    // (Cage 2's form could not be made: it is not hidden, and nothing else is.)
+    ['Cage 1 still being made, Cage 2 whose form could not be made', 'mixed', () => [cage('Cage 1'), cage('Cage 2', [120, 0, 0], { record: cageForm('curl') })],
       'Nothing shown to hollow: Cage 1\'s form is still being made (Shell again in a moment).', { said: 'Cage 1\'s form is still being made' }],
-    ['Ball hidden by its eye, Cage 1 beside it', 'refused', () => { const ball = sphere(0, 'Ball', 50); ball.userData.hidden = true; return [ball, cage('Cage 1', [120, 0, 0])]; },
-      'Nothing shown to hollow: Cage 1\'s form could not be made, and a shape with no form takes no part.', { said: 'Cage 1\'s form could not be made, and a shape with no form takes no part' }],
   ];
   for (const [name, stands, make, shell, matrix] of scenes) {
     const objects = make();
-    if (stands === 'refused') { clearCageGrids(); setCageGridMaker(refusing); await cagesSettled(objects); } else await helper(stands, objects);
+    if (stands === 'refused') { clearCageGrids(); setCageGridMaker(refusing); await cagesSettled(objects); }
+    // ('mixed': the Curled tentacle refused, the Rounded box never answered.)
+    else if (stands === 'mixed') {
+      clearCageGrids(); setCageGridMaker({ build: model => model.verts.length > 20 ? Promise.reject(new Error('This cell would fold over.')) : new Promise(() => {}) });
+      await cagesSettled(objects.filter(object => object.userData.cage.verts.length > 20));
+    } else await helper(stands, objects);
     applyObjectVisibility(objects);
     const said = shelled(objects), out = sdfFormOutOfView(objects);
     if (said !== shell) wrong.push(`Shell, ${name}, ${stands}: ${said}`);
