@@ -124,7 +124,7 @@ for (let seed = from; seed <= to; seed++) {
   // (CAGE_SEARCH_ONLY=sliced, say: only the scenes that do that.)
   if (only && scene.thing !== only) continue;
   const refused = await cagesSettled([probe]);
-  if (refused.length) { count('scenes refused by the cage engine'); console.log(`scene ${seed}: ${scene.name}, ${scene.moves} moved, refused: ${refused[0]}`); continue; }
+  if (refused.length) { count('scenes refused by the cage engine'); console.log(`scene ${seed}: ${scene.name}, ${scene.moves} moved, refused: ${refused[0].reason}`); continue; }
   const built = cageBuilt(probe), bounds = new THREE.Box3(new THREE.Vector3(...built.bounds.slice(0, 3)), new THREE.Vector3(...built.bounds.slice(3)));
   // Its own To SDF mesh: its surface as To SDF converts an imported mesh (volume-conversion.ts), one geometry for the scene.
   const surface = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(built.triangles.slice(), 3));

@@ -6,7 +6,7 @@ import { isCuttingNull, sdfAssemblies, sdfPiecePaths, sdfPiecesApart } from './s
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { isLocator } from './locator';
 import { isModifier } from './modifier-objects';
-import { isObjectHidden } from './object-visibility';
+import { cagesTakingPart, eyeClosed, isObjectHidden } from './object-visibility';
 import { panelRefusal } from './panel-refusal';
 import { deformers, scopedModifiers } from './sdf-deformation';
 import { piecesApart, SOLIDS_BACK, SOLIDS_NEAR, type ShapeCorners } from './solids-apart';
@@ -26,10 +26,11 @@ const onThePage: OffPage = { apart: async pieces => piecesApart(pieces), join: a
  * ancestor's) are left out: hidden is out of the scene, for export as for
  * the view (one isolated out of view is still exported: isolation is only a
  * way of looking). A hidden SDF a shown instance copies is still read for
- * that instance (exportSDFSources).
+ * that instance (exportSDFSources). `hidden`: what counts as hidden (an
+ * export's wait counts a Cage still being made as shown: exportCages).
  */
-export function exportObjects<T extends THREE.Mesh>(selected: readonly T[], objects: T[]): T[] {
-  const shown = (mesh: T) => !isObjectHidden(mesh, objects);
+export function exportObjects<T extends THREE.Mesh>(selected: readonly T[], objects: T[], hidden: (mesh: T, objects: T[]) => boolean = isObjectHidden): T[] {
+  const shown = (mesh: T) => !hidden(mesh, objects);
   if (!selected.length) return objects.filter(shown);
   return [...new Set(selected.flatMap(mesh => isModifier(mesh) || isLocator(mesh) ? withDescendants([mesh], objects) : [mesh]))].filter(shown);
 }
@@ -42,6 +43,18 @@ export function exportObjects<T extends THREE.Mesh>(selected: readonly T[], obje
 export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], objects: T[], isSDF: (mesh: THREE.Mesh) => boolean): T[] {
   const links = resolveInstanceSources(objects);
   return [...new Set(meshes.flatMap(mesh => instanceModels(mesh, objects, links).filter(isSDF)))];
+}
+
+/**
+ * The Cages an export of `selected` takes in once their forms have come
+ * (object-visibility.ts cagesTakingPart): those among the SDFs it writes,
+ * worked out as above with a Cage still being made counted as shown (it
+ * takes part once its grid has come), and those that cut what it writes.
+ * Export STL, Mesh Master, the Hollower and Bake SDF wait for these before
+ * they look at the scene, and name those whose forms could not be made.
+ */
+export function exportCages<T extends THREE.Mesh>(selected: readonly T[], objects: T[]): T[] {
+  return cagesTakingPart(exportSDFSources(exportObjects(selected, objects, eyeClosed), objects, isSDF), objects, isSDF) as T[];
 }
 
 /** What an export says of sliced pieces written together: `solids`, how many

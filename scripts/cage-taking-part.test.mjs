@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
+import ts from 'typescript';
 import { load } from './load-typescript.mjs';
-import { page, sphere } from './slice-kit.mjs';
+import { page, sphere, group } from './slice-kit.mjs';
+import { enlarged } from './slice-export-kit.mjs';
+import { bakery } from './bake-kit.mjs';
 import { pose } from './cage-poses.mjs';
 
 // A Cage still being made takes part in what it can reach, and nothing else waits for it (docs/cage-in-esper.md, stage
@@ -25,7 +28,10 @@ const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageBounds, cageHelperTrouble } = await load('cage-volumes');
-const { applyObjectVisibility } = await load('object-visibility');
+const visibility = await load('object-visibility'), { applyObjectVisibility } = visibility;
+const exportSelection = await load('export-selection');
+const { isLocator } = await load('locator');
+const { isModifier } = await load('modifier-objects');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 
 /** The cage helper: never answering (each Cage's form still being made), or making them. */
@@ -137,4 +143,237 @@ test('the guess box\'s margin stops a cut through the furthest reach the census 
   const surface = cageBounds(made).applyMatrix4(made.matrixWorld);
   const points = new THREE.Box3().setFromPoints(record.verts.map(point => new THREE.Vector3(...point).multiplyScalar(25))).applyMatrix4(made.matrixWorld);
   assert.ok(surface.max.x > 33 && points.max.x < 33, `the surface reaches x ${surface.max.x.toFixed(2)}, the control points x ${points.max.x.toFixed(2)}`);
+});
+
+// Waits and words. Export STL, Mesh Master, the Hollower and Bake SDF wait for the Cages' forms before they look at the
+// scene. Stage 1 waited for every Cage on show, and named any left with no form, wherever it stood: Export STL of a Ball
+// alone waited for a Cage beside it that nothing exports (for ever while the cage helper never answered), and a bake of
+// Ball and Knob said a line of 330 characters of a fillet and a Cage left out, for a Cage 250 mm away while the helper was
+// in trouble (the final review of 20 December, finding 9). Now each waits for, and names, only the Cages that go into
+// what it writes (object-visibility.ts cagesTakingPart): those it writes, a Cage still being made counted as shown, and
+// those set to Subtract or Intersect, or held in a group that is, whose cut reaches what it writes, by the scope rules
+// the mesher keeps (sdf-scope.ts: a grouped cutter cuts only its own branch). A Cage left out is named, each once, two
+// at most and then how many more; the pieces of a sliced Cage, which share one record, are built once.
+
+// Export STL as the page runs it: the button's own code (main-files.ts), the file written by a stand-in (what is meshed
+// is not looked at here, only which Cages it waits for and names).
+const filesSource = readFileSync(new URL('../src/main-files.ts', import.meta.url), 'utf8');
+const buttonStart = filesSource.indexOf('  exportButton.onclick = async () => {'), buttonEnd = filesSource.indexOf('  return { selectionSTL, slicedSolids };', buttonStart);
+assert.ok(buttonStart >= 0 && buttonEnd > buttonStart, 'main-files.ts still sets the Export STL button\'s click, then hands back selectionSTL');
+const buttonJS = ts.transpileModule(filesSource.slice(buttonStart, buttonEnd), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const later = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** Export STL of `objects` with `selected` selected: what the footer said while it waited (a moment after the press),
+ * whether it was still waiting `patience` ms later, and its last line. */
+async function exported(objects, selected = [], patience = 400) {
+  applyObjectVisibility(objects);
+  const status = { textContent: '' }, exportButton = {};
+  const deps = { isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work: { exporting: false, baking: null }, setSceneBusy() {},
+    slicedExport: exportSelection.slicedExport, selectionSTL: async () => new DataView(new ArrayBuffer(84)), downloadSTL() {}, getSelected: () => selected,
+    sdf: { meshing: {} }, exportObjects: exportSelection.exportObjects, exportCages: exportSelection.exportCages, objects, isLocator, isModifier,
+    softenedNote: () => '', nameOf: () => undefined, sceneLength: String, finerExportNote: exportSelection.finerExportNote, slicedExportNote: exportSelection.slicedExportNote,
+    cagesComing: visibility.cagesComing, cagesAwaited: visibility.cagesAwaited, cagesLeftOut: visibility.cagesLeftOut, formsAwaited: visibility.formsAwaited, status, exportButton };
+  new Function(...Object.keys(deps), buttonJS)(...Object.values(deps));
+  const done = exportButton.onclick().then(() => 'done');
+  await later(20);
+  const waiting = status.textContent;
+  return { waiting, finished: await Promise.race([done, later(patience).then(() => 'still waiting')]), line: status.textContent };
+}
+/** A shape set to Subtract. */
+const cutting = mesh => { mesh.userData.sdf.operation = 'subtract'; return mesh; };
+
+test('Export STL waits for, and names, only the Cages that go into what it writes', async () => {
+  const wrong = [];
+  const waitingFor = 'Export STL · Waiting for Cage 1\'s form · Escape cancels';
+  // Ball, 100 mm across, at the middle; Cage 1 as each scene has it. [scene, whether the export waits for Cage 1]
+  const scenes = [
+    ['Ball selected, Cage 1 beside it', () => { const ball = sphere(0, 'Ball', 50); return { objects: [ball, cage('Cage 1', [300, 0, 0])], selected: [ball] }; }, false],
+    ['Ball selected, Cage 1 set to Subtract in a group of its own, beside it', () => {
+      const ball = sphere(0, 'Ball', 50), c = cutting(cage('Cage 1', [40, 0, 0])), pot = group('Pot', [c]);
+      return { objects: [ball, pot, c], selected: [ball] };
+    }, false],
+    ['Ball selected, Cage 1 hidden across it', () => { const ball = sphere(0, 'Ball', 50); return { objects: [ball, cage('Cage 1', [40, 0, 0], { hidden: true })], selected: [ball] }; }, false],
+    // (Its cut reaches Ball, by the scope rules: at the scene's root it cuts all there.)
+    ['Ball selected, Cage 1 set to Subtract at the scene\'s root, biting it', () => { const ball = sphere(0, 'Ball', 50); return { objects: [ball, cutting(cage('Cage 1', [40, 0, 0]))], selected: [ball] }; }, true],
+    ['Ball selected, Cage 1 set to Subtract beneath it', () => { const ball = sphere(0, 'Ball', 50); return { objects: [ball, cutting(cage('Cage 1', [40, 0, 0], { parent: ball }))], selected: [ball] }; }, true],
+    ['Ball and Cage 1 selected', () => { const ball = sphere(0, 'Ball', 50), c = cage('Cage 1', [300, 0, 0]); return { objects: [ball, c], selected: [ball, c] }; }, true],
+    ['Pot selected, Cage 1 in it', () => { const ball = sphere(0, 'Ball', 50), c = cage('Cage 1', [300, 0, 0]), pot = group('Pot', [ball, c]); return { objects: [pot, ball, c], selected: [pot] }; }, true],
+    ['nothing selected', () => ({ objects: [sphere(0, 'Ball', 50), cage('Cage 1', [300, 0, 0])] }), true],
+  ];
+  for (const [name, make, waits] of scenes) {
+    const { objects, selected = [] } = make();
+    await helper('coming');
+    const done = await exported(objects, selected);
+    if (waits ? done.finished !== 'still waiting' || done.waiting !== waitingFor : done.finished !== 'done' || !done.line.startsWith('Exported ') || /Cage|Waiting/.test(`${done.waiting} ${done.line}`))
+      wrong.push(`${name}: ${done.finished}, said "${done.waiting}", then "${done.line}"`);
+  }
+  // Its form refused: named where it takes part, nowhere else.
+  setCageGridMaker({ build: () => { throw new Error('This cell would fold over.'); } });
+  for (const [name, make, waits] of scenes) {
+    const { objects, selected = [] } = make();
+    clearCageGrids();
+    const done = await exported(objects, selected), named = ' · Cage 1 was left out: its form could not be made (This cell would fold over.)';
+    if (done.finished !== 'done' || (waits ? !done.line.endsWith(named) : /Cage/.test(done.line))) wrong.push(`${name}, its form refused: ${done.line}`);
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+test('the Cages left out are named, each once, two at most and then how many more; a sliced Cage\'s pieces are built once', async () => {
+  let builds = 0;
+  const refusing = () => { clearCageGrids(); builds = 0; setCageGridMaker({ build: () => { builds++; throw new Error('This cell would fold over.'); } }); };
+  const why = 'This cell would fold over.';
+  refusing();
+  // The two pieces of Cage 1, sliced: copies of its record (as a Slice copies it), each its own object.
+  const piece = cage('Cage 1'), other = cage('Cage 1 · other side', [0, 0, 0], { record: structuredClone(piece.userData.cage) });
+  {
+    const done = await exported([sphere(0, 'Ball', 50), piece, other]);
+    assert.ok(done.line.endsWith(` · Cage 1 and Cage 1 · other side were left out: their forms could not be made (${why})`), done.line);
+    assert.equal(builds, 1, 'the pieces share one record: built once');
+  }
+  refusing();
+  {
+    const done = await exported([sphere(0, 'Ball', 50), cage('Cage 1'), cage('Cage 2', [60, 0, 0], { record: cageForm('curl') }), cage('Cage 3', [120, 0, 0], { record: cageForm('handle') })]);
+    assert.ok(done.line.endsWith(` · Cage 1 and 2 more were left out: their forms could not be made (${why})`), done.line);
+    assert.equal(builds, 3);
+  }
+  refusing();
+  {
+    const done = await exported([sphere(0, 'Ball', 50), cage('Cage 1')]);
+    assert.ok(done.line.endsWith(` · Cage 1 was left out: its form could not be made (${why})`), done.line);
+  }
+  // While they are waited for, the footer names two at most too.
+  await helper('coming');
+  {
+    const done = await exported([sphere(0, 'Ball', 50), cage('Cage 1'), cage('Cage 2', [60, 0, 0], { record: cageForm('curl') }), cage('Cage 3', [120, 0, 0], { record: cageForm('handle') })]);
+    assert.equal(done.waiting, 'Export STL · Waiting for the forms of Cage 1 and 2 more · Escape cancels');
+  }
+});
+
+// Bake SDF's scenes, in millimetres (as scripts/cage-release-rules.test.mjs's): Ball, 100 mm across, Blend 0, at the middle.
+function bakeScene(more = () => []) {
+  const ball = sphere(0, 'Ball', 1.25), objects = [ball];
+  enlarged(objects, 40);
+  ball.userData.sdf.blend = 0;
+  objects.push(...more(ball));
+  applyObjectVisibility(objects);
+  return { objects, ball };
+}
+/** Knob, 32 mm across, Blend 10 mm, beneath Ball (the baked form's Blend is 10 mm). */
+function knobbed(ball) {
+  const knob = sphere(.1, 'Knob', .4);
+  enlarged([knob], 40);
+  knob.position.y = -52; knob.userData.sdf.blend = 10; knob.userData.parentId = ball.uuid; knob.updateMatrixWorld();
+  return [knob];
+}
+
+test('Mesh Master, the Hollower and Bake SDF wait for, and name, only the Cages that go into what they write', async () => {
+  const wrong = [];
+  const named = 'Cage 1 was left out: its form could not be made (This cell would fold over.)';
+  // [scene, whether Cage 1 takes part]: 250 mm off, on show; set to Subtract at the scene's root, biting Ball.
+  const scenes = [['Cage 1 250 mm off', () => bakeScene(() => [cage('Cage 1', [250, 0, 0])]), false],
+    ['Cage 1 set to Subtract, biting Ball', () => bakeScene(() => [cutting(cage('Cage 1', [55, 0, 0]))]), true]];
+  for (const [name, make, takes] of scenes) {
+    const refused = () => setCageGridMaker({ build: () => { throw new Error('This cell would fold over.'); } });
+    clearCageGrids(); refused();
+    {
+      const { objects, ball } = make(), master = await bakery(objects).collect([ball]).catch(error => ({ refused: error.message }));
+      if (master.refused !== undefined || (takes ? master.note !== named : master.note !== undefined)) wrong.push(`Mesh Master, ${name}: ${master.refused ?? master.note}`);
+    }
+    clearCageGrids(); refused();
+    {
+      const { objects, ball } = make(), opened = await bakery(objects).collect([ball], true).catch(error => ({ refused: error.message }));
+      if (opened.refused !== undefined || (takes ? opened.note !== named : opened.note !== undefined)) wrong.push(`the Hollower, ${name}: ${opened.refused ?? opened.note}`);
+    }
+    clearCageGrids(); refused();
+    {
+      const { objects, ball } = make(), line = await bakery(objects).command([ball]);
+      if (!line.startsWith(`${takes ? `${named} · ` : ''}Bake SDF · Ball · baked · `) || (!takes && /Cage/.test(line))) wrong.push(`Bake SDF, ${name}: ${line}`);
+    }
+  }
+  // The cage helper never answering: a bake of Ball does not wait for Cage 1 250 mm off.
+  await helper('coming');
+  {
+    const { objects, ball } = bakeScene(() => [cage('Cage 1', [250, 0, 0])]), bakes = bakery(objects);
+    const line = await Promise.race([bakes.command([ball]), later(3000).then(() => 'still waiting')]);
+    if (!line.startsWith('Bake SDF · Ball · baked · ') || bakes.reports.some(said => /Waiting|Cage/.test(said))) wrong.push(`Bake SDF, the helper never answering: ${bakes.reports.join(' / ')}`);
+  }
+  // The final review's scene: Ball and Knob baked, Cage 1 250 mm off, the cage helper in trouble. Its fillet cannot reach
+  // the baked form from there, and it is no part of the bake: nothing is said of it.
+  await helper('troubled');
+  {
+    const { objects, ball } = bakeScene(knobbed);
+    objects.push(cage('Cage 1', [250, 0, 0]));
+    applyObjectVisibility(objects);
+    const line = await bakery(objects).command([ball]);
+    if (!line.startsWith('Bake SDF · Ball and Knob · baked · ') || /Cage/.test(line)) wrong.push(`Bake SDF of Ball and Knob, Cage 1 250 mm off, the helper in trouble: ${line}`);
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+// After a refusal that says already that the cage helper could not make a Cage's form just now, Bake SDF does not say
+// again that the Cage was left out (it named it twice, past what the footer shows), unless the form of a Cage left out
+// could not be made for good. That is judged by the Cages left out (main-bake.ts bakeSDFCommand): judged by every Cage, a
+// Cage with no part in the bake, its form refused, brought the note back, naming only the Cage the refusal named. (Wrong
+// cures this catches: judged by every Cage, as before; the note never said after such a refusal.)
+test('a bake refused for the cage helper\'s trouble names the Cage once, unless a Cage it left out could not be made for good', async () => {
+  // The cage helper in trouble with the Rounded box; the cage engine refusing the Curled tentacle, for good.
+  const mixed = () => {
+    clearCageGrids();
+    setCageGridMaker({ build: model => { if (model.verts.length > 20) throw new Error('This cell would fold over.'); throw cageHelperTrouble('The cage helper stopped.'); } });
+  };
+  const refusal = 'Bake SDF · Nothing changed: the cage helper could not make Cage 1\'s form just now, and the bake would hide it unbaked · Bake again later, or take it out of Ball';
+  assert.ok(cageForm('curl').verts.length > 20 && cageForm('box').verts.length <= 20);
+  // Cage 1 beneath Ball, baked with it; Cage 2 300 mm off, its form refused already, no part of the bake.
+  mixed();
+  {
+    const { objects, ball } = bakeScene(ball => [cage('Cage 1', [55, 0, 0], { parent: ball }), cage('Cage 2', [300, 0, 0], { record: cageForm('curl') })]);
+    await cagesSettled([objects.at(-1)]);
+    assert.equal(await bakery(objects).command([ball]), refusal);
+  }
+  // Cage 2 beneath Ball too: its form could not be made for good, which the refusal does not say.
+  mixed();
+  {
+    const { objects, ball } = bakeScene(ball => [cage('Cage 1', [55, 0, 0], { parent: ball }), cage('Cage 2', [0, 0, 0], { parent: ball, record: cageForm('curl') })]);
+    assert.equal(await bakery(objects).command([ball]),
+      `${refusal} · Cage 1 and Cage 2 were left out: their forms could not be made (The cage helper stopped. This cell would fold over.)`);
+  }
+});
+
+// A bake's rules take in more than what it writes: a cut it would take away from a shape it leaves out (a cutter hidden
+// with its originals), and the fillet that may grow with a neighbour (main-bake.ts cutsTaken, filletsGrown). A Cage on
+// show still being made that they meet is waited for before the bake is judged, as one hidden by its eye is, and the bake
+// judges it by its form once it comes. (Stage 1 waited for every Cage on show first, so this came with it. The wrong cure
+// this catches: a bake that waits only for what it writes, and for the hidden Cages its rules meet, said such a Cage's
+// fillet "may grow" while it was still being made, and refused a bake a cutter of which "may" cut it, though a moment
+// later its form was there to judge, out of reach.)
+test('a Cage on show still being made that a bake\'s rules meet is waited for, and judged by its form', async () => {
+  // Made a moment after it is asked for.
+  const slow = () => { clearCageGrids(); setCageGridMaker({ build: model => later(60).then(() => builder.build(model)) }); };
+  const wrong = [];
+  // Knob beneath Ball; Cage 1 beside Ball, 72 mm off: its fillet with the baked form may grow.
+  slow();
+  {
+    const { objects, ball } = bakeScene(knobbed);
+    objects.push(cage('Cage 1', [72, 0, 0]));
+    applyObjectVisibility(objects);
+    const line = await bakery(objects).command([ball]);
+    if (!line.startsWith('Its fillet with Cage 1 may grow: the baked form has one Blend, 10 mm · Bake SDF · Ball and Knob · baked · ')) wrong.push(`Bake SDF, its fillet: ${line}`);
+  }
+  // Dent, a ball 24 mm across set to Subtract at the scene's root, bites Ball's right side, and is baked with it (hidden
+  // with its originals, it would cut Cage 1 no longer); Cage 1 200 mm off, out of its reach.
+  const dented = () => {
+    slow();
+    const dent = sphere(1.3, 'Dent', .3);
+    enlarged([dent], 40); dent.userData.sdf = { ...dent.userData.sdf, blend: 0, operation: 'subtract' };
+    const { objects, ball } = bakeScene(() => [dent, cage('Cage 1', [200, 0, 0])]);
+    return { objects, ball, dent };
+  };
+  {
+    const { objects, ball, dent } = dented(), line = await bakery(objects).command([ball, dent]);
+    if (!line.startsWith('Bake SDF · Ball and Dent · baked · ')) wrong.push(`Bake SDF of Ball and Dent: ${line}`);
+  }
+  {
+    const { objects, ball, dent } = dented(), opened = await bakery(objects).collect([ball, dent], true).catch(error => ({ refused: `${error.message} ${error.detail ?? ''}` }));
+    if (opened.refused !== undefined) wrong.push(`the Hollower on Ball and Dent: ${opened.refused}`);
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
 });

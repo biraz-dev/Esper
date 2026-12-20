@@ -13,10 +13,10 @@ import { isLocator } from './locator';
 import { sourceGeometry } from './modifiers';
 import { isModifier } from './modifier-objects';
 import { cageFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, formsAwaited, formsComingSaid, formsComingWhen, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
-import { cageBounds, cagesSettled, cageTroubled } from './cage-volumes';
+import { cageBounds, cageGuessBounds, cagesSettled, cageTroubled, type CageLeftOut } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
-import { exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
+import { exportCages, exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
 import { panelRefusal } from './panel-refusal';
 import { setWireDisplay } from './wire-display';
 import { isSDF, normalizeSDF, sdfCutReach, sdfOperationCode, volumeAsk, type SDFMeshing } from './sdf';
@@ -132,10 +132,10 @@ export function createBake(deps: BakeDeps) {
     if (!cutters.length) return null;
     const paths = sdfScopeGroups(models, objects);
     // (A Cage whose form could not be made takes no part, whatever its eye says: it has no form to keep a cut in, and
-    // the bake leaves it out and says so, bakeSDFCommand. One with no grid yet has no box: any cut there "may". That is a
-    // Cage hidden by its eye whose grid has never been made (Bake SDF and the Hollower wait for it first, where it
-    // counts: unmadeHidden), and after the bake's wait, one the helper could not make just now, in trouble, which is
-    // asked for again after a wait and takes part once it comes: a cut there lost would be lost unsaid.)
+    // the bake leaves it out and says so, bakeSDFCommand. One with no grid yet has no box: any cut there "may". Bake SDF
+    // and the Hollower wait for such a Cage first, where it counts (unmadeMet), so that after the wait it is one the
+    // helper could not make just now, in trouble, which is asked for again after a wait and takes part once it comes: a
+    // cut there lost would be lost unsaid.)
     const solids = models.filter(model => !held.has(model) && normalizeSDF(model.userData.sdf).operation === 'union' && !putBy(model)
       && !cageRefused(model));
     const left = solids.filter(model => !stowed.has(model)), reach = sdfCutReach([...solids, ...models.filter(cut)], objects, mesh => !stowed.has(mesh));
@@ -218,23 +218,35 @@ export function createBake(deps: BakeDeps) {
   // baked shape of a smaller Blend too (as bakeSlice judges reach); not a piece it stays apart from. One hidden by its
   // owner or isolated out of view counts, as cutsTaken counts such a shape (the fourth round's check: shown again after
   // the bake, it met the grown fillet, unsaid); not one in a bake's hidden originals, a copy put by (putBy), nor a Cage
-  // whose form could not be made (cutsTaken). A Cage with no grid yet (cutsTaken's: hidden and never made, or one the
-  // helper could not make just now) has no box: its fillet may grow wherever it stands (judged by its middle, one whose
-  // middle lay beyond the Blend's reach was not said).
+  // whose form could not be made (cutsTaken). A Cage with no grid yet (cutsTaken's: hidden and never made, still being
+  // made, or one the helper could not make just now) has no box: it is judged by its guess box (cage-volumes.ts
+  // cageGuessBounds), which holds its surface once it comes. (Judged by its middle, one whose middle lay beyond the
+  // Blend's reach was not said; then, said wherever it stood, a Cage 250 mm away was named in a line of 330 characters:
+  // the final review of 20 December.)
   function filletsGrown(sources: readonly ModelMesh[], stowed: ReadonlySet<THREE.Mesh>, blend: number, slice: BakeSlice | null): ModelMesh[] {
     const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
     const adds = (model: THREE.Mesh) => normalizeSDF(model.userData.sdf).operation === 'union' && !held.has(model);
     const below = (model: THREE.Mesh) => normalizeSDF(model.userData.sdf).blend < blend;
     const low = sources.filter(model => adds(model) && below(model)).map(model => worldBounds(model));
     if (!low.length) return [];
+    const boxOf = (model: THREE.Mesh) => {
+      if (!cageUnmade(model)) return worldBounds(model);
+      model.updateWorldMatrix(true, false);
+      return cageGuessBounds(model).applyMatrix4(model.matrixWorld);
+    };
     return models.filter(model => adds(model) && below(model) && !stowed.has(model) && !sources.includes(model) && !putBy(model)
-      && !cageRefused(model) && !slice?.still.has(model) && (cageUnmade(model) || low.some(box => worldBounds(model).expandByScalar(blend).intersectsBox(box))));
+      && !cageRefused(model) && !slice?.still.has(model) && low.some(box => boxOf(model).expandByScalar(blend).intersectsBox(box)));
+  }
+  // What a bake (`hiding`: one that hides what it stands for) or Mesh Master meshes of the selection: bakeSubject's `chosen`.
+  function chosenOf(hiding: boolean): ModelMesh[] {
+    const selected = [...getSelected()], cutting = sdfAssemblies(objects.filter(isSDF), objects);
+    const cuts = (mesh: THREE.Mesh) => isSDF(mesh) && (normalizeSDF(mesh.userData.sdf).operation !== 'union' || cutting.has(mesh));
+    return !hiding ? selected : [...new Set(selected.flatMap(object => withDescendants([object], objects)
+      .filter(mesh => mesh === object || !(isLocator(mesh) || isModifier(mesh) || cuts(mesh)))))];
   }
   function bakeSubject(hiding = true): BakeSubject {
     const selected = [...getSelected()], cutting = sdfAssemblies(objects.filter(isSDF), objects);
-    const cuts = (mesh: THREE.Mesh) => isSDF(mesh) && (normalizeSDF(mesh.userData.sdf).operation !== 'union' || cutting.has(mesh));
-    const chosen = !hiding ? selected : [...new Set(selected.flatMap(object => withDescendants([object], objects)
-      .filter(mesh => mesh === object || !(isLocator(mesh) || isModifier(mesh) || cuts(mesh)))))];
+    const chosen = chosenOf(hiding);
     const written = exportObjects(chosen, objects).filter(mesh => !isLocator(mesh) && !isModifier(mesh)), holds = new Set(written);
     const form = shellForm(selected, objects).filter(root => !isObjectHidden(root, objects) && withDescendants([root], objects).some(mesh => holds.has(mesh)));
     const label = selected.length ? listed(written) : 'The scene';
@@ -258,7 +270,7 @@ export function createBake(deps: BakeDeps) {
   // refused (object-visibility.ts cageUnmade), is said so, its eye open or closed, never hidden: `coming`, still being
   // made, to be baked again in a moment, when it has come (a hidden one was to be shown and selected too, and done as
   // told, a Cage 250 mm off was baked in, though a moment later the bake went ahead: the review of 20 December; Bake SDF
-  // waits for such a Cage first, unmadeHidden); `trouble`, one the cage helper could not make just now (cage-volumes.ts
+  // waits for such a Cage first, unmadeMet); `trouble`, one the cage helper could not make just now (cage-volumes.ts
   // cageTroubled): shown, it would take no part either, and "Show it" led the owner in a circle (the reviews of 20
   // December).
   const every = (meshes: readonly THREE.Mesh[]) => meshes.length > 1 ? `${meshes.slice(0, -1).map(mesh => mesh.name).join(', ')} and ${meshes.at(-1)!.name}` : meshes[0]?.name ?? '';
@@ -312,12 +324,13 @@ export function createBake(deps: BakeDeps) {
   const unbakedSaid = (unbaked: readonly THREE.Mesh[], where: string) => `${formsComingSaid(unbaked)}, and ${where} would hide ${unbaked.length === 1 ? 'it' : 'them'} unbaked`;
   const unbakedFix = (unbaked: readonly THREE.Mesh[], form: readonly ModelMesh[], again: string) => `${again} ${formsComingWhen(unbaked)}${!unbaked.some(cageTroubled) ? ''
     : `, or take ${unbaked.length === 1 ? 'it' : 'them'} out of ${listed(form.filter(root => withDescendants([root], objects).some(mesh => unbaked.includes(mesh))))}`}`;
-  // Cages hidden by their eye whose grids have not been made (object-visibility.ts cageUnmade: a project just opened,
-  // say) among those a bake's cutters may cut (cutsTaken) or whose fillets with it may grow (filletsGrown): with no box,
-  // each is judged as one that may, wherever it stands, until its grid has come. Bake SDF and the Hollower wait for them,
-  // as for those on show, and judge the bake again (the review of 20 December: the first Bake SDF was refused for a Cage
-  // 250 mm off, which a press a moment later was not).
-  const unmadeHidden = ({ taken, grows }: BakeSubject) => [...new Set([...taken?.shapes ?? [], ...grows])].filter(mesh => cageUnmade(mesh) && !cageFormless(mesh, objects));
+  // Cages whose grids have not been made (object-visibility.ts cageUnmade), hidden by their eye (a project just opened,
+  // say) or on show (still being made: a bake waits first only for the Cages that go into what it writes, exportCages),
+  // among those a bake's cutters may cut (cutsTaken, by scope: any cut there "may") or whose fillets with it may grow
+  // (filletsGrown, by their guess boxes). Bake SDF and the Hollower wait for them, and judge the bake again by their
+  // forms (the review of 20 December: the first Bake SDF was refused for a Cage 250 mm off, which a press a moment later
+  // was not). Their forms are not the bake's: one that could not be made is not said to be left out.
+  const unmadeMet = ({ taken, grows }: BakeSubject) => [...new Set([...taken?.shapes ?? [], ...grows])].filter(mesh => cageUnmade(mesh));
   // Mesh Master (mesh-master-panel.ts) and the Hollower (hollower-panel.ts)
   // start from what Export STL would write, hold the scene still while open,
   // show their own meshes and bake new mesh objects.
@@ -332,20 +345,20 @@ export function createBake(deps: BakeDeps) {
   // for them, and so still reaches what is baked: said before and after.
   let panelSubject: BakeSubject | null = null, panelOwn: ModelMesh[] = [];
   async function collectExport(hollowing = false) {
-    // (Cages' grids still coming are waited for: they take part once they have come. Those that could not be made
-    // are left out, and said. For the Hollower, whose bakes hide its form, then those hidden by their eye whose grids
-    // have never been made where its rules meet them (unmadeHidden), before it is judged. The wait is a job of the
-    // panel's (`panel`: the page's Escape leaves it to the panel, main-arrange.ts), which the panel's closing stops
-    // (cancelBake), and nothing is meshed: closed, the panel held the scene until the forms came, and then the
-    // selection was meshed for nothing.)
+    // (The grids still coming of the Cages that go into what it meshes are waited for (exportCages): they take part once
+    // they have come. Those that could not be made are left out, and said, by name. For the Hollower, whose bakes hide
+    // its form, then those with no grid yet where its rules meet them (unmadeMet), before it is judged. The wait is a job
+    // of the panel's (`panel`: the page's Escape leaves it to the panel, main-arrange.ts), which the panel's closing stops
+    // (cancelBake), and nothing is meshed: closed, the panel held the scene until the forms came, and then the selection
+    // was meshed for nothing.)
     const job: BakeJob = { cancelled: false, panel: true };
-    const waited = async (wait: Promise<string[]>) => {
+    const waited = async (wait: Promise<CageLeftOut[]>) => {
       work.baking ??= job;
       try { return await cagesAwaited(wait, job); } finally { if (work.baking === job) work.baking = null; }
     };
-    const coming = cagesComing(objects), leftOut = cagesLeftOut(coming ? await waited(coming) : []);
-    const hidden = hollowing ? unmadeHidden(bakeSubject(true)) : [];
-    if (hidden.length) await waited(cagesSettled(hidden));
+    const coming = cagesComing(objects, exportCages(chosenOf(hollowing), objects)), leftOut = cagesLeftOut(coming ? await waited(coming) : []);
+    const unmade = hollowing ? unmadeMet(bakeSubject(true)) : [];
+    if (unmade.length) await waited(cagesSettled(unmade));
     const collected = await collectForm(hollowing);
     return leftOut ? { ...collected, note: collected.note ? `${collected.note}. ${leftOut}` : leftOut } : collected;
   }
@@ -639,13 +652,14 @@ export function createBake(deps: BakeDeps) {
   async function bakeSDFCommand() {
     if (isInteracting()) return;
     workplane.cancel(); finishDrawing();
-    // (Cages' grids still coming are waited for, the scene held meanwhile: they take part once they have come. Escape
-    // stops the wait, and nothing changes: the bake's job stands for it, main-arrange.ts. Then those hidden by their eye
-    // whose grids have never been made where the bake's rules meet them (unmadeHidden), and the bake is judged again.)
+    // (The grids still coming of the Cages that go into what it bakes are waited for (exportCages), the scene held
+    // meanwhile: they take part once they have come. Escape stops the wait, and nothing changes: the bake's job stands
+    // for it, main-arrange.ts. Then those with no grid yet where the bake's rules meet them (unmadeMet), and the bake is
+    // judged again.)
     const job: BakeJob = { cancelled: false, panel: false };
     // (Null where Escape stopped it: said so. While a form is still to come, it says so, and that Escape stops it: it
     // said nothing, so nobody was told.)
-    const waited = async (wait: Promise<string[]>, awaited: string) => {
+    const waited = async (wait: Promise<CageLeftOut[]>, awaited: string) => {
       work.baking = job; setSceneBusy(true);
       if (awaited) report(`Bake SDF · Waiting for ${awaited} · Escape cancels`);
       try { return await cagesAwaited(wait, job); } catch (error) {
@@ -653,25 +667,26 @@ export function createBake(deps: BakeDeps) {
         report('Bake SDF cancelled · nothing changed'); return null;
       } finally { if (work.baking === job) work.baking = null; setSceneBusy(false); }
     };
-    const coming = cagesComing(objects);
+    const cages = exportCages(chosenOf(true), objects), coming = cagesComing(objects, cages);
     let leftOut = '';
     if (coming) {
-      const reasons = await waited(coming, formsAwaited(objects));
-      if (!reasons) return;
-      leftOut = cagesLeftOut(reasons);
+      const left = await waited(coming, formsAwaited(objects, cages));
+      if (!left) return;
+      leftOut = cagesLeftOut(left);
     }
     let subject = bakeSubject();
-    const hidden = unmadeHidden(subject);
-    if (hidden.length) {
-      if (!await waited(cagesSettled(hidden), formsAwaited(objects, hidden))) return;
+    const unmade = unmadeMet(subject);
+    if (unmade.length) {
+      if (!await waited(cagesSettled(unmade), formsAwaited(objects, unmade))) return;
       subject = bakeSubject();
     }
     // (A Cage left out is said whether the bake goes ahead or not: a bake of nothing but a Cage whose form could not be
     // made said only that nothing shown was there to bake. Not after a refusal that says already that the cage helper
-    // could not make a Cage's form just now, unless a Cage's form could not be made for good: it named the Cage twice,
-    // the end past what the footer shows.)
+    // could not make a Cage's form just now, unless the form of a Cage left out could not be made for good: it named the
+    // Cage twice, the end past what the footer shows. Judged by the Cages left out, not by every Cage: one with no part
+    // in the bake, its form refused, brought the note back, naming only the Cage the refusal named.)
     const refused = bakeRefusal(subject);
-    const andLeftOut = leftOut && !(refused && HELPER_SAID.test(refused) && !objects.some(mesh => cageFormless(mesh, objects) === 'failed')) ? ` · ${leftOut}` : '';
+    const andLeftOut = leftOut && !(refused && HELPER_SAID.test(refused) && !cages.some(cageRefused)) ? ` · ${leftOut}` : '';
     if (refused) { report(`Bake SDF · ${refused}${andLeftOut}`); return; }
     work.baking = job; work.exporting = true; setSceneBusy(true);
     report(`Bake SDF · Meshing ${subject.label} · Escape cancels`);

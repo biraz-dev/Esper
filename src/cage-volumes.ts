@@ -266,10 +266,23 @@ export function cageBottom(mesh: Mesh): number {
   return points.length ? Math.min(...points.map(point => point[1])) * CAGE_MM_PER_UNIT : 0;
 }
 
+/** A Cage an export or bake left out: its name, and why its form could not be made. */
+export type CageLeftOut = { name: string; reason: string };
+
 /** Every Cage among `meshes` with its own grid, as an export needs them: those coming waited for, those not asked
- * for asked for. One whose grid could not be made takes no part, as a hidden shape takes none: why is returned. */
-export async function cagesSettled(meshes: readonly Mesh[]): Promise<string[]> {
-  const records = [...new Set(meshes.flatMap(mesh => recordOf(mesh) ?? []))];
-  const settled = await Promise.allSettled(records.map(requested));
-  return settled.flatMap(result => result.status === 'rejected' ? [reason(result.reason)] : []);
+ * for asked for, each record once (the copies of a Cage, and the pieces of a sliced one, share theirs: cageKey). One
+ * whose grid could not be made takes no part, as a hidden shape takes none: each such Cage is answered for, by its name,
+ * with why (its pieces each once, though built once). */
+export async function cagesSettled(meshes: readonly Mesh[]): Promise<CageLeftOut[]> {
+  const cages = [...new Set(meshes)].filter(mesh => recordOf(mesh)), answers = new Map<string, Promise<string | undefined>>();
+  for (const mesh of cages) {
+    const record = recordOf(mesh)!, key = cageKey(record);
+    if (!answers.has(key)) answers.set(key, requested(record).then(() => undefined, error => reason(error)));
+  }
+  const left: CageLeftOut[] = [];
+  for (const mesh of cages) {
+    const why = await answers.get(cageKey(recordOf(mesh)!));
+    if (why !== undefined) left.push({ name: mesh.name, reason: why });
+  }
+  return left;
 }

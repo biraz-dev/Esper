@@ -73,8 +73,8 @@ test('a Cage takes no part until its grid has come, which is asked for as it is 
 
 test('a Cage whose grid could not be made takes no part, and says why', async () => {
   clearCageGrids(); setCageGridMaker({ build: () => { throw new Error('This cell would fold over.'); } });
-  const objects = [cage()];
-  assert.deepEqual(await cagesSettled(objects), ['This cell would fold over.']);
+  const objects = [Object.assign(cage(), { name: 'Cage 1' })];
+  assert.deepEqual(await cagesSettled(objects), [{ name: 'Cage 1', reason: 'This cell would fold over.' }]);
   assert.ok(isObjectHidden(objects[0], objects));
   clearCageGrids(); setCageGridMaker(maker);
 });
