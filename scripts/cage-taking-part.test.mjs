@@ -30,6 +30,9 @@ const { newCageMesh } = await load('cage-record');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageBounds, cageHelperTrouble } = await load('cage-volumes');
 const visibility = await load('object-visibility'), { applyObjectVisibility } = visibility;
 const exportSelection = await load('export-selection');
+const { isSDF, normalizeSDF, sdfFormOutOfView } = await load('sdf');
+const { sdfAddingSolids } = await load('sdf-scope');
+const { withDescendants } = await load('hierarchy');
 const { isLocator } = await load('locator');
 const { isModifier } = await load('modifier-objects');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
@@ -374,6 +377,69 @@ test('a Cage on show still being made that a bake\'s rules meet is waited for, a
   {
     const { objects, ball, dent } = dented(), opened = await bakery(objects).collect([ball, dent], true).catch(error => ({ refused: `${error.message} ${error.detail ?? ''}` }));
     if (opened.refused !== undefined) wrong.push(`the Hollower on Ball and Dent: ${opened.refused}`);
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+// Shell and Matrix, with nothing on show that would make a form, called a Cage still being made hidden, and asked for it
+// to be shown ("Nothing shown to hollow: the SDF shapes are hidden (show them, or select them)"; Matrix: "the shapes that
+// make the form are hidden (show them)"), as isObjectHidden counts a Cage while its grid is coming. Now both say that its
+// form is still being made, by name, or that the cage helper could not make it just now, with when to try again; one
+// whose form could not be made is said so, never to be still being made, nor hidden (object-visibility.ts formlessSaid).
+// A Cage whose eye is closed is hidden as any shape is. (Wrong cures this catches: every Cage with no grid said to be
+// still being made, one refused for good too; the words changed in Shell alone, or in Matrix alone; a Cage hidden by its
+// eye said to be still being made.) Matrix's line itself: scripts/matrix-out-of-view.test.mjs.
+const arrangeSource = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
+const shellStart = arrangeSource.indexOf('  function shellSelection():'), shellEnd = arrangeSource.indexOf('  function shellCommand() {', shellStart);
+assert.ok(shellStart >= 0 && shellEnd > shellStart, 'main-arrange.ts still has shellSelection, then shellCommand');
+const shellJS = ts.transpileModule(arrangeSource.slice(shellStart, shellEnd), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+/** Shell as the page runs it (main-arrange.ts shellSelection) on `objects` with `selected` selected: the names of what
+ * its new group holds, or why it refused. */
+function shelled(objects, selected = []) {
+  let grouped = null;
+  const scope = { isInteracting: () => false, getSelected: () => selected, objects, shellForm: exportSelection.shellForm, isModifier, isLocator, withDescendants,
+    sdfAddingSolids, isSDF, normalizeSDF, isObjectHidden: visibility.isObjectHidden, formlessSaid: visibility.formlessSaid, beginEdit() {},
+    groupUnder: roots => { grouped = roots; return { userData: {} }; }, normalizeShellSDF: () => ({ operation: 'shell', wall: 2 }), defaultShellWall: () => 2,
+    shellShapeBounds: () => null, modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {} };
+  const done = new Function(...Object.keys(scope), `${shellJS}\nreturn shellSelection;`)(...Object.values(scope))();
+  return done.group ? grouped.map(object => object.name).join(', ') : done.refused;
+}
+
+test('Shell and Matrix say a Cage\'s form is still being made, or could not be made, never that it is hidden', async () => {
+  const wrong = [];
+  const refusing = { build: () => { throw new Error('This cell would fold over.'); } };
+  // [scene, how the helper stands, what Shell says with nothing selected, what Matrix says of the form out of view]
+  const scenes = [
+    ['Cage 1 alone', 'coming', () => [cage('Cage 1')],
+      'Nothing shown to hollow: Cage 1\'s form is still being made (Shell again in a moment).', { said: 'Cage 1\'s form is still being made' }],
+    ['Cage 1 alone', 'troubled', () => [cage('Cage 1')],
+      'Nothing shown to hollow: the cage helper could not make Cage 1\'s form just now (Shell again later).', { said: 'the cage helper could not make Cage 1\'s form just now' }],
+    ['Cage 1 alone', 'refused', () => [cage('Cage 1')],
+      'Nothing shown to hollow: Cage 1\'s form could not be made, and a shape with no form takes no part.', { said: 'Cage 1\'s form could not be made, and a shape with no form takes no part' }],
+    ['Cage 1 alone, hidden by its eye', 'coming', () => [cage('Cage 1', [0, 0, 0], { hidden: true })],
+      'Nothing shown to hollow: the SDF shapes are hidden (show them, or select them).', 'hidden'],
+    ['Ball hidden by its eye, Cage 1 beside it', 'coming', () => { const ball = sphere(0, 'Ball', 50); ball.userData.hidden = true; return [ball, cage('Cage 1', [120, 0, 0])]; },
+      'Nothing shown to hollow: Cage 1\'s form is still being made (Shell again in a moment).', { said: 'Cage 1\'s form is still being made' }],
+    ['Ball hidden by its eye, Cage 1 beside it', 'refused', () => { const ball = sphere(0, 'Ball', 50); ball.userData.hidden = true; return [ball, cage('Cage 1', [120, 0, 0])]; },
+      'Nothing shown to hollow: Cage 1\'s form could not be made, and a shape with no form takes no part.', { said: 'Cage 1\'s form could not be made, and a shape with no form takes no part' }],
+  ];
+  for (const [name, stands, make, shell, matrix] of scenes) {
+    const objects = make();
+    if (stands === 'refused') { clearCageGrids(); setCageGridMaker(refusing); await cagesSettled(objects); } else await helper(stands, objects);
+    applyObjectVisibility(objects);
+    const said = shelled(objects), out = sdfFormOutOfView(objects);
+    if (said !== shell) wrong.push(`Shell, ${name}, ${stands}: ${said}`);
+    if (JSON.stringify(out) !== JSON.stringify(matrix)) wrong.push(`Matrix, ${name}, ${stands}: ${JSON.stringify(out)}`);
+  }
+  // Selected, a Cage still being made goes into a Shell as any shape does: it takes part once it comes. With Ball on show
+  // beside it, Matrix has a form to check.
+  await helper('coming');
+  {
+    const c = cage('Cage 1'), objects = [sphere(0, 'Ball', 50), c];
+    applyObjectVisibility(objects);
+    const said = shelled(objects, [c]), out = sdfFormOutOfView(objects);
+    if (said !== 'Cage 1') wrong.push(`Shell of Cage 1 selected: ${said}`);
+    if (out !== '') wrong.push(`Matrix with Ball on show: ${JSON.stringify(out)}`);
   }
   assert.equal(wrong.length, 0, wrong.join('\n'));
 });

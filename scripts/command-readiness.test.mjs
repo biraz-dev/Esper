@@ -9,7 +9,7 @@ const { createModifiers } = await load('modifiers');
 const { dropToFloor } = await load('floor');
 const { exportSTL } = await load('stl');
 const { parentOf, withDescendants } = await load('hierarchy');
-const { isObjectVisible, isObjectHidden } = await load('object-visibility');
+const { isObjectVisible, isObjectHidden, formlessSaid } = await load('object-visibility');
 const tick = async () => { for (let i = 0; i < 24; i++) await Promise.resolve(); };
 function model(kind = 'cube') {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry());
@@ -235,7 +235,7 @@ const sceneCommandsJS = `const getHistory = () => history, getMarkingMenu = () =
 const ran = (js, name, scope) => new Function(...Object.keys(scope), `${js}; return ${name};`)(...Object.values(scope));
 function sceneOf(objects, selected = [], extra = {}) {
   const said = [], scope = { objects, selected, getSelected: () => selected, componentTargets: () => [], isInteracting: () => false, panelling: false, getPanelling: () => false,
-    isPanelNull, isObjectVisible, isObjectHidden, isSDF, isLocator, isModifier, parentOf, withDescendants, shellForm, sdfAddingSolids, normalizeSDF,
+    isPanelNull, isObjectVisible, isObjectHidden, formlessSaid, isSDF, isLocator, isModifier, parentOf, withDescendants, shellForm, sdfAddingSolids, normalizeSDF,
     report: text => said.push(text), copySelection() {}, pasteSelection() {}, deleteSelection() {}, groupSelection() {},
     ungroupSelection() {}, shellCommand() {}, addPanelCut() {}, ...extra };
   const commands = Object.fromEntries(ran(sceneCommandsJS, 'sceneCommands', scope).map(command => [command.id, command]));

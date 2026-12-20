@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SDFDescriptor, SDFRunner } from './sdf-job';
-import type { SDFMeshing } from './sdf';
+import type { FormOutOfView, SDFMeshing } from './sdf';
 import { MATRIX_RESULT, type MatrixArea, type MatrixArrangement, type MatrixDetail, type MatrixResult } from './matrix-job';
 import { expandLabels } from './matrix-labels';
 import { MATRIX_PALETTE, MOST_PIECES } from './matrix-pieces';
@@ -46,9 +46,11 @@ export type MatrixPreviewOptions = {
   release?(material: THREE.Material): unknown;
   form(): MatrixForm | null;
   /** Where `form()` gives none, why, for the line: 'hidden' (the shapes that would make it are all hidden),
-   * 'isolated' (one at least is only isolated out of view), or '' (there are none: one is to be added; or one is on
-   * view, the form having come back since the line said there was none). '' if not given. */
-  outOfView?(): '' | 'hidden' | 'isolated';
+   * 'isolated' (one at least is only isolated out of view), what to say of Cages among them with no form (`said`:
+   * "Cage 1's form is still being made", never that they are hidden: sdf.ts sdfFormOutOfView), or '' (there are none:
+   * one is to be added; or one is on view, the form having come back since the line said there was none). '' if not
+   * given. */
+  outOfView?(): FormOutOfView;
   /** A cheap text that changes whenever the form does (read each frame). */
   signature(): string;
   /** Detail, as chosen on Matrix's bar (matrix-bar.ts): 'fine' asks the fine check for four times the points and
@@ -152,6 +154,13 @@ const SETTLE_MS = 250;
  * history at its usual length (a hundred steps). */
 const MOST_SEEN = 100;
 
+/** Why Matrix has nothing to check, in its line's words (`outOfView`'s answer). */
+function unseenSaid(why: FormOutOfView): string {
+  if (typeof why === 'object') return why.said;
+  return why === 'hidden' ? 'the shapes that make the form are hidden (show them)'
+    : why === 'isolated' ? 'the shapes that make the form are isolated out of view (Exit Isolate shows them)' : 'add a shape';
+}
+
 export function createMatrixPreview(options: MatrixPreviewOptions) {
   let enabled = false, available = true;
   // (Why the GPU display is off for the rest of the session, where it stood down: main.ts standDown.)
@@ -168,8 +177,8 @@ export function createMatrixPreview(options: MatrixPreviewOptions) {
   let solidsTimer: ReturnType<typeof setTimeout> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null, running: 'rough' | 'fine' | null = null, failure: string | null = null;
   let texture: THREE.Data3DTexture | null = null, empty = false, shownArrangement = -1;
-  /** With nothing to check (`empty`): why, as the line last said it (`outOfView`). */
-  let unseen = '';
+  /** With nothing to check (`empty`): why, in the line's words, as it last said it (`outOfView`, unseenSaid). */
+  let unseen = unseenSaid('');
   // What the texture's bytes now hold: the arrangement written out into them (`written`), and, where it came
   // packed, the cells it was written to (every other cell is then empty: the next arrangement of the same answer
   // writes only those cells, over it).
@@ -923,8 +932,7 @@ export function createMatrixPreview(options: MatrixPreviewOptions) {
     // (Not "add a shape" where the form's shapes are only out of view: see observe(), which says it again if why changes.
     // While a check is due, the form has changed since it was found to be none and may be back: the line keeps its
     // words until the check is begun, a moment later, rather than say for that moment what may no longer be so.)
-    if (empty) { if (!timer) unseen = options.outOfView?.() ?? ''; return `Matrix · nothing to check: ${unseen === 'hidden' ? 'the shapes that make the form are hidden (show them)'
-      : unseen === 'isolated' ? 'the shapes that make the form are isolated out of view (Exit Isolate shows them)' : 'add a shape'}`; }
+    if (empty) { if (!timer) unseen = unseenSaid(options.outOfView?.() ?? ''); return `Matrix · nothing to check: ${unseen}`; }
     if (!result) return 'Matrix · working out the pieces…';
     // (The joggle laid by the sizes as they are, before its seams are counted.)
     if (seamsOn() && shown()?.seams) jogged(shown()!.seams!);
@@ -2266,7 +2274,8 @@ export function createMatrixPreview(options: MatrixPreviewOptions) {
       const signature = signatureNow();
       // (Nothing to check still, but why has changed since the line said it, as when shapes isolated out of view are
       // hidden as well, or deleted: the form is none either way, so nothing is checked, and the line is said again.)
-      if (signature === wantedSignature) { if (empty && (options.outOfView?.() ?? '') !== unseen) sync(); return; }
+      // (Compared in words: a Cage's words change while the form stays none, as when the cage helper falls into trouble.)
+      if (signature === wantedSignature) { if (empty && unseenSaid(options.outOfView?.() ?? '') !== unseen) sync(); return; }
       wantedSignature = signature;
       if (shading.pieces) shading.pieces.stale = signature !== shownSignature;
       // An edit has begun: a fine check of the form as it was is given up at

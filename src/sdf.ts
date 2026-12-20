@@ -12,7 +12,7 @@ import { sourceGeometry } from './modifiers';
 import { isCage, isGridShape } from './grid-shape';
 import { cageBounds } from './cage-volumes';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
-import { isObjectHidden, isObjectVisible } from './object-visibility';
+import { cageFormless, formlessSaid, isObjectHidden, isObjectVisible } from './object-visibility';
 import { parentOf } from './hierarchy';
 import { isCurve } from './modifier-objects';
 import type { CurveData } from './curve-geometry';
@@ -1091,13 +1091,22 @@ export function sdfAddingParts<T extends THREE.Mesh>(parts: T[], hierarchy: THRE
   return held.size ? models.filter(mesh => !held.has(mesh)) : models;
 }
 
+/** Why Matrix has nothing to check, for its line (matrix-preview.ts): see sdfFormOutOfView. */
+export type FormOutOfView = '' | 'hidden' | 'isolated' | { said: string };
+
 /** Matrix with nothing to check (no shape that adds to the form on view): why, for its line. 'hidden': each shape
  * that would add to it is hidden; 'isolated': one at least is only isolated out of view; '' where there are none,
- * or where one is on view after all (as the moment a hidden shape is shown again, before Matrix has looked). */
-export function sdfFormOutOfView(objects: THREE.Mesh[]): '' | 'hidden' | 'isolated' {
+ * or where one is on view after all (as the moment a hidden shape is shown again, before Matrix has looked). Where
+ * Cages on show with no form are among them (a Cage still being made is hidden to isObjectHidden until its grid has
+ * come), what to say of those (`said`: "Cage 1's form is still being made", object-visibility.ts formlessSaid), never
+ * that they are hidden: one still being made in view first, as the form comes with it; else, where the rest are
+ * hidden, one whose form could not be made. */
+export function sdfFormOutOfView(objects: THREE.Mesh[]): FormOutOfView {
   const adding = sdfAddingParts(objects.filter(isSDF), objects);
   if (!adding.length || adding.some(mesh => isObjectVisible(mesh, objects))) return '';
-  if (adding.every(mesh => isObjectHidden(mesh, objects))) return 'hidden';
+  const inView = adding.filter(mesh => mesh.userData.isolatedOut !== true);
+  if (inView.some(mesh => cageFormless(mesh, objects) === 'coming')) return { said: formlessSaid(inView, objects) };
+  if (adding.every(mesh => isObjectHidden(mesh, objects))) { const said = formlessSaid(inView, objects); return said ? { said } : 'hidden'; }
   return adding.some(mesh => mesh.userData.isolatedOut === true && !isObjectHidden(mesh, objects)) ? 'isolated' : '';
 }
 
