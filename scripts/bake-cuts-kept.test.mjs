@@ -277,3 +277,116 @@ test('a cutter a mirror moves, and the shapes of a cutting group, are judged as 
   const grouped = scene([ball('Ball', 0, 0, 1.25), ball('Other', 2.4, 0, 1), bite, under(ball('P', 1.2, 0, .5), bite)]);
   assert.equal(bakery(grouped).refusal([named(grouped, 'Ball'), bite]), 'Nothing changed: P may also cut Other, which is not in the bake · Select Other too, and bake again');
 });
+
+// The fourth round's check of the refusal: seven wrong cures that every test above let through. Each test below fails
+// on one or more of them (named in its comment): the cut's Blend taken from the cutter and the shape it reaches alone,
+// not the largest of the form it cuts; room for that shape's own fillets alone, not the form's; a ball scaled unevenly
+// taken as a ball as wide as it is along x; two balls told exactly though the shape is in a Shell or has a wall of its
+// own; a cutter that stays and keeps only what is inside it counted only where its box meets the shape's; a copy put by
+// only where the shape or its parent is a bake's hidden originals; hidden cutters counted as cutting.
+/** `objects` as the page shows them (each shape's eye, and what its group's hides). */
+const shown = objects => { applyObjectVisibility(objects); return objects; };
+/** A shape of `made`, scaled unevenly along its own axes by `scale`. */
+const stretched = (mesh, scale) => { mesh.scale.set(...scale); mesh.updateMatrixWorld(); return mesh; };
+
+test('a cut takes the largest Blend of the form it cuts, and room for that form\'s fillets, though the cutter and the shape it reaches are of Blend 0', () => {
+  // The scene of Shave above, Knob of Blend 0: Base (Blend 10 mm) still makes the fillet where they meet one of 10 mm,
+  // and Shave cuts with the form's Blend, 10 mm. With the cut's Blend taken from Shave and Knob alone, or room for
+  // Knob's own fillets alone (two wrong cures, each failing here), the cut ended 0.5 mm short of Knob's box and the bake
+  // went ahead.
+  const { objects, chosen } = shaving();
+  named(objects, 'Knob').userData.sdf.blend = 0;
+  assert.equal(bakery(objects).refusal(chosen), 'Nothing changed: Shave may also cut Knob, which is not in the bake · Select Knob too, and bake again');
+  // And it does: with Shave cutting Base alone (the form as the bake would leave it), the fillet facing Shave changes.
+  const points = samples([8, 10, -10], [18.4, 20, 10], .25), before = formAt(objects, points);
+  const count = flipped([...objects, group('Kept', chosen)], points, before);
+  assert.ok(count > 0, `${count} of ${points.length / 3} samples changed`);
+});
+
+test('a ball scaled unevenly is judged by its box, never as a ball as wide as one of its sizes', async () => {
+  // Millimetres as they stand, Blend 0 everywhere; Ball, 40 mm across and 100 mm off, is baked with the cutter. Taken as
+  // a ball as wide as it is along x (a wrong cure, failing each case here), an egg's top bitten by a cutter was out of
+  // reach and the bake went ahead, the bite closing; so was a ball under a tall cutter; and a flattened ball was said as
+  // fact to be cut by a cutter clear of it. (The check's own search found both: its seed 1109, a bake that went ahead
+  // and changed a shape left out; 1880 and 1915, a cut said as fact where nothing changed.)
+  const solid = (name, x, y, radius, scale = [1, 1, 1]) => stretched(made(name, 'sdf-sphere', x, y, { blend: 0, operation: 'union', radius }), scale);
+  const cut = (name, x, y, radius, scale = [1, 1, 1]) => stretched(made(name, 'sdf-sphere', x, y, { blend: 0, operation: 'subtract', radius }), scale);
+  // Egg, 40 mm across and 80 mm tall: Nick, a ball 20 mm across, bites its top 5 mm deep.
+  const egg = shown([solid('Ball', 100, 0, 20), solid('Egg', 0, 0, 20, [1, 2, 1]), cut('Nick', 0, 45, 10)]);
+  // Tall, a cutter 20 mm across and 60 mm tall, bites the top of Round, a ball 40 mm across, 5 mm deep.
+  const tall = shown([solid('Ball', 100, 0, 20), solid('Round', 0, 0, 20), cut('Tall', 0, 45, 10, [1, 3, 1])]);
+  // Flat, 80 mm wide and 40 mm tall: Nick, 5 mm clear of its top, takes nothing from it.
+  const flat = shown([solid('Ball', 100, 0, 20), solid('Flat', 0, 0, 20, [2, 1, 1]), cut('Nick', 0, 35, 10)]);
+  const wrong = [[egg, 'Nick', 'Egg'], [tall, 'Tall', 'Round'], [flat, 'Nick', null]].flatMap(([objects, cutterName, cut]) => {
+    const said = bakery(objects).refusal(['Ball', cutterName].map(name => named(objects, name)));
+    return said === (cut && `Nothing changed: ${cutterName} may also cut ${cut}, which is not in the bake · Select ${cut} too, and bake again`) ? [] : [`${objects[1].name}: ${said}`];
+  });
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+  // As each would go: Egg's bite closes; nothing of Flat changes.
+  for (const [objects, name, gives] of [[egg, 'Egg', true], [flat, 'Flat', false]]) {
+    const points = samples([-45, 15, -15], [45, 46, 15], 1), before = formAt(objects, points);
+    await bakery(objects).bake(['Ball', 'Nick'].map(name => named(objects, name)));
+    const count = flipped(objects, points, before);
+    assert.equal(count > 0, gives, `${name}: ${count} of ${points.length / 3} samples changed`);
+  }
+});
+
+test('a ball in a Shell, or with a wall of its own, is judged by its box: a cutter in its hollow is said as one that may cut it', async () => {
+  // Hollow, 100 mm across, walled 5 mm by a Shell group or by a wall of its own; Core, a Subtract ball 30 mm across, in
+  // its hollow; Ball, 40 mm across and 150 mm off, baked with Core. Told exactly as a solid ball (a wrong cure, failing
+  // both cases), Core was said as fact to cut Hollow, and nothing of it changes (as in the check's search, seed 364).
+  const wrong = [];
+  for (const how of ['a Shell group', 'a wall of its own']) {
+    const hollow = made('Hollow', 'sdf-sphere', 0, 0, { blend: 0, operation: 'union', radius: 50, ...(how === 'a wall of its own' ? { wall: 5 } : {}) });
+    const shell = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshBasicMaterial());
+    shell.userData = { kind: 'null', shading: 'white', parentId: null, sdf: { operation: 'shell', wall: 5, blend: 0 } }; shell.name = 'Shell';
+    const objects = shown([...(how === 'a Shell group' ? [shell, under(hollow, shell)] : [hollow]), made('Core', 'sdf-sphere', 0, 0, { blend: 0, operation: 'subtract', radius: 15 }),
+      made('Ball', 'sdf-sphere', 150, 0, { blend: 0, operation: 'union', radius: 20 })]);
+    const chosen = ['Ball', 'Core'].map(name => named(objects, name));
+    const said = bakery(objects).refusal(chosen);
+    if (said !== 'Nothing changed: Core may also cut Hollow, which is not in the bake · Select Hollow too, and bake again') wrong.push(`${how}: ${said}`);
+    const points = samples([-55, -55, -55], [55, 55, 55], 2.5), before = formAt(objects, points);
+    await bakery(objects).bake(chosen);
+    const count = flipped(objects, points, before);
+    if (count) wrong.push(`${how}: as it would go, ${count} of ${points.length / 3} samples of Hollow changed`);
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+test('a cutter that stays and keeps only what is inside it may have taken away already what a cut takes, though its box is far from the shape', () => {
+  // Keep, an Intersect ball 60 mm across at the scene's root, holds Core; Ball, outside Keep, is taken away whole by it.
+  // Nick's bite in Ball, baked away with Core, may change nothing: not said as fact (with Keep counted only where its
+  // box meets Ball's, a wrong cure, it was).
+  const objects = shown([made('Ball', 'sdf-sphere', 0, 0, { blend: 0, operation: 'union', radius: 20 }), made('Nick', 'sdf-sphere', 20, 0, { blend: 0, operation: 'subtract', radius: 10 }),
+    made('Keep', 'sdf-sphere', 200, 0, { blend: 0, operation: 'intersect', radius: 30 }), made('Core', 'sdf-sphere', 200, 0, { blend: 0, operation: 'union', radius: 10 })]);
+  assert.equal(bakery(objects).refusal(['Core', 'Nick'].map(name => named(objects, name))), 'Nothing changed: Nick may also cut Ball, which is not in the bake · Select Ball too, and bake again');
+});
+
+test('a shape in a bake\'s hidden originals takes no part at any depth: one in a group there is a copy put by too', async () => {
+  // The scene of the test above with Ball in a group, G: G and Cut baked, Ball stands two steps down in their originals.
+  // Hole, which cuts where Ball stands, baked next with the baked form (with a copy put by only where the shape or its
+  // parent is the originals, a wrong cure, refused for Ball).
+  const objects = scene([ball('Ball', 0, 0, 1.25), cutter('Cut', 1.2, 0, .5), cutter('Hole', -1.2, 0, .5)]), ballShape = named(objects, 'Ball');
+  const g = group('G', [ballShape]);
+  objects.unshift(g); applyObjectVisibility(objects);
+  const first = await bakery(objects).bake([g, named(objects, 'Cut')]);
+  assert.deepEqual([ballShape.userData.parentId === g.uuid, g.userData.parentId === first.group.uuid, first.group.userData.bakeOriginals === true && first.group.userData.hidden === true],
+    [true, true, true], 'Ball in G, in the bake\'s hidden originals');
+  assert.equal(bakery(objects).refusal([named(objects, 'Hole'), first.mesh]), null);
+});
+
+test('a hidden cutter cuts nothing: hidden with a bake it takes no cut away, and it makes no cut it might have taken uncertain', () => {
+  // Cut, selected with Ball, is clear of Other; Nick, beneath Cut (so it cuts all Cut cuts) and hidden by its owner,
+  // would bite Other were it shown. Counted as cutting (a wrong cure, failing both cases here), the bake was refused.
+  const objects = scene([ball('Ball', 0, 0, 1.25), ball('Other', 2.4, 0, 1), cutter('Cut', 0, 2.6, .5), cutter('Nick', 1.2, 0, .5)]), cut = named(objects, 'Cut');
+  under(named(objects, 'Nick'), cut).userData.hidden = true; applyObjectVisibility(objects);
+  const taken = bakery(objects).refusal([named(objects, 'Ball'), cut]);
+  // The review's scene, Cut biting Other, with Cap (a cutter that stays, biting Other where Cut does) hidden by its
+  // owner: the cut is said as fact, as with no Cap (counted as cutting, Cap made it uncertain).
+  const capped = reaching(10, .5, [cutter('Cap', 2, 0, .25)]);
+  named(capped, 'Cap').userData.hidden = true; applyObjectVisibility(capped);
+  const fact = bakery(capped).refusal(baking(capped));
+  const wrong = [taken === null ? '' : `Nick hidden: ${taken}`,
+    fact === 'Nothing changed: Cut also cuts Other, which is not in the bake · Select Other too, and bake again' ? '' : `Cap hidden: ${fact}`].filter(Boolean);
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
