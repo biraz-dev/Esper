@@ -239,6 +239,25 @@ export function cageBounds(mesh: Mesh): Box3 {
   return bounds ? new Box3(new Vector3(bounds[0], bounds[1], bounds[2]), new Vector3(bounds[3], bounds[4], bounds[5])) : new Box3();
 }
 
+/** How far past the box of its control points a Cage's surface may reach, as a share of that box's longest side. Over
+ * the eleven cages and the 300 random poses of the census, the furthest was 10.8% at the fineness Cages are built at
+ * today, and 11.3% built twice as fine (docs/cage-in-esper.md, stage 1c; scripts/cage-guess-box.test.mjs holds the
+ * surfaces to it). Too wide only stops a cut that could have gone ahead; too narrow would let one through unseen. */
+export const CAGE_GUESS_MARGIN = 0.25;
+
+/** A Cage's extent in its own frame, in millimetres, known before its grid has come: the box of its control points,
+ * grown on every side by CAGE_GUESS_MARGIN of its longest side, which holds the surface its grid gives (cageBounds).
+ * What a cut reaches of a Cage still being made is judged by it (main-tools.ts), and what a bake's fillet with it may
+ * grow to (main-bake.ts): a cut or a fillet that does not reach it cannot reach the Cage once it comes. Empty for an
+ * object that is no Cage, or one with no points. */
+export function cageGuessBounds(mesh: Mesh): Box3 {
+  const bounds = new Box3(), point = new Vector3();
+  for (const [x, y, z] of recordOf(mesh)?.verts ?? []) bounds.expandByPoint(point.set(x, y, z).multiplyScalar(CAGE_MM_PER_UNIT));
+  if (bounds.isEmpty()) return bounds;
+  const size = bounds.getSize(point);
+  return bounds.expandByScalar(CAGE_GUESS_MARGIN * Math.max(size.x, size.y, size.z));
+}
+
 /** How far below its own origin a Cage reaches, in millimetres (in its own frame, before its scale): its surface's
  * lowest once its grid has come; until then its points' lowest, near that and not above it. (Draw on surface, Base.) */
 export function cageBottom(mesh: Mesh): number {
