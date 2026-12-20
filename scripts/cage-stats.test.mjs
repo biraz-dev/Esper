@@ -299,6 +299,35 @@ test('the line speaks of the Cage selected, or else the one dragged last, or els
   assert.equal(named([other, box], []), 'Rounded box', 'a Cage no longer in the scene spoken of');
 });
 
+// A hidden shape is not counted (CLAUDE.md): while any Cage is shown, the line speaks only of shown ones, and counts
+// only them; with every Cage hidden, it speaks of one and says it is hidden. Wrong cures caught: hidden Cages counted,
+// or spoken of while another is shown (the first in the list, the one dragged last, or one selected); an eye closed on
+// a group over a Cage taken as shown; a Cage made hidden said as shown.
+test('a hidden Cage is not counted, nor spoken of while another is shown; with all hidden, the line says so', async () => {
+  clearCageGrids();
+  setCageGridMaker({ build: async () => stubBuilt() });
+  const box = cage('box', 'Rounded box'), curl = cage('curl', 'Curled tentacle'), horns = cage('horns', 'Twin horns');
+  const group = Object.assign(new THREE.Mesh(), { name: 'Group', userData: { kind: 'null' } });
+  curl.userData.parentId = group.uuid;
+  const objects = [box, group, curl, horns];
+  await shown(box); await shown(curl); await shown(horns);
+  const named = (selected = []) => cagesReadout(objects, selected).split(' · ')[0];
+  assert.equal(named(), 'Rounded box, one of 3', 'all shown');
+  // The box hidden by its eye, after it was dragged.
+  startCageDrag(box, .01); moved(box); cageShown(box); await settled(); endCageDrag(box); await shown(box);
+  box.userData.hidden = true;
+  assert.equal(named(), 'Curled tentacle, one of 2', 'a hidden Cage dragged last, or counted');
+  assert.equal(named([box]), 'Curled tentacle, one of 2', 'a hidden Cage selected');
+  assert.equal(named([horns, box]), 'Twin horns, one of 2', 'a shown Cage selected with a hidden one');
+  // The tentacle's group hidden: the tentacle with it.
+  group.userData.hidden = true;
+  assert.equal(named(), 'Twin horns', 'a Cage in a hidden group');
+  // Every Cage hidden: the one dragged last, said to be hidden, of the 3 there are.
+  horns.userData.hidden = true;
+  assert.equal(cagesReadout(objects, []), 'Rounded box (hidden), one of 3 · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms · cage helper 96 MB');
+  assert.equal(cagesReadout([box], []), 'Rounded box (hidden) · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms · cage helper 96 MB');
+});
+
 test('the helper\'s memory is what its last grid said, and nothing once the helper was in trouble', async () => {
   await withClock(async clock => {
     clearCageGrids();

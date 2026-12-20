@@ -6,7 +6,7 @@ import type * as THREE from 'three';
 import { LOWER_ABOVE, type createMovingResolution } from './moving-resolution';
 import { isLocator } from './locator';
 import { isModifier } from './modifier-objects';
-import { isObjectVisible } from './object-visibility';
+import { eyeClosed, isObjectVisible } from './object-visibility';
 import { helpersFor, type storedSharperMoving, type storedHelpers, type storedCompiledSDF, type storedPureSDF, type storedKeepGrids, type storedTightVolumes } from './performance-choices';
 import { createHUD } from './hud';
 import { type PreviewVolume } from './sdf-raymarch';
@@ -217,15 +217,17 @@ const CAGE_DETAIL = 'Balanced';
  * Detail, its settled grid's samples and the cage helper's own time to make that grid, how many new forms a second its
  * last drag drew (or the one under way) while the form on screen was behind the hand, and the helper's time a pose, and
  * the memory the cage helper holds (cage-volumes.ts cageReport). So that a screenshot of Stats while a Cage is dragged
- * says what a Cage costs there.
+ * says what a Cage costs there. A hidden shape is not counted: while any Cage is shown, hidden ones are neither spoken
+ * of nor counted; with every Cage hidden, the line speaks of one and says it is hidden (the helper's memory is real).
  */
-export function cagesReadout(objects: readonly THREE.Mesh[], selected: readonly THREE.Mesh[]): string {
+export function cagesReadout(objects: THREE.Mesh[], selected: readonly THREE.Mesh[]): string {
   const cages = objects.filter(isCage);
   if (!cages.length) return '';
-  const report = cageReport(), chosen = selected.filter(mesh => cages.includes(mesh));
-  const cage = chosen[chosen.length - 1] ?? cages.find(mesh => mesh.uuid === report.draggedLast) ?? cages[0];
-  const { samples, ms, drag, dragging, failure } = report.of(cage), name = cage.name || 'Cage';
-  const parts = [cages.length > 1 ? `${name}, one of ${cages.length}` : name, `Detail ${CAGE_DETAIL}`];
+  const shown = cages.filter(mesh => !eyeClosed(mesh, objects)), among = shown.length ? shown : cages;
+  const report = cageReport(), chosen = selected.filter(mesh => among.includes(mesh));
+  const cage = chosen[chosen.length - 1] ?? among.find(mesh => mesh.uuid === report.draggedLast) ?? among[0];
+  const { samples, ms, drag, dragging, failure } = report.of(cage), name = `${cage.name || 'Cage'}${shown.length ? '' : ' (hidden)'}`;
+  const parts = [among.length > 1 ? `${name}, one of ${among.length}` : name, `Detail ${CAGE_DETAIL}`];
   if (samples !== undefined) {
     parts.push(samples < 100_000 ? `${Math.round(samples / 1000)} thousand samples` : `${(samples / 1e6).toFixed(1)} million samples`,
       // (The helper's own time, said as the helper's: the textures the display then makes take longer, and are left out.)
