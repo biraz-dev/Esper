@@ -264,12 +264,18 @@ export function createVolumeKernel(wasm: VolumeKernel) {
       let known = volumes.get(grid);
       // Jobs reach a worker as copies, so a volume is also recognized by its
       // bytes; it then keeps its id, distance BVH and helper copies, and is
-      // found by this job's array next.
+      // found by this job's arrays next: its grid and its triangles, which
+      // the job's other shapes may hand again (the pieces of a sliced Cage
+      // share one grid and one set of triangles: keeping the triangles it
+      // was added with, the next piece's dropped it while the first one's
+      // plan still named it). Triangles of the same bytes in another array
+      // are the same volume too.
       if (!known) for (const [stored, entry] of volumes) {
         if (entry.external === external && sameBytes(entry.bytes, grid) && sameBytes(entry.triangles, triangles)) {
-          volumes.delete(stored); volumes.set(grid, entry); known = entry; triangles = entry.triangles; break;
+          volumes.delete(stored); volumes.set(grid, entry); known = entry; entry.triangles = triangles; break;
         }
       }
+      if (known && known.triangles !== triangles && known.external === external && sameBytes(known.triangles, triangles)) known.triangles = triangles;
       if (known?.triangles === triangles && known.external === external) { volumes.delete(grid); volumes.set(grid, known); return known.id; }
       if (known) { wasm.nv_volume_drop!(known.id); volumes.delete(grid); }
       const id = call(grid.byteLength, gridPointer => {
