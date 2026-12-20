@@ -9,6 +9,8 @@ import { PRIMITIVE_FIELDS, primitiveParameters, type PrimitiveField, type SDFSha
 import { DEFAULT_SDF_MESHING, NEW_SDF } from './sdf';
 import type { ArrayCost } from './array-geometry';
 import { formatCount, setAttribute, setProperty, setText, setValue } from './dom-sync';
+import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
+import { CAGE_BLEND_LIMIT, junctionBlendMM, type CageRecord } from './cage-record';
 
 type Options = {
   getSelected: () => Mesh[];
@@ -43,6 +45,9 @@ type Options = {
   assemblyReach?: (object: Mesh) => { group: string | null; shapes: number };
   /** For an SDF: the name of the subtracting group (assembly) it is part of, or null. */
   assemblyOf?: (object: Mesh) => string | null;
+  /** Points on surface (cage-handles.ts): a Cage's points shown on its surface (the default), or as its control cage.
+   * A way of viewing, the same for every Cage: neither undone nor saved. */
+  cagePointsOnSurface?: { get: () => boolean; set: (on: boolean) => void };
 };
 
 // Selection-specific modeling parameters, separate from object transforms.
@@ -157,6 +162,11 @@ export function createOptions(options: Options) {
         <small title="SDF objects merge with each other; ordinary meshes stay separate. Set both objects' Blend to 0 for a hard union.">Blend distance in millimetres · 0 keeps a hard edge</small>
         <label id="sdf-hard-edge-label" class="check" title="Keeps what is inside with no blend at the cut, even where the form blends: a Circle or Poly slice's plug comes out square and fits the hole in the other piece. A Blend set on it unticks it. Off unless ticked." hidden><input id="sdf-hard-edge" type="checkbox" aria-label="Hard edge: keep inside with no blend at the cut"> Hard edge</label>
         </div>
+        <div id="cage-options" class="option-fields" hidden>
+          <h3>Cage</h3>
+          <label title="Softens where the cage's own branches meet, as Blend softens where shapes meet. 0 keeps a hard edge.">Junction blend <input id="cage-junction-blend" type="number" min="0" max="${CAGE_BLEND_LIMIT * CAGE_MM_PER_UNIT}" step="any" data-quantity="length" aria-label="Cage junction blend"></label>
+          <label class="check" title="Shows the cage's points on its surface, where they are easiest to reach. Off, the control cage around the form, which reaches points buried inside it. A way of viewing: neither undone nor saved."><input id="cage-points-on-surface" type="checkbox" checked aria-label="Cage points on surface"> Points on surface</label>
+        </div>
         <div id="sdf-primitive-options" class="option-fields" hidden>
           <h3>Shape</h3>
           <div id="sdf-primitive-fields" class="option-fields"></div>
@@ -213,6 +223,9 @@ export function createOptions(options: Options) {
   const primitiveFields = panel.querySelector<HTMLElement>('#sdf-primitive-fields')!;
   const polygonHint = panel.querySelector<HTMLElement>('#sdf-polygon-hint')!;
   const sdfBlend = panel.querySelector<HTMLInputElement>('#sdf-blend')!;
+  const cageOptions = panel.querySelector<HTMLElement>('#cage-options')!;
+  const junctionBlend = panel.querySelector<HTMLInputElement>('#cage-junction-blend')!;
+  const pointsOnSurface = panel.querySelector<HTMLInputElement>('#cage-points-on-surface')!;
   const sdfSlider = panel.querySelector<HTMLInputElement>('#sdf-blend-slider')!;
   const sdfOperationButtons = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-sdf-operation]'));
   const scopeHint = panel.querySelector<HTMLElement>('#sdf-scope-hint')!;
@@ -383,6 +396,22 @@ export function createOptions(options: Options) {
   };
   sdfSlider.oninput = () => changeBlend(sdfSlider);
   sdfSlider.onchange = finishBlend;
+  // A Cage's Junction blend (cage-record.ts): where its own branches meet, in
+  // millimetres, on every Cage selected.
+  const cageTargets = () => {
+    const selected = options.getSelected();
+    return selected.length && selected.every(isCage) ? selected : [];
+  };
+  const junctionOf = (object: Mesh) => object.userData.cage ? junctionBlendMM(object.userData.cage as CageRecord) : NaN;
+  junctionBlend.onchange = () => {
+    const targets = cageTargets(), value = Number(junctionBlend.value);
+    if (options.isBusy() || !targets.length || !junctionBlend.value.trim() || !(value >= 0)) { sync(); return; }
+    options.onStart();
+    for (const object of targets) options.onChange(object, { junctionBlend: value });
+    options.onEnd(); sync();
+  };
+  junctionBlend.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); junctionBlend.blur(); } };
+  pointsOnSurface.onchange = () => { options.cagePointsOnSurface?.set(pointsOnSurface.checked); sync(); };
   sdfSlider.onblur = finishBlend;
   // Hard edge: a cutter set to Intersect keeps what is inside it with no
   // blend at the cut (src/sdf.ts, docs/hard-edge-cutter.md). One edit for
@@ -584,6 +613,17 @@ export function createOptions(options: Options) {
     const sdfObjects = sdfTargets(), combined = combineTargets(), nulls = combined.length > 0 && combined.every(isNull);
     sdf.hidden = !combined.length;
     combine.hidden = !combined.length;
+    const cages = cageTargets(), junction = cages.length ? junctionOf(cages[0]) : NaN;
+    setProperty(cageOptions, 'hidden', !cages.length);
+    setProperty(junctionBlend, 'disabled', options.isBusy() || !cages.length);
+    // (Asked of the Cage's points only while a Cage is selected: hidden, the tick shows nothing.)
+    if (cages.length) setProperty(pointsOnSurface, 'checked', options.cagePointsOnSurface?.get() ?? true);
+    setProperty(pointsOnSurface, 'disabled', !cages.length || !options.cagePointsOnSurface);
+    if (cages.length && document.activeElement !== junctionBlend) {
+      const mixed = cages.some(object => junctionOf(object) !== junction);
+      setValue(junctionBlend, mixed || !Number.isFinite(junction) ? '' : String(junction));
+      setProperty(junctionBlend, 'placeholder', mixed ? 'Mixed' : '');
+    }
     const shape = shapeKind(object);
     const shapeFields = shape ? PRIMITIVE_FIELDS[shape] ?? [] : [];
     primitive.hidden = !shapeFields.length;

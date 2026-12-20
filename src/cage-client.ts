@@ -1,0 +1,17 @@
+import CageWorker from './cage-worker?worker&inline';
+import cageSimdUrl from './generated/cage.wasm?url';
+import cagePlainUrl from './generated/cage-plain.wasm?url';
+import { createCageRequests } from './cage-requests';
+
+/**
+ * The cage helper (cage-worker.ts) as the page asks it for Cages' grids (cage-requests.ts). Nothing starts until
+ * the first is asked for; then the helper starts, with Esper's geometry module (`geometry`, its bytes) beside the
+ * cage engine. A helper in trouble is put away, its grids refused as its trouble, and the next request starts
+ * another.
+ */
+export function createCageClient(geometry: Uint8Array, start: () => Worker = () => new CageWorker()) {
+  // (Where the builds are: a data: URL as it is, in a page made into one file.)
+  const absolute = (url: string) => url.startsWith('data:') ? url : new URL(url, location.href).href;
+  return createCageRequests(geometry, start, { simd: absolute(cageSimdUrl), plain: absolute(cagePlainUrl) });
+}
+export type CageClient = ReturnType<typeof createCageClient>;

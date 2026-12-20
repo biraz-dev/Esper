@@ -18,7 +18,10 @@ import { prepareVolumeConversion } from './volume-conversion';
 import { sourceShadedSmooth, volumeSourcePositions, sourceSmoothPieces } from './volume-source';
 import { setupSDFGuide } from './sdf-guide';
 import { type ModelMesh, type Shading } from './scene-state';
-import type { Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
+import { newCageMesh } from './cage-record';
+import { cageFileRefusal, importedCage } from './cage-file';
+import { cagesAwaited, cagesComing, cagesLeftOut, formsAwaited } from './object-visibility';
+import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
 import type { createMeshWorker } from './mesh-worker-client';
 import type { createVolumeTextures } from './volume-textures';
 import type { createSDFWorker } from './sdf-worker-client';
@@ -76,29 +79,40 @@ export function createFiles(deps: FilesDeps) {
       const cancelled = new Promise<never>((_resolve, reject) => {
         work.cancelFileRead = () => reject(Object.assign(new Error('Import cancelled'), { name: 'AbortError' }));
       });
+      // A cage the cage lab saved (.esper): a Cage, checked whole before it is
+      // made, as an imported mesh arrives (cage-file.ts). An Esper project is
+      // Open project's.
+      const cage = /\.esper$/i.test(file.name);
       // Too large a file or too many triangles is told from its size and
-      // header, before a hundred megabytes of it are read. An STL, an OBJ
-      // and a 3MF all become the same imported mesh, its surface only.
-      const format = meshFormat(file.name);
-      const refusal = meshFileRefusal(format, file.size, await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]));
+      // header, before a hundred megabytes of it are read (and an Esper
+      // project from its first bytes). An STL, an OBJ and a 3MF all become
+      // the same imported mesh, its surface only.
+      const format = meshFormat(file.name), head = await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]);
+      const refusal = cage ? cageFileRefusal(file.size, head) : meshFileRefusal(format, file.size, head);
       if (refusal) throw new Error(refusal);
       const bytes = await Promise.race([file.arrayBuffer(), cancelled]);
       work.cancelFileRead = undefined;
       if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
-      const { data, note } = await meshWorker.import(bytes, format);
-      if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
-      const geometry = geometryFromMeshData(data);
-      const material = modelMaterial();
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.userData = { kind: 'stl', shading: getActiveShading() };
+      let mesh: ModelMesh, name: string, note: string | undefined;
+      if (cage) {
+        const read = importedCage(new Uint8Array(bytes), file.name);
+        mesh = newCageMesh(read.file.cage, modelMaterial(false), getActiveShading()); name = read.name;
+      } else {
+        const imported = await meshWorker.import(bytes, format);
+        if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
+        mesh = new THREE.Mesh(geometryFromMeshData(imported.data), modelMaterial());
+        mesh.userData = { kind: 'stl', shading: getActiveShading() };
+        name = meshFileName(file.name) || `Imported ${format.toUpperCase()}`; note = imported.note;
+      }
       mesh.position.copy(workplane.position);
       mesh.quaternion.copy(workplane.orientation);
       beginEdit();
-      registerObject(mesh, false, meshFileName(file.name) || `Imported ${format.toUpperCase()}`);
+      registerObject(mesh, false, name);
       commitEdit();
       frameDisplayed([mesh]);
       status.textContent = `Imported ${file.name}${note ? ` · ${note}` : ''}`;
-      warmConversion();
+      // (A mesh is likely to be converted next: To SDF's helper is made ready. A Cage needs none.)
+      if (!cage) warmConversion();
     } catch (error) {
       status.textContent = (error as Error)?.name === 'AbortError' ? 'Import cancelled'
         : `Unable to import: ${error instanceof Error ? error.message : String(error)}`;
@@ -267,7 +281,24 @@ export function createFiles(deps: FilesDeps) {
     if (isInteracting()) return;
     workplane.cancel(); finishDrawing();
     work.exporting = true; setSceneBusy(true);
+    let leftOut = '';
     try {
+      // (Cages' grids still coming are waited for, the scene held: they take part once they have come. Those that
+      // could not be made are left out, and said, whether the file is written or not. Escape stops the wait as it
+      // stops the export, and nothing is downloaded: a job stands for the wait, main-arrange.ts.)
+      const coming = cagesComing(objects);
+      if (coming) {
+        const job: BakeJob = { cancelled: false, panel: false };
+        work.baking ??= job;
+        // (While a form is still to come, the footer says so, and that Escape stops it: it said nothing, so nobody was
+        // told. Then it says what it said before, as an export with no Cage does until the file is written.)
+        const awaited = formsAwaited(objects), before = status.textContent;
+        if (awaited) status.textContent = `Export STL · Waiting for ${awaited} · Escape cancels`;
+        try { leftOut = cagesLeftOut(await cagesAwaited(coming, job)); } finally {
+          if (work.baking === job) work.baking = null;
+          if (awaited) status.textContent = before;
+        }
+      }
       const told = slicedExport();
       downloadSTL(await selectionSTL(getSelected(), sdf.meshing, undefined, told));
       const meshes = exportObjects(getSelected(), objects);
@@ -281,18 +312,19 @@ export function createFiles(deps: FilesDeps) {
       const softened = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).softened] : []).find(Boolean);
       // Finer where detailed: how much of the form it meshed finer, over every job of the export (rust/src/adaptive.rs).
       // Said last, as it asks nothing of anyone. First, as the footer shows about 190 characters, the sliced pieces'
-      // warnings, which ask most (the third review: a softened note before them pushed a failing piece out of view);
+      // warnings, which ask most (the third review: a softened note before them pushed a failing piece out of view), and
+      // after them a Cage left out (a warning too, but one that also shows on the screen, and was said as its form failed);
       // then what was meshed coarser or may come out softened; then the advice for a file of a piece alone (the fourth
       // round's check: before them, it pushed them out of view); then what was written.
       const finerNote = finerExportNote(told.refined);
       status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${
-        slicedExportNote(told, 'warnings')}${coarsened > 1
+        slicedExportNote(told, 'warnings')}${leftOut ? ` · ${leftOut}` : ''}${coarsened > 1
         ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
           : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${
         softenedNote(softened, nameOf, sceneLength)}${slicedExportNote(told, 'advice')}${slicedExportNote(told, 'written')}${finerNote}`;
     } catch (error) {
       status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
-        : `Unable to export: ${error instanceof Error ? error.message : String(error)}`;
+        : `Unable to export: ${error instanceof Error ? error.message : String(error)}${leftOut ? ` · ${leftOut}` : ''}`;
     } finally { work.exporting = false; setSceneBusy(false); }
   };
   return { selectionSTL, slicedSolids };

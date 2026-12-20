@@ -114,7 +114,7 @@ function studio({ instances = false } = {}) {
     DEFAULT_CERAMIC, parseCeramic, setWireDisplay, loadWire, wireDisplay, captureSceneObjects, restoreSceneObject, isSDF, isLocator, isModifier, isInstance,
     resolveInstanceSources, configureAffineBounds, setupLocator, setupModifier, setupSDFGuide, disposeSDFGuide, disposeModifierDisplay, colorSDFGuide, parentOf, dropFromList,
     sdf: { invalidate() {} }, modifiers: { update: () => meshModifiers.update() }, geometryResources, projectSession: null,
-    latticeHandles: null, curveEditor: null, polygonEditor: null, pivotEditor: null,
+    latticeHandles: null, cageHandles: null, curveEditor: null, polygonEditor: null, pivotEditor: null,
     updateObjectCount() {}, drawCeramicPins() {}, invalidate() {}, syncPalette: () => meshModifiers.update(), swatch: () => ({}), isInteracting: () => false,
     history: { begin: () => history.begin() }, commitEdit: () => history.commit(),
     sliceLeftOut, sliceRefusal, sliceTargets, sliceSDFAsync: async () => slices(), sdfAssemblies, normalizeSDF, isObjectHidden, registerObject: register,

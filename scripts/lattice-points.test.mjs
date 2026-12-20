@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { readFileSync } from 'node:fs';
 import { load } from './load-typescript.mjs';
 
 const { createLatticePointTargets, applyLatticePointTargets } = await load('lattice-points');
@@ -21,6 +22,18 @@ function about(pivot, operation) {
   return new THREE.Matrix4().makeTranslation(...pivot.toArray()).multiply(operation)
     .multiply(new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z));
 }
+
+// A Cage is a shape of its own (docs/cage-in-esper.md, question 1): the words a Lattice shows say lattice, so that each
+// word means one thing.
+test('a Lattice\'s hints say "Whole lattice" and "Escape returns to the lattice", and nowhere cage', () => {
+  const lines = file => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8').split('\n');
+  const said = [
+    lines('index.html.in').find(line => line.includes('id="lattice-hint"')),
+    lines('main-create.ts').find(line => line.includes('Lattice${roots.length > 1')),
+    lines('main.ts').find(line => line.includes("paletteElement('lattice-selection').textContent")),
+  ].map(line => [!!line && !/cage/i.test(line), /Whole lattice|returns to the lattice/.test(line ?? '')]);
+  assert.deepEqual(said, [[true, true], [true, true], [true, true]]);
+});
 
 test('point selection creates only unique valid temporary targets and does not edit the cage', () => {
   const object = cage(); object.position.set(3, 4, 5); object.rotation.z = .4; object.scale.set(2, 3, .5);

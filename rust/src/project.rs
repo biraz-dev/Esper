@@ -12,6 +12,9 @@ use std::fmt::Write as _;
 
 use crate::jsmath;
 
+// A Cage's record, and the cage lab's own files (project/cage.rs).
+mod cage;
+
 const OBJECT_LIMIT: usize = 10_000;
 // As in src/project.ts, which says what they hold (`nv_project_limits`).
 const FLOAT_LIMIT: f64 = 36_000_000.;
@@ -1151,7 +1154,7 @@ fn valid_contour(points: &[ContourPoint]) -> bool {
 // --------------------------------------------------------------------------
 // The document
 
-const KINDS: [&str; 21] = [
+const KINDS: [&str; 22] = [
     "sphere",
     "cube",
     "cylinder",
@@ -1173,6 +1176,7 @@ const KINDS: [&str; 21] = [
     "sdf-torus",
     "sdf-polygon",
     "sdf-volume",
+    "sdf-cage",
 ];
 const SHADING: [&str; 8] = [
     "white",
@@ -1989,6 +1993,18 @@ impl<'j> Reader<'_, 'j> {
             out.raw("}");
         }
 
+        // cage: a Cage's model, the cage lab's (project/cage.rs), on a Cage
+        // alone; any other object has none to keep.
+        let mut has_cage = false;
+        if kind == "sdf-cage" {
+            let model = row.get("cage", doc);
+            if !model.nullish() {
+                out.key(&mut first, "cage");
+                cage::record(doc, model, out).or_else(|part| fail(&format!("cage {part}")))?;
+                has_cage = true;
+            }
+        }
+
         // repair
         let repair = row.get("repair", doc);
         if !repair.nullish() {
@@ -2017,7 +2033,8 @@ impl<'j> Reader<'_, 'j> {
             || (kind == "radial" && radial.nullish())
             || (kind == "scatter" && scatter.nullish())
             || (kind.starts_with("sdf-") && sdf.nullish())
-            || (kind == "sdf-volume" && !has_volume);
+            || (kind == "sdf-volume" && !has_volume)
+            || (kind == "sdf-cage" && !has_cage);
         if missing {
             return fail(&format!("missing {kind} parameters"));
         }
@@ -2840,24 +2857,40 @@ fn unread<T>(why: Unread) -> Check<T> {
     }
 }
 
+/// What a file says it is: an Esper project, or a cage the cage lab saved
+/// (cage/project-file.js). Both end in .esper.
+#[derive(Clone, Copy, PartialEq)]
+enum Format {
+    Project,
+    Cage,
+}
+
 /// decode's first checks: the document, if it says it is a version 1
-/// Esper project.
-fn first_checks<'j>(doc: &'j Document<'j>) -> Check<Value<'j>> {
+/// Esper project or a version 1 cage file of the lab's (no larger than the
+/// lab writes), and which.
+fn first_checks<'j>(doc: &'j Document<'j>) -> Check<(Value<'j>, Format)> {
     let reader = Reader { doc };
     let data = reader.record(Value::Json(&doc.root), "document")?;
-    let format = data.get("format", doc);
-    let is_format = matches!(format, Value::Json(Json::String(t)) if doc.is(t, "esper-project"));
-    if !is_format {
-        return fail("file format");
-    }
+    let format = match data.get("format", doc) {
+        Value::Json(Json::String(t)) if doc.is(t, "esper-project") => Format::Project,
+        Value::Json(Json::String(t)) if doc.is(t, "esper.cage") => Format::Cage,
+        _ => return fail("file format"),
+    };
     if !matches!(data.get("version", doc), Value::Json(Json::Number(n)) if *n == 1.) {
-        return Err("This Esper project version is not supported.".into());
+        return Err(match format {
+            Format::Project => "This Esper project version is not supported.",
+            Format::Cage => "This cage file version is not supported.",
+        }
+        .into());
     }
-    Ok(data)
+    if format == Format::Cage && doc.input.len() > cage::CAGE_FILE_LIMIT {
+        return Err("This cage file exceeds the cage lab's 24 MB limit.".into());
+    }
+    Ok((data, format))
 }
 
 /// The first checks, made on the outline of `input`: what a file that is
-/// not a version 1 project is refused with, whatever its size.
+/// not a version 1 project (or cage file) is refused with, whatever its size.
 fn first_problem(input: &[u8]) -> Check<()> {
     let root = outline(input, ["format", "version"]).or_else(unread)?;
     first_checks(&Document { input, root }).map(|_| ())
@@ -2896,7 +2929,15 @@ fn decode_within(input: &[u8], limit: usize) -> Check<Decoded> {
     };
     let doc = Document { input, root };
     let reader = Reader { doc: &doc };
-    let data = first_checks(&doc)?;
+    let (data, format) = first_checks(&doc)?;
+    if format == Format::Cage {
+        // A cage file: its Cage, for Open or Import to place (src/project.ts).
+        let meta = cage::cage_file(&doc, data)?;
+        return Ok(Decoded {
+            meta,
+            geometries: Vec::new(),
+        });
+    }
     let mut extras = Out(String::new());
     reader.extras(data.get("extras", &doc), &mut extras)?;
     let mut geometries = Vec::new();

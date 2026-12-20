@@ -72,7 +72,7 @@ function dragging() {
     onSelect: (hits, operation) => chosen.push({ hits, operation }), canSelect: () => true, setNavigation: enabled => navigation.push(enabled) });
   const fire = (map, type, event) => { for (const listener of map.get(type) ?? []) listener({ preventDefault() {}, stopImmediatePropagation() {}, target: canvas, button: 0, isPrimary: true, ...event }); };
   return { modes, chosen, navigation, captured,
-    down: (id, x, y) => fire(listeners.viewport, 'pointerdown', { pointerId: id, clientX: x, clientY: y }),
+    down: (id, x, y, target = canvas) => fire(listeners.viewport, 'pointerdown', { pointerId: id, clientX: x, clientY: y, target }),
     move: (id, x, y) => fire(listeners.window, 'pointermove', { pointerId: id, clientX: x, clientY: y }),
     up: (id, x, y) => fire(listeners.window, 'pointerup', { pointerId: id, clientX: x, clientY: y }),
     // (The browser lets a pointer's capture go: after a release, a touch's own as much as one asked for.)
@@ -89,6 +89,17 @@ test('a Box select dragged with one finger is not cancelled when a second finger
   view.up(1, 300, 300);
   assert.deepEqual(view.chosen, [{ hits: [{ id: 'inside', weight: 1 }], operation: 'replace' }], 'what the box holds is selected on release');
   assert.deepEqual(view.navigation, [false, true]);
+});
+
+test('a Box select may begin on a point of a Cage\'s, as on a Lattice\'s: the press is the box\'s, not the point\'s', () => {
+  const view = dragging();
+  view.modes.setMode('marquee');
+  for (const [overlay, expected] of [['.cage-handles', true], ['.lattice-handles', true], ['.other-overlay', false]]) {
+    const point = Object.assign(new globalThis.Element(), { closest: selector => selector.split(',').map(part => part.trim()).includes(overlay) ? {} : null });
+    view.down(1, 100, 100, point);
+    assert.equal(view.modes.interacting, expected, overlay);
+    view.up(1, 100, 100);
+  }
 });
 
 test('a selection drag whose own pointer is taken away (its capture lost with no release) is cancelled as before', () => {

@@ -4,7 +4,8 @@ import { isSDF, MAX_SDF_SHAPES, meshSDF, meshSDFAsync, normalizeSDF, sdfFieldAt,
 import { cutSolidReaches, type ScreenCut } from './screen-cut';
 import type { SDFRunner } from './sdf-job';
 import { stitchTriangleSeams } from './mesh-seams';
-import { isObjectHidden } from './object-visibility';
+import { cageFormless, formsComingSaid, formsComingWhen, isObjectHidden } from './object-visibility';
+import { sdfAssemblies, sdfAssemblyReaches, sdfScopeGroups, sdfScopeReaches } from './sdf-scope';
 import { parentOf } from './hierarchy';
 import { inUpdatePass } from './update-pass';
 import { volumeSourcePositions } from './volume-source';
@@ -64,19 +65,50 @@ export function sliceTargets<T extends THREE.Mesh>(selected: readonly T[], objec
 export function sliceRefusal(selected: readonly THREE.Mesh[], objects: THREE.Mesh[]): string | null {
   const cutter = selected[selected.length - 1];
   if (!cutter) return null;
-  if (isObjectHidden(cutter, objects)) return `${hiddenWhere(cutter, objects)} is hidden, and a hidden cutter cuts nothing · Show it, or select a shown cutter last`;
   const chosen = selected.slice(0, -1);
+  // A Cage on show with no form is not hidden (object-visibility.ts cageFormless). One whose form is still being made,
+  // the cutter or a shape the Slice would take, or one whose cut would reach such a shape (cutsComing): what it would
+  // make of it nobody can tell until its grid has come (the pieces are baked now: they were baked without its cut), so
+  // it is said plainly, to be sliced again in a moment, or later where the cage helper could not make its form just now.
+  // One whose form could not be made takes no part, and is said so.
+  const coming = new Set([cutter, ...chosen.length ? chosen : objects.filter(mesh => isSDF(mesh) && mesh !== cutter)].filter(mesh => cageFormless(mesh, objects) === 'coming'));
+  for (const cage of cutsComing(sliceTargets(selected, objects), cutter, objects)) coming.add(cage);
+  if (coming.size) return `${formsComingSaid([...coming])} · Slice again ${formsComingWhen([...coming])}`;
+  if (cageFormless(cutter, objects)) return `${cutter.name}'s form could not be made, and a cutter with no form cuts nothing · Select another cutter last`;
+  if (isObjectHidden(cutter, objects)) return `${hiddenWhere(cutter, objects)} is hidden, and a hidden cutter cuts nothing · Show it, or select a shown cutter last`;
   if (!chosen.length) {
     // The cutter alone slices every other shape: all of them hidden, that is why nothing would be cut.
     const others = objects.filter(mesh => isSDF(mesh) && mesh !== cutter);
-    return others.length && others.every(mesh => isObjectHidden(mesh, objects))
-      ? 'every other shape is hidden, and hidden shapes take no part · Show one to slice it' : null;
+    if (!others.length || !others.every(mesh => isObjectHidden(mesh, objects))) return null;
+    const unmade = others.filter(mesh => cageFormless(mesh, objects)).length;
+    return !unmade ? 'every other shape is hidden, and hidden shapes take no part · Show one to slice it'
+      : unmade === others.length ? 'every other shape is a Cage whose form could not be made, and a shape with no form takes no part'
+        : 'every other shape is hidden, or a Cage whose form could not be made, and those take no part · Show one to slice it';
   }
   if (chosen.some(mesh => !isObjectHidden(mesh, objects))) return null;
-  const names = chosen.map(mesh => hiddenWhere(mesh, objects));
+  // (Those hidden are named, to be shown; with none, those whose forms could not be made.)
+  const unmade = chosen.filter(mesh => cageFormless(mesh, objects)), hidden = chosen.filter(mesh => !unmade.includes(mesh));
+  if (!hidden.length) return `${unmadeSaid(unmade)}, and a shape with no form takes no part`;
+  const names = hidden.map(mesh => hiddenWhere(mesh, objects));
   const listed = listNames(names);
   return names.length === 1 ? `${listed} is hidden, and hidden shapes take no part · Show it to slice it`
     : `${listed} are hidden, and hidden shapes take no part · Show them to slice them`;
+}
+
+/** The Cages on show whose forms are still being made (cageFormless) that would cut a shape of `targets` (sliceTargets),
+ * the Slice's cutter left aside: set to Subtract or Intersect, or held in a null that is, where its cut reaches that
+ * shape (sdf-scope.ts), as Bake SDF judges a cut it takes (main-bake.ts cutsTaken). */
+function cutsComing(targets: readonly THREE.Mesh[], cutter: THREE.Mesh, objects: THREE.Mesh[]): THREE.Mesh[] {
+  // (Whether a shape is a Cage still being made is asked first: asked last, every shape was looked for among the
+  // targets, about n × n / 2 comparisons in a scene of n shapes with no Cage at all.)
+  const waiting = objects.filter(mesh => mesh !== cutter && cageFormless(mesh, objects) === 'coming' && !targets.includes(mesh));
+  if (!waiting.length || !targets.length) return [];
+  const models = objects.filter(isSDF), held = sdfAssemblies(models, objects), paths = sdfScopeGroups(models, objects);
+  return waiting.filter(cage => {
+    const assembly = held.get(cage)?.[0];
+    if (!assembly && normalizeSDF(cage.userData.sdf).operation === 'union') return false;
+    return targets.some(shape => assembly ? sdfAssemblyReaches(assembly.scope, paths.get(shape)) : sdfScopeReaches(paths.get(cage), paths.get(shape)));
+  });
 }
 
 /** The hidden targets a Slice of `selected` (the cutter last) leaves out
@@ -84,9 +116,16 @@ export function sliceRefusal(selected: readonly THREE.Mesh[], objects: THREE.Mes
  * Only those selected: with the cutter alone selected the whole scene is
  * sliced, and the hidden shapes in it are not listed. */
 export function sliceLeftOut(selected: readonly THREE.Mesh[], objects: THREE.Mesh[]): string | null {
-  const names = selected.slice(0, -1).filter(mesh => isObjectHidden(mesh, objects)).map(mesh => hiddenWhere(mesh, objects));
-  if (!names.length) return null;
-  return `${listNames(names)} ${names.length === 1 ? 'is hidden and was' : 'are hidden and were'} left out`;
+  const left = selected.slice(0, -1).filter(mesh => isObjectHidden(mesh, objects)), unmade = left.filter(mesh => cageFormless(mesh, objects));
+  const names = left.filter(mesh => !unmade.includes(mesh)).map(mesh => hiddenWhere(mesh, objects));
+  const said = [names.length ? `${listNames(names)} ${names.length === 1 ? 'is hidden and was' : 'are hidden and were'} left out` : '',
+    unmade.length ? `${listNames(unmade.map(mesh => mesh.name))} ${unmade.length === 1 ? 'was left out: its form' : 'were left out: their forms'} could not be made` : ''];
+  return said.filter(Boolean).join(' · ') || null;
+}
+
+// Cages whose forms could not be made, by name: "Cage 1's form could not be made".
+function unmadeSaid(cages: THREE.Mesh[]): string {
+  return cages.length === 1 ? `${cages[0].name}'s form could not be made` : `the forms of ${listNames(cages.map(cage => cage.name))} could not be made`;
 }
 
 // "A", "A and B", "A, B and C".

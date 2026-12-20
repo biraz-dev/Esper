@@ -29,6 +29,11 @@ pub struct Volume {
     triangles: Vec<f32>,
     /// A source mesh: distances leave out its internal triangles.
     external: bool,
+    /// Its grid's values are its shape's own distances (a Cage's,
+    /// volume/samples.rs): read as they are near its surface, where a
+    /// converted mesh's are measured again from its triangles. Its
+    /// triangles give its distances beyond its band only.
+    kept: bool,
     bvh: Option<Bvh>,
     /// Every triangle, for exact signs (`inside`) where `bvh` leaves some
     /// out; built for a refined export only.
@@ -58,11 +63,14 @@ thread_local! {
 }
 
 fn read_volume(grid: &[u8], triangles: &[f32], external: bool) -> Result<Volume, Error> {
+    let read = Grid::read(grid)?;
+    let kept = read.kept();
     Ok(Volume {
-        grid: Grid::read(grid)?.into_owned(),
+        grid: read.into_owned(),
         grid_bytes: grid.len(),
         triangles: triangles.to_vec(),
         external,
+        kept,
         bvh: None,
         scan: None,
     })
@@ -634,7 +642,7 @@ impl Context<'_> {
             let points = points_at(&unseen);
             let mut stored = vec![0f32; unseen.len()];
             crate::volume::sample(&volume.grid, &points, &mut stored)?;
-            if self.plan.exact_near {
+            if self.plan.exact_near && !volume.kept {
                 // Within 1.5 lattice steps, in the volume's own units.
                 let near = EXACT_NEAR_STEPS * lattice.step[0] / shape.scale;
                 if volume.bvh.is_none() {
@@ -963,14 +971,15 @@ impl Plan {
         let magnitude = stored.abs();
         let limit = if magnitude >= shape.threshold * (1. - 1e-6) && deep > shape.threshold {
             deep
-        } else if magnitude < near {
+        } else if magnitude < near && !volume.kept {
             jsmath::max(near, shape.threshold)
         } else {
             return stored;
         };
         let distance = crate::volume::distance_at(bvh, local, limit);
         let voxel = volume.grid.voxel();
-        if EXACT_SIGNS.with(Cell::get) && distance < limit && distance < 2. * voxel {
+        if EXACT_SIGNS.with(Cell::get) && !volume.kept && distance < limit && distance < 2. * voxel
+        {
             let tree = volume.scan.as_ref().unwrap_or(bvh);
             if let Some(inside) = crate::volume::inside(tree, local, voxel) {
                 return if inside { -distance } else { distance };
@@ -2442,8 +2451,10 @@ fn transfer_source_normals(
         .chain(&plan.applicable)
         .chain(&plan.cutter)
         .filter_map(|shape| match shape.kind {
+            // (Not a kept grid's: its surface, and how it shades, are its grid's.)
             Kind::Volume(id) => volumes
                 .get(&id)
+                .filter(|v| !v.kept)
                 .and_then(|v| v.bvh.as_ref())
                 .map(|bvh| (shape, bvh)),
             _ => None,
@@ -3510,6 +3521,113 @@ mod tests {
             .collect()
     }
 
+    /// A Cage's grid (volume/samples.rs) of `distance`, sampled 0.1 apart
+    /// from -2 to 2, its values kept.
+    fn kept_grid(distance: impl Fn([f64; 3]) -> f64) -> Vec<u8> {
+        let (n, origin, spacing) = (41, -2., 0.1);
+        let mut values = Vec::with_capacity(n * n * n);
+        for k in 0..n {
+            for j in 0..n {
+                for i in 0..n {
+                    values.push(distance([i, j, k].map(|c| origin + spacing * c as f64)) as f32);
+                }
+            }
+        }
+        crate::volume::grid_from_samples(&values, [n; 3], [origin; 3], spacing, 1., 1 << 28)
+            .unwrap()
+    }
+    fn ball_distance(p: [f64; 3]) -> f64 {
+        (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() - 1.
+    }
+    /// A box from -0.6 to 0.6 on every axis, its triangles' shape.
+    fn box_distance(p: [f64; 3]) -> f64 {
+        let q = p.map(|c| c.abs() - 0.6);
+        let outside = q.map(|c| c.max(0.));
+        (outside[0] * outside[0] + outside[1] * outside[1] + outside[2] * outside[2]).sqrt()
+            + q[0].max(q[1]).max(q[2]).min(0.)
+    }
+
+    /// A kept grid of a box, with the box's own triangles: near its surface
+    /// the field reads the grid as it is (its edges as the grid's nodes
+    /// round them), so its export is the same to the bit as with no
+    /// triangles at all, refined or not, its corners' normals included. Wrong cures this fails on: the
+    /// exact distances near the surface left on, left on for the refined
+    /// export's reads between lattice points, and the triangles' normals
+    /// given to the corners (`transfer_source_normals`).
+    #[test]
+    fn a_kept_grid_exports_its_own_surface_whatever_its_triangles() {
+        let grid = kept_grid(box_distance);
+        let meta = Grid::read(&grid).unwrap().meta();
+        let threshold = (meta[7] - meta[6]) as f64;
+        let exported = |triangles: &[f32], refine: u32| {
+            let id = add_volume(&grid, triangles, false).unwrap();
+            let (step, offset): (f64, [f64; 3]) = (0.07, [0.173, 0.319, 0.437]);
+            let index = offset.map(|o| (-1. / step - o).floor());
+            let mut data = index.to_vec();
+            data.extend([0, 1, 2].map(|a| (1. / step - offset[a]).ceil() + 1. - index[a]));
+            data.extend(offset);
+            data.extend([step; 3]);
+            // An export with exact distances near the surface (and refined),
+            // one shape, no blend, nothing cutting it.
+            let flags = 3 | (refine << 2);
+            data.extend([0., 0., 3f64.sqrt() * step, 0., 0., flags as f64, 1., 0., 0.]);
+            data.extend(volume_row(id, [0.; 3], threshold, 0., 0.));
+            // Each corner whole: its place, its normal and its owner.
+            let plan = decode(&data, &[]).unwrap();
+            let field = compute(&plan, 1e10).unwrap();
+            let corners = mesh_field(&Dynamic::new(plan, field), 32).unwrap();
+            drop_volume(id);
+            corners
+        };
+        let own = exported(&[], 0);
+        let furthest = own
+            .as_chunks::<7>()
+            .0
+            .iter()
+            .map(|c| box_distance([c[0], c[1], c[2]].map(|v| v as f64)).abs())
+            .fold(0., f64::max);
+        assert!(
+            !own.is_empty() && furthest < 0.05,
+            "the box's own surface: {furthest}"
+        );
+        let triangles = box_triangles(0.6);
+        for refine in [0, 2] {
+            let same = exported(&triangles, refine) == exported(&[], refine);
+            assert!(same, "refined {refine}: the triangles changed the export");
+        }
+    }
+
+    /// Point queries of a kept grid: its values where it holds them, and
+    /// beyond its band the triangles' distances, as for a converted mesh (a
+    /// cure that took no distance from the triangles at all fails here).
+    #[test]
+    fn a_kept_grid_answers_point_queries_from_its_values_then_its_triangles() {
+        let grid = kept_grid(ball_distance);
+        let meta = Grid::read(&grid).unwrap().meta();
+        let threshold = (meta[7] - meta[6]) as f64;
+        let id = add_volume(&grid, &box_triangles(1.), false).unwrap();
+        let mut data = vec![
+            -2., 0., 0., 5., 2., 2., 0., 0., 0., 0.25, 0.25, 0.25, 0., 0., 0., 0., 0., 0., 1., 0.,
+            0.,
+        ];
+        data.extend(volume_row(id, [0.; 3], threshold, 0., 0.));
+        let plan = decode(&data, &[]).unwrap();
+        // Just inside the ball (the box's faces are 0.3 away there), then
+        // far outside the grid, where the box is nearer than the ball.
+        let points = [0.7, 0.7, 0., 6., 6., 0.];
+        let mut values = vec![0f32; 2];
+        field_points(&plan, &points, 10., &mut values).unwrap();
+        drop_volume(id);
+        let ball = (0.98f64.sqrt() - 1.) as f32;
+        assert!((values[0] - ball).abs() < 2e-3, "{} for {ball}", values[0]);
+        let boxed = 50f32.sqrt();
+        assert!(
+            (values[1] - boxed).abs() < 1e-4,
+            "{} for {boxed}",
+            values[1]
+        );
+    }
+
     #[test]
     fn point_queries_give_converted_meshes_exact_distances_where_asked() {
         // A box from -1 to 1, stored with voxels of 0.1 and a band of 4: the
@@ -3570,6 +3688,64 @@ mod tests {
         assert!(at(&solid, &points, f64::NAN).is_err() && at(&solid, &points, -1.).is_err());
         drop_volume(id);
         assert!(at(&solid, &points, 0.).is_err(), "a dropped volume");
+    }
+
+    /// The Finer path's exact values (`exact` in `mesh_field`: EXACT_SIGNS
+    /// set about `evaluate_at`, as here): near a converted mesh's surface
+    /// its sign is its triangles' (inside or not), where the grid's
+    /// straight lines cut off a crease; a kept grid's (a Cage's) stays its
+    /// own, wherever its triangles lie. Seen failing on the guard turned
+    /// about (`volume.kept`: a reviewer's mutant, which every other test
+    /// passed), on the guard left out (every grid's sign its triangles'),
+    /// and on no exact signs at all.
+    #[test]
+    fn the_finer_path_signs_a_converted_mesh_by_its_triangles_and_a_kept_grid_by_its_own() {
+        let query = |grid: &[u8],
+                     triangles: &[f32],
+                     external: bool,
+                     points: &[f32],
+                     exact: bool,
+                     reach: f64| {
+            let id = add_volume(grid, triangles, external).unwrap();
+            let meta = Grid::read(grid).unwrap().meta();
+            let mut data = vec![
+                -2., 0., 0., 5., 2., 2., 0., 0., 0., 0.25, 0.25, 0.25, 0., 0., 0., 0., 0., 0., 1.,
+                0., 0.,
+            ];
+            data.extend(volume_row(id, [0.; 3], (meta[7] - meta[6]) as f64, 0., 0.));
+            let plan = decode(&data, &[]).unwrap();
+            let mut values = vec![0f32; points.len() / 3];
+            EXACT_SIGNS.with(|on| on.set(exact));
+            let done = field_points(&plan, points, reach, &mut values);
+            EXACT_SIGNS.with(|on| on.set(false));
+            drop_volume(id);
+            done.unwrap();
+            values
+        };
+        // A box from -1.025 to 1.025, its grid's nodes 0.1 apart from its
+        // low corner, so that its high faces lie halfway between them;
+        // points 0.01 inside both faces along one of its high edges.
+        let mesh = box_triangles(1.025);
+        let grid = crate::volume::grid_from_mesh(&mesh, 0.1, 4, 1 << 28, true).unwrap();
+        let points: Vec<f32> = (0..9)
+            .flat_map(|k| [1.015, 1.015, 0.2 * k as f32 - 0.8])
+            .collect();
+        let plain = query(&grid, &mesh, true, &points, false, 0.5);
+        assert!(
+            plain.iter().all(|v| (v - 0.01).abs() < 1e-4),
+            "the grid reads the crease outside: {plain:?}"
+        );
+        let exact = query(&grid, &mesh, true, &points, true, 0.5);
+        assert!(
+            exact.iter().all(|v| (v + 0.01).abs() < 1e-4),
+            "its triangles put it inside: {exact:?}"
+        );
+        // A kept grid of a ball (radius 1) given a box's triangles, 2.5 out:
+        // just inside the box's face, far beyond the ball's band, its sign
+        // is its own (outside), not the box's.
+        let kept = kept_grid(ball_distance);
+        let value = query(&kept, &box_triangles(2.5), false, &[2.45, 0., 0.], true, 2.)[0];
+        assert!((value - 0.05).abs() < 1e-4, "{value}");
     }
 
     /// A UV sphere of `radius` about the origin, as triangle soup.

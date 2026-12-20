@@ -157,6 +157,7 @@ dialog .rename-fields { display: grid; gap: 12px; }
 .modifier-buttons { display: flex; gap: 4px; }
 #lattice-hint { flex-basis: 100%; color: var(--sj-muted); font-size: var(--sj-font-secondary); }
 #curve-hint { flex-basis: 100%; color: var(--sj-muted); font-size: var(--sj-font-secondary); }
+#cage-hint { flex-basis: 100%; color: var(--sj-muted); font-size: var(--sj-font-secondary); }
 .lattice-handles { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
 .lattice-handles button { position: absolute; width: 20px; height: 20px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; pointer-events: auto; transform: translate(-50%, -50%); cursor: grab; touch-action: none; }
 .lattice-handles button::after { content: ''; display: block; width: 7px; height: 7px; margin: auto; border: 1px solid var(--sj-canvas); background: var(--sj-icon); border-radius: 2px; box-shadow: 0 0 0 1px #ffffff30; }
@@ -164,6 +165,18 @@ dialog .rename-fields { display: grid; gap: 12px; }
 .lattice-handles button[aria-pressed="true"]::after { opacity: calc(.25 + .75 * var(--selection-weight, 1)); }
 .lattice-handles button[data-active="true"]::after { background: #fff4ea; box-shadow: 0 0 0 2px var(--sj-accent); }
 .lattice-handles button[data-dragging="true"] { cursor: grabbing; }
+/* A Cage's points (cage-handles.ts): as a Lattice's, round, a pinned one hollow; the control cage drawn faint. */
+.cage-handles { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+.cage-handles button { position: absolute; width: 20px; height: 20px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; pointer-events: auto; transform: translate(-50%, -50%); cursor: grab; touch-action: none; }
+.cage-handles button::after { content: ''; display: block; width: 7px; height: 7px; margin: auto; border: 1px solid var(--sj-canvas); background: var(--sj-icon); border-radius: 50%; box-shadow: 0 0 0 1px #ffffff30; }
+.cage-handles button[aria-pressed="true"]::after { background: var(--sj-accent); box-shadow: 0 0 0 2px #f0783e55; opacity: calc(.25 + .75 * var(--selection-weight, 1)); }
+.cage-handles button[data-active="true"]::after { background: #fff4ea; box-shadow: 0 0 0 2px var(--sj-accent); }
+.cage-handles button[data-pinned="true"]::after { background: transparent; border-color: var(--sj-icon); }
+.cage-handles button[data-dragging="true"] { cursor: grabbing; }
+.cage-handles button[data-stack]::before { content: attr(data-stack); position: absolute; left: 14px; top: -3px; font: 600 9px/1 system-ui, sans-serif; color: var(--sj-icon); text-shadow: 0 0 2px #000; pointer-events: none; }
+.cage-handles button:hover::after, .cage-handles button:focus-visible::after { background: #fff; }
+.cage-wires { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.cage-wires line { stroke: var(--sj-icon); stroke-opacity: .55; stroke-width: 1; }
 /* Curve and polygon points keep the size they are given (curve-editor.ts, polygon-editor.ts). */
 button[data-curve-point], button[data-polygon-point] { min-height: 0; }
 /* Several points behind one handle (an axis view): their count. */

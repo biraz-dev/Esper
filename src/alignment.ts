@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { parentOf, withDescendants } from './hierarchy';
 import { sourceGeometry } from './modifiers';
+import { isCage, isGridShape } from './grid-shape';
+import { cageBounds } from './cage-volumes';
 import { primitiveBounds } from './sdf-primitives';
 
 export type AlignmentAxis = 'x' | 'y' | 'z';
@@ -52,8 +54,8 @@ function branchInterval(branch: THREE.Mesh[], axis: AlignmentAxis): [number, num
   for (const object of unshown) {
     if (surface && object !== branch[0]) continue;
     const geometry = sourceGeometry(object);
-    if (object.userData.kind === 'sdf-volume' && !geometry.boundingBox) geometry.computeBoundingBox();
-    const bounds = object.userData.kind === 'sdf-volume' ? geometry.boundingBox?.clone()
+    if (isGridShape(object) && !geometry.boundingBox) geometry.computeBoundingBox();
+    const bounds = isCage(object) ? cageBounds(object) : isGridShape(object) ? geometry.boundingBox?.clone()
       : primitiveBounds(object.userData.kind, object.userData.sdf);
     if (bounds && !bounds.isEmpty()) {
       bounds.applyMatrix4(object.matrixWorld); include(bounds.min[axis]); include(bounds.max[axis]);

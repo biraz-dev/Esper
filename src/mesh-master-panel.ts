@@ -14,8 +14,9 @@ import { panelRefused } from './panel-refusal';
 
 export type MeshMasterHost = {
   module: WebAssembly.Module;
-  /** The triangles Export STL would write for the selection, and what they are of. */
-  collect(): Promise<{ positions: Float32Array; label: string }>;
+  /** The triangles Export STL would write for the selection, what they are of, and what else to say of them (`note`:
+   * Cages left out, their forms not made). */
+  collect(): Promise<{ positions: Float32Array; label: string; note?: string }>;
   /** Holds the scene still while Mesh Master works on a copy of it; false if it is busy. */
   hold(): boolean;
   release(): void;
@@ -25,6 +26,9 @@ export type MeshMasterHost = {
   matcap(): THREE.Texture | null;
   background(): THREE.Color | THREE.Texture | null;
   invalidate(): void;
+  /** Stops the wait for the Cages' forms before the selection is meshed (`collect`): it rejects, and nothing is
+   * meshed. */
+  cancelBake(): void;
 };
 
 const number = (n: number) => n.toLocaleString();
@@ -195,9 +199,9 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
         if (s.closed) host.release();
       }
       if (s.closed) return;
-      const { positions, label } = collected;
+      const { positions, label, note } = collected;
       s.label = label;
-      source.textContent = `${label} · ${plural(positions.length / 9, 'triangle', 'triangles')} as exported`;
+      source.textContent = `${label} · ${plural(positions.length / 9, 'triangle', 'triangles')} as exported${note ? `. ${note}` : ''}`;
       setReport('busy', `Cleaning and decimating ${plural(positions.length / 9, 'triangle', 'triangles')}…`);
       const result = await master.prepare(positions);
       if (s.closed) return;
@@ -233,6 +237,8 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
     const s = session;
     if (!s) return;
     s.closed = true; session = null;
+    // A wait for the Cages' forms stops, before the scene is let go: nothing is meshed for a panel closed.
+    host.cancelBake();
     // The worker stops: what it was doing, and its memory (WebAssembly's
     // never shrinks), go with it; the next opening starts a fresh one.
     master.cancel();

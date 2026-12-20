@@ -20,6 +20,7 @@ import type { createView } from './view';
 import type { createWorkplane } from './workplane';
 import type { CylinderWasm } from './cylinder';
 import type { SDFShape, SDFWasm } from './sdf';
+import type { CageFormName } from './cage-forms';
 
 // Rust exports a small C-style interface, avoiding a Wasm binding dependency.
 export interface SphereWasm extends CylinderWasm, SDFWasm {
@@ -28,9 +29,9 @@ export interface SphereWasm extends CylinderWasm, SDFWasm {
   primitive_free(pointer: number, kind: number): void;
 }
 
-// A bake under way (the Bake SDF command's, or the Hollower's: `panel`).
-// Cancelled, it commits nothing, whatever it was waiting for (`stop` ends a
-// wait no worker's cancelling ends).
+// A bake under way (the Bake SDF command's, or the Hollower's: `panel`), or
+// Export STL waiting for the Cages' forms. Cancelled, it commits nothing,
+// whatever it was waiting for (`stop` ends a wait no worker's cancelling ends).
 export type BakeJob = { cancelled: boolean; panel: boolean; stop?: () => void };
 
 /** The work under way, which Escape stops: one record, owned by main.ts, handed to the pieces that start it. */
@@ -119,4 +120,7 @@ export interface Registry {
   cuttersNear(cutters: readonly ModelMesh[], box: THREE.Box3, slack?: number): ModelMesh[];
   outOfView(mesh: THREE.Mesh): boolean;
   newSDF(shape: SDFShape): ModelMesh;
+  newCage(form: CageFormName): ModelMesh;
 }
+/** What Draw on surface puts down: an SDF shape, or a Cage of one of the cage lab's starting forms. */
+export type DrawShape = SDFShape | `cage:${CageFormName}`;

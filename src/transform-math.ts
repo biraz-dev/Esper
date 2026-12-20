@@ -32,7 +32,8 @@ export function dragScaleFactor(start: { x: number; y: number }, current: { x: n
 }
 
 export function isComponent(object: THREE.Object3D): boolean {
-  return object.userData.latticePoint !== undefined || object.userData.curvePoint !== undefined || object.userData.pivotOwner !== undefined;
+  return object.userData.latticePoint !== undefined || object.userData.cagePoint !== undefined || object.userData.curvePoint !== undefined
+    || object.userData.pivotOwner !== undefined;
 }
 
 export function applyWeightedTransform(start: ReturnType<typeof captureTransform>, delta: THREE.Matrix4) {

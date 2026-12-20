@@ -161,6 +161,36 @@ test('Ctrl+Shift held while a box that holds the page is open (recording Ctrl+Sh
   assert.equal(cutHold.held, true);
 });
 
+test('Ctrl+Shift held while a Cage\'s point is dragged leaves the cut tool where it is; the drag over, held a moment, it takes the tool out as before', () => {
+  const p = page(), started = [];
+  let later = null;
+  const cutHold = { timer: null, held: false };
+  // (main.ts's own check for a gesture under way, every other gesture at rest and a Cage's point dragged: cage-handles.ts.)
+  const cageHandles = { interacting: true }, still = { interacting: false };
+  const gestures = { matrixDragging: () => false, tools: still, cylinderHandles: null, latticeHandles: still, cageHandles, curveEditor: still,
+    polygonEditor: still, selectionModes: still, channels: { scrubbing: false }, surfaceDraw: null };
+  const hasActiveGesture = new Function(...Object.keys(gestures), `${passage('main.ts', '  function hasActiveGesture() {', '\n')}\nreturn hasActiveGesture;`)(
+    ...Object.values(gestures));
+  const scope = {
+    window: p.window, document: { ...p.document, activeElement: { tagName: 'BUTTON', isContentEditable: false } }, boxHoldsPage: p.boxHoldsPage, cutHold,
+    screenCut: { active: false, momentary: false, drawing: false, shape: 'line', cancel() {} },
+    setTimeout: run => { later = run; return 1; }, clearTimeout: () => { later = null; },
+    isInteracting: () => hasActiveGesture(), placementActive: () => false, surfaceDraw: null, startCut: (shape, held) => started.push([shape, held]),
+  };
+  const handed = 'const getScreenCut = () => screenCut, getSurfaceDraw = () => surfaceDraw;\n';
+  new Function(...Object.keys(scope), handed + passage('main-tools.ts', '  const typing = () =>', "  window.addEventListener('keyup', event => { if (event.key === 'Control'"))(...Object.values(scope));
+  p.key('Control', { ctrlKey: true }); p.key('Shift', { ctrlKey: true, shiftKey: true });
+  if (later) later();
+  assert.deepEqual(started, [], 'the drag goes on');
+  assert.equal(cutHold.held, false);
+  // The drag over: held a moment, the keys take the tool out, as before.
+  cageHandles.interacting = false; cutHold.timer = null; later = null;
+  p.key('Shift', { ctrlKey: true, shiftKey: true });
+  assert.ok(later, 'a moment is waited for');
+  later();
+  assert.deepEqual(started, [['line', true]]);
+});
+
 test('Rename Selection\'s key (Enter, or F2 given to it in Hotkeys) over the open marking menu opens no rename box over it; with the menu shut it renames from the view, as before', () => {
   // (In the page the open menu takes Enter itself; a key given to Rename Selection it lets by.)
   const view = { tagName: 'CANVAS', isContentEditable: false, closest: () => null }, menu = { isOpen: true };

@@ -1,0 +1,795 @@
+//! The true-distance pass, proved on the eleven cages of Esper's cage note
+//! (docs/cage-in-esper.md, section 9) and on random poses of them:
+//!
+//! - Within 4 grid steps of the surface the pass leaves the engine's values
+//!   exactly as they were, to the bit.
+//! - Beyond them, at random grid nodes, the pass's value divided by the exact
+//!   distance to the cage's surface triangles stays within 0.75 to 1.07 at 4
+//!   to 8 grid steps and 0.85 to 1.06 at 8 to 13. Those are the pass's range
+//!   over every such node of these cages (0.78 to 1.06, and 0.88 to 1.047),
+//!   rounded out. The note's trial found 0.89 to 1.04 and 0.95 to 1.03 at
+//!   fewer points; the rare nodes beyond those lie just past the 4 steps,
+//!   where the pass reads the band's own values, and, below 1 (the safe
+//!   side), where two parts of the surface are about equally near. A second
+//!   round of sweeps was measured too: it brings 8 to 13 steps down to 1.04
+//!   at most and leaves 4 to 8 as it was.
+//! - Nodes are left out where the triangles are not the engine's surface: as
+//!   in the note, inside a cage whose branches overlap, and where a node's
+//!   nearest point on the triangles lies off the engine's surface by more than
+//!   a fifth of a grid step (in a junction's fillet, or across a pinch).
+//! - The same check fails on the engine's own values and on two wrong passes:
+//!   one that leaves out a direction (straight down in the forward sweep) and
+//!   one that carries distances instead of closest points. Each test runs the
+//!   check on all three and asserts that it fails on each, so the check is
+//!   shown able to catch them every time it runs. The tests were also run with
+//!   each of the three put in the pass's place, and failed on the bounds each
+//!   time, as they did before the pass was written.
+//!
+//! Without the `project` feature the cages are the four the lab builds in
+//! code (the Rounded box and Curled tentacle starting forms, a 32-cell arch
+//! and a 64-cell block) and random poses of them. With it, the seven cages
+//! the lab keeps as files are read with the lab's own reader, with random
+//! poses of four of them.
+use super::{Coarse, TruePass, KEPT_STEPS};
+use crate::{CageSurface, HexCage, SurfaceTriangle};
+
+type D = [f64; 3];
+type Lattice = (Vec<D>, Vec<[u32; 8]>);
+
+/// Bounds of the pass's value over the exact distance, by distance in grid
+/// steps: the pass's range over every node these cages have in each band
+/// (0.78 to 1.06, and 0.88 to 1.047), rounded out.
+const BOUNDS: [(f64, f64, f64, f64); 2] = [(4., 8., 0.75, 1.07), (8., 13., 0.85, 1.06)];
+/// Random grid nodes checked in each band on each cage.
+const NODES: usize = 1000;
+
+struct Rng(u64);
+impl Rng {
+    fn unit(&mut self) -> f64 {
+        // A 64-bit linear congruential step; the top 53 bits as a fraction.
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn below(&mut self, n: usize) -> usize {
+        ((self.unit() * n as f64) as usize).min(n - 1)
+    }
+}
+
+// The lab's starting forms (cage.js) and the two cages made for the note.
+fn rounded_box() -> Lattice {
+    let points = (0..8)
+        .map(|i| std::array::from_fn(|a| if i & (1 << a) != 0 { 0.72 } else { -0.72 }))
+        .collect();
+    (points, vec![[0, 1, 2, 3, 4, 5, 6, 7]])
+}
+fn curled_tentacle() -> Lattice {
+    let path: [[f64; 2]; 10] = [
+        [-1.72, -0.78],
+        [-0.77, -0.78],
+        [0.29, -0.78],
+        [1.12, -0.51],
+        [1.46, 0.20],
+        [1.21, 0.96],
+        [0.52, 1.36],
+        [-0.24, 1.30],
+        [-0.75, 0.84],
+        [-0.78, 0.16],
+    ];
+    let mut points = Vec::new();
+    let mut cells = Vec::new();
+    for (i, [x, y]) in path.iter().copied().enumerate() {
+        let a = path[i.saturating_sub(1)];
+        let b = path[(i + 1).min(path.len() - 1)];
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length = dx.hypot(dy);
+        let r = 0.41 - 0.18 * i as f64 / (path.len() - 1) as f64;
+        for z in [-r, r] {
+            for u in [-r, r] {
+                points.push([x - dy / length * u, y + dx / length * u, z]);
+            }
+        }
+        if i > 0 {
+            cells.push(std::array::from_fn(|j| (4 * (i - 1) + j) as u32));
+        }
+    }
+    (points, cells)
+}
+/// A tube of `count` cells along a half circle.
+fn arch(count: usize) -> Lattice {
+    let mut points = Vec::new();
+    let mut cells = Vec::new();
+    for i in 0..=count {
+        let a = std::f64::consts::PI * i as f64 / count as f64;
+        let (s, c) = a.sin_cos();
+        let r = 0.3;
+        for v in 0..4 {
+            let u = if v & 1 != 0 { r } else { -r };
+            let w = if v & 2 != 0 { r } else { -r };
+            points.push([c * 1.6 - c * u, s * 1.6 - s * u, w]);
+        }
+        if i > 0 {
+            cells.push(std::array::from_fn(|k| (4 * (i - 1) + k) as u32));
+        }
+    }
+    (points, cells)
+}
+/// An n by n by n block of cells, 1.44 across like the Rounded box.
+fn block(n: u32) -> Lattice {
+    let id = |x: u32, y: u32, z: u32| x + (n + 1) * (y + (n + 1) * z);
+    let mut points = Vec::new();
+    let mut cells = Vec::new();
+    for z in 0..=n {
+        for y in 0..=n {
+            for x in 0..=n {
+                points.push([x, y, z].map(|v| -0.72 + 1.44 * f64::from(v) / f64::from(n)));
+            }
+        }
+    }
+    for z in 0..n {
+        for y in 0..n {
+            for x in 0..n {
+                cells.push(std::array::from_fn(|i| {
+                    let i = i as u32;
+                    id(x + (i & 1), y + (i >> 1 & 1), z + (i >> 2 & 1))
+                }));
+            }
+        }
+    }
+    (points, cells)
+}
+
+/// A settled cage, the triangles it was built from, and whether its
+/// branches overlap.
+struct Case {
+    name: String,
+    surface: CageSurface,
+    nearest: Nearest,
+    overlapping: bool,
+}
+impl Case {
+    fn new(name: String, triangles: &[SurfaceTriangle], surface: CageSurface) -> Self {
+        let rows: Vec<f32> = triangles
+            .iter()
+            .flat_map(|t| std::iter::once(t.cell as f32).chain(t.points.into_iter().flatten()))
+            .collect();
+        let owners: std::collections::BTreeSet<_> = triangles.iter().map(|t| t.cell).collect();
+        let overlapping = owners.len() > 1 && !crate::contact::find(&rows, None).is_empty();
+        let h = f64::from(surface.voxel_size());
+        Self {
+            name,
+            nearest: Nearest::new(triangles, 3. * h),
+            surface,
+            overlapping,
+        }
+    }
+}
+
+/// A cage built from its control points alone, as the lab's starting forms
+/// are. None when a cell is folded (the poses below keep every cell whole).
+fn plain(name: String, (points, cells): &Lattice, blend: f32) -> Option<Case> {
+    for cell in cells {
+        crate::validate_cell(&cell.map(|i| points[i as usize])).ok()?;
+    }
+    let cage = HexCage::new(points.len(), cells).ok()?;
+    let (_, triangles) = cage.subdivision().framed_triangles(points, &[]).ok()?;
+    let surface = CageSurface::from_boundary_auto(&triangles, blend).ok()?;
+    Some(Case::new(name, &triangles, surface))
+}
+
+/// Move every point a little and one point further, keeping the pinned ones:
+/// by up to a fifth and up to three fifths of the shortest edge of a cell.
+fn pose(points: &[D], cells: &[[u32; 8]], pinned: &[u32], rng: &mut Rng) -> Vec<D> {
+    let edge = cells
+        .iter()
+        .flat_map(|cell| {
+            let edges =
+                crate::HEX_FACES.map(|f| [0, 1, 2, 3].map(|k| (cell[f[k]], cell[f[(k + 1) % 4]])));
+            edges.into_iter().flatten()
+        })
+        .map(|(a, b)| {
+            let (p, q) = (points[a as usize], points[b as usize]);
+            ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+        })
+        .fold(f64::INFINITY, f64::min);
+    let mut moved: Vec<D> = points
+        .iter()
+        .map(|p| p.map(|v| v + (rng.unit() - 0.5) * 0.4 * edge))
+        .collect();
+    let far = rng.below(points.len());
+    for v in &mut moved[far] {
+        *v += (rng.unit() - 0.5) * 1.2 * edge;
+    }
+    for &id in pinned {
+        moved[id as usize] = points[id as usize];
+    }
+    moved
+}
+
+/// Exact distances to the cage's triangles, which are sorted into cubes so
+/// that a query looks only near its point.
+struct Nearest {
+    triangles: Vec<[D; 3]>,
+    lo: D,
+    size: f64,
+    counts: [usize; 3],
+    cubes: Vec<Vec<u32>>,
+}
+impl Nearest {
+    fn new(triangles: &[SurfaceTriangle], size: f64) -> Self {
+        let triangles: Vec<[D; 3]> = triangles
+            .iter()
+            .map(|t| t.points.map(|p| p.map(f64::from)))
+            .collect();
+        let points = || triangles.iter().flatten();
+        let lo: D = std::array::from_fn(|a| points().fold(f64::INFINITY, |m, p| m.min(p[a])));
+        let hi: D = std::array::from_fn(|a| points().fold(f64::NEG_INFINITY, |m, p| m.max(p[a])));
+        let counts: [usize; 3] = std::array::from_fn(|a| ((hi[a] - lo[a]) / size) as usize + 1);
+        let mut cubes = vec![Vec::new(); counts.iter().product()];
+        let cube = |v: f64, a: usize| (((v - lo[a]) / size) as usize).min(counts[a] - 1);
+        for (i, t) in triangles.iter().enumerate() {
+            let range: [[usize; 2]; 3] = std::array::from_fn(|a| {
+                let (min, max) = t
+                    .iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(m, n), p| {
+                        (m.min(p[a]), n.max(p[a]))
+                    });
+                [cube(min, a), cube(max, a)]
+            });
+            for z in range[2][0]..=range[2][1] {
+                for y in range[1][0]..=range[1][1] {
+                    for x in range[0][0]..=range[0][1] {
+                        cubes[x + counts[0] * (y + counts[1] * z)].push(i as u32);
+                    }
+                }
+            }
+        }
+        Self {
+            triangles,
+            lo,
+            size,
+            counts,
+            cubes,
+        }
+    }
+    /// The distance from p to the triangles, and the nearest point on them.
+    fn closest(&self, p: D) -> (f64, D) {
+        // Cube coordinates of p, which may lie outside the cubes' box.
+        let at: [isize; 3] =
+            std::array::from_fn(|a| ((p[a] - self.lo[a]) / self.size).floor() as isize);
+        let counts = self.counts.map(|c| c as isize);
+        // Shells of cubes around p: after shell r, any triangle not yet met
+        // lies more than r cube sizes from p.
+        let start = (0..3)
+            .map(|a| (-at[a]).max(at[a] - (counts[a] - 1)).max(0))
+            .max()
+            .unwrap();
+        let mut best = (f64::INFINITY, p);
+        for r in start.. {
+            if best.0 <= (r - 1).max(0) as f64 * self.size {
+                break;
+            }
+            let lo: [isize; 3] = std::array::from_fn(|a| (at[a] - r).max(0));
+            let hi: [isize; 3] = std::array::from_fn(|a| (at[a] + r).min(counts[a] - 1));
+            if (0..3).any(|a| lo[a] > hi[a]) {
+                break;
+            }
+            for z in lo[2]..=hi[2] {
+                for y in lo[1]..=hi[1] {
+                    for x in lo[0]..=hi[0] {
+                        let shell = (x - at[0])
+                            .abs()
+                            .max((y - at[1]).abs())
+                            .max((z - at[2]).abs());
+                        if shell != r {
+                            continue;
+                        }
+                        let cube = (x + counts[0] * (y + counts[1] * z)) as usize;
+                        for &t in &self.cubes[cube] {
+                            let near = point_triangle(p, &self.triangles[t as usize]);
+                            if near.0 < best.0 {
+                                best = near;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+/// The distance from p to a triangle, and the triangle's nearest point
+/// (Ericson, Real-Time Collision Detection 5.1.5).
+fn point_triangle(p: D, [a, b, c]: &[D; 3]) -> (f64, D) {
+    let sub = |u: D, v: D| -> D { std::array::from_fn(|i| u[i] - v[i]) };
+    let dot = |u: D, v: D| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    let to = |q: D| (dot(sub(p, q), sub(p, q)).sqrt(), q);
+    let at = |o: D, u: D, t: f64| -> D { std::array::from_fn(|i| o[i] + u[i] * t) };
+    let (ab, ac, ap) = (sub(*b, *a), sub(*c, *a), sub(p, *a));
+    let (d1, d2) = (dot(ab, ap), dot(ac, ap));
+    if d1 <= 0. && d2 <= 0. {
+        return to(*a);
+    }
+    let bp = sub(p, *b);
+    let (d3, d4) = (dot(ab, bp), dot(ac, bp));
+    if d3 >= 0. && d4 <= d3 {
+        return to(*b);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0. && d1 >= 0. && d3 <= 0. {
+        return to(at(*a, ab, d1 / (d1 - d3)));
+    }
+    let cp = sub(p, *c);
+    let (d5, d6) = (dot(ab, cp), dot(ac, cp));
+    if d6 >= 0. && d5 <= d6 {
+        return to(*c);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0. && d2 >= 0. && d6 <= 0. {
+        return to(at(*a, ac, d2 / (d2 - d6)));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0. && d4 - d3 >= 0. && d5 - d6 >= 0. {
+        return to(at(*b, sub(*c, *b), (d4 - d3) / ((d4 - d3) + (d5 - d6))));
+    }
+    let den = 1. / (va + vb + vc);
+    to(at(at(*a, ab, vb * den), ac, vc * den))
+}
+
+/// Ratios of values to exact distances at random nodes, per distance band.
+struct Tally {
+    label: &'static str,
+    low: [f64; 2],
+    high: [f64; 2],
+    count: [usize; 2],
+    worst: String,
+}
+impl Tally {
+    fn new(label: &'static str) -> Self {
+        Self {
+            label,
+            low: [f64::INFINITY; 2],
+            high: [f64::NEG_INFINITY; 2],
+            count: [0; 2],
+            worst: String::new(),
+        }
+    }
+    fn add(&mut self, band: usize, ratio: f64, at: impl Fn() -> String) {
+        self.count[band] += 1;
+        self.low[band] = self.low[band].min(ratio);
+        self.high[band] = self.high[band].max(ratio);
+        let (_, _, lo, hi) = BOUNDS[band];
+        if !(lo..=hi).contains(&ratio) && self.worst.is_empty() {
+            self.worst = at();
+        }
+    }
+    fn within(&self) -> bool {
+        (0..2).all(|b| self.low[b] >= BOUNDS[b].2 && self.high[b] <= BOUNDS[b].3)
+    }
+    fn summary(&self) -> String {
+        format!(
+            "{}: {:.3} to {:.3} at 4 to 8 steps ({} nodes), {:.3} to {:.3} at 8 to 13 ({} nodes){}",
+            self.label,
+            self.low[0],
+            self.high[0],
+            self.count[0],
+            self.low[1],
+            self.high[1],
+            self.count[1],
+            if self.worst.is_empty() {
+                String::new()
+            } else {
+                format!("; first outside: {}", self.worst)
+            }
+        )
+    }
+}
+
+/// A wrong pass: the right one with the straight-down neighbour left out of
+/// the forward sweep.
+fn without_straight_down(grid: &crate::SdfGrid<'_>) -> Vec<f32> {
+    let mut out = grid.distances.to_vec();
+    let coarse = Coarse::over(grid.dimensions);
+    let limit = KEPT_STEPS * grid.spacing;
+    let mut pass = TruePass::default();
+    assert!(pass.seed(grid, coarse, limit));
+    let down = coarse.padded[0] as isize * coarse.padded[1] as isize;
+    let behind: Vec<isize> = coarse
+        .offsets(1)
+        .into_iter()
+        .filter(|&o| o != -down)
+        .collect();
+    pass.sweep_with(grid, coarse, &behind, &coarse.offsets(-1));
+    pass.spread(grid, coarse, limit, &mut out);
+    out
+}
+
+/// A wrong pass: seeded and read the same way, but carrying each node's
+/// distance plus the step to the next instead of a closest point.
+fn carrying_distances(grid: &crate::SdfGrid<'_>) -> Vec<f32> {
+    let coarse = Coarse::over(grid.dimensions);
+    let limit = KEPT_STEPS * grid.spacing;
+    let mut pass = TruePass::default();
+    assert!(pass.seed(grid, coarse, limit));
+    // The band's own distances, fixed; every other node starts unreached.
+    let mut far: Vec<f32> = pass
+        .nodes
+        .iter()
+        .map(|node| {
+            if node[3].is_sign_negative() {
+                (-node[3]).sqrt()
+            } else {
+                f32::INFINITY
+            }
+        })
+        .collect();
+    let fixed: Vec<bool> = pass
+        .nodes
+        .iter()
+        .map(|node| node[3].is_sign_negative())
+        .collect();
+    // The length of each step, as a closest point's carrier would measure it.
+    let lengths = super::BEHIND
+        .map(|o| o.iter().map(|&v| (v * v) as f32).sum::<f32>().sqrt() * 2. * grid.spacing);
+    for sign in [1isize, -1] {
+        let offsets = coarse.offsets(sign);
+        let order = |n: usize| -> Vec<usize> {
+            if sign > 0 {
+                (0..n).collect()
+            } else {
+                (0..n).rev().collect()
+            }
+        };
+        for cz in order(coarse.counts[2]) {
+            for cy in order(coarse.counts[1]) {
+                for cx in order(coarse.counts[0]) {
+                    let i = coarse.index([cx, cy, cz]);
+                    if fixed[i] {
+                        continue;
+                    }
+                    for (o, step) in offsets.iter().zip(lengths) {
+                        far[i] = far[i].min(far[i.wrapping_add_signed(*o)] + step);
+                    }
+                }
+            }
+        }
+    }
+    for (node, far) in pass.nodes.iter_mut().zip(far) {
+        if !node[3].is_sign_negative() && far < f32::INFINITY {
+            node[3] = far * far;
+        }
+    }
+    let mut out = grid.distances.to_vec();
+    pass.spread(grid, coarse, limit, &mut out);
+    out
+}
+
+/// The grid's value at p, read between nodes as the engine reads it.
+fn sample(grid: &crate::SdfGrid<'_>, p: D) -> f64 {
+    let [nx, ny, _] = grid.dimensions;
+    let h = f64::from(grid.spacing);
+    let at: D = std::array::from_fn(|a| (p[a] - f64::from(grid.origin[a])) / h);
+    let corner: [usize; 3] =
+        std::array::from_fn(|a| (at[a].floor().max(0.) as usize).min(grid.dimensions[a] - 2));
+    let t: D = std::array::from_fn(|a| at[a] - corner[a] as f64);
+    (0..8)
+        .map(|k: usize| {
+            let [x, y, z] = [0, 1, 2].map(|a| corner[a] + (k >> a & 1));
+            let weight: f64 = (0..3)
+                .map(|a| if k >> a & 1 == 1 { t[a] } else { 1. - t[a] })
+                .product();
+            weight * f64::from(grid.distances[x + nx * (y + ny * z)])
+        })
+        .sum()
+}
+
+/// The proof over a set of cages, one cage at a time: the band kept to the
+/// bit on every cage, the pass within the note's bounds at random nodes, and
+/// the same check failing on the engine's own values and on both wrong passes.
+struct Proof {
+    rng: Rng,
+    tallies: [Tally; 4],
+}
+impl Proof {
+    fn new(seed: u64) -> Self {
+        Self {
+            rng: Rng(seed),
+            tallies: [
+                Tally::new("the pass"),
+                Tally::new("the engine's own values"),
+                Tally::new("a pass without straight down"),
+                Tally::new("a pass carrying distances"),
+            ],
+        }
+    }
+    fn check(&mut self, case: Case) {
+        let grid = case.surface.grid();
+        let engine = grid.distances;
+        let truer = grid.true_distances();
+        assert_eq!(truer.len(), engine.len(), "{}", case.name);
+        let limit = KEPT_STEPS * grid.spacing;
+        let kept = engine
+            .iter()
+            .zip(&truer)
+            .all(|(e, t)| e.abs() > limit || e.to_bits() == t.to_bits());
+        assert!(kept, "{}: a value within 4 grid steps changed", case.name);
+        let wrong = [without_straight_down(&grid), carrying_distances(&grid)];
+        let values: [&[f32]; 4] = [&truer, engine, &wrong[0], &wrong[1]];
+        let [nx, ny, nz] = grid.dimensions;
+        let h = f64::from(grid.spacing);
+        let mut counts = [0; 2];
+        for _ in 0..400 * NODES {
+            if counts == [NODES; 2] {
+                break;
+            }
+            let rng = &mut self.rng;
+            let ijk = [
+                1 + rng.below(nx - 2),
+                1 + rng.below(ny - 2),
+                1 + rng.below(nz - 2),
+            ];
+            let i = ijk[0] + nx * (ijk[1] + ny * ijk[2]);
+            // Only the nodes the pass sets, and only those that can lie within
+            // 13 steps (the engine's values run at most half as large again).
+            // Inside a cage whose branches overlap, the triangles are not the
+            // surface.
+            let e = engine[i];
+            if e.abs() <= limit || e.abs() > 20. * grid.spacing || (e < 0. && case.overlapping) {
+                continue;
+            }
+            let p: D =
+                std::array::from_fn(|a| f64::from(grid.origin[a] + ijk[a] as f32 * grid.spacing));
+            let (exact, foot) = case.nearest.closest(p);
+            // Nor are they where their nearest point lies off the engine's
+            // surface: in a junction's fillet, or across a pinch.
+            if sample(&grid, foot).abs() > 0.2 * h {
+                continue;
+            }
+            let steps = exact / h;
+            let Some(band) = BOUNDS
+                .iter()
+                .position(|&(a, b, ..)| (a..b).contains(&steps))
+            else {
+                continue;
+            };
+            if counts[band] == NODES {
+                continue;
+            }
+            counts[band] += 1;
+            for (tally, v) in self.tallies.iter_mut().zip(values) {
+                let value = f64::from(v[i].abs());
+                tally.add(band, value / exact, || {
+                    let name = &case.name;
+                    format!(
+                        "{name}, node {ijk:?}, {steps:.2} steps out, value {:.2}",
+                        value / h
+                    )
+                });
+            }
+        }
+        assert_eq!(counts, [NODES; 2], "{}: too few nodes in a band", case.name);
+    }
+    fn finish(self) {
+        let [right, engine, down, carried] = &self.tallies;
+        assert!(right.within(), "{}", right.summary());
+        for wrong in [engine, down, carried] {
+            assert!(!wrong.within(), "the check misses {}", wrong.summary());
+        }
+    }
+}
+
+/// The four cages built in code, each settled and in two random poses with
+/// every cell kept whole.
+fn cages_built_in_code(mut each: impl FnMut(Case)) {
+    let forms = [
+        ("Rounded box", rounded_box()),
+        ("Curled tentacle", curled_tentacle()),
+        ("32-cell arch", arch(32)),
+        ("64-cell block", block(4)),
+    ];
+    let mut rng = Rng(18);
+    for (name, lattice) in &forms {
+        each(plain(name.to_string(), lattice, 0.24).unwrap());
+        let mut made = 0;
+        for attempt in 0..40 {
+            let moved = (
+                pose(&lattice.0, &lattice.1, &[], &mut rng),
+                lattice.1.clone(),
+            );
+            if let Some(case) = plain(format!("{name}, pose {attempt}"), &moved, 0.24) {
+                each(case);
+                made += 1;
+                if made == 2 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(made, 2, "{name}: no whole pose in 40 tries");
+    }
+}
+
+/// The seven cages the lab keeps as files, read with the lab's own reader,
+/// and a random pose of four of them, as a drag would leave it, with every
+/// cell kept whole.
+#[cfg(feature = "project")]
+fn cages_from_files(mut each: impl FnMut(Case)) {
+    use crate::CageProject;
+    let files = [
+        ("Open handle", include_str!("examples/open-handle.esper")),
+        ("Twin horns", include_str!("examples/twin-horns.esper")),
+        ("Crossing", include_str!("examples/crossing.esper")),
+        ("Needle", include_str!("examples/needle.esper")),
+        ("Pinch", include_str!("examples/pinch.esper")),
+        ("Pinched curl", include_str!("examples/pinched-curl.esper")),
+        (
+            "Concave inset",
+            include_str!("review/concave-inset-after.esper"),
+        ),
+    ];
+    // Needle and Pinched curl each have a folded cell as saved, and Pinch's
+    // one cell folds under most poses.
+    let posed = ["Open handle", "Twin horns", "Crossing", "Concave inset"];
+    let mut rng = Rng(81);
+    for (name, text) in files {
+        let project = CageProject::read(text).unwrap();
+        let boundary = project.boundary().unwrap();
+        let surface = boundary.surface(project.blend()).unwrap();
+        each(Case::new(name.to_string(), &boundary.triangles, surface));
+        if posed.contains(&name) {
+            let posed = (0..40).find_map(|_| {
+                let moved = pose(
+                    project.positions(),
+                    project.cells(),
+                    project.pinned_controls(),
+                    &mut rng,
+                );
+                for cell in project.cells() {
+                    crate::validate_cell(&cell.map(|i| moved[i as usize])).ok()?;
+                }
+                let boundary = project.evaluate_live(&moved, project.creases()).ok()?;
+                let surface = boundary.surface(project.blend()).ok()?;
+                Some(Case::new(
+                    format!("{name}, a pose"),
+                    &boundary.triangles,
+                    surface,
+                ))
+            });
+            each(posed.unwrap_or_else(|| panic!("{name}: no whole pose in 40 tries")));
+        }
+    }
+}
+
+#[test]
+fn the_pass_is_true_beyond_the_band_on_the_cages_built_in_code_and_random_poses() {
+    let mut proof = Proof::new(1218);
+    cages_built_in_code(|case| proof.check(case));
+    proof.finish();
+}
+
+#[cfg(feature = "project")]
+#[test]
+fn the_pass_is_true_beyond_the_band_on_the_lab_files_and_random_poses() {
+    let mut proof = Proof::new(1812);
+    cages_from_files(|case| proof.check(case));
+    proof.finish();
+}
+
+/// A ball 10 grid steps across its radius, as the engine measures one: true
+/// values within its band and values a third too large beyond, where the
+/// engine steps along the grid's axes. Beside it, two sheets the engine
+/// measured that have nothing inside them, so that the grid's sign never
+/// changes across them: values near zero in empty space, 16 steps out, as a
+/// cage folded back through itself or pulled into a spike too thin for the
+/// grid leaves them; and inside the ball, near zero below its middle, as two
+/// branches run through each other leave their buried skins.
+struct Sheets {
+    dims: [usize; 3],
+    engine: Vec<f32>,
+    /// The distance from each node to the ball, negative inside.
+    exact: Vec<f32>,
+    /// The distance from each node to the nearer sheet.
+    sheet: Vec<f32>,
+}
+fn ball_and_sheets() -> Sheets {
+    let dims = [64, 48, 48];
+    let centre = [20.3, 24.2, 24.1];
+    let to_square = |p: [f32; 3], x: f32, lo: f32, hi: f32| {
+        let off = |v: f32| (lo - v).max(v - hi).max(0.);
+        ((p[0] - x).powi(2) + off(p[1]).powi(2) + off(p[2]).powi(2)).sqrt()
+    };
+    let count = dims.iter().product();
+    let (mut engine, mut exact, mut sheet) = (
+        Vec::with_capacity(count),
+        Vec::with_capacity(count),
+        Vec::with_capacity(count),
+    );
+    for z in 0..dims[2] {
+        for y in 0..dims[1] {
+            for x in 0..dims[0] {
+                let p = [x, y, z].map(|v| v as f32);
+                let ball = (0..3)
+                    .map(|a| (p[a] - centre[a]).powi(2))
+                    .sum::<f32>()
+                    .sqrt()
+                    - 10.;
+                let outer = to_square(p, 46., 12., 36.);
+                let inner = to_square(p, 20., 20., 28.);
+                let value = if ball.abs() <= 4. {
+                    ball
+                } else {
+                    ball * 4. / 3.
+                };
+                engine.push(if ball < 0. {
+                    -(-value).min(inner)
+                } else {
+                    value.min(outer)
+                });
+                exact.push(ball);
+                sheet.push(if ball < 0. { inner } else { outer });
+            }
+        }
+    }
+    Sheets {
+        dims,
+        engine,
+        exact,
+        sheet,
+    }
+}
+
+// Seen failing on the pass before it left out such sheets (706 nodes read as
+// if on a surface): it kept their values, as within 4 grid steps of a surface,
+// and carried distances out from them, so a ball blended 8 mm from a Concave
+// inset pulled into a spike added 78 mm³ of clay where the form has none, and
+// a Shell kept clay round a buried skin. Seen failing too on three wrong
+// cures: one that only stops the sheets' closest points (706: the values
+// along the sheets kept), one that only takes the distance read between
+// coarse nodes where a value lies well below it (706: the coarse nodes still
+// measure to the sheets), and one that judges sides by `< 0.` (81: a buried
+// skin's -0 reads as outside).
+#[test]
+fn a_sheet_with_nothing_inside_it_is_no_surface_and_the_pass_measures_past_it() {
+    let s = ball_and_sheets();
+    let grid = crate::SdfGrid {
+        origin: [0.; 3],
+        frame: Default::default(),
+        spacing: 1.,
+        dimensions: s.dims,
+        distances: &s.engine,
+    };
+    let truer = grid.true_distances();
+    let mut moved_near = 0;
+    let mut ghosts = 0;
+    let mut off = Tally::new("near the sheets");
+    for (i, &value) in truer.iter().enumerate() {
+        let exact = s.exact[i];
+        // The ball's own band, nearer the ball than a sheet, is kept to the bit.
+        if exact.abs() <= KEPT_STEPS
+            && s.sheet[i] > exact.abs() + 4.
+            && value.to_bits() != s.engine[i].to_bits()
+        {
+            moved_near += 1;
+        }
+        // Nothing more than 3 steps from the ball reads as if on a surface.
+        if exact.abs() > 3. && value.abs() < 0.25 {
+            ghosts += 1;
+        }
+        // Near a sheet, the distance read is the distance to the ball.
+        if s.sheet[i] <= 2. && exact.abs() > 4. {
+            let band = usize::from(exact.abs() >= 8.);
+            off.add(band, f64::from(value.abs() / exact.abs()), || {
+                format!("node {i}")
+            });
+        }
+    }
+    assert_eq!(moved_near, 0, "values within 4 steps of the ball changed");
+    assert_eq!(
+        ghosts, 0,
+        "{ghosts} nodes more than 3 steps from the ball read under a quarter step"
+    );
+    assert!(off.count[0] > 0 && off.count[1] > 0, "{}", off.summary());
+    assert!(off.within(), "{}", off.summary());
+}

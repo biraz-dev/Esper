@@ -899,6 +899,7 @@ impl OwnerFacets {
             .map(|group| {
                 let mut bounds = group[0].bounds;
                 for block in &group[1..] {
+                    #[allow(clippy::needless_range_loop)]
                     for a in 0..3 {
                         bounds[0][a] = bounds[0][a].min(block.bounds[0][a]);
                         bounds[1][a] = bounds[1][a].max(block.bounds[1][a]);

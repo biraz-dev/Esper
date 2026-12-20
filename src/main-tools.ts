@@ -14,6 +14,7 @@ import { createCylinderHandles } from './cylinder-handles';
 import { sourceGeometry, type createModifiers } from './modifiers';
 import { isCurve, type LatticeData, latticeCount, latticePoint, resizeLattice, updateModifierDisplay } from './modifier-objects';
 import { createLatticeHandles } from './lattice-handles';
+import { createCageHandles } from './cage-handles';
 import { createSelectionModes } from './selection-modes';
 import { installMatrixBar } from './matrix-bar';
 import { mergeWeightedSelection } from './selection-math';
@@ -24,7 +25,7 @@ import { primitiveBounds, NEW_PRIMITIVE_SIZES, scaledPrimitiveSizes } from './sd
 import { createAlignmentControls } from './alignment-controls';
 import { type CutShape, createScreenCut, cutBoxReaches, cutSolidReaches } from './screen-cut';
 import { createSurfaceRestChoice, createSurfaceDraw, surfacePosition } from './surface-draw';
-import { isObjectHidden } from './object-visibility';
+import { cageFormless, cageUnmade, formsComingSaid, formsComingWhen, isObjectHidden } from './object-visibility';
 import { createChannels } from './channels';
 import { createOptions } from './options';
 import { normalizeRadial } from './radial';
@@ -41,9 +42,13 @@ import { sourceSmoothPieces, storedVolumeSettings, volumeSourcePositions } from 
 import { cutParts } from './sdf-slice';
 import { updateSDFGuide, colorSDFGuide } from './sdf-guide';
 import { type ModelKind, type ModelMesh, type Shading } from './scene-state';
+import { isCage, isGridShape } from './grid-shape';
+import { junctionBlendOf } from './cage-record';
+import { cageBottom, cageBounds } from './cage-volumes';
+import { CAGE_FORMS, type CageFormName } from './cage-forms';
 import { keysFor, matches } from './hotkeys';
 import { boxHoldsPage } from './box-presses';
-import type { Stage, Edits, Chosen, Busy, Registry, Primitive } from './main-context';
+import type { Stage, Edits, Chosen, Busy, Registry, Primitive, DrawShape } from './main-context';
 import type { createProjectSession } from './project-session';
 import type { CeramicSettings } from './ceramic';
 import type { createMatrixPreview } from './matrix-preview';
@@ -55,7 +60,7 @@ export type ToolsDeps =
   Edits &
   Chosen &
   Pick<Busy, 'isInteracting' | 'isSceneBusy' | 'placementActive' | 'finishDrawing'> &
-  Pick<Registry, 'removeObjects' | 'cuttingSDFs' | 'groupUnder' | 'registerObject' | 'clipboardEntries' | 'placeCopies' | 'updateObjectCount' | 'newSDF' | 'worldBounds'> & {
+  Pick<Registry, 'removeObjects' | 'cuttingSDFs' | 'groupUnder' | 'registerObject' | 'clipboardEntries' | 'placeCopies' | 'updateObjectCount' | 'newSDF' | 'newCage' | 'worldBounds'> & {
   geometries: Record<Primitive, THREE.BufferGeometry>;
   getCylinderControls(): ReturnType<typeof createCylinderControls> | null;
   setCylinderControls(value: ReturnType<typeof createCylinderControls> | null): void;
@@ -66,6 +71,8 @@ export type ToolsDeps =
   setSelectionModes(value: ReturnType<typeof createSelectionModes> | null): void;
   getLatticeHandles(): ReturnType<typeof createLatticeHandles> | null;
   setLatticeHandles(value: ReturnType<typeof createLatticeHandles> | null): void;
+  getCageHandles(): ReturnType<typeof createCageHandles> | null;
+  setCageHandles(value: ReturnType<typeof createCageHandles> | null): void;
   beginTransform: () => void;
   endTransform: () => void;
   getCurveEditor(): ReturnType<typeof createCurveEditor> | null;
@@ -121,11 +128,11 @@ export function createMainTools(deps: ToolsDeps) {
   const {
     wasm, geometries, syncPalette, getCylinderControls, setCylinderControls, beginEdit, getHistory, editableCylinder, commitEdit, isInteracting,
     workplane, getCylinderHandles, setCylinderHandles, renderer, view, isSceneBusy, tools, placementActive, getSelectionModes, setSelectionModes,
-    getLatticeHandles, setLatticeHandles, getSelected, beginTransform, modifiers, selection, syncPaletteSoon, endTransform, visibleSelected,
+    getLatticeHandles, setLatticeHandles, getCageHandles, setCageHandles, getSelected, beginTransform, modifiers, selection, syncPaletteSoon, endTransform, visibleSelected,
     componentTargets, getCurveEditor, setCurveEditor, addCurve, getCurvePenMark, setCurvePenMark, gizmoSuspended, getProjectSession, outliner,
     removeObjects, report, getPolygonEditor, setPolygonEditor, getScreenCut, setScreenCut, addPolygon, invalidate, cuttingSDFs, objects,
     finishDrawing, getSurfaceDraw, setSurfaceDraw, hasActiveGesture, groupUnder, shadingMaterial, getActiveShading, registerObject, objectNumbers,
-    clipboardEntries, placeCopies, updateObjectCount, display, newSDF, getSpawnScale, getAlignmentControls, setAlignmentControls, withCurrentGeometry,
+    clipboardEntries, placeCopies, updateObjectCount, display, newSDF, newCage, getSpawnScale, getAlignmentControls, setAlignmentControls, withCurrentGeometry,
     addPanelCut, getMatrixPreview, makeBlocks, sdf, worldBounds, getChannels, setChannels, applyComponents, duplicateForDrag, abandonDuplicate,
     getObjectOptions, setObjectOptions, meshModifiers, volumesShown, shellShapeBounds, cutSDF, makePanels, makePanelsReady, getPickingInstance,
     setPickingInstance, setScatterTarget, setInstanceSource, getPivotEditor, setPivotEditor, getSnapping, setSnapping, getEnvironment,
@@ -163,6 +170,13 @@ export function createMainTools(deps: ToolsDeps) {
     () => { const points = getLatticeHandles()?.targets ?? []; tools.setSelected(points.length ? points : visibleSelected()); syncPalette(); }));
 
   function syncComponentTools() { const points = componentTargets(); tools.setSelected(points.length ? points : visibleSelected()); syncPalette(); }
+  // A Cage's points (docs/cage-in-esper.md, section 4), as a Lattice's: shown while the one Cage is selected.
+  setCageHandles(createCageHandles({ canvas: renderer.domElement, getCamera: () => view.camera,
+    getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCage(getSelected()[0]) ? getSelected()[0] : null,
+    onStart: beginTransform, onChange: () => { modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); syncPaletteSoon(); },
+    onEnd: endTransform, setNavigation: view.setNavigationEnabled,
+    canEdit: () => !isSceneBusy() && !tools.interacting && !placementActive() && !getSelectionModes()?.interacting, isVisible: () => !workplane.placing,
+    onSelectionChange: syncComponentTools, onMoved: () => tools.sync() }));
   setCurveEditor(createCurveEditor({
     canvas: renderer.domElement, getCamera: () => view.camera,
     getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCurve(getSelected()[0]) ? getSelected()[0] : null,
@@ -225,7 +239,7 @@ export function createMainTools(deps: ToolsDeps) {
     const geometry = mesh.geometry.getAttribute('position')?.count ? mesh.geometry : sourceGeometry(mesh);
     if (!geometry.boundingBox) geometry.computeBoundingBox();
     const bounds = geometry.boundingBox && !geometry.boundingBox.isEmpty() ? geometry.boundingBox.clone()
-      : mesh.userData.kind === 'sdf-volume' ? new THREE.Box3() : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
+      : isCage(mesh) ? cageBounds(mesh) : isGridShape(mesh) ? new THREE.Box3() : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
     return bounds.applyMatrix4(mesh.matrixWorld);
   }
   // The cut tools (screen-cut.ts): a line (a box takes one side), a circle (a
@@ -242,6 +256,15 @@ export function createMainTools(deps: ToolsDeps) {
   }
   setScreenCut(createScreenCut({ canvas: renderer.domElement, buttons: cutButtons, getCamera: () => view.camera,
     getBounds: () => lineCutTargets().reduce((bounds, mesh) => bounds.union(lineCutBounds(mesh)), new THREE.Box3()),
+    // (Nothing to cut but Cages with no form, cageFormless: said so, rather than that there is no solid. Those still
+    // being made first: they come in a moment, or later where the cage helper could not make them just now.)
+    whyEmpty: () => {
+      const formless = lineCutTargets().filter(mesh => cageFormless(mesh, objects)), coming = formless.filter(mesh => cageFormless(mesh, objects) === 'coming');
+      if (coming.length) { const said = formsComingSaid(coming); return `${said[0].toUpperCase()}${said.slice(1)} · Try again ${formsComingWhen(coming)}`; }
+      if (!formless.length) return undefined;
+      const whose = formless.length === 1 ? `${formless[0].name}'s form` : `The forms of ${formless.slice(0, -1).map(mesh => mesh.name).join(', ')} and ${formless.at(-1)!.name}`;
+      return `${whose} could not be made, and a shape with no form takes no part`;
+    },
     canStart: () => !isSceneBusy() && !hasActiveGesture() && !placementActive(), setNavigation: view.setNavigationEnabled, report,
     // (The gizmo's own press handler has run by then: tools.ts listens first.)
     yields: () => tools.interacting, slicing: () => sliceMode,
@@ -257,6 +280,18 @@ export function createMainTools(deps: ToolsDeps) {
       };
       // (Still held: out again for the next cut, whatever became of this one.)
       const again = () => { if (cutHold.held) startCut(cut.shape, true); };
+      // A Cage whose form is still being made (object-visibility.ts cageFormless) takes no part yet, and what the cut
+      // would reach of it nobody can tell until its grid has come: among what the cut may take, or where its cutter
+      // will cut, it stops the cut, said plainly, to be made again in a moment, or later where the cage helper could not
+      // make its form just now (never "hidden": its eye is open). One whose form could not be made takes no part, as a
+      // hidden shape takes none, and stops nothing. (One hidden by its eye whose grid has never been made stops it too,
+      // below.)
+      const sayComing = (coming: readonly THREE.Mesh[]) => {
+        if (coming.length) report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${formsComingSaid(coming)} · ${sliceMode ? 'Slice' : 'Cut'} again ${formsComingWhen(coming)}`);
+        return coming.length > 0;
+      };
+      const stillComing = (meshes: readonly THREE.Mesh[]) => sayComing(meshes.filter(mesh => cageFormless(mesh, objects) === 'coming'));
+      if (stillComing(lineCutTargets())) { again(); return; }
       const affected = lineCutTargets().filter(reached);
       const target = [...getSelected()].reverse().find(mesh => affected.includes(mesh)) ?? affected[0];
       if (!target) { report(`${word} · ${cut.shape === 'line' ? 'The line' : 'It'} missed the solids to ${verb}`); again(); return; }
@@ -340,6 +375,8 @@ export function createMainTools(deps: ToolsDeps) {
         for (const mesh of withDescendants(members, objects)) if (!own.has(mesh) && models.includes(mesh) && !affected.includes(mesh) && reached(mesh))
           blockers.push({ mesh, holder: holding(members, mesh), seen: true, ...(cut.shape === 'line' && !meets(mesh) ? { beyond: true } : {}) });
       }
+      const within = roots.length === 1 ? roots : reuse ? [shared!] : members;
+      if (stillComing(withDescendants(within, objects))) { again(); return; }
       {
         // A hidden one, by what the cutter itself reaches (meets). One inside the group of a bake's originals while that
         // group is hidden (main-bake.ts stowForm), at any depth and whatever its own eye says, is a copy put by, which
@@ -350,9 +387,21 @@ export function createMainTools(deps: ToolsDeps) {
           for (let at: THREE.Mesh | null = mesh; at; at = parentOf(at, objects)) if (at.userData.bakeOriginals === true && at.userData.hidden === true) return true;
           return false;
         };
-        const within = roots.length === 1 ? roots : reuse ? [shared!] : members, held = sdfAssemblies(objects.filter(isSDF), objects);
+        // A Cage hidden by its eye whose grid has not been made yet (object-visibility.ts cageUnmade: a project just
+        // opened, say) has no box: whether the cutter reaches it nobody can tell until its grid has come, which looking
+        // at it asks for. It stops the cut as a Cage on show still being made does, said so (to be cut again in a moment,
+        // or later where the cage helper could not make its form just now), before anything else that stops the cut:
+        // then it is judged by its box, as any hidden shape is, and all that stops the cut is said at once. (It was said
+        // to be one the cut "may reach", to be shown or taken out of its group, though the same cut went ahead a moment
+        // later, once its grid had come: the review of 20 December.) One whose form could not be made takes no part, and
+        // stops nothing.
+        const held = sdfAssemblies(objects.filter(isSDF), objects), unmade: ModelMesh[] = [];
         for (const mesh of withDescendants(within, objects)) if (!mesh.visible && isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'
-          && !held.has(mesh) && !putBy(mesh) && meets(mesh)) blockers.push({ mesh, holder: holding(within, mesh), seen: false });
+          && !held.has(mesh) && !putBy(mesh)) {
+          if (meets(mesh)) blockers.push({ mesh, holder: holding(within, mesh), seen: false });
+          else if (cageUnmade(mesh)) unmade.push(mesh);
+        }
+        if (sayComing(unmade)) { again(); return; }
       }
       if (blockers.length) {
         const one = blockers.length === 1, chosen = new Set(withDescendants(getSelected(), objects)), limiting = getSelected().length > 0;
@@ -518,13 +567,19 @@ export function createMainTools(deps: ToolsDeps) {
   // (Centre, the default) or its base on it (Base, chosen beside the tool);
   // the drag from the press sizes it. Beside what it was drawn on in the
   // hierarchy, so that it joins that form. A shape picked in Create while
-  // the tool is out is the shape drawn, not one more at the origin.
-  let drawShape: SDFShape = 'sphere';
+  // the tool is out is the shape drawn, not one more at the origin: a Cage
+  // too, of the form picked.
+  let drawShape: DrawShape = 'sphere';
   const drawButton = document.querySelector<HTMLButtonElement>('#draw-on-surface')!;
-  const drawTiles = () => { for (const tile of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add-sdf]'))) if (tile.dataset.addSdf !== 'polygon') tile.setAttribute('aria-pressed', String(!!getSurfaceDraw()?.active && tile.dataset.addSdf === drawShape)); };
+  const drawTiles = () => {
+    for (const tile of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add-sdf]'))) if (tile.dataset.addSdf !== 'polygon') tile.setAttribute('aria-pressed', String(!!getSurfaceDraw()?.active && tile.dataset.addSdf === drawShape));
+    for (const tile of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-add-cage]'))) tile.setAttribute('aria-pressed', String(!!getSurfaceDraw()?.active && `cage:${tile.dataset.addCage}` === drawShape));
+  };
+  const drawCage = () => drawShape.startsWith('cage:') ? drawShape.slice(5) as CageFormName : null;
+  const drawName = () => { const cage = drawCage(); return cage ? `Cage: ${CAGE_FORMS.find(entry => entry.name === cage)!.label}` : `SDF ${drawShape[0].toUpperCase()}${drawShape.slice(1)}`; };
   const surfaceRest = createSurfaceRestChoice({ container: document.querySelector('#tool-context'), report });
-  const drawHint = () => `Draw on surface · SDF ${drawShape[0].toUpperCase()}${drawShape.slice(1)}${surfaceRest.rest === 'base' ? ' · Base on the surface' : ''} · Press on a surface and drag for its size · A press on nothing turns the view · Create picks another shape · Escape puts the tool away`;
-  function chooseDrawShape(shape: SDFShape) { drawShape = shape; drawTiles(); report(drawHint()); }
+  const drawHint = () => `Draw on surface · ${drawName()}${surfaceRest.rest === 'base' ? ' · Base on the surface' : ''} · Press on a surface and drag for its size · A press on nothing turns the view · Create picks another shape · Escape puts the tool away`;
+  function chooseDrawShape(shape: DrawShape) { drawShape = shape; drawTiles(); report(drawHint()); }
   setSurfaceDraw(createSurfaceDraw({ canvas: renderer.domElement, button: drawButton, getCamera: () => view.camera,
     surfaceAt: (x, y) => selection.surfaceAt(x, y),
     canStart: () => !isInteracting() && !placementActive(), setNavigation: view.setNavigationEnabled, report,
@@ -532,24 +587,28 @@ export function createMainTools(deps: ToolsDeps) {
     place: (frame, size, on) => {
       const before = [...getSelected()], under = display.model(on) as ModelMesh;
       beginEdit();
-      const mesh = newSDF(drawShape) as ModelMesh;
+      const cage = drawCage(), mesh = cage ? newCage(cage) : newSDF(drawShape as SDFShape) as ModelMesh;
       mesh.userData.parentId = under?.userData.parentId ?? null;
-      // (Base: how far the shape's own box reaches below its middle, at its new size, lifted clear of the surface as it is sized.)
-      const rest = surfaceRest.rest, bottom = rest === 'base' ? primitiveBounds(mesh.userData.kind, mesh.userData.sdf).min.y : 0;
+      // (Base: how far the shape's own box reaches below its middle, at its new size, lifted clear of the surface as it is sized.
+      // A Cage's, as each step of the drag asks: its surface's once its grid has come, its points' until then.)
+      const rest = surfaceRest.rest, own = rest === 'base' && !cage ? primitiveBounds(mesh.userData.kind, mesh.userData.sdf).min.y : 0;
+      const bottom = () => rest === 'base' && cage ? cageBottom(mesh) : own;
       // The drag's length is the size as a ball's radius: while it lasts the shape is scaled to it, and as it ends
       // that scale goes into its sizes (Scale 1, sizes that read true in millimetres).
       const unit = NEW_PRIMITIVE_SIZES.sphere.radius!, made = { ...mesh.userData.sdf }, shape = drawShape;
       const sized = (value: number) => {
-        mesh.scale.setScalar(value / unit); mesh.position.copy(surfacePosition(frame, value / unit, bottom, rest)); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate();
+        mesh.scale.setScalar(value / unit); mesh.position.copy(surfacePosition(frame, value / unit, bottom(), rest)); mesh.updateMatrixWorld(); syncPaletteSoon(); invalidate();
       };
       mesh.quaternion.copy(frame.orientation); sized(size);
-      registerObject(mesh, false); modifiers.update();
+      // (A Cage named after its form, as Add > Cage names it.)
+      registerObject(mesh, false, cage ? CAGE_FORMS.find(entry => entry.name === cage)!.label : undefined); modifiers.update();
       return {
         resize: sized,
         commit: value => {
           sized(value ?? unit * getSpawnScale());
           // (The panels follow at once: the drag's own sync, while it lasted, showed the scale.)
-          mesh.userData.sdf = { ...made, ...scaledPrimitiveSizes(NEW_PRIMITIVE_SIZES[shape], mesh.scale.x) }; mesh.scale.setScalar(1); mesh.updateMatrixWorld();
+          // (A Cage has no sizes to take its scale: it keeps it.)
+          if (!cage) { mesh.userData.sdf = { ...made, ...scaledPrimitiveSizes(NEW_PRIMITIVE_SIZES[shape as SDFShape], mesh.scale.x) }; mesh.scale.setScalar(1); mesh.updateMatrixWorld(); }
           modifiers.update(); commitEdit(); syncPaletteSoon();
           report(`${mesh.name} · Drawn on ${under?.name ?? 'the surface'}${value === null ? ' at the usual size (drag for another)' : ''} · Press again for the next · Escape puts the tool away`);
         },
@@ -597,6 +656,7 @@ export function createMainTools(deps: ToolsDeps) {
         object.updateWorldMatrix(true, false);
         return Array.from({ length: latticeCount(object) }, (_, i) => ({ id: String(i), position: latticePoint(object, i).applyMatrix4(object.matrixWorld) }));
       }
+      if (object && isCage(object)) return getCageHandles()!.candidates();
       if (object && isCurve(object)) return getCurveEditor()!.candidates();
       if (object?.userData.kind === 'sdf-polygon') return getPolygonEditor()!.candidates();
       // A shape drawn without a mesh is found by its own extent.
@@ -610,6 +670,10 @@ export function createMainTools(deps: ToolsDeps) {
         const current = getLatticeHandles()!.targets.map(point => ({ id: String(point.userData.latticePoint), weight: point.userData.selectionWeight ?? 1 }));
         const next = mergeWeightedSelection(current, hits, operation);
         getLatticeHandles()!.selectPoints(next.map(point => Number(point.id)), next.map(point => point.weight));
+      } else if (object && isCage(object)) {
+        const current = getCageHandles()!.targets.map(point => ({ id: String(point.userData.cagePoint), weight: point.userData.selectionWeight ?? 1 }));
+        const next = mergeWeightedSelection(current, hits, operation);
+        getCageHandles()!.selectPoints(next.map(point => Number(point.id)), next.map(point => point.weight));
       } else if (object && isCurve(object)) {
         const current = getCurveEditor()!.targets.map(point => ({ id: String(point.userData.curvePoint), weight: point.userData.selectionWeight ?? 1 }));
         const next = mergeWeightedSelection(current, hits, operation);
@@ -651,7 +715,8 @@ export function createMainTools(deps: ToolsDeps) {
     abandonDuplicate: duplicate => abandonDuplicate(duplicate as NonNullable<ReturnType<typeof duplicateForDrag>>) }));
   // Every number field takes arithmetic, units and relative changes.
   upgradeNumberInputs(document);
-  setObjectOptions(createOptions({ getSelected: () => getSelected(), getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => beginEdit(),
+  setObjectOptions(createOptions({ getSelected: () => getSelected(),
+    cagePointsOnSurface: { get: () => getCageHandles()?.onSurface ?? true, set: on => { getCageHandles()?.setOnSurface(on); invalidate(); } }, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => beginEdit(),
     onChange: (mesh, patch) => {
       if (mesh.userData.kind === 'radial') mesh.userData.radial = normalizeRadial({ ...mesh.userData.radial, ...patch });
       else if (mesh.userData.kind === 'scatter') mesh.userData.scatter = normalizeScatter({ ...mesh.userData.scatter, ...patch });
@@ -663,6 +728,9 @@ export function createMainTools(deps: ToolsDeps) {
         // Smooth makes several times the triangles: the allowance is for those converted.
         if (patch.smooth) mesh.userData.volume.memoryLimitMB = volumeAllowanceMB(volumeSourcePositions(mesh, true).length / 9, mesh.userData.volume.memoryLimitMB);
       }
+      // A Cage's Junction blend, typed in millimetres, kept in the lab's units (cage-record.ts): a new record,
+      // its keys where they were.
+      else if (patch.junctionBlend !== undefined && isCage(mesh)) mesh.userData.cage = { ...mesh.userData.cage, blend: junctionBlendOf(patch.junctionBlend) };
       else if (isSDF(mesh)) {
         const operation = patch.operation === undefined ? mesh.userData.sdf?.operation : SDF_OPERATIONS[patch.operation];
         // A Blend set on a cutter is what it asks for: it clears a hard cut, and unticks Hard edge.
@@ -733,7 +801,7 @@ export function createMainTools(deps: ToolsDeps) {
       modifiers.update(); syncPalette();
     } }));
   setPivotEditor(createPivotEditor({ getSelected: visibleSelected,
-    canEdit: () => !isInteracting() && !placementActive() && !getLatticeHandles()?.targets.length && !getCurveEditor()?.targets.length && !getPolygonEditor()?.targets.length,
+    canEdit: () => !isInteracting() && !placementActive() && !getLatticeHandles()?.targets.length && !getCageHandles()?.targets.length && !getCurveEditor()?.targets.length && !getPolygonEditor()?.targets.length,
     onSelectionChange: () => { syncComponentTools(); if (getPivotEditor()?.editing && (tools.tool === 'select' || tools.tool === 'scale')) tools.setTool('translate'); },
     onStart: beginTransform, onEnd: endTransform, withGeometry: action => { void withCurrentGeometry('Center pivot', action, getSelected()); } }));
   setSnapping(createSnapping({ canvas: renderer.domElement, getCamera: () => view.camera,

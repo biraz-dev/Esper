@@ -1,8 +1,11 @@
 import type { Mesh } from 'three';
+import { cageAwaited, cageFailure, cagesSettled, cageTroubled, cageWaiting } from './cage-volumes';
+import { isCage } from './grid-shape';
 import { parentOf, withDescendants } from './hierarchy';
 
 // Parent IDs define the modeling hierarchy; Three.js meshes themselves remain
 // direct scene children. Visibility therefore follows that hierarchy explicitly.
+// (A Cage waiting for its grid is not shown either: isObjectHidden.)
 export function isObjectVisible(object: Mesh, objects: Mesh[]): boolean {
   if (object.userData.isolatedOut === true) return false;
   const visited = new Set<Mesh>();
@@ -10,20 +13,100 @@ export function isObjectVisible(object: Mesh, objects: Mesh[]): boolean {
     if (visited.has(current) || current.userData.hidden === true) return false;
     visited.add(current);
   }
-  return true;
+  return !cageWaiting(object);
 }
 
 // Whether the object's own eye, or an ancestor's, is closed. Hidden, an
 // object takes no part in the scene: an SDF neither adds to a form nor cuts
 // one (sdf.ts). Isolation is only a way of looking: a cutter isolated out
-// of view still cuts what is shown.
+// of view still cuts what is shown. A Cage whose grid has not come takes no
+// part yet either (cage-volumes.ts), and while no eye is closed over it,
+// its grid is asked for.
 export function isObjectHidden(object: Mesh, objects: Mesh[]): boolean {
+  return eyeClosed(object, objects) || cageWaiting(object);
+}
+function eyeClosed(object: Mesh, objects: Mesh[]): boolean {
   const visited = new Set<Mesh>();
   for (let current: Mesh | null = object; current && !visited.has(current); current = parentOf(current, objects)) {
     if (current.userData.hidden === true) return true;
     visited.add(current);
   }
   return false;
+}
+
+/** What an export waits for before it looks at the scene: the grids of the Cages among `objects` that take part once
+ * theirs have come (no eye closed over them), those not asked for asked for (cage-volumes.ts cagesSettled). Nothing,
+ * and no wait, where there is no such Cage. Why any could not be made is returned. */
+export function cagesComing(objects: Mesh[]): Promise<string[]> | undefined {
+  const cages = objects.filter(object => isCage(object) && !eyeClosed(object, objects));
+  return cages.length ? cagesSettled(cages) : undefined;
+}
+
+/** A Cage on show with no form to show (cage-volumes.ts): 'coming' while its form is still being made (or is to be
+ * asked for again after the helper's trouble: cageTroubled, said so by formsComingSaid), 'failed' where it could not be
+ * made; '' for any other object, and for a
+ * Cage with an eye closed over it, which is hidden as any shape is. Such a Cage takes no part, but it is not hidden: it
+ * is never said to be, nor is anyone told to show it. (Its eye is looked at first: a hidden Cage's grid is not asked for.) */
+export function cageFormless(object: Mesh, objects: Mesh[]): '' | 'coming' | 'failed' {
+  if (!isCage(object) || eyeClosed(object, objects) || !cageWaiting(object)) return '';
+  return cageFailure(object) === undefined ? 'coming' : 'failed';
+}
+
+/** A Cage with no grid made for it yet, nor refused, whatever its eye says (cage-volumes.ts): it has no box, so what a cut
+ * would reach of it nobody can tell, nor whether a fillet with it may grow. Hidden by its eye, it takes no part now, but
+ * shown again it does. (Looked at, its grid is asked for, if nobody has asked.) */
+export function cageUnmade(object: Mesh): boolean {
+  return cageWaiting(object) && cageFailure(object) === undefined;
+}
+
+/** A Cage whose grid the cage engine refused (cage-volumes.ts cageFailure), whatever its eye says: it has no form to
+ * give, shown or not, until its record changes. */
+export function cageRefused(object: Mesh): boolean {
+  return isCage(object) && cageFailure(object) !== undefined;
+}
+
+/** Cages whose forms are still being made (cageFormless), said by name: "Cage 1's form is still being made". Those the
+ * cage helper could not make when last asked (cage-volumes.ts cageTroubled) are said so: "the cage helper could not make
+ * Cage 1's form just now". */
+export function formsComingSaid(cages: readonly Mesh[]): string {
+  const troubled = cages.filter(cageTroubled), coming = cages.filter(cage => !troubled.includes(cage));
+  return [coming.length ? `${formsOf(coming)} ${coming.length === 1 ? 'is' : 'are'} still being made` : '',
+    troubled.length ? `the cage helper could not make ${formsOf(troubled)} just now` : ''].filter(Boolean).join(', and ');
+}
+/** The forms of `some` Cages, by name: "Cage 1's form", "the forms of Cage 1 and Cage 2". */
+const formsOf = (some: readonly Mesh[]) => some.length === 1 ? `${some[0].name}'s form`
+  : `the forms of ${some.slice(0, -1).map(cage => cage.name).join(', ')} and ${some.at(-1)!.name}`;
+
+/** What an export says while it waits for the Cages' forms (cagesComing's Cages, or `cages`): those whose own grids are
+ * still to come (cage-volumes.ts cageAwaited), by name, "Cage 1's form", "the forms of Cage 1 and Cage 2"; '' where
+ * none is, and the wait ends at once. */
+export function formsAwaited(objects: Mesh[], cages: readonly Mesh[] = objects.filter(object => isCage(object) && !eyeClosed(object, objects))): string {
+  const awaited = cages.filter(cageAwaited);
+  return awaited.length ? formsOf(awaited) : '';
+}
+/** When to try again after formsComingSaid: "in a moment" while each form is only being made; "later" once the cage
+ * helper could not make one, which is asked for again after a wait (a second at first, up to a minute) and may not come
+ * then either. */
+export function formsComingWhen(cages: readonly Mesh[]): string {
+  return cages.some(cageTroubled) ? 'later' : 'in a moment';
+}
+
+/** cagesComing's wait, which Escape stops (main-arrange.ts, by main-bake.ts cancelBake): `job` stands for it while it
+ * lasts. Stopped, it fails as a stopped export or bake fails (an AbortError), and what waited does nothing more. */
+export async function cagesAwaited(coming: Promise<string[]>, job: { stop?: () => void }): Promise<string[]> {
+  try {
+    return await Promise.race([coming, new Promise<never>((_resolve, reject) => {
+      job.stop = () => reject(Object.assign(new Error('Stopped while the Cages\' forms were being made'), { name: 'AbortError' }));
+    })]);
+  } finally { job.stop = undefined; }
+}
+
+/** What an export says of the Cages it left out (`reasons`, cagesComing's, one for each): nothing where none was. */
+export function cagesLeftOut(reasons: readonly string[]): string {
+  if (!reasons.length) return '';
+  const why = [...new Set(reasons)].join(' ');
+  return reasons.length === 1 ? `A Cage was left out: its form could not be made (${why})`
+    : `${reasons.length} Cages were left out: their forms could not be made (${why})`;
 }
 
 function setHidden(object: Mesh, hidden: boolean): boolean {

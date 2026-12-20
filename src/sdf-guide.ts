@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { guidesShown } from './guides-view';
 import { sourceGeometry } from './modifiers';
+import { isCage, isGridShape, isGridShapeKind } from './grid-shape';
+import { cageBounds, cageShown } from './cage-volumes';
 import { primitiveShape, primitiveParameters, sampledContour } from './sdf-primitives';
 
 type Guide = {
@@ -23,9 +25,12 @@ export function setSDFGuideRelease(release: (material: THREE.Material) => unknow
 
 function geometry(mesh: THREE.Mesh) {
   const kind = mesh.userData.kind;
-  if (kind === 'sdf-volume') {
-    const source = sourceGeometry(mesh); source.computeBoundingBox();
-    const box = source.boundingBox!, size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+  if (isGridShapeKind(kind)) {
+    // (A Cage's box: the surface it shows, cage-volumes.ts; nothing while it waits for its grid.)
+    const cage = isCage(mesh) ? cageBounds(mesh) : undefined;
+    if (cage?.isEmpty()) return new THREE.BufferGeometry();
+    const source = cage ? undefined : sourceGeometry(mesh); source?.computeBoundingBox();
+    const box = cage ?? source!.boundingBox!, size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
     const cube = new THREE.BoxGeometry(size.x, size.y, size.z);
     const edges = new THREE.EdgesGeometry(cube); cube.dispose(); edges.translate(center.x, center.y, center.z);
     return edges;
@@ -72,7 +77,7 @@ function geometry(mesh: THREE.Mesh) {
   }
   return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
 }
-const sourceKey = (mesh: THREE.Mesh) => mesh.userData.kind === 'sdf-volume' ? sourceGeometry(mesh).uuid : JSON.stringify([mesh.userData.kind, mesh.userData.sdf]);
+const sourceKey = (mesh: THREE.Mesh) => isCage(mesh) ? cageShown(mesh)?.key ?? '' : isGridShape(mesh) ? sourceGeometry(mesh).uuid : JSON.stringify([mesh.userData.kind, mesh.userData.sdf]);
 
 /** Shows or hides the SDF guides of `meshes` (the scene's) as the view's Guides switch stands now (guides-view.ts);
  * later ones follow it as they are made or coloured. Hidden, they are not picked either. */
@@ -153,7 +158,7 @@ export function pickSDFGuide(mesh: THREE.Mesh, raycaster: THREE.Raycaster, hits:
 }
 
 export function setupSDFGuide(mesh: THREE.Mesh, canvas: HTMLCanvasElement) {
-  if (mesh.userData.kind !== 'sdf-volume' && !primitiveShape(mesh.userData.kind)) return;
+  if (!isGridShape(mesh) && !primitiveShape(mesh.userData.kind)) return;
   if (!guides.has(mesh)) guides.set(mesh, { canvas, raycast: mesh.raycast, selected: false, active: false });
   updateSDFGuide(mesh);
 }

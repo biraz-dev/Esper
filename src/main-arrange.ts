@@ -252,8 +252,10 @@ export function createArrange(deps: ArrangeDeps) {
     if (stops && getMatrixPreview().making) { event.preventDefault(); getMatrixPreview().cancelMake(); report('Make blocks cancelled · nothing was added'); return; }
     // (Make Panels under way: stopped, and the form is as it was.)
     if (stops && getStopPanels()) { event.preventDefault(); getStopPanels()!(); return; }
-    // (The Hollower's bake is cancelled by its closing, which Escape does: hollower-panel.ts.)
-    if (stops && (work.volumeConversionKey || work.meshOperation || work.exporting || work.slicing) && !work.baking?.panel) {
+    // (The Hollower's bake, and Mesh Master's and the Hollower's wait for the Cages' forms, are the panels' own jobs
+    // (`panel`), stopped by their closing, which Escape does: hollower-panel.ts, mesh-master-panel.ts. Bake SDF waiting
+    // for the Cages' forms has only its job under way: main-bake.ts.)
+    if (stops && (work.volumeConversionKey || work.meshOperation || work.exporting || work.slicing || work.baking) && !work.baking?.panel) {
       event.preventDefault();
       cancelBake();
       if (work.meshOperation) { work.ioVersion++; work.cancelFileRead?.(); meshWorker.cancel(); }
