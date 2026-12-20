@@ -102,6 +102,26 @@ export function createBake(deps: BakeDeps) {
     for (let at: THREE.Mesh | null = mesh; at; at = parentOf(at, objects)) if (at.userData.bakeOriginals === true && at.userData.hidden === true) return true;
     return false;
   };
+  // `meshes` in the Scene list's order (outliner.ts): each object beneath its parent, depth first, siblings in the
+  // scene's order; any the walk never reaches after them, in the scene's order.
+  const inSceneList = <T extends THREE.Mesh>(meshes: readonly T[]): T[] => {
+    const children = new Map<THREE.Mesh | null, THREE.Mesh[]>();
+    for (const object of objects) {
+      const parent = parentOf(object, objects);
+      let some = children.get(parent);
+      if (!some) children.set(parent, some = []);
+      some.push(object);
+    }
+    const at = new Map<THREE.Mesh, number>(), stack = [...children.get(null) ?? []].reverse();
+    for (let object = stack.pop(); object; object = stack.pop()) {
+      if (at.has(object)) continue;
+      at.set(object, at.size);
+      const below = children.get(object) ?? [];
+      for (let i = below.length - 1; i >= 0; i--) stack.push(below[i]);
+    }
+    const place = (mesh: THREE.Mesh) => at.get(mesh) ?? at.size + objects.indexOf(mesh as ModelMesh);
+    return [...meshes].sort((a, b) => place(a) - place(b));
+  };
   function cutsTaken(stowed: ReadonlySet<THREE.Mesh>): CutsTaken | null {
     // (Those that cut now, as main.ts cuttingSDFs has them: a hidden one cuts nothing.)
     const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
@@ -118,9 +138,11 @@ export function createBake(deps: BakeDeps) {
       return moved(cutter) || moved(shape) ? 'may' : reach(cutter, shape);
     };
     const pairs = cutters.flatMap(cutter => left.flatMap(shape => { const how = cuts(cutter, shape); return how === 'no' ? [] : [{ cutter, shape, how }]; }));
-    // (Each in the scene's order, as the Scene list shows them side by side, not cutter by cutter as found.)
+    // (Each in the Scene list's order, beneath its parent, not cutter by cutter as found: the fourth round's check found
+    // them named in the scene's own list's order, a group's shapes after a shape below the group.)
     const bitten = new Set(pairs.map(pair => pair.shape));
-    return pairs.length ? { cutters: [...new Set(pairs.map(pair => pair.cutter))], shapes: left.filter(shape => bitten.has(shape)), may: pairs.some(pair => pair.how === 'may') } : null;
+    return pairs.length ? { cutters: inSceneList([...new Set(pairs.map(pair => pair.cutter))]), shapes: inSceneList(left.filter(shape => bitten.has(shape))),
+      may: pairs.some(pair => pair.how === 'may') } : null;
   }
   // A bake of a piece of a Slice keeps the Slice's mark (docs/slice-pieces-apart.md), and so stays apart from the
   // Slice's other pieces, as the piece was: the new object lands at the scene's root, and with no mark it blended with

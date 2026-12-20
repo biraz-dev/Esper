@@ -261,6 +261,31 @@ test('every shape left out is named, and the cutters summed up', () => {
     'Nothing changed: Cut and Nick also cut Wing and Arm, which are not in the bake · Select them too, and bake again');
 });
 
+test('the shapes and the cutters are named as the Scene list shows them: each beneath its parent, depth first', () => {
+  // The fourth round's check: X and Cut at the root, then G holding A and C, with B at the root between A and C in the
+  // scene's own list; Cut, a Subtract at the root, overlaps A, B and C. The Scene list shows X, Cut, G, A, C, B, and the
+  // refusal named them A, B and C, as the scene's own list holds them. (Wrong cures tried, each failing here: the
+  // scene's own order, as before; breadth first; each root's branch together, in the scene's own order; the shapes in
+  // the Scene list's order and the cutters not.)
+  const x = sphere(-3, 'X', .5), a = sphere(0, 'A', .5), b = sphere(.4, 'B', .5), c = sphere(.8, 'C', .5), cut = sphere(.4, 'Cut', .6);
+  cut.userData.sdf = { ...cut.userData.sdf, operation: 'subtract', blend: 0 };
+  const objects = [x, cut, group('G', [a, c]), a, b, c];
+  applyObjectVisibility(objects);
+  assert.equal(bakery(objects).refusal([x, cut]), 'Nothing changed: Cut also cuts A, C and B, which are not in the bake · Select them too, and bake again');
+  // Depth first, a group within a group: G holds H, then C; H holds A. The Scene list shows X, Cut, G, H, A, C, B.
+  const [x2, a2, b2, c2, cut2] = [sphere(-3, 'X', .5), sphere(0, 'A', .5), sphere(.4, 'B', .5), sphere(.8, 'C', .5), sphere(.4, 'Cut', .6)];
+  cut2.userData.sdf = { ...cut2.userData.sdf, operation: 'subtract', blend: 0 };
+  const h = group('H', [a2]), g = group('G', [h, c2]), deeper = [x2, cut2, g, h, c2, a2, b2];
+  applyObjectVisibility(deeper);
+  assert.equal(bakery(deeper).refusal([x2, cut2]), 'Nothing changed: Cut also cuts A, C and B, which are not in the bake · Select them too, and bake again');
+  // The cutters too: Hole, beneath Cut in the Scene list (so it cuts all Cut cuts), stands before Cut in the scene's own
+  // list. Cut bites Other, and Hole Wing.
+  const holed = scene([ball('Ball', 0, 0, 1.25), cutter('Hole', -1.2, 0, .5), cutter('Cut', 1.2, 0, .5), ball('Other', 2.4, 0, 1), ball('Wing', -2.4, 0, 1)]);
+  under(named(holed, 'Hole'), named(holed, 'Cut'));
+  assert.equal(bakery(holed).refusal(['Ball', 'Cut'].map(name => named(holed, name))),
+    'Nothing changed: Cut and Hole also cut Other and Wing, which are not in the bake · Select them too, and bake again');
+});
+
 test('a cutter a mirror moves, and the shapes of a cutting group, are judged as the others: by their scope', () => {
   // A Symmetry holds Ball, Cut and Other: Cut bites Ball's right side, and its mirror Other, which Cut's box is far from.
   const mirror = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshBasicMaterial());
