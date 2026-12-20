@@ -31,6 +31,7 @@ const { cageForm } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
 const { setCageGridMaker, clearCageGrids, cageShown, startCageDrag, endCageDrag, cageDrawn } = await load('cage-volumes');
 const { cagesReadout } = await load('main-stats');
+const { isCage } = await load('grid-shape');
 
 const material = new THREE.MeshMatcapMaterial();
 const MB = 1048576;
@@ -235,4 +236,26 @@ test('a Cage made afresh by Undo keeps its figures; one whose form is still bein
     cageShown(folded); await settled();
     assert.equal(cagesReadout([folded], []), 'Twin horns · Detail Balanced · its form could not be made');
   });
+});
+
+// The frame loop's word to cage-volumes (src/main.ts, after the GPU display has drawn a frame), cut out and run: what
+// each Cage drawn was drawn from. It looks only at what the display drew from textures (`volumesShown`: the converted
+// meshes and Cages drawn, a few), never at every object, which would cost each frame in scenes without a Cage.
+// Wrong cure caught: every object looked at for a Cage, before or after asking whether the scene holds one.
+test('after each frame drawn, the page says what each Cage was drawn from, looking only at what was drawn from textures', async () => {
+  const { default: ts } = await import('typescript');
+  const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+  const from = source.indexOf('      // (What each Cage drawn was drawn from'), to = source.indexOf('    } else if (raymarch.shown) raymarch.hide();', from);
+  assert.ok(from > 0 && to > from, 'main.ts holds the frame loop\'s word to cage-volumes');
+  const passage = ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const box = cage('box', 'Rounded box'), torus = Object.assign(new THREE.Mesh(), { name: 'Torus', userData: { kind: 'sdf-volume' } });
+  const told = [];
+  const scope = {
+    volumesShown: new Map([[torus.uuid, { volume: { name: 'the torus\'s textures' }, own: true, mesh: torus }],
+      [box.uuid, { volume: { name: 'the box\'s textures' }, own: true, mesh: box }]]),
+    objects: new Proxy([ball(), torus, box], { get: (_, key) => { throw new Error(`every object looked at (${String(key)})`); } }),
+    isCage, cageDrawn: (mesh, textures) => told.push(`${mesh.name}: ${textures.name}`),
+  };
+  new Function(...Object.keys(scope), passage)(...Object.values(scope));
+  assert.equal(told.join(' | '), 'Rounded box: the box\'s textures');
 });
