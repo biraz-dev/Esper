@@ -245,6 +245,38 @@ test('the Slice command says plainly that a Cage\'s form is still being made, or
   }
 });
 
+// The Slice command's look for a Cage still being made whose cut would reach what is sliced (sdf-slice.ts cutsComing)
+// asked of each shape whether it was among the targets before asking whether it was a Cage: with the cutter alone
+// selected, every shape shown is a target, so a scene of n shapes took about n × n / 2 comparisons to find no Cage
+// (2.5 ms at 4,000 shapes, against 0.2 ms on the release; the answer the same). Each shape is now asked first whether
+// it is a Cage whose form is coming. The work is counted, not timed: the places of lists that `includes` may look
+// through while the Slice is judged. (Wrong cure this catches: returning at once only where the scene holds no Cage,
+// which leaves a scene with one Cage, its form made, as slow as before.)
+function placesLooked(run) {
+  const includes = Array.prototype.includes;
+  let places = 0;
+  Array.prototype.includes = function (...args) { places += this.length; return includes.apply(this, args); };
+  try { return { answer: run(), places }; } finally { Array.prototype.includes = includes; }
+}
+test('the Slice command\'s look for Cages still being made grows with the scene, not with its square', async () => {
+  const { sliceRefusal } = sliceModule;
+  helper('making');
+  const made = cage('Cage 1', [60, 0, 0]);
+  await cagesSettled([made]);
+  for (const withCage of [false, true]) {
+    const objects = [];
+    for (let i = 0; i < 2000; i++) objects.push(sphere(i % 50, `Ball ${i}`));
+    if (withCage) objects.push(made);
+    const cutter = sphere(0, 'Cutter', .5);
+    cutter.userData.sdf.operation = 'subtract'; objects.push(cutter);
+    applyObjectVisibility(objects);
+    const looked = placesLooked(() => sliceRefusal([cutter], objects));
+    assert.equal(looked.answer, null, withCage ? 'with a Cage made' : 'with no Cage');
+    // (At most 20 places for each shape; the n × n / 2 of before is about 2 million here.)
+    assert.ok(looked.places <= 20 * objects.length, `${withCage ? 'with a Cage made' : 'with no Cage'}: ${looked.places} places looked through for ${objects.length} shapes`);
+  }
+});
+
 // Bake SDF's scenes, in millimetres: Ball, 100 mm across, Blend 0, at the middle.
 const SIZE = 40;
 function bakeScene(more = () => []) {

@@ -98,7 +98,9 @@ export function sliceRefusal(selected: readonly THREE.Mesh[], objects: THREE.Mes
  * the Slice's cutter left aside: set to Subtract or Intersect, or held in a null that is, where its cut reaches that
  * shape (sdf-scope.ts), as Bake SDF judges a cut it takes (main-bake.ts cutsTaken). */
 function cutsComing(targets: readonly THREE.Mesh[], cutter: THREE.Mesh, objects: THREE.Mesh[]): THREE.Mesh[] {
-  const waiting = objects.filter(mesh => mesh !== cutter && !targets.includes(mesh) && cageFormless(mesh, objects) === 'coming');
+  // (Whether a shape is a Cage still being made is asked first: asked last, every shape was looked for among the
+  // targets, about n × n / 2 comparisons in a scene of n shapes with no Cage at all.)
+  const waiting = objects.filter(mesh => mesh !== cutter && cageFormless(mesh, objects) === 'coming' && !targets.includes(mesh));
   if (!waiting.length || !targets.length) return [];
   const models = objects.filter(isSDF), held = sdfAssemblies(models, objects), paths = sdfScopeGroups(models, objects);
   return waiting.filter(cage => {
