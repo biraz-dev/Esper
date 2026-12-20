@@ -56,8 +56,10 @@ export const AFTER = ['in place', 'in place', 'in place', 'a hair', 'far', 'hidd
  * the copy is the shape itself, not a converted mesh); 'hidden', the shape hidden by hand, and it and its copies shown
  * again after the Slice (where the Slice was let go ahead: the cutter misses it); 'hidden far', the same with the
  * shape moved off first, 8 to 20 across, where a Line's box may miss it (it reaches twice the form's diagonal);
- * 'nested', a shape of the form put beneath another (a knob beneath a ball), whatever groups they are in (the Slice
- * search breaks its rules in scenes 239 and 326 of these, as it did before the mends of 19 December: not looked into). `whole()`: the scene with the
+ * 'nested', a shape of the form put beneath another (a knob beneath a ball), whatever groups they are in (scenes 239,
+ * 326, 1259 and 1276 of these are the note's picks 5 and 6, which the judge saw only as a Shell group and a cutter
+ * outside the pieces until the fourth round of mends, 19 December: a shape with a wall of its own round two pieces,
+ * and a soft cutter in a group a later Slice took whole). `whole()`: the scene with the
  * first Slice undone as the note has it (the first piece's slice cutters moved far off, the other pieces taken out).
  */
 export function makeScene(seed, options = {}) {
@@ -348,6 +350,9 @@ export function samples(scene, count, pairs) {
 const { sdfGroups, normalizeSDF } = await load('sdf');
 const collator = new Intl.Collator();
 const f = Math.fround;
+/** A shape with a wall of its own: it hollows itself and all beneath it in the Scene list, as a Shell group does (it is
+ * the innermost Shell round them, src/sdf-scope.ts sdfShells). */
+export const walled = object => isSDF(object) && !['subtract', 'intersect'].includes(object.userData.sdf?.operation) && normalizeSDF(object.userData.sdf).wall > 0;
 /** The least a value can be below nothing: where two pieces of a Slice both read exactly 0, their join is just inside. */
 export const JUST_INSIDE = -f(1.1754943508222875e-38);
 /** A blend of `a` and `b` by `k` (rust/src/sdf.rs smooth_min). */
@@ -376,7 +381,6 @@ export function meaning(objects, models, points, { marks = true } = {}) {
   const operator = object => isSDF(object) && ['subtract', 'intersect'].includes(object.userData.sdf?.operation);
   const cuttingGroup = object => object.userData.kind === 'null' && ['subtract', 'intersect'].includes(object.userData.sdf?.operation);
   const shellGroup = object => object.userData.kind === 'null' && object.userData.sdf?.operation === 'shell';
-  const walled = object => isSDF(object) && !operator(object) && normalizeSDF(object.userData.sdf).wall > 0;
   // What a cutter (or a cutting group) cuts: all beneath its nearest parent that is no cutter itself; with none, everything.
   const cutsIn = object => above(object).find(node => !operator(node)) ?? null;
   // A piece of a Slice: what carries its mark, unless it has since been made to cut.
