@@ -12,7 +12,7 @@ import { geometryFromMeshData, weldPositions } from './mesh-data';
 import { isLocator } from './locator';
 import { sourceGeometry } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { cageFormless, cageRefused, cageUnmade, cagesComing, cagesLeftOut, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
+import { cageFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
 import { cageBounds } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
@@ -587,15 +587,21 @@ export function createBake(deps: BakeDeps) {
   async function bakeSDFCommand() {
     if (isInteracting()) return;
     workplane.cancel(); finishDrawing();
-    // (Cages' grids still coming are waited for, the scene held meanwhile: they take part once they have come.)
-    const coming = cagesComing(objects);
+    // (Cages' grids still coming are waited for, the scene held meanwhile: they take part once they have come. Escape
+    // stops the wait, and nothing changes: the bake's job stands for it, main-arrange.ts.)
+    const coming = cagesComing(objects), job: BakeJob = { cancelled: false, panel: false };
     let leftOut = '';
-    if (coming) { setSceneBusy(true); try { leftOut = cagesLeftOut(await coming); } finally { setSceneBusy(false); } }
+    if (coming) {
+      work.baking = job; setSceneBusy(true);
+      try { leftOut = cagesLeftOut(await cagesAwaited(coming, job)); } catch (error) {
+        if ((error as Error)?.name !== 'AbortError') throw error;
+        report('Bake SDF cancelled · nothing changed'); return;
+      } finally { if (work.baking === job) work.baking = null; setSceneBusy(false); }
+    }
     // (A Cage left out is said whether the bake goes ahead or not: a bake of nothing but a Cage whose form could not be
     // made said only that nothing shown was there to bake.)
     const subject = bakeSubject(), refused = bakeRefusal(subject), andLeftOut = leftOut ? ` · ${leftOut}` : '';
     if (refused) { report(`Bake SDF · ${refused}${andLeftOut}`); return; }
-    const job: BakeJob = { cancelled: false, panel: false };
     work.baking = job; work.exporting = true; setSceneBusy(true);
     report(`Bake SDF · Meshing ${subject.label} · Escape cancels`);
     try {

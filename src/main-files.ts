@@ -20,8 +20,8 @@ import { setupSDFGuide } from './sdf-guide';
 import { type ModelMesh, type Shading } from './scene-state';
 import { newCageMesh } from './cage-record';
 import { cageFileRefusal, importedCage } from './cage-file';
-import { cagesComing, cagesLeftOut } from './object-visibility';
-import type { Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
+import { cagesAwaited, cagesComing, cagesLeftOut } from './object-visibility';
+import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
 import type { createMeshWorker } from './mesh-worker-client';
 import type { createVolumeTextures } from './volume-textures';
 import type { createSDFWorker } from './sdf-worker-client';
@@ -281,10 +281,17 @@ export function createFiles(deps: FilesDeps) {
     if (isInteracting()) return;
     workplane.cancel(); finishDrawing();
     work.exporting = true; setSceneBusy(true);
+    let leftOut = '';
     try {
       // (Cages' grids still coming are waited for, the scene held: they take part once they have come. Those that
-      // could not be made are left out, and said.)
-      const coming = cagesComing(objects), leftOut = cagesLeftOut(coming ? await coming : []);
+      // could not be made are left out, and said, whether the file is written or not. Escape stops the wait as it
+      // stops the export, and nothing is downloaded: a job stands for the wait, main-arrange.ts.)
+      const coming = cagesComing(objects);
+      if (coming) {
+        const job: BakeJob = { cancelled: false, panel: false };
+        work.baking ??= job;
+        try { leftOut = cagesLeftOut(await cagesAwaited(coming, job)); } finally { if (work.baking === job) work.baking = null; }
+      }
       const told = slicedExport();
       downloadSTL(await selectionSTL(getSelected(), sdf.meshing, undefined, told));
       const meshes = exportObjects(getSelected(), objects);
@@ -310,7 +317,7 @@ export function createFiles(deps: FilesDeps) {
         softenedNote(softened, nameOf, sceneLength)}${slicedExportNote(told, 'advice')}${slicedExportNote(told, 'written')}${finerNote}`;
     } catch (error) {
       status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
-        : `Unable to export: ${error instanceof Error ? error.message : String(error)}`;
+        : `Unable to export: ${error instanceof Error ? error.message : String(error)}${leftOut ? ` · ${leftOut}` : ''}`;
     } finally { work.exporting = false; setSceneBusy(false); }
   };
   return { selectionSTL, slicedSolids };

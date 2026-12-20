@@ -372,6 +372,19 @@ test('Bake SDF says a Cage it left out among its warnings, and when it does not 
   }
 });
 
+// Escape while Bake SDF waits for a Cage's form stops it there (main-arrange.ts's Escape, main-bake.ts cancelBake):
+// nothing is baked, and it says so. It went on waiting, and baked once the form came. (Wrong cure this catches: the
+// bake stopped only once the form has come, which may be never: here the helper never answers.)
+test('Escape while Bake SDF waits for a Cage\'s form stops the bake: nothing changes, and it says so', async () => {
+  helper('coming');
+  const { objects, ball } = bakeScene(() => [cage('Cage 1', [120, 0, 0])]), bakes = bakery(objects), count = objects.length;
+  const done = bakes.command([ball]);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  bakes.escape();
+  const line = await Promise.race([done, new Promise(resolve => setTimeout(() => resolve('still waiting'), 2000))]);
+  assert.equal(line, 'Bake SDF cancelled · nothing changed');
+  assert.ok(objects.length === count && bakes.work.baking === null);
+});
 // Samples 3 mm apart over Ball and the Cage beneath it, off the grid's own steps; a sample this near the surface before is
 // not judged (the baked form lies within a fraction of a millimetre of the form it stands for).
 const SAMPLES = (() => {

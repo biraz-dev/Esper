@@ -71,6 +71,16 @@ export function formsComingSaid(cages: readonly Mesh[]): string {
     : `the forms of ${names.slice(0, -1).join(', ')} and ${names.at(-1)} are still being made`;
 }
 
+/** cagesComing's wait, which Escape stops (main-arrange.ts, by main-bake.ts cancelBake): `job` stands for it while it
+ * lasts. Stopped, it fails as a stopped export or bake fails (an AbortError), and what waited does nothing more. */
+export async function cagesAwaited(coming: Promise<string[]>, job: { stop?: () => void }): Promise<string[]> {
+  try {
+    return await Promise.race([coming, new Promise<never>((_resolve, reject) => {
+      job.stop = () => reject(Object.assign(new Error('Stopped while the Cages\' forms were being made'), { name: 'AbortError' }));
+    })]);
+  } finally { job.stop = undefined; }
+}
+
 /** What an export says of the Cages it left out (`reasons`, cagesComing's, one for each): nothing where none was. */
 export function cagesLeftOut(reasons: readonly string[]): string {
   if (!reasons.length) return '';

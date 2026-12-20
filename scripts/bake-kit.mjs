@@ -18,7 +18,7 @@ const { sdfOperationCode, sdfCutReach } = await load('sdf');
 const { scopedModifiers } = await load('sdf-deformation');
 const { resolveInstanceSources, instanceModels } = await load('instances');
 const { panelRefusal } = await load('panel-refusal');
-const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesLeftOut, cageFormless, cageRefused, cageUnmade } = await load('object-visibility');
+const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cageRefused, cageUnmade } = await load('object-visibility');
 const { isGridShape, isCage } = await load('grid-shape');
 const { cageBounds } = await load('cage-volumes');
 const { exportObjects, exportSDFSources, shellForm, onePieceAtATime, slicedSolidCount } = await load('export-selection');
@@ -58,6 +58,14 @@ const bakeJS = ts.transpileModule([
   between('  // The bake\'s own mesh detail', '  const panelHost = {', 'main-bake.ts'),
 ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const { MESHER_LIMIT } = await load('hollower');
+// The window's keydown handler up to where it turns to the keymap: the Escape that stops the work under way
+// (main-arrange.ts), as scripts/slice-export-page.test.mjs takes it.
+const escapeJS = (() => {
+  const source = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8'), opening = "  window.addEventListener('keydown', event => {\n";
+  const start = source.lastIndexOf(opening, source.indexOf('getGeometryCommand()!.abort();')), end = source.indexOf('    const target = event.target as HTMLElement;', start);
+  assert.ok(start >= 0 && end > start, 'main-arrange.ts still opens a keydown handler with the Escape that stops the work under way');
+  return ts.transpileModule(`function escapeKey(event) {\n${source.slice(start + opening.length, end)}}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+})();
 
 /** The bake around `objects`: `bake(chosen, { wall })` bakes what Export STL writes of what a bake of `chosen` takes, as
  * drawn (nothing chosen: the scene's form), as the Bake SDF command does; with a wall, the Hollower opened on `chosen`
@@ -66,7 +74,8 @@ const { MESHER_LIMIT } = await load('hollower');
  * stand for (bakeSubject), worked out before anything is meshed. `refusal(chosen)`: why the Bake SDF command would not
  * take it (bakeRefusal; null: it would). `collect(chosen, hollowing)`: what Mesh Master (or with `hollowing`, the
  * Hollower) is opened on. `command(chosen)`: the Bake SDF command on `chosen`, as a key runs it, and its last line (all
- * it said: `reports`; the work under way, which Escape stops: `work`; each time it held the scene or let it go: `busy`). */
+ * it said: `reports`; the work under way, which Escape stops: `work`; each time it held the scene or let it go: `busy`).
+ * `escape()`: Escape pressed, as the page's own key handler takes it (main-arrange.ts). */
 export function bakery(objects) {
   const reports = [], busy = [];
   const work = { volumeConversionKey: null, conversionRepairing: false, meshOperation: null, ioVersion: 0, exporting: false, slicing: false, baking: null, cancelFileRead: undefined };
@@ -74,7 +83,7 @@ export function bakery(objects) {
   const selectionSTL = async (chosen, meshing = { resolution: 2 }) => (await exportedSTL(objects, chosen, { resolution: meshing.resolution ?? 2, apart: false })).stl;
   const deps = { isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, setSceneBusy: on => busy.push(on), report: message => reports.push(message), MESHER_LIMIT,
     THREE, objects, isSDF, normalizeSDF, sdfAssemblies, sdfShells, sdfScopeGroups, sdfPiecesApart, isObjectVisible, selectionSTL, stlTriangles,
-    onePieceAtATime, slicedSolidCount, isGridShape, isCage, cageBounds, cagesComing, cagesLeftOut, cageFormless, cageRefused, cageUnmade,
+    onePieceAtATime, slicedSolidCount, isGridShape, isCage, cageBounds, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cageRefused, cageUnmade,
     isObjectHidden, setObjectsHidden, applyObjectVisibility, exportObjects, exportSDFSources, shellForm, isLocator, isModifier, sourceGeometry, primitiveBounds,
     configureAffineBounds, withDescendants, parentOf, reparent, normalizeVolumeSettings, MAX_VOLUME_MEMORY_MB, hollowVoxelSize, bakeTriangleRefusal, bakeVoxelSize,
     bakeWall, formatLength, BAKE_WALL_VOXELS, bakeFailure, weldPositions, prepareVolumeConversion, VOLUME_DETAIL_PRESETS, volumeDetailId,
@@ -95,6 +104,11 @@ export function bakery(objects) {
   return {
     reports, work, busy,
     async command(chosen = []) { scope.choose(chosen); await scope.bakeSDFCommand(); return reports.at(-1); },
+    escape() {
+      const escapeKey = new Function('getGeometryCommand', 'getMatrixPreview', 'getStopPanels', 'work', 'cancelBake', 'meshWorker', 'sdfWorker', 'report', 'boxHoldsPage',
+        `${escapeJS}\nreturn escapeKey;`)(() => null, () => ({ making: false }), () => null, work, scope.cancelBake, { cancel() {} }, runner, message => reports.push(message), () => false);
+      escapeKey({ key: 'Escape', repeat: false, target: {}, preventDefault() {} });
+    },
     subject(chosen = [], hiding = true) { scope.choose(chosen); return scope.bakeSubject(hiding); },
     refusal(chosen = []) { scope.choose(chosen); return scope.bakeRefusal(scope.bakeSubject()); },
     async collect(chosen = [], hollowing = false) { scope.choose(chosen); return scope.collectExport(hollowing); },

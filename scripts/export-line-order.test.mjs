@@ -22,7 +22,7 @@ import { load } from './load-typescript.mjs';
 // with no piece named.
 const { slicedExport, slicedExportNote, finerExportNote } = await load('export-selection');
 const { softenedNote } = await load('thin-shape');
-const { cagesComing, cagesLeftOut } = await load('object-visibility');
+const { cagesComing, cagesAwaited, cagesLeftOut } = await load('object-visibility');
 
 const source = readFileSync(new URL('../src/main-files.ts', import.meta.url), 'utf8');
 const start = source.indexOf('  exportButton.onclick = async () => {'), end = source.indexOf('  return { selectionSTL, slicedSolids };', start);
@@ -31,15 +31,19 @@ const buttonJS = ts.transpileModule(source.slice(start, end), { compilerOptions:
 
 const pieces = () => [{ name: 'Ball', userData: {} }, { name: 'Ball · other side', userData: {} }];
 /** What the footer says after Export STL, the page's own button, its file written by a stand-in that tells what `said`
- * holds (as the writer and the parting tell an export's record); `cagesFailed`, why each Cage left out could not be made. */
-async function exportLine(said, meshes = pieces(), names = new Map(), cagesFailed = null) {
+ * holds (as the writer and the parting tell an export's record); `cagesFailed`, why each Cage left out could not be made;
+ * `failing`, why the file could not be written, if it could not. */
+async function exportLine(said, meshes = pieces(), names = new Map(), cagesFailed = null, failing = null) {
   const status = { textContent: '' }, exportButton = {};
   const dependencies = { isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work: { exporting: false }, setSceneBusy() {}, slicedExport,
-    selectionSTL: async (chosen, meshing, spared, told) => { Object.assign(told, said); return new DataView(new ArrayBuffer(84)); }, downloadSTL() {},
+    selectionSTL: async (chosen, meshing, spared, told) => {
+      if (failing) throw new Error(failing);
+      Object.assign(told, said); return new DataView(new ArrayBuffer(84));
+    }, downloadSTL() {},
     getSelected: () => [], sdf: { meshing: {} }, exportObjects: () => meshes, objects: meshes, isLocator: () => false, isModifier: () => false,
     softenedNote, nameOf: id => names.get(id), sceneLength: value => `${value} mm`, finerExportNote, slicedExportNote,
     // (`cagesFailed`: why the Cages among them could not be made, as cagesComing tells it once they have settled.)
-    cagesComing: cagesFailed ? () => Promise.resolve(cagesFailed) : cagesComing, cagesLeftOut, status, exportButton };
+    cagesComing: cagesFailed ? () => Promise.resolve(cagesFailed) : cagesComing, cagesAwaited, cagesLeftOut, status, exportButton };
   new Function(...Object.keys(dependencies), buttonJS)(...Object.values(dependencies));
   await exportButton.onclick();
   return status.textContent;
@@ -150,4 +154,14 @@ test('a Cage left out of the file is said among the warnings: after the sliced p
   const coarse = [{ name: 'Ball', userData: { volumeMetrics: { quality: 'export', coarsened: 2 } } }];
   assert.equal(await exportLine({ refined }, coarse, new Map(), [reason]), `Exported 1 mesh object(s) to esper.stl in millimetres${cage}`
     + ' · Volumes sampled 2.0× coarser to fit the RAM allowance; raise it in the Inspector for full detail' + finer);
+});
+
+// An export that fails says the Cages it left out too (the review of 20 December): with every piece of a sliced Cage
+// left without a form, it said only "Unable to export: The selection contains no mesh surfaces to export.", which the
+// Cage's form not made explains. With no Cage, as before.
+test('an export that fails still says the Cages it left out', async () => {
+  const empty = 'The selection contains no mesh surfaces to export.';
+  assert.equal(await exportLine({}, pieces(), new Map(), ['This cell would fold over.'], empty),
+    `Unable to export: ${empty} · A Cage was left out: its form could not be made (This cell would fold over.)`);
+  assert.equal(await exportLine({}, pieces(), new Map(), null, empty), `Unable to export: ${empty}`);
 });

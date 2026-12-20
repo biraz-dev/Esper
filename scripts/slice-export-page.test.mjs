@@ -22,7 +22,11 @@ import { exportedSTL } from './slice-export-kit.mjs';
 const { meshSDFAsync } = await load('sdf');
 const { sdfAssemblies } = await load('sdf-scope');
 const { executeSDFJob } = await load('sdf-job-executor');
-const { isObjectHidden, cagesComing, cagesLeftOut } = await load('object-visibility');
+const THREE = await import('three');
+const { isObjectHidden, cagesComing, cagesAwaited, cagesLeftOut } = await load('object-visibility');
+const { setCageGridMaker, clearCageGrids } = await load('cage-volumes');
+const { newCageMesh } = await load('cage-record');
+const { cageForm } = await load('cage-forms');
 const { exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, closingAgain } = await load('export-selection');
 const solidsApart = await load('solids-apart');
 const joinCorners = await load('join-corners').catch(() => ({}));
@@ -162,7 +166,7 @@ async function exportingPage(objects, resolution, { holding = [] } = {}) {
     cuttingSDFs: () => new Set(cutters), meshExportSDFs, meshSDFAsync, sdfWorker, sourceGeometry, createModifiers, report() {}, closingAgain,
     sdf: { meshing: { resolution, decimation: 0 }, geometry: mesh => mesh.geometry },
     isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),
-    isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, cagesComing, cagesLeftOut, status, exportButton,
+    isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, cagesComing, cagesAwaited, cagesLeftOut, status, exportButton,
   };
   const { selectionSTL } = new Function(...Object.keys(dependencies), `${exportJS}\nreturn { selectionSTL };`)(...Object.values(dependencies));
   return { selectionSTL, exportButton, tasks, downloaded, status, work, meshWorker, sdfWorker, answer: () => held.splice(0).forEach(reply => reply()) };
@@ -186,6 +190,33 @@ const escapeJS = (() => {
   assert.ok(start >= 0 && end > start, 'main-arrange.ts still opens a keydown handler with the Escape that stops the work under way');
   return js(`function escapeKey(event) {\n${source.slice(start + opening.length, end)}}`);
 })();
+
+// Escape while Export STL waits for a Cage's form (the Cages' grids are waited for before the scene is looked at) stops
+// it there: nothing is downloaded, and the footer says the export was cancelled. It went on waiting, and wrote the file
+// once the form came. (Seen failing before; and on the wrong cure that stops it only once the form has come, which may
+// be never: here the helper never answers.) Escape here is the page's own, and so is cancelBake, which stops the wait.
+const cancelJS = (() => {
+  const source = readFileSync(new URL('../src/main-bake.ts', import.meta.url), 'utf8'), start = source.indexOf('  function cancelBake() {'), end = source.indexOf('  // A bake: a form as it is shown', start);
+  assert.ok(start >= 0 && end > start, 'main-bake.ts still has cancelBake');
+  return js(source.slice(start, end));
+})();
+test('Escape while Export STL waits for a Cage\'s form stops it there: no file is downloaded, and the footer says the export was cancelled', async () => {
+  clearCageGrids(); setCageGridMaker({ build: () => new Promise(() => {}) });
+  try {
+    const cage = newCageMesh(cageForm('box'), new THREE.MeshMatcapMaterial(), 'white');
+    cage.userData.parentId = null; cage.name = 'Cage 1'; cage.position.x = 200; cage.updateMatrixWorld();
+    const exporting = await exportingPage([...ball(moved(3)), cage], 1);
+    const cancelBake = new Function('work', 'sdfWorker', `${cancelJS}\nreturn cancelBake;`)(exporting.work, exporting.sdfWorker);
+    const { escapeKey } = new Function('getGeometryCommand', 'getMatrixPreview', 'getStopPanels', 'work', 'cancelBake', 'meshWorker', 'sdfWorker', 'report', 'boxHoldsPage',
+      `${escapeJS}\nreturn { escapeKey };`)(() => null, () => ({ making: false }), () => null, exporting.work, cancelBake, exporting.meshWorker, exporting.sdfWorker, () => {}, () => false);
+    const done = exporting.exportButton.onclick();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(exporting.work.exporting, true, 'the export waits for the Cage');
+    escapeKey({ key: 'Escape', repeat: false, target: {}, preventDefault() {} });
+    await Promise.race([done, new Promise(resolve => setTimeout(resolve, 2000))]);
+    assert.deepEqual([exporting.status.textContent, exporting.downloaded.length, exporting.work.exporting, exporting.tasks.length], ['STL export cancelled', 0, false, 0]);
+  } finally { setCageGridMaker(undefined); clearCageGrids(); }
+});
 
 test('Escape while the mesh worker writes the file of a sliced form stops it there: no file is downloaded, and the footer says the export was cancelled', async () => {
   // (Seen failing on the wrong cures: the mesh worker stopped only where a bake is under way, which an export alone is
