@@ -101,6 +101,29 @@ export function gridFingerprints(cage, scripts) {
 }
 
 /**
+ * For each of the eleven cages, one line fingerprinting the engine's own grids (without the
+ * true-distance pass) as `gridFingerprints` makes them: settled, dragged and settled after, each
+ * built at Detail `detail` (src/cage-module.ts) where one is given, and as the module builds
+ * unasked where not.
+ */
+export function engineFingerprints(cage, scripts, detail) {
+  const at = detail === undefined ? [] : [detail];
+  return elevenCages(scripts).map(([name, model]) => {
+    cage.settle(model, ...at);
+    const settled = hash(cage.grid());
+    const id = movablePoint(scripts, model), size = extent(model);
+    let moved = model;
+    for (let step = 0; step < 3; step++) {
+      moved = dragged(moved, id, [0, 0.01 * size, 0]);
+      cage.preview(moved, size / 300, ...at);
+    }
+    const moving = hash(cage.grid());
+    cage.settle(moved, ...at);
+    return `${name}: ${settled} ${moving} ${hash(cage.grid())}`;
+  });
+}
+
+/**
  * The lab's own builds of the engine, from its page (cage/index.html, which cage/build.py makes
  * with the engine's project parts): SIMD under the id "kernel", plain under "kernel-portable".
  */

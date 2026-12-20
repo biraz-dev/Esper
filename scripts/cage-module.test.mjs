@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { differingGrids, dragged, extent, labFile, labScripts, movablePoint } from './cage-grids.mjs';
+import { differingGrids, dragged, elevenCages, engineFingerprints, extent, labFile, labScripts, movablePoint } from './cage-grids.mjs';
 import { moduleURL } from './load-typescript.mjs';
 
 // The cage engine's entry module (src/cage-module.ts) driven as Esper's cage helper will drive it,
@@ -190,4 +190,83 @@ test('the SIMD and plain builds give the same grids to the bit on the eleven cag
   assert.equal(fromPlain.simd, false, 'given only the plain build, the module starts it');
   const differ = await differingGrids(loadCageModule, { simd }, { plain });
   assert.equal(differ.length, 0, `SIMD and plain differ:\n${differ.join('\n')}`);
+});
+
+// The engine's own grids of the eleven cages, settled, dragged (three moves) and settled after, as
+// the engine of Cage stage 1 made them (commit e7e45cc, before a Cage had a Detail): each a
+// fingerprint of the grid's frame, first node, spacing, size and every value (cage-grids.mjs).
+const STAGE_ONE_GRIDS = [
+  'Rounded box: d1e85176ea83e5d8 dfdcb9df59459638 abec5088058a25d2',
+  'Curled tentacle: cb0a6890d818d94f 4f963a28abd59e82 72dfc0a2a341e12a',
+  'Open handle: 1093a38a280d60ad d9554d0fc572ede7 837c762f134f7b0a',
+  'Twin horns: 5559fa331bf1a369 700d9e3a995d57bf 56fd57fc0d0f0c19',
+  'Crossing: 8b43244fbe32f22f b9cca48156367e94 b9cca48156367e94',
+  'Needle: 05a893f63299c318 83e5d86547fbbb79 83e5d86547fbbb79',
+  'Pinch: aa5cd5f3696189ec 0ce394c9ba50972b 0ce394c9ba50972b',
+  'Pinched curl: a2b081abee45dad2 8e17a9821af91c2c 8e17a9821af91c2c',
+  'Concave inset: d1e85176ea83e5d8 358decc6063ba770 371d7553e77d78cd',
+  '32-cell arch: d1504d1f8aac3df3 e5d2fb7e0b237015 78b454016dcc4965',
+  '64-cell block: 3bf7210cc026e2a6 e90a49c77f9c412c ae831f51cffba253',
+];
+const unlike = lines => lines.flatMap((line, i) => line === STAGE_ONE_GRIDS[i] ? [] : [line]);
+
+// Seen failing: before the engine took a Detail (set_detail missing); and on a module that sets
+// the factor only when one is given, so that a build after an Extra fine one stays Extra fine.
+test('at Detail 1 the engine makes the lab\'s own grids to the bit, and a finer Detail does not linger', async () => {
+  for (const builds of [{ simd }, { plain }]) {
+    const scripts = labScripts(), cage = await loadCageModule(builds, scripts);
+    let differ = unlike(engineFingerprints(cage, scripts, 1));
+    assert.equal(differ.length, 0, `at Detail 1 these grids are not the lab's own:\n${differ.join('\n')}`);
+    if (!cage.simd) continue;
+    differ = unlike(engineFingerprints(cage, scripts, 2));
+    assert.equal(differ.length, 11, 'Extra fine makes every grid finer');
+    differ = unlike(engineFingerprints(cage, scripts));
+    assert.equal(differ.length, 0, `after Extra fine, these grids built unasked are not the lab's own:\n${differ.join('\n')}`);
+  }
+});
+
+// A cell of `model` squeezed along `axis` to `thickness` of what it was, about its middle (as the
+// census of wild poses squeezes one): a thin part, where the engine's finer spacing for thin parts
+// works.
+function squeezed(model, cell, axis, thickness) {
+  const pinned = new Set(model.pins ?? []), bit = 1 << axis;
+  const next = { ...model, verts: model.verts.slice(), freeform: true };
+  delete next.frozen;
+  const corners = model.cells[cell];
+  for (let i = 0; i < 8; i++) {
+    if (i & bit) continue;
+    const [a, b] = [corners[i], corners[i | bit]];
+    const middle = model.verts[a].map((v, k) => (v + model.verts[b][k]) / 2);
+    const half = model.verts[b].map((v, k) => (v - model.verts[a][k]) * thickness / 2);
+    if (!pinned.has(a)) next.verts[a] = middle.map((v, k) => v - half[k]);
+    if (!pinned.has(b)) next.verts[b] = middle.map((v, k) => v + half[k]);
+  }
+  return next;
+}
+
+// Seen failing: before the engine could tell (grid_layout missing); and on a module that scales
+// the settled grid's nodes by the factor instead (the Needle at Fine: 216.2 nodes along, not 215).
+test('the engine works out the grid a settle makes at each Detail without building it', async () => {
+  const scripts = labScripts(), cage = await loadCageModule({ simd }, scripts);
+  const poses = elevenCages(scripts).flatMap(([name, model]) => [[name, model],
+    [`${name}, a cell squeezed thin`, squeezed(model, 0, 0, 0.04)],
+    [`${name}, a point pulled far out`, dragged(model, movablePoint(scripts, model), [0, 2 * extent(model), 0])]]);
+  const wrong = [];
+  let thin = 0;
+  for (const [name, model] of poses) {
+    cage.settle(model);
+    const told = [1, 4 / 3, 2].map(detail => [detail, cage.layout(detail)]);
+    for (const [detail, layout] of told) {
+      cage.settle(model, detail);
+      const grid = cage.grid(), { spacing, dims, origin, bounds } = layout;
+      // (The lab's own step, from the box, divided by the factor: finer still where a part is thin.)
+      const size = [0, 1, 2].map(a => bounds[a + 3] - bounds[a]);
+      if (spacing < Math.max(Math.max(...size) / 136, Math.cbrt(size[0] * size[1] * size[2]) / 76) / detail * 0.999) thin++;
+      const same = spacing === grid.spacing && dims.every((n, a) => n === grid.dims[a]) && origin.every((v, a) => v === grid.origin[a]);
+      if (!same) wrong.push(`${name} at ${detail}: told ${dims} by ${spacing} from ${origin}, built ${grid.dims} by ${grid.spacing} from ${grid.origin}`);
+      if (!(bounds[0] < bounds[3] && bounds[1] < bounds[4] && bounds[2] < bounds[5])) wrong.push(`${name} at ${detail}: no box (${bounds})`);
+    }
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+  assert.ok(thin > 10, `only ${thin} of these grids took the finer spacing for thin parts`);
 });

@@ -1357,6 +1357,135 @@ fn sign_distances(dist: &mut [f32], events: &[i16]) -> bool {
     inverted
 }
 
+thread_local! {
+    /// How many times finer than the lab's own rule a grid is made (`set_detail`): 1, the lab's
+    /// rule to the bit, unless a host sets another. The lab's own page never sets it.
+    static DETAIL: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
+}
+/// Makes every later grid `factor` times finer than the lab's rule (`lab_step`) before the finer
+/// spacing for thin parts is worked out, as a host's Detail setting asks (Esper's Cage). Anything
+/// but a finite factor above zero is taken as 1, the lab's own rule.
+pub fn set_detail(factor: f32) {
+    DETAIL.with(|detail| detail.set(finite_factor(factor)));
+}
+fn finite_factor(factor: f32) -> f32 {
+    if factor.is_finite() && factor > 0. {
+        factor
+    } else {
+        1.
+    }
+}
+
+/// The lab's grid step for samples spanning `ext` (the longest side over 136, or the cube root of
+/// the box's volume over 76 where that is coarser), divided by the Detail factor: by 1, the lab's
+/// own, exactly.
+fn lab_step(ext: [V; 2], factor: f32) -> f32 {
+    let size = sub(ext[1], ext[0]);
+    (size.iter().copied().fold(0., f32::max) / 136.).max((size[0] * size[1] * size[2]).cbrt() / 76.)
+        / factor
+}
+
+/// Where a build's grid lies and how fine it is: its spacing, its first node and its nodes along
+/// each axis.
+pub struct Layout {
+    pub h: f32,
+    pub origin: V,
+    pub dims: [usize; 3],
+}
+/// The grid of samples that span nothing (all on one point): an empty field that can still be read.
+const EMPTY: Layout = Layout {
+    h: 1.,
+    origin: [0.; 3],
+    dims: [5; 3],
+};
+
+/// The layout of a build's grid from its samples alone, given the step `h` (`lab_step`): the finer
+/// spacing thin parts ask for, the drag's coarser pitch, the margin, the first node and the nodes
+/// along each axis. `build` makes its grid on exactly this, and `settled_layout` reports it
+/// without building anything.
+fn layout(
+    tris: &[Triangle],
+    ext: [V; 2],
+    h: f32,
+    unpaired: bool,
+    pass: crate::FieldPass,
+    seams: &crate::contact::Seams,
+) -> (Layout, adaptive_resolution::Detail) {
+    let size = sub(ext[1], ext[0]);
+    let detail = adaptive_resolution::Detail::inspect(tris, h, seams);
+    let h = detail.spacing(h);
+    // During a control edit, honor the display's world-space pixel size.
+    // Potential contacts retain the final lattice so a narrow gap or a new
+    // junction cannot appear or disappear when the editor settles.
+    let display_pixel = match pass {
+        crate::FieldPass::Preview(pixel) if unpaired && detail.cells == 0 => Some(pixel),
+        _ => None,
+    };
+    let h = if let Some(display_pixel) = display_pixel {
+        let pitch = h.max((display_pixel * 2.4).min(h * 1.45));
+        // Round the preview spacing down by at most 1/512 so small changes
+        // to the cage bounds keep sharing a lattice of at least this density.
+        f32::from_bits(pitch.to_bits() & !0x3fff)
+    } else {
+        h
+    };
+    // Leave room for the ten-voxel occlusion probe and the two-node
+    // normal stencil. Padding is independent of both world units and blend.
+    let margin = 13.7 * h;
+    let mut origin = detail.register(ext[0].map(|v| v - margin), h);
+    let dims = if display_pixel.is_some() {
+        let step = h * 0.25;
+        origin = origin.map(|v| (v / step).floor() * step);
+        std::array::from_fn(|a| ((ext[1][a] + margin - origin[a]) / h).ceil() as usize + 1)
+    } else {
+        size.map(|d| ((d + 2. * margin) / h).ceil() as usize + 1)
+    };
+    (Layout { h, origin, dims }, detail)
+}
+
+/// The grid a settled build of these samples (`data`, as `build` takes it) would have at Detail
+/// `factor`, worked out by the very code that builds, without building: its layout, and the box
+/// of the samples. `detected`: the samples' contacts where they are known, as `build` takes them.
+pub fn settled_layout(
+    data: &[f32],
+    count: usize,
+    detected: Option<&crate::contact::Seams>,
+    factor: f32,
+) -> (Layout, [V; 2]) {
+    let (samples, pairs) = data.split_at(count * 10);
+    let tris: Vec<_> = samples
+        .as_chunks::<10>()
+        .0
+        .iter()
+        .map(Triangle::new)
+        .collect();
+    let ext = bounds(tris.iter().copied());
+    let h = lab_step(ext, finite_factor(factor));
+    if !h.is_finite() || h <= 0. {
+        return (EMPTY, ext);
+    }
+    let computed;
+    let seams = if let Some(known) = detected {
+        known
+    } else {
+        computed = if !pairs.is_empty() {
+            crate::contact::find(samples, Some(pairs))
+        } else {
+            Default::default()
+        };
+        &computed
+    };
+    let (layout, _) = layout(
+        &tris,
+        ext,
+        h,
+        pairs.is_empty(),
+        crate::FieldPass::Settled,
+        seams,
+    );
+    (layout, ext)
+}
+
 // Return the existing winding buffer only when an inverted pocket needs a
 // grazing-ray check. Ordinary edits retain no extra volume-sized storage.
 pub fn build(
@@ -1383,14 +1512,12 @@ pub fn build(
         .map(Triangle::new)
         .collect();
     let ext = bounds(tris.iter().copied());
-    let size = sub(ext[1], ext[0]);
-    let h = (size.iter().copied().fold(0., f32::max) / 136.)
-        .max((size[0] * size[1] * size[2]).cbrt() / 76.);
+    let h = lab_step(ext, DETAIL.with(std::cell::Cell::get));
     if !h.is_finite() || h <= 0. {
         // All sampled coordinates can coincide after transport to float32.
         // Preserve a queryable empty field for the preview in that case.
         return (
-            Volume::new([0.; 3], 1., [5; 3]),
+            Volume::new(EMPTY.origin, EMPTY.h, EMPTY.dims),
             Vec::new(),
             Refinement::default(),
         );
@@ -1406,35 +1533,8 @@ pub fn build(
         };
         &computed
     };
-    let detail = adaptive_resolution::Detail::inspect(&tris, h, seams);
-    let h = detail.spacing(h);
-    // During a control edit, honor the display's world-space pixel size.
-    // Potential contacts retain the final lattice so a narrow gap or a new
-    // junction cannot appear or disappear when the editor settles.
-    let display_pixel = match pass {
-        crate::FieldPass::Preview(pixel) if pairs.is_empty() && detail.cells == 0 => Some(pixel),
-        _ => None,
-    };
+    let (Layout { h, origin, dims }, detail) = layout(&tris, ext, h, pairs.is_empty(), pass, seams);
     let cache_seeds = pass.editing();
-    let h = if let Some(display_pixel) = display_pixel {
-        let pitch = h.max((display_pixel * 2.4).min(h * 1.45));
-        // Round the preview spacing down by at most 1/512 so small changes
-        // to the cage bounds keep sharing a lattice of at least this density.
-        f32::from_bits(pitch.to_bits() & !0x3fff)
-    } else {
-        h
-    };
-    // Leave room for the ten-voxel occlusion probe and the two-node
-    // normal stencil. Padding is independent of both world units and blend.
-    let margin = 13.7 * h;
-    let mut origin = detail.register(ext[0].map(|v| v - margin), h);
-    let dims = if display_pixel.is_some() {
-        let step = h * 0.25;
-        origin = origin.map(|v| (v / step).floor() * step);
-        std::array::from_fn(|a| ((ext[1][a] + margin - origin[a]) / h).ceil() as usize + 1)
-    } else {
-        size.map(|d| ((d + 2. * margin) / h).ceil() as usize + 1)
-    };
     if !cache_seeds {
         EDIT_SEEDS.with_borrow_mut(|cache| *cache = SeedCache::default());
     }
@@ -2109,5 +2209,87 @@ mod seed_tests {
         check(&rows, [-0.21; 3], 0.04, [32, 28, 18]);
         rows.pop();
         check(&rows, [-0.21; 3], 0.04, [32, 28, 18]);
+    }
+}
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+
+    /// A closed rod along x, `length` long, its section a 16-sided polygon of `radius`: its
+    /// facets as `build` takes them (ten numbers each: the owner, then three corners), outward.
+    fn rod(length: f32, radius: f32) -> Vec<f32> {
+        const SIDES: usize = 16;
+        const SEGMENTS: usize = 8;
+        let ring = |k: usize| {
+            let a = std::f32::consts::TAU * (k % SIDES) as f32 / SIDES as f32;
+            (radius * a.cos(), radius * a.sin())
+        };
+        let mut data = Vec::new();
+        let mut facet = |p: [V; 3]| {
+            data.push(0.);
+            data.extend(p.into_iter().flatten());
+        };
+        for s in 0..SEGMENTS {
+            let (x0, x1) = (
+                length * s as f32 / SEGMENTS as f32,
+                length * (s + 1) as f32 / SEGMENTS as f32,
+            );
+            for k in 0..SIDES {
+                let ((y0, z0), (y1, z1)) = (ring(k), ring(k + 1));
+                facet([[x0, y0, z0], [x1, y1, z1], [x1, y0, z0]]);
+                facet([[x0, y0, z0], [x0, y1, z1], [x1, y1, z1]]);
+            }
+        }
+        for k in 0..SIDES {
+            let ((y0, z0), (y1, z1)) = (ring(k), ring(k + 1));
+            facet([[0., 0., 0.], [0., y1, z1], [0., y0, z0]]);
+            facet([[length, 0., 0.], [length, y0, z0], [length, y1, z1]]);
+        }
+        data
+    }
+
+    /// The spacing a settled grid of `data` takes at Detail `factor`.
+    fn step_at(data: &[f32], factor: f32) -> f32 {
+        settled_layout(data, data.len() / 10, None, factor).0.h
+    }
+
+    #[test]
+    fn the_detail_factor_divides_the_step_before_the_thin_part_rule() {
+        let seams = Default::default();
+        // A rod 2 long, whose radius lies between 1.11 and 1.5 steps once the lab's step is divided
+        // by 4/3 (Fine): there the thin-part rule on the divided step (the radius over 1.5) and the
+        // rule on the lab's own step divided afterwards (that step over 1.35, divided) differ.
+        let data = rod(2., 0.0155);
+        let tris: Vec<_> = data.as_chunks::<10>().0.iter().map(Triangle::new).collect();
+        let ext = bounds(tris.iter().copied());
+        let lab = lab_step(ext, 1.);
+        let fine = 4. / 3.;
+        let divided = lab_step(ext, fine);
+        let before = adaptive_resolution::Detail::inspect(&tris, divided, &seams).spacing(divided);
+        let after = adaptive_resolution::Detail::inspect(&tris, lab, &seams).spacing(lab) / fine;
+        assert!(
+            (before - after).abs() > 0.1 * before,
+            "this rod does not tell the two orders apart: {before} and {after}"
+        );
+        assert_eq!(step_at(&data, fine).to_bits(), before.to_bits());
+        // At 1, the lab's own step and its own thin-part rule, to the bit.
+        let own = adaptive_resolution::Detail::inspect(&tris, lab, &seams).spacing(lab);
+        assert_eq!(step_at(&data, 1.).to_bits(), own.to_bits());
+    }
+
+    #[test]
+    fn no_level_is_coarser_than_the_one_below_it() {
+        // Rods from a fifth of the lab's step across to twice it: thin parts found at one level
+        // and not at the next, and in between.
+        for i in 0..60 {
+            let radius = 0.003 + 0.0005 * i as f32;
+            let data = rod(2., radius);
+            let [balanced, fine, extra_fine] = [1., 4. / 3., 2.].map(|f| step_at(&data, f));
+            assert!(
+                fine <= balanced && extra_fine <= fine,
+                "radius {radius}: {balanced}, {fine}, {extra_fine}"
+            );
+            assert!(extra_fine < balanced, "radius {radius}: no finer at all");
+        }
     }
 }
