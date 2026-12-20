@@ -19,7 +19,9 @@ import { load } from './load-typescript.mjs';
 // - the figures kept by the Cage's mesh, which Undo makes afresh, rather than by its id;
 // - the helper's memory added up over its grids, or kept after the helper was in trouble and put away;
 // - the geometry module's memory in use reported, rather than the memory it holds (which never shrinks);
-// - of several Cages selected, the first chosen spoken of rather than the last (the one the page treats as active).
+// - of several Cages selected, the first chosen spoken of rather than the last (the one the page treats as active);
+// - the last drag replaced, and its Cage taken as the one dragged last, as soon as a drag begins, though it has no pose
+//   (the gizmo or the Scale slider pressed and let go without moving).
 
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
@@ -144,6 +146,32 @@ test('the last drag\'s new forms a second count the forms drawn, from its first 
   });
 });
 
+// The gizmo's press, or the Scale slider's, begins a drag of the points chosen (cage-handles.ts begin), and its
+// release ends it, though nothing moved. Wrong cure caught: the last drag replaced as such a drag begins.
+test('a gizmo or the Scale slider pressed and let go without moving keeps the last drag, and its Cage as the one dragged last', async () => {
+  await withClock(async clock => {
+    clearCageGrids();
+    setCageGridMaker({ build: async (model, pixel = 0) => stubBuilt(pixel ? { ms: 30, preview: true } : {}) });
+    const box = cage('box', 'Rounded box'), curl = cage('curl', 'Curled tentacle'), objects = [box, curl];
+    await shown(box); await shown(curl);
+    let textures = {};
+    cageDrawn(box, textures);
+    // A drag of the box: 4 poses, each drawn 250 ms after it was asked for.
+    startCageDrag(box, .01);
+    for (let pose = 1; pose <= 4; pose++) { moved(box); cageShown(box); await settled(); clock.now += 250; textures = {}; cageDrawn(box, textures); }
+    endCageDrag(box); await shown(box);
+    const before = cagesReadout(objects, []);
+    assert.ok(before.startsWith('Rounded box, one of 2 · ') && before.includes(' · last drag 4 new forms a second (4 in 1.0 s'), before);
+    // Its points still chosen, the gizmo pressed and let go without moving: no pose, so no drag.
+    clock.now += 2000;
+    startCageDrag(box, .01); clock.now += 300; cageDrawn(box, textures); endCageDrag(box); await shown(box);
+    assert.equal(cagesReadout(objects, []), before, 'the last drag forgotten for a press that moved nothing');
+    // So too on the other Cage: the box stays the one dragged last.
+    startCageDrag(curl, .01); clock.now += 300; endCageDrag(curl); await shown(curl);
+    assert.equal(cagesReadout(objects, []), before, 'a Cage pressed without moving taken as the one dragged last');
+  });
+});
+
 test('the line speaks of the Cage selected, or else the one dragged last, or else the first, and names it among several', async () => {
   clearCageGrids();
   setCageGridMaker({ build: async () => stubBuilt() });
@@ -151,7 +179,7 @@ test('the line speaks of the Cage selected, or else the one dragged last, or els
   await shown(box); await shown(curl);
   const named = (objects, selected) => cagesReadout(objects, selected).split(' · ')[0];
   assert.equal(named([other, box, curl], []), 'Rounded box, one of 2', 'none selected, none dragged: the first');
-  startCageDrag(curl, .01); endCageDrag(curl);
+  startCageDrag(curl, .01); moved(curl); cageShown(curl); await settled(); endCageDrag(curl);
   assert.equal(named([other, box, curl], []), 'Curled tentacle, one of 2', 'none selected: the one dragged last');
   assert.equal(named([other, box, curl], [box]), 'Rounded box, one of 2', 'the Cage selected comes before the one dragged last');
   assert.equal(named([other, box, curl], [other]), 'Curled tentacle, one of 2', 'a shape selected that is not a Cage');

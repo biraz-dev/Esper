@@ -150,8 +150,8 @@ function requested(record: CageRecord): Promise<CageBuilt> {
 
 /** A drag of a Cage's points under way: the size of a pixel at its form (the lab's units) its previews are made
  * for, whether one is being made, the record of the last one asked for (made or refused), the last one shown, and
- * what Stats is told of it. */
-type Drag = { pixel: number; busy: boolean; tried?: CageRecord; shown?: CageShown; figures: CageDragFigures };
+ * what Stats is told of it, from its first pose on (`posed`). */
+type Drag = { pixel: number; busy: boolean; tried?: CageRecord; shown?: CageShown; figures: CageDragFigures; posed?: boolean };
 const drags = new WeakMap<Mesh, Drag>();
 /** The key of the settled grid each Cage asked for last: until it has come, the Cage asks for no other. */
 const asked = new WeakMap<Mesh, string>();
@@ -162,9 +162,7 @@ export const isCagePreviewKey = (key: string): boolean => key.startsWith(PREVIEW
 /** A drag of `mesh`'s points begins: until it ends, each new pose of it is shown by the engine's quicker preview
  * (cage-build.ts), made for a pixel of `pixel` lab units at its form. */
 export function startCageDrag(mesh: Mesh, pixel: number) {
-  const drag: Drag = { pixel: pixel > 0 && Number.isFinite(pixel) ? pixel : 0.01, busy: false, figures: { forms: 0, helperMs: 0, answered: 0 } };
-  drags.set(mesh, drag);
-  figuresOf(mesh).drag = drag.figures; draggedLast = mesh.uuid;
+  drags.set(mesh, { pixel: pixel > 0 && Number.isFinite(pixel) ? pixel : 0.01, busy: false, figures: { forms: 0, helperMs: 0, answered: 0 } });
 }
 /** The drag ends: its last pose's settled grid is asked for, the last preview shown until it comes. A preview still
  * coming is dropped as it comes. */
@@ -197,6 +195,9 @@ function preview(mesh: Mesh, record: CageRecord, drag: Drag) {
   const from = maker;
   if (!from) return;
   drag.busy = true; drag.tried = record; drag.figures.from ??= performance.now();
+  // (Its first pose makes it the Cage's last drag, and the Cage the one dragged last, for Stats: a gizmo or the Scale
+  // slider pressed and let go without moving begins and ends a drag of no pose, which is none.)
+  if (!drag.posed) { drag.posed = true; figuresOf(mesh).drag = drag.figures; draggedLast = mesh.uuid; }
   // (Whether the drag goes on; if so, its newest pose asked for, where it is not this one.)
   const onward = () => {
     drag.busy = false;
