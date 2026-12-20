@@ -17,7 +17,7 @@ const { sdfOperationCode, sdfCutReach } = await load('sdf');
 const { scopedModifiers } = await load('sdf-deformation');
 const { resolveInstanceSources, instanceModels } = await load('instances');
 const { panelRefusal } = await load('panel-refusal');
-const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesLeftOut } = await load('object-visibility');
+const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesLeftOut, cageFormless } = await load('object-visibility');
 const { isGridShape, isCage } = await load('grid-shape');
 const { cageBounds } = await load('cage-volumes');
 const { exportObjects, exportSDFSources, shellForm, onePieceAtATime, slicedSolidCount } = await load('export-selection');
@@ -69,7 +69,7 @@ export function bakery(objects) {
   // (Export STL's meshing of what is chosen, as drawn, at the detail asked for: main-files.ts selectionSTL.)
   const selectionSTL = async (chosen, meshing = { resolution: 2 }) => (await exportedSTL(objects, chosen, { resolution: meshing.resolution ?? 2, apart: false })).stl;
   const deps = { THREE, objects, isSDF, normalizeSDF, sdfAssemblies, sdfShells, sdfScopeGroups, sdfPiecesApart, isObjectVisible, selectionSTL, stlTriangles,
-    onePieceAtATime, slicedSolidCount, isGridShape, isCage, cageBounds, cagesComing, cagesLeftOut,
+    onePieceAtATime, slicedSolidCount, isGridShape, isCage, cageBounds, cagesComing, cagesLeftOut, cageFormless,
     isObjectHidden, setObjectsHidden, applyObjectVisibility, exportObjects, exportSDFSources, shellForm, isLocator, isModifier, sourceGeometry, primitiveBounds,
     configureAffineBounds, withDescendants, parentOf, reparent, normalizeVolumeSettings, MAX_VOLUME_MEMORY_MB, hollowVoxelSize, bakeTriangleRefusal, bakeVoxelSize,
     bakeWall, formatLength, BAKE_WALL_VOXELS, bakeFailure, weldPositions, prepareVolumeConversion, VOLUME_DETAIL_PRESETS, volumeDetailId,

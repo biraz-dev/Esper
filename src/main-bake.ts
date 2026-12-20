@@ -12,7 +12,9 @@ import { geometryFromMeshData, weldPositions } from './mesh-data';
 import { isLocator } from './locator';
 import { sourceGeometry } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { cagesComing, cagesLeftOut, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
+import { cageFormless, cagesComing, cagesLeftOut, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
+import { cageBounds } from './cage-volumes';
+import { isCage } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
 import { exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
 import { panelRefusal } from './panel-refusal';
@@ -129,13 +131,17 @@ export function createBake(deps: BakeDeps) {
     const cutters = models.filter(model => stowed.has(model) && cut(model));
     if (!cutters.length) return null;
     const paths = sdfScopeGroups(models, objects);
-    const solids = models.filter(model => !held.has(model) && normalizeSDF(model.userData.sdf).operation === 'union' && !putBy(model));
+    // (A Cage whose form could not be made takes no part: it has no form to keep a cut in, and the bake leaves it out
+    // and says so, bakeSDFCommand. A Cage hidden by its eye whose grid has never been made has no box yet: any cut there
+    // "may".)
+    const solids = models.filter(model => !held.has(model) && normalizeSDF(model.userData.sdf).operation === 'union' && !putBy(model)
+      && !cageFormless(model, objects));
     const left = solids.filter(model => !stowed.has(model)), reach = sdfCutReach([...solids, ...models.filter(cut)], objects, mesh => !stowed.has(mesh));
-    const moved = (mesh: THREE.Mesh) => scopedModifiers(mesh, objects).length > 0;
+    const moved = (mesh: THREE.Mesh) => scopedModifiers(mesh, objects).length > 0, unknown = (mesh: THREE.Mesh) => isCage(mesh) && cageBounds(mesh).isEmpty();
     const cuts = (cutter: ModelMesh, shape: ModelMesh) => {
       const assembly = held.get(cutter)?.[0];
       if (!(assembly ? sdfAssemblyReaches(assembly.scope, paths.get(shape)) : sdfScopeReaches(paths.get(cutter), paths.get(shape)))) return 'no';
-      return moved(cutter) || moved(shape) ? 'may' : reach(cutter, shape);
+      return moved(cutter) || moved(shape) || unknown(shape) ? 'may' : reach(cutter, shape);
     };
     const pairs = cutters.flatMap(cutter => left.flatMap(shape => { const how = cuts(cutter, shape); return how === 'no' ? [] : [{ cutter, shape, how }]; }));
     // (Each in the Scene list's order, beneath its parent, not cutter by cutter as found: the fourth round's check found
@@ -209,7 +215,8 @@ export function createBake(deps: BakeDeps) {
   // neighbour left out, of a smaller Blend than `blend` (the new object's), whose box grown by it meets the box of a
   // baked shape of a smaller Blend too (as bakeSlice judges reach); not a piece it stays apart from. One hidden by its
   // owner or isolated out of view counts, as cutsTaken counts such a shape (the fourth round's check: shown again after
-  // the bake, it met the grown fillet, unsaid); not one in a bake's hidden originals, a copy put by (putBy).
+  // the bake, it met the grown fillet, unsaid); not one in a bake's hidden originals, a copy put by (putBy), nor a Cage
+  // whose form could not be made (cutsTaken).
   function filletsGrown(sources: readonly ModelMesh[], stowed: ReadonlySet<THREE.Mesh>, blend: number, slice: BakeSlice | null): ModelMesh[] {
     const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
     const adds = (model: THREE.Mesh) => normalizeSDF(model.userData.sdf).operation === 'union' && !held.has(model);
@@ -217,7 +224,7 @@ export function createBake(deps: BakeDeps) {
     const low = sources.filter(model => adds(model) && below(model)).map(model => worldBounds(model));
     if (!low.length) return [];
     return models.filter(model => adds(model) && below(model) && !stowed.has(model) && !sources.includes(model) && !putBy(model)
-      && !slice?.still.has(model) && low.some(box => worldBounds(model).expandByScalar(blend).intersectsBox(box)));
+      && !cageFormless(model, objects) && !slice?.still.has(model) && low.some(box => worldBounds(model).expandByScalar(blend).intersectsBox(box)));
   }
   function bakeSubject(hiding = true): BakeSubject {
     const selected = [...getSelected()], cutting = sdfAssemblies(objects.filter(isSDF), objects);

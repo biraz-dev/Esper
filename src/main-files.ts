@@ -298,15 +298,16 @@ export function createFiles(deps: FilesDeps) {
       const softened = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).softened] : []).find(Boolean);
       // Finer where detailed: how much of the form it meshed finer, over every job of the export (rust/src/adaptive.rs).
       // Said last, as it asks nothing of anyone. First, as the footer shows about 190 characters, the sliced pieces'
-      // warnings, which ask most (the third review: a softened note before them pushed a failing piece out of view);
+      // warnings, which ask most (the third review: a softened note before them pushed a failing piece out of view), and
+      // after them a Cage left out (a warning too, but one that also shows on the screen, and was said as its form failed);
       // then what was meshed coarser or may come out softened; then the advice for a file of a piece alone (the fourth
       // round's check: before them, it pushed them out of view); then what was written.
       const finerNote = finerExportNote(told.refined);
       status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${
-        slicedExportNote(told, 'warnings')}${coarsened > 1
+        slicedExportNote(told, 'warnings')}${leftOut ? ` · ${leftOut}` : ''}${coarsened > 1
         ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
           : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${
-        softenedNote(softened, nameOf, sceneLength)}${slicedExportNote(told, 'advice')}${slicedExportNote(told, 'written')}${finerNote}${leftOut ? ` · ${leftOut}` : ''}`;
+        softenedNote(softened, nameOf, sceneLength)}${slicedExportNote(told, 'advice')}${slicedExportNote(told, 'written')}${finerNote}`;
     } catch (error) {
       status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
         : `Unable to export: ${error instanceof Error ? error.message : String(error)}`;

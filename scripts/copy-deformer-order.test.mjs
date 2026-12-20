@@ -18,7 +18,7 @@ const { isSDF, sdfSeed, sdfJobObjects, normalizeSDF, DEFAULT_SDF } = await load(
 const { isGridShape, isCage } = await load('grid-shape');
 const { cageBounds } = await load('cage-volumes');
 const { sdfAssemblies } = await load('sdf-scope');
-const { isObjectHidden, applyObjectVisibility } = await load('object-visibility');
+const { isObjectHidden, applyObjectVisibility, cageFormless, formsComingSaid } = await load('object-visibility');
 const { withDescendants, parentOf, reparent } = await load('hierarchy');
 const { sourceGeometry, createModifiers } = await load('modifiers');
 const { primitiveBounds } = await load('sdf-primitives');
@@ -216,7 +216,7 @@ function slicePage(objects) {
   const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, .1, 100);
   camera.position.set(0, 0, 10); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const viewport = { width: 800, height: 600 }, pixel = (x, y) => new THREE.Vector2((x + 4) / 8 * viewport.width, (3 - y) / 6 * viewport.height);
-  const dependencies = { ...placing(objects), THREE, wasm, ...sliceModule, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutBoxReaches, cutSolidReaches, bendTargets, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
+  const dependencies = { ...placing(objects), THREE, wasm, ...sliceModule, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, cageFormless, formsComingSaid, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutBoxReaches, cutSolidReaches, bendTargets, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
     report: message => reports.push(message), shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     document: { querySelector: button }, createScreenCut: given => { options = given; return tool; },
     view: { camera, setNavigationEnabled() {} }, sceneBusy: false, hasActiveGesture: () => false, placementActive: () => false, isInteracting: () => false,

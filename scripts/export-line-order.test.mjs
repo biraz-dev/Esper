@@ -31,13 +31,15 @@ const buttonJS = ts.transpileModule(source.slice(start, end), { compilerOptions:
 
 const pieces = () => [{ name: 'Ball', userData: {} }, { name: 'Ball · other side', userData: {} }];
 /** What the footer says after Export STL, the page's own button, its file written by a stand-in that tells what `said`
- * holds (as the writer and the parting tell an export's record). */
-async function exportLine(said, meshes = pieces(), names = new Map()) {
+ * holds (as the writer and the parting tell an export's record); `cagesFailed`, why each Cage left out could not be made. */
+async function exportLine(said, meshes = pieces(), names = new Map(), cagesFailed = null) {
   const status = { textContent: '' }, exportButton = {};
   const dependencies = { isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work: { exporting: false }, setSceneBusy() {}, slicedExport,
     selectionSTL: async (chosen, meshing, spared, told) => { Object.assign(told, said); return new DataView(new ArrayBuffer(84)); }, downloadSTL() {},
     getSelected: () => [], sdf: { meshing: {} }, exportObjects: () => meshes, objects: meshes, isLocator: () => false, isModifier: () => false,
-    softenedNote, nameOf: id => names.get(id), sceneLength: value => `${value} mm`, finerExportNote, slicedExportNote, cagesComing, cagesLeftOut, status, exportButton };
+    softenedNote, nameOf: id => names.get(id), sceneLength: value => `${value} mm`, finerExportNote, slicedExportNote,
+    // (`cagesFailed`: why the Cages among them could not be made, as cagesComing tells it once they have settled.)
+    cagesComing: cagesFailed ? () => Promise.resolve(cagesFailed) : cagesComing, cagesLeftOut, status, exportButton };
   new Function(...Object.keys(dependencies), buttonJS)(...Object.values(dependencies));
   await exportButton.onclick();
   return status.textContent;
@@ -125,4 +127,27 @@ test('among the sliced pieces\' notes, the warnings come first, then what was wr
     'For a file of Lid or Spout alone', '3 sliced pieces written as 3 separate solids', 'that another shape joins', 'that an instance shows together', 'was cut short'].map(words => note.indexOf(words));
   assert.ok(order.every(at => at >= 0), note);
   assert.deepEqual([...order].sort((a, b) => a - b), order, note);
+});
+
+// A Cage whose form could not be made is left out of the file, and said (docs/cage-in-esper.md). The note is a warning:
+// it comes straight after the sliced pieces' warnings, which keep their place in the footer's view (what the file holds
+// of a sliced piece can be learnt only here, while a Cage left out shows nothing on the screen either, and was said
+// when its form failed), and before what was meshed coarser, what may come out softened, the advice, what was written
+// and Finer where detailed. Wrong cures tried, each failing this test: the note last (as merged); the note first, before
+// the sliced pieces' warnings (the failing piece pushed out of the footer's view); the note after what was meshed
+// coarser and what may come out softened.
+test('a Cage left out of the file is said among the warnings: after the sliced pieces\' warnings, before what was meshed coarser and the rest', async () => {
+  const reason = 'The cage\'s surface could not be made.', cage = ` · A Cage was left out: its form could not be made (${reason})`;
+  const softened = { ids: ['k'], beside: 'v', thin: 2.4 };
+  const vase = [{ name: 'Vase', userData: { volumeMetrics: { quality: 'export', coarsened: 2, softened } } }, { name: 'Vase · other side', userData: {} }];
+  const line = await exportLine({ solids: 2, order: [1, 2], names: new Map([[1, 'Vase'], [2, 'Vase · other side']]), lost: [2], refined }, vase,
+    new Map([['k', 'Handle'], ['v', 'Vase']]), [reason]);
+  const warning = ' · Vase · other side fails Mesh Master\'s print check in this file, though it passes before being set apart at the cut';
+  assert.ok(line.startsWith(`Exported 2 mesh object(s) to esper.stl in millimetres${warning}${cage} · Volumes sampled 2.0× coarser`), line);
+  assert.ok(line.endsWith(finer) && line.split('A Cage was left out').length === 2, line);
+  assert.ok(line.indexOf('fails Mesh Master\'s print check') + 'fails Mesh Master\'s print check'.length < 190, 'in the footer\'s view');
+  // With nothing sliced: straight after what was exported, before what was meshed coarser.
+  const coarse = [{ name: 'Ball', userData: { volumeMetrics: { quality: 'export', coarsened: 2 } } }];
+  assert.equal(await exportLine({ refined }, coarse, new Map(), [reason]), `Exported 1 mesh object(s) to esper.stl in millimetres${cage}`
+    + ' · Volumes sampled 2.0× coarser to fit the RAM allowance; raise it in the Inspector for full detail' + finer);
 });

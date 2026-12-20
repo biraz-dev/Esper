@@ -25,7 +25,7 @@ import { primitiveBounds, NEW_PRIMITIVE_SIZES, scaledPrimitiveSizes } from './sd
 import { createAlignmentControls } from './alignment-controls';
 import { type CutShape, createScreenCut, cutBoxReaches, cutSolidReaches } from './screen-cut';
 import { createSurfaceRestChoice, createSurfaceDraw, surfacePosition } from './surface-draw';
-import { isObjectHidden } from './object-visibility';
+import { cageFormless, formsComingSaid, isObjectHidden } from './object-visibility';
 import { createChannels } from './channels';
 import { createOptions } from './options';
 import { normalizeRadial } from './radial';
@@ -271,6 +271,16 @@ export function createMainTools(deps: ToolsDeps) {
       };
       // (Still held: out again for the next cut, whatever became of this one.)
       const again = () => { if (cutHold.held) startCut(cut.shape, true); };
+      // A Cage whose form is still being made (object-visibility.ts cageFormless) takes no part yet, and what the cut
+      // would reach of it nobody can tell until its grid has come: among what the cut may take, or where its cutter
+      // will cut, it stops the cut, said plainly, to be made again in a moment (never "hidden": its eye is open). One
+      // whose form could not be made takes no part, as a hidden shape takes none, and stops nothing.
+      const stillComing = (meshes: readonly THREE.Mesh[]) => {
+        const coming = meshes.filter(mesh => cageFormless(mesh, objects) === 'coming');
+        if (coming.length) report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${formsComingSaid(coming)} · ${sliceMode ? 'Slice' : 'Cut'} again in a moment`);
+        return coming.length > 0;
+      };
+      if (stillComing(lineCutTargets())) { again(); return; }
       const affected = lineCutTargets().filter(reached);
       const target = [...getSelected()].reverse().find(mesh => affected.includes(mesh)) ?? affected[0];
       if (!target) { report(`${word} · ${cut.shape === 'line' ? 'The line' : 'It'} missed the solids to ${verb}`); again(); return; }
@@ -354,6 +364,8 @@ export function createMainTools(deps: ToolsDeps) {
         for (const mesh of withDescendants(members, objects)) if (!own.has(mesh) && models.includes(mesh) && !affected.includes(mesh) && reached(mesh))
           blockers.push({ mesh, holder: holding(members, mesh), seen: true, ...(cut.shape === 'line' && !meets(mesh) ? { beyond: true } : {}) });
       }
+      const within = roots.length === 1 ? roots : reuse ? [shared!] : members;
+      if (stillComing(withDescendants(within, objects))) { again(); return; }
       {
         // A hidden one, by what the cutter itself reaches (meets). One inside the group of a bake's originals while that
         // group is hidden (main-bake.ts stowForm), at any depth and whatever its own eye says, is a copy put by, which
@@ -364,7 +376,7 @@ export function createMainTools(deps: ToolsDeps) {
           for (let at: THREE.Mesh | null = mesh; at; at = parentOf(at, objects)) if (at.userData.bakeOriginals === true && at.userData.hidden === true) return true;
           return false;
         };
-        const within = roots.length === 1 ? roots : reuse ? [shared!] : members, held = sdfAssemblies(objects.filter(isSDF), objects);
+        const held = sdfAssemblies(objects.filter(isSDF), objects);
         for (const mesh of withDescendants(within, objects)) if (!mesh.visible && isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'
           && !held.has(mesh) && !putBy(mesh) && meets(mesh)) blockers.push({ mesh, holder: holding(within, mesh), seen: false });
       }

@@ -13,7 +13,7 @@ export const { isSDF, sdfSeed, normalizeSDF, sdfJobObjects } = await load('sdf')
 const { isGridShape, isCage } = await load('grid-shape');
 const { cageBounds } = await load('cage-volumes');
 const { sdfAssemblies } = await load('sdf-scope');
-const { isObjectHidden, applyObjectVisibility } = await load('object-visibility');
+const { isObjectHidden, applyObjectVisibility, cageFormless, formsComingSaid } = await load('object-visibility');
 export const { withDescendants, parentOf, reparent } = await load('hierarchy');
 const { sourceGeometry } = await load('modifiers');
 const { primitiveBounds } = await load('sdf-primitives');
@@ -65,7 +65,7 @@ export function page(objects, { slice = true, eye = [0, 0, 10] } = {}) {
   const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, .1, 100);
   camera.position.set(...eye); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const viewport = { width: 800, height: 600 };
-  const dependencies = { THREE, wasm, ...sliceModule, objects, isSDF, isGridShape, isCage, cageBounds, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, applyObjectVisibility, withDescendants, parentOf, reparent,
+  const dependencies = { THREE, wasm, ...sliceModule, objects, isSDF, isGridShape, isCage, cageBounds, cageFormless, formsComingSaid, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, applyObjectVisibility, withDescendants, parentOf, reparent,
     sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutBoxReaches, cutSolidReaches, configureAffineBounds, bendTargets, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
     objectNumbers: Object.fromEntries(OBJECT_KINDS.map(kind => [kind, 0])),
     setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },

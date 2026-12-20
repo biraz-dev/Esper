@@ -1,0 +1,278 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { load } from './load-typescript.mjs';
+import { page, sphere, group, sliceModule } from './slice-kit.mjs';
+import { enlarged } from './slice-export-kit.mjs';
+import { bakery, formAt } from './bake-kit.mjs';
+
+// A Cage meets the Slice release's rules (docs/cage-in-esper.md; the release: docs/slice-pieces-apart.md). A Cage takes
+// no part until its grid has come (cage-volumes.ts), and the release added refusals that count hidden shapes: a cut or
+// Slice that would reach a shape not on show, a bake that would hide a cutter cutting a shape left out, and the fillet a
+// bake may grow with a neighbour. A Cage on show whose form is still being made is not hidden, and is never said to be,
+// nor is anyone told to show it. The pick: say plainly that its form is still being made, and do nothing, where a
+// command acts at once on a press (the cut tools and the Slice command): what such a cut would reach of it nobody can
+// tell until its grid has come, and holding the press until then would land the cut on a scene the owner may have
+// changed meanwhile. A moment later the same cut works. The commands that wait for the Cages' grids already (Export STL,
+// Mesh Master, the Hollower and Bake SDF) go on waiting: after the wait, a Cage left without a form is one whose form
+// could not be made, which takes no part, is left out and said so ("A Cage was left out: its form could not be made"),
+// and stops nothing, for it has no form to keep a cut in nor a fillet to grow. A Cage whose eye is closed is hidden as
+// any shape is; one whose grid has never been made has no box yet, so a bake's cutter may cut it: said as "may".
+//
+// Wrong cures tried, each failing a test here: the words alone changed, the cut and the bake still refused ("which is
+// still being made" for a Cage whose form could not be made); every Cage with no grid stopping a cut, those whose form
+// could not be made and those hidden by their eye included (a cut is then refused for good); only a Cage selected, or
+// only with nothing selected, stopping it (a Cage beneath the one shape cut is cut once it comes, unseen); a Cage whose
+// form could not be made left out of the bake's cuts but named in its fillet note; every Cage left out of the bake's
+// rules, made ones and hidden ones too (a cut a hidden cutter would have made, lost unsaid).
+const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
+const { cageLab } = await import('../src/generated/cage-scripts.js');
+const { createCageBuilder } = await load('cage-build');
+const { cageForm } = await load('cage-forms');
+const { newCageMesh } = await load('cage-record');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageWaiting } = await load('cage-volumes');
+const { applyObjectVisibility, isObjectVisible, isolateSelection, isolateRefusal } = await load('object-visibility');
+const { captureSceneObjects, restoreSceneObject } = await load('scene-state');
+const { encodeProject, decodeProject } = await load('project');
+const { createLocatorGeometry, isLocator } = await load('locator');
+const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
+
+/** The cage helper: never answering (each Cage's form still being made), refusing every cage (as the engine refuses one
+ * that would fold over: kept for good), or making them. */
+const makers = {
+  coming: { build: () => new Promise(() => {}) },
+  refusing: { build: () => { throw new Error('This cell would fold over.'); } },
+  making: builder,
+};
+/** Each Cage's grid forgotten, and made from now on by `maker`. */
+const helper = maker => { clearCageGrids(); setCageGridMaker(makers[maker]); };
+/** A Rounded box Cage named `name` at `at`, Blend 0, its own eye open unless `hidden`. */
+function cage(name, at = [0, 0, 0], { hidden = false, parent = null } = {}) {
+  const mesh = newCageMesh(cageForm('box'), new THREE.MeshMatcapMaterial(), 'white');
+  mesh.userData.parentId = parent?.uuid ?? null; mesh.userData.sdf.blend = 0;
+  if (hidden) mesh.userData.hidden = true;
+  mesh.name = name; mesh.position.fromArray(at); mesh.updateMatrixWorld();
+  return mesh;
+}
+const said = reports => reports.join('\n');
+/** A Line straight down through Ball, a little right of its middle, or `across` from one point to another (`slice`: with
+ * Slice on), what it said, and how many objects it made. */
+function cutDown(objects, { slice = false, selected = [], across = [[.1, 2], [.1, -2]] } = {}) {
+  applyObjectVisibility(objects);
+  const tools = page(objects, { slice }), count = objects.length;
+  tools.selection.select(selected);
+  tools.cut(tools.pixel(...across[0]), tools.pixel(...across[1]));
+  return { line: tools.reports.at(-1), made: objects.length - count, all: said(tools.reports) };
+}
+
+test('a cut or Slice where a Cage\'s form is still being made says so and does nothing; never that it is hidden', async () => {
+  const wrong = [];
+  for (const slice of [false, true]) {
+    const refused = `${slice ? 'Slice · Not sliced' : 'Line cut · Not cut'}: Cage 1's form is still being made · ${slice ? 'Slice' : 'Cut'} again in a moment`;
+    const scenes = {
+      // Nothing selected: the cut takes what it reaches of all that is shown, and what it would reach of the Cage
+      // nobody can tell.
+      'nothing selected, the Cage beside Ball': () => { const ball = sphere(0, 'Ball'); return { objects: [ball, cage('Cage 1', [2.5, 0, 0])] }; },
+      // Selected, with Ball: the cut is the selection's.
+      'the Cage selected with Ball': () => { const ball = sphere(0, 'Ball'), c = cage('Cage 1', [2.5, 0, 0]); return { objects: [ball, c], selected: [ball, c] }; },
+      // Ball alone selected, the Cage beneath it: Ball's cutter goes beneath Ball, and would cut the Cage once it comes.
+      'the Cage beneath Ball, Ball selected': () => { const ball = sphere(0, 'Ball'); return { objects: [ball, cage('Cage 1', [.5, 0, 0], { parent: ball })], selected: [ball] }; },
+      // Ball in Pot with the Cage, and Far beside Pot, selected, a Line across both: Pot is taken whole into the new
+      // group with the cutter, the Cage with it, not selected.
+      'the Cage in a group taken whole': () => {
+        const ball = sphere(0, 'Ball'), far = sphere(2.4, 'Far', .6), c = cage('Cage 1', [.5, 0, 0]);
+        return { objects: [group('Pot', [ball, c]), ball, c, far], selected: [ball, far], across: [[-3, .1], [4, .1]] };
+      },
+    };
+    helper('coming');
+    for (const [name, make] of Object.entries(scenes)) {
+      const { objects, selected = [], across } = make(), done = cutDown(objects, { slice, selected, across });
+      if (done.line !== refused || done.made !== 0 || /hidden|Show/.test(done.all)) wrong.push(`${slice ? 'Slice' : 'cut'}, ${name}: ${done.all} (${done.made} made)`);
+    }
+    // The Cage not where the cutter will cut, Ball alone selected: the cut is Ball's, and goes ahead.
+    {
+      const ball = sphere(0, 'Ball'), done = cutDown([ball, cage('Cage 1', [2.5, 0, 0])], { slice, selected: [ball] });
+      if (!done.made || /Cage 1|hidden|Show/.test(done.all)) wrong.push(`${slice ? 'Slice' : 'cut'}, the Cage away from Ball's cut: ${done.all}`);
+    }
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+test('a Cage whose form could not be made, or whose eye is closed, takes no part in a cut, and stops none', async () => {
+  const wrong = [];
+  for (const slice of [false, true]) {
+    for (const [how, setUp] of [['could not be made', async objects => { helper('refusing'); await cagesSettled(objects); }], ['hidden', async () => { helper('coming'); }]]) {
+      const ball = sphere(0, 'Ball'), c = cage('Cage 1', [.5, 0, 0], { hidden: how === 'hidden' });
+      const objects = [ball, c];
+      await setUp(objects);
+      const done = cutDown(objects, { slice });
+      if (!done.made || /Cage 1|Show/.test(done.all)) wrong.push(`${slice ? 'Slice' : 'cut'}, a Cage whose form ${how}: ${done.all}`);
+    }
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+test('the Slice command says plainly that a Cage\'s form is still being made, or could not be made: never that it is hidden', async () => {
+  const { sliceRefusal, sliceLeftOut } = sliceModule;
+  const cutter = () => { const mesh = sphere(.5, 'Cutter', .5); mesh.userData.sdf.operation = 'subtract'; return mesh; };
+  helper('coming');
+  {
+    const ball = sphere(0, 'Ball'), c = cage('Cage 1', [2.5, 0, 0]), cut = cutter(), objects = [ball, c, cut];
+    const again = 'Cage 1\'s form is still being made · Slice again in a moment';
+    assert.equal(sliceRefusal([ball, c], objects), again, 'the Cage as the cutter');
+    assert.equal(sliceRefusal([c, cut], objects), again, 'the Cage the shape sliced');
+    assert.equal(sliceRefusal([ball, c, cut], objects), again, 'the Cage among the shapes sliced');
+    assert.equal(sliceRefusal([cut], objects), again, 'the cutter alone, which slices every other shape');
+    assert.ok(cageWaiting(c));
+  }
+  helper('refusing');
+  {
+    const ball = sphere(0, 'Ball'), c = cage('Cage 1', [2.5, 0, 0]), cut = cutter(), objects = [ball, c, cut];
+    await cagesSettled(objects);
+    assert.equal(sliceRefusal([ball, c], objects), 'Cage 1\'s form could not be made, and a cutter with no form cuts nothing · Select another cutter last');
+    assert.equal(sliceRefusal([c, cut], objects), 'Cage 1\'s form could not be made, and a shape with no form takes no part');
+    assert.equal(sliceRefusal([ball, c, cut], objects), null);
+    assert.equal(sliceLeftOut([ball, c, cut], objects), 'Cage 1 was left out: its form could not be made');
+    assert.equal(sliceRefusal([cut], objects), null, 'the cutter alone: the Cage takes no part, as a hidden shape takes none');
+  }
+  // Its eye closed, a Cage is hidden as any shape is.
+  {
+    const c = cage('Cage 1', [2.5, 0, 0], { hidden: true }), cut = cutter(), objects = [c, cut];
+    assert.equal(sliceRefusal([c, cut], objects), 'Cage 1 is hidden, and hidden shapes take no part · Show it to slice it');
+  }
+});
+
+// Bake SDF's scenes, in millimetres: Ball, 100 mm across, Blend 0, at the middle.
+const SIZE = 40;
+function bakeScene(more = () => []) {
+  const ball = sphere(0, 'Ball', 1.25), objects = [ball];
+  enlarged(objects, SIZE);
+  ball.userData.sdf.blend = 0;
+  objects.push(...more(ball));
+  applyObjectVisibility(objects);
+  return { objects, ball };
+}
+/** A ball `radius` mm across at `x` mm, Blend 0, cutting (`operation`) or not. */
+function ballAt(name, x, radius, operation = 'union') {
+  const mesh = sphere(x / SIZE, name, radius / SIZE);
+  enlarged([mesh], SIZE); mesh.userData.sdf = { ...mesh.userData.sdf, blend: 0, operation };
+  return mesh;
+}
+
+test('a Cage whose form could not be made stops no bake and is in no fillet note: it is left out, and said', async () => {
+  helper('refusing');
+  // Keep, a ball set to Intersect, baked with Ball: hidden with it, it keeps nothing of a shape left out.
+  {
+    let keep;
+    const { objects, ball } = bakeScene(() => [keep = ballAt('Keep', 0, 44, 'intersect'), cage('Cage 1', [120, 0, 0])]), bakes = bakery(objects);
+    assert.deepEqual(await cagesSettled(objects), ['This cell would fold over.']);
+    assert.equal(bakes.refusal([ball, keep]), null, 'Bake SDF');
+    const opened = await bakes.collect([ball, keep], true).catch(error => ({ refused: error.message }));
+    assert.equal(opened.refused, undefined, 'the Hollower opens');
+    assert.equal(opened.note, 'A Cage was left out: its form could not be made (This cell would fold over.)');
+  }
+  // Knob, Blend 10 mm, beneath Ball: the baked form's Blend is 10 mm, and its fillet with a shape of Blend 0 beside Ball
+  // may grow. The Cage stands there, its form not made.
+  {
+    const { objects, ball } = bakeScene(knobbed), bakes = bakery(objects);
+    objects.push(cage('Cage 1', [55, 0, 0]));
+    await cagesSettled(objects);
+    const done = await bakes.bake([ball]);
+    assert.ok(done.line.startsWith('Bake SDF · Ball and Knob · baked'), done.line);
+  }
+});
+/** Knob, 32 mm across, Blend 10 mm, beneath Ball. */
+function knobbed(ball) {
+  const knob = ballAt('Knob', 4, 16);
+  knob.position.y = -52; knob.userData.sdf.blend = 10; knob.userData.parentId = ball.uuid; knob.updateMatrixWorld();
+  return [knob];
+}
+
+test('a Cage whose form has come is any shape to a bake: it may be cut by a cutter the bake hides, and may cut a shape left out', async () => {
+  helper('making');
+  // Dent, a ball 24 mm across set to Subtract, bites Ball's right side; baked with Ball, it is hidden with it.
+  const dented = more => bakeScene(() => [ballAt('Dent', 52, 12, 'subtract'), ...more()]);
+  {
+    const { objects, ball } = dented(() => [cage('Cage 1', [77, 0, 0])]);
+    await cagesSettled(objects);
+    const dent = objects.find(mesh => mesh.name === 'Dent');
+    // (Judged by boxes, as any grid shape is: "may".)
+    assert.equal(bakery(objects).refusal([ball, dent]), 'Nothing changed: Dent may also cut Cage 1, which is not in the bake · Select Cage 1 too, and bake again');
+    objects.at(-1).position.x = 200; objects.at(-1).updateMatrixWorld();
+    assert.equal(bakery(objects).refusal([ball, dent]), null, 'out of its reach');
+  }
+  // The Cage set to Subtract, baked with Ball; Far, 40 mm across, left out where the Cage reaches it.
+  {
+    const c = cage('Cage 1', [60, 0, 0]);
+    c.userData.sdf.operation = 'subtract';
+    const { objects, ball } = bakeScene(() => [c, ballAt('Far', 88, 20)]);
+    await cagesSettled(objects);
+    assert.equal(bakery(objects).refusal([ball, c]), 'Nothing changed: Cage 1 may also cut Far, which is not in the bake · Select Far too, and bake again');
+  }
+  // Hidden by its eye, its grid never made: its box is not known yet, so Dent may cut it, and it is said to be hidden.
+  {
+    helper('coming');
+    const { objects, ball } = dented(() => [cage('Cage 1', [77, 0, 0], { hidden: true })]);
+    const dent = objects.find(mesh => mesh.name === 'Dent');
+    assert.equal(bakery(objects).refusal([ball, dent]), 'Nothing changed: Dent may also cut Cage 1, which is hidden · Show Cage 1 and select it too, and bake again');
+  }
+});
+
+// Samples 3 mm apart over Ball and the Cage beneath it, off the grid's own steps; a sample this near the surface before is
+// not judged (the baked form lies within a fraction of a millimetre of the form it stands for).
+const SAMPLES = (() => {
+  const points = [];
+  for (let x = -60; x <= 90; x += 3) for (let y = -60; y <= 60; y += 3) for (let z = -60; z <= 60; z += 3) points.push(x + .37, y + .21, z + .13);
+  return Float32Array.from(points);
+})();
+const MARGIN = .5;
+
+test('Bake SDF of a shape with a Cage beneath it bakes the Cage too; its originals, the Cage among them, keep their mark and record through Undo and a project', async () => {
+  helper('making');
+  const { objects, ball } = bakeScene(ball => [cage('Cage 1', [55, 0, 0], { parent: ball })]), c = objects.at(-1), record = JSON.stringify(c.userData.cage);
+  await cagesSettled(objects);
+  const before = formAt(objects, SAMPLES);
+  const done = await bakery(objects).bake([ball]);
+  assert.ok(done.line.startsWith('Bake SDF · Ball and Cage 1 · baked · originals hidden in "Ball and Cage 1 · originals" (Undo restores) · '), done.line);
+  const after = formAt(objects, SAMPLES);
+  let lost = 0, added = 0, judged = 0;
+  for (let i = 0; i < before.length; i++) if (Math.abs(before[i]) > MARGIN) {
+    judged++;
+    if (before[i] < 0 && !(after[i] < 0)) lost++;
+    if (before[i] > 0 && after[i] < 0) added++;
+  }
+  assert.ok(judged > 80000 && lost === 0 && added === 0, `of ${judged} samples, ${lost} lost and ${added} added`);
+  assert.ok(done.group.userData.bakeOriginals === true && done.group.userData.hidden === true && c.userData.parentId === ball.uuid);
+  // Isolate refuses it, as any shape among a bake's hidden originals.
+  const refusal = `Not isolated: Cage 1 is in ${done.group.name}, a bake's hidden originals · Show it first`;
+  assert.equal(isolateRefusal([c], objects), refusal);
+  // Undo, and a project saved and opened: the originals keep their mark, the Cage its record, and a cut across the
+  // baked form goes ahead (a copy put by stops nothing), as before.
+  for (const mesh of objects) { mesh.material = new THREE.MeshMatcapMaterial(); if (isLocator(mesh) && !mesh.geometry.getAttribute('position')) mesh.geometry = createLocatorGeometry(); }
+  const state = rows => ({ objects: rows, selected: [], points: null, curvePoints: null, polygonPoints: null, editingPivot: null,
+    defaults: { activeShading: 'white', defaultWireframe: false, spawnScale: 1 } });
+  const text = encodeProject(state(captureSceneObjects(objects)));
+  assert.equal(text.split('"bakeOriginals":true').length, 2, 'the mark, said once');
+  for (const [how, rows] of [['Undo', captureSceneObjects(objects)], ['opened', decodeProject(text).scene.objects]]) {
+    const restored = rows.map(row => restoreSceneObject(row, new THREE.MeshMatcapMaterial()));
+    applyObjectVisibility(restored);
+    const group = restored.find(mesh => mesh.name === done.group.name), again = restored.find(mesh => mesh.name === 'Cage 1');
+    assert.ok(group.userData.bakeOriginals === true && JSON.stringify(again.userData.cage) === record, `${how}: the mark and the record`);
+    assert.equal(isolateRefusal([again], restored), refusal, how);
+    const tools = page(restored, { slice: false });
+    tools.cut(tools.pixel(-4, .5), tools.pixel(4, .5));
+    assert.match(tools.reports.at(-1), /^Line cut · Cutter added beneath Ball and Cage 1 · baked · /, how);
+  }
+});
+
+test('Isolate takes a Cage as any shape: one whose form is still being made shows once it comes', async () => {
+  helper('coming');
+  const ball = sphere(0, 'Ball'), c = cage('Cage 1', [2.5, 0, 0]), objects = [ball, c];
+  assert.equal(isolateRefusal([c], objects), null);
+  assert.ok(isolateSelection([c], objects) > 0 && ball.userData.isolatedOut === true && c.userData.isolatedOut !== true);
+  assert.ok(!isObjectVisible(c, objects), 'not yet: its form is still being made');
+  helper('making');
+  await cagesSettled(objects);
+  assert.ok(isObjectVisible(c, objects), 'shown once it has come');
+});

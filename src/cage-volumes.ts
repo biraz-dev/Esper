@@ -205,6 +205,14 @@ export const cageBuilt = (mesh: Mesh): CageBuilt | undefined => cageShown(mesh)?
 /** Whether `mesh` is a Cage with no grid to show: it takes no part yet (or, its grid not made, at all). */
 export const cageWaiting = (mesh: Mesh): boolean => isCage(mesh) && !cageShown(mesh);
 
+/** Why `mesh`'s grid could not be made, where the cage engine refused its record: kept for good, until the record
+ * changes. None while its grid is coming or has come, nor while it waits to be asked for again after the helper's
+ * trouble, which is no fault of the cage's. */
+export function cageFailure(mesh: Mesh): string | undefined {
+  const record = recordOf(mesh);
+  return record ? entries.get(cageKey(record))?.failure : undefined;
+}
+
 /** A Cage's extent in its own frame, in millimetres: the box of the surface it shows (empty while it has none). */
 export function cageBounds(mesh: Mesh): Box3 {
   const bounds = cageBuilt(mesh)?.bounds;

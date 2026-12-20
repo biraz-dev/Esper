@@ -1,5 +1,5 @@
 import type { Mesh } from 'three';
-import { cagesSettled, cageWaiting } from './cage-volumes';
+import { cageFailure, cagesSettled, cageWaiting } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { parentOf, withDescendants } from './hierarchy';
 
@@ -40,6 +40,22 @@ function eyeClosed(object: Mesh, objects: Mesh[]): boolean {
 export function cagesComing(objects: Mesh[]): Promise<string[]> | undefined {
   const cages = objects.filter(object => isCage(object) && !eyeClosed(object, objects));
   return cages.length ? cagesSettled(cages) : undefined;
+}
+
+/** A Cage on show with no form to show (cage-volumes.ts): 'coming' while its form is still being made (or is to be
+ * asked for again after the helper's trouble), 'failed' where it could not be made; '' for any other object, and for a
+ * Cage with an eye closed over it, which is hidden as any shape is. Such a Cage takes no part, but it is not hidden: it
+ * is never said to be, nor is anyone told to show it. (Its eye is looked at first: a hidden Cage's grid is not asked for.) */
+export function cageFormless(object: Mesh, objects: Mesh[]): '' | 'coming' | 'failed' {
+  if (!isCage(object) || eyeClosed(object, objects) || !cageWaiting(object)) return '';
+  return cageFailure(object) === undefined ? 'coming' : 'failed';
+}
+
+/** Cages whose forms are still being made (cageFormless), said by name: "Cage 1's form is still being made". */
+export function formsComingSaid(cages: readonly Mesh[]): string {
+  const names = cages.map(cage => cage.name);
+  return names.length === 1 ? `${names[0]}'s form is still being made`
+    : `the forms of ${names.slice(0, -1).join(', ')} and ${names.at(-1)} are still being made`;
 }
 
 /** What an export says of the Cages it left out (`reasons`, cagesComing's, one for each): nothing where none was. */
