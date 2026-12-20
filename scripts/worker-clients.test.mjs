@@ -454,8 +454,9 @@ for (const p of panels) {
   // once the form had come and 88,360 triangles had been meshed). Now the wait is a job of the panel's, which the
   // page's Escape leaves to the panel (main-arrange.ts) and the panel's close stops (its host's cancelBake): the scene
   // is let go at once, and nothing is meshed. Run as the page runs it: the panel's host is main-bake.ts's own
-  // (bake-kit.mjs), opened on Ball with a Cage beside it whose form never comes, and an Escape from the view goes to
-  // the page's own listener first (main.ts makes main-arrange.ts's before the panels), then to the panel's.
+  // (bake-kit.mjs), opened on Ball and a Cage beside it, both selected, whose form never comes (since stage 1c a panel
+  // waits only for the Cages that go into what it meshes), and an Escape from the view goes to the page's own listener
+  // first (main.ts makes main-arrange.ts's before the panels), then to the panel's.
   // Wrong cures this catches: Mesh Master's close stopping nothing (its host with no cancelBake); a job the page's
   // Escape takes (the wait stopped, but the panel stays open, its Escape taken, and holds the scene); the wait stopped,
   // but the selection meshed all the same.
@@ -468,7 +469,7 @@ for (const p of panels) {
       const cage = newCageMesh(cageForm('box'), new THREE.MeshMatcapMaterial(), 'white');
       cage.userData.parentId = null; cage.name = 'Cage 1'; cage.position.x = 150; cage.updateMatrixWorld();
       objects.push(cage); applyObjectVisibility(objects);
-      const bakes = bakery(objects), host = bakes.panels([ball])[p.name === 'hollower-panel' ? 'hollower' : 'meshMaster'];
+      const bakes = bakery(objects), host = bakes.panels([ball, cage])[p.name === 'hollower-panel' ? 'hollower' : 'meshMaster'];
       let meshed = 0;
       // (The page's Escape that stops the work under way, made before the panel's.)
       globalThis.window.addEventListener('keydown', event => bakes.escape(event));
