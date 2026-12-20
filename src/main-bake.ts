@@ -206,15 +206,17 @@ export function createBake(deps: BakeDeps) {
   // beneath it, beside a neighbour of Blend 0 touching the ball, had no fillet there in some fold orders (each fillet
   // takes the largest Blend folded so far: rust/src/sdf.rs) and has one of 10 mm after the bake. The rule stays, so
   // that the rest meets the baked form as it met the form; the bake's line says so (bakeLine). Only where it may: a
-  // neighbour shown and left out, of a smaller Blend than `blend` (the new object's), whose box grown by it meets the
-  // box of a baked shape of a smaller Blend too (as bakeSlice judges reach); not a piece it stays apart from.
+  // neighbour left out, of a smaller Blend than `blend` (the new object's), whose box grown by it meets the box of a
+  // baked shape of a smaller Blend too (as bakeSlice judges reach); not a piece it stays apart from. One hidden by its
+  // owner or isolated out of view counts, as cutsTaken counts such a shape (the fourth round's check: shown again after
+  // the bake, it met the grown fillet, unsaid); not one in a bake's hidden originals, a copy put by (putBy).
   function filletsGrown(sources: readonly ModelMesh[], stowed: ReadonlySet<THREE.Mesh>, blend: number, slice: BakeSlice | null): ModelMesh[] {
     const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
     const adds = (model: THREE.Mesh) => normalizeSDF(model.userData.sdf).operation === 'union' && !held.has(model);
     const below = (model: THREE.Mesh) => normalizeSDF(model.userData.sdf).blend < blend;
     const low = sources.filter(model => adds(model) && below(model)).map(model => worldBounds(model));
     if (!low.length) return [];
-    return models.filter(model => adds(model) && below(model) && !stowed.has(model) && !sources.includes(model) && !isObjectHidden(model, objects)
+    return models.filter(model => adds(model) && below(model) && !stowed.has(model) && !sources.includes(model) && !putBy(model)
       && !slice?.still.has(model) && low.some(box => worldBounds(model).expandByScalar(blend).intersectsBox(box)));
   }
   function bakeSubject(hiding = true): BakeSubject {
@@ -250,6 +252,15 @@ export function createBake(deps: BakeDeps) {
       return some.length ? [`${every(some)}, which ${some.length === 1 ? 'is' : 'are'} ${why}`] : [];
     });
     return `${listed(cutters)} ${may ? 'may also cut' : `also cut${cutters.length === 1 ? 's' : ''}`} ${said.map((part, i) => i && i === said.length - 1 ? `and ${part}` : part).join(', ')}`;
+  };
+  // The neighbours whose fillet may grow (filletsGrown), each hidden or isolated out of view said to be so, as takenSaid
+  // says them: "Its fillet with N, which is hidden".
+  const filletsSaid = (grows: readonly THREE.Mesh[]) => {
+    const said = ['', 'hidden', 'isolated out of view'].flatMap(why => {
+      const some = grows.filter(mesh => unseen(mesh) === why);
+      return some.length ? [`${listed(some)}${why && `, which ${some.length === 1 ? 'is' : 'are'} ${why}`}`] : [];
+    });
+    return `Its fillet${grows.length === 1 ? '' : 's'} with ${said.join(', and with ')}${grows.some(unseen) ? ',' : ''}`;
   };
   // (Shown, one is in a bake of everything shown; else it is to be selected too.)
   const takenFix = ({ shapes }: CutsTaken) => {
@@ -472,7 +483,7 @@ export function createBake(deps: BakeDeps) {
     const held = subject.held, cut = `cut${cutters.length === 1 ? 's' : ''} it`;
     const first = [
       subject.slice?.apart.length ? `Not kept apart from ${listed(subject.slice.apart)}: they blend where they meet` : '',
-      subject.grows.length ? `Its fillet${subject.grows.length === 1 ? '' : 's'} with ${listed(subject.grows)} may grow: the baked form has one Blend, ${formatLength(normalizeSDF(mesh.userData.sdf).blend)}` : '',
+      subject.grows.length ? `${filletsSaid(subject.grows)} may grow: the baked form has one Blend, ${formatLength(normalizeSDF(mesh.userData.sdf).blend)}` : '',
       // (A mesh was cut by nothing: the SDF made of it is.)
       bakedIn.length ? `Cut${bakedIn.length === 1 ? '' : 's'} of ${listed(bakedIn)} baked in` : '',
       cutters.length ? `${listed(cutters)} ${subject.sources.length ? `still ${cut}` : `${cut} now`}` : '',

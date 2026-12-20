@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { load } from './load-typescript.mjs';
-import { page, sphere } from './slice-kit.mjs';
+import { group, page, sphere } from './slice-kit.mjs';
 import { enlarged } from './slice-export-kit.mjs';
 import { bakery, formAt } from './bake-kit.mjs';
 
@@ -11,12 +11,17 @@ import { bakery, formAt } from './bake-kit.mjs';
 // that touches the ball, had no fillet there in some fold orders (shapes fold in the order of their ids, each fillet
 // taking the largest Blend folded so far), and has one of 10 mm after the bake (2,810 samples of 103,761 added). The rule
 // stays; the bake's line says so, first: "Its fillet with N may grow: the baked form has one Blend, 10 mm". Only where
-// it may: a neighbour shown, left out, of a smaller Blend than the baked form's, whose box grown by that Blend meets the
-// box of a baked shape of a smaller Blend; and not a piece of a Slice the baked form stays apart from.
+// it may: a neighbour left out, of a smaller Blend than the baked form's, whose box grown by that Blend meets the box
+// of a baked shape of a smaller Blend; and not a piece of a Slice the baked form stays apart from. A neighbour hidden
+// by its owner, or isolated out of view, counts, and is said to be so (the fourth round's check: shown again after the
+// bake, it met the grown fillet, unsaid, as the bake's refusal counts such a shape); one in a bake's hidden originals,
+// a copy put by, takes no part.
 //
 // Wrong cures tried, each failing a test: no words (as before); the words wherever the Blends differ, near or not; any
 // neighbour near the baked form, whatever the Blend of what it meets; a piece the baked form stays apart from named;
-// the neighbour's box not grown by the Blend (one 5 mm clear, whose fillet grows, not named); a hidden neighbour named.
+// the neighbour's box not grown by the Blend (one 5 mm clear, whose fillet grows, not named); a hidden neighbour left
+// out (as before), or named without saying it is hidden; one isolated out of view left out; one in a bake's hidden
+// originals named.
 const { applyObjectVisibility, setObjectsHidden } = await load('object-visibility');
 
 const id = n => `${n}0000000-0000-4000-8000-000000000000`;
@@ -91,7 +96,7 @@ test('a piece of a Slice the baked form stays apart from is not named: it has no
   assert.ok(done.line.startsWith('Bake SDF · Ball and Knob · baked'), done.line);
 });
 
-test('a neighbour within the baked Blend is named though its box is apart from the ball\'s; one hidden by its owner is not', async () => {
+test('a neighbour within the baked Blend is named though its box is apart from the ball\'s', async () => {
   // N 5 mm clear of Ball: their boxes do not meet, but the baked Blend of 10 mm reaches across, and the fillet grows.
   const near = scene({ nAt: [(50 + 5 + 36) / 40, 0] }), before = formAt(near.objects, RING);
   const done = await bakery(near.objects).bake([near.ball]);
@@ -101,9 +106,36 @@ test('a neighbour within the baked Blend is named though its box is apart from t
   let added = 0;
   for (let i = 0; i < before.length; i++) if (before[i] > .5 && after[i] < 0) added++;
   assert.ok(added > 0, `the fillet grows: ${added} samples added`);
-  // N touching Ball but hidden takes no part, and is not named.
-  const hidden = scene();
+});
+
+test('a neighbour hidden at the bake, or isolated out of view, is named and said to be so: shown again, it meets the grown fillet', async () => {
+  // The fourth round's check: N hidden by its owner at the bake and shown afterwards gained 710 of 26,691 samples near
+  // it, as many as when it stays shown and is named; the bake said nothing of it.
+  const hidden = scene(), before = formAt(hidden.objects, RING);
   setObjectsHidden([hidden.n], true); applyObjectVisibility(hidden.objects);
-  const line = (await bakery(hidden.objects).bake([hidden.ball])).line;
-  assert.ok(line.startsWith('Bake SDF · Ball and Knob · baked'), line);
+  const done = await bakery(hidden.objects).bake([hidden.ball]);
+  assert.ok(done.line.startsWith('Its fillet with N, which is hidden, may grow: the baked form has one Blend, 10 mm · Bake SDF · Ball and Knob · baked'), done.line);
+  done.mesh.uuid = id(9);
+  setObjectsHidden([hidden.n], false); applyObjectVisibility(hidden.objects);
+  const after = formAt(hidden.objects, RING);
+  let added = 0;
+  for (let i = 0; i < before.length; i++) if (before[i] > .5 && after[i] < 0) added++;
+  assert.ok(added > 100, `shown again, its fillet has grown: ${added} samples added`);
+  // Isolated out of view: the same, said so.
+  const isolated = scene();
+  isolated.n.userData.isolatedOut = true; applyObjectVisibility(isolated.objects);
+  const line = (await bakery(isolated.objects).bake([isolated.ball])).line;
+  assert.ok(line.startsWith('Its fillet with N, which is isolated out of view, may grow: the baked form has one Blend, 10 mm · Bake SDF · '), line);
+  // One shown and one hidden, each as it stands: M, as N but on Ball's other side, hidden.
+  const two = scene(), m = sphere(-2.1, 'M', .9);
+  enlarged([m], 40); m.userData.sdf.blend = 0; two.objects.push(m);
+  setObjectsHidden([m], true); applyObjectVisibility(two.objects);
+  const both = (await bakery(two.objects).bake([two.ball])).line;
+  assert.ok(both.startsWith('Its fillets with N, and with M, which is hidden, may grow: the baked form has one Blend, 10 mm · Bake SDF · '), both);
+  // In a bake's hidden originals N is a copy put by, which takes no part: not named.
+  const putBy = scene(), originals = group('N · originals', [putBy.n]);
+  originals.userData.bakeOriginals = true; putBy.objects.push(originals);
+  setObjectsHidden([originals], true); applyObjectVisibility(putBy.objects);
+  const kept = (await bakery(putBy.objects).bake([putBy.ball])).line;
+  assert.ok(kept.startsWith('Bake SDF · Ball and Knob · baked'), kept);
 });
