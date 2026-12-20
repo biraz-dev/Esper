@@ -13,8 +13,8 @@ import { isLocator } from './locator';
 import { sourceGeometry } from './modifiers';
 import { isModifier } from './modifier-objects';
 import { cageFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, formsAwaited, formsComingSaid, formsComingWhen, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
-import { cageBounds, cagesSettled, cageTroubled } from './cage-volumes';
-import { isCage } from './grid-shape';
+import { cageBounds, cageBuilt, cagesSettled, cageTroubled } from './cage-volumes';
+import { isCage, isGridShape } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
 import { exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
 import { panelRefusal } from './panel-refusal';
@@ -68,8 +68,9 @@ export function createBake(deps: BakeDeps) {
   // nothing, and starts from what Export STL writes: a selected shape alone.
   // `label`: what it meshes, as the Scene list names it (`written`, less
   // nulls and modifiers). `sources`: the SDFs its mesh is made
-  // of. `held`: the finest detail a To SDF object among them holds, in scene
-  // units (one scaled unevenly: as fine as keeps the count of its voxels).
+  // of. `held`: the finest detail a To SDF object or a Cage among them holds,
+  // in scene units (one scaled unevenly: as fine as keeps the count of its
+  // voxels).
   // `walled`: some of them are hollowed already (a Shell, a wall of their own).
   // `blend`: the largest blend among its solids. A group meets what is around
   // it with that (its neighbours, and the cutters that cut it:
@@ -240,9 +241,11 @@ export function createBake(deps: BakeDeps) {
     const label = selected.length ? listed(written) : 'The scene';
     const sources = exportSDFSources(written, objects, isSDF), stowed = new Set(withDescendants(form, objects));
     let held: BakeSubject['held'] = null;
-    for (const mesh of sources) if (mesh.userData.kind === 'sdf-volume') {
+    // (A converted mesh holds its voxels, and a Cage its grid's step, at its Detail: cage-volumes.ts.)
+    for (const mesh of sources) if (isGridShape(mesh)) {
+      const step = isCage(mesh) ? cageBuilt(mesh)?.voxel ?? 0 : normalizeVolumeSettings(mesh.userData.volume).voxelSize;
       mesh.updateWorldMatrix(true, false);
-      const voxel = normalizeVolumeSettings(mesh.userData.volume).voxelSize * Math.cbrt(Math.abs(mesh.matrixWorld.determinant()));
+      const voxel = step * Math.cbrt(Math.abs(mesh.matrixWorld.determinant()));
       if (voxel > 0 && !(held && held.voxel <= voxel)) held = { voxel, name: mesh.name };
     }
     const blend = Math.max(0, ...sources.map(mesh => normalizeSDF(mesh.userData.sdf)).filter((sdf, i) => sdf.operation === 'union' && !cutting.has(sources[i])).map(sdf => sdf.blend));

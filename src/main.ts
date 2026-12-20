@@ -86,9 +86,10 @@ import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
 import { createCageClient } from './cage-client';
-import { cageBounds, isCagePreviewKey, setCageGridMaker } from './cage-volumes';
+import { cageBounds, isCagePreviewKey, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
+import { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } from './volume-quality';
 import { openedCage } from './cage-file';
-import { newCageMesh, type CageRecord } from './cage-record';
+import { cageDetailOf, newCageMesh, setCageDetail, type CageRecord } from './cage-record';
 import type { createCageHandles } from './cage-handles';
 import { cageForm, type CageFormName } from './cage-forms';
 import { createGeometryResources } from './geometry-resources';
@@ -571,11 +572,27 @@ async function main() {
   // first Cage asks for its grid: as each comes, the scene is meshed and drawn
   // again with it; one that could not be made is said, and so is trouble in the
   // helper, after which the Cage tries again (cage-volumes.ts).
-  setCageGridMaker(createCageClient(bytes), (failure, again) => {
+  // A level chosen in the Inspector whose grid could not be made is put back (cage-volumes.ts): taken back as if never
+  // chosen where the choice is still the last step, otherwise as an edit of its own (or within one under way); and said
+  // under Detail. A helper grown too large is replaced while no Cage is at Extra fine (cage-requests.ts).
+  const putCageDetailBack: CageDetailPutBack = ({ mesh, from, to, why, token }) => {
+    const live = objects.find(object => object.uuid === mesh.uuid);
+    if (!live || !isCage(live) || cageDetailOf(live).id !== to || !history) return;
+    if (!(typeof token === 'number' && !history.editing && history.mark() === token + 1 && history.rollback(token))) {
+      const open = history.editing;
+      if (!open) history.begin();
+      setCageDetail(live, from);
+      if (!open) commitEdit();
+    }
+    syncActions(); modifiers.update(); invalidate();
+    objectOptions?.sayCageDetail([mesh.uuid], cageDetailPutBackSaid(to, from, why));
+  };
+  const finest = CAGE_DETAIL_LEVELS[CAGE_DETAIL_LEVELS.length - 1].id;
+  setCageGridMaker(createCageClient(bytes, undefined, () => !objects.some(object => isCage(object) && cageDetailOf(object).id === finest)), (failure, again) => {
     if (failure) report(again ? `Cage · The cage helper could not make its form just now, so it takes no part until it tries again: ${failure}`
       : `Cage · Its form could not be made, so it takes no part: ${failure}`);
     modifiers.update(); invalidate();
-  });
+  }, putCageDetailBack);
   // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)
   const sizedTo = (made: THREE.BufferGeometry, across: number) => {
     made.computeBoundingBox(); const size = made.boundingBox!.getSize(new THREE.Vector3()), scale = across / Math.max(size.x, size.y, size.z);

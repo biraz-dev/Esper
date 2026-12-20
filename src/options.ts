@@ -4,7 +4,7 @@ import { DEFAULT_FIELD } from './field';
 import { DEFAULT_SCATTER, scatterStatus } from './scatter';
 import type { VolumeMetrics } from './volume-types';
 import { sourceGeometry } from './modifiers';
-import { VOLUME_DETAIL_PRESETS, volumeDetailExportNote, volumeDetailId, volumeDetailRefusal, volumeDetailSettings, volumeQualityRatio } from './volume-quality';
+import { CAGE_DETAIL_LEVELS, VOLUME_DETAIL_PRESETS, volumeDetailExportNote, volumeDetailId, volumeDetailRefusal, volumeDetailSettings, volumeQualityRatio } from './volume-quality';
 import { PRIMITIVE_FIELDS, primitiveParameters, type PrimitiveField, type SDFShape } from './sdf-primitives';
 import { DEFAULT_SDF_MESHING, NEW_SDF } from './sdf';
 import type { ArrayCost } from './array-geometry';
@@ -48,6 +48,9 @@ type Options = {
   /** Points on surface (cage-handles.ts): a Cage's points shown on its surface (the default), or as its control cage.
    * A way of viewing, the same for every Cage: neither undone nor saved. */
   cagePointsOnSurface?: { get: () => boolean; set: (on: boolean) => void };
+  /** A Cage's Detail as the Inspector shows it (cage-detail.ts), for the Cages selected: their level ('mixed' where they
+   * differ), whether the list waits for their forms, its hint and its note; and why a level would be refused. */
+  cageDetail?: { shown: (cages: Mesh[]) => { value: string; waits: boolean; hint: string; note?: string }; refusal: (cages: Mesh[], id: string) => string | undefined };
 };
 
 // Selection-specific modeling parameters, separate from object transforms.
@@ -164,6 +167,9 @@ export function createOptions(options: Options) {
         </div>
         <div id="cage-options" class="option-fields" hidden>
           <h3>Cage</h3>
+          <label title="How fine the Cage's grid is: finer holds smaller detail and thinner Shell walls, and takes longer to make and more memory. Balanced is the fineness every Cage had before.">Detail <select id="cage-detail" aria-label="Cage detail">${CAGE_DETAIL_LEVELS.map(level => `<option value="${level.id}">${level.label}</option>`).join('')}<option value="mixed" disabled>Mixed</option></select></label>
+          <small id="cage-detail-hint" aria-live="polite"></small>
+          <small id="cage-detail-note" aria-live="polite" hidden></small>
           <label title="Softens where the cage's own branches meet, as Blend softens where shapes meet. 0 keeps a hard edge.">Junction blend <input id="cage-junction-blend" type="number" min="0" max="${CAGE_BLEND_LIMIT * CAGE_MM_PER_UNIT}" step="any" data-quantity="length" aria-label="Cage junction blend"></label>
           <label class="check" title="Shows the cage's points on its surface, where they are easiest to reach. Off, the control cage around the form, which reaches points buried inside it. A way of viewing: neither undone nor saved."><input id="cage-points-on-surface" type="checkbox" checked aria-label="Cage points on surface"> Points on surface</label>
         </div>
@@ -411,6 +417,25 @@ export function createOptions(options: Options) {
     options.onEnd(); sync();
   };
   junctionBlend.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); junctionBlend.blur(); } };
+  // A Cage's Detail (volume-quality.ts CAGE_DETAIL_LEVELS), on every Cage selected, one Undo step for all. A level too
+  // fine for one of them is refused beforehand, naming it where several are selected, and none changes; the list waits
+  // while a Cage's form at its level is still to come. Words said under it (a refusal, or a level that could not be made
+  // and was put back: sayCageDetail) stay while one of the Cages they speak of stays selected.
+  const cageDetail = panel.querySelector<HTMLSelectElement>('#cage-detail')!;
+  const cageDetailHint = panel.querySelector<HTMLElement>('#cage-detail-hint')!, cageDetailNote = panel.querySelector<HTMLElement>('#cage-detail-note')!;
+  let cageDetailSaid: { ids: string[]; words: string } | null = null;
+  cageDetail.onchange = () => {
+    const targets = cageTargets(), index = CAGE_DETAIL_LEVELS.findIndex(level => level.id === cageDetail.value);
+    if (options.isBusy() || !targets.length || index < 0 || !options.cageDetail || options.cageDetail.shown(targets).waits) { sync(); return; }
+    const why = options.cageDetail.refusal(targets, cageDetail.value);
+    cageDetailSaid = why ? { ids: targets.map(object => object.uuid), words: why } : null;
+    if (!why) {
+      options.onStart();
+      for (const object of targets) options.onChange(object, { cageDetail: index });
+      options.onEnd();
+    }
+    sync();
+  };
   pointsOnSurface.onchange = () => { options.cagePointsOnSurface?.set(pointsOnSurface.checked); sync(); };
   sdfSlider.onblur = finishBlend;
   // Hard edge: a cutter set to Intersect keeps what is inside it with no
@@ -619,6 +644,14 @@ export function createOptions(options: Options) {
     // (Asked of the Cage's points only while a Cage is selected: hidden, the tick shows nothing.)
     if (cages.length) setProperty(pointsOnSurface, 'checked', options.cagePointsOnSurface?.get() ?? true);
     setProperty(pointsOnSurface, 'disabled', !cages.length || !options.cagePointsOnSurface);
+    const detailShown = cages.length ? options.cageDetail?.shown(cages) : undefined;
+    setProperty(cageDetail, 'disabled', options.isBusy() || !detailShown || detailShown.waits);
+    if (detailShown) setValue(cageDetail, detailShown.value);
+    setText(cageDetailHint, detailShown?.hint ?? '');
+    if (cageDetailSaid && !cages.some(object => cageDetailSaid!.ids.includes(object.uuid))) cageDetailSaid = null;
+    const cageNote = cageDetailSaid?.words ?? detailShown?.note;
+    setProperty(cageDetailNote, 'hidden', !cageNote);
+    if (cageNote) setText(cageDetailNote, cageNote);
     if (cages.length && document.activeElement !== junctionBlend) {
       const mixed = cages.some(object => junctionOf(object) !== junction);
       setValue(junctionBlend, mixed || !Number.isFinite(junction) ? '' : String(junction));
@@ -775,6 +808,8 @@ export function createOptions(options: Options) {
   sync();
   document.querySelector('#view-quality')?.append(panel.querySelector('#sdf-mesher')!);
   return { element: panel, sync,
+    /** Says `words` under a Cage's Detail while one of the Cages `ids` stays selected. */
+    sayCageDetail(ids: string[], words: string) { cageDetailSaid = { ids, words }; sync(); },
     /** Whether a slider that changes shapes (Blend) is being dragged. */
     get sliding() { return blending; } };
 }

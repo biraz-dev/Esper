@@ -334,6 +334,8 @@ test('a greyed scene command says what would make it ready, in the words it uses
 const { exportObjects, exportSDFSources } = await load('export-selection');
 const { sdfAssemblies, sdfShells } = await load('sdf-scope');
 const { normalizeVolumeSettings } = await load('volume-types');
+const { isGridShape, isCage } = await load('grid-shape');
+const { cageBuilt } = await load('cage-volumes');
 const shellSelectionJS = between('  function shellSelection():', '  function shellCommand() {', 'main-arrange.ts');
 const bakeSubjectJS = between('  const listed = (meshes', '  // Mesh Master (mesh-master-panel.ts)', 'main-bake.ts');
 // Shell, run as it is: the objects it puts in its new group, or why it refuses.
@@ -359,7 +361,7 @@ test('Shell with nothing selected leaves out what Bake SDF leaves out: the mood 
   const shelled = (selected, objects = scene) => shellRun(selected, objects);
   // Bake SDF, run as it is: the form it stands in for.
   const baked = (selected, objects = scene) => ran(bakeSubjectJS, 'bakeSubject', { getSelected: () => selected, objects, exportObjects, exportSDFSources, isLocator, isModifier,
-    shellForm, isObjectHidden, withDescendants, isSDF, normalizeSDF, normalizeVolumeSettings, sdfAssemblies, sdfShells, rootCutters: () => [] })().form.map(object => object.name);
+    shellForm, isObjectHidden, withDescendants, isSDF, normalizeSDF, normalizeVolumeSettings, isGridShape, isCage, cageBuilt, sdfAssemblies, sdfShells, rootCutters: () => [] })().form.map(object => object.name);
   assert.deepEqual(baked([]), ['Vase', 'Folder']);
   assert.deepEqual(shelled([]), baked([]), 'the board, the cuts and the empty groups stay out of the Shell');
   // A shown group whose shapes are all hidden holds nothing to hollow, as it holds nothing to bake: Shell says they are hidden.

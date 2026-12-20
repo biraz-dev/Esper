@@ -644,7 +644,9 @@ test('Bake SDF of a shape with a Cage beneath it bakes the Cage too; its origina
   await cagesSettled(objects);
   const before = formAt(objects, SAMPLES);
   const done = await bakery(objects).bake([ball]);
-  assert.ok(done.line.startsWith('Bake SDF · Ball and Cage 1 · baked · originals hidden in "Ball and Cage 1 · originals" (Undo restores) · '), done.line);
+  // (The bake takes in the Cage's grid step, as it takes in a converted mesh's voxels, main-bake.ts: the form too large
+  // for that step, the bake is lowered as far as it must be, and its line says so, naming the Cage.)
+  assert.match(done.line, /^Detail lowered to voxels of [\d.]+ mm \(Cage 1 holds 0\.399 mm\) · Bake SDF · Ball and Cage 1 · baked · originals hidden in "Ball and Cage 1 · originals" \(Undo restores\) · /);
   const after = formAt(objects, SAMPLES);
   let lost = 0, added = 0, judged = 0;
   for (let i = 0; i < before.length; i++) if (Math.abs(before[i]) > MARGIN) {

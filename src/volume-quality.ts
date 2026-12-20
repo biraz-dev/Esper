@@ -156,6 +156,11 @@ export function cageDetailExportNote(lower: readonly number[], upper: readonly n
     : `${level.label} would show more on screen than it exports: ${why}, so its export would come out at about ${exported} samples across${against}.`;
 }
 
+/** What is said under Detail where the level `to`, chosen for a Cage, could not be made (`why`) and it stays at `from`. */
+export function cageDetailPutBackSaid(to: string, from: string, why: string): string {
+  return `${cageDetailLevel(to).label} could not be made: ${why.replace(/\.$/, '')}. The Cage stays at ${cageDetailLevel(from).label}.`;
+}
+
 /** How many grid steps the thinnest Shell wall that holds on a Cage spans (the hint's, rounded up to a tenth of a
  * millimetre): measured through the page's export on the Rounded box at each level (scripts/cage-detail.test.mjs). */
 export const CAGE_WALL_STEPS = 2.3;

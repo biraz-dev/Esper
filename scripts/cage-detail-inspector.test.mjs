@@ -1,0 +1,228 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import * as THREE from 'three';
+import { load } from './load-typescript.mjs';
+import { bakery } from './bake-kit.mjs';
+
+// A Cage's Detail in the Inspector (options.ts, its changes in main-tools.ts, cage-detail.ts): a list of the levels
+// for the Cages selected, 'Mixed' where they differ, waiting while a Cage's form at its level is still to come; under it
+// the grid's step in the scene and the Shell walls that hold there, and a note where a level would show more than it
+// exports, or where a Cage was built below its level; a level too fine for one of them refused beforehand, naming it,
+// and none changed; one choice one Undo step for all; and a level that could not be made put back (main.ts), as if never
+// chosen while it is the last step, and said. And Bake SDF holds a Cage's grid step, as it holds a converted mesh's
+// voxels (main-bake.ts).
+//
+// Seen failing before the change. And on wrong cures: a refusal that changes the Cages that can take the level (only
+// the one too fine refused); the list free while the form is coming (a choice judged on the form before); a put back
+// made an edit of its own even while it is the last step (its Redo choosing the level that cannot be made again); and
+// a Cage's step baked without its scale.
+
+const { createOptions } = await load('options');
+const { newCageMesh, cageDetailOf, setCageDetail } = await load('cage-record');
+const { cageForm } = await load('cage-forms');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageBuilt, cageDetailChanged } = await load('cage-volumes');
+const { cageDetailShown, cageDetailRefusalOf } = await load('cage-detail');
+const { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } = await load('volume-quality');
+const { isSDF, normalizeSDF, SDF_OPERATIONS } = await load('sdf');
+const { isCage } = await load('grid-shape');
+const { junctionBlendOf } = await load('cage-record');
+const { captureSceneObjects, restoreSceneObject, sceneHistoryKey } = await load('scene-state');
+const { createHistory } = await load('history');
+const { bakeVoxelSize } = await load('hollower');
+
+const material = () => new THREE.MeshMatcapMaterial();
+const cage = (name, form = 'box') => { const mesh = newCageMesh(cageForm(form), material(), 'white'); mesh.name = name; return mesh; };
+/** Lets the promises already settled run their handlers. */
+const settled = () => new Promise(resolve => setImmediate(resolve));
+/** A settled grid as the helper sends it, for a Cage `across` millimetres each way: its sizes at the three levels
+ * (`extra`, Extra fine's nodes, where given), its step and level. */
+const built = ({ factor = 1, across = 36.6, extra, short } = {}) => {
+  const steps = CAGE_DETAIL_LEVELS.map(level => .4 / level.factor * across / 36.6);
+  const sizes = steps.map((step, i) => ({ dims: i === 2 && extra ? extra : [0, 1, 2].map(() => Math.ceil(across / step) + 28), step }));
+  return { grid: { byteLength: 64 }, triangles: { byteLength: 0 }, points: new Float32Array(0), normals: new Float32Array(0), voxel: .4 / factor * across / 36.6,
+    band: 13, bounds: [-across / 2, -across / 2, -across / 2, across / 2, across / 2, across / 2], factor, preview: false, sizes, ...(short ? { short } : {}) };
+};
+
+// The Options panel (options.ts) on a stand-in for the page, as cage-record.test.mjs makes it.
+function standInPage() {
+  class Element {
+    constructor() { Object.assign(this, { dataset: {}, style: {}, attributes: {}, hidden: false, disabled: false, textContent: '', value: '', title: '', firstChild: { textContent: '' } }); }
+    setAttribute(name, value) { this.attributes[name] = String(value); }
+    getAttribute(name) { return this.attributes[name] ?? null; }
+    append() {}
+    querySelector(selector) { return found(selector); }
+    querySelectorAll() { return []; }
+  }
+  const elements = new Map(), found = selector => elements.get(selector) ?? elements.set(selector, new Element()).get(selector);
+  const saved = { document: globalThis.document, window: globalThis.window };
+  Object.assign(globalThis, { document: { createElement: () => new Element(), querySelector: found, activeElement: null }, window: { addEventListener() {} } });
+  return { element: found, restore() { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete globalThis[key]; else globalThis[key] = value; } };
+}
+
+// The Inspector's changes (main-tools.ts objectOptions.onChange and the rest it hands createOptions), run on their own,
+// as cage-record.test.mjs runs them, on `objects`, an edit a step of `history`.
+const toolsSource = readFileSync(new URL('../src/main-tools.ts', import.meta.url), 'utf8');
+function inspector(objects, history) {
+  const from = '  setObjectOptions(createOptions({', to = '  setPivotEditor(createPivotEditor(';
+  const start = toolsSource.indexOf(from), end = toolsSource.indexOf(to, start);
+  assert.ok(start >= 0 && end > start);
+  const handed = `const setObjectOptions = value => { objectOptions = value; }, beginEdit = () => history?.begin(), getSelected = () => selected,
+    getHistory = () => history, getLatticeHandles = () => latticeHandles, getPickingInstance = () => pickingInstance,
+    setPickingInstance = value => { pickingInstance = value; }, getProjectSession = () => projectSession;\n`;
+  const js = handed + ts.transpileModule(toolsSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  let options = null;
+  const scope = { objects, selected: [], history, objectOptions: null, createOptions: given => { options = given; return {}; }, isSDF, isCage, junctionBlendOf, normalizeSDF,
+    SDF_OPERATIONS, THREE, CAGE_DETAIL_LEVELS, cageDetailOf, setCageDetail, cageDetailChanged, cageDetailShown, cageDetailRefusalOf,
+    isLocator: () => false, updateSDFGuide() {}, colorSDFGuide() {}, outliner: { sync() {} }, modifiers: { update() {} }, syncPalette() {}, commitEdit: () => history?.commit(),
+    cutSDF() {}, makePanelsReady: () => false, updateModifierDisplay() {} };
+  new Function(...Object.keys(scope), js)(...Object.values(scope));
+  return options;
+}
+
+/** A scene of `meshes` with its history, as main.ts keeps them (an Undo puts new objects in the same list), and the
+ * Inspector on a stand-in page with `selected`. */
+function scene(meshes) {
+  const state = { objects: [...meshes], selected: [] };
+  const defaults = { activeShading: 'white', defaultWireframe: false, spawnScale: 1 };
+  state.history = createHistory(() => ({ objects: captureSceneObjects(state.objects), defaults, selected: [], points: null, curvePoints: null, polygonPoints: null, editingPivot: null }),
+    saved => { state.objects.splice(0, state.objects.length, ...saved.objects.map(row => restoreSceneObject(row, material()))); }, sceneHistoryKey);
+  // (main-tools.ts's own edits and Detail, the rest of what it hands the panel left out, as cage-record.test.mjs makes it.)
+  const { onStart, onChange, onEnd, cageDetail } = inspector(state.objects, state.history);
+  state.panel = createOptions({ getSelected: () => state.selected, isBusy: () => false, onStart, onChange, onEnd, cageDetail });
+  return state;
+}
+
+test('the Inspector\'s Detail list waits for a Cage\'s form, then shows its level and the grid step in the scene; a choice is one Undo step for every Cage selected', async () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    const waiting = [];
+    setCageGridMaker({ build: (model, pixel, ask) => new Promise(resolve => waiting.push(() => resolve(built({ factor: ask?.factor ?? 1 })))) });
+    const [one, two] = [cage('Cage 1'), cage('Cage 2')], at = scene([one, two]), list = page.element('#cage-detail'), hint = page.element('#cage-detail-hint');
+    at.selected = [one, two];
+    cageShown(one); cageShown(two); at.panel.sync();
+    assert.deepEqual([list.disabled, hint.textContent], [true, 'Waits for the Cage\'s form'], 'free while the forms are coming');
+    waiting.shift()(); await settled();
+    cageShown(one); cageShown(two); at.panel.sync();
+    assert.deepEqual([list.disabled, list.value, hint.textContent], [false, 'balanced', 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold']);
+    // Scaled twice as large, the step in the scene twice as long.
+    two.scale.setScalar(2); two.updateMatrixWorld(); at.panel.sync();
+    assert.equal(hint.textContent, 'Grid steps 0.40 to 0.80 mm · Shell walls from about 1.9 mm hold on all of them');
+    // Fine for both: one step; the list waits again while Fine's grid comes, the Balanced one shown meanwhile.
+    list.value = 'fine'; list.onchange();
+    assert.deepEqual(at.objects.map(mesh => cageDetailOf(mesh).id), ['fine', 'fine']);
+    assert.equal(list.disabled, true);
+    assert.equal(cageShown(one).built.factor, 1);
+    waiting.shift()(); await settled();
+    at.panel.sync();
+    assert.deepEqual([list.disabled, list.value, hint.textContent], [false, 'fine', 'Grid steps 0.30 to 0.60 mm · Shell walls from about 1.4 mm hold on all of them']);
+    at.history.undo();
+    assert.deepEqual(at.objects.map(mesh => cageDetailOf(mesh).id), ['balanced', 'balanced'], 'one Undo for the two');
+    assert.equal(at.history.canUndo, false);
+  } finally { page.restore(); }
+});
+
+test('several Cages show \'Mixed\' where their levels differ, and a level too fine for one of them changes none, naming it', async () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    // Cage B's pose would hold 18 million samples at Extra fine.
+    setCageGridMaker({ build: (model, pixel, ask) => built({ factor: ask?.factor ?? 1, ...(model.verts[0][0] > 1 ? { extra: [300, 300, 200] } : {}) }) });
+    const a = cage('Cage A'), b = cage('Cage B');
+    b.userData.cage = { ...b.userData.cage, verts: b.userData.cage.verts.map((p, n) => n ? p : [2, p[1], p[2]]) };
+    setCageDetail(a, 'fine');
+    const at = scene([a, b]), list = page.element('#cage-detail'), note = page.element('#cage-detail-note');
+    at.selected = [a, b];
+    await cagesSettled([a, b]); cageShown(a); cageShown(b); at.panel.sync();
+    assert.deepEqual([list.disabled, list.value, note.hidden], [false, 'mixed', true]);
+    list.value = 'extra-fine'; list.onchange();
+    assert.deepEqual(at.objects.map(mesh => cageDetailOf(mesh).id), ['fine', 'balanced'], 'a level refused for one changed another');
+    assert.equal(at.history.canUndo, false);
+    assert.deepEqual([list.value, note.hidden, note.textContent], [
+      'mixed', false, 'Extra fine is too fine for Cage B: its grid would hold 18.0 million samples, and a Cage takes 16.8 million. Fine is the finest it can have.']);
+    // Said while one of them stays selected; gone once neither is.
+    at.selected = [b]; at.panel.sync();
+    assert.equal(note.hidden, false);
+    at.selected = []; at.panel.sync(); at.selected = [a]; at.panel.sync();
+    assert.equal(note.hidden, true);
+    // A Cage built below its level says so, and why (as the helper says it after a drag past the limits).
+    setCageGridMaker({ build: () => built({ factor: 4 / 3, short: 'at Extra fine this pose would hold 18.0 million samples, and a Cage takes 16.8 million' }) });
+    setCageDetail(a, 'extra-fine'); await cagesSettled([a]); cageShown(a); at.panel.sync();
+    assert.equal(note.textContent, 'Built at Fine: at Extra fine this pose would hold 18.0 million samples, and a Cage takes 16.8 million.');
+  } finally { page.restore(); }
+});
+
+test('a Cage shown finer than it exports is told so under Detail, before it is exported', async () => {
+  // A long Cage, 190 mm along its longest side: at Extra fine its export comes out coarser, at Fine's step.
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    setCageGridMaker({ build: (model, pixel, ask) => ({ ...built({ factor: ask?.factor ?? 1, across: 110 }), bounds: [0, 0, 0, 110, 110, 190] }) });
+    const long = cage('Long'), at = scene([long]), note = page.element('#cage-detail-note');
+    at.selected = [long];
+    setCageDetail(long, 'extra-fine'); await cagesSettled([long]); cageShown(long); at.panel.sync();
+    assert.match(note.textContent, /^Extra fine shows more on screen than it exports: this Cage is too bulky for the mesher \(8 million cells\)/);
+  } finally { page.restore(); }
+});
+
+// main.ts's put back of a level that could not be made, run on its own: taken back as if never chosen while the choice is
+// the last step, otherwise an edit of its own; said under Detail.
+const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+function putBackOf(state, said) {
+  const from = '  const putCageDetailBack: CageDetailPutBack = (', to = '  const finest = ';
+  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
+  assert.ok(start >= 0 && end > start);
+  const js = ts.transpileModule(`${mainSource.slice(start, end)}\nreturn putCageDetailBack;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const scope = { objects: state.objects, isCage, cageDetailOf, setCageDetail, cageDetailPutBackSaid, history: state.history,
+    commitEdit: () => state.history.commit(), syncActions() {}, modifiers: { update() {} }, invalidate() {},
+    objectOptions: { sayCageDetail: (ids, words) => said.push([ids, words]) } };
+  return new Function(...Object.keys(scope), js)(...Object.values(scope));
+}
+
+test('a level chosen in the Inspector that could not be made is put back as if never chosen, while it is the last step, and said', async () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    const said = [];
+    let state;
+    setCageGridMaker({ build: (model, pixel, ask) => { if (ask?.factor === 2) throw new Error('This cell would fold over.'); return built({ factor: ask?.factor ?? 1 }); } },
+      undefined, put => putBackOf(state, said)(put));
+    const box = cage('Cage 1');
+    state = scene([box]);
+    const list = page.element('#cage-detail');
+    state.selected = [box];
+    await cagesSettled([box]); cageShown(box); state.panel.sync();
+    list.value = 'extra-fine'; list.onchange();
+    assert.equal(cageDetailOf(state.objects[0]).id, 'extra-fine');
+    cageShown(state.objects[0]); await settled();
+    assert.equal(cageDetailOf(state.objects[0]).id, 'balanced');
+    assert.deepEqual([state.history.canUndo, state.history.canRedo], [false, false], 'left as an Undo step, or a Redo');
+    assert.deepEqual(said, [[[box.uuid], 'Extra fine could not be made: This cell would fold over. The Cage stays at Balanced.']]);
+    // Another edit made since: put back as an edit of its own, the other kept.
+    list.value = 'extra-fine'; state.selected = [state.objects[0]]; list.onchange();
+    state.history.begin(); state.objects[0].position.x = 5; state.history.commit();
+    cageShown(state.objects[0]); await settled();
+    assert.deepEqual([cageDetailOf(state.objects[0]).id, state.objects[0].position.x], ['balanced', 5]);
+    state.history.undo();
+    assert.equal(cageDetailOf(state.objects[0]).id, 'extra-fine', 'the put back no step of its own');
+  } finally { page.restore(); }
+});
+
+test('Bake SDF holds a Cage\'s grid step at its scale, and lowers the bake for it by name where the form is too large', async () => {
+  const { createCageBuilder } = await load('cage-build');
+  const { cageLab } = await import('../src/generated/cage-scripts.js');
+  const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
+  clearCageGrids();
+  setCageGridMaker(await createCageBuilder({ simd: generated('cage.wasm') }, generated('sphere.wasm'), cageLab()));
+  const curl = cage('Curl', 'curl');
+  setCageDetail(curl, 'fine'); curl.scale.setScalar(2); curl.updateMatrixWorld();
+  await cagesSettled([curl]);
+  const step = cageBuilt(curl).voxel, held = bakery([curl]).subject([curl]).held;
+  assert.deepEqual([held.name, held.voxel], ['Curl', step * 2], 'the step without its scale');
+  const box = new THREE.Box3().setFromArray(cageBuilt(curl).bounds.map(value => value * 2)), extent = box.getSize(new THREE.Vector3()).toArray();
+  assert.deepEqual(bakeVoxelSize(extent, held.voxel), { voxel: step * 2, lowered: false }, 'baked at its step where it fits');
+  // With a ball 400 mm across beside it, the form is too large for the Curl's step: the bake is lowered, for the Curl.
+  assert.equal(bakeVoxelSize([extent[0] + 400, 400, 400], held.voxel).lowered, true);
+});

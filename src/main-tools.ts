@@ -43,8 +43,10 @@ import { cutParts } from './sdf-slice';
 import { updateSDFGuide, colorSDFGuide } from './sdf-guide';
 import { type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { isCage, isGridShape } from './grid-shape';
-import { junctionBlendOf } from './cage-record';
-import { cageBottom, cageBounds } from './cage-volumes';
+import { cageDetailOf, junctionBlendOf, setCageDetail } from './cage-record';
+import { cageBottom, cageBounds, cageDetailChanged } from './cage-volumes';
+import { cageDetailRefusalOf, cageDetailShown } from './cage-detail';
+import { CAGE_DETAIL_LEVELS } from './volume-quality';
 import { CAGE_FORMS, type CageFormName } from './cage-forms';
 import { keysFor, matches } from './hotkeys';
 import { boxHoldsPage } from './box-presses';
@@ -716,7 +718,8 @@ export function createMainTools(deps: ToolsDeps) {
   // Every number field takes arithmetic, units and relative changes.
   upgradeNumberInputs(document);
   setObjectOptions(createOptions({ getSelected: () => getSelected(),
-    cagePointsOnSurface: { get: () => getCageHandles()?.onSurface ?? true, set: on => { getCageHandles()?.setOnSurface(on); invalidate(); } }, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => beginEdit(),
+    cagePointsOnSurface: { get: () => getCageHandles()?.onSurface ?? true, set: on => { getCageHandles()?.setOnSurface(on); invalidate(); } },
+    cageDetail: { shown: cages => cageDetailShown(cages), refusal: (cages, id) => cageDetailRefusalOf(cages, id) }, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => beginEdit(),
     onChange: (mesh, patch) => {
       if (mesh.userData.kind === 'radial') mesh.userData.radial = normalizeRadial({ ...mesh.userData.radial, ...patch });
       else if (mesh.userData.kind === 'scatter') mesh.userData.scatter = normalizeScatter({ ...mesh.userData.scatter, ...patch });
@@ -731,6 +734,13 @@ export function createMainTools(deps: ToolsDeps) {
       // A Cage's Junction blend, typed in millimetres, kept in the lab's units (cage-record.ts): a new record,
       // its keys where they were.
       else if (patch.junctionBlend !== undefined && isCage(mesh)) mesh.userData.cage = { ...mesh.userData.cage, blend: junctionBlendOf(patch.junctionBlend) };
+      // A Cage's Detail, by its place among the levels (volume-quality.ts CAGE_DETAIL_LEVELS), kept on it beside its
+      // record: its grid at the new level is asked for exactly, and if it cannot be made the level is put back, the
+      // history's mark before this step handed on to say whether the step can simply be taken back (main.ts).
+      else if (patch.cageDetail !== undefined && isCage(mesh)) {
+        const level = CAGE_DETAIL_LEVELS[patch.cageDetail], from = cageDetailOf(mesh).id;
+        if (level) { setCageDetail(mesh, level.id); cageDetailChanged(mesh, from, getHistory()?.mark()); }
+      }
       else if (isSDF(mesh)) {
         const operation = patch.operation === undefined ? mesh.userData.sdf?.operation : SDF_OPERATIONS[patch.operation];
         // A Blend set on a cutter is what it asks for: it clears a hard cut, and unticks Hard edge.
