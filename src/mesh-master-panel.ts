@@ -26,6 +26,9 @@ export type MeshMasterHost = {
   matcap(): THREE.Texture | null;
   background(): THREE.Color | THREE.Texture | null;
   invalidate(): void;
+  /** Stops the wait for the Cages' forms before the selection is meshed (`collect`): it rejects, and nothing is
+   * meshed. */
+  cancelBake(): void;
 };
 
 const number = (n: number) => n.toLocaleString();
@@ -234,6 +237,8 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
     const s = session;
     if (!s) return;
     s.closed = true; session = null;
+    // A wait for the Cages' forms stops, before the scene is let go: nothing is meshed for a panel closed.
+    host.cancelBake();
     // The worker stops: what it was doing, and its memory (WebAssembly's
     // never shrinks), go with it; the next opening starts a fresh one.
     master.cancel();

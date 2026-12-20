@@ -12,7 +12,7 @@ import { geometryFromMeshData, weldPositions } from './mesh-data';
 import { isLocator } from './locator';
 import { sourceGeometry } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { cageFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, formsComingSaid, formsComingWhen, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
+import { cageFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, formsAwaited, formsComingSaid, formsComingWhen, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
 import { cageBounds, cagesSettled, cageTroubled } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
@@ -334,10 +334,18 @@ export function createBake(deps: BakeDeps) {
   async function collectExport(hollowing = false) {
     // (Cages' grids still coming are waited for: they take part once they have come. Those that could not be made
     // are left out, and said. For the Hollower, whose bakes hide its form, then those hidden by their eye whose grids
-    // have never been made where its rules meet them (unmadeHidden), before it is judged.)
-    const coming = cagesComing(objects), leftOut = cagesLeftOut(coming ? await coming : []);
+    // have never been made where its rules meet them (unmadeHidden), before it is judged. The wait is a job of the
+    // panel's (`panel`: the page's Escape leaves it to the panel, main-arrange.ts), which the panel's closing stops
+    // (cancelBake), and nothing is meshed: closed, the panel held the scene until the forms came, and then the
+    // selection was meshed for nothing.)
+    const job: BakeJob = { cancelled: false, panel: true };
+    const waited = async (wait: Promise<string[]>) => {
+      work.baking ??= job;
+      try { return await cagesAwaited(wait, job); } finally { if (work.baking === job) work.baking = null; }
+    };
+    const coming = cagesComing(objects), leftOut = cagesLeftOut(coming ? await waited(coming) : []);
     const hidden = hollowing ? unmadeHidden(bakeSubject(true)) : [];
-    if (hidden.length) await cagesSettled(hidden);
+    if (hidden.length) await waited(cagesSettled(hidden));
     const collected = await collectForm(hollowing);
     return leftOut ? { ...collected, note: collected.note ? `${collected.note}. ${leftOut}` : leftOut } : collected;
   }
@@ -635,9 +643,11 @@ export function createBake(deps: BakeDeps) {
     // stops the wait, and nothing changes: the bake's job stands for it, main-arrange.ts. Then those hidden by their eye
     // whose grids have never been made where the bake's rules meet them (unmadeHidden), and the bake is judged again.)
     const job: BakeJob = { cancelled: false, panel: false };
-    // (Null where Escape stopped it: said so.)
-    const waited = async (wait: Promise<string[]>) => {
+    // (Null where Escape stopped it: said so. While a form is still to come, it says so, and that Escape stops it: it
+    // said nothing, so nobody was told.)
+    const waited = async (wait: Promise<string[]>, awaited: string) => {
       work.baking = job; setSceneBusy(true);
+      if (awaited) report(`Bake SDF · Waiting for ${awaited} · Escape cancels`);
       try { return await cagesAwaited(wait, job); } catch (error) {
         if ((error as Error)?.name !== 'AbortError') throw error;
         report('Bake SDF cancelled · nothing changed'); return null;
@@ -646,14 +656,14 @@ export function createBake(deps: BakeDeps) {
     const coming = cagesComing(objects);
     let leftOut = '';
     if (coming) {
-      const reasons = await waited(coming);
+      const reasons = await waited(coming, formsAwaited(objects));
       if (!reasons) return;
       leftOut = cagesLeftOut(reasons);
     }
     let subject = bakeSubject();
     const hidden = unmadeHidden(subject);
     if (hidden.length) {
-      if (!await waited(cagesSettled(hidden))) return;
+      if (!await waited(cagesSettled(hidden), formsAwaited(objects, hidden))) return;
       subject = bakeSubject();
     }
     // (A Cage left out is said whether the bake goes ahead or not: a bake of nothing but a Cage whose form could not be
@@ -694,6 +704,8 @@ export function createBake(deps: BakeDeps) {
     matcap: () => activeMatcap() ?? null,
     background: () => scene.background as THREE.Color | THREE.Texture | null,
     invalidate,
+    // (Stops the wait for the Cages' forms as the panel closes: collectExport.)
+    cancelBake,
   };
   // Mesh Master: fewer triangles, print legal at every count.
   const meshMaster = createMeshMasterPanel(panelHost);
@@ -717,7 +729,6 @@ export function createBake(deps: BakeDeps) {
         throw (error as Error)?.name === 'AbortError' ? error : new Error(bakeSaid(error));
       } finally { if (work.baking === job) work.baking = null; }
     },
-    cancelBake,
     report,
     clipping: on => { renderer.localClippingEnabled = on; },
   });

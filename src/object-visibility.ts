@@ -1,5 +1,5 @@
 import type { Mesh } from 'three';
-import { cageFailure, cagesSettled, cageTroubled, cageWaiting } from './cage-volumes';
+import { cageAwaited, cageFailure, cagesSettled, cageTroubled, cageWaiting } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { parentOf, withDescendants } from './hierarchy';
 
@@ -70,10 +70,19 @@ export function cageRefused(object: Mesh): boolean {
  * Cage 1's form just now". */
 export function formsComingSaid(cages: readonly Mesh[]): string {
   const troubled = cages.filter(cageTroubled), coming = cages.filter(cage => !troubled.includes(cage));
-  const forms = (some: readonly Mesh[]) => some.length === 1 ? `${some[0].name}'s form`
-    : `the forms of ${some.slice(0, -1).map(cage => cage.name).join(', ')} and ${some.at(-1)!.name}`;
-  return [coming.length ? `${forms(coming)} ${coming.length === 1 ? 'is' : 'are'} still being made` : '',
-    troubled.length ? `the cage helper could not make ${forms(troubled)} just now` : ''].filter(Boolean).join(', and ');
+  return [coming.length ? `${formsOf(coming)} ${coming.length === 1 ? 'is' : 'are'} still being made` : '',
+    troubled.length ? `the cage helper could not make ${formsOf(troubled)} just now` : ''].filter(Boolean).join(', and ');
+}
+/** The forms of `some` Cages, by name: "Cage 1's form", "the forms of Cage 1 and Cage 2". */
+const formsOf = (some: readonly Mesh[]) => some.length === 1 ? `${some[0].name}'s form`
+  : `the forms of ${some.slice(0, -1).map(cage => cage.name).join(', ')} and ${some.at(-1)!.name}`;
+
+/** What an export says while it waits for the Cages' forms (cagesComing's Cages, or `cages`): those whose own grids are
+ * still to come (cage-volumes.ts cageAwaited), by name, "Cage 1's form", "the forms of Cage 1 and Cage 2"; '' where
+ * none is, and the wait ends at once. */
+export function formsAwaited(objects: Mesh[], cages: readonly Mesh[] = objects.filter(object => isCage(object) && !eyeClosed(object, objects))): string {
+  const awaited = cages.filter(cageAwaited);
+  return awaited.length ? formsOf(awaited) : '';
 }
 /** When to try again after formsComingSaid: "in a moment" while each form is only being made; "later" once the cage
  * helper could not make one, which is asked for again after a wait (a second at first, up to a minute) and may not come

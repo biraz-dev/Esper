@@ -20,7 +20,7 @@ import { setupSDFGuide } from './sdf-guide';
 import { type ModelMesh, type Shading } from './scene-state';
 import { newCageMesh } from './cage-record';
 import { cageFileRefusal, importedCage } from './cage-file';
-import { cagesAwaited, cagesComing, cagesLeftOut } from './object-visibility';
+import { cagesAwaited, cagesComing, cagesLeftOut, formsAwaited } from './object-visibility';
 import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
 import type { createMeshWorker } from './mesh-worker-client';
 import type { createVolumeTextures } from './volume-textures';
@@ -290,7 +290,14 @@ export function createFiles(deps: FilesDeps) {
       if (coming) {
         const job: BakeJob = { cancelled: false, panel: false };
         work.baking ??= job;
-        try { leftOut = cagesLeftOut(await cagesAwaited(coming, job)); } finally { if (work.baking === job) work.baking = null; }
+        // (While a form is still to come, the footer says so, and that Escape stops it: it said nothing, so nobody was
+        // told. Then it says what it said before, as an export with no Cage does until the file is written.)
+        const awaited = formsAwaited(objects), before = status.textContent;
+        if (awaited) status.textContent = `Export STL · Waiting for ${awaited} · Escape cancels`;
+        try { leftOut = cagesLeftOut(await cagesAwaited(coming, job)); } finally {
+          if (work.baking === job) work.baking = null;
+          if (awaited) status.textContent = before;
+        }
       }
       const told = slicedExport();
       downloadSTL(await selectionSTL(getSelected(), sdf.meshing, undefined, told));

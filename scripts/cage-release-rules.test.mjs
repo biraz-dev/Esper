@@ -605,16 +605,28 @@ test('Bake SDF says a Cage it left out among its warnings, and when it does not 
 
 // Escape while Bake SDF waits for a Cage's form stops it there (main-arrange.ts's Escape, main-bake.ts cancelBake):
 // nothing is baked, and it says so. It went on waiting, and baked once the form came. (Wrong cure this catches: the
-// bake stopped only once the form has come, which may be never: here the helper never answers.)
-test('Escape while Bake SDF waits for a Cage\'s form stops the bake: nothing changes, and it says so', async () => {
+// bake stopped only once the form has come, which may be never: here the helper never answers.) While it waits, it says
+// so, and that Escape stops it: it said nothing, so nobody was told that Escape stops the wait. Not where the forms
+// have come: nothing is waited for. (Wrong cures this catches: nothing said while it waits; the words said whatever
+// the forms.)
+test('Escape while Bake SDF waits for a Cage\'s form stops the bake: it says it waits, and that Escape cancels; nothing changes, and it says so', async () => {
   helper('coming');
   const { objects, ball } = bakeScene(() => [cage('Cage 1', [120, 0, 0])]), bakes = bakery(objects), count = objects.length;
   const done = bakes.command([ball]);
   await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(bakes.reports.at(-1), 'Bake SDF · Waiting for Cage 1\'s form · Escape cancels');
   bakes.escape();
   const line = await Promise.race([done, new Promise(resolve => setTimeout(() => resolve('still waiting'), 2000))]);
   assert.equal(line, 'Bake SDF cancelled · nothing changed');
   assert.ok(objects.length === count && bakes.work.baking === null);
+  // The Cage's form made already: nothing is waited for, nor said to be.
+  helper('making');
+  {
+    const { objects, ball } = bakeScene(() => [cage('Cage 1', [120, 0, 0])]), bakes = bakery(objects);
+    await cagesSettled(objects);
+    const line = await bakes.command([ball]);
+    assert.ok(line.startsWith('Bake SDF · Ball · baked · ') && !bakes.reports.some(said => /Waiting/.test(said)), bakes.reports.join('\n'));
+  }
 });
 
 // Samples 3 mm apart over Ball and the Cage beneath it, off the grid's own steps; a sample this near the surface before is

@@ -223,6 +223,16 @@ export function cageTroubled(mesh: Mesh): boolean {
   return troubled.has(key) && !entry?.built && entry?.failure === undefined;
 }
 
+/** Whether `mesh`'s own grid, its record's, is still to come: neither made nor refused (while the cage helper could not
+ * make it just now, too). A Cage whose points have moved shows its last grid meanwhile (cageShown), but an export waits
+ * for its new one (cagesSettled). */
+export function cageAwaited(mesh: Mesh): boolean {
+  const record = recordOf(mesh);
+  if (!record) return false;
+  const entry = entries.get(cageKey(record));
+  return !entry?.built && entry?.failure === undefined;
+}
+
 /** A Cage's extent in its own frame, in millimetres: the box of the surface it shows (empty while it has none). */
 export function cageBounds(mesh: Mesh): Box3 {
   const bounds = cageBuilt(mesh)?.bounds;
