@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
 
-// Stats' Cages line (docs/cage-in-esper.md, the next round's first item). While the scene holds a Cage, Stats →
-// Performance speaks of the Cage selected, or else the one dragged last: its Detail, its settled grid's samples, the
-// cage helper's time to make that grid, how many new forms a second its last drag showed, and the memory the cage
-// helper holds. So that screenshots of dragging a Cage on the owner's Chromebook say what a Cage costs there.
+// Stats' Cages line (the Cage's next round, docs/cage-in-esper.md). While the scene holds a Cage, Stats → Performance
+// speaks of the Cage selected, or else the one dragged last: its Detail, its settled grid's samples, the cage helper's
+// time to make that grid, how many new forms a second its last drag showed, and the memory the cage helper holds. So
+// that screenshots of dragging a Cage on the owner's Chromebook say what a Cage costs there.
 //
 // Seen failing before the change (there was no such line, the helper said nothing of its memory or of its grid's
 // size, and nothing counted what a drag drew). And on wrong cures, each tried here:
@@ -17,7 +17,8 @@ import { load } from './load-typescript.mjs';
 // - a drag preview's grid taken as the Cage's settled one (its samples and time said as the settle's);
 // - the figures kept by the Cage's mesh, which Undo makes afresh, rather than by its id;
 // - the helper's memory added up over its grids, or kept after the helper was in trouble and put away;
-// - the geometry module's memory in use reported, rather than the memory it holds (which never shrinks).
+// - the geometry module's memory in use reported, rather than the memory it holds (which never shrinks);
+// - of several Cages selected, the first chosen spoken of rather than the last (the one the page treats as active).
 
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
