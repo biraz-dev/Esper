@@ -105,8 +105,10 @@ test('the cage helper says with each grid how many samples it holds, and how muc
     // What each WebAssembly memory holds is a whole number of its pages (what is in use is not).
     assert.ok(cageBytes > 0 && cageBytes % page === 0 && geometryBytes > 0 && geometryBytes % page === 0,
       `${form}: the memory held, in whole pages (${cageBytes}, ${geometryBytes})`);
-    // (The engine holds the grid's values, four bytes a sample, at the least.)
+    // (The engine holds the grid's values, four bytes a sample, at the least; and so does the geometry module, which is
+    // given them to make the Cage's grid, gridFromSamples. Wrong cure caught: its memory read once, as the helper starts.)
     assert.ok(cageBytes >= 4 * samples, `${form}: the engine holds ${cageBytes} bytes for ${samples} samples`);
+    assert.ok(geometryBytes >= 4 * samples, `${form}: the geometry module holds ${geometryBytes} bytes for ${samples} samples`);
     if (form === 'box') assert.equal((samples / 1e6).toFixed(1), '1.2', 'the Rounded box: 1.16 million samples (the note, section 9)');
     held.push(built.memory);
   }
@@ -283,20 +285,35 @@ test('a gizmo or the Scale slider pressed and let go without moving keeps the la
   });
 });
 
+// Wrong cure caught (with those of the header): the figures of the Cage dragged last said under the name of the one
+// selected (each Cage's grid has figures of its own here).
 test('the line speaks of the Cage selected, or else the one dragged last, or else the first, and names it among several', async () => {
-  clearCageGrids();
-  setCageGridMaker({ build: async () => stubBuilt() });
-  const box = cage('box', 'Rounded box'), curl = cage('curl', 'Curled tentacle'), other = ball();
-  await shown(box); await shown(curl);
-  const named = (objects, selected) => cagesReadout(objects, selected).split(' · ')[0];
-  assert.equal(named([other, box, curl], []), 'Rounded box, one of 2', 'none selected, none dragged: the first');
-  startCageDrag(curl, .01); moved(curl); cageShown(curl); await settled(); endCageDrag(curl);
-  assert.equal(named([other, box, curl], []), 'Curled tentacle, one of 2', 'none selected: the one dragged last');
-  assert.equal(named([other, box, curl], [box]), 'Rounded box, one of 2', 'the Cage selected comes before the one dragged last');
-  assert.equal(named([other, box, curl], [other]), 'Curled tentacle, one of 2', 'a shape selected that is not a Cage');
-  assert.equal(named([other, box, curl], [curl, other, box]), 'Rounded box, one of 2', 'of several selected, the last chosen');
-  // The one dragged last deleted: the first of those left, not the one gone.
-  assert.equal(named([other, box], []), 'Rounded box', 'a Cage no longer in the scene spoken of');
+  await withClock(async clock => {
+    clearCageGrids();
+    const box = cage('box', 'Rounded box'), curl = cage('curl', 'Curled tentacle'), other = ball();
+    // The tentacle's settled grid smaller than the box's, and made in half the time (told apart by their cells).
+    const boxCells = box.userData.cage.cells.length;
+    assert.notEqual(curl.userData.cage.cells.length, boxCells, 'the two forms told apart');
+    setCageGridMaker({ build: async (model, pixel = 0) => pixel ? stubBuilt({ ms: 30, preview: true })
+      : stubBuilt(model.cells.length === boxCells ? {} : { dims: [40, 40, 40], ms: 60 }) });
+    await shown(box); await shown(curl);
+    const named = (objects, selected) => cagesReadout(objects, selected).split(' · ')[0];
+    assert.equal(named([other, box, curl], []), 'Rounded box, one of 2', 'none selected, none dragged: the first');
+    // The tentacle dragged: one pose, drawn 100 ms after the hand made it.
+    cageDrawn(curl, {}, true);
+    startCageDrag(curl, .01); moved(curl); cageShown(curl); await settled();
+    clock.now += 100; cageDrawn(curl, {}, true); endCageDrag(curl); await shown(curl);
+    assert.equal(named([other, box, curl], []), 'Curled tentacle, one of 2', 'none selected: the one dragged last');
+    assert.equal(cagesReadout([other, box, curl], []), 'Curled tentacle, one of 2 · Detail Balanced · 64 thousand samples · the helper settled it in 60 ms'
+      + ' · last drag 10 new forms a second (1 in 0.1 s, pauses left out; the helper 30 ms a pose) · cage helper 96 MB');
+    assert.equal(cagesReadout([other, box, curl], [box]), 'Rounded box, one of 2 · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms'
+      + ' · cage helper 96 MB', 'the figures of the Cage selected');
+    assert.equal(named([other, box, curl], [box]), 'Rounded box, one of 2', 'the Cage selected comes before the one dragged last');
+    assert.equal(named([other, box, curl], [other]), 'Curled tentacle, one of 2', 'a shape selected that is not a Cage');
+    assert.equal(named([other, box, curl], [curl, other, box]), 'Rounded box, one of 2', 'of several selected, the last chosen');
+    // The one dragged last deleted: the first of those left, not the one gone.
+    assert.equal(named([other, box], []), 'Rounded box', 'a Cage no longer in the scene spoken of');
+  });
 });
 
 // A hidden shape is not counted (CLAUDE.md): while any Cage is shown, the line speaks only of shown ones, and counts
@@ -345,6 +362,14 @@ test('the helper\'s memory is what its last grid said, and nothing once the help
     assert.ok(cagesReadout(objects, [box]).includes('1.2 million samples · the helper settled it in 120 ms'), 'the grid it shows meanwhile');
     failing = false; memory = [16, 8]; clock.now += 1001; await shown(box);
     assert.equal(helper(), 'cage helper 24 MB', 'the new helper\'s');
+    // While its points are dragged, the memory each preview says, and nothing once a preview found the helper in
+    // trouble. Wrong cures caught: the memory heard from settled grids only; a helper in trouble over a preview kept.
+    startCageDrag(box, .01);
+    memory = [100, 50]; moved(box); cageShown(box); await settled();
+    assert.equal(helper(), 'cage helper 150 MB', 'the memory a drag preview said');
+    failing = true; moved(box); cageShown(box); await settled();
+    assert.equal(helper(), 'nothing', 'the memory of a helper put away over a drag preview');
+    endCageDrag(box);
   });
 });
 
