@@ -33,9 +33,9 @@ import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
 // For Stats' Cages line (main-stats.ts cagesReadout), this file keeps what each
 // Cage showed and did last, by its id (Undo makes its mesh afresh under the same
 // id): the samples of the settled grid it showed last and the cage helper's time
-// to make that grid, and its last drag's new forms drawn (cageDrawn), from the
-// drag's first pose to its last form. And of the page: the Cage dragged last, and
-// the memory the cage helper holds, as its last grid said.
+// to make that grid, and its last drag's new forms drawn (cageDrawn), over the
+// time the form on screen was behind the hand. And of the page: the Cage dragged
+// last, and the memory the cage helper holds, as its last grid said.
 
 /** What makes Cages' grids: the cage helper on the page (cage-client.ts), the helper's own work in tests. */
 export type CageGridMaker = { build(model: CageModel, pixel?: number): Promise<CageBuilt> | CageBuilt };
@@ -49,13 +49,17 @@ const LIMIT = 128 * 1024 * 1024;
 const entries = new Map<string, Entry>(), keys = new WeakMap<object, string>(), last = new WeakMap<Mesh, CageShown>();
 let held = 0, clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean) => void = () => {};
 
-/** A Cage's last drag, or the one under way, for Stats: on the page's clock, when its first pose was asked for (or its
- * first new form drawn, if that came first) and when its last new form was drawn; how many new forms were drawn; and
- * the cage helper's milliseconds for the poses it answered, and how many it answered (some of them never drawn). */
-export type CageDragFigures = { from?: number; to?: number; forms: number; helperMs: number; answered: number };
+/** A Cage's last drag, or the one under way, as Stats is told of it: the new forms drawn while the form on screen was
+ * behind the hand, and for how many milliseconds it was (cageDrawn); and the cage helper's milliseconds for the poses
+ * it answered, and how many it answered (some of them never drawn). */
+export type CageDragFigures = { forms: number; ms: number; helperMs: number; answered: number };
+/** A drag's count, on the page's clock: the milliseconds the form on screen was behind the hand until it last caught
+ * up (`behind`), since when it has been behind now (`owed`, none while it shows the hand's newest pose), and when the
+ * last new form was drawn (`to`). */
+type DragCount = Omit<CageDragFigures, 'ms'> & { behind: number; owed?: number; to?: number };
 /** What each Cage showed and did last, for Stats, by its id: the samples of the settled grid it showed last and the
  * helper's milliseconds for that grid, and its last drag. Those of the FIGURES_KEPT Cages written to last are kept. */
-const figures = new Map<string, { samples?: number; ms?: number; drag?: CageDragFigures }>(), FIGURES_KEPT = 64;
+const figures = new Map<string, { samples?: number; ms?: number; drag?: DragCount }>(), FIGURES_KEPT = 64;
 /** The id of the Cage dragged last, and the bytes the cage helper's two memories held, as its last grid said. */
 let draggedLast: string | undefined, helperMemory: CageBuilt['memory'] | undefined;
 
@@ -149,20 +153,25 @@ function requested(record: CageRecord): Promise<CageBuilt> {
 }
 
 /** A drag of a Cage's points under way: the size of a pixel at its form (the lab's units) its previews are made
- * for, whether one is being made, the record of the last one asked for (made or refused), the last one shown, and
- * what Stats is told of it, from its first pose on (`posed`). */
-type Drag = { pixel: number; busy: boolean; tried?: CageRecord; shown?: CageShown; figures: CageDragFigures; posed?: boolean };
+ * for, whether one is being made, the record of the last one asked for (made or refused), the last one shown, the key
+ * of the last pose seen (the Cage's record's when the drag began), and what Stats is told of it, from its first pose on
+ * (`posed`). */
+type Drag = { pixel: number; busy: boolean; tried?: CageRecord; shown?: CageShown; seen?: string; count: DragCount; posed?: boolean };
 const drags = new WeakMap<Mesh, Drag>();
 /** The key of the settled grid each Cage asked for last: until it has come, the Cage asks for no other. */
 const asked = new WeakMap<Mesh, string>();
 /** Drag previews' keys: no other Cage shares one, and the browser keeps none of their textures (volume-textures.ts). */
 const PREVIEW = 'cage-preview:';
 export const isCagePreviewKey = (key: string): boolean => key.startsWith(PREVIEW);
+/** The key of the drag preview of `record`, made for a pixel of `pixel`. */
+const previewKey = (record: CageRecord, pixel: number) => `${PREVIEW}${cageKey(record)}:${pixel}`;
 
 /** A drag of `mesh`'s points begins: until it ends, each new pose of it is shown by the engine's quicker preview
  * (cage-build.ts), made for a pixel of `pixel` lab units at its form. */
 export function startCageDrag(mesh: Mesh, pixel: number) {
-  drags.set(mesh, { pixel: pixel > 0 && Number.isFinite(pixel) ? pixel : 0.01, busy: false, figures: { forms: 0, helperMs: 0, answered: 0 } });
+  const record = recordOf(mesh);
+  drags.set(mesh, { pixel: pixel > 0 && Number.isFinite(pixel) ? pixel : 0.01, busy: false, seen: record && cageKey(record),
+    count: { forms: 0, behind: 0, helperMs: 0, answered: 0 } });
 }
 /** The drag ends: its last pose's settled grid is asked for, the last preview shown until it comes. A preview still
  * coming is dropped as it comes. */
@@ -175,18 +184,39 @@ export const cageDragging = (mesh: Mesh): boolean => drags.has(mesh);
 /** A number for each set of textures a Cage was drawn from, and the number of those each Cage was drawn from last. */
 const drawnAs = new WeakMap<object, number>(), drawnLast = new WeakMap<Mesh, number>();
 let drawnCount = 0;
-/** The GPU display drew `mesh` from `textures` in the frame just drawn (main.ts). Textures it was not drawn from the
- * last time are a new form on the screen, which its drag, if its points are being dragged, counts for Stats: where the
- * picture changes, not where the helper answers (poses answered while the textures of another were being built are
- * never drawn). */
-export function cageDrawn(mesh: Mesh, textures: object) {
+/** The GPU display drew `mesh` from `textures` in the frame just drawn (main.ts): `own`, the textures of the grid the
+ * Cage shows now (cageShown), or else others standing in while those are made. Textures it was not drawn from the last
+ * time are a new form on the screen.
+ *
+ * While its points are dragged, Stats is told how fast the form on screen follows the hand: the new forms drawn (where
+ * the picture changes, not where the helper answers: poses answered while the textures of another were being made are
+ * never drawn), over the time the form was behind the hand. That time runs from a pose the hand made while the screen
+ * showed every pose before it (cageShown sees it), through any forms of poses the hand has since passed, to the screen
+ * showing the hand's newest pose from its own textures. The rest is left out, so that pauses, or a slow hand, leave the
+ * figure as it is; so are forms drawn anew while nothing the hand made was waiting (the same pose's textures made again
+ * for a wider reach, say). */
+export function cageDrawn(mesh: Mesh, textures: object, own: boolean) {
   let number = drawnAs.get(textures);
   if (number === undefined) drawnAs.set(textures, number = ++drawnCount);
-  if (drawnLast.get(mesh) === number) return;
+  const fresh = drawnLast.get(mesh) !== number;
   drawnLast.set(mesh, number);
-  const drag = drags.get(mesh)?.figures;
-  if (!drag) return;
-  drag.to = performance.now(); drag.from ??= drag.to; drag.forms++;
+  const drag = drags.get(mesh);
+  if (drag?.count.owed === undefined) return;
+  const now = performance.now();
+  if (fresh) { drag.count.forms++; drag.count.to = now; }
+  if (own && showsNewest(mesh, drag)) caughtUp(drag.count, fresh ? now : undefined);
+}
+/** Whether the grid `mesh` shows (cageShown) is that of the hand's newest pose, its record's: its settled grid, or the
+ * drag's preview of it. */
+function showsNewest(mesh: Mesh, drag: Drag) {
+  const record = recordOf(mesh), shown = last.get(mesh)?.key;
+  return !!record && shown !== undefined && (shown === cageKey(record) || shown === previewKey(record, drag.pixel));
+}
+/** The form on screen is behind the hand no longer: the time it was, up to `at` (by default its last new form, so that
+ * the time after it, which drew nothing, is left out), is counted. */
+function caughtUp(count: DragCount, at = count.to) {
+  if (count.owed !== undefined && at !== undefined && at > count.owed) count.behind += at - count.owed;
+  delete count.owed;
 }
 
 /** Asks the helper for the preview of `record`, `mesh`'s pose, while its drag lasts. As it comes it is shown, and the
@@ -194,10 +224,7 @@ export function cageDrawn(mesh: Mesh, textures: object) {
 function preview(mesh: Mesh, record: CageRecord, drag: Drag) {
   const from = maker;
   if (!from) return;
-  drag.busy = true; drag.tried = record; drag.figures.from ??= performance.now();
-  // (Its first pose makes it the Cage's last drag, and the Cage the one dragged last, for Stats: a gizmo or the Scale
-  // slider pressed and let go without moving begins and ends a drag of no pose, which is none.)
-  if (!drag.posed) { drag.posed = true; figuresOf(mesh).drag = drag.figures; draggedLast = mesh.uuid; }
+  drag.busy = true; drag.tried = record;
   // (Whether the drag goes on; if so, its newest pose asked for, where it is not this one.)
   const onward = () => {
     drag.busy = false;
@@ -208,13 +235,17 @@ function preview(mesh: Mesh, record: CageRecord, drag: Drag) {
   };
   (async () => from.build(structuredClone(record) as unknown as CageModel, drag.pixel))().then(built => {
     if (drags.get(mesh) !== drag) { drag.busy = false; return; }
-    drag.shown = { key: `${PREVIEW}${cageKey(record)}:${drag.pixel}`, built };
+    drag.shown = { key: previewKey(record, drag.pixel), built };
     last.set(mesh, drag.shown);
-    drag.figures.helperMs += msOf(built); drag.figures.answered++; heard(built);
+    drag.count.helperMs += msOf(built); drag.count.answered++; heard(built);
     if (onward()) told();
   // (A pose the engine refuses shows nothing new: the last stays, and the settled grid says why, if it is refused too.
-  // A helper in trouble is put away, and what it held with it.)
-  }, error => { if (isTrouble(error)) helperMemory = undefined; onward(); });
+  // Nor will the screen show it, so if the hand has made none since, the form on screen is behind it no longer. A
+  // helper in trouble is put away, and what it held with it.)
+  }, error => {
+    if (isTrouble(error)) helperMemory = undefined;
+    if (onward() && !drag.busy) caughtUp(drag.count);
+  });
 }
 
 /** Whether the settled grid `mesh` asked for last has come (or could not be made, or was made way for): until then it
@@ -231,7 +262,15 @@ function answered(mesh: Mesh): boolean {
 export function cageShown(mesh: Mesh): CageShown | undefined {
   const record = recordOf(mesh);
   if (!record) return undefined;
-  const key = cageKey(record), before = last.get(mesh);
+  const key = cageKey(record), before = last.get(mesh), drag = drags.get(mesh);
+  // (A pose the hand made, while the Cage's points are dragged: the screen is behind the hand from now, if it was not
+  // already, until it shows the newest pose (cageDrawn). The first makes the drag the Cage's last, and the Cage the one
+  // dragged last, for Stats: a gizmo or the Scale slider pressed and let go without moving begins and ends a drag of no
+  // pose, which is none.)
+  if (drag && key !== drag.seen) {
+    drag.seen = key; drag.count.owed ??= performance.now();
+    if (!drag.posed) { drag.posed = true; figuresOf(mesh).drag = drag.count; draggedLast = mesh.uuid; }
+  }
   let entry = entries.get(key);
   // (Made way for, and still shown by this Cage: kept again, not made again.)
   if (!entry && before?.key === key) { entries.set(key, entry = { used: ++clock }); keep(key, entry, before.built); }
@@ -243,7 +282,6 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
     kept.samples = samplesOf(entry.built); kept.ms = msOf(entry.built);
     return now;
   }
-  const drag = drags.get(mesh);
   if (drag) {
     if (!drag.busy && drag.tried !== record) preview(mesh, record, drag);
     return before;
@@ -314,9 +352,11 @@ export function cageReport() {
     helperBytes: helperMemory && helperMemory.engine + helperMemory.geometry,
     of(mesh: Mesh) {
       const record = recordOf(mesh), own = record && entries.get(cageKey(record))?.built, kept = figures.get(mesh.uuid);
-      const settled = own ? { samples: samplesOf(own), ms: msOf(own) } : kept;
-      return { samples: settled?.samples, ms: settled?.ms, drag: kept?.drag as Readonly<CageDragFigures> | undefined,
-        dragging: drags.has(mesh), failure: cageFailure(mesh) };
+      const settled = own ? { samples: samplesOf(own), ms: msOf(own) } : kept, count = kept?.drag;
+      // (A drag let go, or read, while the form on screen was behind the hand: counted to its last new form.)
+      const drag: CageDragFigures | undefined = count && { forms: count.forms, helperMs: count.helperMs, answered: count.answered,
+        ms: count.behind + (count.owed !== undefined && count.to !== undefined && count.to > count.owed ? count.to - count.owed : 0) };
+      return { samples: settled?.samples, ms: settled?.ms, drag, dragging: drags.has(mesh), failure: cageFailure(mesh) };
     },
   };
 }

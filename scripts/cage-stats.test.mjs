@@ -6,15 +6,16 @@ import { load } from './load-typescript.mjs';
 
 // Stats' Cages line (the Cage's next round, docs/cage-in-esper.md). While the scene holds a Cage, Stats → Performance
 // speaks of the Cage selected, or else the one dragged last: its Detail, its settled grid's samples, the cage helper's
-// time to make that grid, how many new forms a second its last drag showed, and the memory the cage helper holds. So
-// that screenshots of dragging a Cage on the owner's Chromebook say what a Cage costs there. (The settle's time is
-// said to be the helper's: the owner waits for the display's textures as well, which it leaves out.)
+// time to make that grid, how many new forms a second its last drag showed while the form on screen was behind the
+// hand, and the memory the cage helper holds. So that screenshots of dragging a Cage on the owner's Chromebook say what
+// a Cage costs there. (The settle's time is said to be the helper's: the owner waits for the display's textures as
+// well, which it leaves out.)
 //
 // Seen failing before the change (there was no such line, the helper said nothing of its memory or of its grid's
 // size, and nothing counted what a drag drew). And on wrong cures, each tried here:
 // - the line kept once the last Cage is deleted (shown while anything is known of Cages, not while the scene holds one);
-// - the drag's forms counted where the helper answers a pose (twice the forms drawn here), or in every frame drawn,
-//   or with the settled form drawn after letting go;
+// - the drag's forms counted where the helper answers a pose, or in every frame drawn, or with the settled form drawn
+//   after letting go, and its time from the press, or pauses and all (each test of a drag names more);
 // - a drag preview's grid taken as the Cage's settled one (its samples and time said as the settle's);
 // - the figures kept by the Cage's mesh, which Undo makes afresh, rather than by its id;
 // - the helper's memory added up over its grids, or kept after the helper was in trouble and put away;
@@ -72,6 +73,23 @@ async function withClock(body) {
   performance.now = () => clock.now;
   try { await body(clock); } finally { performance.now = real; }
 }
+/** The GPU display as it draws a Cage in a frame (main.ts volumeFor, then cageDrawn once the frame is drawn): the grid
+ * the Cage shows now (cageShown, which asks for what it needs), drawn from that grid's own textures once they are
+ * made, else from the textures made last for it, standing in. The texture helper makes them when the test says (made
+ * again, they are new textures of the same grid), by default for the grid the Cage shows then. */
+function display(mesh) {
+  const made = new Map();
+  let newest;
+  return {
+    make(key = cageShown(mesh)?.key) { if (key !== undefined) made.set(key, newest = { key }); },
+    frame() {
+      const key = cageShown(mesh)?.key, own = key === undefined ? undefined : made.get(key), textures = own ?? newest;
+      if (textures) cageDrawn(mesh, textures, !!own);
+    },
+  };
+}
+/** What the Cages line says of a drag (none: nothing). */
+const dragSaid = line => / · ((?:this|last) drag [^·]*) · /.exec(line)?.[1] ?? 'nothing said of drags';
 
 test('the cage helper says with each grid how many samples it holds, and how much memory the helper holds', async () => {
   const builder = await createCageBuilder({ simd: generated('cage.wasm') }, generated('sphere.wasm'), cageLab());
@@ -109,41 +127,133 @@ test('with a Cage in the scene Stats has a Cages line, and none once the last Ca
   assert.equal(cagesReadout([], []), '', 'the line kept in an empty scene');
 });
 
-test('the last drag\'s new forms a second count the forms drawn, from its first pose, not the helper\'s answers', async () => {
+// A drag's figure says how fast the form on screen follows the hand: the new forms drawn, over the time the form was
+// behind the hand (from a pose the screen did not show yet to the screen showing the newest), so that the owner's
+// pauses, or a slow hand, leave it as it is. Wrong cures caught: the time counted from the press, or from the first
+// pose to the last form (pauses and all, as before), or to the release, or to now while the drag is under way; forms
+// counted where the helper answers, in every frame, with the settled form drawn after letting go, or while nothing the
+// hand made was waiting (the same pose's textures made again); one last-drawn kept for the whole page rather than for
+// each Cage (a second Cage, still, is drawn in every frame).
+test('a drag\'s new forms a second count the forms drawn, over only the time the form on screen was behind the hand', async () => {
   await withClock(async clock => {
     clearCageGrids();
     // A helper that answers every pose at once, in 30 ms of its time; the settled grid in 120 ms.
     setCageGridMaker({ build: async (model, pixel = 0) => stubBuilt(pixel ? { dims: [80, 80, 96], ms: 30, preview: true } : {}) });
-    const box = cage('box', 'Rounded box'), objects = [box];
-    await shown(box);
-    // Drawn at rest, then dragged: 40 poses 50 ms apart, the helper answering each (40 answers). The textures of every
-    // second one are drawn (the display builds one pose's at a time: those in between are never drawn), and each
-    // frame in between draws the last again.
-    let textures = {};
-    cageDrawn(box, textures);
+    const box = cage('box', 'Rounded box'), curl = cage('curl', 'Curled tentacle'), objects = [box, curl];
+    await shown(box); await shown(curl);
+    // Both drawn in every frame; the tentacle never moves.
+    const boxShown = display(box), curlShown = display(curl), frame = () => { boxShown.frame(); curlShown.frame(); };
+    boxShown.make(); curlShown.make(); frame();
+    const line = () => cagesReadout(objects, [box]), said = () => dragSaid(line());
+    // Pressed, and held still for 300 ms before the first pose (nothing changes, so no frame is drawn).
     startCageDrag(box, .01);
-    for (let pose = 1; pose <= 40; pose++) {
-      moved(box);
-      cageShown(box); await settled();
-      clock.now += 50;
-      if (pose % 2 === 0) textures = {};
-      cageDrawn(box, textures); cageDrawn(box, textures);
-      // Halfway: the drag so far, and still the settled grid's samples and time, not a preview's.
-      if (pose === 20) assert.equal(cagesReadout(objects, [box]), 'Rounded box · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms'
-        + ' · this drag 10 new forms a second (10 in 1.0 s; the helper 30 ms a pose) · cage helper 96 MB');
-    }
-    // Let go: the settled grid comes and is drawn, after the drag.
-    endCageDrag(box);
-    await shown(box);
-    clock.now += 100;
-    textures = {};
-    cageDrawn(box, textures);
-    // 20 new forms drawn over the 2 s from the drag's first pose to its last form: 10 a second.
-    assert.equal(cagesReadout(objects, [box]), 'Rounded box · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms'
-      + ' · last drag 10 new forms a second (20 in 2.0 s; the helper 30 ms a pose) · cage helper 96 MB');
+    clock.now += 300;
+    // Poses 100 ms apart, each shown 50 ms after the hand made it (its preview at once, its textures 50 ms later), each
+    // frame drawn twice: the form is behind the hand for 50 ms of every 100.
+    const poses = async count => {
+      for (let pose = 0; pose < count; pose++) {
+        moved(box); frame(); await settled();
+        clock.now += 50; boxShown.make(); frame(); frame();
+        clock.now += 50; frame();
+      }
+    };
+    await poses(10);
+    // (Still the settled grid's samples and time, not a preview's.)
+    assert.equal(line(), 'Rounded box, one of 2 · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms'
+      + ' · this drag 20 new forms a second (10 in 0.5 s, pauses left out; the helper 30 ms a pose) · cage helper 96 MB');
+    // Held still for 5 s, its textures made again meanwhile (for a wider reach, say: a new form drawn, of no new pose),
+    // then ten more poses.
+    clock.now += 2500; boxShown.make(); frame();
+    clock.now += 2500; frame();
+    await poses(10);
+    // A last pose, answered, its textures still being made 400 ms on: the form is behind the hand, but no new form has
+    // been drawn since, so the figure stands.
+    moved(box); frame(); await settled();
+    clock.now += 400; frame();
+    assert.equal(said(), 'this drag 20 new forms a second (20 in 1.0 s, pauses left out; the helper 30 ms a pose)');
+    // Let go there: the settled grid comes and is drawn, after the drag.
+    endCageDrag(box); await shown(box);
+    clock.now += 100; boxShown.make(); frame();
+    assert.equal(said(), 'last drag 20 new forms a second (20 in 1.0 s, pauses left out; the helper 30 ms a pose)');
     // A drag that drew nothing new (the Cage drawn as meshes, say) says nothing of drags.
-    startCageDrag(box, .01); moved(box); cageShown(box); await settled(); cageDrawn(box, textures); endCageDrag(box);
-    assert.equal(cagesReadout(objects, [box]), 'Rounded box · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms · cage helper 96 MB');
+    startCageDrag(box, .01); moved(box); cageShown(box); await settled(); endCageDrag(box);
+    assert.equal(said(), 'nothing said of drags');
+  });
+});
+
+// While the hand is ahead of the screen, every new form drawn counts: a pose it has passed, drawn from its own
+// textures (the helper slower than the hand) or standing in while the newest pose's are made (the textures slower),
+// and the time runs on until the screen shows the newest pose, from its own textures (a pose the engine refuses is
+// never shown: the time stops there, if the hand makes no other). Wrong cures caught: the time stopped at any new form,
+// or at any form drawn from its own textures, or at a form drawn while the newest pose is shown though from another's
+// textures; pauses taken to be the gaps of over a second between new forms (with a slow display, every gap); the time
+// left running after a pose refused, through the pause after it.
+test('while the hand is ahead of the screen every new form counts, and the time runs until the screen shows its newest pose', async () => {
+  await withClock(async clock => {
+    clearCageGrids();
+    // The helper answers a pose, or refuses it, when the test says; it makes a settled grid at once.
+    const asked = [];
+    setCageGridMaker({ build: (model, pixel = 0) => pixel ? new Promise((resolve, reject) => asked.push({ resolve, reject })) : stubBuilt() });
+    const answer = async () => { asked.shift().resolve(stubBuilt({ dims: [80, 80, 96], ms: 30, preview: true })); await settled(); };
+    const refuse = async () => { asked.shift().reject(new Error('This cell would fold over.')); await settled(); };
+    const box = cage('box', 'Rounded box'), boxShown = display(box);
+    await shown(box); boxShown.make(); boxShown.frame();
+    const said = () => dragSaid(cagesReadout([box], [box]));
+    const letGo = async () => { endCageDrag(box); await shown(box); boxShown.make(); boxShown.frame(); };
+    const key = () => cageShown(box).key;
+
+    // The textures slower than the hand: poses 50 ms apart, each pose's made while the next is shown, and drawn standing
+    // in for it. The hand stops after 8; its last pose's own textures come 50 ms on.
+    startCageDrag(box, .01);
+    const keys = [];
+    for (let pose = 1; pose <= 8; pose++) {
+      moved(box); boxShown.frame(); await answer(); keys.push(key());
+      clock.now += 25; if (pose > 1) boxShown.make(keys[pose - 2]); boxShown.frame();
+      clock.now += 25;
+    }
+    boxShown.make(); boxShown.frame();
+    await letGo();
+    assert.equal(said(), 'last drag 20 new forms a second (8 in 0.4 s, pauses left out; the helper 30 ms a pose)');
+
+    // The helper slower than the hand: each pose answered after the next was made, and drawn from its own textures
+    // while the hand is ahead. The third is the hand's last.
+    startCageDrag(box, .01);
+    moved(box); boxShown.frame();
+    clock.now += 50; moved(box); boxShown.frame();
+    clock.now += 50; await answer(); boxShown.frame();
+    clock.now += 20; boxShown.make(); boxShown.frame();
+    clock.now += 30; moved(box); boxShown.frame();
+    clock.now += 50; await answer(); boxShown.frame();
+    clock.now += 20; boxShown.make(); boxShown.frame();
+    clock.now += 80; await answer(); boxShown.frame();
+    clock.now += 20; boxShown.make(); boxShown.frame();
+    await letGo();
+    assert.equal(said(), 'last drag 9.4 new forms a second (3 in 0.3 s, pauses left out; the helper 30 ms a pose)');
+
+    // A slow display: a pose every 100 ms for 3 s, and a new form only every 1.5 s, each of a pose long passed; the hand
+    // stops at 2.9 s and its last pose is drawn at 4.5 s.
+    startCageDrag(box, .01);
+    const passed = [];
+    for (let step = 0; step < 30; step++) {
+      moved(box); boxShown.frame(); await answer(); passed.push(key());
+      if (step === 15) { boxShown.make(passed[0]); boxShown.frame(); }
+      clock.now += 100;
+    }
+    boxShown.make(passed[15]); boxShown.frame();
+    clock.now += 1500; boxShown.make(); boxShown.frame();
+    await letGo();
+    assert.equal(said(), 'last drag 0.7 new forms a second (3 in 4.5 s, pauses left out; the helper 30 ms a pose)');
+
+    // A pose shown 50 ms after it; the next refused by the engine, and the hand still for 2 s; then a pose shown 50 ms
+    // after it.
+    startCageDrag(box, .01);
+    moved(box); boxShown.frame(); await answer();
+    clock.now += 50; boxShown.make(); boxShown.frame();
+    clock.now += 50; moved(box); boxShown.frame(); await refuse(); boxShown.frame();
+    clock.now += 2000; moved(box); boxShown.frame(); await answer();
+    clock.now += 50; boxShown.make(); boxShown.frame();
+    await letGo();
+    assert.equal(said(), 'last drag 20 new forms a second (2 in 0.1 s, pauses left out; the helper 30 ms a pose)');
   });
 });
 
@@ -156,16 +266,16 @@ test('a gizmo or the Scale slider pressed and let go without moving keeps the la
     const box = cage('box', 'Rounded box'), curl = cage('curl', 'Curled tentacle'), objects = [box, curl];
     await shown(box); await shown(curl);
     let textures = {};
-    cageDrawn(box, textures);
+    cageDrawn(box, textures, true);
     // A drag of the box: 4 poses, each drawn 250 ms after it was asked for.
     startCageDrag(box, .01);
-    for (let pose = 1; pose <= 4; pose++) { moved(box); cageShown(box); await settled(); clock.now += 250; textures = {}; cageDrawn(box, textures); }
+    for (let pose = 1; pose <= 4; pose++) { moved(box); cageShown(box); await settled(); clock.now += 250; textures = {}; cageDrawn(box, textures, true); }
     endCageDrag(box); await shown(box);
     const before = cagesReadout(objects, []);
     assert.ok(before.startsWith('Rounded box, one of 2 · ') && before.includes(' · last drag 4 new forms a second (4 in 1.0 s'), before);
     // Its points still chosen, the gizmo pressed and let go without moving: no pose, so no drag.
     clock.now += 2000;
-    startCageDrag(box, .01); clock.now += 300; cageDrawn(box, textures); endCageDrag(box); await shown(box);
+    startCageDrag(box, .01); clock.now += 300; cageDrawn(box, textures, true); endCageDrag(box); await shown(box);
     assert.equal(cagesReadout(objects, []), before, 'the last drag forgotten for a press that moved nothing');
     // So too on the other Cage: the box stays the one dragged last.
     startCageDrag(curl, .01); clock.now += 300; endCageDrag(curl); await shown(curl);
@@ -216,12 +326,12 @@ test('a Cage made afresh by Undo keeps its figures; one whose form is still bein
     const box = cage('box', 'Rounded box');
     await shown(box);
     let textures = {};
-    cageDrawn(box, textures);
+    cageDrawn(box, textures, true);
     startCageDrag(box, .01);
-    for (let pose = 1; pose <= 4; pose++) { moved(box); cageShown(box); await settled(); clock.now += 250; textures = {}; cageDrawn(box, textures); }
+    for (let pose = 1; pose <= 4; pose++) { moved(box); cageShown(box); await settled(); clock.now += 250; textures = {}; cageDrawn(box, textures, true); }
     endCageDrag(box); await shown(box);
     const before = cagesReadout([box], []);
-    assert.ok(before.includes('last drag 4 new forms a second (4 in 1.0 s; the helper 30 ms a pose)'), before);
+    assert.ok(before.includes('last drag 4 new forms a second (4 in 1.0 s, pauses left out; the helper 30 ms a pose)'), before);
     // Undo makes every mesh afresh from the scene's rows, under the same id (scene-state.ts).
     const again = newCageMesh(box.userData.cage, material, 'white');
     again.uuid = box.uuid; again.name = box.name;
@@ -239,23 +349,27 @@ test('a Cage made afresh by Undo keeps its figures; one whose form is still bein
 });
 
 // The frame loop's word to cage-volumes (src/main.ts, after the GPU display has drawn a frame), cut out and run: what
-// each Cage drawn was drawn from. It looks only at what the display drew from textures (`volumesShown`: the converted
-// meshes and Cages drawn, a few), never at every object, which would cost each frame in scenes without a Cage.
-// Wrong cure caught: every object looked at for a Cage, before or after asking whether the scene holds one.
+// each Cage drawn was drawn from, and whether those were its own textures or others standing in while its own are made
+// (a drag's time behind the hand ends only with its own). It looks only at what the display drew from textures
+// (`volumesShown`: the converted meshes and Cages drawn, a few), never at every object, which would cost each frame in
+// scenes without a Cage. Wrong cures caught: every object looked at for a Cage, before or after asking whether the
+// scene holds one; textures standing in taken as the Cage's own.
 test('after each frame drawn, the page says what each Cage was drawn from, looking only at what was drawn from textures', async () => {
   const { default: ts } = await import('typescript');
   const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   const from = source.indexOf('      // (What each Cage drawn was drawn from'), to = source.indexOf('    } else if (raymarch.shown) raymarch.hide();', from);
   assert.ok(from > 0 && to > from, 'main.ts holds the frame loop\'s word to cage-volumes');
   const passage = ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const box = cage('box', 'Rounded box'), torus = Object.assign(new THREE.Mesh(), { name: 'Torus', userData: { kind: 'sdf-volume' } });
+  const box = cage('box', 'Rounded box'), curl = cage('curl', 'Curled tentacle');
+  const torus = Object.assign(new THREE.Mesh(), { name: 'Torus', userData: { kind: 'sdf-volume' } });
   const told = [];
   const scope = {
     volumesShown: new Map([[torus.uuid, { volume: { name: 'the torus\'s textures' }, own: true, mesh: torus }],
-      [box.uuid, { volume: { name: 'the box\'s textures' }, own: true, mesh: box }]]),
-    objects: new Proxy([ball(), torus, box], { get: (_, key) => { throw new Error(`every object looked at (${String(key)})`); } }),
-    isCage, cageDrawn: (mesh, textures) => told.push(`${mesh.name}: ${textures.name}`),
+      [box.uuid, { volume: { name: 'the box\'s textures' }, own: true, mesh: box }],
+      [curl.uuid, { volume: { name: 'textures made for an earlier pose' }, own: false, mesh: curl }]]),
+    objects: new Proxy([ball(), torus, box, curl], { get: (_, key) => { throw new Error(`every object looked at (${String(key)})`); } }),
+    isCage, cageDrawn: (mesh, textures, own) => told.push(`${mesh.name}: ${textures.name}${own === true ? ', its own' : own === false ? ', standing in' : ''}`),
   };
   new Function(...Object.keys(scope), passage)(...Object.values(scope));
-  assert.equal(told.join(' | '), 'Rounded box: the box\'s textures');
+  assert.equal(told.join(' | '), 'Rounded box: the box\'s textures, its own | Curled tentacle: textures made for an earlier pose, standing in');
 });

@@ -215,8 +215,9 @@ const CAGE_DETAIL = 'Balanced';
  * Stats' Cages line (Performance), while the scene holds a Cage, and nothing otherwise: of the Cage selected (the last
  * chosen of several), or else the one dragged last, or else the first, its name (with how many Cages there are), its
  * Detail, its settled grid's samples and the cage helper's own time to make that grid, how many new forms a second its
- * last drag drew (or the one under way) and the helper's time a pose, and the memory the cage helper holds
- * (cage-volumes.ts cageReport). So that a screenshot of Stats while a Cage is dragged says what a Cage costs there.
+ * last drag drew (or the one under way) while the form on screen was behind the hand, and the helper's time a pose, and
+ * the memory the cage helper holds (cage-volumes.ts cageReport). So that a screenshot of Stats while a Cage is dragged
+ * says what a Cage costs there.
  */
 export function cagesReadout(objects: readonly THREE.Mesh[], selected: readonly THREE.Mesh[]): string {
   const cages = objects.filter(isCage);
@@ -230,11 +231,12 @@ export function cagesReadout(objects: readonly THREE.Mesh[], selected: readonly 
       // (The helper's own time, said as the helper's: the textures the display then makes take longer, and are left out.)
       `the helper settled it in ${Math.round(ms ?? 0)} ms`);
   } else parts.push(failure !== undefined ? 'its form could not be made' : 'its form is still being made');
-  if (drag?.forms && drag.from !== undefined && drag.to !== undefined) {
-    const span = drag.to - drag.from, perSecond = drag.forms * 1000 / span, rate = perSecond >= 10 ? Math.round(perSecond) : Number(perSecond.toFixed(1));
+  if (drag?.forms) {
+    // (Over the time the form on screen was behind the hand, cage-volumes.ts cageDrawn: pauses are left out.)
+    const perSecond = drag.forms * 1000 / drag.ms, rate = perSecond >= 10 ? Math.round(perSecond) : Number(perSecond.toFixed(1));
     const helper = drag.answered ? `the helper ${Math.round(drag.helperMs / drag.answered)} ms a pose` : '';
-    parts.push(`${dragging ? 'this' : 'last'} drag ${span > 0
-      ? `${rate} new form${rate === 1 ? '' : 's'} a second (${drag.forms} in ${(span / 1000).toFixed(1)} s${helper && `; ${helper}`})`
+    parts.push(`${dragging ? 'this' : 'last'} drag ${drag.ms > 0
+      ? `${rate} new form${rate === 1 ? '' : 's'} a second (${drag.forms} in ${(drag.ms / 1000).toFixed(1)} s, pauses left out${helper && `; ${helper}`})`
       : `${drag.forms} new form${drag.forms === 1 ? '' : 's'}${helper && ` (${helper})`}`}`);
   }
   if (report.helperBytes) parts.push(`cage helper ${Math.round(report.helperBytes / 1048576)} MB`);

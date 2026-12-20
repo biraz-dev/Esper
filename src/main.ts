@@ -1933,9 +1933,10 @@ async function main() {
       raymarch.show(previewed, pixel, renderMode.active ? 0 : 1.5 * rows / Math.max(1, renderer.domElement.clientHeight),
         camera instanceof THREE.PerspectiveCamera ? camera.getWorldPosition(new THREE.Vector3()) : undefined,
         renderMode.active ? null : matrixPreview.shading() ?? (surfaceAnalysis.enabled ? surfaceAnalysis.shading : null));
-      // (What each Cage drawn was drawn from: a new form while it is dragged, Stats' Cages line counts. Only those
-      // drawn from textures are looked at, a few, not every object: a scene without a Cage spends nothing on it.)
-      for (const shown of volumesShown.values()) if (isCage(shown.mesh)) cageDrawn(shown.mesh, shown.volume);
+      // (What each Cage drawn was drawn from, its own textures or others standing in: a new form while it is dragged,
+      // Stats' Cages line counts. Only those drawn from textures are looked at, a few, not every object: a scene
+      // without a Cage spends nothing on it.)
+      for (const shown of volumesShown.values()) if (isCage(shown.mesh)) cageDrawn(shown.mesh, shown.volume, shown.own);
     } else if (raymarch.shown) raymarch.hide();
     if (!previewed.length) previewHolds = false;
     previewing = previewed.length > 0;
