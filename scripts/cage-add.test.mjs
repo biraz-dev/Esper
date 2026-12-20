@@ -185,3 +185,36 @@ test('Search offers Add Cage for each of the four forms, as their tiles do, and 
   assert.deepEqual(commands.filter(command => !cages.includes(command) && /\bcage/i.test(`${command.label} ${command.keywords}`)).map(command => command.id), []);
   assert.deepEqual([...source('main-commands.ts').matchAll(/keywords: '([^']*\bcage[^']*)'/g)].map(([, words]) => words), []);
 });
+
+// Search lists first a command whose name holds the words typed, and otherwise keeps the catalog's order (command-match.ts:
+// a command's other words all count the same), and Enter runs the first. The four Add Cage entries stood beside Add
+// Lattice with broad words (shape, subdivision, control points, create), and so came first for ordinary short words
+// that found other commands: "vis" and Enter added a Curled tentacle Cage (through "subdivision") instead of hiding the
+// selection, and "shape", "points", "div" and "create" lost a command from their first five. Now a Cage comes before
+// another command only for words of its own name (box, round, twin, tentacle…), and is still found by every word it
+// had. Tried: every word of every command's name and words in the catalog (main-commands.ts's scene commands, then the
+// buttons), and its first three letters. Seen failing on the Cages beside Add Lattice, and on the wrong cures: only
+// "subdivision" dropped; the Cages first among the buttons; their broad words dropped instead (the other cure offered,
+// which leaves "shape" and "subdivision" finding no Cage).
+test('Search: a Cage comes before another command only for words of its own name, and every word it had still finds it', async () => {
+  const { buttonCommands } = await load('commands');
+  const { matchCommands } = await load('command-match');
+  const scene = [...source('main-commands.ts').matchAll(/\{ id: '([^']+)', label: '([^']*)'(?:, keywords: '([^']*)')?/g)]
+    .map(([, id, label, keywords = '']) => ({ id, label, keywords }));
+  const catalog = [...scene, ...buttonCommands()], isCageEntry = command => command.id.startsWith('add-cage-');
+  const plain = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ');
+  const words = new Set(catalog.flatMap(command => plain(`${command.label} ${command.keywords ?? ''}`).split(' ').filter(Boolean))
+    .flatMap(word => [word, word.slice(0, 3)]));
+  assert.ok(scene.length >= 20 && words.size >= 500, `${scene.length} scene commands, ${words.size} words`);
+  const ahead = [];
+  for (const word of words) {
+    const found = matchCommands(catalog, word), lastOther = found.findLastIndex(command => !isCageEntry(command));
+    for (const command of found.slice(0, Math.max(0, lastOther))) {
+      if (isCageEntry(command) && !plain(command.label).includes(word)) ahead.push(`"${word}": ${command.label}`);
+    }
+  }
+  assert.equal(ahead.length, 0, `a Cage ahead of another command through its other words: ${ahead.slice(0, 8).join('; ')}`);
+  const lost = ['cage', 'create', 'shape', 'sculpt', 'subdivision', 'control points', 'lab']
+    .filter(words => matchCommands(catalog, words).filter(isCageEntry).length !== CAGE_FORMS.length);
+  assert.equal(lost.join(', '), '', 'words that no longer find every Cage');
+});
