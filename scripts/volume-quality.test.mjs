@@ -131,3 +131,63 @@ test('a bust-sized form is told that Finest shows finer than it exports, a stand
   assert.equal(bulky.metrics.coarsened, 1.5); assert.equal(bulky.metrics.coarsenedFor, 'cells');
   assert.equal(Math.round(256 / bulky.metrics.coarsened), 171);
 });
+
+// A Cage's Detail (volume-quality.ts CAGE_DETAIL_LEVELS): its own levels, refusals, export note and hint, in To SDF's
+// words. Seen failing before they were there; and on wrong cures: a refusal at the limit itself (16.8 million samples,
+// 512 a side, both allowed), the side not judged, and the note judged on the grid's samples rather than the mesher's
+// cells over the Cage's surface (a grid of 9.3 million samples whose export the mesher takes whole).
+const { CAGE_DETAIL_LEVELS, CAGE_DETAIL_NEW, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailRefusal, cageDetailExportNote, cageDetailHint } = await load('volume-quality');
+const { meshedCells, MAX_SAMPLED_CELLS } = await load('volume-types');
+
+test('a Cage\'s levels are Balanced, Fine and Extra fine, at To SDF\'s ratios; one naming none, or a name no level has, is Balanced', () => {
+  assert.deepEqual(CAGE_DETAIL_LEVELS.map(level => `${level.id} ${level.label} ${level.factor}`), ['balanced Balanced 1', `fine Fine ${4 / 3}`, 'extra-fine Extra fine 2']);
+  assert.deepEqual([undefined, 'fine', 'extra-fine', 'finest', 3].map(id => cageDetailLevel(id).id), ['balanced', 'fine', 'extra-fine', 'balanced', 'balanced']);
+  // The owner's answers, each in one place: new Cages at Balanced, and drags at Balanced.
+  assert.deepEqual([CAGE_DETAIL_NEW, CAGE_DRAG_DETAIL], ['balanced', 'balanced']);
+  // To SDF's own ratios to its Balanced: 96, 128 and 192 samples.
+  assert.deepEqual(['balanced', 'fine', 'extra-fine'].map(id => VOLUME_DETAIL_PRESETS.find(preset => preset.id === id).samples / 96), CAGE_DETAIL_LEVELS.map(level => level.factor));
+});
+
+test('a level too fine for a Cage is refused in To SDF\'s words, naming the finest it can have', () => {
+  const sizes = (...dims) => dims.map((size, i) => ({ dims: size, step: 1 / CAGE_DETAIL_LEVELS[i].factor }));
+  const at = (fine, extra) => sizes([100, 100, 100], fine, extra);
+  assert.equal(cageDetailRefusal(at([200, 200, 200], [300, 300, 200]), 'extra-fine'),
+    'Extra fine is too fine for this Cage: its grid would hold 18.0 million samples, and a Cage takes 16.8 million. Fine is the finest it can have.');
+  assert.equal(cageDetailRefusal(at([200, 200, 200], [513, 100, 100]), 'extra-fine'),
+    'Extra fine is too fine for this Cage: its grid would be 513 samples long, and a Cage takes 512. Fine is the finest it can have.');
+  // At the limits themselves, taken.
+  assert.equal(cageDetailRefusal(at([200, 200, 200], [256, 256, 256]), 'extra-fine'), undefined);
+  assert.equal(cageDetailRefusal(at([200, 200, 200], [512, 180, 180]), 'extra-fine'), undefined);
+  assert.equal(cageDetailRefusal(at([200, 200, 200], [300, 300, 200]), 'fine'), undefined, 'a level that fits');
+  // Both above Balanced past them: named, where several Cages are chosen together.
+  assert.equal(cageDetailRefusal(at([400, 400, 200], [500, 500, 300]), 'extra-fine', 'Needle'),
+    'Extra fine is too fine for Needle: its grid would hold 75.0 million samples, and a Cage takes 16.8 million. Balanced is the finest it can have.');
+  assert.equal(cageDetailRefusal(at([400, 400, 200], [500, 500, 300]), 'balanced'), undefined);
+});
+
+test('where a level shows more of a Cage than it exports, the Inspector says so beforehand, worked out on the mesher\'s lattice over its surface', () => {
+  // The Needle, 30 by 30 by 55 mm, at its three steps: at Extra fine the mesher steps 1.5 times coarser, to Fine's.
+  const lower = [0, 0, 0], upper = [30, 30, 55], steps = [.357, .268, .179];
+  const needle = steps.map((step, i) => ({ dims: upper.map(side => Math.ceil(side / step) + 28), step, factor: CAGE_DETAIL_LEVELS[i].factor }));
+  assert.ok(meshedCells(lower, upper, .179) > MAX_SAMPLED_CELLS && meshedCells(lower, upper, .179 * 1.5) <= MAX_SAMPLED_CELLS && meshedCells(lower, upper, .268) <= MAX_SAMPLED_CELLS);
+  assert.equal(cageDetailExportNote(lower, upper, needle, 'extra-fine'),
+    'Extra fine shows more on screen than it exports: this Cage is too bulky for the mesher (8 million cells), so its export comes out at about 205 samples across, no finer than Fine\'s 205. For the finest export choose Fine.');
+  for (const id of ['balanced', 'fine']) {
+    assert.equal(cageDetailExportNote(lower, upper, needle, id),
+      'Extra fine would show more on screen than it exports: this Cage is too bulky for the mesher (8 million cells), so its export would come out at about 205 samples across, no finer than Fine\'s 205.', id);
+  }
+  // A Cage whose grid holds 9.3 million samples (its margins) but whose surface the mesher takes whole: no note.
+  const cube = [0, 0, 36.6], step = .2, grid = { dims: [210, 210, 210], step };
+  assert.ok(grid.dims[0] ** 3 > MAX_SAMPLED_CELLS && meshedCells([0, 0, 0], [36.6, 36.6, 36.6], step) <= MAX_SAMPLED_CELLS);
+  assert.equal(cageDetailExportNote([0, 0, 0], [cube[2], cube[2], cube[2]], [{ dims: [100, 100, 100], step: .4 }, { dims: [130, 130, 130], step: .3 }, grid], 'extra-fine'), undefined);
+});
+
+test('a Cage\'s hint gives its grid\'s step in the scene and the Shell walls that hold there, about 2.3 steps, rounded up to a tenth of a millimetre', () => {
+  // The Rounded box's steps at Balanced, Fine and Extra fine.
+  assert.equal(cageDetailHint(.399), 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold');
+  assert.equal(cageDetailHint(.299), 'Grid step 0.30 mm · Shell walls from about 0.7 mm hold');
+  assert.equal(cageDetailHint(.199), 'Grid step 0.20 mm · Shell walls from about 0.5 mm hold');
+  // Scaled up ten times; and several Cages at once, the wall that holds on every one.
+  assert.equal(cageDetailHint(12.46), 'Grid step 12.5 mm · Shell walls from about 28.7 mm hold');
+  assert.equal(cageDetailHint(.199, .399), 'Grid steps 0.20 to 0.40 mm · Shell walls from about 1.0 mm hold on all of them');
+});

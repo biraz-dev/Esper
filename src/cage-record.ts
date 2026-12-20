@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CAGE_KIND, CAGE_MM_PER_UNIT } from './grid-shape';
 import { NEW_SDF, sdfSeed } from './sdf';
 import type { Shading } from './scene-state';
+import { CAGE_DETAIL_NEW, CAGE_DETAIL_UNNAMED, cageDetailLevel, type CageDetailId, type CageDetailLevel } from './volume-quality';
 
 // A Cage's record (docs/cage-in-esper.md, "How it is saved"): the cage lab's
 // model as the lab writes it (cage/project-file.js), in the lab's units, kept
@@ -53,5 +54,17 @@ export function junctionBlendOf(mm: number): number {
 export function newCageMesh(cage: CageRecord, material: THREE.MeshMatcapMaterial, shading: Shading) {
   const mesh = new THREE.Mesh(sdfSeed(), material);
   mesh.userData = { kind: CAGE_KIND, shading, sdf: { ...NEW_SDF }, cage: structuredClone(cage) };
+  setCageDetail(mesh, CAGE_DETAIL_NEW);
   return mesh;
+}
+
+/** A Cage's Detail (volume-quality.ts CAGE_DETAIL_LEVELS), kept on it beside its record, not in it. */
+export function cageDetailOf(mesh: THREE.Object3D): CageDetailLevel {
+  return cageDetailLevel(mesh.userData.cageDetail);
+}
+/** Sets a Cage's Detail. None is kept for the level a Cage naming none has (Balanced): every Cage saved before Cages
+ * had a Detail names none, and a project of such Cages is written as it was. */
+export function setCageDetail(mesh: THREE.Object3D, id: CageDetailId) {
+  const level = cageDetailLevel(id).id;
+  if (level === CAGE_DETAIL_UNNAMED) delete mesh.userData.cageDetail; else mesh.userData.cageDetail = level;
 }
