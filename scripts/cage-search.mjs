@@ -1,7 +1,7 @@
 // The first random search for Cages through the page's export path (docs/cage-in-esper.md, stage 1). Random Cages:
 // the eleven cages of the lab's tests (its starting forms and examples among them), each with one to three points on
-// its outside moved at random (as the lab's editor moves them, folds allowed; a Cage the engine refuses is counted and
-// skipped). Each scene does one thing to its Cage, in turn: blends it with a shape, cuts it hard or soft, shells it
+// its outside moved at random, each by at most 8% of the cage's size along each axis (mild poses: folds are not ruled
+// out, but wild ones are not tried; a Cage the engine refuses is counted and skipped). Each scene does one thing to its Cage, in turn: blends it with a shape, cuts it hard or soft, shells it
 // (within its band, or deeper), bends it by a Field, or slices it with the page's own Slice (the cut tools' code, run
 // by scripts/slice-kit.mjs). Each scene is exported at every Detail as Export STL makes it and run through Mesh
 // Master's print check (a sliced form's solids each by itself), beside the same scene with the Cage replaced by its
