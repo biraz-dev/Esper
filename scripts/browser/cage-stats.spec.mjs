@@ -40,7 +40,7 @@ test('Stats has a Cages line while the scene holds a Cage, of the Cage selected,
   await clickControl(page, '[data-add-cage="box"]');
   await expect(page.locator('#object-list button[data-object-id]').filter({ hasText: 'Rounded box' })).toHaveCount(1);
   await expect(cagesLine(page)).toHaveText(/^Rounded box · Detail Balanced · /, { timeout: within(30_000) });
-  const settled = /^Rounded box · Detail Balanced · 1\.2 million samples · settled in (\d+) ms · cage helper (\d+) MB$/;
+  const settled = /^Rounded box · Detail Balanced · 1\.2 million samples · the helper settled it in (\d+) ms · cage helper (\d+) MB$/;
   await expect(cagesLine(page)).toHaveText(settled, { timeout: within(120_000) });
   await idle(page);
   const [, ms, megabytes] = settled.exec(await cagesLine(page).textContent());
@@ -50,7 +50,7 @@ test('Stats has a Cages line while the scene holds a Cage, of the Cage selected,
   // A second Cage, selected as it comes: the line speaks of it, one of two.
   await clickControl(page, '[data-add-cage="curl"]');
   await expect(page.locator('#object-list button[data-object-id]').filter({ hasText: 'Curled tentacle' })).toHaveCount(1);
-  await expect(cagesLine(page)).toHaveText(/^Curled tentacle, one of 2 · Detail Balanced · [\d.]+ million samples · settled in \d+ ms · cage helper \d+ MB$/,
+  await expect(cagesLine(page)).toHaveText(/^Curled tentacle, one of 2 · Detail Balanced · [\d.]+ million samples · the helper settled it in \d+ ms · cage helper \d+ MB$/,
     { timeout: within(120_000) });
   await idle(page);
   // The Rounded box chosen in the Scene list: of it again.

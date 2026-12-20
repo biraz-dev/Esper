@@ -7,7 +7,8 @@ import { load } from './load-typescript.mjs';
 // Stats' Cages line (the Cage's next round, docs/cage-in-esper.md). While the scene holds a Cage, Stats → Performance
 // speaks of the Cage selected, or else the one dragged last: its Detail, its settled grid's samples, the cage helper's
 // time to make that grid, how many new forms a second its last drag showed, and the memory the cage helper holds. So
-// that screenshots of dragging a Cage on the owner's Chromebook say what a Cage costs there.
+// that screenshots of dragging a Cage on the owner's Chromebook say what a Cage costs there. (The settle's time is
+// said to be the helper's: the owner waits for the display's textures as well, which it leaves out.)
 //
 // Seen failing before the change (there was no such line, the helper said nothing of its memory or of its grid's
 // size, and nothing counted what a drag drew). And on wrong cures, each tried here:
@@ -99,7 +100,7 @@ test('with a Cage in the scene Stats has a Cages line, and none once the last Ca
   const box = cage('box', 'Rounded box'), other = ball();
   assert.equal(cagesReadout([other], [other]), '', 'a line with no Cage in the scene');
   await shown(box);
-  assert.equal(cagesReadout([box, other], []), 'Rounded box · Detail Balanced · 1.2 million samples · settled in 120 ms · cage helper 96 MB');
+  assert.equal(cagesReadout([box, other], []), 'Rounded box · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms · cage helper 96 MB');
   // Deleted: the figures of its grid, and the helper's memory, are still known, but the scene holds no Cage.
   assert.equal(cagesReadout([other], []), '', 'the line kept after the last Cage was deleted');
   assert.equal(cagesReadout([], []), '', 'the line kept in an empty scene');
@@ -125,7 +126,7 @@ test('the last drag\'s new forms a second count the forms drawn, from its first 
       if (pose % 2 === 0) textures = {};
       cageDrawn(box, textures); cageDrawn(box, textures);
       // Halfway: the drag so far, and still the settled grid's samples and time, not a preview's.
-      if (pose === 20) assert.equal(cagesReadout(objects, [box]), 'Rounded box · Detail Balanced · 1.2 million samples · settled in 120 ms'
+      if (pose === 20) assert.equal(cagesReadout(objects, [box]), 'Rounded box · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms'
         + ' · this drag 10 new forms a second (10 in 1.0 s; the helper 30 ms a pose) · cage helper 96 MB');
     }
     // Let go: the settled grid comes and is drawn, after the drag.
@@ -135,11 +136,11 @@ test('the last drag\'s new forms a second count the forms drawn, from its first 
     textures = {};
     cageDrawn(box, textures);
     // 20 new forms drawn over the 2 s from the drag's first pose to its last form: 10 a second.
-    assert.equal(cagesReadout(objects, [box]), 'Rounded box · Detail Balanced · 1.2 million samples · settled in 120 ms'
+    assert.equal(cagesReadout(objects, [box]), 'Rounded box · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms'
       + ' · last drag 10 new forms a second (20 in 2.0 s; the helper 30 ms a pose) · cage helper 96 MB');
     // A drag that drew nothing new (the Cage drawn as meshes, say) says nothing of drags.
     startCageDrag(box, .01); moved(box); cageShown(box); await settled(); cageDrawn(box, textures); endCageDrag(box);
-    assert.equal(cagesReadout(objects, [box]), 'Rounded box · Detail Balanced · 1.2 million samples · settled in 120 ms · cage helper 96 MB');
+    assert.equal(cagesReadout(objects, [box]), 'Rounded box · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms · cage helper 96 MB');
   });
 });
 
@@ -173,7 +174,7 @@ test('the helper\'s memory is what its last grid said, and nothing once the help
     // The helper in trouble is put away, and its memory with it: until another has made a grid, nothing is said of it.
     failing = true; moved(box); await shown(box);
     assert.equal(helper(), 'nothing', 'the memory of a helper put away');
-    assert.ok(cagesReadout(objects, [box]).includes('1.2 million samples · settled in 120 ms'), 'the grid it shows meanwhile');
+    assert.ok(cagesReadout(objects, [box]).includes('1.2 million samples · the helper settled it in 120 ms'), 'the grid it shows meanwhile');
     failing = false; memory = [16, 8]; clock.now += 1001; await shown(box);
     assert.equal(helper(), 'cage helper 24 MB', 'the new helper\'s');
   });

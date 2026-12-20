@@ -204,16 +204,17 @@ export function createStats(deps: StatsDeps) {
 }
 
 /**
- * The Detail a Cage is made at, as Stats names it: today's fineness, the lab's, which a Cage's Detail setting is to
- * call Balanced, the level new Cages start at (the owner's question of 20 December, answered on the recommendation:
- * Balanced, Fine and Extra fine). The one place to change it; once a Cage has a level of its own, Stats says that.
+ * The Detail a Cage is made at, as Stats names it: today's fineness, the lab's. Which levels a Cage is to have, and
+ * where new Cages start, is the owner's question of 20 December, not yet answered by the owner; this is built on its
+ * recommendation (Balanced, Fine and Extra fine, new Cages at Balanced, today's fineness). The one place to change it;
+ * once a Cage has a Detail setting of its own, Stats says that instead.
  */
 const CAGE_DETAIL = 'Balanced';
 
 /**
  * Stats' Cages line (Performance), while the scene holds a Cage, and nothing otherwise: of the Cage selected (the last
  * chosen of several), or else the one dragged last, or else the first, its name (with how many Cages there are), its
- * Detail, its settled grid's samples and the cage helper's time to make that grid, how many new forms a second its
+ * Detail, its settled grid's samples and the cage helper's own time to make that grid, how many new forms a second its
  * last drag drew (or the one under way) and the helper's time a pose, and the memory the cage helper holds
  * (cage-volumes.ts cageReport). So that a screenshot of Stats while a Cage is dragged says what a Cage costs there.
  */
@@ -226,7 +227,8 @@ export function cagesReadout(objects: readonly THREE.Mesh[], selected: readonly 
   const parts = [cages.length > 1 ? `${name}, one of ${cages.length}` : name, `Detail ${CAGE_DETAIL}`];
   if (samples !== undefined) {
     parts.push(samples < 100_000 ? `${Math.round(samples / 1000)} thousand samples` : `${(samples / 1e6).toFixed(1)} million samples`,
-      `settled in ${Math.round(ms ?? 0)} ms`);
+      // (The helper's own time, said as the helper's: the textures the display then makes take longer, and are left out.)
+      `the helper settled it in ${Math.round(ms ?? 0)} ms`);
   } else parts.push(failure !== undefined ? 'its form could not be made' : 'its form is still being made');
   if (drag?.forms && drag.from !== undefined && drag.to !== undefined) {
     const span = drag.to - drag.from, perSecond = drag.forms * 1000 / span, rate = perSecond >= 10 ? Math.round(perSecond) : Number(perSecond.toFixed(1));

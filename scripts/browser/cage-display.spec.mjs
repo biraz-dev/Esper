@@ -99,7 +99,7 @@ comparison('Stats counts the new forms a Cage\'s drag draws on the GPU, while it
   await clickControl(page, row); await idle(page);
   await clickControl(page, '#hud-toggle'); await closeWorkspaceSheets(page);
   const line = cagesLine(page);
-  await expect(line).toHaveText(/^Rounded box · Detail Balanced · 1\.2 million samples · settled in \d+ ms · cage helper \d+ MB$/, { timeout: within(60_000) });
+  await expect(line).toHaveText(/^Rounded box · Detail Balanced · 1\.2 million samples · the helper settled it in \d+ ms · cage helper \d+ MB$/, { timeout: within(60_000) });
   // The point nearest the middle of the view that nothing covers.
   const start = await page.evaluate(() => {
     const view = document.querySelector('#viewport > canvas').getBoundingClientRect(), middle = [view.left + view.width / 2, view.top + view.height / 2];
@@ -120,7 +120,7 @@ comparison('Stats counts the new forms a Cage\'s drag draws on the GPU, while it
   await expect(line, 'the drag under way, in Stats').toHaveText(
     / · this drag [\d.]+ new forms? a second \(\d+ in [\d.]+ s; the helper \d+ ms a pose\) · cage helper \d+ MB$/, { timeout: within(90_000) });
   await page.mouse.up(); await idle(page);
-  const after = /^Rounded box · Detail Balanced · [\d.]+ million samples · settled in \d+ ms · last drag [\d.]+ new forms? a second \((\d+) in [\d.]+ s; the helper \d+ ms a pose\) · cage helper \d+ MB$/;
+  const after = /^Rounded box · Detail Balanced · [\d.]+ million samples · the helper settled it in \d+ ms · last drag [\d.]+ new forms? a second \((\d+) in [\d.]+ s; the helper \d+ ms a pose\) · cage helper \d+ MB$/;
   await expect(line, 'the drag let go, in Stats').toHaveText(after, { timeout: within(60_000) });
   const forms = Number(after.exec(await line.textContent())[1]);
   expect(forms, 'new forms drawn: at least one, and no more than the poses the hand made').toBeGreaterThanOrEqual(1);
