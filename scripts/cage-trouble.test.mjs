@@ -131,7 +131,8 @@ test('a helper in trouble is put away, its grids refused as its trouble, and the
   const model = cageForm('box');
   const first = requests.build(model), second = requests.build(model, 0.01);
   assert.equal(helpers.length, 1);
-  assert.deepEqual(helpers[0].sent.map(message => message.type), ['init', 'build', 'build']);
+  // (One grid at a time: the second waits on the page, cage-requests.ts, and is owed all the same.)
+  assert.deepEqual(helpers[0].sent.map(message => message.type), ['init', 'build']);
   assert.deepEqual([helpers[0].sent[0].simd, helpers[0].sent[0].plain], ['simd.wasm', 'plain.wasm']);
   // Its engine never started: both grids it owed refused as its trouble, and it is put away.
   helpers[0].onmessage({ data: { id: helpers[0].sent[1].id, type: 'error', error: 'The cage engine could not be fetched (503).', helper: true } });

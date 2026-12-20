@@ -12,7 +12,7 @@ import type { CageModel } from './cage-module';
 export type { CageReply };
 export type CageRequest =
   | { type: 'init'; simd: string; plain: string; geometry: ArrayBuffer }
-  | { type: 'build'; id: number; model: CageModel; pixel?: number };
+  | { type: 'build'; id: number; model: CageModel; pixel?: number; factor?: number; exact?: boolean };
 
 const scope = self as unknown as {
   onmessage: (event: MessageEvent<CageRequest>) => void;

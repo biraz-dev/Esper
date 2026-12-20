@@ -1,0 +1,279 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { load } from './load-typescript.mjs';
+
+// A Cage's Detail on the page (volume-quality.ts CAGE_DETAIL_LEVELS): its grid kept under its record and its level
+// (cage-volumes.ts) and made by the helper at that level (cage-requests.ts, cage-build.ts, cage-module.ts); dragged at
+// Balanced and settled at its own level when let go; past the limits after a drag, or where its level fails, built at
+// a level below and said so; a level chosen in the Inspector that cannot be made put back, the grid it had shown all
+// along; the grids Cages show kept whatever their size, only the others counted against 128 MiB; and the helper given
+// one grid at a time, a drag's pose before every settle waiting, a Cage's settle not yet begun dropped for a newer pose
+// of it, and a fresh helper in place of one grown too large.
+//
+// Each seen failing before the change. And on wrong cures, each tried: a grid kept under its record alone (the other
+// level's shown, never asked for); every grid counted against 128 MiB, as before (Cages drawn from big grids asking
+// again and again); previews made at the Cage's own level; the failure of a level chosen in the Inspector kept as the
+// cage's (the Cage gone, the level left as chosen); the helper given every grid at once, as before (a pose waiting for
+// the settles before it); and an engine that stopped part way used again (every build after it failing).
+
+const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
+const { cageLab } = await import('../src/generated/cage-scripts.js');
+const { createCageBuilder } = await load('cage-build');
+const { loadCageModule } = await load('cage-module');
+const { createCageRequests, CAGE_HELPER_FRESH_AFTER } = await load('cage-requests');
+const { cageForm } = await load('cage-forms');
+const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageKey, cageFailure, cageDetailChanged, startCageDrag, endCageDrag, CAGE_OVERTAKEN }
+  = await load('cage-volumes');
+const { captureSceneObjects, restoreSceneObject, sceneHistoryKey } = await load('scene-state');
+const { createHistory } = await load('history');
+const { NEW_SDF, sdfSeed } = await load('sdf');
+
+const material = new THREE.MeshMatcapMaterial();
+const cage = (form = 'box') => newCageMesh(cageForm(form), material, 'white');
+const MiB = 1024 * 1024;
+/** A grid as the page keeps one: only its arrays' sizes are read; `factor`, the level it was built at. */
+const built = (factor = 1, bytes = 64) => ({ grid: { byteLength: bytes }, triangles: { byteLength: 0 }, points: new Float32Array(0), normals: new Float32Array(0),
+  voxel: .4 / factor, band: 13, bounds: [0, 0, 0, 1, 1, 1], factor, preview: false });
+/** Lets the promises already settled run their handlers. */
+const settled = () => new Promise(resolve => setImmediate(resolve));
+/** A Rounded box with its first point moved by `x` lab units: a record of its own. */
+const moved = (mesh, x) => { const record = mesh.userData.cage; mesh.userData.cage = { ...record, verts: record.verts.map((p, n) => n ? p : [p[0] + x, p[1], p[2]]), freeform: true }; };
+
+test('a Cage\'s grid is kept under its record and its level: Balanced under the record\'s own key, and a level it had shown again, not made again', async () => {
+  clearCageGrids();
+  const asked = [];
+  setCageGridMaker({ build: (model, pixel, ask) => { asked.push(ask?.factor ?? 1); return built(ask?.factor ?? 1); } });
+  const box = cage();
+  cageShown(box); await settled();
+  const balanced = cageShown(box);
+  assert.equal(balanced.key, cageKey(box.userData.cage), 'at Balanced, the key every Cage had before');
+  assert.equal(balanced.built.factor, 1);
+  // Fine: the Balanced grid shown until Fine's comes, then Fine's; never Balanced's under Fine.
+  setCageDetail(box, 'fine');
+  assert.equal(cageShown(box).built, balanced.built, 'the grid it had, while Fine\'s comes');
+  await settled();
+  const fine = cageShown(box);
+  assert.notEqual(fine.key, balanced.key);
+  assert.equal(fine.built.factor, 4 / 3, 'Balanced\'s grid shown at Fine');
+  // Back to Balanced: the first grid, not made again.
+  setCageDetail(box, 'balanced');
+  assert.equal(cageShown(box).built, balanced.built);
+  await settled();
+  assert.deepEqual(asked, [1, 4 / 3]);
+});
+
+test('an Undo of a ball\'s move leaves a Cage at Fine showing its grid, not made again', async () => {
+  clearCageGrids();
+  let builds = 0;
+  setCageGridMaker({ build: (model, pixel, ask) => { builds++; return built(ask?.factor ?? 1); } });
+  const ball = new THREE.Mesh(sdfSeed(), material);
+  ball.userData = { kind: 'sdf-sphere', shading: 'white', sdf: { ...NEW_SDF, radius: 15 } };
+  let objects = [cage(), ball];
+  setCageDetail(objects[0], 'fine');
+  const defaults = { activeShading: 'white', defaultWireframe: false, spawnScale: 1 };
+  const history = createHistory(() => ({ objects: captureSceneObjects(objects), defaults, selected: [], points: null, curvePoints: null, polygonPoints: null, editingPivot: null }),
+    state => { objects = state.objects.map(row => restoreSceneObject(row, material)); }, sceneHistoryKey);
+  await cagesSettled(objects);
+  history.begin(); objects[1].position.x += 10; history.commit();
+  history.undo();
+  assert.equal(cageDetailOf(objects[0]).id, 'fine');
+  assert.equal(cageShown(objects[0])?.built.factor, 4 / 3, 'its Fine grid shown at once');
+  await settled();
+  assert.equal(builds, 1);
+});
+
+test('the grids Cages show are kept whatever their size, and only the others counted against 128 MiB', async () => {
+  // Four Cages at Extra fine, 40 MiB a grid, 160 MiB in all, made one a frame as the helper makes them, drawn for three
+  // frames more and then exported: four grids made, none again. (Before: the grid used longest ago made way for the
+  // fourth, each frame took it back from the Cage showing it and another made way, and the export made one again.)
+  clearCageGrids();
+  const waiting = [];
+  let asked = 0;
+  setCageGridMaker({ build: (model, pixel, ask) => { asked++; return new Promise(resolve => waiting.push(() => resolve(built(ask.factor, 40 * MiB)))); } });
+  const cages = [0, 1, 2, 3].map(i => { const mesh = cage(); moved(mesh, i / 100); setCageDetail(mesh, 'extra-fine'); return mesh; });
+  for (let frame = 0; frame < 7; frame++) {
+    for (const mesh of cages) cageShown(mesh);
+    waiting.shift()?.();
+    await settled();
+  }
+  assert.ok(cages.every(mesh => cageShown(mesh)?.built.factor === 2), 'every Cage shown at Extra fine');
+  assert.deepEqual(await cagesSettled(cages), []);
+  assert.equal(asked, 4, 'grids made again');
+  // A grid no Cage shows is counted again: the first Cage moved on four times, a grid made for each pose and shown, its
+  // grids of before (40 MiB each) go once they hold more than 128 MiB, the one used longest ago first.
+  const first = cages[0], original = first.userData.cage;
+  for (let step = 0; step < 4; step++) {
+    moved(first, .5);
+    cageShown(first); waiting.shift()(); await settled();
+    assert.equal(cageShown(first)?.built.factor, 2);
+  }
+  assert.equal(asked, 8);
+  first.userData.cage = original;
+  cageShown(first); await settled();
+  assert.equal(asked, 9, 'the grid no Cage shows kept past 128 MiB');
+});
+
+test('a Cage at Fine is dragged at Balanced, as quickly as before, and settles at Fine when let go', async () => {
+  clearCageGrids();
+  const asked = [];
+  setCageGridMaker({ build: (model, pixel, ask) => { asked.push(`${pixel ? 'pose' : 'settle'} ${ask?.factor ?? 1}`); return { ...built(ask?.factor ?? 1), preview: !!pixel }; } });
+  const box = cage();
+  setCageDetail(box, 'fine');
+  cageShown(box); await settled();
+  startCageDrag(box, .01);
+  for (let i = 1; i <= 3; i++) { moved(box, .01); cageShown(box); await settled(); }
+  endCageDrag(box);
+  await settled();
+  assert.deepEqual(asked, ['settle 1.3333333333333333', 'pose 1', 'pose 1', 'pose 1', 'settle 1.3333333333333333']);
+  assert.equal(cageShown(box).built.factor, 4 / 3);
+});
+
+const builder = await createCageBuilder({ simd: generated('cage.wasm') }, generated('sphere.wasm'), cageLab());
+
+test('through the engine, a drag\'s picture of a Cage at Fine is a Balanced Cage\'s to the bit', async () => {
+  const grids = [];
+  for (const level of ['balanced', 'fine']) {
+    clearCageGrids(); setCageGridMaker(builder);
+    const box = cage('curl');
+    setCageDetail(box, level);
+    await cagesSettled([box]);
+    startCageDrag(box, .004);
+    moved(box, .02);
+    cageShown(box); await settled();
+    const shown = cageShown(box);
+    assert.equal(shown.built.preview, true, `${level}: the quicker preview`);
+    grids.push(shown.built.grid);
+    endCageDrag(box);
+  }
+  assert.equal(Buffer.compare(Buffer.from(grids[0].buffer, grids[0].byteOffset, grids[0].byteLength), Buffer.from(grids[1].buffer, grids[1].byteOffset, grids[1].byteLength)), 0,
+    'the picture at Fine is not Balanced\'s');
+});
+
+/** The helper's own work (cage-build.ts) on an engine that is told `grow` (its grid at Extra fine `dims` nodes, past
+ * the limits) or made to stop part way (`trap`: at which factors, once each). `restarts` counts its fresh engines. */
+async function riggedBuilder({ grow, trap = [] } = {}) {
+  const rig = { restarts: 0, trapped: [] };
+  const wrap = real => ({
+    get simd() { return real.simd; }, get heap() { return real.heap; },
+    settle(model, detail = 1, choose) {
+      if (trap.includes(detail) && !rig.trapped.includes(detail)) { rig.trapped.push(detail); throw new WebAssembly.RuntimeError('unreachable'); }
+      return real.settle(model, detail, choose && (layout => choose(factor => factor === 2 && grow ? { ...layout(factor), dims: grow } : layout(factor))));
+    },
+    preview: (...args) => real.preview(...args), layout: factor => factor === 2 && grow ? { ...real.layout(factor), dims: grow } : real.layout(factor),
+    grid: () => real.grid(), trueGrid: () => real.trueGrid(), surfacePoints: () => real.surfacePoints(), field: (...at) => real.field(...at), surface: () => real.surface(),
+    restart() { rig.restarts++; return wrap(real.restart()); },
+  });
+  rig.builder = await createCageBuilder({ simd: generated('cage.wasm') }, generated('sphere.wasm'), cageLab(), async (...given) => wrap(await loadCageModule(...given)));
+  return rig;
+}
+
+test('a pose past the limits at Extra fine is built at Fine and says why; asked for exactly, it is not built', async () => {
+  const { builder: rigged } = await riggedBuilder({ grow: [300, 300, 200] });
+  const made = rigged.build(cageForm('box'), 0, { factor: 2 });
+  assert.equal(made.factor, 4 / 3);
+  assert.equal(made.short, 'at Extra fine this pose would hold 18.0 million samples, and a Cage takes 16.8 million');
+  assert.deepEqual(made.sizes.map(size => size.dims.join('x')), ['105x105x105', '130x130x130', '300x300x200']);
+  assert.ok(Math.abs(made.voxel - .299) < .001, `built at Fine's step: ${made.voxel}`);
+  assert.throws(() => rigged.build(cageForm('box'), 0, { factor: 2, exact: true }), { message: 'its grid would hold 18.0 million samples, and a Cage takes 16.8 million' });
+  assert.equal(rigged.build(cageForm('box'), 0, { factor: 4 / 3 }).short, undefined, 'Fine fits');
+});
+
+test('an engine that stops part way at Extra fine is started afresh and the grid built at Fine, saying why', async () => {
+  const rig = await riggedBuilder({ trap: [2] });
+  const made = rig.builder.build(cageForm('box'), 0, { factor: 2 });
+  assert.deepEqual([made.factor, made.short, rig.restarts], [4 / 3, 'Extra fine could not be made (the cage engine stopped part way, perhaps for want of memory)', 1]);
+  // The fresh engine builds what it is asked after.
+  assert.equal(rig.builder.build(cageForm('box'), 0, { factor: 2 }).factor, 2);
+  // Asked for exactly, not built at all, and said so in plain words; at Balanced, nothing below to try.
+  const strict = await riggedBuilder({ trap: [4 / 3, 1] });
+  assert.throws(() => strict.builder.build(cageForm('box'), 0, { factor: 4 / 3, exact: true }), { message: 'the cage engine stopped part way, perhaps for want of memory' });
+  assert.throws(() => strict.builder.build(cageForm('box'), 0, { factor: 1 }), { message: 'the cage engine stopped part way, perhaps for want of memory' });
+  assert.equal(strict.restarts, 2);
+  assert.equal(strict.builder.build(cageForm('box')).factor, 1);
+});
+
+test('a level chosen in the Inspector that cannot be made is put back, the grid the Cage had shown all along', async () => {
+  clearCageGrids();
+  const back = [];
+  setCageGridMaker({ build: (model, pixel, ask) => {
+    if (ask?.factor === 2) throw new Error('its grid would hold 18.0 million samples, and a Cage takes 16.8 million');
+    return built(ask?.factor ?? 1);
+  } }, undefined, put => { back.push(put); setCageDetail(put.mesh, put.from); });
+  const box = cage();
+  await cagesSettled([box]);
+  const balanced = cageShown(box);
+  setCageDetail(box, 'extra-fine'); cageDetailChanged(box, 'balanced', 7);
+  assert.equal(cageShown(box)?.built, balanced.built);
+  await settled();
+  assert.deepEqual(back.map(({ mesh, ...put }) => ({ mesh: mesh === box, ...put })),
+    [{ mesh: true, from: 'balanced', to: 'extra-fine', why: 'its grid would hold 18.0 million samples, and a Cage takes 16.8 million', token: 7 }]);
+  assert.equal(cageDetailOf(box).id, 'balanced');
+  assert.equal(cageShown(box)?.built, balanced.built, 'the Cage gone');
+  assert.equal(cageFailure(box), undefined);
+  // Chosen again, it is tried again; and once made, the change stands. A level set any other way (an Undo, an opened
+  // project) is not put back: what cannot be made is said, as before.
+  setCageDetail(box, 'extra-fine'); cageDetailChanged(box, 'balanced', 8);
+  cageShown(box); await settled();
+  assert.equal(back.length, 2, 'not tried again');
+  setCageDetail(box, 'extra-fine');
+  cageShown(box); await settled();
+  assert.equal(back.length, 2, 'put back, though not chosen in the Inspector');
+  assert.equal(cageFailure(box), 'its grid would hold 18.0 million samples, and a Cage takes 16.8 million');
+});
+
+/** Stand-ins for the helper (a Worker), as the page starts them: what each was sent, and whether it was put away. */
+function helpers() {
+  const started = [];
+  const start = () => {
+    const helper = { sent: [], stopped: false, postMessage(message) { this.sent.push(message); }, terminate() { this.stopped = true; } };
+    started.push(helper); return helper;
+  };
+  /** The helper answers the grid it was given last, of `heap` bytes in all. */
+  const answer = (helper, heap = 0) => {
+    const request = helper.sent.at(-1);
+    helper.onmessage({ data: { id: request.id, type: 'built', built: { ...built(request.factor ?? 1), preview: !!request.pixel, heap } } });
+  };
+  return { started, start, answer };
+}
+
+test('the helper is given one grid at a time: a drag\'s pose goes before the settles waiting, and drops its own Cage\'s', async () => {
+  const { started, start, answer } = helpers(), model = cageForm('box');
+  const requests = createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' });
+  const done = [], track = (name, promise) => promise.then(() => done.push(name), error => done.push(`${name}: ${error.name}`));
+  track('A settles', requests.build(model, 0, { factor: 4 / 3, owner: 'A' }));
+  track('B settles', requests.build(model, 0, { factor: 1, owner: 'B' }));
+  track('A settles again', requests.build(model, 0, { factor: 2, owner: 'A' }));
+  track('export', requests.build(model, 0, { factor: 2 }));
+  const [helper] = started, sent = () => helper.sent.slice(1).map(message => `${message.pixel ? 'pose' : 'settle'} ${message.factor ?? 1}`);
+  assert.deepEqual(sent(), ['settle 1.3333333333333333'], 'given more than one at a time');
+  // A pose of A: before every settle waiting, and A's settle not yet begun dropped; the one being made goes on.
+  track('A\'s pose', requests.build(model, .01, { factor: 1, owner: 'A' }));
+  await settled();
+  assert.deepEqual(done, [`A settles again: ${CAGE_OVERTAKEN}`]);
+  for (let i = 0; i < 4; i++) { answer(helper); await settled(); }
+  assert.deepEqual(sent(), ['settle 1.3333333333333333', 'pose 1', 'settle 1', 'settle 2']);
+  assert.deepEqual(done.slice(1), ['A settles', 'A\'s pose', 'B settles', 'export']);
+  // At Balanced the request is as it was before Cages had a Detail.
+  assert.deepEqual(Object.keys(helper.sent[3]).sort(), ['id', 'model', 'type']);
+});
+
+test('a helper grown past 256 MiB is put away once it has nothing to make, while no Cage is at Extra fine, and a fresh one started', async () => {
+  for (const [heap, allowed, fresh] of [[CAGE_HELPER_FRESH_AFTER + 1, true, true], [CAGE_HELPER_FRESH_AFTER, true, false], [CAGE_HELPER_FRESH_AFTER + 1, false, false]]) {
+    const { started, start, answer } = helpers(), model = cageForm('box');
+    const requests = createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' }, () => allowed);
+    const first = requests.build(model), second = requests.build(model);
+    answer(started[0], heap); await first;
+    assert.equal(started.length, 1, 'put away with a grid still to make');
+    answer(started[0], heap); await second;
+    assert.deepEqual([started[0].stopped, started.length], [fresh, fresh ? 2 : 1], `${heap} bytes, ${allowed ? 'no Cage at Extra fine' : 'a Cage at Extra fine'}`);
+    if (fresh) {
+      assert.equal(started[1].sent[0].type, 'init', 'the fresh helper starts its engine at once');
+      const third = requests.build(model);
+      answer(started[1]);
+      assert.equal((await third).factor, 1);
+    }
+  }
+});
