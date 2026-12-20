@@ -5,6 +5,7 @@ import { formatLength, positionOfThickness, RANGE, simplicityRadius, thicknessAt
 import { describePrintReport } from './print-check';
 import { trianglesSTL } from './stl';
 import { boxHoldsPage } from './box-presses';
+import { panelRefused } from './panel-refusal';
 
 // The Hollower's panel. It takes what Export STL would write for the
 // selection, samples its distance once in its worker, and shows the inner
@@ -390,7 +391,10 @@ export function createHollowerPanel(host: HollowerHost) {
       s.thickness = s.range.initial;
       go(false);
     } catch (failure) {
-      if (!s.closed && (failure as Error)?.name !== 'AbortError') setReport('fail', `The Hollower stopped: ${(failure as Error).message}`);
+      // (A refusal worded for the panel, as sliced pieces handed over together are, is shown as it is.)
+      const refused = panelRefused(failure);
+      if (!s.closed && refused) setReport('fail', refused.message, refused.detail);
+      else if (!s.closed && (failure as Error)?.name !== 'AbortError') setReport('fail', `The Hollower stopped: ${(failure as Error).message}`);
     }
   }
   function close() {

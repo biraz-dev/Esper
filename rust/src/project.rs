@@ -1433,6 +1433,20 @@ impl<'j> Reader<'_, 'j> {
         } else {
             Some(self.id(picked, "instance source")?)
         };
+        // A Slice's mark on its pieces (absent on every other object): pieces
+        // that share one never blend with each other (scope.rs).
+        let marked = row.get("sliceId", doc);
+        let slice = if marked.nullish() {
+            None
+        } else {
+            Some(self.id(marked, "slice mark")?)
+        };
+        // Which piece of a Slice was there before it, kept only while so.
+        let was_there = row.get("sliceFirst", doc);
+        let slice_first = !was_there.nullish() && self.bool(was_there, "slice first piece")?;
+        // The group a bake hid its originals in (absent on every other object).
+        let put_by = row.get("bakeOriginals", doc);
+        let bake_originals = !put_by.nullish() && self.bool(put_by, "bake originals")?;
 
         out.raw("{");
         let mut first = true;
@@ -1498,6 +1512,18 @@ impl<'j> Reader<'_, 'j> {
         if let Some(source) = &instance_source {
             out.key(&mut first, "instanceSourceId");
             let _ = write!(out.0, "\"{source}\"");
+        }
+        if let Some(mark) = &slice {
+            out.key(&mut first, "sliceId");
+            let _ = write!(out.0, "\"{mark}\"");
+        }
+        if slice_first {
+            out.key(&mut first, "sliceFirst");
+            out.raw("true");
+        }
+        if bake_originals {
+            out.key(&mut first, "bakeOriginals");
+            out.raw("true");
         }
 
         // cylinder

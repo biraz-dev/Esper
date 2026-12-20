@@ -10,9 +10,11 @@ import { load } from './load-typescript.mjs';
 // JavaScript but for its declarations), and both are run on programs made
 // as rust/src/sdf.rs preview_program makes them, with every shape's
 // distance a number: the same values and owners, exactly.
-const { specializedProgram, programKey, previewGroup, previewProgram, createRaymarchPreview } = await load('sdf-raymarch');
+const { specializedProgram, programKey, previewGroup, previewProgram, createRaymarchPreview, holdsSlicedPieces } = await load('sdf-raymarch');
 const { sdfPreviewShapes, sdfSeed } = await load('sdf');
-const OPEN = 0, OPERAND = 1, CLOSE = 2, CUT = 3, CLOSE_CUT = 4, SHELL = 5, DEPTH = 10;
+const OPEN = 0, OPERAND = 1, CLOSE = 2, CUT = 3, CLOSE_CUT = 4, SHELL = 5, CLOSE_APART = 6, DEPTH = 10;
+// Where two pieces of a Slice both read exactly nothing, their join is just inside (rust/src/sdf.rs apart_min).
+const JUST_INSIDE = -1.17549435e-38;
 
 // rust/src/sdf.rs smooth_min, as the shader has it.
 function smoothMin(a, b, k) {
@@ -32,6 +34,9 @@ const vec4s = (array, count) => Array.from({ length: count }, (_, i) => ({ x: ar
 // `distance(i)`, and for a converted mesh how near its grid's box lies (in
 // its own units, 0 within the box): `bound(i)`. One whose box lies strictly
 // farther than the value and blend is left out (volumeSkips).
+// With the interpreter's changes for groups that hold a Slice's pieces
+// (INTERPRETER_APART: step 6, a piece closing into the pieces as a close does,
+// but with no blend), which no other program reaches.
 function interpret(program, steps, head, distance, bound = () => 0) {
   const skips = (i, value, k) => bound(i) * head[i].w > Math.max(value, 0) + k;
   const values = Array(DEPTH).fill(0), owners = Array(DEPTH).fill(0), blends = Array(DEPTH).fill(0), empty = Array(DEPTH).fill(false);
@@ -45,7 +50,7 @@ function interpret(program, steps, head, distance, bound = () => 0) {
       if (!empty[top] && head[i].x > 5.5 && skips(i, values[top], Math.max(blends[top], head[i].z))) { blends[top] = Math.max(blends[top], head[i].z); continue; }
       value = distance(i); owner = y; blend = head[i].z; folds = true;
     }
-    else if (x < 2.5) { const none = empty[top]; value = values[top]; owner = owners[top]; blend = blends[top]; top--; if (none) continue; folds = true; }
+    else if (x < 2.5 || x > 5.5) { const none = empty[top]; value = values[top]; owner = owners[top]; blend = blends[top]; top--; if (none) continue; folds = true; }
     else if (x < 3.5) {
       const i = Math.trunc(y + 0.5);
       operation = z;
@@ -58,8 +63,8 @@ function interpret(program, steps, head, distance, bound = () => 0) {
     if (folds) {
       if (empty[top]) { values[top] = value; owners[top] = owner; blends[top] = blend; empty[top] = false; }
       else {
-        const kk = Math.max(blends[top], blend), m = smoothMin(values[top], value, kk);
-        values[top] = m.x; blends[top] = kk; if (m.y < 0.5) owners[top] = owner;
+        const kk = Math.max(blends[top], blend), m = smoothMin(values[top], value, x > 5.5 ? 0 : kk);
+        values[top] = x > 5.5 && value === 0 && m.x === 0 && m.y > 0.5 ? JUST_INSIDE : m.x; blends[top] = kk; if (m.y < 0.5) owners[top] = owner;
       }
     } else if (!empty[top]) {
       const kk = operation > 2.5 ? 0 : Math.max(blends[top], own);
@@ -98,12 +103,22 @@ function runCompiled(code, head, program, distance, slots = () => true, bound = 
 // groups, for a shell its wall, then by operation (1 to 4) its cuts and the
 // assemblies that cut it, each cut carrying the group's rim: half the
 // thinnest shell wall in it or its inner groups (0 for none).
-function randomProgram(random, shapes) {
+// `sliced`: some groups are the pieces of a Slice: each member, a shape among them in a group of its own, closes
+// with no blend, and such a group has no shell and no cuts of its own.
+function randomProgram(random, shapes, sliced = false) {
   const program = [[OPEN, 0, 0, 0]];
   const pick = () => Math.floor(random() * shapes);
   function group(depth) {
     const items = Math.floor(random() * 4);
     let rim = Infinity;
+    if (sliced && depth < 6 && random() < .35) {
+      for (let n = 0; n < 2 + Math.floor(random() * 2); n++) {
+        program.push([OPEN, 0, 0, 0]);
+        if (random() < .6) rim = Math.min(rim, group(depth + 1)); else program.push([OPERAND, pick(), 0, 0]);
+        program.push([CLOSE_APART, 0, 0, 0]);
+      }
+      return rim;
+    }
     for (let n = 0; n < items; n++) {
       if (depth < 6 && random() < .3) { program.push([OPEN, 0, 0, 0]); rim = Math.min(rim, group(depth + 1)); program.push([CLOSE, 0, 0, 0]); }
       else program.push([OPERAND, pick(), 0, 0]);
@@ -162,6 +177,61 @@ test('a compiled program gives the values and owners the interpreter gives, on p
   }
   assert.ok(checked > 1500, `${checked} programs run`);
   assert.ok(empties < checked / 2, 'most programs have a surface');
+});
+
+test('a compiled program that holds the pieces of a Slice gives the values and owners its interpreter gives: the pieces join with no blend', () => {
+  const random = seeded(20261214);
+  let checked = 0, held = 0, zeros = 0;
+  for (let trial = 0; trial < 600; trial++) {
+    const shapes = 1 + Math.floor(random() * 16), steps = randomProgram(random, shapes, true);
+    if (steps.length > 48) continue;
+    const pieces = steps.some(step => step[0] === CLOSE_APART);
+    const head = new Float32Array(16 * 4), program = new Float32Array(48 * 4), sizes = new Float32Array(16 * 4), shortcuts = new Uint8Array(16);
+    for (let i = 0; i < shapes; i++) {
+      head.set([Math.floor(random() * 7), 0, Math.round(random() * 50) / 100, .5 + random() * 1.5], i * 4);
+      if (head[i * 4] === 6) sizes[i * 4] = Math.floor(random() * 3);
+      if (head[i * 4] <= 1 && random() < .5) shortcuts[i] = head[i * 4] + 1;
+    }
+    steps.forEach((step, k) => program.set(step, k * 4));
+    const group = { head, program, steps: steps.length, sizes, shortcuts }, { code, key } = specializedProgram(group);
+    assert.equal(holdsSlicedPieces(group), pieces);
+    assert.equal(key.split(' ').includes('6.0'), pieces, 'the key tells the step apart');
+    const heads = vec4s(head, 16), instructions = vec4s(program, 48);
+    for (let sample = 0; sample < 6; sample++) {
+      // (Some distances exactly nothing, and some shapes the same distance: a cut face shared by two pieces.)
+      const distances = Array.from({ length: shapes }, () => random() < .15 ? 0 : (random() - .5) * 4);
+      const distance = i => distances[i] * heads[i].w;
+      const bounds = distances.map(own => { const pick = random(); return own <= 0 || pick < .3 ? 0 : pick < .6 ? own : own * random(); });
+      const expected = interpret(instructions, steps.length, heads, distance, i => bounds[i]);
+      const got = runCompiled(code, heads, instructions, distance, (i, slot) => heads[i].x === 6 && sizes[i * 4] === slot, i => bounds[i]);
+      assert.deepEqual(got, expected, `trial ${trial}, sample ${sample}:\n${code}`);
+      if (pieces) held++;
+      if (Object.is(expected[0], JUST_INSIDE)) zeros++;
+      checked++;
+    }
+  }
+  assert.ok(checked > 2000 && held > 800, `${checked} programs run, ${held} with a Slice's pieces`);
+  assert.ok(zeros > 10, `${zeros} joins of two pieces at exactly nothing`);
+});
+
+test('two pieces of a Slice with nothing else: the program is the lesser of the two, with no blend, whatever their Blends', () => {
+  // OPEN; the pieces: OPEN, [OPEN shape 0 CLOSE_APART] [OPEN shape 1 CLOSE_APART], CLOSE.
+  const head = new Float32Array(16 * 4), program = new Float32Array(48 * 4), sizes = new Float32Array(16 * 4);
+  head.set([0, 0, .4, 1, 0, 0, .4, 1, 0, 0, .1, 1], 0);
+  const steps = [[OPEN, 0, 0, 0], [OPEN, 0, 0, 0], [OPEN, 0, 0, 0], [OPERAND, 0, 0, 0], [CLOSE_APART, 0, 0, 0], [OPEN, 0, 0, 0], [OPERAND, 1, 0, 0], [CLOSE_APART, 0, 0, 0], [CLOSE, 0, 0, 0], [OPERAND, 2, 0, 0]];
+  steps.forEach((step, k) => program.set(step, k * 4));
+  const group = { head, program, steps: steps.length, sizes }, { code } = specializedProgram(group), heads = vec4s(head, 16), instructions = vec4s(program, 48);
+  assert.doesNotMatch(code, /\bfor\b|\[top\]/, 'no loop and no stack');
+  const run = distances => { const got = runCompiled(code, heads, instructions, i => distances[i]); assert.deepEqual(got, interpret(instructions, steps.length, heads, i => distances[i])); return got; };
+  // Near each other, well within their Blend of 0.4: the plain lesser, and its owner. The third shape is far.
+  assert.deepEqual(run([.05, .1, 9]), [.05, 0]);
+  assert.deepEqual(run([.1, .05, 9]), [.05, 1]);
+  // Both exactly nothing: just inside. One nothing, the other not: the lesser as it is.
+  assert.ok(Object.is(run([0, 0, 9])[0], JUST_INSIDE));
+  assert.deepEqual(run([0, .2, 9]), [0, 0]);
+  // The third shape blends with the pair as one, by the largest Blend in it (0.4, as the shader holds it), as it would with either alone.
+  const alone = smoothMin(.05, .2, heads[0].z);
+  assert.deepEqual(run([.05, .1, .2]), [alone.x, alone.y < .5 ? 2 : 0]);
 });
 
 test('a compiled program\'s key names its structure, not its values: a drag, a blend or a size changes no code', () => {
@@ -225,6 +295,36 @@ test('a scene\'s program from Rust compiles to code that agrees with the interpr
     const distances = Array.from({ length: group.count }, () => (random() - .5) * 3), distance = i => distances[i] * heads[i].w;
     assert.deepEqual(runCompiled(code, heads, instructions, distance), interpret(instructions, group.steps, heads, distance));
   }
+});
+
+test('a sliced form\'s program from Rust has the step that joins its pieces, and compiles to code that agrees with its interpreter', async () => {
+  const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).exports;
+  const white = new THREE.MeshMatcapMaterial({ matcap: new THREE.Texture() });
+  const sdf = (kind, position, blend = .25) => {
+    const mesh = new THREE.Mesh(sdfSeed(), white);
+    mesh.userData = { kind: `sdf-${kind}`, sdf: { operation: 'union', blend }, parentId: null };
+    mesh.position.fromArray(position); mesh.updateMatrixWorld(); return mesh;
+  };
+  // Two balls marked as the pieces of one Slice, and a box blended into both.
+  const one = sdf('sphere', [0, 0, 0]), two = sdf('sphere', [.6, 0, 0]), box = sdf('cube', [.3, .7, 0], .4);
+  one.userData.sliceId = two.userData.sliceId = one.uuid; one.userData.sliceFirst = true;
+  const objects = [one, two, box];
+  const [source] = sdfPreviewShapes(objects, new Set(objects));
+  const program = previewProgram(wasm, source);
+  assert.ok(program, 'a form that holds a set has a program');
+  const group = previewGroup(source, program);
+  assert.ok(holdsSlicedPieces(group));
+  assert.equal(Array.from({ length: group.steps }, (_, k) => group.program[k * 4]).filter(op => op === CLOSE_APART).length, 2);
+  const { code } = specializedProgram(group), heads = vec4s(group.head, 16), instructions = vec4s(group.program, 48);
+  const random = seeded(11);
+  for (let sample = 0; sample < 200; sample++) {
+    const distances = Array.from({ length: group.count }, () => random() < .2 ? 0 : (random() - .5) * 3), distance = i => distances[i] * heads[i].w;
+    assert.deepEqual(runCompiled(code, heads, instructions, distance), interpret(instructions, group.steps, heads, distance));
+  }
+  // Unmarked, the same shapes have the program they always had: no such step, and the plain interpreter.
+  delete one.userData.sliceId; delete two.userData.sliceId; delete one.userData.sliceFirst;
+  const [plain] = sdfPreviewShapes(objects, new Set(objects));
+  assert.ok(!holdsSlicedPieces(previewGroup(plain, previewProgram(wasm, plain))));
 });
 
 // A stand-in for the renderer: it compiles a material into a program that is
@@ -298,5 +398,59 @@ test('a box draws with the interpreter until its group\'s program is compiled, t
   } finally { console.warn = warn; }
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /did not link/);
+  } finally { preview.dispose(); }
+});
+
+test('a form that holds a Slice\'s pieces draws with an interpreter of its own until its program is compiled; every other form keeps the interpreter it had', async () => {
+  const white = new THREE.MeshMatcapMaterial({ matcap: new THREE.Texture() });
+  const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).exports;
+  const sdf = (kind, x = 0) => {
+    const mesh = new THREE.Mesh(sdfSeed(), white);
+    mesh.userData = { kind: `sdf-${kind}`, sdf: { operation: 'union', blend: .25 }, parentId: null };
+    mesh.position.x = x; mesh.updateMatrixWorld(); return mesh;
+  };
+  const drawn = objects => { const [source] = sdfPreviewShapes(objects, new Set(objects)); return previewGroup(source, previewProgram(wasm, source)); };
+  const stand = compilingRenderer(), scene = new THREE.Scene();
+  const preview = createRaymarchPreview(scene, stand.renderer, {});
+  try {
+    const one = sdf('sphere'), two = sdf('sphere', .6), cube = sdf('cube', .3), form = [one, two, cube];
+    // Not marked: the interpreter every group starts with.
+    preview.show([drawn(form)], 1e-3);
+    const box = scene.children.find(child => child.userData.gpuPreview), plain = box.material, text = plain.fragmentShader;
+    assert.equal(plain.defines.ESPER_SDF_COMPILED, undefined);
+    assert.doesNotMatch(text, /closes into the pieces/);
+    // The two balls marked as the pieces of one Slice: an interpreter that has the step, while its own program compiles.
+    one.userData.sliceId = two.userData.sliceId = one.uuid; one.userData.sliceFirst = true;
+    const marked = drawn(form);
+    assert.ok(holdsSlicedPieces(marked));
+    preview.show([marked], 1e-3);
+    const standIn = box.material;
+    assert.notEqual(standIn, plain);
+    assert.equal(standIn.defines.ESPER_SDF_COMPILED, undefined, 'an interpreter while it compiles');
+    assert.match(standIn.fragmentShader, /closes into the pieces with no blend/);
+    // But for that step it is the interpreter every group has, with no block of its own (a bent group's shader holds
+    // the interpreter wherever it reads the field, and a block of its own lost the software renderer its graphics
+    // context: gpu-preview.spec.mjs). The close takes the step too, and for it alone its fold has no blend and is just
+    // inside where both read exactly nothing. Those three put back, and the line that says so taken out, it is the
+    // plain interpreter to the letter.
+    const back = standIn.fragmentShader
+      .replace('\n        // (Or 6: a piece of a Slice closes into the pieces with no blend.)', '')
+      .replace('instruction.x < 2.5 || instruction.x > 5.5)', 'instruction.x < 2.5)')
+      .replace('smoothMin(values[top], value, instruction.x > 5.5 ? 0.0 : k)', 'smoothMin(values[top], value, k)')
+      .replace(`values[top] = instruction.x > 5.5 && value == 0.0 && m.x == 0.0 && m.y > 0.5 ? ${JUST_INSIDE} : m.x;`, 'values[top] = m.x;');
+    assert.equal(back, text);
+    // Compiled, it draws with its own program.
+    stand.ready = true;
+    await new Promise(resolve => setTimeout(resolve, 80));
+    preview.show([drawn(form)], 1e-3);
+    const own = box.material;
+    assert.notEqual(own.defines.ESPER_SDF_COMPILED, undefined, 'its own program once compiled');
+    assert.match(own.fragmentShader, /if \(v\d == 0\.0 && v\d == 0\.0\) v\d = -1\.17549435e-38; else if \(v\d < v\d\)/);
+    assert.doesNotMatch(own.fragmentShader, /instruction\.x/, 'no interpreter in it');
+    // Another form with no mark: the interpreter it always had, the very same text.
+    stand.ready = false;
+    preview.show([drawn([sdf('sphere'), sdf('torus', .5)])], 1e-3);
+    assert.equal(box.material.defines.ESPER_SDF_COMPILED, undefined);
+    assert.equal(box.material.fragmentShader, text);
   } finally { preview.dispose(); }
 });

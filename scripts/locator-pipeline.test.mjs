@@ -17,7 +17,7 @@ async function load(name, replacements = {}) {
 const math = dataURL(transpile(await readFile(new URL('../src/surface-analysis-math.ts', import.meta.url), 'utf8')));
 await loadTypeScript('geometry-core'); // registers the Rust geometry module
 const stlCleanup = await moduleURL('stl-cleanup');
-const { exportSTL } = await load('stl', { './stl-cleanup': stlCleanup, './volume-types': await moduleURL('volume-types') });
+const { exportSTL } = await load('stl', { './stl-cleanup': stlCleanup, './solids-apart': await moduleURL('solids-apart'), './volume-types': await moduleURL('volume-types') });
 const { dropToFloor } = await loadTypeScript('floor');
 const { createSurfaceAnalysis } = await load('surface-analysis', { './surface-analysis-math': math });
 function locator() {

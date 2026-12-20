@@ -1633,6 +1633,42 @@ pub unsafe extern "C" fn nv_mm_prepare(
     index_count: usize,
     min_angle: f64,
 ) -> i32 {
+    hold(positions, count, index, index_count, min_angle, prepare)
+}
+
+/// As `nv_mm_prepare`, but cleans and stops there (`cleaned`): the held
+/// result's last step is the cleaned mesh, the most Mesh Master offers.
+/// Export STL asks Mesh Master's verdict on that mesh of every sliced solid
+/// it sets back, and needs no decimation for it.
+///
+/// # Safety
+/// The pointers must hold the counts given.
+#[no_mangle]
+pub unsafe extern "C" fn nv_mm_clean(
+    positions: *const f32,
+    count: usize,
+    index: *const u32,
+    index_count: usize,
+    min_angle: f64,
+) -> i32 {
+    hold(positions, count, index, index_count, min_angle, cleaned)
+}
+
+/// How a held result is made: `prepare` or `cleaned`.
+type Preparation = fn(&[f32], Option<&[u32]>, Options) -> Result<Decimation, Refusal>;
+
+/// `nv_mm_prepare` and `nv_mm_clean`, holding what `make` gives.
+///
+/// # Safety
+/// The pointers must hold the counts given.
+unsafe fn hold(
+    positions: *const f32,
+    count: usize,
+    index: *const u32,
+    index_count: usize,
+    min_angle: f64,
+    make: Preparation,
+) -> i32 {
     HELD.with(|held| *held.borrow_mut() = None);
     if positions.is_null() || count == 0 {
         return -(Refusal::Unreadable as i32);
@@ -1646,7 +1682,7 @@ pub unsafe extern "C" fn nv_mm_prepare(
             10.
         },
     };
-    match prepare(positions, index, options) {
+    match make(positions, index, options) {
         Ok(decimation) => {
             let steps = decimation.counts.len() as i32;
             HELD.with(|held| *held.borrow_mut() = Some(decimation));
@@ -1989,6 +2025,32 @@ mod tests {
                     .collect();
                 assert_eq!(found, expected);
             }
+        }
+    }
+
+    #[test]
+    fn cleaning_alone_ends_where_the_decimation_begins() {
+        // Mesh Master's first offer is the mesh after cleaning (its base
+        // step); cleaning alone must give that very mesh, and stop there.
+        for (p, i) in [icosphere(3), sphere_with_a_handle(2)] {
+            let full = prepare(&p, Some(&i), Options::default()).unwrap();
+            let clean = cleaned(&p, Some(&i), Options::default()).unwrap();
+            assert_eq!(clean.base, full.base);
+            assert_eq!(
+                clean.counts.len() as u32,
+                clean.base + 1,
+                "nothing after cleaning"
+            );
+            assert!(
+                full.counts.len() as u32 > full.base + 1,
+                "the decimation goes on"
+            );
+            assert_eq!(clean.counts[..], full.counts[..=full.base as usize]);
+            assert_eq!(
+                (clean.unfixed, clean.tangled, clean.tolerance),
+                (full.unfixed, full.tangled, full.tolerance)
+            );
+            assert!(clean.mesh(clean.base) == full.mesh(full.base));
         }
     }
 

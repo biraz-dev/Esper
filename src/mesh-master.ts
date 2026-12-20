@@ -40,8 +40,9 @@ let latest = 0;
 /** Cleans and decimates `positions` (with `index`, or null: every three
  * positions a triangle, equal positions one vertex). `minAngle`: the
  * smallest angle a triangle may have, in degrees. Throws for a mesh it
- * cannot take, saying why. */
-export function prepareDecimation(positions: Float32Array, index: Uint32Array | null, minAngle = 10): Decimation {
+ * cannot take, saying why. `decimate` false: cleans and stops there (the
+ * cleaned mesh, the most Mesh Master offers, is then the last step). */
+export function prepareDecimation(positions: Float32Array, index: Uint32Array | null, minAngle = 10, decimate = true): Decimation {
   const wasm = getGeometryCore();
   const sizes = [Math.max(4, positions.byteLength), Math.max(4, index?.byteLength ?? 0)];
   const p = allocate(wasm, sizes[0]);
@@ -50,7 +51,7 @@ export function prepareDecimation(positions: Float32Array, index: Uint32Array | 
     i = allocate(wasm, sizes[1]);
     new Float32Array(wasm.memory.buffer, p, positions.length).set(positions);
     if (index) new Uint32Array(wasm.memory.buffer, i, index.length).set(index);
-    steps = wasm.nv_mm_prepare(p, positions.length, index ? i : 0, index?.length ?? 0, minAngle);
+    steps = (decimate ? wasm.nv_mm_prepare : wasm.nv_mm_clean)(p, positions.length, index ? i : 0, index?.length ?? 0, minAngle);
   } finally {
     wasm.nv_free(p, sizes[0]);
     if (i) wasm.nv_free(i, sizes[1]);

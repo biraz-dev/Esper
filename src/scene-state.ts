@@ -46,6 +46,11 @@ export function captureSceneObjects(objects: ModelMesh[]) {
     pivot: copy(mesh.userData.pivot as PivotData | undefined), field: copy(mesh.userData.field as FieldData | undefined),
     fieldTargets: copy(mesh.userData.fieldTargets as string[] | undefined), sdf: isSDF(mesh) ? normalizeSDF(mesh.userData.sdf) : mesh.userData.kind === 'null' ? normalizeAssemblySDF(mesh.userData.sdf) ?? normalizeShellSDF(mesh.userData.sdf) ?? normalizePanelSDF(mesh.userData.sdf) : null,
     ...(typeof mesh.userData.instanceSourceId === 'string' ? { instanceSourceId: mesh.userData.instanceSourceId as string } : {}),
+    // (A Slice's mark on its pieces, main-tools.ts: kept through Undo and in the project, or the pieces blend again.)
+    ...(typeof mesh.userData.sliceId === 'string' ? { sliceId: mesh.userData.sliceId as string } : {}),
+    ...(mesh.userData.sliceFirst === true ? { sliceFirst: true as const } : {}),
+    // (The group a bake hid its originals in, main-bake.ts stowForm: a cut is not refused for what it holds.)
+    ...(mesh.userData.bakeOriginals === true ? { bakeOriginals: true as const } : {}),
     ...(mesh.userData.kind === 'scatter' ? { scatter: normalizeScatter(mesh.userData.scatter) } : {}),
     volume: copy(mesh.userData.volume as VolumeSettings | undefined),
     ...repairSnapshot(mesh),
@@ -77,6 +82,9 @@ export function restoreSceneObject(row: SceneObjectSnapshot, material: THREE.Mes
     if (row[key] !== null && row[key] !== undefined) mesh.userData[key] = structuredClone(row[key]);
   }
   if (typeof row.instanceSourceId === 'string') mesh.userData.instanceSourceId = row.instanceSourceId;
+  if (typeof row.sliceId === 'string') mesh.userData.sliceId = row.sliceId;
+  if (row.sliceFirst === true) mesh.userData.sliceFirst = true;
+  if (row.bakeOriginals === true) mesh.userData.bakeOriginals = true;
   if (row.scatter) mesh.userData.scatter = normalizeScatter(row.scatter);
   mesh.position.fromArray(row.position); mesh.quaternion.fromArray(row.rotation); mesh.scale.fromArray(row.scale);
   mesh.matrix.fromArray(row.matrix); mesh.matrixAutoUpdate = row.matrixAutoUpdate; mesh.matrixWorldNeedsUpdate = true;

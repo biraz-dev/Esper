@@ -33,6 +33,12 @@ export type ProjectObjectSnapshot = {
   symmetrySize: number | undefined; curve: CurveData | null; radial: RadialData | null; pivot: PivotData | null;
   field: FieldData | null; fieldTargets: string[] | null; sdf: SDFParameters | SDFShellSettings | SDFPanelSettings | null; volume: VolumeSettings | null;
   instanceSourceId?: string;
+  /** A Slice's mark: the same on each of its pieces, which never blend with each other (main-tools.ts, sdf-scope.ts). */
+  sliceId?: string;
+  /** On the piece of a Slice that was there before it: its pieces stand in the fold where it stands (sdf-scope.ts). */
+  sliceFirst?: true;
+  /** On the group a bake hid its originals in (main-bake.ts stowForm): a cut is not refused for what it holds (main-tools.ts). */
+  bakeOriginals?: true;
   scatter?: ScatterData;
   repair?: { originalGeometry: THREE.BufferGeometry; report: MeshRepairReport };
 };

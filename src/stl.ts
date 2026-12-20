@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { cleanSDFSTL, type STLFaceRange } from './stl-cleanup';
+import { isClosed, solidsInOrder } from './solids-apart';
 import { tooManyTriangles, VOLUME_TRIANGLE_LIMIT } from './volume-types';
 
 /** A binary STL of the most triangles taken is 96 MiB of this. */
@@ -78,8 +79,9 @@ export function importSTL(bytes: ArrayBuffer): THREE.BufferGeometry {
 /** One surface as Export STL writes it: its positions (three floats a
  * vertex) and triangle corners, in its world placement, and whether it is a
  * generated SDF surface (cleaned after). Copies: the scene may change while
- * a worker writes them. */
-export type STLSurface = { positions: Float32Array; index: Uint32Array | Uint16Array | null; matrix: number[]; generated: boolean };
+ * a worker writes them. `solid`: the piece of a Slice it belongs to, where
+ * pieces are written as solids of their own (numbered from 1; writeSTL). */
+export type STLSurface = { positions: Float32Array; index: Uint32Array | Uint16Array | null; matrix: number[]; generated: boolean; solid?: number };
 
 /** A binary STL of `objects` in their world placement (stlSurfaces, then
  * writeSTL), on this thread. */
@@ -88,8 +90,9 @@ export function exportSTL(objects: THREE.Mesh[], memoryLimitMB = 128): DataView<
 }
 
 /** What Export STL writes of `objects`, checked: refused before copying
- * anything when there is nothing to export or it cannot fit its allowance. */
-export function stlSurfaces(objects: THREE.Mesh[], memoryLimitMB = 128): STLSurface[] {
+ * anything when there is nothing to export or it cannot fit its allowance.
+ * `solidOf`: the sliced piece an object belongs to, if any (STLSurface). */
+export function stlSurfaces(objects: THREE.Mesh[], memoryLimitMB = 128, solidOf?: (object: THREE.Mesh) => number | undefined): STLSurface[] {
   if (!objects.length) throw new Error('There are no objects to export.');
   const surfaces = objects.filter(object => object.userData.kind !== 'null' && object.geometry.getAttribute('position')?.count);
   if (!surfaces.length) throw new Error('The selection contains no mesh surfaces to export.');
@@ -103,16 +106,88 @@ export function stlSurfaces(objects: THREE.Mesh[], memoryLimitMB = 128): STLSurf
     object.updateWorldMatrix(true, false);
     const position = object.geometry.getAttribute('position'), positions = new Float32Array(position.count * 3);
     for (let i = 0; i < position.count; i++) { positions[i * 3] = position.getX(i); positions[i * 3 + 1] = position.getY(i); positions[i * 3 + 2] = position.getZ(i); }
-    const index = object.geometry.index;
+    const index = object.geometry.index, solid = solidOf?.(object);
     return { positions, index: index ? (index.array instanceof Uint16Array ? Uint16Array.from(index.array) : Uint32Array.from(index.array)) : null,
-      matrix: object.matrixWorld.toArray(), generated: !!object.geometry.userData.sdfSmoothNormals };
+      matrix: object.matrixWorld.toArray(), generated: !!object.geometry.userData.sdfSmoothNormals, ...(solid ? { solid } : {}) };
   });
 }
 
+/** What the writer tells of the solids of a Slice it wrote (writeSTL):
+ * `order`, their numbers in the order the file holds them; `lost`, those Mesh
+ * Master passes alone and fails as written, or with triangles turned over;
+ * `near`, those left with a corner within reach of a solid before them (none,
+ * where the order mends them); `open`, those that are not closed as a printing
+ * slicer reads them (each by itself, before any set-back: the page then writes
+ * their forms again as one solid, as drawn; main-files.ts selectionSTL). */
+export type SolidsWritten = { order?: number[]; lost?: number[]; near?: number[]; open?: number[]; stopped?: boolean };
+
 /** A binary STL of `surfaces` (stlSurfaces): STLExporter's, generated
  * surfaces then cleaned (stl-cleanup.ts). On any thread with the geometry
- * module: a worker writes a large export without holding up the page. */
-export function writeSTL(surfaces: STLSurface[], memoryLimitMB = 128): DataView<ArrayBuffer> {
+ * module: a worker writes a large export without holding up the page.
+ *
+ * The pieces of a Slice written as solids of their own (surfaces with a
+ * `solid`) come after the rest, each written and cleaned as it is when
+ * exported alone, so that the clean-up never makes one corner of two
+ * pieces' corners, and each after the first set back from those before it
+ * (solids-apart.ts): a printing slicer can then take them apart. They go in
+ * the order of their numbers, unless a solid that passes Mesh Master's print
+ * check alone fails it so and another order loses fewer (solidsInOrder);
+ * `written` is told the order and the solids still lost. */
+export function writeSTL(surfaces: STLSurface[], memoryLimitMB = 128, written?: SolidsWritten): DataView<ArrayBuffer> {
+  const numbers = [...new Set(surfaces.flatMap(surface => surface.solid ? [surface.solid] : []))].sort((a, b) => a - b);
+  const files: DataView<ArrayBuffer>[] = [];
+  if (numbers.length) {
+    const rest = surfaces.filter(surface => !surface.solid);
+    if (rest.length) files.push(writeTogether(rest, memoryLimitMB));
+    const solids: { number: number; file: DataView<ArrayBuffer> }[] = [];
+    for (const number of numbers) {
+      const file = writeTogether(surfaces.filter(surface => surface.solid === number), memoryLimitMB);
+      if (file.getUint32(80, true)) solids.push({ number, file });
+    }
+    const alone = solids.map(({ file }) => stlTriangles(file)), kept = solidsInOrder(alone);
+    for (const k of kept.order) {
+      if (kept.moved[k]) rewritten(solids[k].file, alone[k], kept.placed[k]);
+      files.push(solids[k].file);
+    }
+    if (written) {
+      written.order = kept.order.map(k => solids[k].number);
+      written.lost = kept.lost.map(k => solids[k].number); written.near = kept.near.map(k => solids[k].number);
+      written.open = solids.flatMap(({ number }, k) => isClosed(alone[k]) ? [] : [number]);
+      // (The search for a better order was cut short: the verdicts ran out, solidsInOrder.)
+      if (kept.stopped) written.stopped = true;
+    }
+  } else files.push(writeTogether(surfaces, memoryLimitMB));
+  const count = files.reduce((sum, file) => sum + file.getUint32(80, true), 0);
+  if (!count) throw new Error('The generated mesh collapses at STL Float32 precision.');
+  if (files.length === 1) return files[0];
+  const bytes = new Uint8Array(84 + count * 50), output = new DataView(bytes.buffer);
+  bytes.set(new Uint8Array(files[0].buffer, files[0].byteOffset, 80));
+  output.setUint32(80, count, true);
+  files.reduce((at, file) => {
+    const body = new Uint8Array(file.buffer, file.byteOffset + 84, file.getUint32(80, true) * 50);
+    bytes.set(body, at); return at + body.length;
+  }, 84);
+  return output;
+}
+
+// A binary STL's triangles that moved (`before` to `after`, nine numbers each) written into `file`: their corners, and
+// each one's normal from its winding.
+function rewritten(file: DataView<ArrayBuffer>, before: Float32Array, after: Float32Array) {
+  for (let face = 0; face < after.length / 9; face++) {
+    const at = face * 9;
+    let same = true;
+    for (let k = 0; k < 9 && same; k++) same = Object.is(before[at + k], after[at + k]);
+    if (same) continue;
+    const ux = after[at + 3] - after[at], uy = after[at + 4] - after[at + 1], uz = after[at + 5] - after[at + 2];
+    const vx = after[at + 6] - after[at], vy = after[at + 7] - after[at + 1], vz = after[at + 8] - after[at + 2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, length = Math.hypot(x, y, z) || 1, to = 84 + face * 50;
+    file.setFloat32(to, x / length, true); file.setFloat32(to + 4, y / length, true); file.setFloat32(to + 8, z / length, true);
+    for (let k = 0; k < 9; k++) file.setFloat32(to + 12 + k * 4, after[at + k], true);
+  }
+}
+
+// One file of `surfaces`, cleaned together (it may come out with no triangle at all).
+function writeTogether(surfaces: STLSurface[], memoryLimitMB: number): DataView<ArrayBuffer> {
   const group = new THREE.Group();
   const temporary: THREE.BufferGeometry[] = [];
   const generated: STLFaceRange[] = [];
@@ -152,9 +227,7 @@ export function writeSTL(surfaces: STLSurface[], memoryLimitMB = 128): DataView<
   group.updateMatrixWorld(true);
   try {
     const data = new STLExporter().parse(group, { binary: true });
-    const output = generated.length ? cleanSDFSTL(data, generated, memoryLimitMB) : data;
-    if (!output.getUint32(80, true)) throw new Error('The generated mesh collapses at STL Float32 precision.');
-    return output;
+    return generated.length ? cleanSDFSTL(data, generated, memoryLimitMB) : data;
   }
   finally { temporary.forEach(geometry => geometry.dispose()); }
 }

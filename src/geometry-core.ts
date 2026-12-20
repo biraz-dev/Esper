@@ -9,6 +9,7 @@ export type GeometryCore = {
   nv_measure(values: number, count: number, stride: number, index: number, indexCount: number, matrix: number, output: number): number;
   nv_print_check(positions: number, count: number, index: number, indexCount: number, sliverDegrees: number, tolerance: number, report: number, samples: number): number;
   nv_mm_prepare(positions: number, count: number, index: number, indexCount: number, minAngle: number): number;
+  nv_mm_clean(positions: number, count: number, index: number, indexCount: number, minAngle: number): number;
   nv_mm_steps(output: number): number;
   nv_mm_step_for(triangles: number): number;
   nv_mm_mesh(step: number): number;
@@ -55,8 +56,18 @@ export type GeometryCore = {
   nv_project_geometry(index: number, positions: number, normals: number, indices: number): number;
   nv_project_release(): void;
 };
-let core: GeometryCore | undefined;
-export function setGeometryCore(wasm: unknown) { core = wasm as GeometryCore; }
+let core: GeometryCore | undefined, renewal: (() => unknown) | undefined;
+/** The module the wrappers here call, and (`renew`) how to make a fresh copy of it, where the caller can: a worker
+ * holding the compiled module (mesh-worker.ts). */
+export function setGeometryCore(wasm: unknown, renew?: () => unknown) { core = wasm as GeometryCore; renewal = renew; }
+/** After a trap (WebAssembly's stop, as when the module runs out of memory) the module is left as the stop found it,
+ * and its memory never shrinks: a caller that catches one and goes on (master-verdict.ts) goes on with a fresh copy,
+ * where one can be made. Whether one was. */
+export function renewGeometryCore(): boolean {
+  if (!renewal) return false;
+  core = renewal() as GeometryCore;
+  return true;
+}
 function loaded() {
   if (!core) throw new Error('The Rust geometry module is not loaded.');
   return core;

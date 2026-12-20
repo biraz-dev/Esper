@@ -15,6 +15,7 @@ import { createProgramKeeper } from './program-keeper';
 import { createCeramicLibrary, ceramicOf } from './ceramic-materials';
 import { createCeramicPainter, createCheckedPainter } from './ceramic-gpu';
 import { createPointerFrames, keyWantsFrame } from './pointer-frames';
+import { titledByText } from './dom-sync';
 import { DEFAULT_CERAMIC, MATCAP_STAND_INS, ceramicKey, parseCeramic, type CeramicSettings } from './ceramic';
 import { createCeramicControls, drawCeramicSwatch } from './ceramic-controls';
 import { createMatcapTransform } from './light';
@@ -1230,7 +1231,7 @@ async function main() {
     getPivotEditor: () => pivotEditor, tools, alignWorkplaneGrid, setGrid, status,
   });
   // Import, Repair, To SDF and Export STL (main-files.ts).
-  const { selectionSTL } = createFiles({
+  const { selectionSTL, slicedSolids } = createFiles({
     isInteracting, workplane, finishDrawing, work, setSceneBusy, status, meshWorker, modelMaterial, getActiveShading: () => activeShading,
     beginEdit: () => history?.begin(), registerObject, commitEdit, frameDisplayed, warmConversion, getSelected: () => selected, report, modifiers,
     tools, selection, sdfDisplayOn: () => sdfDisplayOn(), volumeTextures, objects, sdf, sdfWorker, renderer, cuttingSDFs, nameOf, sceneLength,
@@ -1250,7 +1251,7 @@ async function main() {
   }
   // Bake SDF, and the host given to Mesh Master and the Hollower (main-bake.ts).
   const { cancelBake, meshMaster, hollower, bakeSDFCommand } = createBake({
-    getSelected: () => selected, objects, rootCutters, selectionSTL, cuttersNear, worldBounds, isInteracting, workplane, finishDrawing, setSceneBusy,
+    getSelected: () => selected, objects, rootCutters, selectionSTL, slicedSolids, cuttersNear, worldBounds, isInteracting, workplane, finishDrawing, setSceneBusy,
     modelMaterial, getActiveShading: () => activeShading, groupUnder, beginEdit: () => history?.begin(), registerObject, selection, modifiers,
     updateObjectCount, commitEdit, work, sdfWorker, sdfDisplayOn: () => sdfDisplayOn(), volumeTextures, sdf, renderer, cuttingSDFs, report, module,
     activeMatcap, scene, invalidate,
@@ -2073,6 +2074,8 @@ async function main() {
   warmGizmo();
 }
 
+// The footer's line is cut short where it is too long for the window: the whole of it reads on hover.
+titledByText(document.querySelector<HTMLElement>('#status')!);
 main().catch((error: unknown) => {
   console.error(error);
   document.querySelector('#status')!.textContent = `Unable to start: ${error instanceof Error ? error.message : String(error)}`;

@@ -639,16 +639,36 @@ test('Slice: with it on, a line cut keeps both sides as two pieces and selects t
   await expect(page.locator('#status')).toContainText('Slice · SDF Sphere 1 is two pieces now');
   await expect(count, 'the ball and its cutter, and a copy of each').toHaveText('4 objects');
   const sliced = await project(page), ball = object(sliced, 'SDF Sphere 1'), other = object(sliced, 'SDF Sphere 1 · other side');
-  // Each piece has its own hard cutter: the same box, one on each side of the line.
+  // Each piece has its own hard cutter, the same box in the same place: the ball's takes away what is inside it, and
+  // the other side's keeps what is inside it, with Hard edge (the owner's choice of 14 December; it was a second
+  // box set against the first from the line's other side).
   const cutters = sliced.scene.objects.filter(entry => entry.name.startsWith('Line cut'));
   expect(cutters.map(entry => entry.parentId).sort()).toEqual([ball.id, other.id].sort());
-  for (const cutter of cutters) expect(cutter.sdf).toMatchObject({ operation: 'subtract', hardCut: true, blend: 0 });
-  const [first, second] = cutters, apart = Math.hypot(...first.position.map((value, i) => value - second.position[i]));
-  expect(apart, 'a box\'s width apart: face to face on the line').toBeCloseTo(2 * first.scale[0], 4);
+  const first = cutters.find(entry => entry.parentId === ball.id), second = cutters.find(entry => entry.parentId === other.id);
+  expect(first.sdf).toMatchObject({ operation: 'subtract', hardCut: true, blend: 0 });
+  expect(second.sdf).toMatchObject({ operation: 'intersect', hardEdge: true, blend: 0 });
+  expect(second.name).toBe(`${first.name} · keeps`);
+  expect([second.position, second.rotation, second.scale], 'in the same place, turned and sized alike').toEqual([first.position, first.rotation, first.scale]);
   expect(other.position, 'the new piece lies where it was cut from').toEqual(ball.position);
   // The new piece is the one selected (an export is of the selection): a part of the ball, more than a sliver.
   const piece = await exported(page);
   expect(piece.signedVolume).toBeLessThan(full.signedVolume * .9); expect(piece.signedVolume).toBeGreaterThan(full.signedVolume * .1);
+  // Both pieces handed to Mesh Master together: it takes one at a time, and says so in its panel (the owner, 14 December).
+  await row(page, 'SDF Sphere 1').first().click({ modifiers: ['Shift'] }); await idle(page);
+  await clickControl(page, '#mesh-master');
+  await expect(page.locator('#mm-report')).toContainText('Mesh Master takes one sliced piece at a time, and 2 sliced pieces are here together.', { timeout: 60_000 });
+  await expect(page.locator('#mm-report')).toContainText('Select one piece and open Mesh Master again.');
+  await page.locator('#mm-close').click();
+  // And so does the Hollower.
+  await clickControl(page, '#hollower');
+  await expect(page.locator('#hw-report')).toContainText('The Hollower takes one sliced piece at a time, and 2 sliced pieces are here together.', { timeout: 60_000 });
+  await expect(page.locator('#hw-report')).toContainText('Select one piece and open the Hollower again.');
+  await page.locator('#hw-close').click();
+  // Exported together they are two solids in the one file, no edge of one shared with the other, and the line says so.
+  const both = await exported(page);
+  await expect(page.locator('#status')).toContainText('2 sliced pieces written as 2 separate solids, set 0.01 mm apart at the cut');
+  expect(both.signedVolume).toBeGreaterThan(full.signedVolume * .97); expect(both.signedVolume).toBeLessThan(full.signedVolume * 1.03);
+  await row(page, 'SDF Sphere 1 · other side').click(); await idle(page);
   // Deleted, the other piece is left; and nothing was lost: the two together are the ball.
   await key(page, 'Delete'); await idle(page);
   await expect(count).toHaveText('2 objects');

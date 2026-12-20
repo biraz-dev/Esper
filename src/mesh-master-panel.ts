@@ -5,6 +5,7 @@ import { countAt, positionOf, RANGE, stepFor } from './mesh-master';
 import { describePrintReport, type PrintReport } from './print-check';
 import { trianglesSTL } from './stl';
 import { boxHoldsPage } from './box-presses';
+import { panelRefused } from './panel-refusal';
 
 // Mesh Master's panel. It takes what Export STL would write for the
 // selection, cleans and decimates it in its worker, and shows the mesh at
@@ -222,7 +223,10 @@ export function createMeshMasterPanel(host: MeshMasterHost) {
       slider.value = '0';
       go(most, true);
     } catch (failure) {
-      if (!s.closed && (failure as Error)?.name !== 'AbortError') setReport('fail', `Mesh Master stopped: ${(failure as Error).message}`);
+      // (A refusal worded for the panel, as sliced pieces handed over together are, is shown as it is.)
+      const refused = panelRefused(failure);
+      if (!s.closed && refused) setReport('fail', refused.message, refused.detail);
+      else if (!s.closed && (failure as Error)?.name !== 'AbortError') setReport('fail', `Mesh Master stopped: ${(failure as Error).message}`);
     }
   }
   function close() {

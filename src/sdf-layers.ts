@@ -16,7 +16,7 @@ import { weldJoin, type Finished, type FinishOwner } from './geometry-core';
  * out what it can of that). */
 export type LayersRequest = {
   data: Float32Array; count: number; contourCount: number; boundsOffset: number; step: number; assemblies: number[][];
-  ahead?: boolean;
+  ahead?: boolean; outgoing?: boolean;
 };
 export type LayerPart = [from: number, to: number];
 /** One part's triangles, before sharpening, and what its worker worked out
@@ -31,6 +31,7 @@ export interface LayersWasm {
   sdf_result_status?(): number;
   sdf_result_free(pointer: number, count: number): void;
   sdf_set_assemblies?(input: number, count: number): number;
+  sdf_set_export?(enabled: number): void;
   sdf_shapes_cells?(bounds: number, step: number, out: number): number;
   sdf_shapes_work?(input: number, count: number, contour: number, contourCount: number, bounds: number, step: number, out: number, layers: number): number;
   sdf_build_shapes_part?(input: number, count: number, contour: number, contourCount: number, bounds: number, step: number, from: number, to: number,
@@ -191,12 +192,19 @@ export function splitLayers(layers: number, workers: number, work?: ArrayLike<nu
 }
 
 /** The triangles of one part's layers, before sharpening, with what the
- * part works out ahead for sharpening when the request asks. */
+ * part works out ahead for sharpening when the request asks. A part of a
+ * build that leaves Esper (`request.outgoing`) is built as outgoing: the
+ * care such a build takes changes the mesher's own triangles, not only
+ * their sharpening, so its parts must know (scripts/slice-apart-outgoing.test.mjs). */
 export function buildLayers(wasm: LayersWasm, request: LayersRequest, [from, to]: LayerPart): BuiltLayers {
   return withData(wasm, request, 0, pointer => {
     setAssemblies(wasm, request.assemblies);
-    const built = wasm.sdf_build_shapes_part!(pointer, request.count, pointer + request.count * SDF_SHAPE_RECORD * 4, request.contourCount,
-      pointer + request.boundsOffset * 4, request.step, from, to, request.ahead ? 1 : 0);
+    if (request.outgoing) wasm.sdf_set_export?.(1);
+    let built: number;
+    try {
+      built = wasm.sdf_build_shapes_part!(pointer, request.count, pointer + request.count * SDF_SHAPE_RECORD * 4, request.contourCount,
+        pointer + request.boundsOffset * 4, request.step, from, to, request.ahead ? 1 : 0);
+    } finally { if (request.outgoing) wasm.sdf_set_export?.(0); }
     // Taken first, so a refused build does not keep it.
     const known = takeKnown(wasm);
     return { triangles: result(wasm, built), ...(known ? { known } : {}) };
@@ -227,8 +235,13 @@ export function finishLayers(wasm: LayersWasm, request: LayersRequest, parts: Bu
     at = 0;
     for (const part of parts) if (words && part.known) { table.set(part.known, at); at += part.known.length; }
     setAssemblies(wasm, request.assemblies);
-    const finished = wasm.sdf_finish_shapes!(pointer, request.count, pointer + request.count * SDF_SHAPE_RECORD * 4, request.contourCount,
-      pointer + request.boundsOffset * 4, request.step, triangles, floats, sharpen ? 1 : 0, words ? known : 0, words);
+    // Triangles that leave Esper take the care along a Slice's cut (SDFJob.outgoing).
+    if (request.outgoing) wasm.sdf_set_export?.(1);
+    let finished: number;
+    try {
+      finished = wasm.sdf_finish_shapes!(pointer, request.count, pointer + request.count * SDF_SHAPE_RECORD * 4, request.contourCount,
+        pointer + request.boundsOffset * 4, request.step, triangles, floats, sharpen ? 1 : 0, words ? known : 0, words);
+    } finally { if (request.outgoing) wasm.sdf_set_export?.(0); }
     return result(wasm, finished);
   }, LIMIT_MESSAGE); // Parts too large to join are over the output limit too.
 }

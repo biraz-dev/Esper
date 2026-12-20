@@ -223,6 +223,8 @@ test('in the Inspector, Hard edge ticks and unticks a cutter; a Blend set on it 
   assert.equal('hardEdge' in keeps.userData.sdf, false);
 });
 
-test('a new Circle or Poly slice ticks Hard edge on its plug cutter (the owner\'s word, 12 December); a line\'s copy is unchanged', () => {
-  assert.match(toolsSource, /\} else twin\.userData\.sdf = \{ \.\.\.twin\.userData\.sdf, operation: 'intersect', hardEdge: true \};/);
+// (A Line slice's other cutter is made the same way since 14 December, the owner's choice A of
+// docs/slice-pieces-apart.md: scripts/slice-same-box.test.mjs makes all three through the cut tools' own code.)
+test('a new Slice ticks Hard edge on the cutter that keeps its other piece (the owner\'s word, 12 December)', () => {
+  assert.match(toolsSource, /\n {8}twin\.userData\.sdf = \{ \.\.\.twin\.userData\.sdf, operation: 'intersect', hardEdge: true \};/);
 });
