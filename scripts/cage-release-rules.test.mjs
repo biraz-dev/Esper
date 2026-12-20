@@ -31,7 +31,7 @@ const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageWaiting } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageWaiting, cageBounds } = await load('cage-volumes');
 const { applyObjectVisibility, isObjectVisible, isolateSelection, isolateRefusal } = await load('object-visibility');
 const { captureSceneObjects, restoreSceneObject } = await load('scene-state');
 const { encodeProject, decodeProject } = await load('project');
@@ -112,6 +112,86 @@ test('a Cage whose form could not be made, or whose eye is closed, takes no part
     }
   }
   assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+// A Cage hidden by its eye whose grid has not been made yet (its grid is asked for all the same, as each Cage's is) has
+// no box, so whether the cutter, going where it will cut (beneath the shape cut, or into a group taken whole), would
+// reach it nobody can tell. The cut went ahead, and shown again, the Cage was found cut (or a Slice had copied it into
+// both pieces). Now it stops the cut as a hidden shape the cutter reaches stops it, said as "may": shown, or taken out
+// of the group, the cut goes ahead. Away from where the cutter goes (at the scene's root, the test above) it stops
+// nothing; nor does one whose form could not be made, which takes no part, as a hidden shape takes none; one whose grid
+// has come is judged by its box, as any hidden shape is.
+// Wrong cures this catches: such a Cage said to be reached for sure ("would"); one whose form could not be made
+// stopping the cut too; only with a selection; only beneath the one shape cut, not in a group taken whole.
+test('a hidden Cage whose form has not been made yet, where a cut\'s cutter will go, stops the cut: it may be reached', async () => {
+  const wrong = [];
+  const scenes = {
+    'beneath Ball, Ball selected': () => { const ball = sphere(0, 'Ball'); return { objects: [ball, cage('Cage 1', [.5, 0, 0], { hidden: true, parent: ball })], selected: [ball], fix: 'Show it, or take it out of Ball', holder: 'Ball' }; },
+    'beneath Ball, nothing selected': () => { const ball = sphere(0, 'Ball'); return { objects: [ball, cage('Cage 1', [.5, 0, 0], { hidden: true, parent: ball })], fix: 'Show it, or take it out of Ball', holder: 'Ball' }; },
+    // Ball in Pot with the Cage, and Far beside Pot, selected, a Line across both: Pot is taken whole.
+    'in Pot, taken whole': () => {
+      const ball = sphere(0, 'Ball'), far = sphere(2.4, 'Far', .6), c = cage('Cage 1', [.5, 0, 0], { hidden: true });
+      return { objects: [group('Pot', [ball, c]), ball, c, far], selected: [ball, far], across: [[-3, .1], [4, .1]], fix: 'Show it and select Pot whole, or take it out of Pot', holder: 'Pot' };
+    },
+  };
+  for (const slice of [false, true]) {
+    const not = slice ? 'Slice · Not sliced' : 'Line cut · Not cut', again = slice ? 'slice again' : 'cut again', named = slice ? 'Slice' : 'cut';
+    helper('coming');
+    for (const [name, make] of Object.entries(scenes)) {
+      const { objects, selected = [], across, fix, holder } = make(), done = cutDown(objects, { slice, selected, across });
+      if (done.line !== `${not}: it may reach Cage 1 too, which is hidden in ${holder} · ${fix}, and ${again}` || done.made !== 0) wrong.push(`${named}, ${name}: ${done.all} (${done.made} made)`);
+    }
+    // Its form could not be made: it takes no part, and stops nothing.
+    helper('refusing');
+    {
+      const ball = sphere(0, 'Ball'), c = cage('Cage 1', [.5, 0, 0], { hidden: true, parent: ball }), objects = [ball, c];
+      await cagesSettled([c]);
+      const done = cutDown(objects, { slice, selected: [ball] });
+      if (!done.made || /Cage 1|Show/.test(done.all)) wrong.push(`${named}, one whose form could not be made: ${done.all}`);
+    }
+    // Its grid made: judged by its box, as any hidden shape is (a Rounded box a 25th of its size, beneath Ball).
+    helper('making');
+    for (const [x, reached] of [[-2.5, false], [.4, true]]) {
+      const ball = sphere(0, 'Ball'), c = cage('Cage 1', [x, 0, 0], { hidden: true, parent: ball }), objects = [ball, c];
+      c.scale.setScalar(1 / 25); c.updateMatrixWorld();
+      await cagesSettled([c]);
+      const box = cageBounds(c).applyMatrix4(c.matrixWorld);
+      assert.ok(reached ? box.min.x < .1 && box.max.x > .1 : box.max.x < .1, `the Cage ${reached ? 'across the line' : 'on the side the cut keeps'}: ${box.min.x} to ${box.max.x}`);
+      const done = cutDown(objects, { slice, selected: [ball] });
+      if (reached ? done.line !== `${not}: it would reach Cage 1 too, which is hidden in Ball · Show it, or take it out of Ball, and ${again}` : !done.made || /Cage 1|Show/.test(done.all))
+        wrong.push(`${named}, one whose grid has come, ${reached ? 'across the line' : 'away from it'}: ${done.all}`);
+    }
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+// With nothing to cut but a Cage with no form (alone, or selected alone with Ball beside it), the cut tools said there
+// was no solid: "Add an SDF solid, or convert your mesh to an SDF volume first". Now the page says why (main-tools.ts;
+// the cut tool says it in place of those words: scripts/screen-cut-tool.test.mjs). With a solid to cut, or none shown,
+// as before.
+test('a cut tool with only Cages with no form to cut says why, not that there is no solid', async () => {
+  const why = (objects, selected = []) => {
+    applyObjectVisibility(objects);
+    const tools = page(objects, { slice: false }), handed = tools.handed();
+    tools.selection.select(selected);
+    return handed.getBounds().isEmpty() ? handed.whyEmpty?.() ?? 'no solid' : 'a solid';
+  };
+  helper('coming');
+  {
+    const ball = sphere(0, 'Ball'), c = cage('Cage 1', [2.5, 0, 0]), d = cage('Cage 2', [-2.5, 0, 0]);
+    assert.equal(why([c]), 'Cage 1\'s form is still being made · Try again in a moment');
+    assert.equal(why([ball, c], [c]), 'Cage 1\'s form is still being made · Try again in a moment', 'selected alone, Ball beside it');
+    assert.equal(why([c, d]), 'The forms of Cage 1 and Cage 2 are still being made · Try again in a moment');
+    assert.equal(why([ball, c]), 'a solid', 'Ball to cut');
+    assert.equal(why([cage('Cage 3', [0, 0, 0], { hidden: true })]), 'no solid', 'hidden, as any shape');
+  }
+  helper('refusing');
+  {
+    const ball = sphere(0, 'Ball'), c = cage('Cage 1', [2.5, 0, 0]);
+    await cagesSettled([c]);
+    assert.equal(why([c]), 'Cage 1\'s form could not be made, and a shape with no form takes no part');
+    assert.equal(why([ball, c], [c]), 'Cage 1\'s form could not be made, and a shape with no form takes no part');
+  }
 });
 
 test('the Slice command says plainly that a Cage\'s form is still being made, or could not be made: never that it is hidden', async () => {

@@ -167,6 +167,9 @@ type Options = {
   yields?: () => boolean;
   /** Whether Slice is on (main.ts): a cut then separates, and what is red becomes the new piece rather than going. */
   slicing?: () => boolean;
+  /** Why there is nothing to cut, where the page knows better than that there is no solid (main-tools.ts: only Cages
+   * whose forms are still being made, or could not be made): said in place of those words. Undefined: those words. */
+  whyEmpty?: () => string | undefined;
 };
 
 const NAMES: Record<CutShape, string> = { line: 'Line cut', circle: 'Circle cut', polygon: 'Polygon cut' };
@@ -389,7 +392,10 @@ export function createScreenCut(options: Options) {
     begin(using: CutShape = shape, held = false) {
       if (active) { const same = using === shape; cancel(); if (same) return; }
       // (Held keys with nothing to cut say nothing: they may be on their way to a chord.)
-      if (!options.canStart() || options.getBounds().isEmpty()) { if (!held) options.report(`${NAMES[using]} · Add an SDF solid, or convert your mesh to an SDF volume first.`); return; }
+      if (!options.canStart() || options.getBounds().isEmpty()) {
+        if (!held) options.report(`${NAMES[using]} · ${(options.canStart() && options.whyEmpty?.()) || 'Add an SDF solid, or convert your mesh to an SDF volume first.'}`);
+        return;
+      }
       shape = using; active = true; momentary = held; shiftArmed = !held; shift = false; overlay.hidden = false; clear();
       relabel();
       canvas.style.cursor = 'crosshair'; buttons[shape].setAttribute('aria-pressed', 'true'); options.setNavigation(false); options.onActiveChange(true);

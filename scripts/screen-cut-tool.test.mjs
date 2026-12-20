@@ -22,8 +22,9 @@ globalThis.document = { createElement: () => {
 }, querySelector: () => null };
 const { createScreenCut } = await load('screen-cut');
 
-/** `before`: what listens on the window before the tool does (the page's first listeners, box-presses.ts). */
-function tool({ onCommit, slicing, before } = {}) {
+/** `before`: what listens on the window before the tool does (the page's first listeners, box-presses.ts). `bounds`,
+ * `canStart` and `whyEmpty`: the page's own, where a test asks for them (else a box about the middle, and always). */
+function tool({ onCommit, slicing, before, bounds, canStart, whyEmpty } = {}) {
   listeners.window.clear(); listeners.canvas.clear();
   before?.();
   const captured = new Set(), committed = [], reports = [];
@@ -36,9 +37,9 @@ function tool({ onCommit, slicing, before } = {}) {
   const camera = new THREE.OrthographicCamera(-3, 3, 2, -2, .1, 100);
   camera.position.set(0, 0, 10); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const cut = createScreenCut({ canvas, buttons, getCamera: () => camera,
-    getBounds: () => new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1)), canStart: () => true,
+    getBounds: bounds ?? (() => new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1))), canStart: canStart ?? (() => true),
     onCommit: shape => { committed.push(shape); onCommit?.(cut, shape); }, onActiveChange() {}, setNavigation() {}, report: message => reports.push(message),
-    ...(slicing ? { slicing } : {}) });
+    ...(slicing ? { slicing } : {}), ...(whyEmpty ? { whyEmpty } : {}) });
   // (One event for every listener: what they did with it is read back.)
   const fire = (map, type, event) => {
     const sent = { preventDefault() { sent.prevented = true; }, stopImmediatePropagation() { sent.stopped = true; }, ...event };
@@ -79,6 +80,36 @@ function watched() {
   const calls = { prevented: 0, stopped: 0 };
   return { calls, preventDefault() { calls.prevented++; }, stopImmediatePropagation() { calls.stopped++; } };
 }
+
+// Where the solids' box is empty, the page may know why (main-tools.ts: only Cages whose forms are still being made, or
+// could not be made, are there to cut): the tool says that in place of the general words, which said there was no solid
+// (scripts/cage-release-rules.test.mjs has the page's side). Held keys still say nothing, the page not asked; a tool
+// that may not start now says the general words, as before.
+test('a cut tool with nothing to cut says why where the page knows, else the general words, as before', () => {
+  const empty = () => new THREE.Box3();
+  {
+    let asked = 0;
+    const { cut, reports } = tool({ bounds: empty, whyEmpty: () => { asked++; return 'Cage 1\'s form is still being made · Try again in a moment'; } });
+    cut.begin('line');
+    assert.equal(reports.at(-1), 'Line cut · Cage 1\'s form is still being made · Try again in a moment');
+    assert.equal(cut.active, false);
+    cut.begin('circle', true);
+    assert.equal(reports.length, 1, 'held keys say nothing');
+    assert.equal(asked, 1, 'and ask nothing');
+  }
+  {
+    const { cut, reports } = tool({ bounds: empty, whyEmpty: () => undefined });
+    cut.begin('polygon');
+    assert.equal(reports.at(-1), 'Polygon cut · Add an SDF solid, or convert your mesh to an SDF volume first.');
+  }
+  {
+    let asked = 0;
+    const { cut, reports } = tool({ canStart: () => false, whyEmpty: () => { asked++; return 'Not these words'; } });
+    cut.begin('line');
+    assert.equal(reports.at(-1), 'Line cut · Add an SDF solid, or convert your mesh to an SDF volume first.');
+    assert.equal(asked, 0);
+  }
+});
 
 test('a polygon whose last corner Shift snaps onto its first is closed by that click, as a click on the first corner closes it', () => {
   const { cut, committed, reports, press, key } = tool();

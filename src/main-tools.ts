@@ -25,7 +25,7 @@ import { primitiveBounds, NEW_PRIMITIVE_SIZES, scaledPrimitiveSizes } from './sd
 import { createAlignmentControls } from './alignment-controls';
 import { type CutShape, createScreenCut, cutBoxReaches, cutSolidReaches } from './screen-cut';
 import { createSurfaceRestChoice, createSurfaceDraw, surfacePosition } from './surface-draw';
-import { cageFormless, formsComingSaid, isObjectHidden } from './object-visibility';
+import { cageFormless, cageUnmade, formsComingSaid, isObjectHidden } from './object-visibility';
 import { createChannels } from './channels';
 import { createOptions } from './options';
 import { normalizeRadial } from './radial';
@@ -256,6 +256,15 @@ export function createMainTools(deps: ToolsDeps) {
   }
   setScreenCut(createScreenCut({ canvas: renderer.domElement, buttons: cutButtons, getCamera: () => view.camera,
     getBounds: () => lineCutTargets().reduce((bounds, mesh) => bounds.union(lineCutBounds(mesh)), new THREE.Box3()),
+    // (Nothing to cut but Cages with no form, cageFormless: said so, rather than that there is no solid. Those still
+    // being made first: they come in a moment.)
+    whyEmpty: () => {
+      const formless = lineCutTargets().filter(mesh => cageFormless(mesh, objects)), coming = formless.filter(mesh => cageFormless(mesh, objects) === 'coming');
+      const some = coming.length ? coming : formless, one = some.length === 1;
+      if (!some.length) return undefined;
+      const whose = one ? `${some[0].name}'s form` : `The forms of ${some.slice(0, -1).map(mesh => mesh.name).join(', ')} and ${some.at(-1)!.name}`;
+      return coming.length ? `${whose} ${one ? 'is' : 'are'} still being made · Try again in a moment` : `${whose} could not be made, and a shape with no form takes no part`;
+    },
     canStart: () => !isSceneBusy() && !hasActiveGesture() && !placementActive(), setNavigation: view.setNavigationEnabled, report,
     // (The gizmo's own press handler has run by then: tools.ts listens first.)
     yields: () => tools.interacting, slicing: () => sliceMode,
@@ -353,8 +362,9 @@ export function createMainTools(deps: ToolsDeps) {
       // done, the cut goes ahead (told one at a time, the owner met another
       // refusal after doing as the first said).
       // `beyond`: one not selected that a Line's box does not meet, judged by all that lies beyond the line (a cut of
-      // its group whole would reach it): said to lie there, not to be reached.
-      type Blocker = { mesh: ModelMesh; holder: ModelMesh; seen: boolean; beyond?: boolean };
+      // its group whole would reach it): said to lie there, not to be reached. `may`: a hidden Cage with no box yet
+      // (below): said to be what the cut may reach.
+      type Blocker = { mesh: ModelMesh; holder: ModelMesh; seen: boolean; beyond?: boolean; may?: boolean };
       const blockers: Blocker[] = [], holding = (within: ModelMesh[], mesh: ModelMesh) => within.find(member => withDescendants([member], objects).includes(mesh))!;
       // Reached by the cutter itself (a line's box, not all that lies beyond the line: a shape far along the line is
       // never cut).
@@ -376,9 +386,16 @@ export function createMainTools(deps: ToolsDeps) {
           for (let at: THREE.Mesh | null = mesh; at; at = parentOf(at, objects)) if (at.userData.bakeOriginals === true && at.userData.hidden === true) return true;
           return false;
         };
+        // A Cage hidden by its eye whose grid has not been made yet (object-visibility.ts cageUnmade) has no box: whether
+        // the cutter reaches it nobody can tell, so it stops the cut as one reached would, said as "may" (as Bake SDF
+        // says a cut on it may close: main-bake.ts cutsTaken). One whose form could not be made takes no part, and stops
+        // nothing.
         const held = sdfAssemblies(objects.filter(isSDF), objects);
         for (const mesh of withDescendants(within, objects)) if (!mesh.visible && isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'
-          && !held.has(mesh) && !putBy(mesh) && meets(mesh)) blockers.push({ mesh, holder: holding(within, mesh), seen: false });
+          && !held.has(mesh) && !putBy(mesh)) {
+          if (meets(mesh)) blockers.push({ mesh, holder: holding(within, mesh), seen: false });
+          else if (cageUnmade(mesh)) blockers.push({ mesh, holder: holding(within, mesh), seen: false, may: true });
+        }
       }
       if (blockers.length) {
         const one = blockers.length === 1, chosen = new Set(withDescendants(getSelected(), objects)), limiting = getSelected().length > 0;
@@ -410,9 +427,10 @@ export function createMainTools(deps: ToolsDeps) {
         blockers.forEach(({ seen, holder, mesh }, i) => { if (seen && holder !== mesh) inGroup.set(holder, [...inGroup.get(holder) ?? [], i]); });
         const together = [...inGroup].filter(([, some]) => some.length > 1), apart = (i: number) => !together.some(([, some]) => some.includes(i));
         const listed = (names: string[]) => `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-        const reach = told.filter((_, i) => apart(i) && !blockers[i].beyond), past = told.filter((_, i) => apart(i) && blockers[i].beyond);
+        const reach = told.filter((_, i) => apart(i) && !blockers[i].beyond && !blockers[i].may), past = told.filter((_, i) => apart(i) && blockers[i].beyond);
+        const may = told.filter((_, i) => apart(i) && blockers[i].may);
         report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${[...together.map(([holder, some]) => `${listed(some.map(i => blockers[i].mesh.name))} are in ${holder.name} but not selected`),
-          reach.length ? `it would reach ${named(reach, true)}` : '',
+          reach.length ? `it would reach ${named(reach, true)}` : '', may.length ? `it may reach ${named(may, true)}` : '',
           past.length ? `${named(past, false)}, ${past.length > 1 ? 'lie' : 'lies'} beyond the line too` : ''].filter(Boolean).join('; ')} · ${fixes.length === 1
           ? `${fixes[0]}${fixes[0] === 'Show it' ? '' : ','} and ${verb} again` : `${fixes.map((fix, i) => i ? fix[0].toLowerCase() + fix.slice(1) : fix).join('; ')}; then ${verb} again`}`);
         again(); return;

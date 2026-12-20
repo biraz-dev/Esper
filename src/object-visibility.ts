@@ -51,6 +51,13 @@ export function cageFormless(object: Mesh, objects: Mesh[]): '' | 'coming' | 'fa
   return cageFailure(object) === undefined ? 'coming' : 'failed';
 }
 
+/** A Cage with no grid made for it yet, nor refused, whatever its eye says (cage-volumes.ts): it has no box, so what a cut
+ * would reach of it nobody can tell, nor whether a fillet with it may grow. Hidden by its eye, it takes no part now, but
+ * shown again it does. (Looked at, its grid is asked for, if nobody has asked.) */
+export function cageUnmade(object: Mesh): boolean {
+  return cageWaiting(object) && cageFailure(object) === undefined;
+}
+
 /** Cages whose forms are still being made (cageFormless), said by name: "Cage 1's form is still being made". */
 export function formsComingSaid(cages: readonly Mesh[]): string {
   const names = cages.map(cage => cage.name);
