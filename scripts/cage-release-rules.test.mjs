@@ -207,6 +207,27 @@ test('the Slice command says plainly that a Cage\'s form is still being made, or
     assert.equal(sliceRefusal([cut], objects), again, 'the cutter alone, which slices every other shape');
     assert.ok(cageWaiting(c));
   }
+  // A Cage set to Subtract whose form is still being made, not selected, where its cut would reach a shape sliced (at the
+  // scene's root, as Ball is): the Slice bakes its pieces now, and baked them without its cut (the review measured 17%
+  // of the outside piece kept that it cuts away). Said, as a Cage sliced is. One whose cut reaches no shape sliced
+  // (beneath Other), or one that adds, stops nothing; one that adds held in a null set to Subtract cuts. (Wrong cures this
+  // catches: only the Cages selected looked at, as before; every Cage still being made stopping the Slice, wherever it
+  // cuts; one that adds counted as a cut; one held in a null set to Subtract judged by its own setting.)
+  {
+    const ball = sphere(0, 'Ball'), other = sphere(5, 'Other'), c = cage('Cage 1', [.5, 0, 0]), cut = cutter(), objects = [ball, other, c, cut];
+    const again = 'Cage 1\'s form is still being made · Slice again in a moment';
+    c.userData.sdf.operation = 'subtract';
+    assert.equal(sliceRefusal([ball, cut], objects), again, 'a Cage that cuts Ball');
+    assert.equal(sliceRefusal([cut], objects), again, 'the cutter alone: it slices Ball too');
+    c.userData.parentId = other.uuid;
+    assert.equal(sliceRefusal([ball, cut], objects), null, 'beneath Other, it cuts only Other');
+    c.userData.parentId = null; c.userData.sdf.operation = 'union';
+    assert.equal(sliceRefusal([ball, cut], objects), null, 'one that adds, not sliced');
+    // Held in a null set to Subtract at the scene's root, a Cage set to Add cuts with it, everywhere.
+    const knife = new THREE.Mesh(); knife.name = 'Knife'; knife.userData = { kind: 'null', sdf: { operation: 'subtract', blend: 0 }, parentId: null };
+    c.userData.parentId = knife.uuid;
+    assert.equal(sliceRefusal([ball, cut], [...objects, knife]), again, 'held in a null set to Subtract');
+  }
   helper('refusing');
   {
     const ball = sphere(0, 'Ball'), c = cage('Cage 1', [2.5, 0, 0]), cut = cutter(), objects = [ball, c, cut];
@@ -385,6 +406,7 @@ test('Escape while Bake SDF waits for a Cage\'s form stops the bake: nothing cha
   assert.equal(line, 'Bake SDF cancelled · nothing changed');
   assert.ok(objects.length === count && bakes.work.baking === null);
 });
+
 // Samples 3 mm apart over Ball and the Cage beneath it, off the grid's own steps; a sample this near the surface before is
 // not judged (the baked form lies within a fraction of a millimetre of the form it stands for).
 const SAMPLES = (() => {
