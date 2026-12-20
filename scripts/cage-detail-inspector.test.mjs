@@ -22,7 +22,7 @@ import { bakery } from './bake-kit.mjs';
 const { createOptions } = await load('options');
 const { newCageMesh, cageDetailOf, setCageDetail } = await load('cage-record');
 const { cageForm } = await load('cage-forms');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageBuilt, cageDetailChanged } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageBuilt, cageDetailChanged, startCageDrag, endCageDrag } = await load('cage-volumes');
 const { cageDetailShown, cageDetailRefusalOf } = await load('cage-detail');
 const { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } = await load('volume-quality');
 const { isSDF, normalizeSDF, SDF_OPERATIONS } = await load('sdf');
@@ -207,6 +207,62 @@ test('a level chosen in the Inspector that could not be made is put back as if n
     assert.deepEqual([cageDetailOf(state.objects[0]).id, state.objects[0].position.x], ['balanced', 5]);
     state.history.undo();
     assert.equal(cageDetailOf(state.objects[0]).id, 'extra-fine', 'the put back no step of its own');
+  } finally { page.restore(); }
+});
+
+// main.ts's answer as a Cage's grid comes (setCageGridMaker's second argument), run on its own: the scene meshed and
+// drawn again, and the Options panel synced, so that a Detail list waiting for that grid answers as it comes, with
+// nothing else to sync the panel (in the page, where the scene's mesh did not change, the list waited until a row was
+// pressed); but not while a gesture is under way, when what comes is a drag's preview, for which the list waits on.
+//
+// Seen failing before the change (the list still waiting once the form came). And on wrong cures: the panel synced
+// for every grid, a drag's previews too; and the Inspector synced instead of the Options panel.
+function toldOf(state, gesture, objectOptions) {
+  const from = '  const finest = ', to = '  // (Esper is millimetres:';
+  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
+  assert.ok(start >= 0 && end > start);
+  const js = ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  let told;
+  const scope = { CAGE_DETAIL_LEVELS, objects: state.objects, isCage, cageDetailOf, bytes: undefined, createCageClient: () => undefined,
+    setCageGridMaker: (client, onChange) => { told = onChange; }, putCageDetailBack() {}, report() {}, modifiers: { update() {} }, invalidate() {},
+    hasActiveGesture: gesture, objectOptions, inspector: { sync() {} } };
+  new Function(...Object.keys(scope), js)(...Object.values(scope));
+  assert.equal(typeof told, 'function');
+  return told;
+}
+
+test('the Detail list answers as a Cage\'s grid comes, as the page is told of it, and not for a drag\'s previews', async () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    const waiting = [];
+    let gesture = false, syncs = 0;
+    const box = cage('Cage 1'), state = scene([box]), list = page.element('#cage-detail'), hint = page.element('#cage-detail-hint');
+    setCageGridMaker({ build: (model, pixel, ask) => new Promise(resolve => waiting.push(() => resolve({ ...built({ factor: ask?.factor ?? 1 }), preview: pixel > 0 }))) },
+      toldOf(state, () => gesture, { sync: () => { syncs++; state.panel.sync(); } }));
+    state.selected = [box];
+    cageShown(box); state.panel.sync();
+    assert.deepEqual([list.disabled, hint.textContent], [true, 'Waits for the Cage\'s form']);
+    waiting.shift()(); await settled();
+    assert.deepEqual([list.disabled, hint.textContent], [false, 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold'], 'still waiting once its form came');
+    list.value = 'fine'; list.onchange();
+    assert.equal(list.disabled, true);
+    waiting.shift()(); await settled();
+    assert.deepEqual([list.disabled, list.value, hint.textContent], [false, 'fine', 'Grid step 0.30 mm · Shell walls from about 0.7 mm hold'],
+      'still waiting once Fine\'s grid came');
+    // Its points dragged: the list waits from the first preview on, which syncs nothing; the settle after it does.
+    gesture = true; startCageDrag(box, .01);
+    box.userData.cage = { ...box.userData.cage, verts: box.userData.cage.verts.map((point, n) => n ? point : [point[0] + .1, point[1], point[2]]) };
+    cageShown(box); state.panel.sync();
+    const before = syncs;
+    waiting.shift()(); await settled();
+    assert.equal(syncs, before, 'synced for a drag\'s preview');
+    assert.equal(list.disabled, true);
+    gesture = false; endCageDrag(box);
+    waiting.shift()(); await settled();
+    assert.deepEqual([list.disabled, list.value, hint.textContent], [false, 'fine', 'Grid step 0.30 mm · Shell walls from about 0.7 mm hold'],
+      'still waiting once the drag\'s settle came');
+    assert.equal(waiting.length, 0);
   } finally { page.restore(); }
 });
 

@@ -592,6 +592,10 @@ async function main() {
     if (failure) report(again ? `Cage · The cage helper could not make its form just now, so it takes no part until it tries again: ${failure}`
       : `Cage · Its form could not be made, so it takes no part: ${failure}`);
     modifiers.update(); invalidate();
+    // (And the Options panel: a Cage's Detail list waits for its grid (cage-detail.ts), which may come with nothing else
+    // there changing. Not while a gesture is under way, when what comes is a drag's preview: the list waits on for the
+    // settle after it.)
+    if (!hasActiveGesture()) objectOptions?.sync();
   }, putCageDetailBack);
   // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)
   const sizedTo = (made: THREE.BufferGeometry, across: number) => {
