@@ -104,6 +104,8 @@ export interface CageGrid {
 export interface CageModule {
   /** Whether the engine running is the SIMD build. */
   readonly simd: boolean;
+  /** How many bytes the engine's memory holds: it grows to fit the largest grid built, and never shrinks (Stats). */
+  readonly memoryBytes: number;
   /**
    * Build the settled grid, as the lab does when a drag ends. Throws as the lab's scripts do on a
    * cage they refuse (a fold, for one, in a cage that is not freeform).
@@ -216,6 +218,7 @@ export async function loadCageModule(
   }
   return {
     simd,
+    get memoryBytes() { return engine.memory.buffer.byteLength; },
     settle: model => { build(model, 0); },
     preview: (model, pixel) => {
       if (!(pixel > 0)) throw new Error('A preview needs the size of a pixel at the form.');

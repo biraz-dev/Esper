@@ -29,6 +29,13 @@ import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
 // of its own and kept by nobody (not among the grids above, nor by the
 // browser: isCagePreviewKey); at release the last pose's settled grid is asked
 // for, the last preview shown until it comes.
+//
+// For Stats' Cages line (main-stats.ts cagesReadout), this file keeps what each
+// Cage showed and did last, by its id (Undo makes its mesh afresh under the same
+// id): the samples of the settled grid it showed last and the cage helper's time
+// to make that grid, and its last drag's new forms drawn (cageDrawn), from the
+// drag's first pose to its last form. And of the page: the Cage dragged last, and
+// the memory the cage helper holds, as its last grid said.
 
 /** What makes Cages' grids: the cage helper on the page (cage-client.ts), the helper's own work in tests. */
 export type CageGridMaker = { build(model: CageModel, pixel?: number): Promise<CageBuilt> | CageBuilt };
@@ -42,13 +49,23 @@ const LIMIT = 128 * 1024 * 1024;
 const entries = new Map<string, Entry>(), keys = new WeakMap<object, string>(), last = new WeakMap<Mesh, CageShown>();
 let held = 0, clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean) => void = () => {};
 
+/** A Cage's last drag, or the one under way, for Stats: on the page's clock, when its first pose was asked for (or its
+ * first new form drawn, if that came first) and when its last new form was drawn; how many new forms were drawn; and
+ * the cage helper's milliseconds for the poses it answered, and how many it answered (some of them never drawn). */
+export type CageDragFigures = { from?: number; to?: number; forms: number; helperMs: number; answered: number };
+/** What each Cage showed and did last, for Stats, by its id: the samples of the settled grid it showed last and the
+ * helper's milliseconds for that grid, and its last drag. Those of the FIGURES_KEPT Cages written to last are kept. */
+const figures = new Map<string, { samples?: number; ms?: number; drag?: CageDragFigures }>(), FIGURES_KEPT = 64;
+/** The id of the Cage dragged last, and the bytes the cage helper's two memories held, as its last grid said. */
+let draggedLast: string | undefined, helperMemory: CageBuilt['memory'] | undefined;
+
 /** Where Cages' grids are made from now on (none: nowhere), and what is told when one comes, or could not be made:
  * why, and whether it is to be asked for again (`again`: the helper was in trouble, not the cage). */
 export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (failure?: string, again?: boolean) => void = () => {}) {
-  maker = next; told = onChange;
+  maker = next; told = onChange; helperMemory = undefined;
 }
-/** Forgets every grid made (for tests). */
-export function clearCageGrids() { entries.clear(); troubled.clear(); held = 0; }
+/** Forgets every grid made, and what Stats is told of them (for tests). */
+export function clearCageGrids() { entries.clear(); troubled.clear(); held = 0; figures.clear(); draggedLast = undefined; helperMemory = undefined; }
 
 /** The name of an error that is the cage helper's trouble, not the cage's: kept by nobody, asked again. */
 export const CAGE_HELPER_TROUBLE = 'CageHelperTrouble';
@@ -78,6 +95,19 @@ export function cageKey(record: CageRecord): string {
 const recordOf = (mesh: Mesh): CageRecord | undefined => isCage(mesh) ? mesh.userData.cage : undefined;
 const bytesOf = (built: CageBuilt) => built.grid.byteLength + built.triangles.byteLength + (built.points?.byteLength ?? 0) + (built.normals?.byteLength ?? 0);
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
+const isTrouble = (error: unknown) => error instanceof Error && error.name === CAGE_HELPER_TROUBLE;
+/** The samples of `built`'s grid, and the cage helper's milliseconds for it, in all (none where a helper did not say). */
+const samplesOf = (built: CageBuilt) => built.dims ? built.dims[0] * built.dims[1] * built.dims[2] : undefined;
+const msOf = (built: CageBuilt) => built.ms ? Object.values(built.ms).reduce((sum, ms) => sum + ms, 0) : 0;
+/** What Stats keeps of `mesh`, to be written to: kept as written last. */
+function figuresOf(mesh: Mesh) {
+  const kept = figures.get(mesh.uuid) ?? {};
+  figures.delete(mesh.uuid); figures.set(mesh.uuid, kept);
+  if (figures.size > FIGURES_KEPT) figures.delete(figures.keys().next().value!);
+  return kept;
+}
+/** The helper's memory, as a grid it made says (one used: shown, or kept). */
+function heard(built: CageBuilt) { if (built.memory) helperMemory = built.memory; }
 
 /** Keeps `built` under `key`, the grids used longest ago making way while more than LIMIT bytes are kept. */
 function keep(key: string, entry: Entry, built: CageBuilt) {
@@ -100,14 +130,16 @@ function requested(record: CageRecord): Promise<CageBuilt> {
   const made: Entry = { used: ++clock }, from = maker;
   made.coming = (async () => from.build(structuredClone(record) as unknown as CageModel))().then(built => {
     if (entries.get(key) !== made) return built;
-    troubled.delete(key); keep(key, made, built); told();
+    troubled.delete(key); keep(key, made, built); heard(built); told();
     return built;
   }, error => {
     if (entries.get(key) !== made) throw error;
-    if (error instanceof Error && error.name === CAGE_HELPER_TROUBLE) {
-      // (Not kept: asked for again once the wait has passed, twice as long as the last.)
+    if (isTrouble(error)) {
+      // (Not kept: asked for again once the wait has passed, twice as long as the last. The helper is put away, and
+      // what it held with it.)
       const wait = Math.min(LONGEST_WAIT, 2 * (troubled.get(key)?.wait ?? FIRST_WAIT / 2));
       troubled.set(key, { after: performance.now() + wait, wait });
+      helperMemory = undefined;
       entries.delete(key); told(reason(error), true);
     } else { made.failure = reason(error); delete made.coming; told(made.failure); }
     throw error;
@@ -117,8 +149,9 @@ function requested(record: CageRecord): Promise<CageBuilt> {
 }
 
 /** A drag of a Cage's points under way: the size of a pixel at its form (the lab's units) its previews are made
- * for, whether one is being made, the record of the last one asked for (made or refused), and the last one shown. */
-type Drag = { pixel: number; busy: boolean; tried?: CageRecord; shown?: CageShown };
+ * for, whether one is being made, the record of the last one asked for (made or refused), the last one shown, and
+ * what Stats is told of it. */
+type Drag = { pixel: number; busy: boolean; tried?: CageRecord; shown?: CageShown; figures: CageDragFigures };
 const drags = new WeakMap<Mesh, Drag>();
 /** The key of the settled grid each Cage asked for last: until it has come, the Cage asks for no other. */
 const asked = new WeakMap<Mesh, string>();
@@ -129,7 +162,9 @@ export const isCagePreviewKey = (key: string): boolean => key.startsWith(PREVIEW
 /** A drag of `mesh`'s points begins: until it ends, each new pose of it is shown by the engine's quicker preview
  * (cage-build.ts), made for a pixel of `pixel` lab units at its form. */
 export function startCageDrag(mesh: Mesh, pixel: number) {
-  drags.set(mesh, { pixel: pixel > 0 && Number.isFinite(pixel) ? pixel : 0.01, busy: false });
+  const drag: Drag = { pixel: pixel > 0 && Number.isFinite(pixel) ? pixel : 0.01, busy: false, figures: { forms: 0, helperMs: 0, answered: 0 } };
+  drags.set(mesh, drag);
+  figuresOf(mesh).drag = drag.figures; draggedLast = mesh.uuid;
 }
 /** The drag ends: its last pose's settled grid is asked for, the last preview shown until it comes. A preview still
  * coming is dropped as it comes. */
@@ -139,12 +174,29 @@ export function endCageDrag(mesh: Mesh) {
 /** Whether `mesh`'s points are being dragged. */
 export const cageDragging = (mesh: Mesh): boolean => drags.has(mesh);
 
+/** A number for each set of textures a Cage was drawn from, and the number of those each Cage was drawn from last. */
+const drawnAs = new WeakMap<object, number>(), drawnLast = new WeakMap<Mesh, number>();
+let drawnCount = 0;
+/** The GPU display drew `mesh` from `textures` in the frame just drawn (main.ts). Textures it was not drawn from the
+ * last time are a new form on the screen, which its drag, if its points are being dragged, counts for Stats: where the
+ * picture changes, not where the helper answers (poses answered while the textures of another were being built are
+ * never drawn). */
+export function cageDrawn(mesh: Mesh, textures: object) {
+  let number = drawnAs.get(textures);
+  if (number === undefined) drawnAs.set(textures, number = ++drawnCount);
+  if (drawnLast.get(mesh) === number) return;
+  drawnLast.set(mesh, number);
+  const drag = drags.get(mesh)?.figures;
+  if (!drag) return;
+  drag.to = performance.now(); drag.from ??= drag.to; drag.forms++;
+}
+
 /** Asks the helper for the preview of `record`, `mesh`'s pose, while its drag lasts. As it comes it is shown, and the
  * Cage's newest pose, if the Cage has moved on since, is asked for at once. */
 function preview(mesh: Mesh, record: CageRecord, drag: Drag) {
   const from = maker;
   if (!from) return;
-  drag.busy = true; drag.tried = record;
+  drag.busy = true; drag.tried = record; drag.figures.from ??= performance.now();
   // (Whether the drag goes on; if so, its newest pose asked for, where it is not this one.)
   const onward = () => {
     drag.busy = false;
@@ -157,9 +209,11 @@ function preview(mesh: Mesh, record: CageRecord, drag: Drag) {
     if (drags.get(mesh) !== drag) { drag.busy = false; return; }
     drag.shown = { key: `${PREVIEW}${cageKey(record)}:${drag.pixel}`, built };
     last.set(mesh, drag.shown);
+    drag.figures.helperMs += msOf(built); drag.figures.answered++; heard(built);
     if (onward()) told();
-  // (A pose the engine refuses shows nothing new: the last stays, and the settled grid says why, if it is refused too.)
-  }, () => { onward(); });
+  // (A pose the engine refuses shows nothing new: the last stays, and the settled grid says why, if it is refused too.
+  // A helper in trouble is put away, and what it held with it.)
+  }, error => { if (isTrouble(error)) helperMemory = undefined; onward(); });
 }
 
 /** Whether the settled grid `mesh` asked for last has come (or could not be made, or was made way for): until then it
@@ -183,8 +237,9 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
   if (entry?.built) {
     entry.used = ++clock;
     if (before?.key === key && before.built === entry.built) return before;
-    const now = { key, built: entry.built };
+    const now = { key, built: entry.built }, kept = figuresOf(mesh);
     last.set(mesh, now);
+    kept.samples = samplesOf(entry.built); kept.ms = msOf(entry.built);
     return now;
   }
   const drag = drags.get(mesh);
@@ -245,6 +300,24 @@ export function cageBottom(mesh: Mesh): number {
   const bounds = cageBounds(mesh), points = recordOf(mesh)?.verts ?? [];
   if (!bounds.isEmpty()) return bounds.min.y;
   return points.length ? Math.min(...points.map(point => point[1])) * CAGE_MM_PER_UNIT : 0;
+}
+
+/** What Stats' Cages line says (main-stats.ts cagesReadout), read only: the id of the Cage dragged last; the bytes the
+ * cage helper holds, as its last grid said (none until one has, nor once the helper was in trouble and put away); and
+ * of a Cage: the samples of the settled grid it shows (or showed last, while its record's grid is coming or its points
+ * are dragged) and the helper's milliseconds for that grid, its last drag or the one under way, and why its form could
+ * not be made. */
+export function cageReport() {
+  return {
+    draggedLast,
+    helperBytes: helperMemory && helperMemory.engine + helperMemory.geometry,
+    of(mesh: Mesh) {
+      const record = recordOf(mesh), own = record && entries.get(cageKey(record))?.built, kept = figures.get(mesh.uuid);
+      const settled = own ? { samples: samplesOf(own), ms: msOf(own) } : kept;
+      return { samples: settled?.samples, ms: settled?.ms, drag: kept?.drag as Readonly<CageDragFigures> | undefined,
+        dragging: drags.has(mesh), failure: cageFailure(mesh) };
+    },
+  };
 }
 
 /** Every Cage among `meshes` with its own grid, as an export needs them: those coming waited for, those not asked

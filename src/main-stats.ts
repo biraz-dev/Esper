@@ -11,7 +11,9 @@ import { helpersFor, type storedSharperMoving, type storedHelpers, type storedCo
 import { createHUD } from './hud';
 import { type PreviewVolume } from './sdf-raymarch';
 import { gridCounts } from './volume-source';
-import type { Stage, Edits, Opening } from './main-context';
+import { isCage } from './grid-shape';
+import { cageReport } from './cage-volumes';
+import type { Stage, Edits, Chosen, Opening } from './main-context';
 import type { createAmbientOcclusion } from './ambient-occlusion';
 import type { createVolumeTextures } from './volume-textures';
 import type { MotionMode, createMotionQuality } from './motion-quality';
@@ -22,7 +24,8 @@ import type { OcclusionStage } from './occlusion-pass';
 
 export type StatsDeps =
   Pick<Stage, 'renderer' | 'view' | 'objects' | 'sdf'> &
-  Pick<Edits, 'invalidate'> & {
+  Pick<Edits, 'invalidate'> &
+  Pick<Chosen, 'getSelected'> & {
   viewport: HTMLElement;
   ambientOcclusion: ReturnType<typeof createAmbientOcclusion>;
   sharper: ReturnType<typeof createMovingResolution>;
@@ -65,7 +68,7 @@ export function createStats(deps: StatsDeps) {
     viewport, renderer, ambientOcclusion, view, invalidate, sharper, getFlatShown, volumesShown, volumeTextures, nearTexels, gpuAxis, getMotionMode,
     sharperActive, motion, gpuTimer, getSharperMoving, matrixPreview, objects, getFrameTimes, sdf, sdfDisplayOn, aoButton, getHelperChoice, cores,
     compiledAllowed, getCompiledSDF, meshedLine, surfaceAnalysis, getPureSDF, getSdfDisplayProblem, getKeepGrids, getOpening, openingReadout,
-    getVolumeBoxes, getTightVolumes, getPaintSaid, GPU_STAGES, GPU_STAGE_NAMES, getHudShown, setHudShown,
+    getVolumeBoxes, getTightVolumes, getPaintSaid, GPU_STAGES, GPU_STAGE_NAMES, getHudShown, setHudShown, getSelected,
   } = deps;
   const resize = () => {
     const { clientWidth: width, clientHeight: height } = viewport;
@@ -139,6 +142,7 @@ export function createStats(deps: StatsDeps) {
     models: () => objects.filter(mesh => mesh.visible && isObjectVisible(mesh, objects) && !isLocator(mesh) && !isModifier(mesh) && mesh.userData.kind !== 'null'),
     timings: () => {
       const interval = median(getFrameTimes().map(frame => frame.interval)), script = median(getFrameTimes().map(frame => frame.script));
+      const cages = cagesReadout(objects, getSelected());
       const timing = sdf.timing, drawn = Number(viewport.dataset.gpuPreview ?? 0), mesh = [
         timing.settled !== undefined ? `finished ${Math.round(timing.settled)} ms` : '',
         timing.drag ? `drag ${Math.round(timing.drag.ms)} ms ${timing.drag.coarser > 1 ? `at ${timing.drag.coarser}× coarser cells` : 'at finished quality'}` : '',
@@ -164,6 +168,8 @@ export function createStats(deps: StatsDeps) {
           : getPureSDF() && getSdfDisplayProblem() ? `meshes for this session (${getSdfDisplayProblem()})` : 'meshes (Settings → Troubleshooting)'],
         // How converted meshes' grids came to the page this session (grid-store.ts).
         ...(gridCounts().stored + gridCounts().converted ? [['Converted meshes', `${gridCounts().stored} read from this browser · ${gridCounts().converted} converted · display textures ${volumeTextures.report().stored} read, ${volumeTextures.report().built} built${getKeepGrids() ? '' : ' · converting afresh (Settings)'}`] as [string, string]] : []),
+        // While the scene holds a Cage: what one Cage costs (cagesReadout, below).
+        ...(cages ? [['Cages', cages] as [string, string]] : []),
         // What the last project opened took, to compare machines by.
         ...(getOpening() ? [['Last project opened', openingReadout(getOpening()!)] as [string, string]] : []),
         // Where the GPU draws a converted mesh: what it is drawn from.
@@ -195,6 +201,42 @@ export function createStats(deps: StatsDeps) {
     } });
   setHudShown(() => hud.visible);
   return { hud };
+}
+
+/**
+ * The Detail a Cage is made at, as Stats names it: today's fineness, the lab's, which a Cage's Detail setting is to
+ * call Balanced, the level new Cages start at (the owner's question of 20 December, answered on the recommendation:
+ * Balanced, Fine and Extra fine). The one place to change it; once a Cage has a level of its own, Stats says that.
+ */
+const CAGE_DETAIL = 'Balanced';
+
+/**
+ * Stats' Cages line (Performance), while the scene holds a Cage, and nothing otherwise: of the Cage selected (the last
+ * chosen of several), or else the one dragged last, or else the first, its name (with how many Cages there are), its
+ * Detail, its settled grid's samples and the cage helper's time to make that grid, how many new forms a second its
+ * last drag drew (or the one under way) and the helper's time a pose, and the memory the cage helper holds
+ * (cage-volumes.ts cageReport). So that a screenshot of Stats while a Cage is dragged says what a Cage costs there.
+ */
+export function cagesReadout(objects: readonly THREE.Mesh[], selected: readonly THREE.Mesh[]): string {
+  const cages = objects.filter(isCage);
+  if (!cages.length) return '';
+  const report = cageReport(), chosen = selected.filter(mesh => cages.includes(mesh));
+  const cage = chosen[chosen.length - 1] ?? cages.find(mesh => mesh.uuid === report.draggedLast) ?? cages[0];
+  const { samples, ms, drag, dragging, failure } = report.of(cage), name = cage.name || 'Cage';
+  const parts = [cages.length > 1 ? `${name}, one of ${cages.length}` : name, `Detail ${CAGE_DETAIL}`];
+  if (samples !== undefined) {
+    parts.push(samples < 100_000 ? `${Math.round(samples / 1000)} thousand samples` : `${(samples / 1e6).toFixed(1)} million samples`,
+      `settled in ${Math.round(ms ?? 0)} ms`);
+  } else parts.push(failure !== undefined ? 'its form could not be made' : 'its form is still being made');
+  if (drag?.forms && drag.from !== undefined && drag.to !== undefined) {
+    const span = drag.to - drag.from, perSecond = drag.forms * 1000 / span, rate = perSecond >= 10 ? Math.round(perSecond) : Number(perSecond.toFixed(1));
+    const helper = drag.answered ? `the helper ${Math.round(drag.helperMs / drag.answered)} ms a pose` : '';
+    parts.push(`${dragging ? 'this' : 'last'} drag ${span > 0
+      ? `${rate} new form${rate === 1 ? '' : 's'} a second (${drag.forms} in ${(span / 1000).toFixed(1)} s${helper && `; ${helper}`})`
+      : `${drag.forms} new form${drag.forms === 1 ? '' : 's'}${helper && ` (${helper})`}`}`);
+  }
+  if (report.helperBytes) parts.push(`cage helper ${Math.round(report.helperBytes / 1048576)} MB`);
+  return parts.join(' · ');
 }
 
 /** The graphics adapter's name, as the browser reports it ("Intel(R) Iris(R) Xe Graphics"). */

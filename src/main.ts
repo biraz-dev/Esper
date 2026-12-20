@@ -86,7 +86,7 @@ import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
 import { createCageClient } from './cage-client';
-import { cageBounds, isCagePreviewKey, setCageGridMaker } from './cage-volumes';
+import { cageBounds, cageDrawn, isCagePreviewKey, setCageGridMaker } from './cage-volumes';
 import { openedCage } from './cage-file';
 import { newCageMesh, type CageRecord } from './cage-record';
 import type { createCageHandles } from './cage-handles';
@@ -1759,6 +1759,7 @@ async function main() {
     getCompiledSDF: () => compiledSDF, meshedLine, surfaceAnalysis, getPureSDF: () => pureSDF, getSdfDisplayProblem: () => sdfDisplayProblem,
     getKeepGrids: () => keepGrids, getOpening: () => opening, openingReadout, getVolumeBoxes: () => volumeBoxes, getTightVolumes: () => tightVolumes,
     getPaintSaid: () => paintSaid, GPU_STAGES, GPU_STAGE_NAMES, getHudShown: () => hudShown, setHudShown: value => { hudShown = value; },
+    getSelected: () => selected,
   });
   let settleTimer: ReturnType<typeof setTimeout> | undefined, scriptMs = 0;
   // Whether the last frame was a moving one drawn sharper than Auto's resolution, the last frame's resolution, and
@@ -1902,6 +1903,8 @@ async function main() {
       // Options speak of. Matrix's look along a pull, below, judges every one asked for, as it did.)
       const asked = [...volumesShown.values()], shownShapes = new Set(previewed.flatMap(group => group.shapes.map(mesh => mesh.uuid)));
       for (const id of volumesShown.keys()) if (!shownShapes.has(id)) volumesShown.delete(id);
+      // (What each Cage drawn is drawn from: a new form while it is dragged, Stats' Cages line counts.)
+      if (volumesShown.size) for (const mesh of objects) if (isCage(mesh) && volumesShown.has(mesh.uuid)) cageDrawn(mesh, volumesShown.get(mesh.uuid)!.volume);
       // What it cannot draw is meshed (meshlessModels), from the next frame,
       // asked for when that changes; what waits for its textures shows the
       // mesh it has meanwhile (its import, at first).
