@@ -284,12 +284,13 @@ export function createMainTools(deps: ToolsDeps) {
       // would reach of it nobody can tell until its grid has come: among what the cut may take, or where its cutter
       // will cut, it stops the cut, said plainly, to be made again in a moment, or later where the cage helper could not
       // make its form just now (never "hidden": its eye is open). One whose form could not be made takes no part, as a
-      // hidden shape takes none, and stops nothing.
-      const stillComing = (meshes: readonly THREE.Mesh[]) => {
-        const coming = meshes.filter(mesh => cageFormless(mesh, objects) === 'coming');
+      // hidden shape takes none, and stops nothing. (One hidden by its eye whose grid has never been made stops it too,
+      // below.)
+      const sayComing = (coming: readonly THREE.Mesh[]) => {
         if (coming.length) report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${formsComingSaid(coming)} · ${sliceMode ? 'Slice' : 'Cut'} again ${formsComingWhen(coming)}`);
         return coming.length > 0;
       };
+      const stillComing = (meshes: readonly THREE.Mesh[]) => sayComing(meshes.filter(mesh => cageFormless(mesh, objects) === 'coming'));
       if (stillComing(lineCutTargets())) { again(); return; }
       const affected = lineCutTargets().filter(reached);
       const target = [...getSelected()].reverse().find(mesh => affected.includes(mesh)) ?? affected[0];
@@ -363,9 +364,8 @@ export function createMainTools(deps: ToolsDeps) {
       // done, the cut goes ahead (told one at a time, the owner met another
       // refusal after doing as the first said).
       // `beyond`: one not selected that a Line's box does not meet, judged by all that lies beyond the line (a cut of
-      // its group whole would reach it): said to lie there, not to be reached. `may`: a hidden Cage with no box yet
-      // (below): said to be what the cut may reach.
-      type Blocker = { mesh: ModelMesh; holder: ModelMesh; seen: boolean; beyond?: boolean; may?: boolean };
+      // its group whole would reach it): said to lie there, not to be reached.
+      type Blocker = { mesh: ModelMesh; holder: ModelMesh; seen: boolean; beyond?: boolean };
       const blockers: Blocker[] = [], holding = (within: ModelMesh[], mesh: ModelMesh) => within.find(member => withDescendants([member], objects).includes(mesh))!;
       // Reached by the cutter itself (a line's box, not all that lies beyond the line: a shape far along the line is
       // never cut).
@@ -387,16 +387,21 @@ export function createMainTools(deps: ToolsDeps) {
           for (let at: THREE.Mesh | null = mesh; at; at = parentOf(at, objects)) if (at.userData.bakeOriginals === true && at.userData.hidden === true) return true;
           return false;
         };
-        // A Cage hidden by its eye whose grid has not been made yet (object-visibility.ts cageUnmade) has no box: whether
-        // the cutter reaches it nobody can tell, so it stops the cut as one reached would, said as "may" (as Bake SDF
-        // says a cut on it may close: main-bake.ts cutsTaken). One whose form could not be made takes no part, and stops
-        // nothing.
-        const held = sdfAssemblies(objects.filter(isSDF), objects);
+        // A Cage hidden by its eye whose grid has not been made yet (object-visibility.ts cageUnmade: a project just
+        // opened, say) has no box: whether the cutter reaches it nobody can tell until its grid has come, which looking
+        // at it asks for. It stops the cut as a Cage on show still being made does, said so (to be cut again in a moment,
+        // or later where the cage helper could not make its form just now), before anything else that stops the cut:
+        // then it is judged by its box, as any hidden shape is, and all that stops the cut is said at once. (It was said
+        // to be one the cut "may reach", to be shown or taken out of its group, though the same cut went ahead a moment
+        // later, once its grid had come: the review of 20 December.) One whose form could not be made takes no part, and
+        // stops nothing.
+        const held = sdfAssemblies(objects.filter(isSDF), objects), unmade: ModelMesh[] = [];
         for (const mesh of withDescendants(within, objects)) if (!mesh.visible && isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'
           && !held.has(mesh) && !putBy(mesh)) {
           if (meets(mesh)) blockers.push({ mesh, holder: holding(within, mesh), seen: false });
-          else if (cageUnmade(mesh)) blockers.push({ mesh, holder: holding(within, mesh), seen: false, may: true });
+          else if (cageUnmade(mesh)) unmade.push(mesh);
         }
+        if (sayComing(unmade)) { again(); return; }
       }
       if (blockers.length) {
         const one = blockers.length === 1, chosen = new Set(withDescendants(getSelected(), objects)), limiting = getSelected().length > 0;
@@ -428,10 +433,9 @@ export function createMainTools(deps: ToolsDeps) {
         blockers.forEach(({ seen, holder, mesh }, i) => { if (seen && holder !== mesh) inGroup.set(holder, [...inGroup.get(holder) ?? [], i]); });
         const together = [...inGroup].filter(([, some]) => some.length > 1), apart = (i: number) => !together.some(([, some]) => some.includes(i));
         const listed = (names: string[]) => `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-        const reach = told.filter((_, i) => apart(i) && !blockers[i].beyond && !blockers[i].may), past = told.filter((_, i) => apart(i) && blockers[i].beyond);
-        const may = told.filter((_, i) => apart(i) && blockers[i].may);
+        const reach = told.filter((_, i) => apart(i) && !blockers[i].beyond), past = told.filter((_, i) => apart(i) && blockers[i].beyond);
         report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${[...together.map(([holder, some]) => `${listed(some.map(i => blockers[i].mesh.name))} are in ${holder.name} but not selected`),
-          reach.length ? `it would reach ${named(reach, true)}` : '', may.length ? `it may reach ${named(may, true)}` : '',
+          reach.length ? `it would reach ${named(reach, true)}` : '',
           past.length ? `${named(past, false)}, ${past.length > 1 ? 'lie' : 'lies'} beyond the line too` : ''].filter(Boolean).join('; ')} · ${fixes.length === 1
           ? `${fixes[0]}${fixes[0] === 'Show it' ? '' : ','} and ${verb} again` : `${fixes.map((fix, i) => i ? fix[0].toLowerCase() + fix.slice(1) : fix).join('; ')}; then ${verb} again`}`);
         again(); return;
