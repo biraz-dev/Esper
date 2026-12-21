@@ -413,6 +413,47 @@ test('an export waiting for a level chosen in the Inspector takes the Cage at th
   }
 });
 
+// An export waiting for a Cage's settle that a newer pose of that Cage drops before it is begun (cage-requests.ts
+// cageOvertaken) asks for that grid again, and goes on once it has come, rather than naming the Cage as left out ("A
+// newer pose of this Cage came first."). Not reached on the page today, the review of the joined branch found (21
+// December: no pose comes while an export holds the scene), and held by no test: a guard, held here, the pose asked
+// for while the export waits through the page's own asking of the helper. Seen failing with the asking again taken out
+// of cagesSettled: the Cage named as left out.
+test('an export waiting for a Cage\'s settle that a newer pose of it drops asks for that grid again', async () => {
+  clearCageGrids();
+  const { started, start, answer } = helpers();
+  setCageGridMaker(createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' }));
+  const other = cage(), box = cage();
+  moved(other, .2);
+  // The helper makes the other Cage's grid; the box's settle waits behind it, and an export waits for that.
+  cageShown(other); cageShown(box);
+  let left;
+  const exported = cagesSettled([box]).then(answer => { left = answer; });
+  // A pose of the box, its points dragged: its settle, not yet begun, dropped.
+  startCageDrag(box, .01); moved(box, .1); cageShown(box); await settled();
+  const [helper] = started, sent = () => helper.sent.slice(1).map(message => `${message.pixel ? 'pose' : 'settle'} ${message.factor ?? 1}`);
+  for (let i = 0; i < 3; i++) { answer(helper); await settled(); }
+  await exported;
+  assert.deepEqual(left, []);
+  assert.deepEqual(sent(), ['settle 1', 'pose 1', 'settle 1'], 'the box\'s grid asked for again after the pose');
+});
+
+// An export of a Cage whose grid was made way for while the Cage still shows it takes that grid as it is, not made
+// again (cagesSettled, keptAgain). Not reached on the page today, the review of the joined branch found (a grid a Cage
+// shows is never made way for: keep), and held by no test: a guard, held here, the grid forgotten as if made way for
+// by clearCageGrids, the tests' own. Seen failing with keptAgain taken out of cagesSettled: the grid made again.
+test('an export takes the grid a Cage still shows as it is, though it was made way for, not made again', async () => {
+  clearCageGrids();
+  let builds = 0;
+  setCageGridMaker({ build: (model, pixel, ask) => { builds++; return built(ask?.factor ?? 1); } });
+  const box = cage();
+  cageShown(box); await settled();
+  const shown = cageShown(box);
+  clearCageGrids();
+  assert.deepEqual(await cagesSettled([box]), []);
+  assert.deepEqual([builds, cageShown(box).built === shown.built], [1, true]);
+});
+
 /** Stand-ins for the helper (a Worker), as the page starts them: what each was sent, and whether it was put away. */
 function helpers() {
   const started = [];
