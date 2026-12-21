@@ -31,7 +31,7 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
-import { exportedSTL, stlTriangles, printReady, shellsOf, taken, volumeOf } from './slice-export-kit.mjs';
+import { exportedSTL, stlTriangles, printReady, shellsOf, taken, volumeOf, openEdges } from './slice-export-kit.mjs';
 import { page, wasm, sdfJobObjects, volumeFieldAt, instantiateVolumeKernel, createVolumeKernel } from './slice-kit.mjs';
 import { elevenCages, labScripts } from './cage-grids.mjs';
 import { rng } from './cage-poses.mjs';
@@ -67,6 +67,19 @@ const fieldOf = (objects, points) => {
   return volumeFieldAt(wasm, nano, { objects: sdfJobObjects(models, objects), quality: 'export', settings: { resolution: 1, decimation: 0 } }, points, 0);
 };
 const bits = values => new Uint32Array(values.buffer, values.byteOffset, values.length);
+/** What keeps the Cage's own surface (its grid's triangles, cage-build.ts) from being read as a closed mesh, as
+ * read_mesh in rust/src/volume.rs reads one (every volume job of a Cage reads it): edges not walked once each way, and
+ * triangles whose corners make no area (their cross product nothing, in float64 from their float32 corners). */
+function unread(triangles) {
+  let flat = 0;
+  for (let t = 0; t < triangles.length / 9; t++) {
+    const at = (k, axis) => triangles[t * 9 + k * 3 + axis], u = [0, 1, 2].map(axis => at(1, axis) - at(0, axis)), v = [0, 1, 2].map(axis => at(2, axis) - at(0, axis));
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    if (!(n[0] * n[0] + n[1] * n[1] + n[2] * n[2] > 0)) flat++;
+  }
+  const open = openEdges(triangles);
+  return open || flat ? `${open} open edges, ${flat} triangles with no area` : '';
+}
 // (A sliced form's pieces are written as two solids that touch at the cut, each to be print ready by itself, as a
 // slicer takes them apart: scripts/slice-two-solids.test.mjs. Each solid is judged by itself.)
 function judged(triangles, apart) {
@@ -87,7 +100,7 @@ function convertedSettings(longest, extent, triangles, level) {
 const CLASSES = ['sound', 'folded as saved', 'folded by the drag'];
 const totals = { scenes: 0, 'scenes refused by the cage engine': 0, exports: 0, 'slice samples': 0 }, faults = [];
 const byClass = Object.fromEntries(CLASSES.map(name => [name, { scenes: 0, 'Cage exports print ready': 0, 'Cage exports not print ready': 0,
-  'To SDF exports print ready': 0, 'To SDF exports not print ready': 0, newly: [], both: [], mended: [], apart: [] }]));
+  'To SDF exports print ready': 0, 'To SDF exports not print ready': 0, newly: [], both: [], mended: [], apart: [], open: [] }]));
 const notes = [], planted = { found: [], 'not found': [] }, spread = [], times = {};
 const count = (key, by = 1) => { totals[key] = (totals[key] ?? 0) + by; };
 const started = Date.now(), only = setting('ONLY');
@@ -126,6 +139,8 @@ for (let seed = from; seed <= to; seed++) {
     return mesh;
   };
   count('scenes'); count(`scenes ${scene.thing}`); byClass[fold].scenes++;
+  const open = unread(built.triangles);
+  if (open) byClass[fold].open.push(`scene ${seed} (${named}; ${level?.label ?? 'Balanced'}): ${open}`);
   if (level) count(`scenes at ${level.label}`);
   const versions = { Cage: () => { const mesh = newCageMesh(scene.record, material, 'white'); if (level) setCageDetail(mesh, level.id); return mesh; }, 'To SDF': converted };
   const verdicts = {}, volumes = {}, coarsened = [], said = [];
@@ -148,17 +163,24 @@ for (let seed = from; seed <= to; seed++) {
         else {
           const r = rng(seed * 31 + (which === 'Cage' ? 1 : 2)), total = 3000, points = new Float32Array(total * 3), size = whole.getSize(new THREE.Vector3());
           for (let i = 0; i < total; i++) for (let axis = 0; axis < 3; axis++) points[i * 3 + axis] = whole.min.getComponent(axis) + (r() * 1.2 - .1) * size.getComponent(axis);
-          const before = fieldOf(objects, points);
+          // (A field the volume jobs cannot read, its Cage's surface not closed, say, is said and counted; the Slice
+          // is still made and exported.)
+          const read = () => { try { return fieldOf(objects, points); } catch (error) { said.push(`${which}: its field could not be read (${error?.message ?? error})`); } };
+          const before = read();
           cut();
-          const after = fieldOf(objects, points), b0 = bits(before), b1 = bits(after);
-          let lost = 0, changed = 0, inside = 0;
-          for (let i = 0; i < total; i++) {
-            if (before[i] < 0) { inside++; if (!(after[i] < 0)) lost++; }
-            else if (b0[i] !== b1[i]) changed++;
+          const after = before && read();
+          if (!after) count('slices whose field could not be read');
+          else {
+            const b0 = bits(before), b1 = bits(after);
+            let lost = 0, changed = 0, inside = 0;
+            for (let i = 0; i < total; i++) {
+              if (before[i] < 0) { inside++; if (!(after[i] < 0)) lost++; }
+              else if (b0[i] !== b1[i]) changed++;
+            }
+            count('slice samples', total); count('slice samples inside the form', inside);
+            said.push(`${which} sliced (${view.reports.at(-1)?.split(' · ')[0]}): ${inside} of ${total} samples inside, ${lost} lost, ${changed} outside changed`);
+            if (lost || changed) faults.push(`scene ${seed} (${scene.name}, ${which}): ${lost} samples lost, ${changed} outside changed`);
           }
-          count('slice samples', total); count('slice samples inside the form', inside);
-          said.push(`${which} sliced (${view.reports.at(-1)?.split(' · ')[0]}): ${inside} of ${total} samples inside, ${lost} lost, ${changed} outside changed`);
-          if (lost || changed) faults.push(`scene ${seed} (${scene.name}, ${which}): ${lost} samples lost, ${changed} outside changed`);
         }
       }
       let verdict, volume;
@@ -194,7 +216,7 @@ for (let seed = from; seed <= to; seed++) {
   const memory = Math.round(process.memoryUsage().rss / 2 ** 20), shown = c => c === undefined ? '-' : +c.toFixed(3);
   console.log(`scene ${seed} (${seconds.toFixed(1)} s, ${Math.round((Date.now() - started) / 1000)} s in all, ${memory} MB held): ${named} (${fold}) at ${label}`
     + `${level && built.factor !== level.factor ? ` built at factor ${built.factor}` : ''}, coarsened ${coarsened.map(shown).join('/')}${told !== undefined ? ` (note: about ${told} across)` : ''}`
-    + ` · Cage: ${line('Cage')} · To SDF (${convertedAt}): ${line('To SDF')} · volume ${furthest === undefined ? '-' : `${(furthest * 100).toFixed(2)}%`}${said.length ? ` · ${said.join('; ')}` : ''}`);
+    + `${open ? ` · its own surface: ${open}` : ''} · Cage: ${line('Cage')} · To SDF (${convertedAt}): ${line('To SDF')} · volume ${furthest === undefined ? '-' : `${(furthest * 100).toFixed(2)}%`}${said.length ? ` · ${said.join('; ')}` : ''}`);
   for (let i = 0; i < details.length; i++) {
     const [c, s] = [verdicts.Cage[i], verdicts['To SDF'][i]], at = `${where} at Detail ${details[i]}, coarsened ${shown(coarsened[i])}`;
     if (!c.passes && s.passes) byClass[fold].newly.push(`${at}: ${c.said}`);
@@ -208,6 +230,7 @@ const sorted = spread.sort((a, b) => a - b), at = share => sorted.length ? +(sor
 const time = Object.fromEntries(Object.entries(times).map(([name, list]) => { const s = list.sort((a, b) => a - b); return [name, { scenes: s.length, median: +s[Math.floor(s.length / 2)].toFixed(1), longest: +s.at(-1).toFixed(1) }]; }));
 const split = key => Object.fromEntries(CLASSES.map(name => [name, byClass[name][key]]));
 console.log(JSON.stringify({ totals, 'by fold': Object.fromEntries(CLASSES.map(name => [name, Object.fromEntries(Object.entries(byClass[name]).map(([key, value]) => [key, Array.isArray(value) ? value.length : value]))])),
+  'Cage surfaces not closed (every volume job of the Cage stops, its To SDF mesh\'s too)': split('open'),
   'newly failing (the Cage fails where its To SDF mesh passes)': split('newly'), 'failing with both': split('both'), 'passing with the Cage only': split('mended'),
   [`volumes over ${tolerance * 100}% apart`]: split('apart'), 'volume apart, % (median, ninth decile, most)': [at(.5), at(.9), at(1)],
   'coarsened otherwise than the note says': notes, 'Slice faults': faults, ...(plant ? { 'planted fault': planted } : {}),
