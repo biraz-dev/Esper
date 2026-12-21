@@ -32,6 +32,7 @@ const { cageForm } = await load('cage-forms');
 const { newCageMesh, setCageDetail } = await load('cage-record');
 const { setCageGridMaker, clearCageGrids, cageShown, startCageDrag, endCageDrag, cageDrawn, cageDetailChanged } = await load('cage-volumes');
 const { cagesReadout } = await load('main-stats');
+const { createCageRequests } = await load('cage-requests');
 const { isCage } = await load('grid-shape');
 
 const material = new THREE.MeshMatcapMaterial();
@@ -371,6 +372,49 @@ test('the helper\'s memory is what its last grid said, and nothing once the help
     assert.equal(helper(), 'nothing', 'the memory of a helper put away over a drag preview');
     endCageDrag(box);
   });
+});
+
+// A fresh helper put in the place of one grown past 256 MiB (cage-requests.ts CAGE_HELPER_FRESH_AFTER) holds none of
+// what the old one held: nothing is said of the helper's memory until the fresh one has made a grid, as after the
+// helper's trouble (the review of the joined branch, 21 December: Stats said "cage helper 320 MB" of the fresh helper
+// until its first grid came). Nor once a helper with nothing to make stops, and is put away. Seen failing before the
+// change: 320 MB said of the fresh helper, and 35 MB of the one that stopped. And on wrong cures, each failing here:
+// the figure forgotten as the helper grows past 256 MiB, before it is replaced (nothing said of the 320 MB it holds);
+// Stats told only as a fresh helper takes the old one's place, not as one is put away for its trouble (35 MB said of
+// the one that stopped). (A fresh helper said to hold 0 MB reads the same in Stats, which says nothing of a helper
+// holding nothing.)
+test('nothing is said of the helper\'s memory once it is put away, for a fresh one or with nothing to make, until another has made a grid', async () => {
+  clearCageGrids();
+  const started = [], waits = [];
+  const start = () => {
+    const helper = { sent: [], stopped: false, postMessage(message) { this.sent.push(message); }, terminate() { this.stopped = true; } };
+    started.push(helper); return helper;
+  };
+  // (A helper answers the grid it was given last, its two heaps then holding `memory` megabytes; the page's timer for
+  // the quiet moment runs when the test says.)
+  const answer = (helper, memory) => {
+    const request = helper.sent.at(-1);
+    helper.onmessage({ data: { id: request.id, type: 'built', built: { ...stubBuilt({ memory }), heap: (memory[0] + memory[1]) * MB } } });
+  };
+  const later = run => { const wait = { run, off: false }; waits.push(wait); return () => { wait.off = true; }; };
+  setCageGridMaker(createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' }, () => true, later));
+  const box = cage('box', 'Rounded box'), objects = [box];
+  const helper = () => cagesReadout(objects, [box]).split(' · ').find(part => part.startsWith('cage helper')) ?? 'nothing';
+  const wrong = [], expect = (step, wanted) => { if (helper() !== wanted) wrong.push(`${step}: ${helper()}`); };
+  try {
+    cageShown(box); answer(started[0], [300, 20]); await settled(); cageShown(box);
+    expect('its grid made', 'cage helper 320 MB');
+    // The quiet moment after the settle: the helper put away, and a fresh one started.
+    for (const wait of waits.splice(0)) if (!wait.off) wait.run();
+    assert.deepEqual([started.length, started[0].stopped], [2, true]);
+    expect('put away for a fresh one', 'nothing');
+    setCageDetail(box, 'fine'); cageShown(box); answer(started[1], [15, 20]); await settled(); cageShown(box);
+    expect('the fresh one\'s first grid made', 'cage helper 35 MB');
+    // The fresh helper stops with nothing to make: put away, and its memory with it.
+    started[1].onerror({ preventDefault() {}, message: 'The cage helper stopped.' });
+    expect('stopped with nothing to make', 'nothing');
+  } finally { setCageGridMaker(undefined); }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
 });
 
 test('a Cage made afresh by Undo keeps its figures; one whose form is still being made, or could not be made, says so', async () => {

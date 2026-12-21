@@ -1,7 +1,7 @@
 import type { CageBuilt } from './cage-build';
 import type { CageModel } from './cage-module';
 import type { CageReply, CageRequest } from './cage-worker';
-import { cageHelperTrouble, cageOvertaken, type CageAsk } from './cage-volumes';
+import { cageHelperGone, cageHelperTrouble, cageOvertaken, type CageAsk } from './cage-volumes';
 
 /** The most bytes the helper's two heaps (the cage engine's and Esper's geometry module's) may hold, while no Cage asks
  * for Extra fine, before a fresh helper takes its place: a heap never gives back what it has grown to. */
@@ -37,7 +37,7 @@ export function createCageRequests(geometry: Uint8Array, start: () => Worker, bu
   const queue: Job[] = [];
   function putAway(made: Worker, error: Error) {
     if (worker !== made) return;
-    stir(); worker = null; made.terminate();
+    stir(); worker = null; made.terminate(); cageHelperGone();
     const owed = [...(running ? [running] : []), ...queue.splice(0)];
     running = null; heap = 0;
     for (const job of owed) job.reject(error);
@@ -69,7 +69,7 @@ export function createCageRequests(geometry: Uint8Array, start: () => Worker, bu
       calm = undefined;
       if (running || queue.length || !worker || heap <= CAGE_HELPER_FRESH_AFTER || !fresh()) return;
       const made = worker;
-      worker = null; heap = 0; made.terminate(); started();
+      worker = null; heap = 0; made.terminate(); cageHelperGone(); started();
     }, CAGE_HELPER_QUIET_MS);
   }
   return {

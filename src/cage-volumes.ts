@@ -188,6 +188,9 @@ function figuresOf(mesh: Mesh) {
 }
 /** The helper's memory, as a grid it made says (one used: shown, or kept). */
 function heard(built: CageBuilt) { if (built.memory) helperMemory = built.memory; }
+/** The cage helper was put away, for its trouble or for a fresh one in its place (cage-requests.ts), and what it held
+ * with it: nothing is said of its memory until another has made a grid. */
+export function cageHelperGone() { helperMemory = undefined; }
 
 /** For each kept grid's key, the Cages that showed it (cageShown): one a Cage still shows is neither counted against
  * LIMIT nor made way for. (Weakly: a Cage gone from the scene, and so from memory, shows nothing.) */
