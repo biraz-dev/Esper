@@ -17,7 +17,7 @@ const generated = name => readFileSync(new URL(`../src/generated/${name}`, impor
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
-const { newCageMesh } = await load('cage-record');
+const { newCageMesh, setCageDetail } = await load('cage-record');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageBuilt, cageWaiting, cageBounds, cageShown } = await load('cage-volumes');
 const { createProgressiveSDF } = await load('progressive-sdf');
 const { isObjectHidden, isObjectVisible, cagesComing } = await load('object-visibility');
@@ -234,4 +234,66 @@ test('the page\'s meshing takes a Cage as the export does: its job holds the Cag
     assert.ok(volume.source.grid === shown.built.grid && volume.source.key === shown.key && volume.source.positions === shown.built.triangles,
       `its grid, key and surface: ${volume.source.key}`);
   } finally { meshing.dispose(); }
+});
+
+// A Cage's grid comes from the cage helper with nothing in the Cage's settings changing as it comes: after the Cage is
+// added, after its Detail is changed (its old grid shown meanwhile), and as a new pose is refused (it takes no part then).
+// The page's meshing, which draws the meshes while Troubleshooting's "Draw SDF shapes as meshes" is ticked, looks again
+// as each comes (cage-volumes.ts cageGridsCame). Seen failing before the change: an added Cage was never meshed (in the
+// browser, none of its triangles drawn until Undo then Redo made the scene's objects anew: track P's fault (b), 21
+// December). And on wrong cures, each failing here: whether each Cage still waits, in what the meshing compares (the new
+// Detail's grid comes, and the Cage stays meshed from the old one); the meshing started afresh as a grid comes (every
+// shape leaves the view until meshed again: Pot not drawn meanwhile); grids that come counted, refusals not (the
+// refused pose stays meshed from the grid before it). (With a grid shape in the scene the meshing sends every shape in
+// one request, the meshing helper sorting them out, sdf.ts sdfGroups: Pot goes with the Cage.)
+test('with meshes drawn, a Cage is meshed as its grid comes: added, its Detail changed, and taking no part once its new pose is refused', async () => {
+  clearCageGrids();
+  const refused = new Set();
+  setCageGridMaker({ build: (model, pixel, ask) => new Promise((resolve, reject) => setTimeout(() => {
+    try { if (refused.has(JSON.stringify(model))) throw new Error('This cell would fold over.'); resolve(builder.build(model, pixel, ask)); } catch (error) { reject(error); }
+  }, 5)) });
+  const c = Object.assign(cage('box'), { name: 'Cage 1' }), pot = shape('sdf-sphere', { radius: 8 }, [60, 0, 0]), objects = [c, pot];
+  const scene = new THREE.Scene(); scene.add(...objects);
+  const requests = [], runner = { run: job => new Promise((resolve, reject) => requests.push({ job, resolve, reject })), cancel() {} };
+  const meshing = createProgressiveSDF({}, objects, () => {}, runner, () => {});
+  /** The meshing looks, as the page has it look each frame and as a grid comes: what it sends to be meshed, the Cage by
+   * the key of its grid, each answered with a triangle; whether the Cage is among what is drawn once it settles; and,
+   * once Pot has been meshed, whether it is drawn meanwhile, from the surface it had. */
+  let meshed = false;
+  const look = async () => {
+    meshing.update(false);
+    const meanwhile = !meshed || meshing.displayGroups.some(group => group.members.includes(pot) && group.captured?.has(pot));
+    const sent = [];
+    for (let round = 0; round < 20 && (requests.length || meshing.busy); round++) {
+      const jobs = requests.splice(0);
+      sent.push(...jobs.flatMap(({ job }) => job.objects).map(object => object.id === c.uuid ? `Cage 1 at ${object.volume.source.key}` : object.id === pot.uuid ? 'Pot' : object.id));
+      for (const { job, resolve } of jobs) resolve(job.objects.map(object => ({ id: object.id, limited: false, index: new Uint16Array([0, 1, 2]),
+        vertices: new Float32Array([0, 0, 0, 0, 0, 1, .1, 0, 0, 0, 0, 1, 0, .1, 0, 0, 0, 1]) })));
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    meshed = true;
+    return `${[...new Set(sent)].sort().join(', ') || 'nothing'}; ${meshing.displayGroups.some(group => group.members.includes(c)) ? 'the Cage drawn' : 'the Cage not drawn'}${
+      meanwhile ? '' : '; Pot not drawn meanwhile'}`;
+  };
+  const wrong = [], expect = (step, got, wanted) => { if (got !== wanted) wrong.push(`${step}: ${got}`); };
+  try {
+    // Added: its grid still coming, it takes no part; Pot is meshed.
+    expect('added', await look(), 'Pot; the Cage not drawn');
+    await cagesSettled(objects);
+    const balanced = cageShown(c).key;
+    expect('its grid come', await look(), `Cage 1 at ${balanced}, Pot; the Cage drawn`);
+    // Its Detail changed: drawn from the grid it showed until the new one comes (nothing to mesh again), then from that.
+    setCageDetail(c, 'fine');
+    expect('Fine chosen', await look(), 'nothing; the Cage drawn');
+    await cagesSettled(objects);
+    const fine = cageShown(c).key;
+    expect('Fine come', await look(), `Cage 1 at ${fine}, Pot; the Cage drawn`);
+    // A new pose the engine refuses: drawn from the grid before it while the answer comes, then taking no part.
+    const pose = structuredClone(cageForm('curl'));
+    refused.add(JSON.stringify(pose)); c.userData.cage = pose;
+    expect('a new pose asked for', await look(), 'nothing; the Cage drawn');
+    assert.deepEqual(await cagesSettled(objects), [{ name: 'Cage 1', reason: 'This cell would fold over.' }]);
+    expect('the pose refused', await look(), 'Pot; the Cage not drawn');
+  } finally { meshing.dispose(); setCageGridMaker(maker); }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
 });

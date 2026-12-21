@@ -4,7 +4,8 @@ import { createModifiers, sourceGeometry, evaluatedGeometry, type Evaluation } f
 import { pinGeometry } from './geometry-leases';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { withDescendants } from './hierarchy';
-import { isGridShapeKind } from './grid-shape';
+import { isCage, isGridShapeKind } from './grid-shape';
+import { cageGridsCame } from './cage-volumes';
 import type { SDFRunner } from './sdf-job';
 import type { Softened } from './thin-shape';
 import type { CapturedSurface, DisplayGroup } from './display-snapshots';
@@ -221,7 +222,11 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
       // last update's as a number, and while neither part changes the key is
       // the last update's own text: an update that finds nothing changed
       // (every frame of a turning view) writes out no matrix.
-      const rest = JSON.stringify([rows.map(row => [row.data, row.name]), quality, interacting, required.map(mesh => mesh.uuid)]);
+      // (And, with a Cage in the scene, how many Cages' grids have come or been refused: a Cage's grid comes from the cage
+      // helper with nothing in its settings changing, and it is meshed from that grid then, or, refused, not at all.
+      // cage-volumes.ts cageGridsCame.)
+      const rest = JSON.stringify([rows.map(row => [row.data, row.name]), quality, interacting, required.map(mesh => mesh.uuid),
+        objects.some(isCage) ? cageGridsCame() : 0]);
       let moved = keyed.values.length !== rows.length * 16;
       if (moved) keyed.values = new Float64Array(rows.length * 16);
       for (let i = 0, at = 0; i < rows.length; i++) {

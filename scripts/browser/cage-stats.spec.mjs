@@ -5,7 +5,9 @@ import { test as base, expect } from '@playwright/test';
 // Performance speaks of one Cage, the one selected: its name (with how many Cages there are), its Detail, its settled
 // grid's samples and the cage helper's time to make that grid, and the memory the cage helper holds. Once the last Cage
 // is deleted, the line is gone. With meshes drawn, as the tests draw them: a drag's new forms are counted where the GPU
-// display draws them (cage-display.spec.mjs). Drawn small: nothing here is about the picture.
+// display draws them (cage-display.spec.mjs). A Cage added is meshed as its grid comes, and Stats' triangles are its
+// own (they were none, the Cage not drawn, until Undo then Redo: track P's fault (b), 21 December; held in Node by
+// scripts/cage-scene.test.mjs). Drawn small: nothing here is about the picture.
 const test = base.extend({
   page: async ({ page }, use) => {
     const errors = [];
@@ -24,6 +26,9 @@ async function idle(page) {
 async function key(page, shortcut) { await closeWorkspaceSheets(page); await canvas(page).focus(); await page.keyboard.press(shortcut); await idle(page); }
 /** The Cages line's value, as Stats → Performance shows it (none: no such line). */
 const cagesLine = page => page.locator('#hud-performance dt').filter({ hasText: /^Cages$/ }).locator('xpath=following-sibling::dd[1]');
+/** The triangles Stats → Performance counts, those of the meshes drawn. */
+const triangles = async page => Number((await page.locator('#hud-performance dt').filter({ hasText: /^Triangles$/ })
+  .locator('xpath=following-sibling::dd[1]').textContent()).replace(/\D/g, ''));
 
 test('Stats has a Cages line while the scene holds a Cage, of the Cage selected, and none once the last is deleted', async ({ page }) => {
   // (Each wait ends half a minute before the test's own limit at the latest, so that a slow runner is told what it was waiting for.)
@@ -43,6 +48,7 @@ test('Stats has a Cages line while the scene holds a Cage, of the Cage selected,
   const settled = /^Rounded box · Detail Balanced · 1\.2 million samples · the helper settled it in (\d+) ms · cage helper (\d+) MB$/;
   await expect(cagesLine(page)).toHaveText(settled, { timeout: within(120_000) });
   await idle(page);
+  await expect.poll(() => triangles(page), { timeout: within(60_000), message: 'the Cage meshed as its grid came, the scene otherwise empty' }).toBeGreaterThan(1000);
   const [, ms, megabytes] = settled.exec(await cagesLine(page).textContent());
   expect(Number(ms), 'the helper\'s time to make the grid').toBeGreaterThan(0);
   // (The engine holds the grid's 1.16 million values, four bytes each, at the least, and the geometry module its own.)

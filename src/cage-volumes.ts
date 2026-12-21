@@ -78,6 +78,13 @@ const LIMIT = 256 * 1024 * 1024;
 const entries = new Map<string, Entry>(), keys = new WeakMap<object, string>(), last = new WeakMap<Mesh, CageShown>();
 let clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean, preview?: boolean) => void = () => {};
 let putBack: CageDetailPutBack = () => {};
+/** How many Cages' grids have come, or been refused for good, this session (cageGridsCame). */
+let came = 0;
+/** How many Cages' grids have come, or been refused for good, this session. A Cage's grid comes from the cage helper with
+ * nothing in the Cage's settings changing (after it is added, its Detail changed, or its pose let go), so what is meshed
+ * from Cages looks again as this changes (progressive-sdf.ts): without it, an added Cage was not meshed, with meshes
+ * drawn, until Undo then Redo made the scene's objects anew (track P's fault (b), 21 December). */
+export const cageGridsCame = (): number => came;
 
 /** A Cage's last drag, or the one under way, as Stats is told of it: the new forms drawn while the form on screen was
  * behind the hand, and for how many milliseconds it was (cageDrawn); and the cage helper's milliseconds for the poses
@@ -230,7 +237,7 @@ function requested(record: CageRecord, level: CageDetailLevel, ask: Omit<CageAsk
   const made: Entry = { used: ++clock }, from = maker;
   made.coming = (async () => from.build(structuredClone(record) as unknown as CageModel, 0, { factor: level.factor, ...ask }))().then(built => {
     if (entries.get(key) !== made) return built;
-    troubled.delete(key); keep(key, made, built); heard(built); told();
+    troubled.delete(key); keep(key, made, built); heard(built); came++; told();
     return built;
   }, error => {
     if (entries.get(key) !== made) throw error;
@@ -243,7 +250,7 @@ function requested(record: CageRecord, level: CageDetailLevel, ask: Omit<CageAsk
       helperMemory = undefined;
       entries.delete(key); told(reason(error), true);
     } else if (ask.exact) { entries.delete(key); told(); }
-    else { made.failure = reason(error); delete made.coming; told(made.failure); }
+    else { made.failure = reason(error); delete made.coming; came++; told(made.failure); }
     throw error;
   });
   entries.set(key, made);
