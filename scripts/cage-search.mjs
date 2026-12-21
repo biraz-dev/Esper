@@ -185,16 +185,18 @@ for (let seed = from; seed <= to; seed++) {
   // The export's coarsening against the note: so many samples across, or none coarser.
   const most = Math.max(1, ...coarsened.filter(Number.isFinite)), across = Math.round(longest / (built.voxel * most));
   if (told !== undefined ? told !== across : most > 1 + 1e-9) {
-    notes.push(`${where}: ${told !== undefined ? `the note says about ${told} samples across` : 'no note'}, the export took it ${most}x coarser (${across} across)`);
+    notes.push(`${where}: ${told !== undefined ? `the note says about ${told} samples across` : 'no note'}, the export took it ${+most.toFixed(3)}x coarser (${across} across)`);
   }
   const seconds = (Date.now() - began) / 1000;
   (times[label] ??= []).push(seconds);
   const line = which => verdicts[which].map((v, i) => `D${details[i]} ${v.passes ? 'ok' : v.said}${v.solids ? ` (${v.solids} solids)` : ''}`).join(', ');
-  console.log(`scene ${seed} (${seconds.toFixed(1)} s, ${Math.round((Date.now() - started) / 1000)} s in all): ${named} (${fold}) at ${label}`
-    + `${level && built.factor !== level.factor ? ` built at factor ${built.factor}` : ''}, coarsened ${coarsened.map(c => c ?? '-').join('/')}${told !== undefined ? ` (note: about ${told} across)` : ''}`
+  // (With the memory the run holds, as a run its memory limit stops is tried again with less.)
+  const memory = Math.round(process.memoryUsage().rss / 2 ** 20), shown = c => c === undefined ? '-' : +c.toFixed(3);
+  console.log(`scene ${seed} (${seconds.toFixed(1)} s, ${Math.round((Date.now() - started) / 1000)} s in all, ${memory} MB held): ${named} (${fold}) at ${label}`
+    + `${level && built.factor !== level.factor ? ` built at factor ${built.factor}` : ''}, coarsened ${coarsened.map(shown).join('/')}${told !== undefined ? ` (note: about ${told} across)` : ''}`
     + ` · Cage: ${line('Cage')} · To SDF (${convertedAt}): ${line('To SDF')} · volume ${furthest === undefined ? '-' : `${(furthest * 100).toFixed(2)}%`}${said.length ? ` · ${said.join('; ')}` : ''}`);
   for (let i = 0; i < details.length; i++) {
-    const [c, s] = [verdicts.Cage[i], verdicts['To SDF'][i]], at = `${where} at Detail ${details[i]}, coarsened ${coarsened[i] ?? '-'}`;
+    const [c, s] = [verdicts.Cage[i], verdicts['To SDF'][i]], at = `${where} at Detail ${details[i]}, coarsened ${shown(coarsened[i])}`;
     if (!c.passes && s.passes) byClass[fold].newly.push(`${at}: ${c.said}`);
     if (!c.passes && !s.passes) byClass[fold].both.push(`${at}: Cage ${c.said}; To SDF ${s.said}`);
     if (c.passes && !s.passes) byClass[fold].mended.push(`${at}: To SDF ${s.said}`);
