@@ -297,3 +297,73 @@ test('with meshes drawn, a Cage is meshed as its grid comes: added, its Detail c
   } finally { meshing.dispose(); setCageGridMaker(maker); }
   assert.equal(wrong.length, 0, wrong.join('\n'));
 });
+
+/** A command that waits for the current geometry of `target` (Drop to Floor, Align, Add modifier: main.ts
+ * withCurrentGeometry, progressive-sdf.ts withCurrent) while Cage 1's grid comes, held until the command waits. As on the
+ * page, the scene is looked at again as a grid comes (main.ts, the grid maker's `onChange`). `gpu`: the GPU display, as
+ * Esper starts, where a shape is meshed only for a command that needs it (main.ts meshlessModels); otherwise meshes drawn
+ * (Settings, Troubleshooting). `near`: Cage 1 where it meets Ball, else 300 mm away. `fine`: Cage 1 shown at Balanced
+ * with Fine chosen, its Fine grid coming; else Cage 1 just added. `moved`: Ball moved just before the command, its mesh
+ * being made as it waits. `meanwhile`: Ball moved as the grid comes, a change of the owner's. What it says: whether the
+ * command ran or was cancelled, and what had been meshed for it when it ran. */
+async function waitedFor({ target = 'Ball', gpu = true, near = false, fine = false, moved = false, meanwhile = false }) {
+  clearCageGrids();
+  const gates = [];
+  let meshing;
+  setCageGridMaker({ build: (model, pixel, ask) => new Promise(resolve => gates.push(() => resolve(builder.build(model, pixel, ask)))) },
+    () => meshing?.update(false));
+  const ball = Object.assign(shape('sdf-sphere', { radius: 10 }), { name: 'Ball' }), c = Object.assign(cage('box', near ? [20, 0, 0] : [300, 0, 0]), { name: 'Cage 1' });
+  const objects = [ball, c], scene = new THREE.Scene(); scene.add(...objects);
+  const requests = [], runner = { run: job => new Promise((resolve, reject) => requests.push({ job, resolve, reject })), cancel() {} };
+  meshing = createProgressiveSDF({}, objects, () => {}, runner, () => {});
+  if (gpu) meshing.setDrawn(() => new Set(objects));
+  // (What is sent to be meshed, a Cage by its grid's level, each answered with a triangle.)
+  const sent = [], named = object => object.id === ball.uuid ? 'Ball' : `Cage 1 at ${object.volume.source.key.endsWith(':fine') ? 'Fine' : 'Balanced'}`;
+  const answer = async () => {
+    for (let round = 0; round < 20 && (requests.length || meshing.busy); round++) {
+      const jobs = requests.splice(0);
+      sent.push(...jobs.flatMap(({ job }) => job.objects.map(named)));
+      for (const { job, resolve } of jobs) resolve(job.objects.map(object => ({ id: object.id, limited: false, index: new Uint16Array([0, 1, 2]),
+        vertices: new Float32Array([0, 0, 0, 0, 0, 1, .1, 0, 0, 0, 0, 1, 0, .1, 0, 0, 0, 1]) })));
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+  // (The grid held comes, and the Cage is looked at, as the page's next frame looks at it.)
+  const comes = async () => { gates.shift()(); for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve)); cageShown(c); };
+  try {
+    cageShown(c); meshing.update(false); await answer();
+    if (fine) { await comes(); await answer(); setCageDetail(c, 'fine'); cageShown(c); meshing.update(false); await answer(); }
+    if (!gates.length) return 'no grid coming';
+    if (moved) { ball.position.x += 1; ball.updateMatrixWorld(); meshing.update(false); }
+    sent.length = 0;
+    let seen;
+    const command = meshing.withCurrent(() => { seen = [...new Set(sent)].join(', ') || 'nothing'; }, undefined, [target === 'Ball' ? ball : c])
+      .then(() => `ran after ${seen}`, error => error.name === 'AbortError' ? 'cancelled' : `failed: ${error.message}`);
+    await new Promise(resolve => setImmediate(resolve));
+    if (meanwhile) { ball.position.x += 1; ball.updateMatrixWorld(); }
+    await comes();
+    await answer();
+    return await command;
+  } finally { meshing.dispose(); setCageGridMaker(maker); }
+}
+
+// Nobody changes the scene as a Cage's grid comes: a command waiting for the current geometry waits for what the grid
+// brings (the Cage meshed from it, where the command needs that) and runs, rather than being cancelled as if the scene
+// had changed (the review of the joined branch, 21 December: with the GPU display, as Esper starts, Drop to Floor on a
+// Ball said "Geometry command cancelled because its scene changed" and moved nothing whenever any Cage's grid came while
+// it waited, a Cage 300 mm away too: on the page, 4 presses of 12 just after Fine was chosen on such a Cage). A change of
+// the owner's while it waits still cancels it. Seen failing before the change: every one cancelled but the last. And on
+// wrong cures, each failing here: counting only the grids of Cages meshed or needed by a command, as the review
+// suggested (with meshes drawn, or Cage 1 the command's target, still cancelled); a change taken as only Cages' grids
+// whenever one came, whatever else changed (Ball moved as the grid came: it ran). (No count of grids at all, as before
+// track P's fault (b) was mended, passes here, a grid that comes while a command waits being met by the meshing still
+// under way; the test above fails it.)
+test('a command waiting for the current geometry waits for a Cage\'s grid that comes meanwhile, and only a change of the owner\'s cancels it', async () => {
+  const wrong = [], expect = (step, got, wanted) => { if (got !== wanted) wrong.push(`${step}: ${got}`); };
+  expect('GPU display, Ball, Cage 1 far off just added', await waitedFor({}), 'ran after Ball');
+  expect('GPU display, Ball, Cage 1 meeting it just added', await waitedFor({ near: true }), 'ran after Ball, Cage 1 at Balanced');
+  expect('GPU display, Cage 1 with Fine chosen', await waitedFor({ target: 'Cage 1', fine: true }), 'ran after Cage 1 at Balanced, Cage 1 at Fine');
+  expect('meshes drawn, Ball moved, Cage 1 far off just added', await waitedFor({ gpu: false, moved: true }), 'ran after Ball, Cage 1 at Balanced');
+  expect('GPU display, Ball moved as Cage 1\'s grid comes', await waitedFor({ meanwhile: true }), 'cancelled');
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
