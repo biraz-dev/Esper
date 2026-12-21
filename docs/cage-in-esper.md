@@ -141,7 +141,7 @@ Three ways, judged against the Adreno:
 
   If the helper is still busy, only the newest pose is worked out; moves never queue. The measured parts add up to 19 to 85 ms here before the textures (the first estimate: about 12 to 52 updates a second); with the textures, measured in stage 1, it is about 3 to 23 (12 to 18 on the four starting forms). The lab alone does 31 to 210. Two helpers could overlap the engine and the pass, since there are cores to spare, at the cost of a second heap (estimated).
 - **At release**, the engine makes its settled build (13 to 47 ms, measured), the pass runs, and one Undo step is recorded.
-- **Undo**: Esper's history keeps snapshots of the scene. A cage adds its model: a few kilobytes, or tens to a few hundred with the lab's stored charts. Recent grids are kept, as converted meshes keep theirs (128 MiB at most), so Undo and Redo show at once.
+- **Undo**: Esper's history keeps snapshots of the scene. A cage adds its model: a few kilobytes, or tens to a few hundred with the lab's stored charts. Recent grids are kept, as converted meshes keep theirs, so Undo and Redo show at once: those no Cage shows up to 256 MiB (128 MiB in stage 1, as for converted meshes; raised in the next round, when an Undo through ten drags at Extra fine found its last steps' grids made way for).
 - **Keys** (question 5):
 
 | Lab key | What it does in the lab | In Esper |

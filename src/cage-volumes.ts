@@ -21,7 +21,12 @@ import { CAGE_DETAIL_UNNAMED, CAGE_DRAG_DETAIL, cageDetailLevel, type CageDetail
 // record (cage-record.ts setCageDetail), makes its grid finer: a grid is kept
 // under its record's key and its level, so that two levels never mix, and
 // Balanced's under the record's key alone, as before Cages had a Detail. A Cage
-// whose level has changed shows the grid it had until the new one comes. Past
+// whose level has changed shows the grid it had until the new one comes. An
+// Undo, a Redo or an opened project makes each Cage anew (main.ts restoreScene),
+// with its id but nothing shown: until its own grid comes, it shows the one a
+// Cage of its id showed last, where that is still kept, as a Cage whose record
+// has changed shows the grid it had, rather than going until its grid is made
+// again. Past
 // the limits after a drag (16.8 million samples, 512 a side), or where its
 // level fails, the helper builds the finest level below that fits, and says so
 // with the grid (CageBuilt `short`); the Cage keeps the level chosen, which
@@ -59,8 +64,10 @@ type Entry = { built?: CageBuilt; failure?: string; coming?: Promise<CageBuilt>;
 export type CageDetailPutBack = (back: { mesh: Mesh; from: CageDetailId; to: CageDetailId; why: string; token: unknown }) => void;
 
 /** The most bytes of grids and triangles kept that no Cage shows (docs/cage-in-esper.md, section 4): a grid a Cage
- * shows is drawn from, and is kept whatever its size. */
-const LIMIT = 128 * 1024 * 1024;
+ * shows is drawn from, and is kept whatever its size. 256 MiB, the plan's fallback from 128 for an Undo through ten
+ * drags at Extra fine (stage 1c), which at 128 MiB found the grids of its last steps made way for: seven of the Rounded
+ * box's 18.2 MiB grids were kept, and ten are now. */
+const LIMIT = 256 * 1024 * 1024;
 const entries = new Map<string, Entry>(), keys = new WeakMap<object, string>(), last = new WeakMap<Mesh, CageShown>();
 let clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean) => void = () => {};
 let putBack: CageDetailPutBack = () => {};
@@ -73,7 +80,7 @@ export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (fai
   maker = next; told = onChange; putBack = back;
 }
 /** Forgets every grid made (for tests). */
-export function clearCageGrids() { entries.clear(); troubled.clear(); showing.clear(); }
+export function clearCageGrids() { entries.clear(); troubled.clear(); showing.clear(); shownById.clear(); }
 
 /** The name of an error that is the cage helper's trouble, not the cage's: kept by nobody, asked again. */
 export const CAGE_HELPER_TROUBLE = 'CageHelperTrouble';
@@ -118,10 +125,14 @@ const reason = (error: unknown) => error instanceof Error ? error.message : Stri
 /** For each kept grid's key, the Cages that showed it (cageShown): one a Cage still shows is neither counted against
  * LIMIT nor made way for. (Weakly: a Cage gone from the scene, and so from memory, shows nothing.) */
 const showing = new Map<string, Set<WeakRef<Mesh>>>();
+/** For each Cage, by its id, the key of the settled grid a mesh of it showed last: keys only, the grids themselves kept
+ * or made way for as any other (standIn). */
+const shownById = new Map<string, string>();
 /** `mesh` shows `now`. */
 function show(mesh: Mesh, now: CageShown): CageShown {
   const before = last.get(mesh);
   last.set(mesh, now);
+  if (!isCagePreviewKey(now.key)) shownById.set(mesh.uuid, now.key);
   // (A drag's previews are kept by nobody: nothing to count.)
   if (before?.key !== now.key && !isCagePreviewKey(now.key)) {
     let refs = showing.get(now.key);
@@ -262,10 +273,20 @@ function keptAgain(mesh: Mesh, key: string): Entry | undefined {
   return entry;
 }
 
+/** What `mesh`, made anew by an Undo, a Redo or an opened project and showing nothing yet, shows while its own grid
+ * (under `own`) comes: the grid a Cage of its id showed last, where that is another and still kept. */
+function standIn(mesh: Mesh, own: string): CageShown | undefined {
+  const key = shownById.get(mesh.uuid), entry = key === undefined || key === own ? undefined : entries.get(key);
+  if (!entry?.built) return undefined;
+  entry.used = ++clock;
+  return show(mesh, { key: key!, built: entry.built });
+}
+
 /** The grid a Cage is drawn, meshed and exported from, and its key: its record's at its level, once it has come;
  * until then, the one it showed before its record or its level changed (while its points are dragged, its newest
- * preview). None for a new Cage whose grid has not come, or for a Cage whose grid could not be made. Its own grid is
- * asked for, if nobody has asked, once the one it asked for before has come. */
+ * preview), or for a Cage made anew by an Undo, the one a Cage of its id showed last (standIn). None for a new Cage
+ * whose grid has not come, or for a Cage whose grid could not be made. Its own grid is asked for, if nobody has asked,
+ * once the one it asked for before has come. */
 export function cageShown(mesh: Mesh): CageShown | undefined {
   const record = recordOf(mesh);
   if (!record) return undefined;
@@ -293,7 +314,7 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
       putBack({ mesh, from: change!.from, to: change!.to, why: reason(error), token: change!.token });
     });
   }
-  return entries.get(key)?.failure === undefined ? before : undefined;
+  return entries.get(key)?.failure === undefined ? before ?? standIn(mesh, key) : undefined;
 }
 
 /** The grid a Cage shows (cageShown), if any. */

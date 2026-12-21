@@ -8,12 +8,13 @@ import { load } from './load-typescript.mjs';
 // (cage-volumes.ts) and made by the helper at that level (cage-requests.ts, cage-build.ts, cage-module.ts); dragged at
 // Balanced and settled at its own level when let go; past the limits after a drag, or where its level fails, built at
 // a level below and said so; a level chosen in the Inspector that cannot be made put back, the grid it had shown all
-// along; the grids Cages show kept whatever their size, only the others counted against 128 MiB; and the helper given
-// one grid at a time, a drag's pose before every settle waiting, a Cage's settle not yet begun dropped for a newer pose
-// of it, and a fresh helper in place of one grown too large.
+// along; the grids Cages show kept whatever their size, only the others counted against 256 MiB, and a Cage made anew
+// by an Undo or a Redo drawn from the grid its id showed until its own comes; and the helper given one grid at a time, a
+// drag's pose before every settle waiting, a Cage's settle not yet begun dropped for a newer pose of it, and a fresh
+// helper in place of one grown too large.
 //
 // Each seen failing before the change. And on wrong cures, each tried: a grid kept under its record alone (the other
-// level's shown, never asked for); every grid counted against 128 MiB, as before (Cages drawn from big grids asking
+// level's shown, never asked for); every grid counted against the limit, as before (Cages drawn from big grids asking
 // again and again); previews made at the Cage's own level; the failure of a level chosen in the Inspector kept as the
 // cage's (the Cage gone, the level left as chosen); the helper given every grid at once, as before (a pose waiting for
 // the settles before it); and an engine that stopped part way used again (every build after it failing).
@@ -25,7 +26,7 @@ const { loadCageModule } = await load('cage-module');
 const { createCageRequests, CAGE_HELPER_FRESH_AFTER } = await load('cage-requests');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageKey, cageFailure, cageDetailChanged, startCageDrag, endCageDrag, CAGE_OVERTAKEN }
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageKey, cageGridKey, cageFailure, cageDetailChanged, startCageDrag, endCageDrag, CAGE_OVERTAKEN }
   = await load('cage-volumes');
 const { captureSceneObjects, restoreSceneObject, sceneHistoryKey } = await load('scene-state');
 const { createHistory } = await load('history');
@@ -86,7 +87,7 @@ test('an Undo of a ball\'s move leaves a Cage at Fine showing its grid, not made
   assert.equal(builds, 1);
 });
 
-test('the grids Cages show are kept whatever their size, and only the others counted against 128 MiB', async () => {
+test('the grids Cages show are kept whatever their size, and only the others counted against 256 MiB', async () => {
   // Four Cages at Extra fine, 40 MiB a grid, 160 MiB in all, made one a frame as the helper makes them, drawn for three
   // frames more and then exported: four grids made, none again. (Before: the grid used longest ago made way for the
   // fourth, each frame took it back from the Cage showing it and another made way, and the export made one again.)
@@ -103,18 +104,83 @@ test('the grids Cages show are kept whatever their size, and only the others cou
   assert.ok(cages.every(mesh => cageShown(mesh)?.built.factor === 2), 'every Cage shown at Extra fine');
   assert.deepEqual(await cagesSettled(cages), []);
   assert.equal(asked, 4, 'grids made again');
-  // A grid no Cage shows is counted again: the first Cage moved on four times, a grid made for each pose and shown, its
-  // grids of before (40 MiB each) go once they hold more than 128 MiB, the one used longest ago first.
-  const first = cages[0], original = first.userData.cage;
-  for (let step = 0; step < 4; step++) {
-    moved(first, .5);
+  // A grid no Cage shows is counted again: the first Cage moved on seven times, a grid made for each pose and shown, its
+  // grids of before (40 MiB each) go once they hold more than 256 MiB, the one used longest ago first: its second pose
+  // is still kept (at 128 MiB it would have gone), its first is not.
+  const first = cages[0], poses = [first.userData.cage];
+  for (let step = 0; step < 7; step++) {
+    moved(first, .5); poses.push(first.userData.cage);
     cageShown(first); waiting.shift()(); await settled();
     assert.equal(cageShown(first)?.built.factor, 2);
   }
-  assert.equal(asked, 8);
-  first.userData.cage = original;
+  assert.equal(asked, 11);
+  first.userData.cage = poses[2];
   cageShown(first); await settled();
-  assert.equal(asked, 9, 'the grid no Cage shows kept past 128 MiB');
+  assert.equal(asked, 11, 'a grid no Cage shows made way for within 256 MiB');
+  first.userData.cage = poses[0];
+  cageShown(first); await settled();
+  assert.equal(asked, 12, 'the grid no Cage shows kept past 256 MiB');
+});
+
+// Undo through ten drags at Extra fine (the plan's measure, aim under 0.3 s a step). Each Undo makes the Cage anew
+// (main.ts restoreScene; restoreSceneObject here), with its id but nothing shown before; its grid at each step is drawn
+// at once where it is still kept, and the grids no Cage shows are kept to 256 MiB (the plan's fallback from 128 MiB, which
+// held seven of the Rounded box's 18.2 MiB grids at Extra fine). One no longer kept (ten of the Open handle's 26.4 MiB
+// grids are more than 256 MiB) is made again, and meanwhile the Cage shows the grid it showed before the Undo, as a Cage
+// whose record changes shows the grid it had: it never goes. Seen failing before: the Rounded box's last three steps not
+// drawn until made again (in the browser the review found steps 5 to 10 gone, for 0.33 to 0.40 s each). And on two wrong
+// cures: the limit raised alone (the Open handle's last step not drawn), and the grid shown before kept only for the mesh
+// that showed it (an Undo's Cage is another mesh: the same).
+test('Undo through ten drags at Extra fine draws the Cage at every step, from its own grid where it is kept, and otherwise from the one it showed until its own comes', async () => {
+  for (const [form, size, again] of [['box', 18.2, 0], ['handle', 26.4, 1]]) {
+    clearCageGrids();
+    let made = 0;
+    setCageGridMaker({ build: (model, pixel, ask) => { made++; return built(ask?.factor ?? 1, size * MiB); } });
+    let objects = [cage(form)];
+    setCageDetail(objects[0], 'extra-fine');
+    const defaults = { activeShading: 'white', defaultWireframe: false, spawnScale: 1 };
+    const history = createHistory(() => ({ objects: captureSceneObjects(objects), defaults, selected: [], points: null, curvePoints: null, polygonPoints: null, editingPivot: null }),
+      state => { objects = state.objects.map(row => restoreSceneObject(row, material)); }, sceneHistoryKey);
+    await cagesSettled(objects); cageShown(objects[0]);
+    // Ten drags, each leaving the Cage at a pose of its own, settled and shown.
+    for (let drag = 0; drag < 10; drag++) {
+      history.begin(); moved(objects[0], .05); history.commit();
+      cageShown(objects[0]); await settled(); cageShown(objects[0]);
+    }
+    assert.equal(made, 11);
+    const steps = [];
+    for (let step = 1; step <= 10; step++) {
+      history.undo();
+      const mesh = objects[0], key = cageGridKey(mesh.userData.cage, cageDetailOf(mesh)), shown = cageShown(mesh);
+      steps.push(!shown ? 'gone' : shown.key === key ? 'own' : 'before');
+      await settled();
+      assert.equal(cageShown(mesh)?.key, key, `${form}, Undo ${step}: its own grid once made`);
+    }
+    assert.deepEqual([steps.filter(word => word === 'own').length, steps.filter(word => word === 'before').length, made - 11],
+      [10 - again, again, again], `${form}: ${steps.join(', ')}`);
+  }
+});
+
+// A Redo while the grid of a level just chosen is still coming makes the Cage anew at that level, with nothing shown
+// before (seen: not drawn until the grid came). It shows the grid it showed before the Redo meanwhile.
+test('a Redo while a level\'s grid is still coming draws the Cage from the grid it showed, until that level\'s comes', async () => {
+  clearCageGrids();
+  const waiting = [];
+  setCageGridMaker({ build: (model, pixel, ask) => (ask?.factor ?? 1) === 1 ? built(1) : new Promise(resolve => waiting.push(() => resolve(built(ask.factor)))) });
+  let objects = [cage()];
+  const defaults = { activeShading: 'white', defaultWireframe: false, spawnScale: 1 };
+  const history = createHistory(() => ({ objects: captureSceneObjects(objects), defaults, selected: [], points: null, curvePoints: null, polygonPoints: null, editingPivot: null }),
+    state => { objects = state.objects.map(row => restoreSceneObject(row, material)); }, sceneHistoryKey);
+  await cagesSettled(objects); cageShown(objects[0]);
+  history.begin(); setCageDetail(objects[0], 'extra-fine'); history.commit();
+  assert.equal(cageShown(objects[0])?.built.factor, 1, 'chosen: the Balanced grid shown while Extra fine\'s comes');
+  history.undo();
+  assert.equal(cageShown(objects[0])?.built.factor, 1, 'Undo');
+  history.redo();
+  assert.equal(cageDetailOf(objects[0]).id, 'extra-fine');
+  assert.equal(cageShown(objects[0])?.built.factor, 1, 'Redo, Extra fine\'s grid still coming: not drawn');
+  waiting.shift()(); await settled();
+  assert.equal(cageShown(objects[0])?.built.factor, 2);
 });
 
 test('a Cage at Fine is dragged at Balanced, as quickly as before, and settles at Fine when let go', async () => {
