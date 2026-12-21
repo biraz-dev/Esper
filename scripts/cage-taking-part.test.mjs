@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
-import { page, sphere, group } from './slice-kit.mjs';
+import { page, sphere, group, parentOf } from './slice-kit.mjs';
 import { enlarged } from './slice-export-kit.mjs';
 import { bakery } from './bake-kit.mjs';
 import { pose } from './cage-poses.mjs';
@@ -481,6 +481,76 @@ test('the Hollower waits for a Cage still being made that a cutter it would hide
     await helper('troubled', objects);
     const note = await opened(objects, ball);
     if (note !== kept) wrong.push(`Cage 1 at x 72, the helper in trouble: ${note}`);
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+// A bake of one piece of a Slice says which pieces it now blends with ("Not kept apart from ...: they blend where they
+// meet", main-bake.ts bakeSlice), judged among those on show whose box a Blend left about it reaches. A Cage piece still
+// being made counted as hidden, and had no box: since a bake waits only for the Cages it bakes (item E), the other piece
+// of a sliced Cage, still being made (its record apart from the first's, as after an edit, just after a project opens),
+// went unnamed, and once made it blended with the baked piece, unsaid (item E's report, 20 December). Now Bake SDF and the
+// Hollower wait for such a piece where a Blend may reach its guess box, and judge it by its form; one the cage helper
+// could not make just now is judged by its guess box. (Wrong cures this catches: no wait, the guess box alone, which
+// names a piece whose form lies out of reach; no guess box after the wait, which leaves out a piece the helper could not
+// make; a wait for every piece still being made, which waits for one far off; a piece hidden by its eye counted.)
+test('a bake of one piece of a sliced Cage waits for the other piece still being made, where a Blend may reach it, and says they are not kept apart', async () => {
+  // The Rounded box, Blend 10 mm, sliced through its middle; Cup holds both pieces and Bite, a cutter of its own 100 mm
+  // off (as 'a piece inside a group with a cutter of its own', scripts/slice-bake-piece.test.mjs). The other piece's
+  // record made different (a point nudged 0.1 mm), so that its form is made apart from the first's; moved `x` mm along x
+  // with all it holds, and hidden by its eye if `hidden`. The cage helper makes the first piece at once, and the other
+  // piece as `how` says: a moment after it is asked ('slow'), never ('never'), or not, for its own trouble ('troubled').
+  const sliced = async (how, { x = 0, hidden = false } = {}) => {
+    await helper('making');
+    const c = cage('Cage 1'), objects = [c];
+    c.userData.sdf.blend = 10;
+    await cagesSettled(objects); applyObjectVisibility(objects);
+    const tools = page(objects, { slice: true });
+    tools.selection.select([c]);
+    tools.cut(tools.pixel(.1, 2), tools.pixel(.1, -2));
+    const other = objects.find(object => object.name === 'Cage 1 · other side');
+    assert.ok(other, tools.reports.at(-1));
+    const bite = sphere(-100, 'Bite', 5), cup = group('Cup', []);
+    bite.userData.sdf = { ...bite.userData.sdf, operation: 'subtract', blend: 0 };
+    for (const object of [...objects.filter(object => !parentOf(object, objects)), bite]) object.userData.parentId = cup.uuid;
+    objects.push(cup, bite);
+    const record = structuredClone(other.userData.cage), held = JSON.stringify(Object.assign(record, { verts: record.verts.map((point, i) => i ? point : [point[0] + .004, point[1], point[2]]) }));
+    other.userData.cage = record;
+    for (const object of withDescendants([other], objects)) { object.position.x += x; object.updateMatrixWorld(true); }
+    if (hidden) other.userData.hidden = true;
+    clearCageGrids();
+    const made = { slow: model => later(60).then(() => builder.build(model)), never: () => new Promise(() => {}),
+      troubled: () => Promise.reject(cageHelperTrouble('The cage helper stopped.')) }[how];
+    setCageGridMaker({ build: model => JSON.stringify(model) === held ? made(model) : builder.build(model) });
+    await cagesSettled(how === 'troubled' ? [c, other] : [c]);
+    applyObjectVisibility(objects);
+    return { objects, c };
+  };
+  const apart = 'Not kept apart from Cage 1 · other side: they blend where they meet · ';
+  // [how the other piece is made, the scene, how the Bake SDF command's line and the Hollower's Bake SDF line begin]
+  const scenes = [
+    ['slow', {}, `${apart}Bake SDF · Cage 1 · baked · `, `${apart}Bake SDF · Cage 1 · hollow · `],
+    // (Its guess box within the Blend's reach, its form, once made, 15.7 mm clear of the baked piece's.)
+    ['slow', { x: 46 }, 'Bake SDF · Cage 1 · baked · ', 'Bake SDF · Cage 1 · hollow · '],
+    // (30 mm off: its guess box within the Blend's reach, though the point where it stands is not, which is all the box
+    // of a Cage with no form told before.)
+    ['troubled', { x: 30 }, `${apart}Bake SDF · Cage 1 · baked · `, `${apart}Bake SDF · Cage 1 · hollow · `],
+    ['never', { x: 300 }, 'Bake SDF · Cage 1 · baked · ', 'Bake SDF · Cage 1 · hollow · '],
+    ['never', { hidden: true }, 'Bake SDF · Cage 1 · baked · ', 'Bake SDF · Cage 1 · hollow · '],
+  ];
+  const wrong = [];
+  for (const [how, where, command, hollower] of scenes) {
+    const name = `the other piece ${how}${where.x ? `, ${where.x} mm off` : ''}${where.hidden ? ', hidden by its eye' : ''}`;
+    {
+      const { objects, c } = await sliced(how, where);
+      const line = await Promise.race([bakery(objects).command([c]), later(3000).then(() => 'still waiting')]);
+      if (!line.startsWith(command)) wrong.push(`Bake SDF, ${name}: ${line}`);
+    }
+    {
+      const { objects, c } = await sliced(how, where);
+      const line = await Promise.race([bakery(objects).bake([c], { wall: 3 }).then(done => done.line, error => `refused: ${error.message}`), later(3000).then(() => 'still waiting')]);
+      if (!line.startsWith(hollower)) wrong.push(`the Hollower's Bake SDF, ${name}: ${line}`);
+    }
   }
   assert.equal(wrong.length, 0, wrong.join('\n'));
 });

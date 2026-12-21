@@ -171,8 +171,20 @@ export function createBake(deps: BakeDeps) {
   // pieces stand in a group with a cutter of its own: it is outside that group now): those shown (a hidden piece takes
   // no part), that a Blend reaches (the largest of the new object's own, `blend`, and of the shapes shown that stay; a
   // piece's box grown by it meets what is baked). With no Blend about them they only meet, and nothing is said.
+  // A Cage on show whose form is still being made (object-visibility.ts cageFormless) counts as shown, by its guess box
+  // (formBox): counted as hidden, with no box, the other piece of a sliced Cage went unnamed, and once made it blended
+  // with the baked piece, unsaid (item E's report, 20 December: a bake waits only for the Cages it bakes). `unmade`: such
+  // Cages a Blend may reach, which Bake SDF and the Hollower wait for first (unmadeMet), and then judge by their forms;
+  // one the cage helper could not make just now is still judged by its guess box.
   // `still`: the shapes it stays apart from. Null in a scene with no Slice.
-  type BakeSlice = { mark: { sliceId: string; sliceFirst?: true } | null; apart: THREE.Mesh[]; still: ReadonlySet<THREE.Mesh> };
+  type BakeSlice = { mark: { sliceId: string; sliceFirst?: true } | null; apart: THREE.Mesh[]; unmade: THREE.Mesh[]; still: ReadonlySet<THREE.Mesh> };
+  // A shape's box in the world: a Cage with no grid yet (object-visibility.ts cageUnmade) by its guess box
+  // (cage-volumes.ts cageGuessBounds), which holds its surface once it comes.
+  const formBox = (model: THREE.Mesh) => {
+    if (!cageUnmade(model)) return worldBounds(model);
+    model.updateWorldMatrix(true, false);
+    return cageGuessBounds(model).applyMatrix4(model.matrixWorld);
+  };
   function bakeSlice(sources: readonly ModelMesh[], stowed: ReadonlySet<THREE.Mesh>, blend: number): BakeSlice | null {
     const marked = (object: THREE.Object3D) => typeof object.userData.sliceId === 'string';
     if (!objects.some(marked)) return null;
@@ -192,11 +204,12 @@ export function createBake(deps: BakeDeps) {
     const blended = new Set(kept.filter(model => baked.some(shape => !sdfPiecesApart(before.get(shape), before.get(model)))));
     const marks = [...new Set(baked.flatMap(shape => piecesOf(shape).map(piece => piece.userData.sliceId as string)))];
     const outermost = (mark: string) => Math.min(...baked.map(shape => piecesOf(shape).findIndex(piece => piece.userData.sliceId === mark)).filter(at => at >= 0));
-    const shown = new Set<THREE.Mesh>(kept.filter(model => !isObjectHidden(model, objects)));
+    const shown = new Set<THREE.Mesh>(kept.filter(model => !isObjectHidden(model, objects) || cageFormless(model, objects) === 'coming'));
     const reach = Math.max(blend, ...[...shown].map(model => normalizeSDF(model.userData.sdf).blend));
     const box = baked.reduce((all, shape) => all.union(worldBounds(shape)), new THREE.Box3());
-    const named = (models: THREE.Mesh[]) => [...new Set(models.filter(model => reach > 0 && shown.has(model) && worldBounds(model).expandByScalar(reach).intersectsBox(box))
-      .map(model => piecesOf(model).at(-1) ?? model))];
+    const meets = (model: THREE.Mesh) => reach > 0 && shown.has(model) && formBox(model).expandByScalar(reach).intersectsBox(box);
+    const named = (models: THREE.Mesh[]) => [...new Set(models.filter(meets).map(model => piecesOf(model).at(-1) ?? model))];
+    const unmadeOf = (models: THREE.Mesh[]) => models.filter(model => meets(model) && cageUnmade(model));
     for (const mark of marks.sort((a, b) => outermost(a) - outermost(b))) {
       if (!kept.some(model => piecesOf(model).some(piece => piece.userData.sliceId === mark))) continue;
       const standIn = new THREE.Mesh();
@@ -205,10 +218,10 @@ export function createBake(deps: BakeDeps) {
       const apartNow = (model: THREE.Mesh) => sdfPiecesApart(after.get(standIn), after.get(model));
       if (kept.some(model => blended.has(model) && apartNow(model))) continue;
       const first = [...stowed].some(object => object.userData.sliceId === mark && object.userData.sliceFirst === true && !isObjectHidden(object, objects));
-      return { mark: { sliceId: mark, ...(first ? { sliceFirst: true as const } : {}) }, apart: named(kept.filter(model => apart.has(model) && !apartNow(model))),
-        still: new Set(kept.filter(apartNow)) };
+      const near = kept.filter(model => apart.has(model) && !apartNow(model));
+      return { mark: { sliceId: mark, ...(first ? { sliceFirst: true as const } : {}) }, apart: named(near), unmade: unmadeOf(near), still: new Set(kept.filter(apartNow)) };
     }
-    return { mark: null, apart: named([...apart]), still: new Set() };
+    return { mark: null, apart: named([...apart]), unmade: unmadeOf([...apart]), still: new Set() };
   }
   // A baked form has one Blend, the largest of what it bakes (bakeSubject), so a fillet with a neighbour left out can
   // grow where the baked shapes' Blends differ (the review of 19 December): a ball of Blend 0 with a knob of Blend 10 mm
@@ -230,13 +243,8 @@ export function createBake(deps: BakeDeps) {
     const below = (model: THREE.Mesh) => normalizeSDF(model.userData.sdf).blend < blend;
     const low = sources.filter(model => adds(model) && below(model)).map(model => worldBounds(model));
     if (!low.length) return [];
-    const boxOf = (model: THREE.Mesh) => {
-      if (!cageUnmade(model)) return worldBounds(model);
-      model.updateWorldMatrix(true, false);
-      return cageGuessBounds(model).applyMatrix4(model.matrixWorld);
-    };
     return models.filter(model => adds(model) && below(model) && !stowed.has(model) && !sources.includes(model) && !putBy(model)
-      && !cageRefused(model) && !slice?.still.has(model) && low.some(box => boxOf(model).expandByScalar(blend).intersectsBox(box)));
+      && !cageRefused(model) && !slice?.still.has(model) && low.some(box => formBox(model).expandByScalar(blend).intersectsBox(box)));
   }
   // What a bake (`hiding`: one that hides what it stands for) or Mesh Master meshes of the selection: bakeSubject's `chosen`.
   function chosenOf(hiding: boolean): ModelMesh[] {
@@ -328,10 +336,11 @@ export function createBake(deps: BakeDeps) {
   // Cages whose grids have not been made (object-visibility.ts cageUnmade), hidden by their eye (a project just opened,
   // say) or on show (still being made: a bake waits first only for the Cages that go into what it writes, exportCages),
   // among those a bake's cutters may cut (cutsTaken, by scope: any cut there "may") or whose fillets with it may grow
-  // (filletsGrown, by their guess boxes). Bake SDF and the Hollower wait for them, and judge the bake again by their
+  // (filletsGrown, by their guess boxes), or pieces of a Slice it may now blend with (bakeSlice, by their guess boxes).
+  // Bake SDF and the Hollower wait for them, and judge the bake again by their
   // forms (the review of 20 December: the first Bake SDF was refused for a Cage 250 mm off, which a press a moment later
   // was not). Their forms are not the bake's: one that could not be made is not said to be left out.
-  const unmadeMet = ({ taken, grows }: BakeSubject) => [...new Set([...taken?.shapes ?? [], ...grows])].filter(mesh => cageUnmade(mesh));
+  const unmadeMet = ({ taken, grows, slice }: BakeSubject) => [...new Set([...taken?.shapes ?? [], ...grows, ...slice?.unmade ?? []])].filter(mesh => cageUnmade(mesh));
   // What the Hollower says as it opens where its bakes would take a cut away (cutsTaken), as Bake SDF says it (bakeRefusal).
   const hollowerTaken = (taken: CutsTaken) => panelRefusal(`${takenSaid(taken, 'this form')}: the Hollower's bakes would hide ${listed(taken.cutters)}, and ${
     taken.may ? 'any cut there' : 'the cut'} would close.`, `${takenFix(taken, 'open the Hollower again')}.`);
