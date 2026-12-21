@@ -1,0 +1,63 @@
+import { clickControl, closeWorkspaceSheets } from './workspace-actions.mjs';
+import { test as base, expect } from '@playwright/test';
+
+// Stats' Cages line (main-stats.ts cagesReadout; scripts/cage-stats.test.mjs). While the scene holds a Cage, Stats →
+// Performance speaks of one Cage, the one selected: its name (with how many Cages there are), its Detail, its settled
+// grid's samples and the cage helper's time to make that grid, and the memory the cage helper holds. Once the last Cage
+// is deleted, the line is gone. With meshes drawn, as the tests draw them: a drag's new forms are counted where the GPU
+// display draws them (cage-display.spec.mjs). Drawn small: nothing here is about the picture.
+const test = base.extend({
+  page: async ({ page }, use) => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    await use(page);
+    expect(errors, 'no browser errors').toEqual([]);
+  },
+});
+test.use({ viewport: { width: 1024, height: 768 }, deviceScaleFactor: .25 });
+const canvas = page => page.locator('#viewport > canvas');
+async function idle(page) {
+  await expect(page.locator('#viewport')).toHaveAttribute('data-sdf-busy', 'false', { timeout: 120_000 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+async function key(page, shortcut) { await closeWorkspaceSheets(page); await canvas(page).focus(); await page.keyboard.press(shortcut); await idle(page); }
+/** The Cages line's value, as Stats → Performance shows it (none: no such line). */
+const cagesLine = page => page.locator('#hud-performance dt').filter({ hasText: /^Cages$/ }).locator('xpath=following-sibling::dd[1]');
+
+test('Stats has a Cages line while the scene holds a Cage, of the Cage selected, and none once the last is deleted', async ({ page }) => {
+  // (Each wait ends half a minute before the test's own limit at the latest, so that a slow runner is told what it was waiting for.)
+  test.setTimeout(240_000);
+  const end = Date.now() + 210_000, within = most => Math.max(1_000, Math.min(most, end - Date.now()));
+  await page.goto('./'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
+  if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  await clickControl(page, '#hud-toggle'); await closeWorkspaceSheets(page);
+  const performance = page.locator('#hud-performance');
+  await expect(performance).toContainText('Helper threads');
+  await expect(cagesLine(page), 'a Cages line with no Cage in the scene').toHaveCount(0);
+  // Add > Cage, Rounded box: until its grid has come, its form is being made; then its figures.
+  await clickControl(page, '[data-add-cage="box"]');
+  await expect(page.locator('#object-list button[data-object-id]').filter({ hasText: 'Rounded box' })).toHaveCount(1);
+  await expect(cagesLine(page)).toHaveText(/^Rounded box · Detail Balanced · /, { timeout: within(30_000) });
+  const settled = /^Rounded box · Detail Balanced · 1\.2 million samples · the helper settled it in (\d+) ms · cage helper (\d+) MB$/;
+  await expect(cagesLine(page)).toHaveText(settled, { timeout: within(120_000) });
+  await idle(page);
+  const [, ms, megabytes] = settled.exec(await cagesLine(page).textContent());
+  expect(Number(ms), 'the helper\'s time to make the grid').toBeGreaterThan(0);
+  // (The engine holds the grid's 1.16 million values, four bytes each, at the least, and the geometry module its own.)
+  expect(Number(megabytes), 'the memory the cage helper holds').toBeGreaterThan(5);
+  // A second Cage, selected as it comes: the line speaks of it, one of two.
+  await clickControl(page, '[data-add-cage="curl"]');
+  await expect(page.locator('#object-list button[data-object-id]').filter({ hasText: 'Curled tentacle' })).toHaveCount(1);
+  await expect(cagesLine(page)).toHaveText(/^Curled tentacle, one of 2 · Detail Balanced · [\d.]+ million samples · the helper settled it in \d+ ms · cage helper \d+ MB$/,
+    { timeout: within(120_000) });
+  await idle(page);
+  // The Rounded box chosen in the Scene list: of it again.
+  await clickControl(page, page.locator('#object-list button[data-object-id]').filter({ hasText: 'Rounded box' }));
+  await expect(cagesLine(page)).toHaveText(/^Rounded box, one of 2 · Detail Balanced · 1\.2 million samples · /, { timeout: within(30_000) });
+  // Both deleted: no line.
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  await expect(page.locator('#object-list button[data-object-id]')).toHaveCount(0);
+  await expect(cagesLine(page), 'the line kept once the last Cage was deleted').toHaveCount(0, { timeout: within(30_000) });
+});

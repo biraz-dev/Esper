@@ -20,6 +20,13 @@ export interface CageBuilt {
   /** Its grid's spacing and band, in millimetres. */
   voxel: number;
   band: number;
+  /** Its grid's nodes along x, y and z, as the engine made them: its samples are their product (Stats). */
+  dims: [number, number, number];
+  /**
+   * How many bytes the cage helper's two memories held once it was made: the cage engine's and Esper's geometry
+   * module's. Each grows to fit the largest grid made and never shrinks, so this is what the helper holds (Stats).
+   */
+  memory: { engine: number; geometry: number };
   /** Its surface's box, in millimetres: least x, y and z, then greatest. */
   bounds: [number, number, number, number, number, number];
   /**
@@ -48,7 +55,8 @@ export interface CageBuilt {
   contacts?: number;
   kept?: number;
   replaced?: number;
-  /** The bytes the helper's two heaps held once it was made (cage-requests.ts: a helper grown too large is replaced). */
+  /** The bytes the helper's two heaps held once it was made, `memory`'s two together (cage-requests.ts: a helper grown
+   * too large is replaced). */
   heap?: number;
   /**
    * How long its parts took, in milliseconds: the engine's build, the true pass, the grid, the surface, the
@@ -194,9 +202,12 @@ export async function createCageBuilder(builds: { simd?: BufferSource; plain?: B
     const placed = performance.now();
     // (Settled, its sizes at every level for this pose, for the Inspector's refusals and export note.)
     const sizes = settled ? CAGE_DETAIL_LEVELS.map(level => sizeOf(cage.layout(level.factor))) : undefined;
-    return { grid, triangles, points, normals, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, bounds, simd: cage.simd, preview,
+    // (What the helper's two memories hold now, the engine's and Esper's geometry module's: Stats says it, and a helper
+    // grown too large is replaced, cage-requests.ts.)
+    const memory = { engine: cage.heap, geometry: kernel.memory.buffer.byteLength };
+    return { grid, triangles, points, normals, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, dims: sampled.dims, bounds, simd: cage.simd, preview,
       factor, ...(sizes ? { sizes, contacts: cage.contacts ?? 0, kept: (cage.kept ?? 0) * CAGE_MM_PER_UNIT, replaced: cage.replaced ?? 0 } : {}),
-      heap: cage.heap + kernel.memory.buffer.byteLength,
+      memory, heap: memory.engine + memory.geometry,
       ms: { build: built - start, pass: passed - built, grid: gridded - passed, surface: surfaced - gridded, points: placed - surfaced,
         ...(sizes ? { sizes: performance.now() - placed } : {}) } };
   }

@@ -123,7 +123,8 @@ export interface CageLayout {
 export interface CageModule {
   /** Whether the engine running is the SIMD build. */
   readonly simd: boolean;
-  /** The bytes the engine's memory holds: it never shrinks (restart). */
+  /** The bytes the engine's memory holds: it grows to fit the largest grid built, and never shrinks (Stats; a fresh
+   * engine starts small again, restart). */
   readonly heap: number;
   /** How many places the latest build's own branches meet (touch or pass through each other: the contacts the lab
    * blends with its Junction blend); 0 before any build. */
