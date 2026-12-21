@@ -331,6 +331,13 @@ function own(mesh: Mesh): { key: string; entry?: Entry } | undefined {
   return { key, entry: entries.get(key) };
 }
 
+/** `mesh`'s own grid, its record's at its level, where it has come; nothing is asked for (the Inspector reads a hidden
+ * Cage's so, cage-detail.ts: it takes no part, so nothing is made for it). */
+export function cageOwnGrid(mesh: Mesh): CageBuilt | undefined {
+  const mine = own(mesh), before = last.get(mesh);
+  return mine?.entry?.built ?? (mine && before?.key === mine.key ? before.built : undefined);
+}
+
 /** Why `mesh`'s grid could not be made, where the cage engine refused its record: kept for good, until the record
  * changes. None while its grid is coming or has come, nor while it waits to be asked for again after the helper's
  * trouble, which is no fault of the cage's. */

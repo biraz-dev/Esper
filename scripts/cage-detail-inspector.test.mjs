@@ -7,8 +7,9 @@ import { load } from './load-typescript.mjs';
 import { bakery } from './bake-kit.mjs';
 
 // A Cage's Detail in the Inspector (options.ts, its changes in main-tools.ts, cage-detail.ts): a list of the levels
-// for the Cages selected, 'Mixed' where they differ, waiting while a Cage's form at its level is still to come; under it
-// the grid's step in the scene and the Shell walls that hold there, and a note where a level would show more than it
+// for the Cages selected, 'Mixed' where they differ, waiting while a Cage's form at its level is still to come (not for
+// a hidden Cage, whose grid is not made for it, nor for one whose form could not be made, which says why); under it the
+// grid's step in the scene and the Shell walls that hold there, and a note where a level would show more than it
 // exports, or where a Cage was built below its level; a level too fine for one of them refused beforehand, naming it,
 // and none changed; one choice one Undo step for all; and a level that could not be made put back (main.ts), as if never
 // chosen while it is the last step, and said. And Bake SDF holds a Cage's grid step, as it holds a converted mesh's
@@ -207,6 +208,64 @@ test('a level chosen in the Inspector that could not be made is put back as if n
     assert.deepEqual([cageDetailOf(state.objects[0]).id, state.objects[0].position.x], ['balanced', 5]);
     state.history.undo();
     assert.equal(cageDetailOf(state.objects[0]).id, 'extra-fine', 'the put back no step of its own');
+  } finally { page.restore(); }
+});
+
+// A hidden Cage takes no part, and its grid is not asked for (object-visibility.ts): selected, the Inspector reads what
+// it has and makes nothing (seen failing before: selecting it made its grid, and the list waited for it). Its level can
+// still be chosen, and its grid is made at it once it is shown. A Cage whose form could not be made at its level (here
+// Extra fine) keeps its list free and says why, so that a lower level can be chosen (seen failing before: 'Waits for the
+// Cage's form' for good, the list greyed). Also failing on six wrong cures: hidden judged as the display judges it, by
+// isObjectHidden (which counts a Cage whose form is still coming as hidden too, freeing the list while it comes); only
+// the Cage's own eye looked at, not a hidden group's above it; main-tools.ts not handing the scene's objects; the
+// refusal of a level still asking for a hidden Cage's grid; the grid read without asking but the list still waiting for
+// a hidden Cage's; and the list free for a form that could not be made, but the old words.
+test('a hidden Cage selected makes no grid for the Inspector, and its Detail can still be chosen', async () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    let asked = 0;
+    setCageGridMaker({ build: (model, pixel, ask) => { asked++; return built({ factor: ask?.factor ?? 1 }); } });
+    const group = new THREE.Mesh(new THREE.BufferGeometry(), material());
+    group.name = 'Group'; group.userData = { kind: 'null', shading: 'white', parentId: null, hidden: true };
+    const [own, held] = [cage('Cage 1'), cage('Cage 2', 'curl')];
+    own.userData.hidden = true; held.userData.parentId = group.uuid;
+    const at = scene([group, own, held]), list = page.element('#cage-detail'), hint = page.element('#cage-detail-hint');
+    for (const selected of [[own], [held], [own, held]]) {
+      at.selected = selected; at.panel.sync(); await settled(); at.panel.sync();
+      assert.equal(asked, 0, 'a grid made for the Inspector');
+      assert.deepEqual([list.disabled, hint.textContent], [false, selected.length > 1 ? 'Hidden: their grids are made once they are shown' : 'Hidden: its grid is made once it is shown']);
+    }
+    at.selected = [own];
+    list.value = 'fine'; list.onchange();
+    assert.equal(cageDetailOf(own).id, 'fine');
+    await settled();
+    assert.equal(asked, 0);
+    // Shown again: its grid made at the level chosen (the display asks for it, cageShown), and spoken of.
+    delete own.userData.hidden;
+    cageShown(own); await settled(); at.panel.sync();
+    assert.deepEqual([asked, cageShown(own)?.built.factor, list.disabled, hint.textContent], [1, 4 / 3, false, 'Grid step 0.30 mm · Shell walls from about 0.7 mm hold']);
+  } finally { page.restore(); }
+});
+
+test('a Cage whose form could not be made keeps its Detail list free, says why, and a lower level chosen is made', async () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    const why = 'the cage engine stopped part way, perhaps for want of memory';
+    setCageGridMaker({ build: (model, pixel, ask) => { if ((ask?.factor ?? 1) > 1) throw new Error(why); return built({ factor: ask?.factor ?? 1 }); } });
+    const stuck = cage('Cage 1');
+    setCageDetail(stuck, 'extra-fine');
+    const at = scene([stuck]), list = page.element('#cage-detail'), hint = page.element('#cage-detail-hint'), note = page.element('#cage-detail-note');
+    at.selected = [stuck];
+    cageShown(stuck); await settled(); at.panel.sync();
+    assert.deepEqual([list.disabled, list.value, hint.textContent, note.hidden, note.textContent],
+      [false, 'extra-fine', '', false, `Its form could not be made at Extra fine (${why}).`]);
+    list.value = 'balanced'; list.onchange();
+    cageShown(stuck); await settled(); at.panel.sync();
+    assert.deepEqual([cageDetailOf(stuck).id, cageShown(stuck)?.built.factor, list.disabled, hint.textContent, note.hidden],
+      ['balanced', 1, false, 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold', true]);
+    assert.equal(at.history.canUndo, true, 'the choice an Undo step');
   } finally { page.restore(); }
 });
 
