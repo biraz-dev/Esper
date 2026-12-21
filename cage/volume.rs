@@ -25,6 +25,41 @@ fn sub(a: V, b: V) -> V {
 fn sq(v: V) -> f32 {
     dot(v, v)
 }
+/// The turn from `l` to `r` to `p`, seen from above: more than nothing where `p` lies left of the
+/// line from `l` to `r`, less to its right, and nothing on it; its sign is always exact. Summed in
+/// float64 alone it can come to nothing, or to the wrong sign, where a corner lies a rounding's
+/// width off the axis among corners far out: so the column up the axis of census pose 157 (a
+/// Needle with a cell squeezed) met two of the facets round the pole of its base, where one
+/// should meet it. There the six products of float32 values, each exact in float64, are added
+/// without rounding, as a sum of parts that do not overlap (Shewchuk's expansions).
+fn turn(l: [f32; 2], r: [f32; 2], p: [f32; 2]) -> f64 {
+    let [lx, ly, rx, ry, x, y] = [l[0], l[1], r[0], r[1], p[0], p[1]].map(f64::from);
+    let (dx, dy, up, across) = (rx - lx, ry - ly, y - ly, x - lx);
+    let sum = dx * up - dy * across;
+    // The four differences, two products and the sum each round a little: together by less
+    // than twice EPSILON times the two products, so beyond twice that the sign is sure.
+    if sum.abs() > 4. * f64::EPSILON * ((dx * up).abs() + (dy * across).abs()) {
+        return sum;
+    }
+    let mut parts = [0.; 6];
+    let terms = [rx * y, -(rx * ly), -(lx * y), -(ry * x), ry * lx, ly * x];
+    for (n, term) in terms.into_iter().enumerate() {
+        let mut carried = term;
+        for part in &mut parts[..n] {
+            let total = carried + *part;
+            let back = total - carried;
+            *part = (carried - (total - back)) + (*part - back);
+            carried = total;
+        }
+        parts[n] = carried;
+    }
+    // The parts grow in size: the largest that is not nothing carries the sign.
+    parts
+        .into_iter()
+        .rev()
+        .find(|&part| part != 0.)
+        .unwrap_or(0.)
+}
 #[derive(Clone, Copy)]
 struct Triangle {
     p: [V; 3],
@@ -131,13 +166,13 @@ impl Triangle {
     // Half-open projected edges count a shared edge once on the scanline.
     fn crossing(&self, x: f32, y: f32) -> Option<f32> {
         // The projected determinant of a float32 edge can cancel differently
-        // from each incident facet in float32. Accumulate it in float64 so a
-        // shared edge has the same coverage from either side.
+        // from each incident facet in float32. Its sign is taken exactly (turn),
+        // so a shared edge has the same coverage from either side, and a corner
+        // shared by many facets is met by one of them.
         let [nx, ny, nz] = self.scan_normal;
         if nz == 0. {
             return None;
         }
-        let (x, y) = (f64::from(x), f64::from(y));
         for i in 0..3 {
             let edge = [self.p[i], self.p[(i + 1) % 3]];
             let [a, b] = if nz > 0. { edge } else { [edge[1], edge[0]] };
@@ -145,13 +180,11 @@ impl Triangle {
             // facets reverse only the half-open comparison, never its arithmetic.
             let forward = b[1] > a[1] || (b[1] == a[1] && b[0] < a[0]);
             let [l, r] = if forward { [a, b] } else { [b, a] };
-            let (lx, ly) = (f64::from(l[0]), f64::from(l[1]));
-            let (dx, dy) = (f64::from(r[0]) - lx, f64::from(r[1]) - ly);
-            let side = dx * (y - ly) - dy * (x - lx);
-            if (side >= 0.) != forward {
+            if (turn([l[0], l[1]], [r[0], r[1]], [x, y]) >= 0.) != forward {
                 return None;
             }
         }
+        let (x, y) = (f64::from(x), f64::from(y));
         let [ax, ay, az] = self.p[0].map(f64::from);
         Some((az - (nx * (x - ax) + ny * (y - ay)) / nz) as f32)
     }
@@ -2119,6 +2152,190 @@ mod seed_tests {
                 }
             }
         }
+    }
+
+    // A closed surface is crossed going in as often as coming out up any column, so its crossings
+    // there add to nothing. Census pose 157 (scripts/cage-census.mjs: a Needle with a cell
+    // squeezed) puts the pole of the Needle's base a rounding's width off the axis (x = -2^-58),
+    // among corners a tenth of a unit out; the column up the axis met two of the base's facets,
+    // in twice and out once, so it stayed inside up to the grid's end, the surface the page
+    // exports was open there, and the export stopped ("Mesh must be closed") at every Detail.
+    // Here that base, closed by a pole above it, then random double fans whose poles lie off the
+    // axis by from 2^-30 to 2^-80, crossed up the axis, up their poles, and up columns on their
+    // edges, or a rounding's width beside them.
+    // Seen failing: with the determinant summed in float64 from the edge's lower end, as it was
+    // (the Needle's axis adds to 1, and 742 of 322,050 other columns do not add to nothing).
+    // Summed in float64 from the column it passes here: the test of the turn below fails it.
+    #[test]
+    fn a_closed_surface_is_crossed_evenly_up_columns_by_a_corner_off_the_axis() {
+        fn facet(p: [V; 3]) -> Triangle {
+            let mut row = [0.; 10];
+            row[1..].copy_from_slice(p.as_flattened());
+            Triangle::new(&row)
+        }
+        // Two fans, from `low` below and `high` above, round the same `ring`: closed, outward.
+        fn closed(low: V, ring: &[V], high: V) -> Vec<Triangle> {
+            (0..ring.len())
+                .flat_map(|i| {
+                    let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                    [facet([low, b, a]), facet([high, a, b])]
+                })
+                .collect()
+        }
+        // What the column at `x`, `y` adds up to, as build counts its crossings.
+        fn total(tris: &[Triangle], x: f32, y: f32) -> i32 {
+            let sign = |t: &Triangle| if t.scan_normal[2] < 0. { 1 } else { -1 };
+            tris.iter()
+                .filter_map(|t| t.crossing(x, y).map(|_| sign(t)))
+                .sum()
+        }
+        let (r, d) = (0.099_562_295, 0.096_912_53);
+        let (side, corner) = (-0.599_306_7, -0.588_853);
+        let base = [
+            [r, 0., side],
+            [d, d, corner],
+            [0., r, side],
+            [-d, d, corner],
+            [-r, 0., side],
+            [-d, -d, corner],
+            [0., -r, side],
+            [d, -d, corner],
+        ];
+        let low = [-(2f32.powi(-58)), 0., -0.609_918_8];
+        let needle = closed(low, &base, [0., 0., 1.384_721_2]);
+        let axis = total(&needle, 0., 0.);
+
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut random = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let (mut uneven, mut columns, mut first) = (0, 0, None);
+        for case in 0..3000 {
+            let off = |random: &mut dyn FnMut() -> f64| {
+                if random() < 0.25 {
+                    return 0.;
+                }
+                let sign = if random() < 0.5 { -1. } else { 1. };
+                (sign * 2f64.powi(-30 - (random() * 50.) as i32)) as f32
+            };
+            let low = [off(&mut random), off(&mut random), -1.];
+            let high = [off(&mut random), off(&mut random), 1.];
+            // Half the rings even, as a symmetric cage's are (exact zeros, equal coordinates),
+            // half uneven.
+            let even = case % 2 == 0;
+            let count = if even {
+                4 << (case / 2 % 2)
+            } else {
+                3 + (random() * 6.) as usize
+            };
+            let ring: Vec<V> = (0..count)
+                .map(|k| {
+                    let reach = 0.01 + random();
+                    let angle = if even {
+                        k as f64 / count as f64
+                    } else {
+                        (k as f64 + 0.8 * random()) / count as f64
+                    };
+                    let (sin, cos) = (std::f64::consts::TAU * angle).sin_cos();
+                    let exact = |v: f64| {
+                        if v.abs() < 1e-9 {
+                            0.
+                        } else {
+                            (reach * v) as f32
+                        }
+                    };
+                    [exact(cos), exact(sin), (random() - 0.5) as f32]
+                })
+                .collect();
+            let tris = closed(low, &ring, high);
+            let mut at = vec![[0., 0.], [low[0], low[1]], [high[0], high[1]], [low[0], 0.]];
+            for pole in [low, high] {
+                for c in &ring {
+                    for t in [0.5, 0.25, 1e-3] {
+                        let on = |a: usize| {
+                            (f64::from(pole[a]) + t * (f64::from(c[a]) - f64::from(pole[a]))) as f32
+                        };
+                        let (x, y) = (on(0), on(1));
+                        at.extend([[x, y], [x.next_up(), y], [x.next_down(), y]]);
+                    }
+                }
+            }
+            for [x, y] in at {
+                columns += 1;
+                if total(&tris, x, y) != 0 {
+                    uneven += 1;
+                    first.get_or_insert((case, x, y));
+                }
+            }
+        }
+        assert!(
+            axis == 0 && uneven == 0,
+            "the Needle's axis adds to {axis}; {uneven} of {columns} other columns do not add \
+             to nothing; the first: {first:?}"
+        );
+    }
+
+    // The sign of a turn is exact: the same from whichever corner it starts, and reversed with
+    // its corners. Random corners a rounding's width off the axis, on the axis, far out, and on
+    // the line through two others to within a rounding.
+    // Seen failing: on the sum in float64 from the first corner (as the column count had it) and
+    // on the sum in float64 from the last (the column's place): 291 of 20,000 turns each.
+    #[test]
+    fn a_turn_has_the_same_sign_from_each_of_its_corners() {
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut random = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let sign = |v: f64| (v > 0.) as i32 - (v < 0.) as i32;
+        let (mut wrong, mut first) = (0, None);
+        // Nothing, or a rounding's width either side of it.
+        fn small(random: &mut dyn FnMut() -> f64) -> f32 {
+            let k = random();
+            if k < 0.3 {
+                return 0.;
+            }
+            let size = 2f64.powi(-30 - (random() * 60.) as i32);
+            (if k < 0.65 { size } else { -size }) as f32
+        }
+        fn corner(random: &mut dyn FnMut() -> f64) -> [f32; 2] {
+            let far = (random() * 2. - 1.) as f32;
+            match (random() * 4.) as usize {
+                0 => [small(random), small(random)],
+                1 => [far, far],
+                2 => [far, small(random)],
+                _ => [(random() * 2. - 1.) as f32, far],
+            }
+        }
+        for _ in 0..20000 {
+            let a = corner(&mut random);
+            let b = corner(&mut random);
+            // The third on the line from the first to the second, as near as float32 allows,
+            // or a corner of its own.
+            let t = random();
+            let c = if t < 0.6 {
+                let on =
+                    |k: usize| (f64::from(a[k]) + t * (f64::from(b[k]) - f64::from(a[k]))) as f32;
+                [on(0), on(1)]
+            } else {
+                corner(&mut random)
+            };
+            let s = sign(turn(a, b, c));
+            let all = [turn(b, c, a), turn(c, a, b), -turn(b, a, c), -turn(a, c, b)];
+            if all.iter().any(|&v| sign(v) != s) {
+                wrong += 1;
+                first.get_or_insert((a, b, c));
+            }
+        }
+        assert_eq!(
+            wrong, 0,
+            "{wrong} turns change sign with their first corner: {first:?}"
+        );
     }
 
     #[test]
