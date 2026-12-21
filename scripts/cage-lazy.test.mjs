@@ -91,9 +91,12 @@ test('no part of the page brings in the cage helper\'s code but the one import, 
   assert.deepEqual(lazy, ['main.ts: import(\'./cage-client\')'], 'imported when asked for');
   // Fetched when the grid maker is first asked, not ahead as the page opens (which a scene with no Cage would pay for,
   // and which would keep a failed fetch for good), and the client made inside what it fetches, so that a failure in
-  // making it is trouble too, tried again. (main.ts cannot run here: its wiring is read.)
+  // making it is trouble too, tried again. (main.ts cannot run here: its wiring is read.) The client's arguments after
+  // the geometry's bytes are its own, not read: Detail on a Cage (item A) gives it a third, whether a helper grown too
+  // large may be replaced, which a merge must keep (pinned whole, this test failed the right merge and passed one that
+  // dropped it: the review of track P, 21 December).
   const main = readFileSync(join(src, 'main.ts'), 'utf8');
-  assert.match(main, /lazyCageGridMaker\(\(\) => import\('\.\/cage-client'\)\.then\(client => client\.createCageClient\(bytes\)\)/);
+  assert.match(main, /lazyCageGridMaker\(\(\) => import\('\.\/cage-client'\)\.then\(client => client\.createCageClient\(bytes\b/);
 });
 
 test('the Cage\'s code is fetched when a Cage first asks for its grid; could it not be, it is the helper\'s trouble, fetched again after the wait, and online the page asks for a reload', async () => {
