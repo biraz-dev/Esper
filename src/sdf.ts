@@ -512,7 +512,9 @@ function trueBall(entry: Shape): { centre: THREE.Vector3; radius: number } | nul
  * overlaps the solid, or reaches it with the solid alone in its form; else 'may'. One that keeps only what is inside it
  * (Intersect) takes away all of a solid its box is apart from: 'yes'; else 'may'. 'yes' only where no other cutter that
  * stays may have taken that part away already. A bent shape is judged by its box grown as far as it can be moved; a
- * mirror or array that copies a shape elsewhere is the caller's to judge (by scope alone).
+ * mirror or array that copies a shape elsewhere is the caller's to judge: it copies the finished mesh, cut where its
+ * original stands (modifiers.ts), and Bake SDF and the Hollower judge such a pair by this reach, anything but 'no' taken
+ * as 'may' (main-bake.ts cutJudge).
  */
 export function sdfCutReach(models: THREE.Mesh[], hierarchy: THREE.Mesh[], stays: (cutter: THREE.Mesh) => boolean = () => true): (cutter: THREE.Mesh, target: THREE.Mesh) => 'no' | 'may' | 'yes' {
   const shapes = shapesOf(models, hierarchy), byMesh = new Map(shapes.map(entry => [entry.mesh, entry] as const));
