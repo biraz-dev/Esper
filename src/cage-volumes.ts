@@ -221,9 +221,12 @@ export const isCagePreviewKey = (key: string): boolean => key.startsWith(PREVIEW
 const dragLevel = (mesh: Mesh): CageDetailLevel => CAGE_DRAG_DETAIL ? cageDetailLevel(CAGE_DRAG_DETAIL) : levelOf(mesh);
 
 /** A drag of `mesh`'s points begins: until it ends, each new pose of it is shown by the engine's quicker preview
- * (cage-build.ts), made for a pixel of `pixel` lab units at its form. */
+ * (cage-build.ts), made for a pixel of `pixel` lab units at its form. A level chosen in the Inspector whose grid has not
+ * come is let go of (cageDetailChanged): the pose let go is settled as any drag's is, at the finest level that fits, the
+ * level kept and what was built said, rather than made exactly or the level put back, during the drag or after it. */
 export function startCageDrag(mesh: Mesh, pixel: number) {
   drags.set(mesh, { pixel: pixel > 0 && Number.isFinite(pixel) ? pixel : 0.01, busy: false });
+  changing.delete(mesh);
 }
 /** The drag ends: its last pose's settled grid is asked for, the last preview shown until it comes. A preview still
  * coming is dropped as it comes. */

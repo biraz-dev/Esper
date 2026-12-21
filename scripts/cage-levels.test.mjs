@@ -8,11 +8,12 @@ import { load } from './load-typescript.mjs';
 // (cage-volumes.ts) and made by the helper at that level (cage-requests.ts, cage-build.ts, cage-module.ts); dragged at
 // Balanced and settled at its own level when let go; past the limits after a drag, or where its level fails, built at
 // a level below and said so (a stop in Esper's geometry module said as its own, a fresh copy of it in its place); a
-// level chosen in the Inspector that cannot be made put back, the grid it had shown all
-// along; the grids Cages show kept whatever their size, only the others counted against 256 MiB, and a Cage made anew
-// by an Undo or a Redo drawn from the grid its id showed until its own comes; and the helper given one grid at a time, a
-// drag's pose before every settle waiting, a Cage's settle not yet begun dropped for a newer pose of it, and a fresh
-// helper in place of one grown too large, at a quiet moment after a settle, never between a drag's poses.
+// level chosen in the Inspector that cannot be made put back, the grid it had shown all along (unless a drag has begun
+// since: its let-go settles as any drag's); the grids Cages show kept whatever their size, only the others counted
+// against 256 MiB, and a Cage made anew by an Undo or a Redo drawn from the grid its id showed until its own comes; and
+// the helper given one grid at a time, a drag's pose before every settle waiting, a Cage's settle not yet begun dropped
+// for a newer pose of it, and a fresh helper in place of one grown too large, at a quiet moment after a settle, never
+// between a drag's poses.
 //
 // Each seen failing before the change. And on wrong cures, each tried: a grid kept under its record alone (the other
 // level's shown, never asked for); every grid counted against the limit, as before (Cages drawn from big grids asking
@@ -383,6 +384,44 @@ function helpers() {
   };
   return { started, start, answer };
 }
+
+// A level chosen in the Inspector is made exactly, or put back (cageDetailChanged). A drag begun before its grid has
+// come is another matter: the pose let go is settled as any drag's is, at the finest level that fits, the level kept and
+// what was built said (CageBuilt `short`). Seen failing before: the pose let go was asked for exactly, refused past the
+// limits, and the level put back (and, where the chosen level could not be made for the pose before the drag, put back
+// in the middle of the drag). And on two wrong cures: the choice let go of at the drag's end, not its start (the second
+// case: put back in the middle of the drag), and the let-go settle asked for as a drag's only while the drag is on
+// record (it has ended by then).
+test('a drag let go while a level chosen in the Inspector is still coming settles as any drag does, the level kept', async () => {
+  for (const before of ['made', 'refused']) {
+    clearCageGrids();
+    const back = [], asked = [], waiting = [], box = cage(), first = box.userData.cage;
+    const PAST = 'its grid would hold 18.0 million samples, and a Cage takes 16.8 million';
+    setCageGridMaker({ build: (model, pixel, ask) => new Promise((resolve, reject) => waiting.push(() => {
+      asked.push(`${pixel ? 'pose' : 'settle'} ${ask?.factor ?? 1}${ask?.exact ? ' exact' : ''}`);
+      // At Extra fine the pose dragged to is past the limits, and so (in the second case) is the one before.
+      const past = (ask?.factor ?? 1) === 2 && (model.verts[0][0] !== first.verts[0][0] || before === 'refused');
+      if (pixel) resolve({ ...built(1), preview: true });
+      else if (!past) resolve(built(ask?.factor ?? 1));
+      else if (ask.exact) reject(new Error(PAST));
+      else resolve({ ...built(4 / 3), short: `at Extra fine this pose would ${PAST.replace('its grid would ', '')}` });
+    })) }, undefined, put => { back.push(put); setCageDetail(put.mesh, put.from); });
+    cageShown(box); waiting.shift()(); await settled();
+    setCageDetail(box, 'extra-fine'); cageDetailChanged(box, 'balanced', 1);
+    cageShown(box);
+    // Before its grid comes, a point dragged: its pose asked for; then the Inspector's grid answered, and the pose.
+    startCageDrag(box, .01); moved(box, .1); cageShown(box);
+    waiting.shift()(); await settled();
+    waiting.shift()(); await settled(); cageShown(box);
+    endCageDrag(box);
+    waiting.shift()(); await settled();
+    assert.deepEqual(back.map(put => `${put.to} put back to ${put.from}: ${put.why}`), [], `${before}: the level put back`);
+    assert.equal(cageDetailOf(box).id, 'extra-fine');
+    const shown = cageShown(box);
+    assert.deepEqual([shown.built.factor, shown.built.short], [4 / 3, 'at Extra fine this pose would hold 18.0 million samples, and a Cage takes 16.8 million']);
+    assert.deepEqual(asked, ['settle 1', 'settle 2 exact', 'pose 1', 'settle 2'], before);
+  }
+});
 
 test('the helper is given one grid at a time: a drag\'s pose goes before the settles waiting, and drops its own Cage\'s', async () => {
   const { started, start, answer } = helpers(), model = cageForm('box');
