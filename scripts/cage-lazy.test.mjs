@@ -156,21 +156,24 @@ test('two Cages asking at once share one fetch of the code; a Cage the engine re
   });
 });
 
-test('online, a file of the Cage\'s that could not be fetched asks for a reload, promising no try again; offline, it says so, and tries again', async () => {
-  const { CAGE_RELOAD, CAGE_NO_SIMD, cageFetchFailed, cageTroubleSaid, cageBuildBytes, cageEngineBuilds } = await fetching();
+test('a file of the Cage\'s gone from the server asks for a reload, promising no try again; the engine not reached just now, or offline, says so, and tries again', async () => {
+  const { CAGE_RELOAD, CAGE_ENGINE_UNREACHED, CAGE_NO_SIMD, cageFetchFailed, cageTroubleSaid, cageBuildBytes, cageEngineBuilds } = await fetching();
   assert.equal(cageTroubleSaid(CAGE_RELOAD, true), 'Cage · Esper was updated since this page opened: reload the page to make Cages.');
   assert.equal(cageTroubleSaid(cageFetchFailed('The Cage\'s code', false), true),
     'Cage · The cage helper could not make its form just now, so it takes no part until it tries again: The Cage\'s code could not be fetched: this computer is offline.');
   // Said as before: the helper's other trouble, and a cage the engine refuses.
   assert.equal(cageTroubleSaid('The cage helper stopped.', true), 'Cage · The cage helper could not make its form just now, so it takes no part until it tries again: The cage helper stopped.');
   assert.equal(cageTroubleSaid('The cage folds over itself.', false), 'Cage · Its form could not be made, so it takes no part: The cage folds over itself.');
-  // The engine's build, fetched by the helper as it starts (cage-worker.ts): gone from the server after an update, or
-  // not reached while online, asks for the reload; offline, says so; any other answer is said as it is.
+  // The engine's build, fetched by the helper as it starts (cage-worker.ts): gone from the server after an update, asks
+  // for the reload; not reached while online, could not be fetched just now, and is tried again (the review of the
+  // joined branch, 21 December: a fresh helper fetches it again in the middle of a session, below); offline, says so;
+  // any other answer is said as it is.
   const answered = (status, online = true) => cageBuildBytes('assets/cage-Cu4TUi_k.wasm', async () => new Response(new Uint8Array([0, 97, 115, 109]), { status }), () => online);
   const unreached = online => cageBuildBytes('assets/cage-Cu4TUi_k.wasm', async () => { throw new TypeError('Failed to fetch'); }, () => online);
   const said = promise => promise.then(bytes => `${bytes.length} bytes`, error => error.message);
   assert.deepEqual(await Promise.all([answered(200), answered(404), answered(410), answered(503), unreached(true), unreached(false)].map(said)), [
-    '4 bytes', CAGE_RELOAD, CAGE_RELOAD, 'The cage engine could not be fetched (503).', CAGE_RELOAD, 'The cage engine could not be fetched: this computer is offline.']);
+    '4 bytes', CAGE_RELOAD, CAGE_RELOAD, 'The cage engine could not be fetched (503).', CAGE_ENGINE_UNREACHED, 'The cage engine could not be fetched: this computer is offline.']);
+  assert.equal(cageTroubleSaid(CAGE_ENGINE_UNREACHED, true), 'Cage · The cage engine could not be fetched just now, so it takes no part until it tries again.');
   assert.equal(await said(cageBuildBytes('data:application/wasm;base64,AGFzbQ==', async () => { throw new Error('fetched'); })), '4 bytes', 'a data: URL read as it is');
   // Which build: the SIMD one where the browser takes it; else the plain one, which Esper as one file has not.
   const fetched = [], bytes = async url => { fetched.push(url); return new Uint8Array([url === 'simd' ? 1 : 2]); };
@@ -232,6 +235,65 @@ test('online, the Cage\'s code not fetched asks for a reload only where the page
     assert.deepEqual([imports, reads, told], [1, 1, [again, again]], 'two Cages asking while the page is read');
     clock.now += 1001; cageShown(one); await settled(8);
     assert.deepEqual([imports, reads, told.length], [2, 2, 3], 'fetched again after the wait');
+  });
+});
+
+// A fresh helper, put in the place of one grown too large (cage-requests.ts), fetches the engine's build again in the
+// middle of a session. Where that fetch fails just then, online, the server not reached (a build an update replaced
+// is answered 404, and that asks for a reload: the test above), the page says the engine could not be fetched just
+// now and tries again after the wait, taking the words back once the form comes. Wired as the page wires it: the
+// page's asking of the helper as the grid maker (cage-requests.ts), each stand-in helper fetching the engine's build as
+// the helper does (cage-fetch.ts cageEngineBuilds, cageBuildBytes) and answering as it does (cage-build.ts cageAnswer),
+// and the teller over setCageGridMaker's onChange (main.ts). Seen failing before the change: "Cage · Esper was updated
+// since this page opened: reload the page to make Cages.", a reload that would mend nothing (the review of the joined
+// branch, 21 December). And on a wrong cure: the fetch not reached said as if this computer were offline (wrong words
+// while online).
+test('a fresh helper whose engine could not be fetched just now, online, says so and tries again after the wait, asking for no reload', async () => {
+  const { cageTeller, cageEngineBuilds, cageBuildBytes } = await fetching();
+  const { createCageRequests } = await load('cage-requests');
+  const { cageTroubled } = await load('cage-volumes');
+  const { setCageDetail } = await load('cage-record');
+  const MiB = 1024 * 1024, engine = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+  // The helpers started, each fetching the engine's build as it starts: the first and the third reach the server, the
+  // second, the fresh one, does not. Each grid says the helper's memory: the first's past 256 MiB.
+  const started = [], reached = [true, false, true];
+  const start = () => {
+    const n = started.length;
+    let builder;
+    const helper = { stopped: false, onmessage: null, onerror: null, terminate() { helper.stopped = true; },
+      postMessage(message) {
+        if (message.type === 'init') {
+          const fetcher = async () => { if (!reached[n]) throw new TypeError('Failed to fetch'); return new Response(engine); };
+          builder = cageEngineBuilds(message, url => cageBuildBytes(url, fetcher, () => true)).then(() => ({ simd: true,
+            build: (model, pixel, ask) => ({ ...built(), factor: ask?.factor ?? 1, preview: !!pixel,
+              memory: { engine: (n ? 15 : 300) * MiB, geometry: 20 * MiB }, heap: (n ? 35 : 320) * MiB }) }));
+          builder.catch(() => {});
+          return;
+        }
+        cageAnswer(builder, message).then(reply => { if (!helper.stopped) helper.onmessage({ data: reply }); });
+      } };
+    started.push(helper);
+    return helper;
+  };
+  const waits = [], later = run => { const wait = { run, off: false }; waits.push(wait); return () => { wait.off = true; }; };
+  await withClock(async clock => {
+    clearCageGrids();
+    const box = cage('box', 'Cage 1'), objects = [box], page = { line: '' }, lines = [];
+    const tell = cageTeller(line => { page.line = line; lines.push(line); }, () => page.line, () => objects.some(object => cageTroubled(object)));
+    setCageGridMaker(createCageRequests(new Uint8Array(8), start, { simd: 'cage.wasm', plain: 'cage-plain.wasm' }, () => true, later),
+      (failure, again, preview) => tell(failure, again, preview));
+    try {
+      assert.deepEqual(await cagesSettled([box]), []);
+      // The quiet moment after the settle: the helper, grown past 256 MiB, put away and a fresh one started.
+      for (const wait of waits.splice(0)) if (!wait.off) wait.run();
+      // The owner goes on: Fine chosen, its grid asked of the fresh helper, whose engine did not come.
+      setCageDetail(box, 'fine'); cageShown(box); await settled(8);
+      // After the wait, asked again: a third helper, whose engine comes.
+      clock.now += 1001; cageShown(box); await settled(8);
+      assert.deepEqual([started.length, cageShown(box)?.built.factor, lines], [3, 4 / 3, [
+        'Cage · The cage engine could not be fetched just now, so it takes no part until it tries again.',
+        'Cage · The cage helper made its form after all, and it takes part.']]);
+    } finally { setCageGridMaker(undefined); }
   });
 });
 

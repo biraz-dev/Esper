@@ -4,10 +4,10 @@
 // file could not be fetched, and the words the page says of a Cage whose form did not come. Kept apart from both, with
 // nothing of the page's in it, so that the helper and the Node tests take it as it is.
 
-/** Said where the Cage's engine's build could not be fetched while the browser is online, and where the Cage's code
- * could not be and the page on the server names other scripts than this page runs (cageCodeFailed): a page left open
- * across an update of Esper asks for files the update replaced, which are named by what they hold and are gone. Asked
- * again it would fail again, so it asks for a reload rather than promising to try again. */
+/** Said where the server no longer has the Cage's engine's build (404, 410: cageBuildBytes), and where the Cage's code
+ * could not be fetched and the page on the server names other scripts than this page runs (cageCodeFailed): a page
+ * left open across an update of Esper asks for files the update replaced, which are named by what they hold and are
+ * gone. Asked again it would fail again, so it asks for a reload rather than promising to try again. */
 export const CAGE_RELOAD = 'Esper was updated since this page opened: reload the page to make Cages.';
 /** Said in Esper as one file (scripts/build-preview.mjs), which carries only the SIMD build of the Cage's engine (the
  * owner's answer of 20 December), in a browser too old to run it. */
@@ -23,6 +23,12 @@ export function cageFetchFailed(what: string, online: boolean): string {
  * this page opened from, or cannot be read either: nothing says Esper was updated, so it is tried again after the wait,
  * as the helper's other trouble is (cage-volumes.ts). */
 export const CAGE_CODE_UNREACHED = 'The Cage\'s code could not be fetched just now';
+/** Said where the Cage's engine's build could not be fetched while the browser is online, no server reached (the
+ * network, just then): a build an update replaced is answered 404 or 410 (CAGE_RELOAD), so nothing says Esper was
+ * updated, and it is tried again after the wait, as the helper's other trouble is. A fresh helper fetches the engine
+ * again in the middle of a session (cage-requests.ts), where such a failure was said as an update, asking for a reload
+ * that would mend nothing (the review of the joined branch, 21 December). */
+export const CAGE_ENGINE_UNREACHED = 'The cage engine could not be fetched just now';
 
 /** The scripts a page's text names as modules (`<script type="module" src="…">`), as written there. */
 export function moduleScripts(html: string): string[] {
@@ -54,11 +60,12 @@ export async function cageCodeFailed(online: boolean, running: readonly string[]
 }
 
 /** A build's bytes, from where the page has it (a data: URL, in Esper as one file). A file the server no longer has (404,
- * 410) was replaced by an update; another status is said as it is. */
+ * 410) was replaced by an update; another status is said as it is; no server reached is said as a failure of just now
+ * (CAGE_ENGINE_UNREACHED), or, offline, as that. */
 export async function cageBuildBytes(url: string, fetcher: (url: string) => Promise<Response> = fetch, online = () => navigator.onLine): Promise<Uint8Array<ArrayBuffer>> {
   if (url.startsWith('data:')) return Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), char => char.charCodeAt(0));
   let response: Response;
-  try { response = await fetcher(url); } catch { throw new Error(cageFetchFailed('The cage engine', online())); }
+  try { response = await fetcher(url); } catch { throw new Error(online() ? CAGE_ENGINE_UNREACHED : cageFetchFailed('The cage engine', false)); }
   if (response.status === 404 || response.status === 410) throw new Error(CAGE_RELOAD);
   if (!response.ok) throw new Error(`The cage engine could not be fetched (${response.status}).`);
   return new Uint8Array(await response.arrayBuffer());
@@ -98,10 +105,11 @@ export function cageTeller(say: (line: string) => void, showing: () => string, t
 /** What the page says as a Cage's form does not come (cage-volumes.ts setCageGridMaker's `onChange`): `failure`, why, and
  * `again`, whether it is the cage helper's trouble, asked again after a wait, or the cage's own, refused for good. Where
  * asking again cannot mend it (an update, or this browser in Esper as one file), no trying again is promised; where the
- * Cage's code could not be fetched just now (CAGE_CODE_UNREACHED), it is, in words of its own. */
+ * Cage's code or its engine could not be fetched just now (CAGE_CODE_UNREACHED, CAGE_ENGINE_UNREACHED), it is, in words of
+ * its own. */
 export function cageTroubleSaid(failure: string, again: boolean): string {
   if (!again) return `Cage · Its form could not be made, so it takes no part: ${failure}`;
-  if (failure === CAGE_CODE_UNREACHED) return `Cage · ${failure}, so it takes no part until it tries again.`;
+  if (failure === CAGE_CODE_UNREACHED || failure === CAGE_ENGINE_UNREACHED) return `Cage · ${failure}, so it takes no part until it tries again.`;
   return failure === CAGE_RELOAD || failure === CAGE_NO_SIMD ? `Cage · ${failure}`
     : `Cage · The cage helper could not make its form just now, so it takes no part until it tries again: ${failure}`;
 }
