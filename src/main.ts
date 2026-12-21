@@ -86,7 +86,7 @@ import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
 import { createCageClient } from './cage-client';
-import { cageBounds, isCagePreviewKey, setCageGridMaker } from './cage-volumes';
+import { cageBounds, cageDrawn, isCagePreviewKey, setCageGridMaker } from './cage-volumes';
 import { openedCage } from './cage-file';
 import { newCageMesh, type CageRecord } from './cage-record';
 import type { createCageHandles } from './cage-handles';
@@ -408,10 +408,10 @@ async function main() {
   };
   const volumesHeld = new Set<string>();
   // What each converted mesh was drawn from in the last frame, and whether
-  // those are its own textures for its settings (not others' standing in);
-  // whether one waited with nothing to draw (its mesh showed it); and which
-  // were drawn coarser than they are stored.
-  const volumesShown = new Map<string, { volume: PreviewVolume; own: boolean }>();
+  // those are its own textures for its settings (not others' standing in),
+  // with the mesh itself; whether one waited with nothing to draw (its mesh
+  // showed it); and which were drawn coarser than they are stored.
+  const volumesShown = new Map<string, { volume: PreviewVolume; own: boolean; mesh: THREE.Mesh }>();
   let volumesWaiting = false, volumesCoarse = '';
   // (`near`: how far outside and inside its surface its near texture must hold exact distances, sdf.ts volumeReach.)
   const volumeFor = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {
@@ -487,7 +487,7 @@ async function main() {
   };
   const previewVolume = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {
     const found = volumeFor(mesh, reach, near);
-    if (found) volumesShown.set(mesh.uuid, found); else volumesShown.delete(mesh.uuid);
+    if (found) volumesShown.set(mesh.uuid, { ...found, mesh }); else volumesShown.delete(mesh.uuid);
     if (found === undefined) volumesWaiting = true;
     return found ? found.volume : found;
   };
@@ -1759,6 +1759,7 @@ async function main() {
     getCompiledSDF: () => compiledSDF, meshedLine, surfaceAnalysis, getPureSDF: () => pureSDF, getSdfDisplayProblem: () => sdfDisplayProblem,
     getKeepGrids: () => keepGrids, getOpening: () => opening, openingReadout, getVolumeBoxes: () => volumeBoxes, getTightVolumes: () => tightVolumes,
     getPaintSaid: () => paintSaid, GPU_STAGES, GPU_STAGE_NAMES, getHudShown: () => hudShown, setHudShown: value => { hudShown = value; },
+    getSelected: () => selected,
   });
   let settleTimer: ReturnType<typeof setTimeout> | undefined, scriptMs = 0;
   // Whether the last frame was a moving one drawn sharper than Auto's resolution, the last frame's resolution, and
@@ -1932,6 +1933,10 @@ async function main() {
       raymarch.show(previewed, pixel, renderMode.active ? 0 : 1.5 * rows / Math.max(1, renderer.domElement.clientHeight),
         camera instanceof THREE.PerspectiveCamera ? camera.getWorldPosition(new THREE.Vector3()) : undefined,
         renderMode.active ? null : matrixPreview.shading() ?? (surfaceAnalysis.enabled ? surfaceAnalysis.shading : null));
+      // (What each Cage drawn was drawn from, its own textures or others standing in: a new form while it is dragged,
+      // Stats' Cages line counts. Only those drawn from textures are looked at, a few, not every object: a scene
+      // without a Cage spends nothing on it.)
+      for (const shown of volumesShown.values()) if (isCage(shown.mesh)) cageDrawn(shown.mesh, shown.volume, shown.own);
     } else if (raymarch.shown) raymarch.hide();
     if (!previewed.length) previewHolds = false;
     previewing = previewed.length > 0;

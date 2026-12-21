@@ -25,7 +25,9 @@ export function isObjectVisible(object: Mesh, objects: Mesh[]): boolean {
 export function isObjectHidden(object: Mesh, objects: Mesh[]): boolean {
   return eyeClosed(object, objects) || cageWaiting(object);
 }
-function eyeClosed(object: Mesh, objects: Mesh[]): boolean {
+/** Whether the object's own eye, or an ancestor's, is closed (a Cage still being made is not, though it takes no part
+ * yet). It asks for nothing (Stats' Cages line reads it). */
+export function eyeClosed(object: Mesh, objects: Mesh[]): boolean {
   const visited = new Set<Mesh>();
   for (let current: Mesh | null = object; current && !visited.has(current); current = parentOf(current, objects)) {
     if (current.userData.hidden === true) return true;

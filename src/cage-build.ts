@@ -20,6 +20,13 @@ export interface CageBuilt {
   /** Its grid's spacing and band, in millimetres. */
   voxel: number;
   band: number;
+  /** Its grid's nodes along x, y and z, as the engine made them: its samples are their product (Stats). */
+  dims: [number, number, number];
+  /**
+   * How many bytes the cage helper's two memories held once it was made: the cage engine's and Esper's geometry
+   * module's. Each grows to fit the largest grid made and never shrinks, so this is what the helper holds (Stats).
+   */
+  memory: { engine: number; geometry: number };
   /** Its surface's box, in millimetres: least x, y and z, then greatest. */
   bounds: [number, number, number, number, number, number];
   /**
@@ -105,7 +112,8 @@ function places(surface: ([number, number, number] | null)[], field: (x: number,
 export async function createCageBuilder(builds: { simd?: BufferSource; plain?: BufferSource }, geometry: Uint8Array | ArrayBuffer,
   scripts: CageScripts): Promise<CageBuilder> {
   const cage = await loadCageModule(builds, scripts);
-  const nano = createVolumeKernel(await instantiateVolumeKernel(geometry));
+  // (`kernel`: the module itself, whose memory Stats is told of with each grid.)
+  const kernel = await instantiateVolumeKernel(geometry), nano = createVolumeKernel(kernel);
   return {
     simd: cage.simd,
     build(model, pixel = 0) {
@@ -130,7 +138,8 @@ export async function createCageBuilder(builds: { simd?: BufferSource; plain?: B
       // (After the grid and its surface, which they leave as they were.)
       const { points, normals } = places(cage.surfacePoints(), cage.field, sampled.spacing);
       const band = new DataView(grid.buffer, grid.byteOffset, grid.byteLength).getFloat32(24, true);
-      return { grid, triangles, points, normals, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, bounds, simd: cage.simd, preview,
+      return { grid, triangles, points, normals, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, dims: sampled.dims, bounds, simd: cage.simd, preview,
+        memory: { engine: cage.memoryBytes, geometry: kernel.memory.buffer.byteLength },
         ms: { build: built - start, pass: passed - built, grid: gridded - passed, surface: surfaced - gridded, points: performance.now() - surfaced } };
     },
   };
