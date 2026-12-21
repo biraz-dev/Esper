@@ -124,6 +124,11 @@ const inTrouble = (error: unknown) => error instanceof Error && error.name === C
 export const CAGE_OVERTAKEN = 'CageOvertaken';
 export const cageOvertaken = (): Error => Object.assign(new Error('A newer pose of this Cage came first.'), { name: CAGE_OVERTAKEN });
 const overtaken = (error: unknown) => error instanceof Error && error.name === CAGE_OVERTAKEN;
+/** The name of the error a level chosen in the Inspector is refused with, its grid not made (requested, `exact`), in the
+ * helper's own words: the level is put back (cageShown), and an export waiting takes the Cage at the level it goes back
+ * to (cagesSettled). */
+const CAGE_LEVEL_REFUSED = 'CageLevelRefused';
+const refusedLevel = (error: unknown) => error instanceof Error && error.name === CAGE_LEVEL_REFUSED;
 
 /** What makes Cages' grids, itself made by `load` when the first grid is asked for: the Cage's code is fetched then, not
  * as the page opens (main.ts; docs/cage-in-esper.md, stage 1c). Until it has come, a Cage is still being made, as
@@ -231,7 +236,8 @@ function keep(key: string, entry: Entry, built: CageBuilt) {
 
 /** `record`'s grid at `level`: kept, coming, or asked for now (`ask`, how: CageAsk). A settle dropped for a newer pose
  * of its Cage leaves nothing kept, and is asked for again when it is wanted; so does a level chosen in the Inspector
- * that could not be made, which is put back (cageShown), and is tried again if chosen again. */
+ * that could not be made (refused as CAGE_LEVEL_REFUSED), which is put back (cageShown), and is tried again if chosen
+ * again. */
 function requested(record: CageRecord, level: CageDetailLevel, ask: Omit<CageAsk, 'factor'> = {}): Promise<CageBuilt> {
   const key = cageGridKey(record, level), entry = entries.get(key);
   if (entry?.built) { entry.used = ++clock; return Promise.resolve(entry.built); }
@@ -253,8 +259,10 @@ function requested(record: CageRecord, level: CageDetailLevel, ask: Omit<CageAsk
       troubled.set(key, { after: performance.now() + wait, wait });
       helperMemory = undefined;
       entries.delete(key); told(reason(error), true);
-    } else if (ask.exact) { entries.delete(key); told(); }
-    else { made.failure = reason(error); delete made.coming; came++; told(made.failure); }
+    } else if (ask.exact) {
+      entries.delete(key); told();
+      throw Object.assign(new Error(reason(error)), { name: CAGE_LEVEL_REFUSED });
+    } else { made.failure = reason(error); delete made.coming; came++; told(made.failure); }
     throw error;
   });
   entries.set(key, made);
@@ -557,21 +565,34 @@ export type CageLeftOut = { name: string; reason: string };
  * those not asked for asked for (a grid a Cage still shows taken as it is, not made again), each grid once (the copies
  * of a Cage, and the pieces of a sliced one, share their record's at a level: cageGridKey). One whose grid could not be
  * made takes no part, as a hidden shape takes none: each such Cage is answered for, by its name, with why (its pieces
- * each once, though built once). */
+ * each once, though built once). A level chosen in the Inspector whose grid is still coming is waited for; where that
+ * grid cannot be made, the level is put back (cageShown), and the Cage is taken at the level it goes back to, with the
+ * grid it showed meanwhile: it takes part, and is not named. */
 export async function cagesSettled(meshes: readonly Mesh[]): Promise<CageLeftOut[]> {
-  const cages = [...new Set(meshes)].filter(mesh => recordOf(mesh)), answers = new Map<string, Promise<string | undefined>>();
-  const keyOf = (mesh: Mesh) => cageGridKey(recordOf(mesh)!, levelOf(mesh));
-  for (const mesh of cages) {
-    const record = recordOf(mesh)!, level = levelOf(mesh), key = keyOf(mesh);
-    keptAgain(mesh, key);
-    // (A Cage's settle dropped for a newer pose of it is asked for again: an export's own, asked for no Cage, never is.)
-    if (!answers.has(key)) answers.set(key, requested(record, level).catch(error => overtaken(error) ? requested(record, level) : Promise.reject(error))
-      .then(() => undefined, error => reason(error)));
-  }
+  const cages = [...new Set(meshes)].filter(mesh => recordOf(mesh));
+  const answers = new Map<string, Promise<{ why: string; refused: boolean } | undefined>>();
+  // (Why `record`'s grid at `level` could not be made, if it could not, asked for once for every Cage that needs it. A
+  // Cage's settle dropped for a newer pose of it is asked for again: an export's own, asked for no Cage, never is.)
+  const answer = (record: CageRecord, level: CageDetailLevel) => {
+    const key = cageGridKey(record, level);
+    let answered = answers.get(key);
+    if (!answered) answers.set(key, answered = requested(record, level).catch(error => overtaken(error) ? requested(record, level) : Promise.reject(error))
+      .then(() => undefined, error => ({ why: reason(error), refused: refusedLevel(error) })));
+    return answered;
+  };
+  // (Each Cage as it is asked for, and the level it goes back to if the level chosen for it in the Inspector cannot be
+  // made: put back while the export waits, that level is set on the Cage, or on one made anew in its place by an Undo,
+  // main.ts putCageDetailBack.)
+  const wanted = cages.map(mesh => {
+    const record = recordOf(mesh)!, level = levelOf(mesh), change = changing.get(mesh);
+    keptAgain(mesh, cageGridKey(record, level));
+    return { mesh, record, answered: answer(record, level), back: change?.to === level.id ? cageDetailLevel(change.from) : undefined };
+  });
   const left: CageLeftOut[] = [];
-  for (const mesh of cages) {
-    const why = await answers.get(keyOf(mesh));
-    if (why !== undefined) left.push({ name: mesh.name, reason: why });
+  for (const { mesh, record, answered, back } of wanted) {
+    let failed = await answered;
+    if (failed?.refused && back) { keptAgain(mesh, cageGridKey(record, back)); failed = await answer(record, back); }
+    if (failed) left.push({ name: mesh.name, reason: failed.why });
   }
   return left;
 }

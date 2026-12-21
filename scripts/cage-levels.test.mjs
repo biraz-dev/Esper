@@ -370,6 +370,49 @@ test('a level chosen in the Inspector that cannot be made is put back, the grid 
   assert.equal(cageFailure(box), 'its grid would hold 18.0 million samples, and a Cage takes 16.8 million');
 });
 
+// An export (and Bake SDF, Mesh Master, the Hollower: cagesSettled) waiting while a level chosen in the Inspector is
+// still coming takes the Cage at that level once its grid comes; and where that grid cannot be made, at the level put
+// back, whose grid the Cage had shown all along and which goes into the file: not named as left out (the review of the
+// joined branch, 21 December: Export STL pressed while Extra fine was coming wrote Cage 1 at Balanced, and said "Cage 1
+// was left out: its form could not be made (its grid would hold 18.0 million samples, and a Cage takes 16.8 million)").
+// Put back as the page puts it back (main.ts putCageDetailBack): undone where the choice is still the last step, the
+// Cage made anew in its place (history.ts rollback), and otherwise set on the Cage. Seen failing before the change:
+// named as left out where the choice was undone. And on a wrong cure: a Cage whose chosen level is still coming taken
+// at the level it came from (the export went on before the chosen level's grid came). (A cure that names no Cage whose
+// chosen level was refused, the Cage taken as it shows, passes here: the grid it goes back to is the one it showed, and
+// kept.)
+test('an export waiting for a level chosen in the Inspector takes the Cage at that level once made, or at the level put back, not naming it as left out', async () => {
+  const PAST = 'its grid would hold 18.0 million samples, and a Cage takes 16.8 million';
+  for (const [chosen, way] of [['fine', 'made'], ['extra-fine', 'undone'], ['extra-fine', 'set']]) {
+    clearCageGrids();
+    const asked = [], waiting = [], box = cage();
+    let live = box;
+    setCageGridMaker({ build: (model, pixel, ask) => new Promise((resolve, reject) => waiting.push(() => {
+      asked.push(`${ask?.factor ?? 1}${ask?.exact ? ' exact' : ''}`);
+      if ((ask?.factor ?? 1) === 2) reject(new Error(PAST)); else resolve(built(ask?.factor ?? 1));
+    })) }, undefined, ({ mesh, from }) => {
+      if (way === 'set') { setCageDetail(mesh, from); return; }
+      // (Undone: the Cage made anew in its place at the level it had, the one the export was given left as it was.)
+      live = cage(); live.uuid = mesh.uuid; live.userData.cage = mesh.userData.cage; setCageDetail(live, from);
+    });
+    cageShown(box); waiting.shift()(); await settled();
+    const balanced = cageShown(box);
+    setCageDetail(box, chosen); cageDetailChanged(box, 'balanced', 1);
+    cageShown(box);
+    // Export pressed while the chosen level's grid is coming: it waits for that grid.
+    let left;
+    const exported = cagesSettled([box]).then(answer => { left = answer; });
+    await settled();
+    assert.equal(left, undefined, `${chosen}: the export went on before the grid chosen came`);
+    waiting.shift()(); await exported;
+    assert.deepEqual(left, [], `${chosen}, ${way}`);
+    const shows = cageShown(live);
+    if (way === 'made') assert.deepEqual([cageDetailOf(box).id, shows.built.factor], ['fine', 4 / 3]);
+    else assert.deepEqual([cageDetailOf(live).id, shows.built === balanced.built], ['balanced', true], way);
+    assert.deepEqual(asked, ['1', `${chosen === 'fine' ? 4 / 3 : 2} exact`], `${chosen}, ${way}: asked again`);
+  }
+});
+
 /** Stand-ins for the helper (a Worker), as the page starts them: what each was sent, and whether it was put away. */
 function helpers() {
   const started = [];
