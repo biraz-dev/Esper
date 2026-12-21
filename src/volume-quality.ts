@@ -180,13 +180,17 @@ export const CAGE_WALL_STEPS = 2.3;
  * times its scale; one Cage's alone where they are the same): the step, and the thinnest Shell wall that holds, on every
  * Cage where several are selected (`several`). The wall is reckoned at the step the Cage exports at, `wallStep`, the
  * largest among them: its grid's own unless the mesher takes it coarser (cageExportFactor, where the export note says
- * so; at the grid's step there the wall came out thinner than the hint said). Where a Cage's own branches meet
- * (`meets`: they touch or pass through each other), a Shell's wall may open there whatever its thickness (the Crossing,
- * at every level: scripts/cage-detail.test.mjs), and the hint says so.
+ * so; at the grid's step there the wall came out thinner than the hint said). `kept`: the deepest value a grid keeps
+ * inside beside its surface, in the scene's millimetres (the largest among them; cage-build.ts kept): a wall thinner
+ * than that opens there, so the wall that holds is at least that, rounded up to a tenth. Where a Cage's own branches
+ * meet (`meets`: they touch or pass through each other) and that is thicker, it is named as the wall that holds there
+ * (the Crossing, at every level: scripts/cage-detail.test.mjs); elsewhere it is the wall named.
  */
-export function cageDetailHint(least: number, most = least, { wallStep = most, meets = false, several = false }: { wallStep?: number; meets?: boolean; several?: boolean } = {}): string {
-  const mm = (step: number) => step.toFixed(step < 10 ? 2 : 1), wall = Math.max(.1, Math.ceil(wallStep * CAGE_WALL_STEPS * 10 - 1e-9) / 10);
-  const open = meets ? `, but may open where ${several ? 'a Cage\'s' : 'its'} own branches meet` : '';
+export function cageDetailHint(least: number, most = least, { wallStep = most, meets = false, several = false, kept = 0 }: { wallStep?: number; meets?: boolean; several?: boolean; kept?: number } = {}): string {
+  const mm = (step: number) => step.toFixed(step < 10 ? 2 : 1), tenth = (v: number) => Math.ceil(v * 10 - 1e-9) / 10;
+  const steps = Math.max(.1, tenth(wallStep * CAGE_WALL_STEPS)), deep = tenth(kept), apart = meets && deep > steps;
+  const wall = apart ? steps : Math.max(steps, deep);
+  const open = apart ? `, and from about ${deep.toFixed(1)} mm where ${several ? 'a Cage\'s' : 'its'} own branches meet` : '';
   return mm(least) === mm(most) ? `Grid step ${mm(most)} mm · Shell walls from about ${wall.toFixed(1)} mm hold${open}`
     : `Grid steps ${mm(least)} to ${mm(most)} mm · Shell walls from about ${wall.toFixed(1)} mm hold on all of them${open}`;
 }

@@ -799,6 +799,56 @@ fn the_pass_is_true_beyond_the_band_on_the_lab_files_and_random_poses() {
     proof.finish();
 }
 
+// The deepest value the pass keeps inside at a corner of a cell the surface
+// crosses, as a Shell wall must be thicker than it to hold there: at most a
+// cell's diagonal on a smooth block, over it where two bars cross; and the
+// deepest inside among the nodes with a node of the other sign among their 26
+// neighbours (as `keeps_the_surface` reckons the corners kept).
+#[test]
+fn the_pass_reports_the_deepest_value_it_keeps_beside_the_surface() {
+    for (case, crossing) in [
+        (plain("Block".into(), &block(2), 0.).unwrap(), false),
+        (
+            plain("Crossing bars".into(), &crossing_bars(), 0.24).unwrap(),
+            true,
+        ),
+    ] {
+        let grid = case.surface.grid();
+        let [nx, ny, nz] = grid.dimensions;
+        let mut deepest = 0f32;
+        for z in 0..nz {
+            for y in 0..ny {
+                for x in 0..nx {
+                    let v = grid.distances[x + nx * (y + ny * z)];
+                    let around = |n: usize, c: usize| c.saturating_sub(1)..=(c + 1).min(n - 1);
+                    let beside = around(nz, z).any(|c| {
+                        around(ny, y).any(|b| {
+                            around(nx, x).any(|a| {
+                                grid.distances[a + nx * (b + ny * c)].is_sign_negative()
+                                    != v.is_sign_negative()
+                            })
+                        })
+                    });
+                    if beside && v.is_sign_negative() {
+                        deepest = deepest.max(v.abs());
+                    }
+                }
+            }
+        }
+        let mut pass = TruePass::default();
+        pass.run(&grid, &mut Vec::new());
+        let diagonal = 3f32.sqrt() * grid.spacing;
+        assert_eq!(pass.kept, deepest, "{}", case.name);
+        assert_eq!(
+            pass.kept > diagonal,
+            crossing,
+            "{}: {} against {diagonal}",
+            case.name,
+            pass.kept
+        );
+    }
+}
+
 // Two bars crossing like a plus sign, at the lab's blend: beside the crossing,
 // inside, the engine reads up to about two steps too deep, so a Shell wall
 // came out a third thinner there. Of the 1,679 nodes 2.5 to 3.5 steps deep

@@ -55,6 +55,13 @@
 //!   point, and its values, far below the reading, take the reading: so a
 //!   blend adds no clay to nothing, a Shell walls in no buried skin, and the
 //!   display draws no sheet.
+//!
+//! The corners kept as the engine has them lie no further from the surface
+//! than a cell's diagonal where its values beside the surface are right, but
+//! beside a crossing of the cage's own parts some read deeper, and a Shell
+//! wall thinner than they read opens there. The pass reports the deepest such
+//! value inside ([`TruePass::kept`]), so that Esper can say how thick a wall
+//! holds there.
 use crate::SdfGrid;
 
 /// Grid steps from the surface within which the engine's values may stay, and
@@ -103,6 +110,9 @@ pub(crate) struct TruePass {
     /// The same rows' signs: set where the engine's value has its sign bit
     /// set (inside, -0 included, as the engine's winding gave it).
     inside: Vec<u64>,
+    /// After a run, the deepest value inside at a corner of a cell the
+    /// surface crosses (each kept as the engine has it), or 0.
+    pub(crate) kept: f32,
 }
 
 /// The half-resolution grid laid over a fine one: its node `c` on an axis
@@ -171,6 +181,7 @@ impl TruePass {
     pub(crate) fn run(&mut self, grid: &SdfGrid<'_>, out: &mut Vec<f32>) {
         out.clear();
         out.extend_from_slice(grid.distances);
+        self.kept = 0.;
         let dims = grid.dimensions;
         let limit = KEPT_STEPS * grid.spacing;
         let usable = limit.is_finite() && limit > 0.;
@@ -179,10 +190,34 @@ impl TruePass {
         }
         let coarse = Coarse::over(dims);
         // With no surface crossing an edge there is nothing to carry.
-        if self.seed(grid, coarse, limit) {
+        let seeded = self.seed(grid, coarse, limit);
+        self.kept = self.deepest_kept(grid);
+        if seeded {
             self.sweep(grid, coarse);
             self.spread(grid, coarse, limit, out);
         }
+    }
+
+    /// The deepest value inside at a corner of a cell the surface crosses
+    /// (marked by `mark_crossed`), leaving out the engine's word for no
+    /// reading (the largest number a value can hold).
+    fn deepest_kept(&self, grid: &SdfGrid<'_>) -> f32 {
+        let nx = grid.dimensions[0];
+        let words = nx.div_ceil(64);
+        let mut deepest = 0f32;
+        for (row, values) in grid.distances.chunks_exact(nx).enumerate() {
+            for w in 0..words {
+                let mut bits = self.crossed[row * words + w] & self.inside[row * words + w];
+                while bits != 0 {
+                    let depth = values[64 * w + bits.trailing_zeros() as usize].abs();
+                    bits &= bits - 1;
+                    if depth < f32::MAX {
+                        deepest = deepest.max(depth);
+                    }
+                }
+            }
+        }
+        deepest
     }
 
     /// Mark every corner of every cell whose corners have both signs, a row
@@ -547,6 +582,13 @@ mod exports {
                 out.as_ptr()
             })
         })
+    }
+
+    /// The deepest value the latest run kept inside at a corner of a cell the
+    /// surface crosses ([`TruePass::kept`]), in the grid's units.
+    #[no_mangle]
+    pub extern "C" fn true_distance_kept() -> f32 {
+        PASS.with_borrow(|(pass, _)| pass.kept)
     }
 
     /// Where the latest grid's first node sits, along `axis`, in the

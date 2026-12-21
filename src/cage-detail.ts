@@ -40,7 +40,7 @@ function eyeClosed(mesh: Mesh, objects: readonly Mesh[]): boolean {
 /**
  * What the Inspector shows of the Detail of `cages`, those selected: the level they have ('mixed' where they differ);
  * whether the list waits (one whose own settled grid has not come); the hint (the grid's step in the scene, a span where
- * several differ, and the Shell walls that hold at the step it exports at, warning where its own branches meet:
+ * several differ, and the Shell walls that hold at the step it exports at, and where its own branches meet, if thicker:
  * cageDetailHint; from the grids made, or a word that hidden Cages' are made once shown); and a note: a Cage whose
  * form could not be made at its level, and why, one built below the level it has, and why, or one shown finer than it
  * exports (the first such, named where several are selected). `objects`: the scene's, where a Cage's groups are found.
@@ -58,7 +58,8 @@ export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[]
     // note says.)
     const exported = made.map(({ built }, i) => steps[i] * cageExportFactor(built.bounds.slice(0, 3), built.bounds.slice(3), built.voxel));
     hint = cageDetailHint(Math.min(...steps), Math.max(...steps),
-      { wallStep: Math.max(...exported), meets: made.some(({ built }) => (built.contacts ?? 0) > 0), several: cages.length > 1 });
+      { wallStep: Math.max(...exported), meets: made.some(({ built }) => (built.contacts ?? 0) > 0), several: cages.length > 1,
+        kept: Math.max(0, ...made.map(({ mesh, built }) => (built.kept ?? 0) * cageScale(mesh))) });
   } else if (hidden.some(Boolean)) hint = cages.length > 1 ? 'Hidden: their grids are made once they are shown' : 'Hidden: its grid is made once it is shown';
   for (const [i, mesh] of cages.entries()) {
     const built = grids[i], level = cageDetailOf(mesh), why = failures[i];

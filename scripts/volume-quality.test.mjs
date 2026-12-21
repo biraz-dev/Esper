@@ -193,12 +193,15 @@ test('a Cage\'s hint gives its grid\'s step in the scene and the Shell walls tha
   // Exported at a coarser step than the grid's (the mesher's rungs: cageExportFactor), the wall reckoned at that step,
   // the grid's own step given as it is: the Needle at Extra fine, exported at Fine's step.
   assert.equal(cageDetailHint(.179, .179, { wallStep: .179 * 1.5 }), 'Grid step 0.18 mm · Shell walls from about 0.7 mm hold');
-  // Where a Cage's own branches meet, a Shell may open (scripts/cage-detail.test.mjs: the Crossing), said of it, or of one
-  // among several.
-  assert.equal(cageDetailHint(.647, .647, { meets: true }), 'Grid step 0.65 mm · Shell walls from about 1.5 mm hold, but may open where its own branches meet');
-  assert.equal(cageDetailHint(.399, .647, { meets: true, several: true }),
-    'Grid steps 0.40 to 0.65 mm · Shell walls from about 1.5 mm hold on all of them, but may open where a Cage\'s own branches meet');
-  assert.equal(cageDetailHint(.399, .399, { meets: true, several: true }), 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold, but may open where a Cage\'s own branches meet');
+  // A grid that keeps deeper values beside its surface than that wall (cage-build.ts kept): where its own branches meet
+  // (scripts/cage-detail.test.mjs: the Crossing), the wall that holds there besides, said of it, or of one among
+  // several; nothing more where that is no thicker (the Needle, whose branches meet too); and where no branches meet,
+  // the thicker wall alone.
+  assert.equal(cageDetailHint(.647, .647, { meets: true, kept: 2.562 }), 'Grid step 0.65 mm · Shell walls from about 1.5 mm hold, and from about 2.6 mm where its own branches meet');
+  assert.equal(cageDetailHint(.399, .647, { meets: true, several: true, kept: 2.562 }),
+    'Grid steps 0.40 to 0.65 mm · Shell walls from about 1.5 mm hold on all of them, and from about 2.6 mm where a Cage\'s own branches meet');
+  assert.equal(cageDetailHint(.357, .357, { meets: true, kept: .615 }), 'Grid step 0.36 mm · Shell walls from about 0.9 mm hold');
+  assert.equal(cageDetailHint(.399, .399, { meets: false, kept: 1.234 }), 'Grid step 0.40 mm · Shell walls from about 1.3 mm hold');
 });
 
 test('a Cage alone is exported at its grid\'s step where the mesher takes it whole, otherwise at the first of the mesher\'s rungs that fits', () => {
