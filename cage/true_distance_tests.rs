@@ -1,18 +1,35 @@
 //! The true-distance pass, proved on the eleven cages of Esper's cage note
 //! (docs/cage-in-esper.md, section 9) and on random poses of them:
 //!
-//! - Within 4 grid steps of the surface the pass leaves the engine's values
-//!   exactly as they were, to the bit.
-//! - Beyond them, at random grid nodes, the pass's value divided by the exact
+//! - The surface stays the engine's: every node keeps the engine's sign, and
+//!   every node with a neighbour of the other sign among its 26 (every corner
+//!   of a cell the surface crosses) keeps the engine's value, to the bit.
+//!   Within 4 grid steps of the surface a value moves only where it lay more
+//!   than half a step from the distance the pass reads there. The same check
+//!   fails on a wrong pass that reads every value, the surface's own corners
+//!   too, on every cage, so it is shown able to catch one every time it runs.
+//!   It failed too with passes that kept only those corners (values within
+//!   the band moved by less than half a step), and with stage 1's own pass on
+//!   a pose of the Crossing (a corner beside its crossing branches moved).
+//! - Beside a crossing of a cage's own parts, where the engine reads too
+//!   deep, the pass reads the true depth (two crossing bars, below).
+//! - Beyond 4 steps, at random grid nodes, the pass's value divided by the exact
 //!   distance to the cage's surface triangles stays within 0.75 to 1.07 at 4
-//!   to 8 grid steps and 0.85 to 1.06 at 8 to 13. Those are the pass's range
-//!   over every such node of these cages (0.78 to 1.06, and 0.88 to 1.047),
-//!   rounded out. The note's trial found 0.89 to 1.04 and 0.95 to 1.03 at
-//!   fewer points; the rare nodes beyond those lie just past the 4 steps,
+//!   to 8 grid steps and 0.85 to 1.06 at 8 to 13. Those are stage 1's pass's
+//!   range over every such node of these cages (0.78 to 1.06, and 0.88 to
+//!   1.047), rounded out. The note's trial found 0.89 to 1.04 and 0.95 to 1.03
+//!   at fewer points; the rare nodes beyond those lie just past the 4 steps,
 //!   where the pass reads the band's own values, and, below 1 (the safe
 //!   side), where two parts of the surface are about equally near. A second
 //!   round of sweeps was measured too: it brings 8 to 13 steps down to 1.04
-//!   at most and leaves 4 to 8 as it was.
+//!   at most and leaves 4 to 8 as it was. The pass that measures from the
+//!   surface's own crossings (stage 1c) reads 0.883 to 1.058 and 0.914 to
+//!   1.042 at these nodes of the cages built in code, and 0.871 to 1.055 and
+//!   0.906 to 1.040 on the lab's files. Started from the crossings beside the
+//!   surface alone, as it was first built, it read up to 1.108 and 1.064 on
+//!   the cages built in code and 1.223 and 1.112 on the lab's files (beside
+//!   the Needle's thin shaft), and failed here: hence its starts at every
+//!   half-resolution node within the band.
 //! - Nodes are left out where the triangles are not the engine's surface: as
 //!   in the note, inside a cage whose branches overlap, and where a node's
 //!   nearest point on the triangles lies off the engine's surface by more than
@@ -30,15 +47,15 @@
 //! and a 64-cell block) and random poses of them. With it, the seven cages
 //! the lab keeps as files are read with the lab's own reader, with random
 //! poses of four of them.
-use super::{Coarse, TruePass, KEPT_STEPS};
-use crate::{CageSurface, HexCage, SurfaceTriangle};
+use super::{Coarse, TruePass, AGREE_STEPS, KEPT_STEPS};
+use crate::{CageSurface, HexCage, SdfGrid, SurfaceTriangle};
 
 type D = [f64; 3];
 type Lattice = (Vec<D>, Vec<[u32; 8]>);
 
 /// Bounds of the pass's value over the exact distance, by distance in grid
-/// steps: the pass's range over every node these cages have in each band
-/// (0.78 to 1.06, and 0.88 to 1.047), rounded out.
+/// steps: stage 1's pass's range over every node these cages have in each
+/// band (0.78 to 1.06, and 0.88 to 1.047), rounded out.
 const BOUNDS: [(f64, f64, f64, f64); 2] = [(4., 8., 0.75, 1.07), (8., 13., 0.85, 1.06)];
 /// Random grid nodes checked in each band on each cage.
 const NODES: usize = 1000;
@@ -118,19 +135,26 @@ fn arch(count: usize) -> Lattice {
 }
 /// An n by n by n block of cells, 1.44 across like the Rounded box.
 fn block(n: u32) -> Lattice {
-    let id = |x: u32, y: u32, z: u32| x + (n + 1) * (y + (n + 1) * z);
+    cell_box([-0.72; 3], [0.72; 3], [n; 3])
+}
+/// A box from `low` to `high` cut into `counts` cells along the axes.
+fn cell_box(low: D, high: D, counts: [u32; 3]) -> Lattice {
+    let id = |x: u32, y: u32, z: u32| x + (counts[0] + 1) * (y + (counts[1] + 1) * z);
     let mut points = Vec::new();
     let mut cells = Vec::new();
-    for z in 0..=n {
-        for y in 0..=n {
-            for x in 0..=n {
-                points.push([x, y, z].map(|v| -0.72 + 1.44 * f64::from(v) / f64::from(n)));
+    for z in 0..=counts[2] {
+        for y in 0..=counts[1] {
+            for x in 0..=counts[0] {
+                let v = [x, y, z];
+                points.push(std::array::from_fn(|a| {
+                    low[a] + (high[a] - low[a]) * f64::from(v[a]) / f64::from(counts[a])
+                }));
             }
         }
     }
-    for z in 0..n {
-        for y in 0..n {
-            for x in 0..n {
+    for z in 0..counts[2] {
+        for y in 0..counts[1] {
+            for x in 0..counts[0] {
                 cells.push(std::array::from_fn(|i| {
                     let i = i as u32;
                     id(x + (i & 1), y + (i >> 1 & 1), z + (i >> 2 & 1))
@@ -138,6 +162,16 @@ fn block(n: u32) -> Lattice {
             }
         }
     }
+    (points, cells)
+}
+/// Two bars of three cells each, crossing like a plus sign, the second a
+/// little taller, so that their tops do not lie in one plane.
+fn crossing_bars() -> Lattice {
+    let (mut points, mut cells) = cell_box([-1.2, -0.3, -0.3], [1.2, 0.3, 0.3], [3, 1, 1]);
+    let (more, others) = cell_box([-0.3, -1.2, -0.42], [0.3, 1.2, 0.42], [1, 3, 1]);
+    let first = points.len() as u32;
+    points.extend(more);
+    cells.extend(others.into_iter().map(|cell| cell.map(|i| i + first)));
     (points, cells)
 }
 
@@ -467,6 +501,89 @@ fn carrying_distances(grid: &crate::SdfGrid<'_>) -> Vec<f32> {
     out
 }
 
+/// A wrong pass: seeded and swept as the pass is, but with every value read
+/// between the half-resolution nodes, the surface's own corners too.
+fn reading_everything(grid: &SdfGrid<'_>) -> Vec<f32> {
+    let coarse = Coarse::over(grid.dimensions);
+    let mut pass = TruePass::default();
+    assert!(pass.seed(grid, coarse, KEPT_STEPS * grid.spacing));
+    pass.sweep(grid, coarse);
+    // The spread works out each half-resolution node's distance.
+    let mut out = grid.distances.to_vec();
+    pass.spread(grid, coarse, KEPT_STEPS * grid.spacing, &mut out);
+    let [nx, ny, nz] = grid.dimensions;
+    for z in 0..nz {
+        let (cz, wz) = Coarse::between(z, nz);
+        for y in 0..ny {
+            let (cy, wy) = Coarse::between(y, ny);
+            for x in 0..nx {
+                let (cx, wx) = Coarse::between(x, nx);
+                let mut read = 0.;
+                for k in 0..8 {
+                    let [dx, dy, dz] = [0, 1, 2].map(|a| k >> a & 1);
+                    let weight = [(wx, dx), (wy, dy), (wz, dz)]
+                        .iter()
+                        .map(|&(w, d)| if d == 1 { w } else { 1. - w })
+                        .product::<f32>();
+                    if weight > 0. {
+                        read += weight * pass.values[coarse.index([cx + dx, cy + dy, cz + dz])];
+                    }
+                }
+                let i = x + nx * (y + ny * z);
+                out[i] = read.copysign(grid.distances[i]);
+            }
+        }
+    }
+    out
+}
+
+/// Whether `values` keep what the pass must keep of the engine's grid: every
+/// node's sign; to the bit, the value of every node with a neighbour of the
+/// other sign among its 26, that is every corner of a cell the surface
+/// crosses (judged by the sign bit, as the engine's winding gave it); and,
+/// within the kept band, any value that moved, more than half a step from
+/// the engine's. Otherwise the first node where they do not.
+fn keeps_the_surface(grid: &SdfGrid<'_>, values: &[f32]) -> Result<(), String> {
+    let [nx, ny, nz] = grid.dimensions;
+    let engine = grid.distances;
+    let limit = KEPT_STEPS * grid.spacing;
+    let agree = AGREE_STEPS * grid.spacing;
+    let around = |v: usize, n: usize| v.saturating_sub(1)..=(v + 1).min(n - 1);
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                let i = x + nx * (y + ny * z);
+                let (e, v) = (engine[i], values[i]);
+                if e.to_bits() == v.to_bits() {
+                    continue;
+                }
+                let at = [x, y, z];
+                let inside = e.is_sign_negative();
+                if v.is_sign_negative() != inside {
+                    return Err(format!("node {at:?} changed sides, {e} to {v}"));
+                }
+                let crossed = around(z, nz).any(|c| {
+                    around(y, ny).any(|b| {
+                        around(x, nx)
+                            .any(|a| engine[a + nx * (b + ny * c)].is_sign_negative() != inside)
+                    })
+                });
+                if crossed {
+                    return Err(format!(
+                        "node {at:?}, beside the surface, moved from {e} to {v}"
+                    ));
+                }
+                if e.abs() <= limit && (e.abs() - v.abs()).abs() <= agree {
+                    return Err(format!(
+                        "node {at:?} moved by half a step or less, {e} to {v}"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The grid's value at p, read between nodes as the engine reads it.
 fn sample(grid: &crate::SdfGrid<'_>, p: D) -> f64 {
     let [nx, ny, _] = grid.dimensions;
@@ -486,9 +603,10 @@ fn sample(grid: &crate::SdfGrid<'_>, p: D) -> f64 {
         .sum()
 }
 
-/// The proof over a set of cages, one cage at a time: the band kept to the
-/// bit on every cage, the pass within the note's bounds at random nodes, and
-/// the same check failing on the engine's own values and on both wrong passes.
+/// The proof over a set of cages, one cage at a time: the surface kept on
+/// every cage, and that check failing on a pass that reads every value; the
+/// pass within the note's bounds at random nodes beyond the band, and that
+/// check failing on the engine's own values and on two wrong passes.
 struct Proof {
     rng: Rng,
     tallies: [Tally; 4],
@@ -510,12 +628,15 @@ impl Proof {
         let engine = grid.distances;
         let truer = grid.true_distances();
         assert_eq!(truer.len(), engine.len(), "{}", case.name);
+        if let Err(at) = keeps_the_surface(&grid, &truer) {
+            panic!("{}: {at}", case.name);
+        }
+        assert!(
+            keeps_the_surface(&grid, &reading_everything(&grid)).is_err(),
+            "{}: the check misses a pass that reads every value",
+            case.name
+        );
         let limit = KEPT_STEPS * grid.spacing;
-        let kept = engine
-            .iter()
-            .zip(&truer)
-            .all(|(e, t)| e.abs() > limit || e.to_bits() == t.to_bits());
-        assert!(kept, "{}: a value within 4 grid steps changed", case.name);
         let wrong = [without_straight_down(&grid), carrying_distances(&grid)];
         let values: [&[f32]; 4] = [&truer, engine, &wrong[0], &wrong[1]];
         let [nx, ny, nz] = grid.dimensions;
@@ -532,8 +653,9 @@ impl Proof {
                 1 + rng.below(nz - 2),
             ];
             let i = ijk[0] + nx * (ijk[1] + ny * ijk[2]);
-            // Only the nodes the pass sets, and only those that can lie within
-            // 13 steps (the engine's values run at most half as large again).
+            // Only nodes beyond the band, which the pass always sets, and only
+            // those that can lie within 13 steps (the engine's values run at
+            // most half as large again).
             // Inside a cage whose branches overlap, the triangles are not the
             // surface.
             let e = engine[i];
@@ -675,6 +797,86 @@ fn the_pass_is_true_beyond_the_band_on_the_lab_files_and_random_poses() {
     let mut proof = Proof::new(1812);
     cages_from_files(|case| proof.check(case));
     proof.finish();
+}
+
+// Two bars crossing like a plus sign, at the lab's blend: beside the crossing,
+// inside, the engine reads up to about two steps too deep, so a Shell wall
+// came out a third thinner there. Of the 1,679 nodes 2.5 to 3.5 steps deep
+// that it reads over half a step too deep (by 1.11 steps at the median), the
+// pass reads 0.07 step off at the median and 0.96 at the worst, 1,358 of them
+// within 0.15 step. Seen failing on stage 1's pass, which kept the engine's
+// values within 4 steps and started from them (0.53 at the median, 1.45 at
+// the worst, 298 within 0.15 step), and on two wrong cures: a second round of
+// its sweeps (the same, 0.53 and 1.45), and the pass keeping the engine's
+// values one ring of nodes further out than the corners of the crossed cells
+// (1.75 at the worst).
+#[test]
+fn beside_a_crossing_of_the_cages_own_parts_the_pass_reads_the_true_depth() {
+    let case = plain("Crossing bars".into(), &crossing_bars(), 0.24).unwrap();
+    let grid = case.surface.grid();
+    let truer = grid.true_distances();
+    // The engine's own surface: its mesh, whose corners lie on it.
+    let mesh = case.surface.mesh();
+    let corner = |i: u32| mesh.positions[i as usize];
+    let triangles: Vec<SurfaceTriangle> = mesh
+        .triangles
+        .iter()
+        .map(|t| t.map(corner))
+        .chain(mesh.quads.iter().flat_map(|q| {
+            let p = q.map(corner);
+            [[p[0], p[1], p[2]], [p[0], p[2], p[3]]]
+        }))
+        .map(|points| SurfaceTriangle { points, cell: 0 })
+        .collect();
+    let h = f64::from(grid.spacing);
+    let surface = Nearest::new(&triangles, 3. * h);
+    let [nx, ny, nz] = grid.dimensions;
+    // At each node 2.5 to 3.5 steps deep that the engine reads more than half
+    // a step too deep, how far the engine's depth and the pass's lie from the
+    // true depth, in steps. The engine reads such nodes over 3 steps deep and,
+    // here, at most about 2 steps too deep, so nodes it reads 3 to 8 steps
+    // deep are measured.
+    let (mut engine, mut pass) = (Vec::new(), Vec::new());
+    for z in 1..nz - 1 {
+        for y in 1..ny - 1 {
+            for x in 1..nx - 1 {
+                let i = x + nx * (y + ny * z);
+                let read = -f64::from(grid.distances[i]) / h;
+                if !(read > 3. && read <= 8.) {
+                    continue;
+                }
+                let p: D = std::array::from_fn(|a| {
+                    f64::from(grid.origin[a] + [x, y, z][a] as f32 * grid.spacing)
+                });
+                let depth = surface.closest(p).0 / h;
+                if (2.5..=3.5).contains(&depth) && read - depth > 0.5 {
+                    engine.push(read - depth);
+                    pass.push(-f64::from(truer[i]) / h - depth);
+                }
+            }
+        }
+    }
+    let median = |list: &[f64]| {
+        let mut sorted = list.to_vec();
+        sorted.sort_by(f64::total_cmp);
+        sorted[sorted.len() / 2]
+    };
+    let count = pass.len();
+    assert!(
+        count >= 500,
+        "only {count} nodes beside the crossing read too deep"
+    );
+    let worst = pass.iter().fold(0f64, |m, v| m.max(v.abs()));
+    let within = pass.iter().filter(|v| v.abs() <= 0.15).count();
+    let summary = format!(
+        "{count} nodes 2.5 to 3.5 steps deep that the engine reads too deep, by {:.2} steps \
+         at the median: the pass {:.2} off at the median and {worst:.2} at the worst, {within} \
+         within 0.15 step",
+        median(&engine),
+        median(&pass)
+    );
+    assert!(median(&pass).abs() <= 0.15, "{summary}");
+    assert!(worst <= 1., "{summary}");
 }
 
 /// A ball 10 grid steps across its radius, as the engine measures one: true

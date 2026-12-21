@@ -127,24 +127,39 @@ test('the cage module builds, drags and reads two of the lab examples as the lab
     assert.equal(settled.missing > 0, buried, `${file}: ${settled.missing} points with no place`);
     assert.equal(settled.notBuried, 0, `${file}: a point with no place whose part of the surface is outside`);
 
-    // The true pass: the same frame, the engine's values within 4 grid steps to the bit, the
-    // engine's sign everywhere, and values changed beyond.
+    // The true pass: the same frame; the engine's sign everywhere (by the sign bit, so a buried -0
+    // stays inside); the engine's value to the bit at every node with a neighbour of the other sign
+    // among its 26, so every cell the surface crosses keeps its corners; within 4 grid steps a value
+    // moved only by more than half a step, where the engine's lay that far from the true distance
+    // (beside the Crossing's crossing branches, where it reads too deep); and values changed beyond.
     const truer = cage.trueGrid();
     assert.deepEqual([truer.frame, truer.origin, truer.spacing, truer.dims], [grid.frame, grid.origin, grid.spacing, grid.dims], file);
     const engineBits = new Uint32Array(grid.values.buffer, grid.values.byteOffset, count);
     const trueBits = new Uint32Array(truer.values.buffer, truer.values.byteOffset, count);
-    let movedNear = 0, flipped = 0, changed = 0;
-    for (let i = 0; i < count; i++) {
-      const same = engineBits[i] === trueBits[i];
-      if (Math.abs(grid.values[i]) <= 4 * grid.spacing) {
-        if (!same) movedNear++;
-      } else {
-        if (!same) changed++;
-        if (Math.sign(grid.values[i]) !== Math.sign(truer.values[i])) flipped++;
+    const [nx, ny, nz] = grid.dims;
+    const sideOf = i => engineBits[i] >>> 31;
+    const besideSurface = (x, y, z) => {
+      const side = sideOf(x + nx * (y + ny * z));
+      for (let c = Math.max(z - 1, 0); c <= Math.min(z + 1, nz - 1); c++) for (let b = Math.max(y - 1, 0); b <= Math.min(y + 1, ny - 1); b++) {
+        for (let a = Math.max(x - 1, 0); a <= Math.min(x + 1, nx - 1); a++) if (sideOf(a + nx * (b + ny * c)) !== side) return true;
       }
+      return false;
+    };
+    let flipped = 0, movedBeside = 0, movedLittle = 0, movedNear = 0, changed = 0;
+    for (let z = 0, i = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) {
+      if (engineBits[i] === trueBits[i]) continue;
+      if (sideOf(i) !== trueBits[i] >>> 31) flipped++;
+      if (besideSurface(x, y, z)) movedBeside++;
+      const engine = Math.abs(grid.values[i]);
+      if (engine <= 4 * grid.spacing) {
+        movedNear++;
+        if (Math.abs(engine - Math.abs(truer.values[i])) <= 0.5 * grid.spacing) movedLittle++;
+      } else changed++;
     }
-    assert.equal(movedNear, 0, `${file}: values within 4 grid steps changed`);
     assert.equal(flipped, 0, `${file}: values changed sign`);
+    assert.equal(movedBeside, 0, `${file}: values beside the surface changed`);
+    assert.equal(movedLittle, 0, `${file}: values within 4 grid steps moved by half a step or less`);
+    if (file === 'crossing') assert.ok(movedNear > 0, `${file}: no value within 4 grid steps moved beside its crossing branches`);
     assert.ok(changed > 0.1 * count, `${file}: only ${changed} values changed`);
 
     // A short drag of a point on the outside, made and built as the lab makes and builds it, which

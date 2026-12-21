@@ -154,8 +154,11 @@ export interface CageModule {
    */
   grid(): CageGrid;
   /**
-   * The latest build's grid with true distances: the engine's values within 4 grid steps of the
-   * surface, to the bit, and beyond them the distance to the nearest surface point carried out.
+   * The latest build's grid with true distances (cage/true_distance.rs): the engine's sign
+   * everywhere and its values at every corner of a cell the surface crosses, to the bit, so the
+   * surface is the engine's; within 4 grid steps its values where they lie within half a step of
+   * the distance to the nearest surface point; and elsewhere that distance, carried out from the
+   * places where the grid's sign changes.
    */
   trueGrid(): CageGrid;
   /**
