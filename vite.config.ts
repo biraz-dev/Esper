@@ -9,7 +9,14 @@ const template = () => readFileSync(new URL('./src/index.html.in', import.meta.u
 export default defineConfig({
   root: 'src',
   base: './',
-  build: { outDir: '../dist', emptyOutDir: true },
+  build: {
+    outDir: '../dist', emptyOutDir: true,
+    // The Cage's code (src/cage-client.ts) is fetched when a Cage first asks for its grid, not as the page opens
+    // (docs/cage-in-esper.md, stage 1c), by its import alone, with no preload link beside it: a fetch that fails
+    // (Esper updated since the page opened) is then only that import's failure, which the page says as the Cage's
+    // (src/cage-fetch.ts), and not a file the page could not start with (src/index.html.in, which hears a link's).
+    modulePreload: { resolveDependencies: (file, deps) => /(^|\/)cage-client-[^/]*\.js$/.test(file) ? [] : deps },
+  },
   // Keep the development template out of HTML preview discovery. Vite serves
   // it virtually; every actual .html file is a compiled, runnable application.
   plugins: [{

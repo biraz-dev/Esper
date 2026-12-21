@@ -1,7 +1,7 @@
 import type { Mesh } from 'three';
 import { cageDetailOf } from './cage-record';
 import { cageAwaited, cageFailure, cageOwnGrid, cageShown } from './cage-volumes';
-import { parentOf } from './hierarchy';
+import { eyeClosed } from './object-visibility';
 import { CAGE_DETAIL_LEVELS, cageDetailExportNote, cageDetailHint, cageDetailOfFactor, cageDetailRefusal, cageExportFactor, cageMeetingWall } from './volume-quality';
 
 // What the Inspector says of a Cage's Detail (volume-quality.ts CAGE_DETAIL_LEVELS), from the grid it shows
@@ -26,17 +26,6 @@ function settledGrid(mesh: Mesh, hidden: boolean) {
   return built && !built.preview && built.sizes && !cageAwaited(mesh) ? built : undefined;
 }
 
-/** Whether an eye is closed over `mesh` among `objects`, its own or a group's above it, as object-visibility.ts
- * judges a shape hidden (without asking for a Cage's grid). */
-function eyeClosed(mesh: Mesh, objects: readonly Mesh[]): boolean {
-  const seen = new Set<Mesh>();
-  for (let at: Mesh | null = mesh; at && !seen.has(at); at = parentOf(at, objects as Mesh[])) {
-    if (at.userData.hidden === true) return true;
-    seen.add(at);
-  }
-  return false;
-}
-
 /**
  * What the Inspector shows of the Detail of `cages`, those selected: the level they have ('mixed' where they differ);
  * whether the list waits (one whose own settled grid has not come); the hint (the grid's step in the scene, a span where
@@ -47,7 +36,7 @@ function eyeClosed(mesh: Mesh, objects: readonly Mesh[]): boolean {
  * Cage's groups are found.
  */
 export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[] = cages): { value: string; waits: boolean; hint: string; note?: string } {
-  const hidden = cages.map(mesh => eyeClosed(mesh, objects)), grids = cages.map((mesh, i) => settledGrid(mesh, hidden[i]));
+  const hidden = cages.map(mesh => eyeClosed(mesh, objects as Mesh[])), grids = cages.map((mesh, i) => settledGrid(mesh, hidden[i]));
   const levels = new Set(cages.map(mesh => cageDetailOf(mesh).id)), failures = cages.map(mesh => cageFailure(mesh));
   const value = levels.size === 1 ? [...levels][0] : 'mixed';
   if (!cages.length || cages.some((_, i) => !grids[i] && failures[i] === undefined && !hidden[i])) return { value, waits: true, hint: 'Waits for the Cage\'s form' };
@@ -87,7 +76,7 @@ export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[]
 export function cageDetailRefusalOf(cages: readonly Mesh[], id: string, objects: readonly Mesh[] = cages): string | undefined {
   if (!CAGE_DETAIL_LEVELS.some(level => level.id === id)) return undefined;
   for (const mesh of cages) {
-    const built = settledGrid(mesh, eyeClosed(mesh, objects));
+    const built = settledGrid(mesh, eyeClosed(mesh, objects as Mesh[]));
     const why = built && cageDetailRefusal(built.sizes!, id, cages.length > 1 ? mesh.name || 'one of these Cages' : 'this Cage');
     if (why) return why;
   }

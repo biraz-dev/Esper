@@ -1,7 +1,8 @@
 import type { Mesh } from 'three';
-import { cageAwaited, cageFailure, cagesSettled, cageTroubled, cageWaiting } from './cage-volumes';
+import { cageAwaited, cageFailure, cagesSettled, cageTroubled, cageWaiting, type CageLeftOut } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { parentOf, withDescendants } from './hierarchy';
+import { isSDFOperator, sdfAssemblies, sdfAssemblyReaches, sdfScopeGroups, sdfScopeReaches } from './sdf-scope';
 
 // Parent IDs define the modeling hierarchy; Three.js meshes themselves remain
 // direct scene children. Visibility therefore follows that hierarchy explicitly.
@@ -25,8 +26,9 @@ export function isObjectVisible(object: Mesh, objects: Mesh[]): boolean {
 export function isObjectHidden(object: Mesh, objects: Mesh[]): boolean {
   return eyeClosed(object, objects) || cageWaiting(object);
 }
-/** Whether the object's own eye, or an ancestor's, is closed (a Cage still being made is not, though it takes no part
- * yet). It asks for nothing (Stats' Cages line reads it). */
+/** Whether the object's own eye, or an ancestor's, is closed: hidden, whatever becomes of a Cage's grid (a Cage still
+ * being made is not, though it takes no part yet; an export counts it as shown, to wait for it: export-selection.ts
+ * exportCages). It asks for nothing (Stats' Cages line reads it, and the Inspector's Detail, cage-detail.ts). */
 export function eyeClosed(object: Mesh, objects: Mesh[]): boolean {
   const visited = new Set<Mesh>();
   for (let current: Mesh | null = object; current && !visited.has(current); current = parentOf(current, objects)) {
@@ -36,12 +38,33 @@ export function eyeClosed(object: Mesh, objects: Mesh[]): boolean {
   return false;
 }
 
-/** What an export waits for before it looks at the scene: the grids of the Cages among `objects` that take part once
- * theirs have come (no eye closed over them), those not asked for asked for (cage-volumes.ts cagesSettled). Nothing,
- * and no wait, where there is no such Cage. Why any could not be made is returned. */
-export function cagesComing(objects: Mesh[]): Promise<string[]> | undefined {
-  const cages = objects.filter(object => isCage(object) && !eyeClosed(object, objects));
+/** What an export waits for before it looks at the scene: the grids of `cages`, the Cages that take part in what it
+ * writes once theirs have come (cagesTakingPart; by default every Cage among `objects` with no eye closed over it), those
+ * not asked for asked for (cage-volumes.ts cagesSettled). Nothing, and no wait, where there is no such Cage. Each whose
+ * form could not be made is returned, by its name, with why. */
+export function cagesComing(objects: Mesh[], cages: readonly Mesh[] = objects.filter(object => isCage(object) && !eyeClosed(object, objects))): Promise<CageLeftOut[]> | undefined {
   return cages.length ? cagesSettled(cages) : undefined;
+}
+
+/** The Cages that take part in what an export or bake writes, `written` (the shapes it writes, as export-selection.ts
+ * exportCages works them out, a Cage still being made counted as shown): those among them, whatever their eye says (a
+ * hidden one an instance copies is written for it), and those with no eye closed over them that cut one of them: set to
+ * Subtract or Intersect, or held in a group that is, where their cut reaches it by the scope rules the mesher keeps
+ * (sdf-scope.ts: a grouped cutter cuts only its own branch; as the Slice judges a Cage that would cut what it takes,
+ * sdf-slice.ts cutsComing, and Bake SDF a cut it takes, main-bake.ts cutsTaken). The export waits for these, and names
+ * those whose forms could not be made; not a Cage that has no part in what it writes (stage 1 waited for every Cage on
+ * show, and named any left with no form: a line of 330 characters for a Cage 250 mm away, the final review of 20
+ * December). `isSDF`: sdf.ts's, handed in (sdf.ts asks this file what is hidden). */
+export function cagesTakingPart(written: readonly Mesh[], objects: Mesh[], isSDF: (mesh: Mesh) => boolean): Mesh[] {
+  const among = new Set(written.filter(isCage));
+  const cutters = objects.filter(object => isCage(object) && !among.has(object) && !eyeClosed(object, objects));
+  if (!cutters.length || !written.length) return [...among];
+  const models = objects.filter(isSDF), held = sdfAssemblies(models, objects), paths = sdfScopeGroups(models, objects);
+  return [...among, ...cutters.filter(cage => {
+    const assembly = held.get(cage)?.[0];
+    if (!assembly && !isSDFOperator(cage)) return false;
+    return written.some(shape => assembly ? sdfAssemblyReaches(assembly.scope, paths.get(shape)) : sdfScopeReaches(paths.get(cage), paths.get(shape)));
+  })];
 }
 
 /** A Cage on show with no form to show (cage-volumes.ts): 'coming' while its form is still being made (or is to be
@@ -75,9 +98,12 @@ export function formsComingSaid(cages: readonly Mesh[]): string {
   return [coming.length ? `${formsOf(coming)} ${coming.length === 1 ? 'is' : 'are'} still being made` : '',
     troubled.length ? `the cage helper could not make ${formsOf(troubled)} just now` : ''].filter(Boolean).join(', and ');
 }
-/** The forms of `some` Cages, by name: "Cage 1's form", "the forms of Cage 1 and Cage 2". */
-const formsOf = (some: readonly Mesh[]) => some.length === 1 ? `${some[0].name}'s form`
-  : `the forms of ${some.slice(0, -1).map(cage => cage.name).join(', ')} and ${some.at(-1)!.name}`;
+/** Names, two at most, then how many more (as Bake SDF lists what it bakes): "Cage 1", "Cage 1 and Cage 2", "Cage 1
+ * and 2 more". A line that named every Cage ran past what the footer shows (about 190 characters). */
+const namesOf = (names: readonly string[]) => names.length <= 2 ? names.join(' and ') : `${names[0]} and ${names.length - 1} more`;
+/** The forms of `some` Cages, by name: "Cage 1's form", "the forms of Cage 1 and Cage 2", "the forms of Cage 1 and 2
+ * more". */
+const formsOf = (some: readonly Mesh[]) => some.length === 1 ? `${some[0].name}'s form` : `the forms of ${namesOf(some.map(cage => cage.name))}`;
 
 /** What an export says while it waits for the Cages' forms (cagesComing's Cages, or `cages`): those whose own grids are
  * still to come (cage-volumes.ts cageAwaited), by name, "Cage 1's form", "the forms of Cage 1 and Cage 2"; '' where
@@ -85,6 +111,22 @@ const formsOf = (some: readonly Mesh[]) => some.length === 1 ? `${some[0].name}'
 export function formsAwaited(objects: Mesh[], cages: readonly Mesh[] = objects.filter(object => isCage(object) && !eyeClosed(object, objects))): string {
   const awaited = cages.filter(cageAwaited);
   return awaited.length ? formsOf(awaited) : '';
+}
+/** What Shell and Matrix say where none of `shapes`, those that would make a form, is on show and some are Cages with no
+ * form (cageFormless: on show, no eye closed over them): those still being made, by name (formsComingSaid), and when to
+ * try `again`, if given ("Cage 1's form is still being made (Shell again in a moment)"); or else those whose forms could
+ * not be made ("Cage 1's form could not be made, and a shape with no form takes no part"). Never that such a Cage is
+ * hidden: both said so, and to show it, as isObjectHidden counts it until its grid has come. Then, where one at least of
+ * `among` (by default `shapes`) is hidden by its eye, `hidden`, what the caller says of those ("...; the other SDF
+ * shapes are hidden (show them, or select them)"): with the Cage's words alone, a hidden Ball went unsaid, and the Shell
+ * made once the Cage came held the Cage alone, unexplained (the review of item E, 20 December). '' where there is no
+ * such Cage. */
+export function formlessSaid(shapes: readonly Mesh[], objects: Mesh[], again = '', hidden = '', among: readonly Mesh[] = shapes): string {
+  const coming = shapes.filter(shape => cageFormless(shape, objects) === 'coming');
+  const failed = coming.length ? [] : shapes.filter(shape => cageFormless(shape, objects) === 'failed');
+  const said = coming.length ? `${formsComingSaid(coming)}${again ? ` (${again} ${formsComingWhen(coming)})` : ''}`
+    : failed.length ? `${formsOf(failed)} could not be made, and a shape with no form takes no part` : '';
+  return said && hidden && among.some(shape => eyeClosed(shape, objects)) ? `${said}; ${hidden}` : said;
 }
 /** When to try again after formsComingSaid: "in a moment" while each form is only being made; "later" once the cage
  * helper could not make one, which is asked for again after a wait (a second at first, up to a minute) and may not come
@@ -95,7 +137,7 @@ export function formsComingWhen(cages: readonly Mesh[]): string {
 
 /** cagesComing's wait, which Escape stops (main-arrange.ts, by main-bake.ts cancelBake): `job` stands for it while it
  * lasts. Stopped, it fails as a stopped export or bake fails (an AbortError), and what waited does nothing more. */
-export async function cagesAwaited(coming: Promise<string[]>, job: { stop?: () => void }): Promise<string[]> {
+export async function cagesAwaited(coming: Promise<CageLeftOut[]>, job: { stop?: () => void }): Promise<CageLeftOut[]> {
   try {
     return await Promise.race([coming, new Promise<never>((_resolve, reject) => {
       job.stop = () => reject(Object.assign(new Error('Stopped while the Cages\' forms were being made'), { name: 'AbortError' }));
@@ -103,12 +145,14 @@ export async function cagesAwaited(coming: Promise<string[]>, job: { stop?: () =
   } finally { job.stop = undefined; }
 }
 
-/** What an export says of the Cages it left out (`reasons`, cagesComing's, one for each): nothing where none was. */
-export function cagesLeftOut(reasons: readonly string[]): string {
-  if (!reasons.length) return '';
-  const why = [...new Set(reasons)].join(' ');
-  return reasons.length === 1 ? `A Cage was left out: its form could not be made (${why})`
-    : `${reasons.length} Cages were left out: their forms could not be made (${why})`;
+/** What an export says of the Cages it left out (`left`, cagesComing's): each by its name, two at most, then how many
+ * more, and why, each reason once: "Cage 1 was left out: its form could not be made (why)", "Cage 1 and Cage 1 · other
+ * side were left out: their forms could not be made (why)". Nothing where none was. */
+export function cagesLeftOut(left: readonly CageLeftOut[]): string {
+  if (!left.length) return '';
+  const why = [...new Set(left.map(({ reason }) => reason))].join(' ');
+  return left.length === 1 ? `${left[0].name} was left out: its form could not be made (${why})`
+    : `${namesOf(left.map(({ name }) => name))} were left out: their forms could not be made (${why})`;
 }
 
 function setHidden(object: Mesh, hidden: boolean): boolean {

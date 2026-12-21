@@ -171,6 +171,8 @@ test('a Cage shown finer than it exports is told so under Detail, before it is e
 // main.ts's put back of a level that could not be made, run on its own: taken back as if never chosen while the choice is
 // the last step, otherwise an edit of its own; said under Detail.
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+const { lazyCageGridMaker, cageTroubled } = await load('cage-volumes');
+const { cageFetchFailed, cageTeller } = await load('cage-fetch');
 function putBackOf(state, said) {
   const from = '  const putCageDetailBack: CageDetailPutBack = (', to = '  const finest = ';
   const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
@@ -273,18 +275,25 @@ test('a Cage whose form could not be made keeps its Detail list free, says why, 
 // drawn again, and the Options panel synced, so that a Detail list waiting for that grid answers as it comes, with
 // nothing else to sync the panel (in the page, where the scene's mesh did not change, the list waited until a row was
 // pressed); but not while a gesture is under way, when what comes is a drag's preview, for which the list waits on.
+// `wired`, if given, is told what else main.ts hands setCageGridMaker (the grid maker, and what puts a level back) and
+// what the cage helper's client is made with: the Cage's code is imported when the first grid is asked for (the lazy
+// grid maker, cage-volumes.ts), here a stand-in for its module that records the arguments of each client it makes.
 //
 // Seen failing before the change (the list still waiting once the form came). And on wrong cures: the panel synced
 // for every grid, a drag's previews too; and the Inspector synced instead of the Options panel.
-function toldOf(state, gesture, objectOptions) {
+function toldOf(state, gesture, objectOptions, wired = {}) {
   const from = '  const finest = ', to = '  // (Esper is millimetres:';
   const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
   assert.ok(start >= 0 && end > start);
-  const js = ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const js = ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+    .replace(/\bimport\(/g, 'importModule(');
   let told;
-  const scope = { CAGE_DETAIL_LEVELS, objects: state.objects, isCage, cageDetailOf, bytes: undefined, createCageClient: () => undefined,
-    setCageGridMaker: (client, onChange) => { told = onChange; }, putCageDetailBack() {}, report() {}, modifiers: { update() {} }, invalidate() {},
-    hasActiveGesture: gesture, objectOptions, inspector: { sync() {} } };
+  wired.clients = [];
+  const scope = { CAGE_DETAIL_LEVELS, objects: state.objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageFetchFailed, cageTeller, cageTroubled,
+    importModule: async specifier => ({ createCageClient: (...given) => { wired.clients.push({ specifier, given }); return { build: async (model, pixel, ask) => built({ factor: ask?.factor ?? 1 }) }; } }),
+    setCageGridMaker: (maker, onChange, back) => { told = onChange; Object.assign(wired, { maker, back }); }, putCageDetailBack() {}, report() {}, modifiers: { update() {} },
+    invalidate() {}, hasActiveGesture: gesture, objectOptions, inspector: { sync() {} } };
+  wired.putBack = scope.putCageDetailBack;
   new Function(...Object.keys(scope), js)(...Object.values(scope));
   assert.equal(typeof told, 'function');
   return told;
@@ -323,6 +332,29 @@ test('the Detail list answers as a Cage\'s grid comes, as the page is told of it
       'still waiting once the drag\'s settle came');
     assert.equal(waiting.length, 0);
   } finally { page.restore(); }
+});
+
+// main.ts makes the cage helper's client when the Cage's code comes, as the first grid is asked for (the lazy grid
+// maker), and gives it, after the geometry module's bytes, whether a helper grown too large may be replaced by a fresh
+// one: not while a Cage is at Extra fine, whose next grid would grow it again (cage-requests.ts). And it hands
+// setCageGridMaker what puts back a level that could not be made. Run as main.ts wires it. Seen failing on a copy of
+// the merge of the lazy Cage code whose client was made without that third argument (where the tests before it, whose
+// stand-in read no arguments, pass), and on one that did not hand on the put back.
+test('the cage helper\'s client, made as the Cage\'s code comes, is told whether a helper grown too large may be replaced', async () => {
+  clearCageGrids();
+  const box = cage('Cage 1'), state = { objects: [box] }, wired = {};
+  toldOf(state, () => false, { sync() {} }, wired);
+  assert.equal(wired.back, wired.putBack, 'what puts a level back not handed to setCageGridMaker');
+  assert.equal(wired.clients.length, 0, 'the client made before a grid was asked for');
+  await wired.maker.build(structuredClone(box.userData.cage), 0, { factor: 1 });
+  assert.deepEqual(wired.clients.map(({ specifier, given }) => [specifier, given.length]), [['./cage-client', 3]], 'the client made otherwise');
+  const fresh = wired.clients[0].given[2];
+  assert.equal(typeof fresh, 'function', 'not told whether a helper grown too large may be replaced');
+  assert.equal(fresh(), true, 'no fresh helper with no Cage at Extra fine');
+  setCageDetail(state.objects[0], 'extra-fine');
+  assert.equal(fresh(), false, 'a fresh helper while a Cage is at Extra fine');
+  setCageDetail(state.objects[0], 'fine');
+  assert.equal(fresh(), true, 'no fresh helper with the Cage at Fine');
 });
 
 test('Bake SDF holds a Cage\'s grid step at its scale, and lowers the bake for it by name where the form is too large', async () => {

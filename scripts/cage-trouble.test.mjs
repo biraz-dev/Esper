@@ -10,7 +10,7 @@ import { load } from './load-typescript.mjs';
 // network down a moment), or the helper stopped. That is no fault of the cage's, so it is not kept: the helper is
 // put away, the next grid asked for starts another, and a Cage looked at again asks again, after a wait that
 // doubles each time (1 s, 2 s, and so on, to a minute) so that a page drawn sixty times a second does not start
-// sixty helpers. An export does not wait: it asks at once, and says which Cages it left out, and why.
+// sixty helpers. An export does not wait: it asks at once, and says which Cages it left out, by name, and why.
 //
 // Seen failing before the change: the helper's trouble was kept as the cage's for the session (asked once, never
 // again), the helper whose engine never started stayed and refused every grid after, and an export said nothing
@@ -28,7 +28,7 @@ const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown } = await load
 const { cagesComing, cagesLeftOut } = await load('object-visibility');
 
 const material = new THREE.MeshMatcapMaterial();
-const cage = (form = 'box') => newCageMesh(cageForm(form), material, 'white');
+const cage = (form = 'box', name = 'Cage 1') => Object.assign(newCageMesh(cageForm(form), material, 'white'), { name });
 /** Trouble in the helper, as the page's side of it marks it (cage-requests.ts). */
 const trouble = message => Object.assign(new Error(message), { name: 'CageHelperTrouble' });
 const isTrouble = error => error instanceof Error && error.name === 'CageHelperTrouble';
@@ -68,7 +68,7 @@ test('a Cage whose helper was in trouble asks again after a wait that doubles, a
     clock.now += 2; await look();
     assert.equal(asked, 3);
     // An export asks at once, whatever the wait, and says why the Cage was left out.
-    assert.deepEqual(await cagesSettled(objects), ['The cage engine could not be fetched (503).']);
+    assert.deepEqual(await cagesSettled(objects), [{ name: 'Cage 1', reason: 'The cage engine could not be fetched (503).' }]);
     assert.equal(asked, 4, 'the export waited out the back-off');
     // Mended: the next asking makes it, and it takes part.
     failing = false;
@@ -87,23 +87,26 @@ test('a cage the engine refuses is refused for good, asked once', async () => {
     const first = cage(), objects = [first];
     cageShown(first); await settled();
     clock.now += 600_000; cageShown(first); await settled();
-    assert.deepEqual(await cagesSettled(objects), ['This cell would fold over.']);
+    assert.deepEqual(await cagesSettled(objects), [{ name: 'Cage 1', reason: 'This cell would fold over.' }]);
     assert.equal(asked, 1, 'asked again');
     assert.deepEqual(told, [['This cell would fold over.', undefined]]);
   });
 });
 
-test('an export names the Cages it left out, one reason for each, and why', async () => {
+// (Since stage 1c each Cage left out is named, two at most and then how many more, each reason once: "2 Cages were left
+// out" named none. scripts/cage-taking-part.test.mjs has an export's own line.)
+test('an export names the Cages it left out, each by its name, and why', async () => {
   clearCageGrids();
   setCageGridMaker({ build: model => { if (model.verts.length > 20) throw new Error('This cell would fold over.'); return built(); } });
   // Two copies of the Curled tentacle (its record twice), refused; a Rounded box made.
-  const curl = cage('curl'), copy = newCageMesh(structuredClone(curl.userData.cage), material, 'white'), box = cage('box');
+  const curl = cage('curl', 'Tentacle'), copy = Object.assign(newCageMesh(structuredClone(curl.userData.cage), material, 'white'), { name: 'Tentacle 2' }), box = cage('box', 'Box');
   assert.ok(curl.userData.cage.verts.length > 20 && box.userData.cage.verts.length <= 20);
-  const reasons = await cagesComing([curl, box, copy]);
-  assert.deepEqual(reasons, ['This cell would fold over.', 'This cell would fold over.']);
-  assert.equal(cagesLeftOut(reasons), '2 Cages were left out: their forms could not be made (This cell would fold over.)');
-  assert.equal(cagesLeftOut(['A.', 'B.', 'A.']), '3 Cages were left out: their forms could not be made (A. B.)');
-  assert.equal(cagesLeftOut(['This cell would fold over.']), 'A Cage was left out: its form could not be made (This cell would fold over.)');
+  const left = await cagesComing([curl, box, copy]);
+  assert.equal(left.map(({ name, reason }) => `${name}: ${reason}`).join(' / '), 'Tentacle: This cell would fold over. / Tentacle 2: This cell would fold over.');
+  assert.equal(cagesLeftOut(left), 'Tentacle and Tentacle 2 were left out: their forms could not be made (This cell would fold over.)');
+  const three = [['Cage 1', 'A.'], ['Cage 2', 'B.'], ['Cage 3', 'A.']].map(([name, reason]) => ({ name, reason }));
+  assert.equal(cagesLeftOut(three), 'Cage 1 and 2 more were left out: their forms could not be made (A. B.)');
+  assert.equal(cagesLeftOut(three.slice(0, 1)), 'Cage 1 was left out: its form could not be made (A.)');
   assert.equal(cagesLeftOut([]), '');
 });
 

@@ -9,7 +9,7 @@ import { markRepairedGeometry } from './mesh-repair-source';
 import { isLocator } from './locator';
 import { sourceGeometry, createModifiers } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { closingAgain, exportObjects, exportSDFSources, finerExportNote, meshExportSDFs, slicedExport, slicedExportNote, slicedSolidCount, type SlicedExport } from './export-selection';
+import { closingAgain, exportCages, exportObjects, exportSDFSources, finerExportNote, meshExportSDFs, slicedExport, slicedExportNote, slicedSolidCount, type SlicedExport } from './export-selection';
 import { setWireDisplay } from './wire-display';
 import { type SDFMeshing, isSDF, meshSDFAsync } from './sdf';
 import { MAX_VOLUME_MEMORY_MB, type VolumeMetrics } from './volume-types';
@@ -283,16 +283,17 @@ export function createFiles(deps: FilesDeps) {
     work.exporting = true; setSceneBusy(true);
     let leftOut = '';
     try {
-      // (Cages' grids still coming are waited for, the scene held: they take part once they have come. Those that
-      // could not be made are left out, and said, whether the file is written or not. Escape stops the wait as it
-      // stops the export, and nothing is downloaded: a job stands for the wait, main-arrange.ts.)
-      const coming = cagesComing(objects);
+      // (The grids still coming of the Cages that go into the file are waited for, the scene held: they take part once
+      // they have come. Those that could not be made are left out, and said, by name, whether the file is written or
+      // not. Not a Cage that has no part in the file: export-selection.ts exportCages. Escape stops the wait as it stops
+      // the export, and nothing is downloaded: a job stands for the wait, main-arrange.ts.)
+      const cages = exportCages(getSelected(), objects), coming = cagesComing(objects, cages);
       if (coming) {
         const job: BakeJob = { cancelled: false, panel: false };
         work.baking ??= job;
         // (While a form is still to come, the footer says so, and that Escape stops it: it said nothing, so nobody was
         // told. Then it says what it said before, as an export with no Cage does until the file is written.)
-        const awaited = formsAwaited(objects), before = status.textContent;
+        const awaited = formsAwaited(objects, cages), before = status.textContent;
         if (awaited) status.textContent = `Export STL · Waiting for ${awaited} · Escape cancels`;
         try { leftOut = cagesLeftOut(await cagesAwaited(coming, job)); } finally {
           if (work.baking === job) work.baking = null;

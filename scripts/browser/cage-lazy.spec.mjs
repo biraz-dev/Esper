@@ -1,0 +1,170 @@
+import { readFile, stat } from 'node:fs/promises';
+import { test as base, expect } from '@playwright/test';
+import { asFirstOpened } from '../../playwright.config.mjs';
+import { clickControl, closeWorkspaceSheets } from './workspace-actions.mjs';
+
+// The Cage's code (the cage helper: src/cage-client.ts, with its worker and where the engine's builds are) is fetched
+// when a Cage first asks for its grid, not as the page opens (docs/cage-in-esper.md, stage 1c; the rule itself is held
+// in Node by scripts/cage-lazy.test.mjs). Here, in the page as built: nothing of it fetched at start; a Cage added,
+// opened with a project or imported from the cage lab fetches it then, once, and is drawn; an export asked for while
+// it is still coming waits for it; pasted, sliced, deleted and brought back by Undo and Redo, a Cage is drawn with the
+// code already there; a fetch that fails asks for a reload, and that is taken back once the code comes after all; and
+// Esper as one file carries Cages, with the SIMD build of the engine alone. Drawn on the GPU, as the page is first
+// opened (the tests otherwise draw meshes), on a small view (cage-display.spec.mjs).
+const test = base.extend({
+  page: async ({ page }, use) => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await use(page);
+    expect(errors, 'no errors in the page').toEqual([]);
+  },
+});
+test.use({ storageState: asFirstOpened, viewport: { width: 1024, height: 768 }, deviceScaleFactor: .25 });
+
+const canvas = page => page.locator('#viewport > canvas');
+const drawn = page => page.locator('#viewport').getAttribute('data-gpu-preview');
+// (Rows of Cages, by the kind their icon names: a copy is named afresh.)
+const cages = page => page.locator('#object-list button[data-object-id]').filter({ has: page.locator('.object-kind[title^="Cage"]') });
+async function idle(page) {
+  await expect(page.locator('#viewport')).toHaveAttribute('data-sdf-busy', 'false', { timeout: 120_000 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+async function key(page, shortcut) { await closeWorkspaceSheets(page); await canvas(page).focus(); await page.keyboard.press(shortcut); await idle(page); }
+async function start(page, url = './') {
+  await page.goto(url); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
+  if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
+  await closeWorkspaceSheets(page);
+  // (Anything fetched a moment after the page has settled counts as fetched at start.)
+  await page.waitForTimeout(500);
+}
+/** The Cage's files the page asks for, by name without their content's mark: the helper's script, the engine's builds. */
+function fetched(page) {
+  const seen = [];
+  page.on('request', request => {
+    const name = new URL(request.url()).pathname.split('/').pop();
+    if (/^cage-/.test(name)) seen.push(name.replace(/-[A-Za-z0-9_-]{8}\.(js|wasm)$/, '.$1'));
+  });
+  return seen;
+}
+/** Every line the page says, from now on. */
+async function lines(page) {
+  await page.evaluate(() => {
+    window.esperLines = [];
+    new MutationObserver(() => window.esperLines.push(document.querySelector('#status').textContent))
+      .observe(document.querySelector('#status'), { childList: true, characterData: true, subtree: true });
+  });
+  return () => page.evaluate(() => window.esperLines);
+}
+const ADDED = ['cage-client.js', 'cage.wasm'];
+
+test('a Cage added after start-up fetches the Cage\'s code then, once, and an export asked for meanwhile waits for it; pasted, sliced, deleted and brought back, it is drawn with that code', async ({ page }) => {
+  test.setTimeout(240_000);
+  const seen = fetched(page);
+  // (The helper's script held back a moment, as on a slow connection.)
+  await page.route('**/assets/cage-client-*.js', async route => { await new Promise(resolve => setTimeout(resolve, 1500)); await route.continue(); });
+  await start(page);
+  expect(seen, 'fetched as the page opened').toEqual([]);
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  await clickControl(page, '[data-add-cage="box"]');
+  // Export STL at once, the Cage's code still coming: the export waits for it and for the form, and writes the Cage.
+  const saving = page.waitForEvent('download'); await clickControl(page, '#export-stl');
+  const stl = await readFile(await (await saving).path());
+  expect(stl.readUInt32LE(80), 'triangles written: the Cage, not left out').toBeGreaterThan(1000);
+  await expect.poll(() => drawn(page), { timeout: 120_000, message: 'the Cage drawn' }).toBe('1');
+  expect(seen).toEqual(ADDED);
+  // Copied and pasted: two Cages, drawn.
+  await key(page, 'Control+c'); await key(page, 'Control+v');
+  await expect(cages(page)).toHaveCount(2);
+  await expect.poll(() => drawn(page), { timeout: 120_000 }).not.toBe('0');
+  await key(page, 'Control+z');
+  await expect(cages(page)).toHaveCount(1);
+  // Sliced by a line down its middle: two pieces, drawn.
+  await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click'); await key(page, 'f');
+  const rect = await canvas(page).boundingBox(), x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+  await clickControl(page, '#screen-cut-slice'); await expect(page.locator('#screen-cut-slice')).toHaveAttribute('aria-pressed', 'true');
+  await clickControl(page, '#screen-cut');
+  await page.mouse.move(x + 5, y - 300); await page.mouse.down(); await page.mouse.move(x + 5, y + 300, { steps: 6 }); await page.mouse.up(); await idle(page);
+  await expect(page.locator('#status')).toContainText('is two pieces now');
+  await expect(cages(page)).toHaveCount(2);
+  await expect.poll(() => drawn(page), { timeout: 120_000 }).not.toBe('0');
+  // Everything deleted, then brought back by Undo; gone again by Redo, back by Undo.
+  await key(page, 'Escape'); await key(page, 'Control+a'); await key(page, 'Delete');
+  await expect.poll(() => drawn(page)).toBe('0');
+  await key(page, 'Control+z');
+  await expect(cages(page)).toHaveCount(2);
+  await expect.poll(() => drawn(page), { timeout: 120_000 }).not.toBe('0');
+  await key(page, 'Control+Shift+z');
+  await expect.poll(() => drawn(page)).toBe('0');
+  await key(page, 'Control+z');
+  await expect.poll(() => drawn(page), { timeout: 120_000 }).not.toBe('0');
+  expect(seen, 'fetched again').toEqual(ADDED);
+});
+
+test('a Cage opened with a project, or imported from the cage lab, fetches the Cage\'s code then, once', async ({ page, context }) => {
+  test.setTimeout(240_000);
+  // A project with a Cage, saved by the page.
+  await start(page);
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  await clickControl(page, '[data-add-cage="box"]');
+  await expect.poll(() => drawn(page), { timeout: 120_000 }).toBe('1');
+  const saving = page.waitForEvent('download'); await clickControl(page, '#save-project');
+  const saved = await readFile(await (await saving).path());
+  await page.close();
+  // Opened in a page of its own.
+  const errors = [], watched = made => { made.on('pageerror', error => errors.push(error.message)); return made; };
+  const opening = watched(await context.newPage()), seen = fetched(opening);
+  await start(opening);
+  expect(seen, 'fetched as the page opened').toEqual([]);
+  await opening.locator('#project-file').setInputFiles({ name: 'with a cage.esper', mimeType: 'application/json', buffer: saved });
+  await expect(opening.locator('#status')).toContainText('Opened with a cage.esper', { timeout: 120_000 });
+  await expect(cages(opening)).toHaveCount(1);
+  await expect.poll(() => drawn(opening), { timeout: 120_000, message: 'the Cage drawn' }).toBe('1');
+  expect(seen).toEqual(ADDED);
+  await opening.close();
+  // A cage from the cage lab, imported in a page of its own.
+  const importing = watched(await context.newPage()), imported = fetched(importing);
+  await start(importing);
+  await key(importing, 'Control+a'); await key(importing, 'Delete');
+  expect(imported, 'fetched as the page opened').toEqual([]);
+  const lab = await readFile(new URL('../../cage/examples/twin-horns.esper', import.meta.url));
+  await importing.locator('#stl-file').setInputFiles({ name: 'twin-horns.esper', mimeType: 'application/json', buffer: lab });
+  await expect.poll(() => drawn(importing), { timeout: 120_000, message: 'the imported Cage drawn' }).toBe('1');
+  expect(imported).toEqual(ADDED);
+  expect(errors, 'no errors in the pages').toEqual([]);
+});
+
+test('where the Cage\'s code could not be fetched (Esper updated since the page opened), the page asks for a reload, and takes that back once it comes after all', async ({ page }) => {
+  test.setTimeout(180_000);
+  const seen = fetched(page);
+  let asked = 0;
+  await page.route('**/assets/cage-client-*.js', route => asked++ === 0 ? route.fulfill({ status: 404, body: '' }) : route.continue());
+  await start(page);
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  const said = await lines(page);
+  await clickControl(page, '[data-add-cage="box"]');
+  await expect(page.locator('#status')).toHaveText('Cage · Esper was updated since this page opened: reload the page to make Cages.');
+  expect(await drawn(page)).toBe('0');
+  // Looked at again once the helper's first wait (a second) has passed: fetched again, and come.
+  await page.waitForTimeout(1_200); await key(page, 'f');
+  await expect.poll(() => drawn(page), { timeout: 120_000, message: 'the Cage drawn' }).toBe('1');
+  await expect(page.locator('#status')).toHaveText('Cage · The cage helper made its form after all, and it takes part.');
+  expect(seen).toEqual(['cage-client.js', 'cage-client.js', 'cage.wasm']);
+  // (Never said as a page that could not start: src/index.html.in hears a file that could not load as the page opens.)
+  expect((await said()).filter(line => /Unable to start|Something went wrong/.test(line))).toEqual([]);
+});
+
+test('Esper as one file carries Cages, with the SIMD build of the engine alone, and fetches nothing for them', async ({ page }) => {
+  test.setTimeout(180_000);
+  const assets = [];
+  page.on('request', request => { if (/^https?:/.test(request.url()) && new URL(request.url()).pathname.includes('/assets/')) assets.push(request.url()); });
+  // (About 8.4 MB, the owner's answer of 20 December; with the plain build too it was 10.7. Read from the file the
+  // server sends: the browser does not keep a body that large for a test to read.)
+  expect((await stat(new URL('../../dist/esper-preview.html', import.meta.url))).size).toBeLessThan(9_000_000);
+  await page.goto('./esper-preview.html');
+  await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
+  if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  await clickControl(page, '[data-add-cage="box"]');
+  await expect.poll(() => drawn(page), { timeout: 120_000, message: 'the Cage drawn' }).toBe('1');
+  expect(assets, 'fetched from the site\'s files').toEqual([]);
+});

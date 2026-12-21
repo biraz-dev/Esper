@@ -76,7 +76,7 @@ export type CageDetailPutBack = (back: { mesh: Mesh; from: CageDetailId; to: Cag
  * box's 18.2 MiB grids were kept, and ten are now. */
 const LIMIT = 256 * 1024 * 1024;
 const entries = new Map<string, Entry>(), keys = new WeakMap<object, string>(), last = new WeakMap<Mesh, CageShown>();
-let clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean) => void = () => {};
+let clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean, preview?: boolean) => void = () => {};
 let putBack: CageDetailPutBack = () => {};
 
 /** A Cage's last drag, or the one under way, as Stats is told of it: the new forms drawn while the form on screen was
@@ -95,9 +95,10 @@ const figures = new Map<string, { samples?: number; ms?: number; factor?: number
 let draggedLast: string | undefined, helperMemory: CageBuilt['memory'] | undefined;
 
 /** Where Cages' grids are made from now on (none: nowhere), and what is told when one comes, or could not be made:
- * why, and whether it is to be asked for again (`again`: the helper was in trouble, not the cage); and what puts back a
- * level chosen in the Inspector that could not be made (`back`). */
-export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (failure?: string, again?: boolean) => void = () => {},
+ * why, and whether it is to be asked for again (`again`: the helper was in trouble, not the cage). `preview`: what came
+ * is a drag's preview, shown while the points are dragged, not a grid made for good. And what puts back a level
+ * chosen in the Inspector that could not be made (`back`). */
+export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (failure?: string, again?: boolean, preview?: boolean) => void = () => {},
   back: CageDetailPutBack = () => {}) {
   maker = next; told = onChange; putBack = back; helperMemory = undefined;
 }
@@ -116,6 +117,20 @@ const inTrouble = (error: unknown) => error instanceof Error && error.name === C
 export const CAGE_OVERTAKEN = 'CageOvertaken';
 export const cageOvertaken = (): Error => Object.assign(new Error('A newer pose of this Cage came first.'), { name: CAGE_OVERTAKEN });
 const overtaken = (error: unknown) => error instanceof Error && error.name === CAGE_OVERTAKEN;
+
+/** What makes Cages' grids, itself made by `load` when the first grid is asked for: the Cage's code is fetched then, not
+ * as the page opens (main.ts; docs/cage-in-esper.md, stage 1c). Until it has come, a Cage is still being made, as
+ * while the helper makes its grid, and waited for alike; two Cages asking at once share the one fetch. Could it not be
+ * made (its code not fetched: Esper updated since the page opened, say), that is the helper's trouble, said as
+ * `words(error)`, and not kept: the grid is asked for again after the wait such trouble earns (`requested`), and `load`
+ * is tried again. A grid the maker itself refuses stays the cage's refusal, as without the wait for the code. */
+export function lazyCageGridMaker(load: () => Promise<CageGridMaker>, words: (error: unknown) => string): CageGridMaker {
+  let made: Promise<CageGridMaker> | undefined;
+  return {
+    build: (...asked) => (made ??= load().catch(error => { made = undefined; throw cageHelperTrouble(words(error)); }))
+      .then(maker => maker.build(...asked)),
+  };
+}
 /** The first wait before a Cage whose helper was in trouble asks again, and the longest, in milliseconds. */
 const FIRST_WAIT = 1000, LONGEST_WAIT = 60_000;
 /** For each key whose grid did not come for the helper's trouble: when it may be asked for again, and the wait. */
@@ -337,7 +352,7 @@ function preview(mesh: Mesh, record: CageRecord, drag: Drag) {
     if (drags.get(mesh) !== drag) { drag.busy = false; return; }
     drag.shown = show(mesh, { key: previewKey(record, level, drag.pixel), built });
     drag.count.helperMs += msOf(built); drag.count.answered++; heard(built);
-    if (onward()) told();
+    if (onward()) told(undefined, false, true);
   // (A pose the engine refuses shows nothing new: the last stays, and the settled grid says why, if it is refused too.
   // Nor will the screen show it, so if the hand has made none since, the form on screen is behind it no longer. A
   // helper in trouble is put away, and what it held with it.)
@@ -468,6 +483,25 @@ export function cageBounds(mesh: Mesh): Box3 {
   return bounds ? new Box3(new Vector3(bounds[0], bounds[1], bounds[2]), new Vector3(bounds[3], bounds[4], bounds[5])) : new Box3();
 }
 
+/** How far past the box of its control points a Cage's surface may reach, as a share of that box's longest side. Over
+ * the eleven cages and the 300 random poses of the census, the furthest was 10.8% at the fineness Cages are built at
+ * today, and 11.3% built twice as fine (docs/cage-in-esper.md, stage 1c; scripts/cage-guess-box.test.mjs holds the
+ * surfaces to it). Too wide only stops a cut that could have gone ahead; too narrow would let one through unseen. */
+export const CAGE_GUESS_MARGIN = 0.25;
+
+/** A Cage's extent in its own frame, in millimetres, known before its grid has come: the box of its control points,
+ * grown on every side by CAGE_GUESS_MARGIN of its longest side, which holds the surface its grid gives (cageBounds).
+ * What a cut reaches of a Cage still being made is judged by it (main-tools.ts), and what a bake's fillet with it may
+ * grow to (main-bake.ts): a cut or a fillet that does not reach it cannot reach the Cage once it comes. Empty for an
+ * object that is no Cage, or one with no points. */
+export function cageGuessBounds(mesh: Mesh): Box3 {
+  const bounds = new Box3(), point = new Vector3();
+  for (const [x, y, z] of recordOf(mesh)?.verts ?? []) bounds.expandByPoint(point.set(x, y, z).multiplyScalar(CAGE_MM_PER_UNIT));
+  if (bounds.isEmpty()) return bounds;
+  const size = bounds.getSize(point);
+  return bounds.expandByScalar(CAGE_GUESS_MARGIN * Math.max(size.x, size.y, size.z));
+}
+
 /** How far below its own origin a Cage reaches, in millimetres (in its own frame, before its scale): its surface's
  * lowest once its grid has come; until then its points' lowest, near that and not above it. (Draw on surface, Base.) */
 export function cageBottom(mesh: Mesh): number {
@@ -505,22 +539,28 @@ export function cageReport() {
   };
 }
 
+/** A Cage an export or bake left out: its name, and why its form could not be made. */
+export type CageLeftOut = { name: string; reason: string };
+
 /** Every Cage among `meshes` with its own grid, at its own level, as an export needs them: those coming waited for,
- * those not asked for asked for (a grid a Cage still shows taken as it is, not made again). One whose grid could not be
- * made takes no part, as a hidden shape takes none: why is returned. */
-export async function cagesSettled(meshes: readonly Mesh[]): Promise<string[]> {
-  // (Each record once at each level, as each record was once before Cages had a Detail: copies of a Cage, each with a
-  // record of its own, are each named where they are left out.)
-  const wanted: [CageRecord, CageDetailLevel][] = [];
-  for (const mesh of meshes) {
-    const record = recordOf(mesh);
-    if (!record) continue;
-    const level = levelOf(mesh);
-    keptAgain(mesh, cageGridKey(record, level));
-    if (!wanted.some(([other, at]) => other === record && at === level)) wanted.push([record, level]);
+ * those not asked for asked for (a grid a Cage still shows taken as it is, not made again), each grid once (the copies
+ * of a Cage, and the pieces of a sliced one, share their record's at a level: cageGridKey). One whose grid could not be
+ * made takes no part, as a hidden shape takes none: each such Cage is answered for, by its name, with why (its pieces
+ * each once, though built once). */
+export async function cagesSettled(meshes: readonly Mesh[]): Promise<CageLeftOut[]> {
+  const cages = [...new Set(meshes)].filter(mesh => recordOf(mesh)), answers = new Map<string, Promise<string | undefined>>();
+  const keyOf = (mesh: Mesh) => cageGridKey(recordOf(mesh)!, levelOf(mesh));
+  for (const mesh of cages) {
+    const record = recordOf(mesh)!, level = levelOf(mesh), key = keyOf(mesh);
+    keptAgain(mesh, key);
+    // (A Cage's settle dropped for a newer pose of it is asked for again: an export's own, asked for no Cage, never is.)
+    if (!answers.has(key)) answers.set(key, requested(record, level).catch(error => overtaken(error) ? requested(record, level) : Promise.reject(error))
+      .then(() => undefined, error => reason(error)));
   }
-  // (A Cage's settle dropped for a newer pose of it is asked for again: an export's own, asked for no Cage, never is.)
-  const settled = await Promise.allSettled(wanted.map(([record, level]) =>
-    requested(record, level).catch(error => overtaken(error) ? requested(record, level) : Promise.reject(error))));
-  return settled.flatMap(result => result.status === 'rejected' ? [reason(result.reason)] : []);
+  const left: CageLeftOut[] = [];
+  for (const mesh of cages) {
+    const why = await answers.get(keyOf(mesh));
+    if (why !== undefined) left.push({ name: mesh.name, reason: why });
+  }
+  return left;
 }

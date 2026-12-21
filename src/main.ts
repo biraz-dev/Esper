@@ -85,8 +85,8 @@ import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, set
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
-import { createCageClient } from './cage-client';
-import { cageBounds, cageDrawn, isCagePreviewKey, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
+import { cageBounds, cageDrawn, cageTroubled, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
+import { cageFetchFailed, cageTeller } from './cage-fetch';
 import { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } from './volume-quality';
 import { openedCage } from './cage-file';
 import { cageDetailOf, newCageMesh, setCageDetail, type CageRecord } from './cage-record';
@@ -571,7 +571,13 @@ async function main() {
   // Cages' grids come from the cage helper (cage-client.ts), started when the
   // first Cage asks for its grid: as each comes, the scene is meshed and drawn
   // again with it; one that could not be made is said, and so is trouble in the
-  // helper, after which the Cage tries again (cage-volumes.ts).
+  // helper, after which the Cage tries again (cage-volumes.ts). The Cage's code
+  // (the helper, and where its engine's builds are) is fetched then too, not as
+  // the page opens (docs/cage-in-esper.md, stage 1c): a scene with no
+  // Cage never fetches it. Until it has come the Cage is still being made, and
+  // waited for alike; could it not be fetched, that is the helper's trouble,
+  // said (online, as an update that asks for a reload: cage-fetch.ts), and
+  // taken back if the form comes after all, once no Cage is in that trouble.
   // A level chosen in the Inspector whose grid could not be made is put back (cage-volumes.ts): taken back as if never
   // chosen where the choice is still the last step, otherwise as an edit of its own (or within one under way); and said
   // under Detail. A helper grown too large is replaced while no Cage is at Extra fine (cage-requests.ts).
@@ -588,9 +594,10 @@ async function main() {
     objectOptions?.sayCageDetail([mesh.uuid], cageDetailPutBackSaid(to, from, why));
   };
   const finest = CAGE_DETAIL_LEVELS[CAGE_DETAIL_LEVELS.length - 1].id;
-  setCageGridMaker(createCageClient(bytes, undefined, () => !objects.some(object => isCage(object) && cageDetailOf(object).id === finest)), (failure, again) => {
-    if (failure) report(again ? `Cage · The cage helper could not make its form just now, so it takes no part until it tries again: ${failure}`
-      : `Cage · Its form could not be made, so it takes no part: ${failure}`);
+  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '', () => objects.some(object => isCage(object) && cageTroubled(object)));
+  setCageGridMaker(lazyCageGridMaker(() => import('./cage-client').then(client => client.createCageClient(bytes, undefined, () => !objects.some(object => isCage(object) && cageDetailOf(object).id === finest))),
+    () => cageFetchFailed('The Cage\'s code', navigator.onLine)), (failure, again, preview) => {
+    cageTold(failure, again, preview);
     modifiers.update(); invalidate();
     // (And the Options panel: a Cage's Detail list waits for its grid (cage-detail.ts), which may come with nothing else
     // there changing. Not while a gesture is under way, when what comes is a drag's preview: the list waits on for the

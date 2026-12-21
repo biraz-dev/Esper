@@ -10,8 +10,9 @@ import { createCageRequests } from './cage-requests';
  * another. `fresh`: whether a helper grown too large may be replaced by a fresh one (cage-requests.ts).
  */
 export function createCageClient(geometry: Uint8Array, start: () => Worker = () => new CageWorker(), fresh?: () => boolean) {
-  // (Where the builds are: a data: URL as it is, in a page made into one file.)
-  const absolute = (url: string) => url.startsWith('data:') ? url : new URL(url, location.href).href;
+  // (Where the builds are: a data: URL as it is, in a page made into one file, which has no plain build, so none:
+  // scripts/build-preview.mjs.)
+  const absolute = (url: string) => !url || url.startsWith('data:') ? url : new URL(url, location.href).href;
   return createCageRequests(geometry, start, { simd: absolute(cageSimdUrl), plain: absolute(cagePlainUrl) }, fresh);
 }
 export type CageClient = ReturnType<typeof createCageClient>;
