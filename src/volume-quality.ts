@@ -80,7 +80,10 @@ export function volumeDetailExportNote(lower: readonly number[], upper: readonly
  * Balanced (96, 128 and 192 samples).
  *
  * The owner's choices are each made here, in one place: these levels; the level a new Cage starts at
- * (CAGE_DETAIL_NEW); and the level a Cage is drawn at while its points are dragged (CAGE_DRAG_DETAIL).
+ * (CAGE_DETAIL_NEW); and the level a Cage is drawn at while its points are dragged (CAGE_DRAG_DETAIL). The levels' ids
+ * are also listed where a project is read and checked as it is opened (rust/src/project.rs CAGE_DETAILS): a level
+ * added, renamed or taken away here is changed there too, as a project saved with a level the reader does not know
+ * would not open again (scripts/cage-detail-kept.test.mjs fails until both lists agree).
  */
 export const CAGE_DETAIL_LEVELS = [
   { id: 'balanced', label: 'Balanced', factor: 1 },

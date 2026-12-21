@@ -28,6 +28,7 @@ const { setCageGridMaker, clearCageGrids, cagesSettled } = await load('cage-volu
 const { applyObjectVisibility } = await load('object-visibility');
 const { isCage } = await load('grid-shape');
 const { NEW_SDF, sdfSeed } = await load('sdf');
+const { CAGE_DETAIL_LEVELS } = await load('volume-quality');
 
 const material = () => new THREE.MeshMatcapMaterial();
 const defaults = { activeShading: 'white', defaultWireframe: false, spawnScale: 1 };
@@ -70,6 +71,19 @@ test('a Cage\'s Detail is in its row and its project\'s text, and comes back whe
   assert.equal(differs(encodeProject(sceneOf(reopened)), older), -1);
   // A Detail Esper does not have is refused, as any setting is.
   assert.throws(() => decodeProject(first.replace('"cageDetail":"fine"', '"cageDetail":"finest"')), /Invalid Esper project: cage detail\./);
+});
+
+// The levels Esper offers (volume-quality.ts CAGE_DETAIL_LEVELS) and those a project may hold (rust/src/project.rs
+// CAGE_DETAILS, which checks every project file as it is opened) are one list, kept in two places: a project saved with
+// a level the reader does not know would not open again ('Invalid Esper project: cage detail.'). Seen failing with a
+// level added to Esper's list alone, with one renamed in it alone, and with one added to the reader's list alone.
+test('every level a Cage can have saves and opens as itself, and the project\'s reader knows those levels and no others', () => {
+  const meshes = CAGE_DETAIL_LEVELS.map((level, i) => { const mesh = cage('box', `Cage ${i + 1}`); setCageDetail(mesh, level.id); return mesh; });
+  const opened = decodeProject(encodeProject(sceneOf(meshes))).scene.objects.map(row => restoreSceneObject(row, material()));
+  assert.deepEqual(opened.map(mesh => cageDetailOf(mesh).id), CAGE_DETAIL_LEVELS.map(level => level.id));
+  const rust = readFileSync(new URL('../rust/src/project.rs', import.meta.url), 'utf8');
+  const listed = /const CAGE_DETAILS: \[&str; \d+\] = \[([^\]]*)\];/.exec(rust)?.[1];
+  assert.deepEqual(listed?.split(',').map(id => id.trim().replace(/^"|"$/g, '')).filter(Boolean), CAGE_DETAIL_LEVELS.map(level => level.id));
 });
 
 test('a change of a Cage\'s Detail is one Undo step, Redo brings it back, and Undo of a ball\'s move leaves it be', () => {
