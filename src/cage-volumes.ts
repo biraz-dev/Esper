@@ -3,7 +3,7 @@ import type { CageBuilt } from './cage-build';
 import type { CageModel } from './cage-module';
 import type { CageRecord } from './cage-record';
 import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
-import { CAGE_DETAIL_UNNAMED, CAGE_DRAG_DETAIL, cageDetailLevel, type CageDetailId, type CageDetailLevel } from './volume-quality';
+import { CAGE_DETAIL_UNNAMED, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailOfFactor, type CageDetailId, type CageDetailLevel } from './volume-quality';
 
 // Each Cage's grid on the page (docs/cage-in-esper.md): made by the cage helper
 // from the Cage's record (cage-client.ts, cage-build.ts), and kept under the
@@ -87,9 +87,10 @@ export type CageDragFigures = { forms: number; ms: number; helperMs: number; ans
  * up (`behind`), since when it has been behind now (`owed`, none while it shows the hand's newest pose), and when the
  * last new form was drawn (`to`). */
 type DragCount = Omit<CageDragFigures, 'ms'> & { behind: number; owed?: number; to?: number };
-/** What each Cage showed and did last, for Stats, by its id: the samples of the settled grid it showed last and the
- * helper's milliseconds for that grid, and its last drag. Those of the FIGURES_KEPT Cages written to last are kept. */
-const figures = new Map<string, { samples?: number; ms?: number; drag?: DragCount }>(), FIGURES_KEPT = 64;
+/** What each Cage showed and did last, for Stats, by its id: the samples of the settled grid it showed last, the
+ * helper's milliseconds for that grid and the factor of the level it was made at, and its last drag. Those of the
+ * FIGURES_KEPT Cages written to last are kept. */
+const figures = new Map<string, { samples?: number; ms?: number; factor?: number; drag?: DragCount }>(), FIGURES_KEPT = 64;
 /** The id of the Cage dragged last, and the bytes the cage helper's two memories held, as its last grid said. */
 let draggedLast: string | undefined, helperMemory: CageBuilt['memory'] | undefined;
 
@@ -396,7 +397,7 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
     if (change?.to === level.id) changing.delete(mesh);
     if (before?.key === key && before.built === entry.built) return before;
     const kept = figuresOf(mesh);
-    kept.samples = samplesOf(entry.built); kept.ms = msOf(entry.built);
+    kept.samples = samplesOf(entry.built); kept.ms = msOf(entry.built); kept.factor = entry.built.factor;
     return show(mesh, { key, built: entry.built });
   }
   if (drag) {
@@ -479,23 +480,27 @@ export function cageBottom(mesh: Mesh): number {
  * cage helper holds, as its last grid said (none until one has, nor once the helper was in trouble and put away); and
  * of a Cage: the samples of the settled grid it shows (or showed last, while it still shows that grid: its record's
  * grid at its level coming, or its points dragged; none while it shows nothing) and the helper's milliseconds for that
- * grid, its last drag or the one under way, and why its form could not be made. */
+ * grid, the level that grid was made at (`level`: below the Cage's own where it was made coarser for its limits, or
+ * the grid of a level just chosen has not come) and the Cage's own (`chosen`), its last drag or the one under way, and
+ * why its form could not be made. */
 export function cageReport() {
   return {
     draggedLast,
     helperBytes: helperMemory && helperMemory.engine + helperMemory.geometry,
     of(mesh: Mesh) {
-      const entry = own(mesh)?.entry, made = entry?.built, kept = figures.get(mesh.uuid);
+      const entry = own(mesh)?.entry, made = entry?.built, kept = figures.get(mesh.uuid), chosen = levelOf(mesh);
       // (The figures kept are of the settled grid it showed last: said only while it still shows that grid, its points
       // dragged or its record's own grid coming, or, made afresh by an Undo or an opened project, while that grid stands
       // in for its own (standIn). One whose own grid could not be made takes no part, nor does one made afresh with
       // nothing of its id's kept to stand in, until its own grid has come: the line says so instead.)
       const showing = !made && last.has(mesh) && (drags.has(mesh) || entry?.failure === undefined);
-      const settled = made ? { samples: samplesOf(made), ms: msOf(made) } : showing ? kept : undefined, count = kept?.drag;
+      const settled = made ? { samples: samplesOf(made), ms: msOf(made), factor: made.factor } : showing ? kept : undefined, count = kept?.drag;
+      // (The level the grid says it was made at, cage-build.ts; the Cage's own where a grid does not say.)
+      const level = settled && (settled.factor === undefined ? undefined : cageDetailOfFactor(settled.factor)) || chosen;
       // (A drag let go, or read, while the form on screen was behind the hand: counted to its last new form.)
       const drag: CageDragFigures | undefined = count && { forms: count.forms, helperMs: count.helperMs, answered: count.answered,
         ms: count.behind + (count.owed !== undefined && count.to !== undefined && count.to > count.owed ? count.to - count.owed : 0) };
-      return { samples: settled?.samples, ms: settled?.ms, drag, dragging: drags.has(mesh), failure: cageFailure(mesh) };
+      return { samples: settled?.samples, ms: settled?.ms, level, chosen, drag, dragging: drags.has(mesh), failure: cageFailure(mesh) };
     },
   };
 }

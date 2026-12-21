@@ -29,8 +29,8 @@ const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { loadCageModule } = await load('cage-module');
 const { cageForm } = await load('cage-forms');
-const { newCageMesh } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cageShown, startCageDrag, endCageDrag, cageDrawn } = await load('cage-volumes');
+const { newCageMesh, setCageDetail } = await load('cage-record');
+const { setCageGridMaker, clearCageGrids, cageShown, startCageDrag, endCageDrag, cageDrawn, cageDetailChanged } = await load('cage-volumes');
 const { cagesReadout } = await load('main-stats');
 const { isCage } = await load('grid-shape');
 
@@ -446,6 +446,45 @@ test('a Cage whose new form could not be made says so, and one made afresh in a 
   assert.equal(cageShown(afresh), undefined, 'the Cage made afresh takes part before its grid has come');
   assert.equal(cagesReadout([afresh], []), 'Rounded box · Detail Balanced · its form is still being made · cage helper 96 MB');
   for (const mesh of [box, again]) endCageDrag(mesh);
+});
+
+// The line's Detail is the level of the settled grid its figures are of: the level the Cage has, or, where that grid
+// was made at another, that one, with the level the Cage has beside it (a Cage built coarser for its limits, or one
+// whose level was just chosen, its new grid still coming). Seen failing before (every Cage said to be at Balanced).
+// Wrong cures caught: the level the Cage has named, whatever its grid's; the grid's level named alone; the figures kept
+// of the grid it shows named at the level the Cage has now, not at their own.
+test('the line names the Detail of the grid its figures are of, and the level chosen beside it where that differs', async () => {
+  clearCageGrids();
+  // A helper that builds at the level asked, or where that is past `finest`, at the finest under it (cage-build.ts);
+  // while `holding`, its grids come when the test lets them. Each level's grid is told apart by its samples and time.
+  let finest = 2, holding = false;
+  const waiting = [], sizes = new Map([[1, {}], [4 / 3, { dims: [133, 133, 160], ms: 300 }], [2, { dims: [200, 200, 240], ms: 960 }]]);
+  setCageGridMaker({ build: (model, pixel = 0, ask = { factor: 1 }) => {
+    const factor = Math.min(ask.factor, finest), made = { ...stubBuilt(sizes.get(factor)), factor };
+    return holding ? new Promise(resolve => waiting.push(() => resolve(made))) : Promise.resolve(made);
+  } });
+  const line = mesh => cagesReadout([mesh], []);
+  // At Fine, its grid made at Fine.
+  const box = cage('box', 'Rounded box');
+  setCageDetail(box, 'fine'); await shown(box);
+  assert.equal(line(box), 'Rounded box · Detail Fine · 2.8 million samples · the helper settled it in 300 ms · cage helper 96 MB');
+  // At Extra fine, past the limits: made at Fine.
+  finest = 4 / 3;
+  const curl = cage('curl', 'Curled tentacle');
+  setCageDetail(curl, 'extra-fine'); await shown(curl);
+  assert.equal(line(curl), 'Curled tentacle · Detail Fine (Extra fine chosen) · 2.8 million samples · the helper settled it in 300 ms · cage helper 96 MB');
+  // Extra fine chosen in the Inspector for the box: while its grid comes, the box shows its grid at Fine, and the line
+  // that grid's figures; then Extra fine's.
+  finest = 2; holding = true;
+  setCageDetail(box, 'extra-fine'); cageDetailChanged(box, 'fine'); await shown(box);
+  assert.equal(line(box), 'Rounded box · Detail Fine (Extra fine chosen) · 2.8 million samples · the helper settled it in 300 ms · cage helper 96 MB');
+  holding = false; waiting.shift()(); await shown(box);
+  assert.equal(line(box), 'Rounded box · Detail Extra fine · 9.6 million samples · the helper settled it in 960 ms · cage helper 96 MB');
+  // Its form still being made: the level it has.
+  holding = true;
+  const horns = cage('horns', 'Twin horns');
+  setCageDetail(horns, 'extra-fine'); await shown(horns);
+  assert.equal(line(horns), 'Twin horns · Detail Extra fine · its form is still being made · cage helper 96 MB');
 });
 
 // The frame loop's word to cage-volumes (src/main.ts, after the GPU display has drawn a frame), cut out and run: what
