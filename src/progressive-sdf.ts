@@ -9,9 +9,10 @@ import type { SDFRunner } from './sdf-job';
 import type { Softened } from './thin-shape';
 import type { CapturedSurface, DisplayGroup } from './display-snapshots';
 
-// (A Cage's copy carries its record: its grid is found by it, cage-volumes.ts.)
+// (A Cage's copy carries its record and its Detail: its grid is found by them, cage-volumes.ts. Without its Detail the
+// copy asked for a Balanced grid of its own whenever the Cage was at another level.)
 const fields = ['kind', 'parentId', 'instanceSourceId', 'sliceId', 'sliceFirst', 'sdf', 'volume', 'field', 'fieldTargets', 'lattice', 'curve', 'radial', 'scatter', 'hidden', 'isolatedOut', 'shading',
-  'cage'];
+  'cage', 'cageDetail'];
 type Row = { model: THREE.Mesh; geometry: THREE.BufferGeometry; matrix: number[]; data: Record<string, unknown>; visible: boolean; name: string };
 type Input = { revision: number; key: string; rows: Row[]; quality: SDFMeshing; interacting: boolean; required: THREE.Mesh[]; skipped: THREE.Mesh[]; release: () => void;
   /** A drag began while this settled revision was still being made: it stops

@@ -30,6 +30,7 @@ const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageKey, cage
 const { captureSceneObjects, restoreSceneObject, sceneHistoryKey } = await load('scene-state');
 const { createHistory } = await load('history');
 const { NEW_SDF, sdfSeed } = await load('sdf');
+const { createProgressiveSDF } = await load('progressive-sdf');
 
 const material = new THREE.MeshMatcapMaterial();
 const cage = (form = 'box') => newCageMesh(cageForm(form), material, 'white');
@@ -150,6 +151,47 @@ test('through the engine, a drag\'s picture of a Cage at Fine is a Balanced Cage
   }
   assert.equal(Buffer.compare(Buffer.from(grids[0].buffer, grids[0].byteOffset, grids[0].byteLength), Buffer.from(grids[1].buffer, grids[1].byteOffset, grids[1].byteLength)), 0,
     'the picture at Fine is not Balanced\'s');
+});
+
+// The page's own meshing (progressive-sdf.ts) works on copies of the scene's objects, which decide whether a Cage takes
+// part in what is drawn (sdf.ts asks them isObjectVisible), and are meshed from the grids they show. A Cage's copy carries
+// its Detail: drawn and meshed from its grid at its own level, and no grid at another level made for it. Seen failing
+// before the change: the copy, with no Detail, asked for a Balanced grid of its own as each pose was let go at Fine or
+// Extra fine (the page settled twice, the Balanced build first, in front of the next drag's poses: seen in the browser),
+// and was meshed from it. And on a wrong cure: the level handed to the copy but left out of what the meshing compares
+// (its copy keeps the level it had when the Cage's level changes, nothing evaluated again).
+test('the page\'s meshing copies a Cage\'s Detail: its copy is meshed from the grid at its level, and no other level is made for it', async () => {
+  clearCageGrids();
+  const asked = [];
+  setCageGridMaker({ build: (model, pixel, ask) => { asked.push(ask?.factor ?? 1); return builder.build(model, pixel, ask); } });
+  const box = cage();
+  box.updateMatrixWorld();
+  setCageDetail(box, 'extra-fine');
+  const objects = [box];
+  await cagesSettled(objects);
+  // The meshing helper's stand-in: each job answered with a triangle for each object, when `answer` is called.
+  const requests = [], runner = { run: job => new Promise((resolve, reject) => requests.push({ job, resolve, reject })), cancel() {} };
+  const answer = async () => {
+    for (const { job, resolve } of requests.splice(0)) resolve(job.objects.map(object => ({ id: object.id, limited: false, index: new Uint16Array([0, 1, 2]),
+      vertices: new Float32Array([0, 0, 0, 0, 0, 1, .1, 0, 0, 0, 0, 1, 0, .1, 0, 0, 0, 1]) })));
+    await settled();
+  };
+  const meshing = createProgressiveSDF({}, objects, () => {}, runner, () => {});
+  /** The keys of the grids the Cage was sent to be meshed with. */
+  const meshed = [];
+  const sent = () => meshed.push(...requests.flatMap(({ job }) => job.objects).filter(object => object.id === box.uuid).map(object => object.volume.source.key));
+  try {
+    meshing.update(false); sent(); await answer(); meshing.update(false); sent(); await answer();
+    assert.deepEqual(asked, [2], 'the levels made for it');
+    assert.ok(meshed.length && meshed.every(key => key === cageShown(box).key), `meshed from another grid than its own: ${meshed.join(', ')}`);
+    // Its level changed: the copy follows, meshed from the new level's grid.
+    setCageDetail(box, 'fine');
+    await cagesSettled(objects);
+    meshed.length = 0;
+    meshing.update(false); sent(); await answer(); meshing.update(false); sent(); await answer();
+    assert.deepEqual(asked, [2, 4 / 3]);
+    assert.ok(meshed.length && meshed.every(key => key === cageShown(box).key), `still meshed at the level it had: ${meshed.join(', ')}`);
+  } finally { meshing.dispose(); }
 });
 
 /** The helper's own work (cage-build.ts) on an engine that is told `grow` (its grid at Extra fine `dims` nodes, past
