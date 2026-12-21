@@ -8,8 +8,9 @@ import { elevenCages, labScripts } from './cage-grids.mjs';
 
 // A Cage's Detail as it leaves Esper, through the page's own export (slice-export-kit.mjs) with the cage engine itself:
 // a Shell wall of 0.7 mm on the Rounded box holds at Fine, where at Balanced it does not; at each level the wall the hint
-// under Detail names holds; and each of the eleven cages alone, at each level, exports at its grid's own step wherever
-// the Inspector says nothing of it, and as coarsely as its note says where it says so.
+// under Detail names holds, reckoned at the export's step where that is coarser than the grid's; a Cage whose own
+// branches meet is told that a Shell may open there; and each of the eleven cages alone, at each level, exports at its
+// grid's own step wherever the Inspector says nothing of it, and as coarsely as its note says where it says so.
 //
 // Seen failing with the level kept on the Cage but not asked for (cage-volumes.ts making every grid at Balanced): the
 // walls. And on a wrong cure of the note: judged on its grid's samples alone, against the 16.8 million a grid takes,
@@ -111,11 +112,12 @@ function distances(to, from, reach) {
   return out;
 }
 
-/** The Rounded box at level `id` in a Shell group of a `wall` millimetres thick, exported: its pieces, its cavities, and
- * how far each corner of a cavity lies from the outside (the least, and how many are more than a tenth off the wall). */
-async function shelled(id, wall) {
+/** A Cage of `record` (the Rounded box unless given) at level `id` in a Shell group of a `wall` millimetres thick,
+ * exported: its pieces, its cavities, and how far each corner of a cavity lies from the outside (the least, and how many
+ * are more than a tenth off the wall). */
+async function shelled(id, wall, record = roundedBox) {
   clearCageGrids(); setCageGridMaker(builder);
-  const group = new THREE.Mesh(new THREE.BufferGeometry(), material), cage = cageAt(roundedBox, id);
+  const group = new THREE.Mesh(new THREE.BufferGeometry(), material), cage = cageAt(record, id);
   group.userData = { kind: 'null', shading: 'white', parentId: null, sdf: { operation: 'shell', blend: 0, wall } };
   cage.userData.parentId = group.uuid;
   assert.deepEqual(await cagesSettled([cage]), []);
@@ -150,6 +152,51 @@ test('at each level the Shell wall the hint under Detail names holds on the Roun
     if (!(held.cavities === 1 && held.off === 0)) failed.push(`${level.label} (${hint}): ${held.said}`);
   }
   assert.deepEqual(failed, []);
+});
+
+// Where the mesher exports a Cage coarser than its grid (the Needle at Extra fine comes out at Fine's step: its note
+// says so), the wall the hint names is reckoned at the export's step, and holds there; the step it gives is still the
+// grid's own. Seen failing before: the hint named 0.5 mm, from the grid's step, and the Needle's export at Extra fine
+// held 0.34 mm of it in places (74,232 corners of 1.25 million more than a tenth off). And on two wrong cures: the
+// export's step given as the grid's step (the grid's step is what the hint says), and every Extra fine hint reckoned a
+// level coarser (the Rounded box, which exports at its own step, would be told 0.7 mm where 0.5 mm holds).
+test('where a Cage exports coarser than its grid, the hint names the Shell wall that holds at the export\'s step', async () => {
+  clearCageGrids(); setCageGridMaker(builder);
+  const box = cageAt(roundedBox, 'extra-fine', 'Rounded box');
+  await cagesSettled([box]);
+  assert.equal(cageDetailShown([box]).hint, 'Grid step 0.20 mm · Shell walls from about 0.5 mm hold');
+  const [, needle] = elevenCages(labScripts()).find(([name]) => name === 'Needle');
+  clearCageGrids(); setCageGridMaker(builder);
+  const cage = cageAt(needle, 'extra-fine', 'Needle');
+  await cagesSettled([cage]);
+  const { hint, note } = cageDetailShown([cage]);
+  assert.match(note ?? '', /^Extra fine shows more on screen than it exports/);
+  const step = Number(/Grid step ([\d.]+) mm/.exec(hint)?.[1]), wall = Number(/Shell walls from about ([\d.]+) mm hold/.exec(hint)?.[1]);
+  assert.ok(Math.abs(step - cageBuilt(cage).voxel) < .006, `the grid's own step: ${hint}`);
+  const held = await shelled('extra-fine', wall, needle);
+  assert.ok(held.cavities === 1 && held.off === 0, `${hint}: ${held.said}`);
+});
+
+// The Crossing's branches pass through each other (six places where its own branches meet, as the engine finds them),
+// and a Shell's wall opens there through to its cavity at every level: the 1.5 mm wall its hint names at Balanced leaves
+// one surface and no cavity (measured too at Fine, 1.2 mm, and Extra fine, 0.8 mm). Exact distances where a Cage's parts
+// cross are another piece of work, and even they leave 1.5 mm open at Balanced: until then the hint says, of a Cage whose
+// own branches meet, that a Shell may open there, and nothing of it where they do not. (Once a Shell holds there, the
+// first check below fails, and the warning is to go.) Seen failing before: no warning. And on two wrong cures: the
+// warning on every Cage, and on Cages with sharp creases (the Pinch) rather than meeting branches.
+test('the hint warns that a Shell may open where a Cage\'s own branches meet, and says nothing of it where they do not', async () => {
+  const [, crossing] = elevenCages(labScripts()).find(([name]) => name === 'Crossing');
+  const open = await shelled('balanced', 1.5, crossing);
+  assert.equal(open.cavities, 0, `the Crossing in a 1.5 mm Shell at Balanced: ${open.said}`);
+  clearCageGrids(); setCageGridMaker(builder);
+  const [, pinch] = elevenCages(labScripts()).find(([name]) => name === 'Pinch');
+  const [box, cross, pinched] = [cageAt(roundedBox, 'balanced', 'Rounded box'), cageAt(crossing, 'balanced', 'Crossing'), cageAt(pinch, 'balanced', 'Pinch')];
+  await cagesSettled([box, cross, pinched]);
+  assert.equal(cageDetailShown([box]).hint, 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold');
+  assert.equal(cageDetailShown([pinched]).hint, 'Grid step 0.36 mm · Shell walls from about 0.9 mm hold');
+  assert.equal(cageDetailShown([cross]).hint, 'Grid step 0.65 mm · Shell walls from about 1.5 mm hold, but may open where its own branches meet');
+  assert.equal(cageDetailShown([box, cross]).hint,
+    'Grid steps 0.40 to 0.65 mm · Shell walls from about 1.5 mm hold on all of them, but may open where a Cage\'s own branches meet');
 });
 
 test('each of the eleven cages alone exports at its grid\'s step wherever the Inspector says nothing, and as coarsely as its note says where it says so', async () => {

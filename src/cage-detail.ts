@@ -1,7 +1,7 @@
 import type { Mesh } from 'three';
 import { cageDetailOf } from './cage-record';
 import { cageAwaited, cageShown } from './cage-volumes';
-import { CAGE_DETAIL_LEVELS, cageDetailExportNote, cageDetailHint, cageDetailOfFactor, cageDetailRefusal } from './volume-quality';
+import { CAGE_DETAIL_LEVELS, cageDetailExportNote, cageDetailHint, cageDetailOfFactor, cageDetailRefusal, cageExportFactor } from './volume-quality';
 
 // What the Inspector says of a Cage's Detail (volume-quality.ts CAGE_DETAIL_LEVELS), from the grid it shows
 // (cage-volumes.ts). A settled grid comes with its size at every level for its pose (cage-build.ts), so a level too fine
@@ -24,8 +24,9 @@ function settledGrid(mesh: Mesh) {
 
 /**
  * What the Inspector shows of the Detail of `cages`, those selected: the level they have ('mixed' where they differ);
- * whether the list waits (one whose own settled grid has not come); the hint (the grid's step in the scene, and the
- * Shell walls that hold at it; a span where several differ); and a note: a Cage built below the level it has, and why,
+ * whether the list waits (one whose own settled grid has not come); the hint (the grid's step in the scene, a span where
+ * several differ, and the Shell walls that hold at the step it exports at, warning where its own branches meet:
+ * cageDetailHint); and a note: a Cage built below the level it has, and why,
  * or one shown finer than it exports (the first such, named where several are selected).
  */
 export function cageDetailShown(cages: readonly Mesh[]): { value: string; waits: boolean; hint: string; note?: string } {
@@ -33,7 +34,10 @@ export function cageDetailShown(cages: readonly Mesh[]): { value: string; waits:
   const value = levels.size === 1 ? [...levels][0] : 'mixed';
   if (!cages.length || grids.some(built => !built)) return { value, waits: true, hint: 'Waits for the Cage\'s form' };
   const steps = grids.map((built, i) => built!.voxel * cageScale(cages[i]));
-  const hint = cageDetailHint(Math.min(...steps), Math.max(...steps));
+  // (The walls that hold, at the step each exports at: its grid's, unless the mesher takes it coarser, as its note says.)
+  const exported = grids.map((built, i) => steps[i] * cageExportFactor(built!.bounds.slice(0, 3), built!.bounds.slice(3), built!.voxel));
+  const hint = cageDetailHint(Math.min(...steps), Math.max(...steps),
+    { wallStep: Math.max(...exported), meets: grids.some(built => (built!.contacts ?? 0) > 0), several: cages.length > 1 });
   for (const [i, mesh] of cages.entries()) {
     const built = grids[i]!, level = cageDetailOf(mesh);
     const said = built.factor < level.factor && built.short ? `Built at ${cageDetailOfFactor(built.factor)?.label ?? 'a lower Detail'}: ${built.short}.`

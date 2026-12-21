@@ -138,13 +138,13 @@ export function cageDetailRefusal(sizes: readonly CageGridSize[], id: string, na
  * above it that is, beforehand. */
 export function cageDetailExportNote(lower: readonly number[], upper: readonly number[], sizes: readonly CageGridSize[], id: string): string | undefined {
   const longest = Math.max(...upper.map((value, axis) => value - lower[axis]));
-  const cells = (index: number, factor = 1) => meshedCells(lower, upper, sizes[index].step * factor);
+  const cells = (index: number) => meshedCells(lower, upper, sizes[index].step);
   const own = Math.max(0, CAGE_DETAIL_LEVELS.findIndex(level => level.id === id));
   const past = (index: number) => !!sizes[index] && !cageGridPast(sizes[index]) && cells(index) > MAX_SAMPLED_CELLS;
   const index = past(own) ? own : CAGE_DETAIL_LEVELS.findIndex((_, other) => other > own && past(other));
   if (index < 0) return undefined;
   const level = CAGE_DETAIL_LEVELS[index];
-  const factor = MESHER_RUNGS.find(rung => cells(index, rung) <= MAX_SAMPLED_CELLS) ?? MESHER_RUNGS[MESHER_RUNGS.length - 1];
+  const factor = cageExportFactor(lower, upper, sizes[index].step);
   const across = (at: number, by = 1) => Math.round(longest / (sizes[at].step * by)), exported = across(index, factor);
   // The finest level below it whose own export the mesher takes whole.
   const whole = [...CAGE_DETAIL_LEVELS.keys()].reverse().find(other => other < index && sizes[other] && cells(other) <= MAX_SAMPLED_CELLS);
@@ -156,21 +156,36 @@ export function cageDetailExportNote(lower: readonly number[], upper: readonly n
     : `${level.label} would show more on screen than it exports: ${why}, so its export would come out at about ${exported} samples across${against}.`;
 }
 
+/** How many times coarser than its grid's step `step` the mesher exports a Cage alone whose surface spans `lower` to
+ * `upper` (millimetres, in its own frame, reckoned as cageDetailExportNote reckons it): 1 where the mesher takes the
+ * step whole, otherwise the first of its rungs that fits (the coarsest, where none does). */
+export function cageExportFactor(lower: readonly number[], upper: readonly number[], step: number): number {
+  if (meshedCells(lower, upper, step) <= MAX_SAMPLED_CELLS) return 1;
+  return MESHER_RUNGS.find(rung => meshedCells(lower, upper, step * rung) <= MAX_SAMPLED_CELLS) ?? MESHER_RUNGS[MESHER_RUNGS.length - 1];
+}
+
 /** What is said under Detail where the level `to`, chosen for a Cage, could not be made (`why`) and it stays at `from`. */
 export function cageDetailPutBackSaid(to: string, from: string, why: string): string {
   return `${cageDetailLevel(to).label} could not be made: ${why.replace(/\.$/, '')}. The Cage stays at ${cageDetailLevel(from).label}.`;
 }
 
-/** How many grid steps the thinnest Shell wall that holds on a Cage spans (the hint's, rounded up to a tenth of a
+/** How many export steps the thinnest Shell wall that holds on a Cage spans (the hint's, rounded up to a tenth of a
  * millimetre): measured through the page's export on the Rounded box at each level (scripts/cage-detail.test.mjs). */
 export const CAGE_WALL_STEPS = 2.3;
-/** The hint under a Cage's Detail, for grid steps from `least` to `most` millimetres in the scene (each Cage's grid's,
- * times its scale; one Cage's alone where they are the same): the step, and the thinnest Shell wall that holds at it,
- * on every Cage where several are selected. */
-export function cageDetailHint(least: number, most = least): string {
-  const mm = (step: number) => step.toFixed(step < 10 ? 2 : 1), wall = Math.max(.1, Math.ceil(most * CAGE_WALL_STEPS * 10 - 1e-9) / 10);
-  return mm(least) === mm(most) ? `Grid step ${mm(most)} mm · Shell walls from about ${wall.toFixed(1)} mm hold`
-    : `Grid steps ${mm(least)} to ${mm(most)} mm · Shell walls from about ${wall.toFixed(1)} mm hold on all of them`;
+/**
+ * The hint under a Cage's Detail, for grid steps from `least` to `most` millimetres in the scene (each Cage's grid's,
+ * times its scale; one Cage's alone where they are the same): the step, and the thinnest Shell wall that holds, on every
+ * Cage where several are selected (`several`). The wall is reckoned at the step the Cage exports at, `wallStep`, the
+ * largest among them: its grid's own unless the mesher takes it coarser (cageExportFactor, where the export note says
+ * so; at the grid's step there the wall came out thinner than the hint said). Where a Cage's own branches meet
+ * (`meets`: they touch or pass through each other), a Shell's wall may open there whatever its thickness (the Crossing,
+ * at every level: scripts/cage-detail.test.mjs), and the hint says so.
+ */
+export function cageDetailHint(least: number, most = least, { wallStep = most, meets = false, several = false }: { wallStep?: number; meets?: boolean; several?: boolean } = {}): string {
+  const mm = (step: number) => step.toFixed(step < 10 ? 2 : 1), wall = Math.max(.1, Math.ceil(wallStep * CAGE_WALL_STEPS * 10 - 1e-9) / 10);
+  const open = meets ? `, but may open where ${several ? 'a Cage\'s' : 'its'} own branches meet` : '';
+  return mm(least) === mm(most) ? `Grid step ${mm(most)} mm · Shell walls from about ${wall.toFixed(1)} mm hold${open}`
+    : `Grid steps ${mm(least)} to ${mm(most)} mm · Shell walls from about ${wall.toFixed(1)} mm hold on all of them${open}`;
 }
 
 export function volumeDetailId(extent: number, settings: VolumeSettings): string {

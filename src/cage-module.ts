@@ -123,6 +123,9 @@ export interface CageModule {
   readonly simd: boolean;
   /** The bytes the engine's memory holds: it never shrinks (restart). */
   readonly heap: number;
+  /** How many places the latest build's own branches meet (touch or pass through each other: the contacts the lab
+   * blends with its Junction blend); 0 before any build. */
+  readonly contacts: number;
   /**
    * Build the settled grid, as the lab does when a drag ends. Throws as the lab's scripts do on a
    * cage they refuse (a fold, for one, in a cage that is not freeform). `detail`: how many times
@@ -272,6 +275,7 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
   return {
     simd,
     get heap() { return engine.memory.buffer.byteLength; },
+    get contacts() { return latest?.pairs ?? 0; },
     settle: (model, detail, choose) => build(model, 0, detail, choose).detail,
     preview: (model, pixel, detail) => {
       if (!(pixel > 0)) throw new Error('A preview needs the size of a pixel at the form.');

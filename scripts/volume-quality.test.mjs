@@ -136,8 +136,8 @@ test('a bust-sized form is told that Finest shows finer than it exports, a stand
 // words. Seen failing before they were there; and on wrong cures: a refusal at the limit itself (16.8 million samples,
 // 512 a side, both allowed), the side not judged, and the note judged on the grid's samples rather than the mesher's
 // cells over the Cage's surface (a grid of 9.3 million samples whose export the mesher takes whole).
-const { CAGE_DETAIL_LEVELS, CAGE_DETAIL_NEW, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailRefusal, cageDetailExportNote, cageDetailHint } = await load('volume-quality');
-const { meshedCells, MAX_SAMPLED_CELLS } = await load('volume-types');
+const { CAGE_DETAIL_LEVELS, CAGE_DETAIL_NEW, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailRefusal, cageDetailExportNote, cageDetailHint, cageExportFactor } = await load('volume-quality');
+const { meshedCells, MAX_SAMPLED_CELLS, MESHER_RUNGS } = await load('volume-types');
 
 test('a Cage\'s levels are Balanced, Fine and Extra fine, at To SDF\'s ratios; one naming none, or a name no level has, is Balanced', () => {
   assert.deepEqual(CAGE_DETAIL_LEVELS.map(level => `${level.id} ${level.label} ${level.factor}`), ['balanced Balanced 1', `fine Fine ${4 / 3}`, 'extra-fine Extra fine 2']);
@@ -190,4 +190,21 @@ test('a Cage\'s hint gives its grid\'s step in the scene and the Shell walls tha
   // Scaled up ten times; and several Cages at once, the wall that holds on every one.
   assert.equal(cageDetailHint(12.46), 'Grid step 12.5 mm · Shell walls from about 28.7 mm hold');
   assert.equal(cageDetailHint(.199, .399), 'Grid steps 0.20 to 0.40 mm · Shell walls from about 1.0 mm hold on all of them');
+  // Exported at a coarser step than the grid's (the mesher's rungs: cageExportFactor), the wall reckoned at that step,
+  // the grid's own step given as it is: the Needle at Extra fine, exported at Fine's step.
+  assert.equal(cageDetailHint(.179, .179, { wallStep: .179 * 1.5 }), 'Grid step 0.18 mm · Shell walls from about 0.7 mm hold');
+  // Where a Cage's own branches meet, a Shell may open (scripts/cage-detail.test.mjs: the Crossing), said of it, or of one
+  // among several.
+  assert.equal(cageDetailHint(.647, .647, { meets: true }), 'Grid step 0.65 mm · Shell walls from about 1.5 mm hold, but may open where its own branches meet');
+  assert.equal(cageDetailHint(.399, .647, { meets: true, several: true }),
+    'Grid steps 0.40 to 0.65 mm · Shell walls from about 1.5 mm hold on all of them, but may open where a Cage\'s own branches meet');
+  assert.equal(cageDetailHint(.399, .399, { meets: true, several: true }), 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold, but may open where a Cage\'s own branches meet');
+});
+
+test('a Cage alone is exported at its grid\'s step where the mesher takes it whole, otherwise at the first of the mesher\'s rungs that fits', () => {
+  // The Needle, 30 by 30 by 55 mm: at Extra fine's step 1.5 times coarser, at Fine's and Balanced's as it is.
+  const lower = [0, 0, 0], upper = [30, 30, 55];
+  assert.deepEqual([.357, .268, .179].map(step => cageExportFactor(lower, upper, step)), [1, 1, 1.5]);
+  // Far too bulky for every rung: the coarsest (the mesher goes no coarser).
+  assert.equal(cageExportFactor([0, 0, 0], [1000, 1000, 1000], .1), MESHER_RUNGS[MESHER_RUNGS.length - 1]);
 });
