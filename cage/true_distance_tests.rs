@@ -859,7 +859,12 @@ fn the_pass_reports_the_deepest_value_it_keeps_beside_the_surface() {
 // the worst, 298 within 0.15 step), and on two wrong cures: a second round of
 // its sweeps (the same, 0.53 and 1.45), and the pass keeping the engine's
 // values one ring of nodes further out than the corners of the crossed cells
-// (1.75 at the worst).
+// (1.75 at the worst). The count within 0.15 step is held as well as the
+// worst, which has little to spare: keeping the engine's values wherever they
+// lie within a whole step of the pass's reading, not half a step, still reads
+// 0.12 step off at the median, and fails on both, 1.33 at the worst and only
+// 935 within 0.15 step; within three quarters of a step, 0.09 at the median,
+// 1.24 at the worst and 1,140 within 0.15 step.
 #[test]
 fn beside_a_crossing_of_the_cages_own_parts_the_pass_reads_the_true_depth() {
     let case = plain("Crossing bars".into(), &crossing_bars(), 0.24).unwrap();
@@ -926,6 +931,7 @@ fn beside_a_crossing_of_the_cages_own_parts_the_pass_reads_the_true_depth() {
         median(&pass)
     );
     assert!(median(&pass).abs() <= 0.15, "{summary}");
+    assert!(within >= 1_200, "{summary}");
     assert!(worst <= 1., "{summary}");
 }
 
