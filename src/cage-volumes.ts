@@ -54,6 +54,20 @@ export function clearCageGrids() { entries.clear(); troubled.clear(); held = 0; 
 export const CAGE_HELPER_TROUBLE = 'CageHelperTrouble';
 /** Trouble in the cage helper, said as `message` (cage-requests.ts). */
 export const cageHelperTrouble = (message: string): Error => Object.assign(new Error(message), { name: CAGE_HELPER_TROUBLE });
+
+/** What makes Cages' grids, itself made by `load` when the first grid is asked for: the Cage's code is fetched then, not
+ * as the page opens (main.ts; docs/cage-in-esper.md, stage 1c). Until it has come, a Cage is still being made, as
+ * while the helper makes its grid, and waited for alike; two Cages asking at once share the one fetch. Could it not be
+ * made (its code not fetched: Esper updated since the page opened, say), that is the helper's trouble, said as
+ * `words(error)`, and not kept: the grid is asked for again after the wait such trouble earns (`requested`), and `load`
+ * is tried again. A grid the maker itself refuses stays the cage's refusal, as without the wait for the code. */
+export function lazyCageGridMaker(load: () => Promise<CageGridMaker>, words: (error: unknown) => string): CageGridMaker {
+  let made: Promise<CageGridMaker> | undefined;
+  return {
+    build: (...asked) => (made ??= load().catch(error => { made = undefined; throw cageHelperTrouble(words(error)); }))
+      .then(maker => maker.build(...asked)),
+  };
+}
 /** The first wait before a Cage whose helper was in trouble asks again, and the longest, in milliseconds. */
 const FIRST_WAIT = 1000, LONGEST_WAIT = 60_000;
 /** For each key whose grid did not come for the helper's trouble: when it may be asked for again, and the wait. */

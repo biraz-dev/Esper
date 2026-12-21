@@ -85,8 +85,8 @@ import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, set
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
-import { createCageClient } from './cage-client';
-import { cageBounds, isCagePreviewKey, setCageGridMaker } from './cage-volumes';
+import { cageBounds, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker } from './cage-volumes';
+import { cageFetchFailed, cageTeller } from './cage-fetch';
 import { openedCage } from './cage-file';
 import { newCageMesh, type CageRecord } from './cage-record';
 import type { createCageHandles } from './cage-handles';
@@ -570,10 +570,17 @@ async function main() {
   // Cages' grids come from the cage helper (cage-client.ts), started when the
   // first Cage asks for its grid: as each comes, the scene is meshed and drawn
   // again with it; one that could not be made is said, and so is trouble in the
-  // helper, after which the Cage tries again (cage-volumes.ts).
-  setCageGridMaker(createCageClient(bytes), (failure, again) => {
-    if (failure) report(again ? `Cage · The cage helper could not make its form just now, so it takes no part until it tries again: ${failure}`
-      : `Cage · Its form could not be made, so it takes no part: ${failure}`);
+  // helper, after which the Cage tries again (cage-volumes.ts). The Cage's code
+  // (the helper, and where its engine's builds are) is fetched then too, not as
+  // the page opens (docs/cage-in-esper.md, stage 1c): a scene with no
+  // Cage never fetches it. Until it has come the Cage is still being made, and
+  // waited for alike; could it not be fetched, that is the helper's trouble,
+  // said (online, as an update that asks for a reload: cage-fetch.ts), and
+  // taken back if the form comes after all.
+  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '');
+  setCageGridMaker(lazyCageGridMaker(() => import('./cage-client').then(client => client.createCageClient(bytes)),
+    () => cageFetchFailed('The Cage\'s code', navigator.onLine)), (failure, again) => {
+    cageTold(failure, again);
     modifiers.update(); invalidate();
   });
   // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)

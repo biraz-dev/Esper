@@ -1,0 +1,194 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { load } from './load-typescript.mjs';
+
+// The Cage's code loaded only when a Cage asks for its grid (docs/cage-in-esper.md, stage 1c). The cage helper (its
+// scripts, the lab's, and the engine's builds) is about a twentieth of the page's script, and a scene with no Cage
+// never needs it, so the page fetches it with the first Cage that asks for its grid (main.ts), whichever way that Cage
+// came: Add, Open project, Import, Undo or Redo, Paste, a Slice. All of them ask in the one place
+// (cage-volumes.ts, requested), so the edge is there: a grid maker made when first asked (lazyCageGridMaker). Until
+// the code has come the Cage is still being made, as while its grid is made, and what waits for such a Cage waits
+// for it; nothing else waits. Could the code not be fetched, that is the helper's trouble, asked again after a wait,
+// as when the engine's build could not be fetched: online, the likely cause is an update of Esper since the page
+// opened (the files are named by what they hold, and the old ones are gone), so it asks for a reload (cage-fetch.ts).
+//
+// Seen failing before the change: main.ts imported the cage helper's code as the page opened; nothing made the grid
+// maker on first asking; the words were the helper's, promising a try again that an update cannot mend. And on wrong
+// cures, each tried here: the import's own failure passed on as it came (the Cage refused for the session, its code
+// never fetched again), the failed fetch kept (asked again, it fails at once without fetching), the engine's refusal of
+// a cage taken as trouble (fetched again and asked again for ever), a fetch for each Cage, a static import beside the
+// lazy one (which brings the code back into the page's script), the code fetched ahead as the page opens, today's
+// words kept for an update, the engine's build gone from the server said as before, and, where the form comes after
+// all, the words not taken back, taken back over another line, or a refusal taken back.
+
+const src = fileURLToPath(new URL('../src/', import.meta.url));
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, lazyCageGridMaker } = await load('cage-volumes');
+const { cageAnswer } = await load('cage-build');
+// (Loaded by each test that uses it, so that each fails on its own account where it is missing.)
+const fetching = () => load('cage-fetch');
+const { cageForm } = await load('cage-forms');
+const { newCageMesh } = await load('cage-record');
+
+const material = new THREE.MeshMatcapMaterial();
+const cage = (form = 'box', name = 'Cage 1') => Object.assign(newCageMesh(cageForm(form), material, 'white'), { name });
+/** A grid as the page keeps one: only its arrays' sizes are read. */
+const built = () => ({ grid: new Uint8Array(64), triangles: new Float32Array(9), points: new Float32Array(0), normals: new Float32Array(0), voxel: 1, band: 13, bounds: [0, 0, 0, 1, 1, 1] });
+/** Lets the promises already settled run their handlers. */
+const settled = async (times = 4) => { for (let i = 0; i < times; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
+/** Chrome's words where the script a dynamic import asks for could not be fetched (a file an update replaced). */
+const notFetched = () => new TypeError('Failed to fetch dynamically imported module: http://127.0.0.1:4177/esper/assets/cage-client-Bq3x9Zr1.js');
+/** What the page says, as main.ts says it: a grid come, or why one did not. */
+const saying = async told => { const { cageTroubleSaid } = await fetching(); return (failure, again) => told.push(failure === undefined ? 'came' : cageTroubleSaid(failure, !!again)); };
+
+/** Runs `body` with the page's clock in its hands: `clock.now` is what performance.now() reads. */
+async function withClock(body) {
+  const real = performance.now, clock = { now: 1000 };
+  performance.now = () => clock.now;
+  try { await body(clock); } finally { performance.now = real; }
+}
+
+// The modules of the cage helper, which only the helper itself, and the one import in main.ts, may bring in.
+const HELPER = ['cage-client', 'cage-worker', 'cage-build', 'cage-module', 'cage-requests', 'generated/cage-scripts', 'generated/cage.wasm', 'generated/cage-plain.wasm'];
+function sourceFiles(folder) {
+  const found = [];
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) { if (!['public', 'generated'].includes(entry.name)) found.push(...sourceFiles(path)); }
+    else if (/\.ts$/.test(entry.name)) found.push(path);
+  }
+  return found;
+}
+/** A module as HELPER names it: its path in src, without its query or its script's extension. */
+const named = (file, specifier) => relative(src, join(dirname(file), specifier.replace(/\?.*$/, ''))).replace(/\.(ts|js)$/, '');
+
+test('no part of the page brings in the cage helper\'s code but the one import, made when a Cage first asks for its grid', () => {
+  const wrong = [], lazy = [];
+  for (const file of sourceFiles(src)) {
+    const text = readFileSync(file, 'utf8');
+    const own = HELPER.includes(relative(src, file).replace(/\.ts$/, ''));
+    // Static imports and re-exports. Only `import type` is left out of the page's script: an import of types alone
+    // with `type` inside its braces may be kept as an import of the module (TypeScript's verbatimModuleSyntax), so it
+    // counts.
+    for (const [, keyword, type, specifier] of text.matchAll(/^[ \t]*(import|export)[ \t]+(type[ \t]+)?(?:\{[^}]*\}|\*(?:[ \t]+as[ \t]+\w+)?|\w+(?:[ \t]*,[ \t]*\{[^}]*\})?)\s*from[ \t]*['"]([^'"]+)['"]/gm)) {
+      if (!type && !own && HELPER.includes(named(file, specifier))) wrong.push(`${relative(src, file)}: ${keyword} from '${specifier}'`);
+    }
+    for (const [, specifier] of text.matchAll(/^[ \t]*import[ \t]*['"]([^'"]+)['"]/gm)) {
+      if (!own && HELPER.includes(named(file, specifier))) wrong.push(`${relative(src, file)}: import '${specifier}'`);
+    }
+    // Fetched another way: a worker or a file by its URL.
+    for (const [, specifier] of text.matchAll(/new URL\(\s*['"]([^'"]+)['"]\s*,\s*import\.meta\.url/g)) {
+      if (!own && HELPER.includes(named(file, specifier))) wrong.push(`${relative(src, file)}: new URL('${specifier}')`);
+    }
+    for (const [, specifier] of text.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+      if (HELPER.includes(named(file, specifier))) lazy.push(`${relative(src, file)}: import('${specifier}')`);
+    }
+  }
+  assert.deepEqual(wrong.slice(0, 5), [], 'brought in as the page opens');
+  assert.deepEqual(lazy, ['main.ts: import(\'./cage-client\')'], 'imported when asked for');
+  // Fetched when the grid maker is first asked, not ahead as the page opens (which a scene with no Cage would pay for,
+  // and which would keep a failed fetch for good), and the client made inside what it fetches, so that a failure in
+  // making it is trouble too, tried again. (main.ts cannot run here: its wiring is read.)
+  const main = readFileSync(join(src, 'main.ts'), 'utf8');
+  assert.match(main, /lazyCageGridMaker\(\(\) => import\('\.\/cage-client'\)\.then\(client => client\.createCageClient\(bytes\)\)/);
+});
+
+test('the Cage\'s code is fetched when a Cage first asks for its grid; could it not be, it is the helper\'s trouble, fetched again after the wait, and online the page asks for a reload', async () => {
+  const { cageFetchFailed } = await fetching();
+  await withClock(async clock => {
+    clearCageGrids();
+    let imports = 0, builds = 0, fetching = false;
+    const told = [];
+    const maker = lazyCageGridMaker(async () => {
+      imports++; await settled(1);
+      if (!fetching) throw notFetched();
+      return { build: async () => { builds++; return built(); } };
+    }, () => cageFetchFailed('The Cage\'s code', true));
+    setCageGridMaker(maker, await saying(told));
+    assert.equal(imports, 0, 'fetched before a Cage asked');
+    const first = cage(), objects = [first];
+    const look = async () => { const shown = cageShown(first); await settled(); return shown; };
+    assert.equal(await look(), undefined);
+    assert.deepEqual([imports, builds], [1, 0]);
+    assert.deepEqual(told, ['Cage · Esper was updated since this page opened: reload the page to make Cages.']);
+    // Not fetched again within the wait, however often it is looked at.
+    for (let i = 0; i < 5; i++) await look();
+    clock.now += 999; await look();
+    assert.deepEqual([imports, builds], [1, 0], 'fetched again within the wait');
+    // After it, fetched again (the page reached again, say): it comes, and the Cage's grid is made, once.
+    fetching = true;
+    clock.now += 2; await look();
+    assert.deepEqual([imports, builds], [2, 1], 'fetched and built after the wait');
+    assert.ok(cageShown(first), 'its form shown');
+    assert.deepEqual(await cagesSettled(objects), [], 'left out of an export');
+    assert.deepEqual([imports, builds, told.at(-1)], [2, 1, 'came']);
+  });
+});
+
+test('two Cages asking at once share one fetch of the code; a Cage the engine refuses stays refused, and its code is not fetched again', async () => {
+  const { cageFetchFailed } = await fetching();
+  await withClock(async clock => {
+    clearCageGrids();
+    let imports = 0, builds = 0;
+    const told = [], folded = cage('curl', 'Cage 2');
+    const refused = JSON.stringify(folded.userData.cage);
+    const maker = lazyCageGridMaker(async () => {
+      imports++; await settled(1);
+      return { build: async model => { builds++; if (JSON.stringify(model) === refused) throw new Error('The cage folds over itself.'); return built(); } };
+    }, () => cageFetchFailed('The Cage\'s code', true));
+    setCageGridMaker(maker, await saying(told));
+    const first = cage();
+    cageShown(first); cageShown(folded); await settled();
+    assert.deepEqual([imports, builds], [1, 2], 'one fetch, two grids');
+    assert.ok(cageShown(first), 'the first shown');
+    assert.deepEqual(told.filter(line => line !== 'came'), ['Cage · Its form could not be made, so it takes no part: The cage folds over itself.']);
+    // A minute and more later it is still refused, and nothing is fetched or asked again.
+    clock.now += 61_000; cageShown(folded); await settled();
+    assert.deepEqual([imports, builds], [1, 2], 'fetched or asked again for a cage the engine refused');
+    assert.deepEqual(await cagesSettled([first, folded]), [{ name: 'Cage 2', reason: 'The cage folds over itself.' }]);
+  });
+});
+
+test('online, a file of the Cage\'s that could not be fetched asks for a reload, promising no try again; offline, it says so, and tries again', async () => {
+  const { CAGE_RELOAD, CAGE_NO_SIMD, cageFetchFailed, cageTroubleSaid, cageBuildBytes, cageEngineBuilds } = await fetching();
+  assert.equal(cageTroubleSaid(CAGE_RELOAD, true), 'Cage · Esper was updated since this page opened: reload the page to make Cages.');
+  assert.equal(cageTroubleSaid(cageFetchFailed('The Cage\'s code', false), true),
+    'Cage · The cage helper could not make its form just now, so it takes no part until it tries again: The Cage\'s code could not be fetched: this computer is offline.');
+  // Said as before: the helper's other trouble, and a cage the engine refuses.
+  assert.equal(cageTroubleSaid('The cage helper stopped.', true), 'Cage · The cage helper could not make its form just now, so it takes no part until it tries again: The cage helper stopped.');
+  assert.equal(cageTroubleSaid('The cage folds over itself.', false), 'Cage · Its form could not be made, so it takes no part: The cage folds over itself.');
+  // The engine's build, fetched by the helper as it starts (cage-worker.ts): gone from the server after an update, or
+  // not reached while online, asks for the reload; offline, says so; any other answer is said as it is.
+  const answered = (status, online = true) => cageBuildBytes('assets/cage-Cu4TUi_k.wasm', async () => new Response(new Uint8Array([0, 97, 115, 109]), { status }), () => online);
+  const unreached = online => cageBuildBytes('assets/cage-Cu4TUi_k.wasm', async () => { throw new TypeError('Failed to fetch'); }, () => online);
+  const said = promise => promise.then(bytes => `${bytes.length} bytes`, error => error.message);
+  assert.deepEqual(await Promise.all([answered(200), answered(404), answered(410), answered(503), unreached(true), unreached(false)].map(said)), [
+    '4 bytes', CAGE_RELOAD, CAGE_RELOAD, 'The cage engine could not be fetched (503).', CAGE_RELOAD, 'The cage engine could not be fetched: this computer is offline.']);
+  assert.equal(await said(cageBuildBytes('data:application/wasm;base64,AGFzbQ==', async () => { throw new Error('fetched'); })), '4 bytes', 'a data: URL read as it is');
+  // Which build: the SIMD one where the browser takes it; else the plain one, which Esper as one file has not.
+  const fetched = [], bytes = async url => { fetched.push(url); return new Uint8Array([url === 'simd' ? 1 : 2]); };
+  const builds = (plain, takes) => cageEngineBuilds({ simd: 'simd', plain }, bytes, () => takes).then(found => Object.keys(found).join(), error => error.message);
+  assert.deepEqual([await builds('plain', true), await builds('plain', false), await builds('', false)], ['simd', 'plain', CAGE_NO_SIMD]);
+  assert.deepEqual(fetched, ['simd', 'simd', 'plain', 'simd'], 'the plain build fetched only where wanted');
+  assert.equal(cageTroubleSaid(CAGE_NO_SIMD, true), 'Cage · This browser is too old for the Cage\'s engine in Esper as one file: open Esper on the site to make Cages.');
+  // The helper's words reach the page as they are, as its trouble (cage-build.ts, cage-requests.ts).
+  assert.deepEqual(await cageAnswer(Promise.reject(new Error(CAGE_RELOAD)), { id: 7, model: {} }), { id: 7, type: 'error', error: CAGE_RELOAD, helper: true });
+});
+
+test('words that ask for a reload, or promise a try again, are taken back when the form comes after all, if they still show', async () => {
+  const { cageTeller, CAGE_RELOAD } = await fetching();
+  const lines = [], page = { line: '' };
+  const tell = cageTeller(line => { page.line = line; lines.push(line); }, () => page.line);
+  const reload = 'Cage · Esper was updated since this page opened: reload the page to make Cages.';
+  // (The code fetched after all: Chrome fetches a script again where a dynamic import of it failed, measured.)
+  tell(CAGE_RELOAD, true); tell();
+  assert.deepEqual(lines, [reload, 'Cage · The cage helper made its form after all, and it takes part.']);
+  // Another line said meanwhile is the page's own (the owner's work goes on): it stays.
+  tell(CAGE_RELOAD, true); page.line = 'Bake SDF · Ball · baked'; tell();
+  // A refusal is for good; and a form that comes with no trouble said says nothing.
+  tell('The cage folds over itself.', false); tell(); tell();
+  assert.deepEqual(lines.slice(2), [reload, 'Cage · Its form could not be made, so it takes no part: The cage folds over itself.']);
+});
