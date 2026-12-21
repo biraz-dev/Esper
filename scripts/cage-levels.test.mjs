@@ -7,7 +7,8 @@ import { load } from './load-typescript.mjs';
 // A Cage's Detail on the page (volume-quality.ts CAGE_DETAIL_LEVELS): its grid kept under its record and its level
 // (cage-volumes.ts) and made by the helper at that level (cage-requests.ts, cage-build.ts, cage-module.ts); dragged at
 // Balanced and settled at its own level when let go; past the limits after a drag, or where its level fails, built at
-// a level below and said so; a level chosen in the Inspector that cannot be made put back, the grid it had shown all
+// a level below and said so (a stop in Esper's geometry module said as its own, a fresh copy of it in its place); a
+// level chosen in the Inspector that cannot be made put back, the grid it had shown all
 // along; the grids Cages show kept whatever their size, only the others counted against 256 MiB, and a Cage made anew
 // by an Undo or a Redo drawn from the grid its id showed until its own comes; and the helper given one grid at a time, a
 // drag's pose before every settle waiting, a Cage's settle not yet begun dropped for a newer pose of it, and a fresh
@@ -301,6 +302,42 @@ test('an engine that stops part way at Extra fine is started afresh and the grid
   assert.throws(() => strict.builder.build(cageForm('box'), 0, { factor: 1 }), { message: 'the cage engine stopped part way, perhaps for want of memory' });
   assert.equal(strict.restarts, 2);
   assert.equal(strict.builder.build(cageForm('box')).factor, 1);
+});
+
+// Esper's geometry module makes a Cage's grid in a converted mesh's form after the cage engine's work (cage-build.ts).
+// A trap there (WebAssembly's stop, as when it runs out of memory) is its own: said so, and a fresh copy of it takes its
+// place, as the page's other helpers do after a trap (chunk-worker.ts); the cage engine is not started afresh for it.
+// Seen failing before: said as the cage engine's, the engine started afresh, and the retry at Fine made on the module
+// that had stopped. And on two wrong cures: the words mended but the same module used again, and both started afresh.
+test('a trap in Esper\'s geometry module as a Cage\'s grid is made is said as its own, and a fresh copy of it takes its place', async () => {
+  const original = { instantiate: WebAssembly.instantiate, Instance: WebAssembly.Instance };
+  // (The geometry module's first copy made to stop once in its grid; its fresh copies counted.)
+  let traps = 1, calls = 0, fresh = 0;
+  WebAssembly.instantiate = async (...args) => {
+    const made = await original.instantiate.apply(WebAssembly, args);
+    const exports = made.instance?.exports;
+    if (!exports?.nv_grid_from_samples) return made;
+    const stopping = { ...exports, nv_grid_from_samples: (...given) => {
+      calls++;
+      if (traps > 0) { traps--; throw new WebAssembly.RuntimeError('unreachable'); }
+      return exports.nv_grid_from_samples(...given);
+    } };
+    return { ...made, instance: { exports: stopping } };
+  };
+  WebAssembly.Instance = function Instance(module, imports) {
+    const made = new original.Instance(module, imports);
+    if (made.exports.nv_grid_from_samples) fresh++;
+    return made;
+  };
+  try {
+    const rig = await riggedBuilder();
+    const made = rig.builder.build(cageForm('box'), 0, { factor: 2 });
+    assert.deepEqual([made.factor, made.short, rig.restarts, fresh, calls],
+      [4 / 3, 'Extra fine could not be made (Esper\'s geometry module stopped part way, perhaps for want of memory)', 0, 1, 1]);
+    // The fresh copy makes what it is asked after.
+    assert.equal(rig.builder.build(cageForm('box'), 0, { factor: 2 }).factor, 2);
+    assert.equal(calls, 1, 'the module that stopped used again');
+  } finally { Object.assign(WebAssembly, original); }
 });
 
 test('a level chosen in the Inspector that cannot be made is put back, the grid the Cage had shown all along', async () => {

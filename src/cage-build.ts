@@ -9,8 +9,7 @@
 import { loadCageModule, type CageLayout, type CageModel, type CageModule, type CageScripts } from './cage-module';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
 import { CAGE_DETAIL_LEVELS, cageDetailOfFactor, cageGridPast, type CageGridSize } from './volume-quality';
-import { createVolumeKernel } from './volume-kernel';
-import { instantiateVolumeKernel } from './volume-wasi';
+import { createVolumeKernel, type VolumeKernel } from './volume-kernel';
 
 /** A Cage's grid as the helper sends it to the page (its two arrays transferred, not copied). */
 export interface CageBuilt {
@@ -107,6 +106,11 @@ const trapped = (error: unknown) => error instanceof WebAssembly.RuntimeError;
 /** Why a build failed, in plain words: an engine that stopped part way is said so, not by its trap's name. */
 const failed = (error: unknown) => trapped(error) ? 'the cage engine stopped part way, perhaps for want of memory'
   : error instanceof Error ? error.message : String(error);
+/** Esper's geometry module stopped part way as it made a Cage's grid in a converted mesh's form (made): its own trap,
+ * not the cage engine's. */
+class GeometryStopped extends Error {
+  constructor() { super('Esper\'s geometry module stopped part way, perhaps for want of memory'); }
+}
 
 /**
  * The control points' places, in millimetres, and the way out at each: the field's slope there, measured across
@@ -130,17 +134,26 @@ function places(surface: ([number, number, number] | null)[], field: (x: number,
 
 /**
  * Start the helper's work: the cage engine from its builds (the SIMD one where this WebAssembly takes it),
- * with a fresh set of the lab's scripts, and Esper's geometry module from its bytes.
+ * with a fresh set of the lab's scripts, and Esper's geometry module from its bytes. Either stopping part way (a
+ * trap, as when it runs out of memory) is replaced by a fresh copy of itself, and only that one: the other goes on.
  */
 export async function createCageBuilder(builds: { simd?: BufferSource; plain?: BufferSource }, geometry: Uint8Array | ArrayBuffer,
   scripts: CageScripts, load: (builds: { simd?: BufferSource; plain?: BufferSource }, scripts: CageScripts) => Promise<CageModule> = loadCageModule,
 ): Promise<CageBuilder> {
   let cage = await load(builds, scripts);
-  const kernel = await instantiateVolumeKernel(geometry), nano = createVolumeKernel(kernel);
-  /** Runs `step`. Where the engine stops part way it cannot be trusted after: a fresh one takes its place before
-   * anything else is built, and the error says what happened in plain words. */
+  // (Compiled once, so that a fresh copy is made at once where one stops part way, as the page's other helpers make
+  // theirs after a trap: chunk-worker.ts, sdf-worker.ts.)
+  const geometryModule = await WebAssembly.instantiate(geometry instanceof Uint8Array ? geometry.slice().buffer : geometry, {});
+  let kernel = geometryModule.instance.exports as unknown as VolumeKernel, nano = createVolumeKernel(kernel);
+  /** Runs `step`. Where the engine, or Esper's geometry module, stops part way it cannot be trusted after: a fresh one
+   * takes its place before anything else is built, and the error says which stopped, in plain words. */
   function guarded<T>(step: () => T): T {
     try { return step(); } catch (error) {
+      if (error instanceof GeometryStopped) {
+        kernel = new WebAssembly.Instance(geometryModule.module, {}).exports as unknown as VolumeKernel;
+        nano = createVolumeKernel(kernel);
+        throw new Error(error.message);
+      }
       if (!trapped(error)) throw error;
       cage = cage.restart();
       throw new Error(failed(error));
@@ -156,7 +169,10 @@ export async function createCageBuilder(builds: { simd?: BufferSource; plain?: B
     const sampled = cage.trueGrid();
     const passed = performance.now();
     const origin = [0, 1, 2].map(axis => sampled.frame[axis] + sampled.origin[axis]) as [number, number, number];
-    const grid = nano.gridFromSamples(sampled.values, sampled.dims, origin, sampled.spacing, CAGE_MM_PER_UNIT);
+    let grid: Uint8Array;
+    try { grid = nano.gridFromSamples(sampled.values, sampled.dims, origin, sampled.spacing, CAGE_MM_PER_UNIT); } catch (error) {
+      throw trapped(error) ? new GeometryStopped() : error;
+    }
     const gridded = performance.now();
     const triangles = cage.surface();
     const bounds: CageBuilt['bounds'] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
