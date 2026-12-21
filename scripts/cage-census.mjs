@@ -15,8 +15,10 @@
 // It is no test: run it when the pass changes (after npm run wasm), as
 //   node scripts/cage-census.mjs <first seed> <last seed> [name=engine.wasm ...]
 // with seed 0 or below for the eleven cages settled and dragged as well, and engines to compare beside the built
-// cage.wasm (an older build, say). One line for each case where an engine finds a ghost, a gross reading or a moved
-// surface (every case with CAGE_CENSUS_ALL=1), then each engine's counts.
+// cage.wasm (an older build, say). Each case is settled at Balanced, or at the Detail CAGE_CENSUS_DETAIL names (fine or
+// extra-fine); a drag's preview stays at the level the page drags at (volume-quality.ts CAGE_DRAG_DETAIL). One line for
+// each case where an engine finds a ghost, a gross reading or a moved surface (every case with CAGE_CENSUS_ALL=1), then
+// each engine's counts.
 import { readFileSync } from 'node:fs';
 import { load } from './load-typescript.mjs';
 import { distances } from './cage-walls.mjs';
@@ -27,6 +29,11 @@ const [first, last] = [Number(process.argv[2] ?? 0), Number(process.argv[3] ?? 3
 const engines = [['built', new URL('../src/generated/cage.wasm', import.meta.url)],
   ...process.argv.slice(4).map(arg => { const at = arg.indexOf('='); return [arg.slice(0, at), arg.slice(at + 1)]; })];
 const { loadCageModule } = await load('cage-module');
+const { CAGE_DETAIL_LEVELS, CAGE_DRAG_DETAIL } = await load('volume-quality');
+const levelOf = id => CAGE_DETAIL_LEVELS.find(level => level.id === id);
+const level = levelOf(process.env.CAGE_CENSUS_DETAIL ?? 'balanced');
+if (!level) throw new Error(`CAGE_CENSUS_DETAIL names no Detail: ${process.env.CAGE_CENSUS_DETAIL}`);
+const dragFactor = (CAGE_DRAG_DETAIL ? levelOf(CAGE_DRAG_DETAIL) : level).factor;
 const scripts = labScripts(), cages = elevenCages(scripts);
 
 /** A seeded random number source (mulberry32). */
@@ -109,16 +116,16 @@ function pose(seed) {
 const cases = [];
 if (first <= 0) {
   for (const [name, model] of cages) {
-    cases.push([`${name} settled`, cage => cage.settle(model)]);
+    cases.push([`${name} settled`, cage => cage.settle(model, level.factor)]);
     const id = movablePoint(scripts, model), size = extent(model);
     let next = model;
     for (let step = 0; step < 3; step++) next = dragged(next, id, [0, 0.01 * size, 0]);
-    cases.push([`${name} dragged`, cage => cage.preview(next, size / 300)]);
+    cases.push([`${name} dragged`, cage => cage.preview(next, size / 300, dragFactor)]);
   }
 }
 for (let seed = Math.max(first, 1); seed <= last; seed++) {
   const [name, mode, record] = pose(seed);
-  cases.push([`seed ${seed}, ${name}, ${mode}`, cage => cage.settle(record)]);
+  cases.push([`seed ${seed}, ${name}, ${mode}`, cage => cage.settle(record, level.factor)]);
 }
 
 /** What `values` (a true grid's) read against the engine's grid `grid` and its surface `triangles` (cage units). */
@@ -201,6 +208,7 @@ for (const [label, build] of cases) {
   }
   if (said.length) console.log(`${label}: ${said.join('; ')}`);
 }
+console.log(`At ${level.label}:`);
 for (const [name, total] of Object.entries(totals)) {
   const ms = total.ms.sort((a, b) => a - b), at = f => ms[Math.min(ms.length - 1, Math.floor(f * ms.length))]?.toFixed(1);
   console.log(`${name}: ${JSON.stringify({ ...total, furthest: +total.furthest.toFixed(3), ms: { median: at(0.5), p90: at(0.9), max: at(1) } })}`);
