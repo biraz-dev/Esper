@@ -86,7 +86,7 @@ import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
 import { cageBounds, cageDrawn, cageTroubled, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
-import { cageFetchFailed, cageTeller } from './cage-fetch';
+import { cageCodeFailed, cageTeller } from './cage-fetch';
 import { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } from './volume-quality';
 import { openedCage } from './cage-file';
 import { cageDetailOf, newCageMesh, setCageDetail, type CageRecord } from './cage-record';
@@ -595,8 +595,12 @@ async function main() {
   };
   const finest = CAGE_DETAIL_LEVELS[CAGE_DETAIL_LEVELS.length - 1].id;
   const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '', () => objects.some(object => isCage(object) && cageTroubled(object)));
+  // (Where the Cage's code could not be fetched while online, this page is read afresh from the server, to tell an
+  // update of Esper from a fetch that failed just now: cage-fetch.ts cageCodeFailed.)
+  const thisPage = () => { const url = new URL(location.href); url.hash = ''; return url.href; };
+  const runningScripts = () => Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]'), script => script.getAttribute('src') ?? '');
   setCageGridMaker(lazyCageGridMaker(() => import('./cage-client').then(client => client.createCageClient(bytes, undefined, () => !objects.some(object => isCage(object) && cageDetailOf(object).id === finest))),
-    () => cageFetchFailed('The Cage\'s code', navigator.onLine)), (failure, again, preview) => {
+    () => cageCodeFailed(navigator.onLine, runningScripts(), thisPage())), (failure, again, preview) => {
     cageTold(failure, again, preview);
     modifiers.update(); invalidate();
     // (And the Options panel: a Cage's Detail list waits for its grid (cage-detail.ts), which may come with nothing else

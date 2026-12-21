@@ -129,13 +129,17 @@ const overtaken = (error: unknown) => error instanceof Error && error.name === C
  * as the page opens (main.ts; docs/cage-in-esper.md, stage 1c). Until it has come, a Cage is still being made, as
  * while the helper makes its grid, and waited for alike; two Cages asking at once share the one fetch. Could it not be
  * made (its code not fetched: Esper updated since the page opened, say), that is the helper's trouble, said as
- * `words(error)`, and not kept: the grid is asked for again after the wait such trouble earns (`requested`), and `load`
- * is tried again. A grid the maker itself refuses stays the cage's refusal, as without the wait for the code. */
-export function lazyCageGridMaker(load: () => Promise<CageGridMaker>, words: (error: unknown) => string): CageGridMaker {
+ * `words(error)` (worked out, it may be, by reading the page afresh: cage-fetch.ts cageCodeFailed), and not kept: the
+ * grid is asked for again after the wait such trouble earns (`requested`), and `load` is tried again. A grid the maker
+ * itself refuses stays the cage's refusal, as without the wait for the code. */
+export function lazyCageGridMaker(load: () => Promise<CageGridMaker>, words: (error: unknown) => string | Promise<string>): CageGridMaker {
   let made: Promise<CageGridMaker> | undefined;
   return {
-    build: (...asked) => (made ??= load().catch(error => { made = undefined; throw cageHelperTrouble(words(error)); }))
-      .then(maker => maker.build(...asked)),
+    // (The words are worked out before the code may be fetched again: Cages that ask meanwhile share them, and the fetch.)
+    build: (...asked) => (made ??= load().catch(async error => {
+      const said = await Promise.resolve().then(() => words(error)).catch(() => reason(error));
+      made = undefined; throw cageHelperTrouble(said);
+    })).then(maker => maker.build(...asked)),
   };
 }
 /** The first wait before a Cage whose helper was in trouble asks again, and the longest, in milliseconds. */

@@ -13,8 +13,9 @@ import { load } from './load-typescript.mjs';
 // (cage-volumes.ts, requested), so the edge is there: a grid maker made when first asked (lazyCageGridMaker). Until
 // the code has come the Cage is still being made, as while its grid is made, and what waits for such a Cage waits
 // for it; nothing else waits. Could the code not be fetched, that is the helper's trouble, asked again after a wait,
-// as when the engine's build could not be fetched: online, the likely cause is an update of Esper since the page
-// opened (the files are named by what they hold, and the old ones are gone), so it asks for a reload (cage-fetch.ts).
+// as when the engine's build could not be fetched: online, it asks for a reload where the page, read afresh from the
+// server, names other scripts than this page runs (Esper updated since the page opened: the files are named by what
+// they hold, and the old ones are gone); otherwise the code could not be fetched just now (cage-fetch.ts).
 //
 // Seen failing before the change: main.ts imported the cage helper's code as the page opened; nothing made the grid
 // maker on first asking; the words were the helper's, promising a try again that an update cannot mend. And on wrong
@@ -179,6 +180,59 @@ test('online, a file of the Cage\'s that could not be fetched asks for a reload,
   assert.equal(cageTroubleSaid(CAGE_NO_SIMD, true), 'Cage · This browser is too old for the Cage\'s engine in Esper as one file: open Esper on the site to make Cages.');
   // The helper's words reach the page as they are, as its trouble (cage-build.ts, cage-requests.ts).
   assert.deepEqual(await cageAnswer(Promise.reject(new Error(CAGE_RELOAD)), { id: 7, model: {} }), { id: 7, type: 'error', error: CAGE_RELOAD, helper: true });
+});
+
+// Online, the Cage's code that could not be fetched is an update of Esper only where the page on the server now names
+// other module scripts than this page runs: the page is read afresh (cache 'no-store', not the copy this browser keeps),
+// as main.ts wires it (cage-fetch.ts cageCodeFailed). Otherwise, or where the page cannot be read either, the code could
+// not be fetched just now, and it is tried again after the wait. Seen failing before the change: every such failure
+// online was said to be an update, asking for a reload that would not help (track P's finding 7, 21 December). Wrong
+// cures, each failing here: every failure online an update, as before; the page read from the browser's store (the page
+// this one opened from, so never an update); a page that cannot be read, or one that is not Esper's, taken for an
+// update; the code fetched again while the words are worked out (two Cages asking, two fetches).
+test('online, the Cage\'s code not fetched asks for a reload only where the page read afresh names other scripts; otherwise it is tried again after the wait', async () => {
+  const { cageCodeFailed, cageTroubleSaid } = await fetching();
+  const own = 'http://127.0.0.1:4177/esper/', running = ['./assets/index-rCldVVfn.js'], newer = './assets/index-Dx81uNew.js';
+  const html = script => `<!doctype html><html><head><script type="module" crossorigin src="${script}"></script></head><body><script>const started = 1;</script></body></html>`;
+  // The server, with the page as it is now; read without 'no-store', the browser answers with the page it opened.
+  const server = (now, status = 200) => async (url, init) => {
+    if (url !== own) throw new Error(`read ${url}`);
+    return new Response(init?.cache === 'no-store' ? now : html(running[0]), { status });
+  };
+  const unreached = async () => { throw new TypeError('Failed to fetch'); };
+  const said = async (online, fetcher) => cageTroubleSaid(await cageCodeFailed(online, running, own, fetcher), true);
+  const reload = 'Cage · Esper was updated since this page opened: reload the page to make Cages.';
+  const again = 'Cage · The Cage\'s code could not be fetched just now, so it takes no part until it tries again.';
+  const cases = [
+    ['updated', said(true, server(html(newer))), reload],
+    ['the same page', said(true, server(html(running[0]))), again],
+    ['the page not reached either', said(true, unreached), again],
+    ['the page not found', said(true, server(html(newer), 404)), again],
+    ['a page not Esper\'s (a network\'s sign-in)', said(true, server('<html><body>Sign in to use this network</body></html>')), again],
+    ['offline', said(false, server(html(newer))),
+      'Cage · The cage helper could not make its form just now, so it takes no part until it tries again: The Cage\'s code could not be fetched: this computer is offline.'],
+  ];
+  const wrong = [];
+  for (const [name, answer, wanted] of cases) { const got = await answer; if (got !== wanted) wrong.push(`${name}: ${got}`); }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+  // Wired as main.ts wires it: two Cages asking while the page is read share the one fetch of the code, and its words;
+  // after the wait, the code is fetched, and the page read, again.
+  await withClock(async clock => {
+    clearCageGrids();
+    let imports = 0, reads = 0;
+    const told = [];
+    const maker = lazyCageGridMaker(async () => { imports++; await settled(1); throw notFetched(); },
+      () => cageCodeFailed(true, running, own, async () => { reads++; await settled(2); return new Response(html(running[0])); }));
+    setCageGridMaker(maker, await saying(told));
+    const one = cage('box', 'Cage 1'), two = cage('curl', 'Cage 2');
+    // (Cage 2 asks once the code has failed, while the page is read.)
+    cageShown(one);
+    for (let i = 0; i < 20 && !reads; i++) await settled(1);
+    cageShown(two); await settled(8);
+    assert.deepEqual([imports, reads, told], [1, 1, [again, again]], 'two Cages asking while the page is read');
+    clock.now += 1001; cageShown(one); await settled(8);
+    assert.deepEqual([imports, reads, told.length], [2, 2, 3], 'fetched again after the wait');
+  });
 });
 
 test('words that ask for a reload, or promise a try again, are taken back when the form comes after all, if they still show', async () => {

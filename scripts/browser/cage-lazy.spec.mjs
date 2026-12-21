@@ -8,7 +8,8 @@ import { clickControl, closeWorkspaceSheets } from './workspace-actions.mjs';
 // in Node by scripts/cage-lazy.test.mjs). Here, in the page as built: nothing of it fetched at start; a Cage added,
 // opened with a project or imported from the cage lab fetches it then, once, and is drawn; an export asked for while
 // it is still coming waits for it; pasted, sliced, deleted and brought back by Undo and Redo, a Cage is drawn with the
-// code already there; a fetch that fails asks for a reload, and that is taken back once the code comes after all; and
+// code already there; a fetch that fails says so and tries again, or, where the page on the server names another
+// script (Esper updated since the page opened), asks for a reload, and either is taken back once the code comes; and
 // Esper as one file carries Cages, with the SIMD build of the engine alone. Drawn on the GPU, as the page is first
 // opened (the tests otherwise draw meshes), on a small view (cage-display.spec.mjs).
 const test = base.extend({
@@ -133,22 +134,36 @@ test('a Cage opened with a project, or imported from the cage lab, fetches the C
   expect(errors, 'no errors in the pages').toEqual([]);
 });
 
-test('where the Cage\'s code could not be fetched (Esper updated since the page opened), the page asks for a reload, and takes that back once it comes after all', async ({ page }) => {
+// Online, the page read afresh from the server tells an update of Esper from a fetch that failed just now (cage-fetch.ts
+// cageCodeFailed; the review of track P, finding 7, 21 December: every such failure was said as an update).
+test('where the Cage\'s code could not be fetched, the page says so and tries again, or, Esper updated since the page opened, asks for a reload; either is taken back once the code comes', async ({ page }) => {
   test.setTimeout(180_000);
   const seen = fetched(page);
-  let asked = 0;
-  await page.route('**/assets/cage-client-*.js', route => asked++ === 0 ? route.fulfill({ status: 404, body: '' }) : route.continue());
+  let asked = 0, read = 0;
+  await page.route('**/assets/cage-client-*.js', route => asked++ < 2 ? route.fulfill({ status: 404, body: '' }) : route.continue());
   await start(page);
+  // The page itself, read afresh as the code fails: first as it is, then as an update leaves it, its script renamed.
+  await page.route(page.url().replace(/#.*$/, ''), async route => {
+    if (route.request().resourceType() !== 'fetch') return route.continue();
+    const response = await route.fetch(), text = await response.text();
+    await route.fulfill({ response, body: ++read === 1 ? text : text.replace(/index-[A-Za-z0-9_-]{8}\.js/g, 'index-Updated1.js') });
+  });
   await key(page, 'Control+a'); await key(page, 'Delete');
   const said = await lines(page);
   await clickControl(page, '[data-add-cage="box"]');
+  await expect(page.locator('#status')).toHaveText('Cage · The Cage\'s code could not be fetched just now, so it takes no part until it tries again.');
+  expect(await drawn(page)).toBe('0');
+  // Looked at again once the helper's first wait (a second) has passed: fetched again, failing again, the page now
+  // another's.
+  await page.waitForTimeout(1_200); await key(page, 'f');
   await expect(page.locator('#status')).toHaveText('Cage · Esper was updated since this page opened: reload the page to make Cages.');
   expect(await drawn(page)).toBe('0');
-  // Looked at again once the helper's first wait (a second) has passed: fetched again, and come.
-  await page.waitForTimeout(1_200); await key(page, 'f');
+  // And once the second wait (two seconds) has passed: fetched again, and come.
+  await page.waitForTimeout(2_200); await key(page, 'f');
   await expect.poll(() => drawn(page), { timeout: 120_000, message: 'the Cage drawn' }).toBe('1');
   await expect(page.locator('#status')).toHaveText('Cage · The cage helper made its form after all, and it takes part.');
-  expect(seen).toEqual(['cage-client.js', 'cage-client.js', 'cage.wasm']);
+  expect(seen).toEqual(['cage-client.js', 'cage-client.js', 'cage-client.js', 'cage.wasm']);
+  expect(read, 'the page read afresh as each fetch failed').toBe(2);
   // (Never said as a page that could not start: src/index.html.in hears a file that could not load as the page opens.)
   expect((await said()).filter(line => /Unable to start|Something went wrong/.test(line))).toEqual([]);
 });
