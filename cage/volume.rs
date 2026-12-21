@@ -2338,6 +2338,179 @@ mod seed_tests {
         );
     }
 
+    // A turn's sign is the exact one where its float64 sum cancels: a corner a little off the
+    // origin and two far out on a line through it, the small offsets chosen so that the exact
+    // turn is a few units of the last place of its products, in every order of the three; and
+    // eight such turns that a filter at half EPSILON got wrong in a search of 300,000. The exact
+    // sign comes from whole numbers. Summed in float64, the turn of three float32 corners is not
+    // only nothing where it should not be: it can have the wrong sign (about one in two hundred
+    // of these), so the exact sum is needed wherever the float64 sum lies within its rounding of
+    // nothing, not only at nothing.
+    // Seen failing, where the two tests above pass: the exact sum taken only where the float64
+    // sum is nothing (659 of 120,024 turns wrong); and the float64 sum trusted beyond half
+    // EPSILON of its products rather than four times (20 wrong).
+    #[test]
+    fn a_turn_has_the_exact_sign_where_its_float64_sum_cancels() {
+        // The sign of the turn, exactly: each float32 a whole number of 2^-k, k the same for all.
+        fn exact(l: [f32; 2], r: [f32; 2], p: [f32; 2]) -> i32 {
+            let values = [l[0], l[1], r[0], r[1], p[0], p[1]];
+            let parts = values.map(|v| {
+                let (field, fraction) = ((v.to_bits() >> 23) & 0xff, v.to_bits() & 0x7f_ffff);
+                let (whole, power) = if field == 0 {
+                    (i128::from(fraction), -149)
+                } else {
+                    (i128::from(fraction | 0x80_0000), field as i32 - 150)
+                };
+                (if v < 0. { -whole } else { whole }, power)
+            });
+            let low = parts
+                .iter()
+                .filter(|p| p.0 != 0)
+                .map(|p| p.1)
+                .min()
+                .unwrap_or(0);
+            let high = parts
+                .iter()
+                .filter(|p| p.0 != 0)
+                .map(|p| p.1)
+                .max()
+                .unwrap_or(0);
+            assert!(
+                high - low <= 36,
+                "corners too far apart in size to sum here: {values:?}"
+            );
+            let [lx, ly, rx, ry, x, y] = parts.map(|(whole, power)| whole << (power - low));
+            let sum = (rx - lx) * (y - ly) - (ry - ly) * (x - lx);
+            (sum > 0) as i32 - (sum < 0) as i32
+        }
+        let sign = |v: f64| (v > 0.) as i32 - (v < 0.) as i32;
+        // The float64 sum alone, as the column count had it.
+        let plain = |l: [f32; 2], r: [f32; 2], p: [f32; 2]| {
+            let [lx, ly, rx, ry, x, y] = [l[0], l[1], r[0], r[1], p[0], p[1]].map(f64::from);
+            sign((rx - lx) * (y - ly) - (ry - ly) * (x - lx))
+        };
+        let mut state = 0x1b87_3593_cc9e_2d51_u64;
+        let mut random = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut cases: Vec<[[f32; 2]; 3]> = [
+            [
+                0x318e_f593,
+                0x3177_c9d9,
+                0x4081_3288,
+                0x405f_ef6d,
+                0x4181_3288,
+                0x415f_ef6d,
+            ],
+            [
+                0x3191_39c3,
+                0x30b7_c413,
+                0x404d_153e,
+                0x3f81_c111,
+                0x414d_153e,
+                0x4081_c111,
+            ],
+            [
+                0x319d_ec3f,
+                0x313e_dda1,
+                0x4013_4bfc,
+                0x3fb2_05eb,
+                0x4093_4bfc,
+                0x4032_05eb,
+            ],
+            [
+                0x4100_cc6d,
+                0x408d_a90b,
+                0x3216_4881,
+                0x31a5_4a5b,
+                0x40ab_bb3c,
+                0x403c_e164,
+            ],
+            [
+                0x31a6_0f23,
+                0x315c_2305,
+                0x408f_dc7d,
+                0x403e_b5cc,
+                0x418f_dc7d,
+                0x413e_b5cc,
+            ],
+            [
+                0x4113_cfb5,
+                0x4138_ecef,
+                0x3204_f045,
+                0x3226_517b,
+                0x4093_cfb5,
+                0x40b8_ecef,
+            ],
+            [
+                0x31e8_00b6,
+                0x318e_388a,
+                0x40d2_7cb2,
+                0x4081_080d,
+                0x4152_7cb2,
+                0x4101_080d,
+            ],
+            [
+                0x31db_43ae,
+                0x3121_071b,
+                0x40d0_a80d,
+                0x4019_3cc0,
+                0x41d0_a80d,
+                0x4119_3cc0,
+            ],
+        ]
+        .map(|b: [u32; 6]| {
+            let v = b.map(f32::from_bits);
+            [[v[0], v[1]], [v[2], v[3]], [v[4], v[5]]]
+        })
+        .to_vec();
+        for _ in 0..40000 {
+            let e1 = ((1. + random()) * 2f64.powi(-20 - (random() * 9.) as i32)) as f32;
+            let (a, b) = ((1. + random() * 7.) as f32, (1. + random() * 7.) as f32);
+            let q = [2., 0.5, 4., 3., 1.5, 0.25, 0.75][(random() * 7.) as usize];
+            let (c, d) = ((f64::from(a) * q) as f32, (f64::from(b) * q) as f32);
+            // The second offset that cancels the first, nudged by a unit of its last place or so.
+            let [e1w, aw, bw, cw, dw] = [e1, a, b, c, d].map(f64::from);
+            let mut e2 = if c != a {
+                (-e1w * (bw - dw) / (cw - aw)) as f32
+            } else {
+                e1
+            };
+            for _ in 0..(random() * 4.) as usize {
+                let step: i32 = if random() < 0.5 { -1 } else { 1 };
+                e2 = f32::from_bits((e2.to_bits() as i32 + step) as u32);
+            }
+            cases.push([[e1, e2], [a, b], [c, d]]);
+        }
+        let (mut sums, mut wrong, mut misled, mut first) = (0, 0, 0, None);
+        for [l, r, p] in cases {
+            for [u, v, w] in [[l, r, p], [r, p, l], [p, l, r]] {
+                sums += 1;
+                let truth = exact(u, v, w);
+                if plain(u, v, w) != truth && plain(u, v, w) != 0 {
+                    misled += 1;
+                }
+                if sign(turn(u, v, w)) != truth {
+                    wrong += 1;
+                    first.get_or_insert((u, v, w, truth));
+                }
+            }
+        }
+        // (The float64 sum alone is misled here, to the wrong sign and not to nothing, or these
+        // turns would test nothing.)
+        assert!(
+            misled > 100,
+            "only {misled} of {sums} turns mislead a float64 sum"
+        );
+        assert_eq!(
+            wrong, 0,
+            "{wrong} of {sums} turns have the wrong sign: {first:?}"
+        );
+    }
+
     #[test]
     fn dirty_rows_keep_distant_ends_separate_at_word_boundaries() {
         for width in [63usize, 64, 65, 127, 128, 165] {
