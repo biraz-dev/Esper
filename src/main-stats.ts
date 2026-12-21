@@ -204,9 +204,8 @@ export function createStats(deps: StatsDeps) {
 }
 
 /**
- * The Detail a Cage is made at, as Stats names it: today's fineness, the lab's. Which levels a Cage is to have, and
- * where new Cages start, is the owner's question of 20 December, not yet answered by the owner; this is built on its
- * recommendation (Balanced, Fine and Extra fine, new Cages at Balanced, today's fineness). The one place to change it;
+ * The Detail a Cage is made at, as Stats names it: today's fineness, the lab's. The owner decided on 20 December that a
+ * Cage has Balanced, Fine and Extra fine, with new Cages at Balanced, today's fineness. The one place to change it;
  * once a Cage has a Detail setting of its own, Stats says that instead.
  */
 const CAGE_DETAIL = 'Balanced';
