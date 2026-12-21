@@ -11,7 +11,7 @@ import { load } from './load-typescript.mjs';
 // along; the grids Cages show kept whatever their size, only the others counted against 256 MiB, and a Cage made anew
 // by an Undo or a Redo drawn from the grid its id showed until its own comes; and the helper given one grid at a time, a
 // drag's pose before every settle waiting, a Cage's settle not yet begun dropped for a newer pose of it, and a fresh
-// helper in place of one grown too large.
+// helper in place of one grown too large, at a quiet moment after a settle, never between a drag's poses.
 //
 // Each seen failing before the change. And on wrong cures, each tried: a grid kept under its record alone (the other
 // level's shown, never asked for); every grid counted against the limit, as before (Cages drawn from big grids asking
@@ -23,7 +23,7 @@ const generated = name => readFileSync(new URL(`../src/generated/${name}`, impor
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { loadCageModule } = await load('cage-module');
-const { createCageRequests, CAGE_HELPER_FRESH_AFTER } = await load('cage-requests');
+const { createCageRequests, CAGE_HELPER_FRESH_AFTER, CAGE_HELPER_QUIET_MS } = await load('cage-requests');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageKey, cageGridKey, cageFailure, cageDetailChanged, startCageDrag, endCageDrag, CAGE_OVERTAKEN }
@@ -368,14 +368,30 @@ test('the helper is given one grid at a time: a drag\'s pose goes before the set
   assert.deepEqual(Object.keys(helper.sent[3]).sort(), ['id', 'model', 'type']);
 });
 
-test('a helper grown past 256 MiB is put away once it has nothing to make, while no Cage is at Extra fine, and a fresh one started', async () => {
+/** A stand-in for the page's timers (cage-requests.ts `later`): each wait kept, run when `quiet` says the time has
+ * passed, unless called off. */
+function clock() {
+  const waits = [];
+  return {
+    waits,
+    later: (run, ms) => { const wait = { run, ms, off: false }; waits.push(wait); return () => { wait.off = true; }; },
+    quiet: () => { for (const wait of waits.splice(0)) if (!wait.off) wait.run(); },
+  };
+}
+
+// The quiet moment (cage-requests.ts CAGE_HELPER_QUIET_MS) is told by the stand-in for the page's timers. Seen failing
+// before: put away as soon as it had nothing to make.
+test('a helper grown past 256 MiB is put away once nothing has been asked of it for a while after a settle, while no Cage is at Extra fine, and a fresh one started', async () => {
   for (const [heap, allowed, fresh] of [[CAGE_HELPER_FRESH_AFTER + 1, true, true], [CAGE_HELPER_FRESH_AFTER, true, false], [CAGE_HELPER_FRESH_AFTER + 1, false, false]]) {
-    const { started, start, answer } = helpers(), model = cageForm('box');
-    const requests = createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' }, () => allowed);
+    const { started, start, answer } = helpers(), model = cageForm('box'), time = clock();
+    const requests = createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' }, () => allowed, time.later);
     const first = requests.build(model), second = requests.build(model);
-    answer(started[0], heap); await first;
+    answer(started[0], heap); await first; time.quiet();
     assert.equal(started.length, 1, 'put away with a grid still to make');
     answer(started[0], heap); await second;
+    assert.equal(started.length, 1, 'put away at once');
+    assert.deepEqual(time.waits.map(wait => wait.ms), heap > CAGE_HELPER_FRESH_AFTER ? [CAGE_HELPER_QUIET_MS] : []);
+    time.quiet();
     assert.deepEqual([started[0].stopped, started.length], [fresh, fresh ? 2 : 1], `${heap} bytes, ${allowed ? 'no Cage at Extra fine' : 'a Cage at Extra fine'}`);
     if (fresh) {
       assert.equal(started[1].sent[0].type, 'init', 'the fresh helper starts its engine at once');
@@ -384,4 +400,31 @@ test('a helper grown past 256 MiB is put away once it has nothing to make, while
       assert.equal((await third).factor, 1);
     }
   }
+});
+
+// A helper put away between two poses of a drag, or just as a drag begins after letting go, keeps the drag's next
+// picture waiting while a fresh one starts (0.4 s in the browser). Seen failing before: the helper put away whenever it
+// had nothing to make, between two poses too. And on two wrong cures: put away just after a settle (in front of a drag
+// begun soon after letting go), and after any answer once a while has passed (in the middle of a drag held still).
+test('a helper grown past 256 MiB is not put away during a drag, nor in front of a drag begun soon after letting go', async () => {
+  const { started, start, answer } = helpers(), model = cageForm('box'), time = clock(), big = CAGE_HELPER_FRESH_AFTER + 1;
+  const requests = createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' }, () => true, time.later);
+  const pose = () => requests.build(model, .01, { factor: 1, owner: 'A' }), settle = () => requests.build(model, 0, { factor: 1, owner: 'A' });
+  // A drag's poses, one at a time, each answered before the next is asked for: nothing waiting between them, and a while
+  // may pass between two (the point held still).
+  for (let i = 0; i < 3; i++) {
+    const asked = pose(); answer(started[0], big); await asked; time.quiet();
+    assert.equal(started.length, 1, 'put away during the drag');
+  }
+  // Let go, and a drag begun soon after: its poses go to the helper as it is.
+  const letGo = settle(); answer(started[0], big); await letGo;
+  const next = pose();
+  assert.equal(started.length, 1, 'put away in front of a drag begun after letting go');
+  answer(started[0], big); await next; time.quiet();
+  assert.equal(started.length, 1, 'put away during the second drag');
+  // Let go again, and nothing asked for a while: put away, and a fresh helper started.
+  const last = settle(); answer(started[0], big); await last;
+  assert.equal(started.length, 1);
+  time.quiet();
+  assert.deepEqual([started[0].stopped, started.length], [true, 2]);
 });

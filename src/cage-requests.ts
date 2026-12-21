@@ -6,6 +6,10 @@ import { cageHelperTrouble, cageOvertaken, type CageAsk } from './cage-volumes';
 /** The most bytes the helper's two heaps (the cage engine's and Esper's geometry module's) may hold, while no Cage asks
  * for Extra fine, before a fresh helper takes its place: a heap never gives back what it has grown to. */
 export const CAGE_HELPER_FRESH_AFTER = 256 * 1024 * 1024;
+/** How long nothing must have been asked of a helper grown past CAGE_HELPER_FRESH_AFTER, after a settle, before it is
+ * put away for a fresh one, in milliseconds. A fresh helper takes a moment to start (0.4 s in the browser), and a pose
+ * asked for meanwhile waits for it: so never between a drag's poses, nor in front of a drag begun soon after letting go. */
+export const CAGE_HELPER_QUIET_MS = 5000;
 
 /**
  * The page's side of the cage helper (cage-worker.ts), kept apart from cage-client.ts, which starts the helper,
@@ -19,16 +23,21 @@ export const CAGE_HELPER_FRESH_AFTER = 256 * 1024 * 1024;
  * every settle not yet begun, and a Cage's settle not yet begun is dropped once a newer pose of that Cage is asked
  * for (cageOvertaken): a drag begun just after letting go waits for no more than the grid being made. Where the
  * helper's heaps have grown past CAGE_HELPER_FRESH_AFTER and `fresh` allows it (no Cage at Extra fine, whose next
- * grid would grow them again), the helper is put away once it has nothing to make, and a fresh one started.
+ * grid would grow them again), the helper is put away at a quiet moment, once nothing has been asked of it for
+ * CAGE_HELPER_QUIET_MS after a settle, and a fresh one started. (`later`: the page's timer, a stand-in in tests.)
  */
 export function createCageRequests(geometry: Uint8Array, start: () => Worker, builds: { simd: string; plain: string },
-  fresh: () => boolean = () => false) {
+  fresh: () => boolean = () => false,
+  later: (run: () => void, ms: number) => () => void = (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); }) {
   type Job = { request: Extract<CageRequest, { type: 'build' }>; owner?: string; resolve: (built: CageBuilt) => void; reject: (error: Error) => void };
   let worker: Worker | null = null, serial = 0, running: Job | null = null, heap = 0;
+  /** Calls off the wait for a quiet moment, where one is under way. */
+  let calm: (() => void) | undefined;
+  const stir = () => { calm?.(); calm = undefined; };
   const queue: Job[] = [];
   function putAway(made: Worker, error: Error) {
     if (worker !== made) return;
-    worker = null; made.terminate();
+    stir(); worker = null; made.terminate();
     const owed = [...(running ? [running] : []), ...queue.splice(0)];
     running = null; heap = 0;
     for (const job of owed) job.reject(error);
@@ -42,21 +51,26 @@ export function createCageRequests(geometry: Uint8Array, start: () => Worker, bu
       if (worker !== made || !job || job.request.id !== data.id) return;
       running = null;
       if (data.type === 'built') { heap = data.built.heap ?? heap; job.resolve(data.built); } else job.reject(new Error(data.error));
-      next();
+      next(!job.request.pixel);
     };
     made.onerror = event => { event.preventDefault(); putAway(made, cageHelperTrouble(event.message || 'The cage helper stopped.')); };
     made.postMessage({ type: 'init', simd: builds.simd, plain: builds.plain, geometry: geometry.slice().buffer } satisfies CageRequest);
     return made;
   }
-  /** The next grid waiting, given to the helper; with none, a fresh helper in place of one that has grown too large. */
-  function next() {
+  /** The next grid waiting, given to the helper. With none just after a settle (`settled`), a helper grown too large is
+   * put away once nothing more has been asked of it for CAGE_HELPER_QUIET_MS, and a fresh one started. */
+  function next(settled = false) {
     if (running) return;
     const job = queue.shift();
-    if (job) { running = job; started().postMessage(job.request); return; }
-    if (worker && heap > CAGE_HELPER_FRESH_AFTER && fresh()) {
+    if (job) { stir(); running = job; started().postMessage(job.request); return; }
+    if (!settled || !worker || heap <= CAGE_HELPER_FRESH_AFTER) return;
+    stir();
+    calm = later(() => {
+      calm = undefined;
+      if (running || queue.length || !worker || heap <= CAGE_HELPER_FRESH_AFTER || !fresh()) return;
       const made = worker;
       worker = null; heap = 0; made.terminate(); started();
-    }
+    }, CAGE_HELPER_QUIET_MS);
   }
   return {
     /** `model`'s grid: settled, or while a point is dragged (`pixel`: cage-build.ts), as `ask` says (cage-volumes.ts
