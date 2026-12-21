@@ -2157,7 +2157,9 @@ async function main() {
 
 // The footer's line is cut short where it is too long for the window: the whole of it reads on hover.
 titledByText(document.querySelector<HTMLElement>('#status')!);
+// (Started or not, the page's own script is told, which hears files that fail only while the page starts:
+// src/index.html.in.)
 main().catch((error: unknown) => {
   console.error(error);
   document.querySelector('#status')!.textContent = `Unable to start: ${error instanceof Error ? error.message : String(error)}`;
-});
+}).finally(() => window.dispatchEvent(new Event('esper-started')));

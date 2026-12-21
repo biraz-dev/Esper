@@ -358,10 +358,16 @@
           status.textContent = 'Startup timed out. Serve the app with npm run dev or npm run preview, then reload. Check the browser console for details.';
         }
       }, 20000);
-      window.addEventListener('error', (event) => {
+      // While the page starts, a file that could not load (a script, a link to one) or an error is said as a start that
+      // failed. Once the application has started, or failed to (main.ts tells it, 'esper-started'), this hears no more:
+      // a file that fails later is its own feature's to say (the Cage's code, fetched when a Cage first asks for its
+      // form: src/cage-fetch.ts).
+      const startupFailed = (event) => {
         document.querySelector('#status').textContent = `Unable to start: ${event.message || 'An application file could not load. Check the browser console.'}`;
         clearTimeout(startupTimer);
-      }, true);
+      };
+      window.addEventListener('error', startupFailed, { capture: true });
+      window.addEventListener('esper-started', () => window.removeEventListener('error', startupFailed, { capture: true }), { once: true });
     </script>
     <script type="module">
       import('/main.ts').catch((error) => {
