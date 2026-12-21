@@ -14,16 +14,19 @@ import { bakery, formAt } from './bake-kit.mjs';
 // A cutter cuts a shape there as a cut's reach is judged: by its scope (one beneath a shape cuts only that shape's
 // branch), then as far as the Blend the cut is made with, the larger of its own and the Blend of the shapes it cuts
 // (sdf.ts sdfCutReach): two balls exactly, other shapes by boxes, said then as "may also cut"; one that keeps only what
-// is inside it (Intersect), or that a mirror moves, by its scope. A hidden shape counts as a shown one (shown again, it
-// would be found with its cut gone), but not one in a bake's hidden originals, a copy put by.
+// is inside it (Intersect) by its scope; a cutter or a shape that a mirror, an array, a Field or a Lattice moves by the
+// cut's reach where it stands, said as "may" (a mirror copies the finished mesh, cut where its original stands; a bend
+// grows the box). A hidden shape counts as a shown one (shown again, it would be found with its cut gone), but not one
+// in a bake's hidden originals, a copy put by.
 //
 // Wrong cures tried, each failing a test: no such refusal (as before); only the selected cutters judged, not those
 // beneath what is baked; boxes alone, not the cutter's scope; an Intersect cutter judged by its box; the Hollower not
 // asked; a cut's reach by the cutter's own Blend alone; the Blend folded over all the scene, not the form it cuts; no
 // room for the fillets of the shape cut; boxes alone, two balls not told exactly; every cut said as fact, or as fact
 // though a cutter that stays may cut there too; a hidden shape, or one isolated out of view, not counted; a bake's
-// hidden originals counted; the shapes summed up as the cutters are; a cutter a mirror moves judged by its box; the
-// shapes of a cutting group not counted as cutters.
+// hidden originals counted; the shapes summed up as the cutters are; a cutter a mirror moves judged by its scope alone,
+// as before the review of track P (21 December), or not counted, or by its box not grown by a bend; the shapes of a
+// cutting group not counted as cutters.
 const { applyObjectVisibility, isolateSelection, showObjects } = await load('object-visibility');
 const { panelRefused } = await load('panel-refusal');
 const { createLocatorGeometry } = await load('locator');
@@ -286,8 +289,21 @@ test('the shapes and the cutters are named as the Scene list shows them: each be
     'Nothing changed: Cut and Hole also cut Other and Wing, which are not in the bake · Select them too, and bake again');
 });
 
-test('a cutter a mirror moves, and the shapes of a cutting group, are judged as the others: by their scope', () => {
-  // A Symmetry holds Ball, Cut and Other: Cut bites Ball's right side, and its mirror Other, which Cut's box is far from.
+// A cutter or a shape that a mirror, an array, a Field or a Lattice moves is judged by the cut's reach, never as fact,
+// as the Hollower judges it (below): a Symmetry or a Radial copies each shape's finished mesh, cut where its original
+// stands (modifiers.ts), and a bent shape is judged by its box grown as far as it can be moved (sdf.ts sdfCutReach).
+// Judged by scope alone, as before, Bake SDF of Ball and Cut, held in a Symmetry with Other, refused for Other, which
+// Cut's cut never reaches: baked through the page's own Bake SDF, not one sample about Other changes side (none of the
+// 33,458 inside it, sampled 2 mm apart, 21 December); and a shape far off, moved so and hidden, stopped the bake wherever
+// it was (the review of track P: Pot 300 mm off, none of whose samples change side either). Within reach it is still
+// refused. The shapes of a cutting group are cutters as the others: P, in Bite, bites Other, whose bite fills
+// when Ball and Bite are baked (740 samples). Wrong cures, each failing here: scope alone, as before (Ball and Cut
+// refused, and Pot far off); such a cutter or shape not counted (Pot within reach in a hidden Symmetry group baked, its
+// bite lost); judged by its box, not grown by its bend (Pot bent 30 mm into Dent's reach baked, its bite lost). The
+// Hollower's stop for a cutter in its form is Bake SDF's own (its bakes hide the form: bakeSubject), and judges so too.
+test('Bake SDF judges a cutter or a shape that a mirror, an array, a Field or a Lattice moves by the cut\'s reach, and the shapes of a cutting group as cutters', async () => {
+  // A Symmetry holds Ball, Cut and Other: Cut bites Ball's right side, which the mirror copies, bitten, to the left,
+  // where Other stands; Cut itself is far from Other.
   const mirror = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshBasicMaterial());
   mirror.userData = { kind: 'symmetry', symmetrySize: 1, shading: 'white', parentId: null }; mirror.name = 'Mirror';
   const mirrored = [made('Ball', 'sdf-sphere', 70, 0, { blend: 10, operation: 'union', radius: 50 }), made('Other', 'sdf-sphere', -70, 0, { blend: 10, operation: 'union', radius: 40 }),
@@ -295,7 +311,55 @@ test('a cutter a mirror moves, and the shapes of a cutting group, are judged as 
   for (const mesh of mirrored) under(mesh, mirror);
   const objects = [mirror, ...mirrored];
   applyObjectVisibility(objects);
-  assert.equal(bakery(objects).refusal(baking(objects)), 'Nothing changed: Cut may also cut Other, which is not in the bake · Select Other too, and bake again');
+  const bakes = bakery(objects);
+  assert.equal(bakes.refusal(baking(objects)), null);
+  // Baked: nothing about Other changes side, sampled where it stands, what the bake made hidden for it (Ball and Cut's
+  // form, written as Export STL writes it).
+  const points = samples([-125, -55, -55], [-15, 55, 55], 2), before = formAt(objects, points), was = new Set(objects);
+  assert.ok(before.filter(value => value < 0).length > 30_000, 'Other sampled');
+  await bakes.bake(baking(objects));
+  for (const product of objects.filter(object => !was.has(object))) product.userData.hidden = true;
+  applyObjectVisibility(objects);
+  assert.equal(flipped(objects, points, before), 0, `of ${points.length / 3} samples about Other`);
+  // Hidden shapes moved so, as the review of track P had them: Ball, 100 mm across; Dent, a Subtract ball 24 mm across
+  // at x 52 at the scene's root, biting Ball's right side; Pot, 30 mm across, at x 300 or as given (at 1/40 of its
+  // size); Blend 0 everywhere; Ball and Dent baked.
+  const locator = (kind, name, x, members) => {
+    const mesh = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshBasicMaterial());
+    mesh.userData = { kind, shading: 'white', parentId: null, symmetrySize: .5, ...(kind === 'radial' ? { radial: { count: 8, radius: 50 } } : {}) };
+    mesh.name = name; at(mesh, x, 0);
+    for (const member of members) under(member, mesh);
+    return mesh;
+  };
+  const pot = (x = 7.5) => ball('Pot', x, 0, .375);
+  const bent = (mesh, lift = [0, .3, 0]) => { const bend = at(field(null, mesh), mesh.position.x, 0); bend.userData.field.translation = lift; return bend; };
+  const placed = (more, hidden) => {
+    const shapes = [ball('Ball', 0, 0, 1.25), cutter('Dent', 1.3, 0, .3)];
+    shapes.push(...more(shapes));
+    enlarged(shapes, 40);
+    for (const object of shapes) if (object.userData.sdf) object.userData.sdf.blend = 0;
+    named(shapes, hidden).userData.hidden = true;
+    applyObjectVisibility(shapes);
+    return shapes;
+  };
+  const moved = (more, hidden) => { const shapes = placed(more, hidden); return bakery(shapes).refusal(['Ball', 'Dent'].map(name => named(shapes, name))); };
+  const mirroredPot = (x, from) => () => { const shape = pot(x); return [locator('symmetry', 'Mirror', from, [shape]), shape]; };
+  const refused = 'Nothing changed: Dent may also cut Pot, which is hidden · Show Pot and select it too, and bake again';
+  const said = [
+    ['far: Pot in a Symmetry group, the group hidden', moved(mirroredPot(7.75, 7.5), 'Mirror'), null],
+    ['far: Pot in a Radial group, the group hidden', moved(() => { const shape = pot(7.75); return [locator('radial', 'Ring', 7.5, [shape]), shape]; }, 'Ring'), null],
+    ['far: Pot bent by a Field beneath it, hidden', moved(() => { const shape = pot(); return [shape, bent(shape)]; }, 'Pot'), null],
+    ['far: Pot bent by a Lattice beneath it, hidden', moved(() => { const shape = pot(); return [shape, at(lattice(null, shape, [0, .1, 0]), 7.5, 0)]; }, 'Pot'), null],
+    ['far: Dent bent by a Field beneath it, Pot hidden', moved(shapes => [pot(), bent(named(shapes, 'Dent'))], 'Pot'), null],
+    ['near: Pot at x 76 in a Symmetry group at x 60, the group hidden', moved(mirroredPot(1.9, 1.5), 'Mirror'), refused],
+    ['near: Pot at x 100 bent 30 mm towards Dent by a Field beneath it, hidden', moved(() => { const shape = pot(2.5); return [shape, bent(shape, [-.75, 0, 0])]; }, 'Pot'), refused],
+  ].filter(([, got, wanted]) => got !== wanted).map(([name, got]) => `${name}: ${got}`);
+  assert.equal(said.length, 0, said.join('\n'));
+  // The Hollower on Ball and Dent judges Dent so too, by the same rule: its bakes hide its form, Dent with it.
+  const hollowed = shapes => bakery(shapes).collect(['Ball', 'Dent'].map(name => named(shapes, name)), true)
+    .then(() => 'opened', error => panelRefused(error)?.message ?? `failed: ${error.message}`);
+  assert.equal(await hollowed(placed(mirroredPot(7.75, 7.5), 'Mirror')), 'opened', 'the Hollower, Pot far off');
+  assert.match(await hollowed(placed(mirroredPot(1.9, 1.5), 'Mirror')), /^Dent may also cut Pot, which is hidden: the Hollower's bakes would hide Dent/);
   // Bite, a null set to Subtract, holds P, which cuts Ball and Other: Ball and Bite selected.
   const bite = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshBasicMaterial());
   bite.userData = { kind: 'null', shading: 'white', parentId: null, sdf: { operation: 'subtract', blend: 0 } }; bite.name = 'Bite';

@@ -95,18 +95,18 @@ export function createBake(deps: BakeDeps) {
   // (3.65% more in the file). Such a bake does nothing, and says which (bakeRefusal; the Hollower as it opens). A cutter
   // cuts a shape here as a cut's reach is judged: by its scope (sdf-scope.ts: a grouped one only its own branch), then
   // as far as the Blend the cut is made with, the largest of its own and the shapes' it cuts (sdf.ts sdfCutReach: a
-  // cutter of Blend 0 among shapes of Blend 10 mm bit a neighbour 8 mm clear of it); by its scope alone where a Field,
-  // Lattice, mirror or array moves the cutter or the shape (but with `moves`, below). The shapes are all that stay live,
-  // hidden ones too (as the cut tools judge them: shown again, a shape hidden by its owner or isolated out of view was
-  // found with its cut gone, unsaid), but not one inside a bake's hidden originals, at any depth: a copy put by, which
-  // takes no part (main-tools.ts).
+  // cutter of Blend 0 among shapes of Blend 10 mm bit a neighbour 8 mm clear of it). Where a Field, Lattice, mirror or
+  // array moves the cutter or the shape, by the cut's reach too, never as fact: a Symmetry, a Radial or a path copies the
+  // finished mesh, cut where its original stands (modifiers.ts), and a bent shape is judged by its box grown as far as it
+  // can be moved. (Judged by scope alone, such a shape stopped a bake or the Hollower wherever it was: Pot 300 mm off in a
+  // hidden Symmetry group, the review of track P, 21 December; and Bake SDF of Ball and Cut, which bite Ball alone, held
+  // in a Symmetry with Other, refused for Other, where the bake leaves all 33,458 samples of Other as they were.) The
+  // shapes are all that stay live, hidden ones too (as the cut tools judge them: shown again, a shape hidden by its owner
+  // or isolated out of view was found with its cut gone, unsaid), but not one inside a bake's hidden originals, at any
+  // depth: a copy put by, which takes no part (main-tools.ts).
   // `may`: some cut is told only by boxes, and so is said not as fact; `pairs`: which cutter may cut which shape. Null
   // with none. `hiding`: cutters it hides besides (the Hollower's own, panelOwn); `counts`: which shapes left out are
-  // asked about; `moves`: where true (the Hollower's, for shapes out of view), a cutter or shape that a Field, Lattice,
-  // mirror or array moves is judged by the cut's reach too, not by scope alone: a Symmetry, a Radial or a path copies
-  // the finished mesh, cut where its original stands (modifiers.ts), and a bent shape is judged by its box grown as far
-  // as it can be moved. (Pot 300 mm off in a hidden Symmetry group stopped the Hollower, which on show and on main
-  // opened, nothing of Pot changed: the review of track P, 21 December.)
+  // asked about.
   type CutsTaken = { cutters: ModelMesh[]; shapes: ModelMesh[]; may: boolean; pairs: { cutter: ModelMesh; shape: ModelMesh }[] };
   const putBy = (mesh: THREE.Mesh) => {
     for (let at: THREE.Mesh | null = mesh; at; at = parentOf(at, objects)) if (at.userData.bakeOriginals === true && at.userData.hidden === true) return true;
@@ -135,9 +135,8 @@ export function createBake(deps: BakeDeps) {
   // How a cutter cuts the shapes that stay live, judged as said above (cutsTaken). `cut`: those that cut now, as main.ts
   // cuttingSDFs has them (a hidden one cuts nothing); `solids()`: the shapes that can keep a cut; `cuts(cutter, shape)`:
   // 'no', 'may' or 'yes'. Both worked out when first asked (most bakes hide no cutter). `gone`: what a bake would hide
-  // with its form, which cuts nothing then; `moves`: as cutsTaken's. (The Hollower judges a shape on show by it too:
-  // collectForm.)
-  function cutJudge(gone: (model: THREE.Mesh) => boolean, moves: boolean) {
+  // with its form, which cuts nothing then. (The Hollower judges a shape on show by it too: collectForm.)
+  function cutJudge(gone: (model: THREE.Mesh) => boolean) {
     const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
     const cut = (model: THREE.Mesh) => (normalizeSDF(model.userData.sdf).operation !== 'union' || held.has(model)) && !isObjectHidden(model, objects);
     // (A Cage whose form could not be made takes no part, whatever its eye says: it has no form to keep a cut in, and
@@ -156,15 +155,14 @@ export function createBake(deps: BakeDeps) {
         if (!(assembly ? sdfAssemblyReaches(assembly.scope, paths.get(shape)) : sdfScopeReaches(paths.get(cutter), paths.get(shape)))) return 'no';
         if (unknown(shape)) return 'may';
         if (!moved(cutter) && !moved(shape)) return reach(cutter, shape);
-        return moves && reach(cutter, shape) === 'no' ? 'no' : 'may';
+        return reach(cutter, shape) === 'no' ? 'no' : 'may';
       };
     };
     return { models, cut, solids, cuts: (cutter: THREE.Mesh, shape: THREE.Mesh) => (judged ??= judge())(cutter, shape) };
   }
-  function cutsTaken(stowed: ReadonlySet<THREE.Mesh>, hiding: readonly THREE.Mesh[] = [], counts: (shape: THREE.Mesh) => boolean = () => true,
-    moves = false): CutsTaken | null {
+  function cutsTaken(stowed: ReadonlySet<THREE.Mesh>, hiding: readonly THREE.Mesh[] = [], counts: (shape: THREE.Mesh) => boolean = () => true): CutsTaken | null {
     const gone = (model: THREE.Mesh) => stowed.has(model) || hiding.includes(model);
-    const { models, cut, solids, cuts } = cutJudge(gone, moves);
+    const { models, cut, solids, cuts } = cutJudge(gone);
     const cutters = models.filter(model => gone(model) && cut(model));
     if (!cutters.length) return null;
     const left = solids().filter(model => !gone(model) && counts(model));
@@ -462,12 +460,12 @@ export function createBake(deps: BakeDeps) {
     const formless = (model: THREE.Mesh) => cageFormless(model, objects) === 'coming' && model.userData.isolatedOut !== true;
     const others = models.filter(model => stays(model) && (isObjectVisible(model, objects) || formless(model))), seen = new Set<THREE.Mesh>(others);
     // A shape on show keeps a cutter that may cut it: one whose box, grown by its own Blend, meets the shape's (its guess
-    // box while it has no form), as before, or whose cut reaches it as a shape out of view is judged (cutJudge, with
-    // `moves`): through the form's Blend, the largest of the form it cuts, and as far as a Field or a Lattice may bend the
-    // cutter or the shape. (Judged by the boxes alone, a cutter whose cut reached a shape on show only so was hidden with
+    // box while it has no form), as before, or whose cut reaches it as a shape out of view is judged (cutJudge): through
+    // the form's Blend, the largest of the form it cuts, and as far as a Field or a Lattice may bend the cutter or the
+    // shape. (Judged by the boxes alone, a cutter whose cut reached a shape on show only so was hidden with
     // the originals, and the bite there filled when baked, unsaid: all 152 samples of Pot's bite 2 mm clear of Dent at
     // Blend 10 mm, all 1,423 of one bent 30 mm into Dent's reach; track P's fault (a), 21 December, so on main too.)
-    const { solids, cuts } = cutJudge(model => form.has(model), true), cutting = new Set<THREE.Mesh>(solids());
+    const { solids, cuts } = cutJudge(model => form.has(model)), cutting = new Set<THREE.Mesh>(solids());
     const keeps = (cutter: ModelMesh, other: THREE.Mesh) => isCage(other) && cageUnmade(other) ? cuttersNear([cutter], guessed(other)).length > 0
       : cuttersNear([cutter], worldBounds(other)).length > 0 || cutting.has(other) && cuts(cutter, other) !== 'no';
     panelOwn = plain.filter(cutter => !others.some(other => keeps(cutter, other)));
@@ -476,12 +474,12 @@ export function createBake(deps: BakeDeps) {
     // Dent beside Ball, hidden: the review of item E, 20 December, and so on main with no Cage in the scene). Such a bake
     // does nothing, and the Hollower says so as it opens, as for a cutter in its form ("Stop and say", the owner, 19
     // December). Judged as Bake SDF judges a cut, by its reach (sdf.ts sdfCutReach: a cut of the form's Blend reaches past
-    // the cutter's box grown by its own), and so too a shape or cutter that a Field, Lattice, mirror or array moves
-    // (`moves`); not a Cage still with no form whose guess box none of them reaches. (One the cage helper could not make
+    // the cutter's box grown by its own), and so too a shape or cutter that a Field, Lattice, mirror or array moves; not a
+    // Cage still with no form whose guess box none of them reaches. (One the cage helper could not make
     // just now, within reach, is asked for again later: any cut there may close.) What to do is said (shownFix): show
     // them, which keeps the cutter (`keeps`, above), and select too any that on show would still not keep it.
     const taken = panelOwn.length ? cutsTaken(form, panelOwn, shape => !seen.has(shape)
-      && !(isCage(shape) && cageUnmade(shape) && !cuttersNear(panelOwn, guessed(shape)).length), true) : null;
+      && !(isCage(shape) && cageUnmade(shape) && !cuttersNear(panelOwn, guessed(shape)).length)) : null;
     if (taken) {
       const lost = taken.pairs.filter(({ cutter }) => !panelOwn.includes(cutter) || !taken.shapes.some(shape => stays(shape) && keeps(cutter, shape))).map(pair => pair.shape);
       const select = taken.shapes.filter(shape => !unseen(shape) || lost.includes(shape) && !cageUnmade(shape));
