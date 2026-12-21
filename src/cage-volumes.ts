@@ -40,11 +40,12 @@ type Entry = { built?: CageBuilt; failure?: string; coming?: Promise<CageBuilt>;
 /** The most bytes of grids and triangles kept (docs/cage-in-esper.md, section 4). */
 const LIMIT = 128 * 1024 * 1024;
 const entries = new Map<string, Entry>(), keys = new WeakMap<object, string>(), last = new WeakMap<Mesh, CageShown>();
-let held = 0, clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean) => void = () => {};
+let held = 0, clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean, preview?: boolean) => void = () => {};
 
 /** Where Cages' grids are made from now on (none: nowhere), and what is told when one comes, or could not be made:
- * why, and whether it is to be asked for again (`again`: the helper was in trouble, not the cage). */
-export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (failure?: string, again?: boolean) => void = () => {}) {
+ * why, and whether it is to be asked for again (`again`: the helper was in trouble, not the cage). `preview`: what came
+ * is a drag's preview, shown while the points are dragged, not a grid made for good. */
+export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (failure?: string, again?: boolean, preview?: boolean) => void = () => {}) {
   maker = next; told = onChange;
 }
 /** Forgets every grid made (for tests). */
@@ -171,7 +172,7 @@ function preview(mesh: Mesh, record: CageRecord, drag: Drag) {
     if (drags.get(mesh) !== drag) { drag.busy = false; return; }
     drag.shown = { key: `${PREVIEW}${cageKey(record)}:${drag.pixel}`, built };
     last.set(mesh, drag.shown);
-    if (onward()) told();
+    if (onward()) told(undefined, false, true);
   // (A pose the engine refuses shows nothing new: the last stays, and the settled grid says why, if it is refused too.)
   }, () => { onward(); });
 }

@@ -85,7 +85,7 @@ import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, set
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
-import { cageBounds, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker } from './cage-volumes';
+import { cageBounds, cageTroubled, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker } from './cage-volumes';
 import { cageFetchFailed, cageTeller } from './cage-fetch';
 import { openedCage } from './cage-file';
 import { newCageMesh, type CageRecord } from './cage-record';
@@ -576,11 +576,11 @@ async function main() {
   // Cage never fetches it. Until it has come the Cage is still being made, and
   // waited for alike; could it not be fetched, that is the helper's trouble,
   // said (online, as an update that asks for a reload: cage-fetch.ts), and
-  // taken back if the form comes after all.
-  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '');
+  // taken back if the form comes after all, once no Cage is in that trouble.
+  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '', () => objects.some(object => isCage(object) && cageTroubled(object)));
   setCageGridMaker(lazyCageGridMaker(() => import('./cage-client').then(client => client.createCageClient(bytes)),
-    () => cageFetchFailed('The Cage\'s code', navigator.onLine)), (failure, again) => {
-    cageTold(failure, again);
+    () => cageFetchFailed('The Cage\'s code', navigator.onLine)), (failure, again, preview) => {
+    cageTold(failure, again, preview);
     modifiers.update(); invalidate();
   });
   // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)

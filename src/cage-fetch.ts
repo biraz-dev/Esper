@@ -43,15 +43,19 @@ export async function cageEngineBuilds(request: { simd: string; plain: string },
 export const CAGE_CAME = 'Cage · The cage helper made its form after all, and it takes part.';
 
 /** What the page says as Cages' forms come or do not (cage-volumes.ts setCageGridMaker's `onChange`): `say` puts a line
- * on the page, `showing` reads the line there. Each failure is said (cageTroubleSaid). A form that comes after the
- * helper's trouble was said takes those words back if they still show: a reload asked for, or a try again promised, is
- * no longer wanted (the code fetched after all, the page reached again). A refusal is for good, and another line said
- * meanwhile is the page's own: neither is touched. */
-export function cageTeller(say: (line: string) => void, showing: () => string): (failure?: string, again?: boolean) => void {
+ * on the page, `showing` reads the line there, `troubled` tells whether a Cage of the scene is still in the helper's
+ * trouble (cage-volumes.ts cageTroubled). Each failure is said (cageTroubleSaid). Once a form is made and no Cage is in
+ * that trouble any more, the helper's trouble said takes those words back if they still show: a reload asked for, or a
+ * try again promised, is no longer wanted (the code fetched after all, the page reached again). Not while another Cage
+ * still has none for that trouble, and not by a drag's preview (`preview`), which is no form made: the words spoke of a
+ * Cage with no form (the review of track P, 21 December: another Cage's form, or a preview, took them back). A refusal
+ * is for good, and another line said meanwhile is the page's own: neither is touched. */
+export function cageTeller(say: (line: string) => void, showing: () => string, troubled: () => boolean = () => false): (failure?: string, again?: boolean, preview?: boolean) => void {
   let trouble = '';
-  return (failure, again) => {
+  return (failure, again, preview) => {
     if (failure) { const line = cageTroubleSaid(failure, !!again); trouble = again ? line : ''; say(line); return; }
-    if (trouble && showing() === trouble) say(CAGE_CAME);
+    if (preview || !trouble || troubled()) return;
+    if (showing() === trouble) say(CAGE_CAME);
     trouble = '';
   };
 }

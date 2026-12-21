@@ -192,3 +192,54 @@ test('words that ask for a reload, or promise a try again, are taken back when t
   tell('The cage folds over itself.', false); tell(); tell();
   assert.deepEqual(lines.slice(2), [reload, 'Cage · Its form could not be made, so it takes no part: The cage folds over itself.']);
 });
+
+// The words of the helper's trouble speak of a Cage with no form: taken back only once no Cage of the scene is in that
+// trouble, and by a form made, not by a drag's preview (the review of track P, 21 December: any Cage's form that came,
+// and any drag's preview, took them back while the Cage they spoke of still had no form). Wired as main.ts wires it:
+// the teller over setCageGridMaker's onChange, told whether a Cage of the scene is still in the helper's trouble
+// (cage-volumes.ts cageTroubled). Wrong cures, each failing here: any form that comes takes them back, as before; a
+// drag's preview takes them back; the trouble forgotten as another Cage's form comes; only the form of the very grid
+// that failed takes them back (a Cage dragged meanwhile comes with another, and its words would stay).
+test('words of the helper\'s trouble are taken back once no Cage of the scene is in that trouble, by a form made, not by a drag\'s preview', async () => {
+  const { cageTeller, CAGE_CAME } = await fetching();
+  const { cageHelperTrouble, cageTroubled, startCageDrag, endCageDrag } = await load('cage-volumes');
+  const trouble = 'Cage · The cage helper could not make its form just now, so it takes no part until it tries again: The cage helper stopped.';
+  const moved = record => ({ ...record, verts: record.verts.map((point, i) => i ? point : [point[0] + .05, point[1], point[2]]) });
+  const wrong = [];
+  await withClock(async clock => {
+    // Cage 1, whose grid the helper fails to make while `failing` is its record; Cage 2 and Cage 3, made.
+    const one = cage('box', 'Cage 1'), two = cage('handle', 'Cage 2'), three = cage('box', 'Cage 3'), objects = [one, two, three];
+    three.userData.cage = moved(moved(three.userData.cage));
+    let failing = JSON.stringify(one.userData.cage);
+    const page = { line: '' };
+    const tell = cageTeller(line => { page.line = line; }, () => page.line, () => objects.some(object => cageTroubled(object)));
+    clearCageGrids();
+    setCageGridMaker({ build: async model => { if (JSON.stringify(model) === failing) throw cageHelperTrouble('The cage helper stopped.'); return built(); } },
+      (failure, again, preview) => tell(failure, again, preview));
+    const check = (step, line) => { if (page.line !== line) wrong.push(`${step}: ${page.line}`); };
+    await cagesSettled([one]);
+    check('Cage 1 in trouble', trouble);
+    await cagesSettled([two]);
+    check('Cage 2\'s form made, Cage 1 still with none', trouble);
+    // Cage 2 dragged: a preview of its new pose, then, let go, its form.
+    startCageDrag(two, .01); two.userData.cage = moved(two.userData.cage); cageShown(two); await settled();
+    check('a preview of Cage 2 dragged', trouble);
+    endCageDrag(two); await cagesSettled([two]);
+    check('Cage 2 let go, its form made', trouble);
+    // Cage 1 dragged, the helper well again: a preview of its new pose, then, let go, its form, which takes the words back.
+    failing = '';
+    startCageDrag(one, .01); one.userData.cage = moved(one.userData.cage); cageShown(one); await settled();
+    check('a preview of Cage 1 dragged', trouble);
+    endCageDrag(one); await cagesSettled([one]);
+    check('Cage 1 let go, its form made', CAGE_CAME);
+    // Again, Cage 3 in trouble, Cage 2 made meanwhile; then, the helper well, Cage 3 asked again after its wait.
+    failing = JSON.stringify(three.userData.cage);
+    await cagesSettled([three]);
+    check('Cage 3 in trouble', trouble);
+    two.userData.cage = moved(two.userData.cage); await cagesSettled([two]);
+    check('Cage 2\'s new pose made, Cage 3 still with none', trouble);
+    failing = ''; clock.now += 1001; cageShown(three); await cagesSettled([three]);
+    check('Cage 3\'s form made after its wait', CAGE_CAME);
+  });
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
