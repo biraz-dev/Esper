@@ -485,6 +485,48 @@ test('the Hollower waits for a Cage still being made that a cutter it would hide
   assert.equal(wrong.length, 0, wrong.join('\n'));
 });
 
+// A Cage hidden by its eye, or isolated out of view, counts too where a cutter the Hollower's bakes would hide reaches it
+// (main-bake.ts collectForm: hidden with the originals, the cutter would cut it no more, and shown again its cut was gone).
+// Still with no form, it is waited for, as one on show is, where such a cutter reaches its guess box, and then judged by
+// its form; one out of every such reach is neither waited for nor counted, whatever becomes of its form. (The review of
+// track P, 21 December: two wrong cures passed every test. Each fails here: no wait for a Cage hidden or
+// isolated out of view, which stops the Hollower for one whose guess box Dent reaches and whose form it does not ("still
+// being made ... in a moment"); every Cage with no form counted, which stops it for one 300 mm off. And a wait for every
+// such Cage, which waits for good for one 300 mm off that never comes.)
+test('the Hollower waits for a Cage hidden or isolated out of view that a cutter it would hide may reach, and judges it by its form; one far off stops nothing', async () => {
+  // Dent, a ball 24 mm across set to Subtract at the scene's root, at x 52, bites Ball's right side (its box from x 40 to
+  // 64); Cage 1, the Rounded box (its surface 30 mm across, its guess box 54), at x `at`, hidden by its eye or isolated out
+  // of view (Ball and Dent isolated).
+  const scene = (at, how) => {
+    const dent = sphere(1.3, 'Dent', .3);
+    enlarged([dent], 40); dent.userData.sdf = { ...dent.userData.sdf, blend: 0, operation: 'subtract' };
+    const { objects, ball } = bakeScene(() => [dent, cage('Cage 1', [at, 0, 0], { hidden: how === 'hidden' })]);
+    if (how === 'isolated') { visibility.isolateSelection([ball, dent], objects); applyObjectVisibility(objects); }
+    return { objects, ball };
+  };
+  const own = 'Dent cuts this form: a bake keeps the cut as shown, walled, and hides it with the originals (to open the wall there instead, cut the baked form)';
+  const opened = (objects, ball) => Promise.race([bakery(objects).collect([ball], true).then(done => done.note, error => `refused: ${error.message}`), later(3000).then(() => 'still waiting')]);
+  // (Each Cage made a moment after it is asked for.)
+  const slow = () => { clearCageGrids(); setCageGridMaker({ build: model => later(60).then(() => builder.build(model)) }); };
+  const wrong = [];
+  for (const how of ['hidden', 'isolated']) {
+    // At x 86: Dent reaches its guess box (from x 59), not its surface (from x 71). Waited for, and judged by its form.
+    slow();
+    {
+      const { objects, ball } = scene(86, how), note = await opened(objects, ball);
+      if (note !== own) wrong.push(`Cage 1 at x 86, ${how}, made a moment after it is asked: ${note}`);
+    }
+    // 300 mm off, its form never coming, or the cage helper in trouble: out of Dent's reach either way.
+    for (const state of ['coming', 'troubled']) {
+      const { objects, ball } = scene(300, how);
+      await helper(state, objects);
+      const note = await opened(objects, ball);
+      if (note !== own) wrong.push(`Cage 1 300 mm off, ${how}, ${state === 'coming' ? 'its form never coming' : 'the helper in trouble'}: ${note}`);
+    }
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
 // A bake of one piece of a Slice says which pieces it now blends with ("Not kept apart from ...: they blend where they
 // meet", main-bake.ts bakeSlice), judged among those on show whose box a Blend left about it reaches. A Cage piece still
 // being made counted as hidden, and had no box: since a bake waits only for the Cages it bakes (item E), the other piece
