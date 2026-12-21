@@ -136,7 +136,7 @@ test('a bust-sized form is told that Finest shows finer than it exports, a stand
 // words. Seen failing before they were there; and on wrong cures: a refusal at the limit itself (16.8 million samples,
 // 512 a side, both allowed), the side not judged, and the note judged on the grid's samples rather than the mesher's
 // cells over the Cage's surface (a grid of 9.3 million samples whose export the mesher takes whole).
-const { CAGE_DETAIL_LEVELS, CAGE_DETAIL_NEW, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailRefusal, cageDetailExportNote, cageDetailHint, cageExportFactor } = await load('volume-quality');
+const { CAGE_DETAIL_LEVELS, CAGE_DETAIL_NEW, CAGE_DRAG_DETAIL, CAGE_MEETING_WALL_STEPS, cageDetailLevel, cageDetailRefusal, cageDetailExportNote, cageDetailHint, cageExportFactor, cageMeetingWall } = await load('volume-quality');
 const { meshedCells, MAX_SAMPLED_CELLS, MESHER_RUNGS } = await load('volume-types');
 
 test('a Cage\'s levels are Balanced, Fine and Extra fine, at To SDF\'s ratios; one naming none, or a name no level has, is Balanced', () => {
@@ -193,15 +193,37 @@ test('a Cage\'s hint gives its grid\'s step in the scene and the Shell walls tha
   // Exported at a coarser step than the grid's (the mesher's rungs: cageExportFactor), the wall reckoned at that step,
   // the grid's own step given as it is: the Needle at Extra fine, exported at Fine's step.
   assert.equal(cageDetailHint(.179, .179, { wallStep: .179 * 1.5 }), 'Grid step 0.18 mm · Shell walls from about 0.7 mm hold');
-  // A grid that keeps deeper values beside its surface than that wall (cage-build.ts kept): where its own branches meet
-  // (scripts/cage-detail.test.mjs: the Crossing), the wall that holds there besides, said of it, or of one among
-  // several; nothing more where that is no thicker (the Needle, whose branches meet too); and where no branches meet,
-  // the thicker wall alone.
-  assert.equal(cageDetailHint(.647, .647, { meets: true, kept: 2.562 }), 'Grid step 0.65 mm · Shell walls from about 1.5 mm hold, and from about 2.6 mm where its own branches meet');
-  assert.equal(cageDetailHint(.399, .647, { meets: true, several: true, kept: 2.562 }),
-    'Grid steps 0.40 to 0.65 mm · Shell walls from about 1.5 mm hold on all of them, and from about 2.6 mm where a Cage\'s own branches meet');
-  assert.equal(cageDetailHint(.357, .357, { meets: true, kept: .615 }), 'Grid step 0.36 mm · Shell walls from about 0.9 mm hold');
-  assert.equal(cageDetailHint(.399, .399, { meets: false, kept: 1.234 }), 'Grid step 0.40 mm · Shell walls from about 1.3 mm hold');
+  // A grid that keeps deeper values beside its surface than that wall (cage-build.ts kept), where nothing more is said
+  // of its branches: the thicker wall alone.
+  assert.equal(cageDetailHint(.399, .399, { kept: 1.234 }), 'Grid step 0.40 mm · Shell walls from about 1.3 mm hold');
+  // The wall that holds where a Cage's own branches meet (cageMeetingWall; scripts/cage-detail.test.mjs: the Crossing),
+  // named besides, of it or of one among several, where it is thicker than the first; nothing more where it is not.
+  assert.equal(cageDetailHint(.647, .647, { meeting: 2.912 }), 'Grid step 0.65 mm · Shell walls from about 1.5 mm hold, and from about 3.0 mm where its own branches meet');
+  assert.equal(cageDetailHint(.399, .647, { several: true, meeting: 2.912 }),
+    'Grid steps 0.40 to 0.65 mm · Shell walls from about 1.5 mm hold on all of them, and from about 3.0 mm where a Cage\'s own branches meet');
+  assert.equal(cageDetailHint(.357, .357, { meeting: .82 }), 'Grid step 0.36 mm · Shell walls from about 0.9 mm hold');
+  assert.equal(cageDetailHint(.357, .357, { kept: 1.234, meeting: 1.25 }), 'Grid step 0.36 mm · Shell walls from about 1.3 mm hold');
+});
+
+test('where a Cage\'s own branches meet and the true pass read values beside its surface itself, a Shell wall holds from about 4.5 of its export\'s steps, or as deep as it keeps there', () => {
+  // The Crossing at Balanced, Fine and Extra fine, settled (scripts/cage-detail.test.mjs): its branches meet at six
+  // places and the pass read values beside its surface itself (618, 1,022 and 2,630 of them); the deepest value it keeps
+  // there, 2.562 mm at Balanced, is under 4.5 steps of 0.647 mm, and at Fine and Extra fine over 4.5 steps.
+  assert.equal(cageMeetingWall({ contacts: 6, replaced: 618, kept: 2.562, step: .647 }), CAGE_MEETING_WALL_STEPS * .647);
+  assert.equal(cageMeetingWall({ contacts: 6, replaced: 1022, kept: 2.467, step: .486 }), 2.467);
+  assert.equal(cageMeetingWall({ contacts: 6, replaced: 2630, kept: 1.868, step: .324 }), 1.868);
+  // Reckoned at the step the Cage exports at, coarser than its grid's where the mesher takes it so.
+  assert.equal(cageMeetingWall({ contacts: 6, replaced: 2630, kept: 1.868, step: .324 * 1.5 }), CAGE_MEETING_WALL_STEPS * (.324 * 1.5));
+  // The Needle settled: its branches meet at three places, but the pass found every value beside its surface right
+  // and keeps nothing deeper than its first wall, which holds there: nothing more. With a point pulled across its own
+  // shaft (scripts/cage-detail.test.mjs), the pass reads values there itself: 4.5 steps.
+  assert.equal(cageMeetingWall({ contacts: 3, replaced: 0, kept: .615, step: .357 }), 0);
+  assert.equal(cageMeetingWall({ contacts: 5, replaced: 2999, kept: .827, step: .481 }), CAGE_MEETING_WALL_STEPS * .481);
+  // Its values all right, but kept deeper than its first wall (0.9 mm, from 2.3 steps rounded up): 4.5 steps there too.
+  assert.equal(cageMeetingWall({ contacts: 3, replaced: 0, kept: 1.1, step: .357 }), CAGE_MEETING_WALL_STEPS * .357);
+  // No branches meet (the Pinched curl, whose pass reads values beside its pinch itself): nothing; its depth kept goes
+  // to the first wall.
+  assert.equal(cageMeetingWall({ contacts: 0, replaced: 95, kept: .779, step: .451 }), 0);
 });
 
 test('a Cage alone is exported at its grid\'s step where the mesher takes it whole, otherwise at the first of the mesher\'s rungs that fits', () => {

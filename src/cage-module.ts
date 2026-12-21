@@ -75,6 +75,7 @@ export interface CageEngine {
   orbit_distances(): number;
   true_distances(): number;
   true_distance_kept(): number;
+  true_distance_replaced(): number;
   export_glb(fine: boolean): number;
   export_buffer_ptr(): number;
   release_obj(): void;
@@ -128,10 +129,14 @@ export interface CageModule {
    * blends with its Junction blend); 0 before any build. */
   readonly contacts: number;
   /** After trueGrid, the deepest value its grid keeps inside at a corner of a cell the surface crosses (the engine's
-   * own, as it places the surface), in the lab's units; 0 before any. A Shell wall thinner than this may open there:
-   * no corner lies further from the surface than a cell's diagonal where the engine's values beside it are right, but
-   * beside a place where its own branches meet some read deeper (cage/true_distance.rs). */
+   * own, as it places the surface), in the lab's units; 0 before any. No corner lies further from the surface than a
+   * cell's diagonal where the engine's values beside it are right, but beside a place where its own branches meet some
+   * read deeper, and a Shell wall much thinner than this opens there (cage/true_distance.rs). */
   readonly kept: number;
+  /** After trueGrid, how many values within 4 grid steps of the surface the pass took from its own reading, the
+   * engine's own lying more than half a step from it: as beside a place where its own branches meet, a buried skin or
+   * a sheet; none where the engine's values there are right (cage/true_distance.rs); 0 before any. */
+  readonly replaced: number;
   /**
    * Build the settled grid, as the lab does when a drag ends. Throws as the lab's scripts do on a
    * cage they refuse (a fold, for one, in a cage that is not freeform). `detail`: how many times
@@ -286,6 +291,7 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
     get heap() { return engine.memory.buffer.byteLength; },
     get contacts() { return latest?.pairs ?? 0; },
     get kept() { return latest ? engine.true_distance_kept() : 0; },
+    get replaced() { return latest ? engine.true_distance_replaced() : 0; },
     settle: (model, detail, choose) => build(model, 0, detail, choose).detail,
     preview: (model, pixel, detail) => {
       if (!(pixel > 0)) throw new Error('A preview needs the size of a pixel at the form.');

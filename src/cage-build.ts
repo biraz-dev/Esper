@@ -41,11 +41,13 @@ export interface CageBuilt {
   short?: string;
   /** Settled: its grid's size at each level for its pose, as the engine works them out (CAGE_DETAIL_LEVELS' order). */
   sizes?: CageGridSize[];
-  /** Settled: how many places its own branches meet (cage-module.ts contacts), and the deepest value its grid keeps
-   * inside at a corner of a cell its surface crosses, in millimetres (cage-module.ts kept): a Shell wall thinner than
-   * that may open there (volume-quality.ts cageDetailHint). */
+  /** Settled: how many places its own branches meet (cage-module.ts contacts); the deepest value its grid keeps inside
+   * at a corner of a cell its surface crosses, in millimetres (cage-module.ts kept); and how many values beside its
+   * surface the true pass took from its own reading (cage-module.ts replaced): from them the Shell wall that holds
+   * where its own branches meet (volume-quality.ts cageMeetingWall). */
   contacts?: number;
   kept?: number;
+  replaced?: number;
   /** The bytes the helper's two heaps held once it was made (cage-requests.ts: a helper grown too large is replaced). */
   heap?: number;
   /**
@@ -193,7 +195,8 @@ export async function createCageBuilder(builds: { simd?: BufferSource; plain?: B
     // (Settled, its sizes at every level for this pose, for the Inspector's refusals and export note.)
     const sizes = settled ? CAGE_DETAIL_LEVELS.map(level => sizeOf(cage.layout(level.factor))) : undefined;
     return { grid, triangles, points, normals, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, bounds, simd: cage.simd, preview,
-      factor, ...(sizes ? { sizes, contacts: cage.contacts ?? 0, kept: (cage.kept ?? 0) * CAGE_MM_PER_UNIT } : {}), heap: cage.heap + kernel.memory.buffer.byteLength,
+      factor, ...(sizes ? { sizes, contacts: cage.contacts ?? 0, kept: (cage.kept ?? 0) * CAGE_MM_PER_UNIT, replaced: cage.replaced ?? 0 } : {}),
+      heap: cage.heap + kernel.memory.buffer.byteLength,
       ms: { build: built - start, pass: passed - built, grid: gridded - passed, surface: surfaced - gridded, points: placed - surfaced,
         ...(sizes ? { sizes: performance.now() - placed } : {}) } };
   }

@@ -160,6 +160,9 @@ test('the cage module builds, drags and reads two of the lab examples as the lab
     assert.equal(movedBeside, 0, `${file}: values beside the surface changed`);
     assert.equal(movedLittle, 0, `${file}: values within 4 grid steps moved by half a step or less`);
     if (file === 'crossing') assert.ok(movedNear > 0, `${file}: no value within 4 grid steps moved beside its crossing branches`);
+    // (And the pass says how many it moved there: the hint names the wall that holds where a Cage's own branches meet
+    // only where it moved some, volume-quality.ts cageMeetingWall.)
+    assert.equal(cage.replaced, movedNear, `${file}: the values within 4 grid steps the pass says it read itself`);
     assert.ok(changed > 0.1 * count, `${file}: only ${changed} values changed`);
 
     // A short drag of a point on the outside, made and built as the lab makes and builds it, which

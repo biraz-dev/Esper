@@ -175,22 +175,53 @@ export function cageDetailPutBackSaid(to: string, from: string, why: string): st
 /** How many export steps the thinnest Shell wall that holds on a Cage spans (the hint's, rounded up to a tenth of a
  * millimetre): measured through the page's export on the Rounded box at each level (scripts/cage-detail.test.mjs). */
 export const CAGE_WALL_STEPS = 2.3;
+/** `value` rounded up to a tenth of a millimetre, as the hint names its walls. */
+const upToTenth = (value: number) => Math.ceil(value * 10 - 1e-9) / 10;
+/**
+ * How many export steps a Shell wall spans, at the least, that holds where a Cage's own branches meet (cageMeetingWall):
+ * the 4 grid steps beside the surface where the true pass may keep the engine's values, and the half step within which
+ * it keeps them (cage/true_distance.rs, KEPT_STEPS and AGREE_STEPS). Beside such a place the engine's values there read
+ * too deep, or too shallow over a buried skin, and the pass's own reading runs a little deep there too, so a wall within
+ * them comes out thinner than asked. Measured through the page's export on the 93 poses of the census's 300 whose
+ * branches meet (scripts/cage-census.mjs): at Balanced the first wall came out under nine tenths of itself on 8 of the
+ * 72 told nothing more (0.839 at the thinnest, a Crossing pulled into a spike), and the deepest value kept, named alone,
+ * on 7 of the 21 told it (0.774). At 4.5 steps, or that depth where deeper, the thinnest came out at 0.924 of the wall at
+ * Balanced and 0.901 at Fine (of 79 and 83 left with a hollow), and at Extra fine under nine tenths on 2 of 90, at 0.862
+ * and 0.887 (a 32-cell arch shaken, a Needle with a point pulled across its shaft: thin by about 0.24 and 0.12 mm, much
+ * as at 4 steps, so a thicker wall gains little there). At 4 steps: 0.903, 0.893 and 0.834, under nine tenths on 0, 2
+ * and 3. The first wall on the poses whose branches do not meet came out so on 2 of 105 at Balanced (0.851 and 0.862).
+ */
+export const CAGE_MEETING_WALL_STEPS = 4.5;
+
+/**
+ * The Shell wall that holds where a Cage's own branches meet, in the scene's millimetres, or 0 where nothing more need
+ * be said: for a Cage whose branches meet (`contacts`: they touch or pass through each other, as the engine counts
+ * them), where the true pass read values beside its surface itself (`replaced`: how many; none on the Needle, whose
+ * branches meet and whose first wall holds there) or keeps a value inside deeper than the hint's first wall (`kept`, the
+ * deepest value its grid keeps inside at a corner of a cell its surface crosses: cage-build.ts kept), the deeper of that
+ * value and CAGE_MEETING_WALL_STEPS of the step it exports at (`step`; both in the scene's millimetres). A wall well
+ * under the deepest value kept opens there, and one nearer it, or under the steps, may come out thin.
+ */
+export function cageMeetingWall({ contacts = 0, replaced = 0, kept = 0, step }: { contacts?: number; replaced?: number; kept?: number; step: number }): number {
+  if (!(contacts > 0) || !(replaced > 0 || upToTenth(kept) > upToTenth(step * CAGE_WALL_STEPS))) return 0;
+  return Math.max(kept, step * CAGE_MEETING_WALL_STEPS);
+}
+
 /**
  * The hint under a Cage's Detail, for grid steps from `least` to `most` millimetres in the scene (each Cage's grid's,
  * times its scale; one Cage's alone where they are the same): the step, and the thinnest Shell wall that holds, on every
- * Cage where several are selected (`several`). The wall is reckoned at the step the Cage exports at, `wallStep`, the
- * largest among them: its grid's own unless the mesher takes it coarser (cageExportFactor, where the export note says
- * so; at the grid's step there the wall came out thinner than the hint said). `kept`: the deepest value a grid keeps
- * inside beside its surface, in the scene's millimetres (the largest among them; cage-build.ts kept): a wall thinner
- * than that opens there, so the wall that holds is at least that, rounded up to a tenth. Where a Cage's own branches
- * meet (`meets`: they touch or pass through each other) and that is thicker, it is named as the wall that holds there
- * (the Crossing, at every level: scripts/cage-detail.test.mjs); elsewhere it is the wall named.
+ * Cage where several are selected (`several`), rounded up to a tenth of a millimetre. The wall is reckoned at the step
+ * the Cage exports at, `wallStep`, the largest among them: its grid's own unless the mesher takes it coarser
+ * (cageExportFactor, where the export note says so; at the grid's step there the wall came out thinner than the hint
+ * said). `kept`: the deepest value a grid keeps inside beside its surface where nothing more is said of its branches
+ * (cage-build.ts kept; in the scene's millimetres, the largest among them): no thinner wall is named. `meeting`: the
+ * wall that holds where a Cage's own branches meet (cageMeetingWall, the largest among them), named besides where
+ * thicker (the Crossing, at every level: scripts/cage-detail.test.mjs).
  */
-export function cageDetailHint(least: number, most = least, { wallStep = most, meets = false, several = false, kept = 0 }: { wallStep?: number; meets?: boolean; several?: boolean; kept?: number } = {}): string {
-  const mm = (step: number) => step.toFixed(step < 10 ? 2 : 1), tenth = (v: number) => Math.ceil(v * 10 - 1e-9) / 10;
-  const steps = Math.max(.1, tenth(wallStep * CAGE_WALL_STEPS)), deep = tenth(kept), apart = meets && deep > steps;
-  const wall = apart ? steps : Math.max(steps, deep);
-  const open = apart ? `, and from about ${deep.toFixed(1)} mm where ${several ? 'a Cage\'s' : 'its'} own branches meet` : '';
+export function cageDetailHint(least: number, most = least, { wallStep = most, several = false, kept = 0, meeting = 0 }: { wallStep?: number; several?: boolean; kept?: number; meeting?: number } = {}): string {
+  const mm = (step: number) => step.toFixed(step < 10 ? 2 : 1);
+  const wall = Math.max(.1, upToTenth(wallStep * CAGE_WALL_STEPS), upToTenth(kept)), meet = upToTenth(meeting);
+  const open = meet > wall ? `, and from about ${meet.toFixed(1)} mm where ${several ? 'a Cage\'s' : 'its'} own branches meet` : '';
   return mm(least) === mm(most) ? `Grid step ${mm(most)} mm · Shell walls from about ${wall.toFixed(1)} mm hold${open}`
     : `Grid steps ${mm(least)} to ${mm(most)} mm · Shell walls from about ${wall.toFixed(1)} mm hold on all of them${open}`;
 }

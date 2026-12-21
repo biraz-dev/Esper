@@ -12,7 +12,9 @@
 //!   the band moved by less than half a step), and with stage 1's own pass on
 //!   a pose of the Crossing (a corner beside its crossing branches moved).
 //! - Beside a crossing of a cage's own parts, where the engine reads too
-//!   deep, the pass reads the true depth (two crossing bars, below).
+//!   deep, the pass reads the true depth (two crossing bars, below), and says
+//!   how deep a value it keeps beside the surface there and how many values
+//!   within 4 steps it read itself (none on a block).
 //! - Beyond 4 steps, at random grid nodes, the pass's value divided by the exact
 //!   distance to the cage's surface triangles stays within 0.75 to 1.07 at 4
 //!   to 8 grid steps and 0.85 to 1.06 at 8 to 13. Those are stage 1's pass's
@@ -845,6 +847,42 @@ fn the_pass_reports_the_deepest_value_it_keeps_beside_the_surface() {
             "{}: {} against {diagonal}",
             case.name,
             pass.kept
+        );
+    }
+}
+
+// How many values within the band the pass takes from its own reading, the
+// engine's lying further from it than AGREE_STEPS: none on a block, whose
+// values beside the surface are right, some beside two bars crossing, where
+// they read too deep; and exactly the values in the band that differ from the
+// engine's. Esper names a thicker Shell wall where a cage's own parts meet
+// only where there are some (src/volume-quality.ts, cageMeetingWall).
+#[test]
+fn the_pass_counts_the_values_in_the_band_it_reads_itself() {
+    for (case, crossing) in [
+        (plain("Block".into(), &block(2), 0.).unwrap(), false),
+        (
+            plain("Crossing bars".into(), &crossing_bars(), 0.24).unwrap(),
+            true,
+        ),
+    ] {
+        let grid = case.surface.grid();
+        let (mut pass, mut values) = (TruePass::default(), Vec::new());
+        pass.run(&grid, &mut values);
+        let limit = KEPT_STEPS * grid.spacing;
+        let changed = grid
+            .distances
+            .iter()
+            .zip(&values)
+            .filter(|(e, v)| e.abs() <= limit && e.to_bits() != v.to_bits())
+            .count();
+        assert_eq!(pass.replaced, changed, "{}", case.name);
+        assert_eq!(
+            pass.replaced > 0,
+            crossing,
+            "{}: {}",
+            case.name,
+            pass.replaced
         );
     }
 }

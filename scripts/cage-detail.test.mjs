@@ -93,45 +93,103 @@ test('where a Cage exports coarser than its grid, the hint names the Shell wall 
 });
 
 // The Crossing's branches pass through each other (six places where its own branches meet, as the engine finds them).
-// Beside them some of the engine's own values at the corners of the cells its surface crosses read far deeper than the
-// surface lies: 2.56 mm at Balanced, where no such corner of a smooth form lies further from it than a cell's diagonal
-// (1.1 mm there). The true-distance pass keeps those corners as the engine has them, as they place the surface
-// (cage/true_distance.rs), so a Shell wall thinner than they read opens there, at every level: the 1.5 mm wall the
-// hint names at Balanced leaves one surface and no cavity. Where a Cage's own branches meet, the hint names the wall
-// that holds there too: the deepest such corner inside, rounded up to a tenth of a millimetre (2.6 mm at Balanced, 2.5
-// at Fine and 1.9 at Extra fine, each holding to nine tenths of itself at the least), and nothing more where that is no
-// thicker than the wall it names for the whole (the Needle, whose branches meet as well). Seen failing before, when the
-// hint said only that a Shell may open where a Cage's own branches meet. And on two wrong cures: the second wall named
-// wherever branches meet (the Needle told 0.7 mm), and the depth taken in the Cage's own millimetres, not the scene's
-// (a Crossing twice the size told nothing of where its branches meet, where 5.2 mm holds and its 3.0 mm does not).
+// Beside them the engine's own values near the surface read too deep: at the corners of the cells its surface crosses
+// up to 2.56 mm at Balanced, where no such corner of a smooth form lies further from it than a cell's diagonal (1.1 mm
+// there), and through the 4 grid steps beside the surface. The true-distance pass keeps those corners as the engine has
+// them, as they place the surface, and the other values there that lie within half a step of its own reading
+// (cage/true_distance.rs), so a Shell wall well under that depth opens there: the 1.5 mm wall the hint names at
+// Balanced leaves one surface and no cavity. Where a Cage's own branches meet and the pass read values beside its
+// surface itself, the hint names the wall that holds there too (volume-quality.ts cageMeetingWall): 4.5 of the export's
+// steps, or the deepest such corner where that is deeper, rounded up to a tenth of a millimetre: 3.0 mm at Balanced,
+// 2.5 at Fine and 1.9 at Extra fine, each holding to nine tenths of itself at the least. They are cautious: by that
+// measure walls hold from 2.5, 2.2 and 1.6 mm (measured in review), those a little thinner come out thin (2.4, 2.1 and
+// 1.5 mm, at 0.892, 0.883 and 0.898 of themselves), and those well under open (1.8, 1.4 and 0.8 mm leave no cavity).
+// And nothing more where the pass read none and the first wall holds (the Needle, whose branches meet as well). Seen
+// failing on the rule before, which named the deepest corner alone, at Balanced (2.6 mm, which holds here; dragged, it
+// does not: the next test). And on wrong cures: the second wall named wherever branches meet (the Needle told 1.7 mm),
+// the depth taken in the Cage's own millimetres, not the scene's (a Crossing twice the size told 4.4 mm at Fine, not
+// twice the Crossing's 2.5 mm), and the steps alone, without the deepest corner (1.5 mm at Extra fine, at 0.898 of
+// itself).
 test('where a Cage\'s own branches meet the hint names the Shell wall that holds there, and nothing more where the first one holds', async () => {
   const cages = elevenCages(labScripts()), named = name => cages.find(([title]) => title === name)[1];
   const crossing = named('Crossing');
   const open = await shelled('balanced', 1.5, crossing);
   assert.equal(open.cavities, 0, `the Crossing in a 1.5 mm Shell at Balanced: ${open.said}`);
-  const failed = [];
+  const failed = [], hints = [];
   for (const level of CAGE_DETAIL_LEVELS) {
     clearCageGrids(); setCageGridMaker(builder);
     const cage = cageAt(crossing, level.id, 'Crossing');
     await cagesSettled([cage]);
     const { hint } = cageDetailShown([cage]), wall = Number(/, and from about ([\d.]+) mm where its own branches meet$/.exec(hint)?.[1]);
+    hints.push(hint);
     assert.ok(wall > 0, hint);
     const held = await shelled(level.id, wall, crossing);
     if (!(held.cavities === 1 && held.least >= .9 * wall)) failed.push(`${level.label} (${hint}): ${held.said}`);
   }
   assert.deepEqual(failed, []);
+  assert.deepEqual(hints, [
+    'Grid step 0.65 mm · Shell walls from about 1.5 mm hold, and from about 3.0 mm where its own branches meet',
+    'Grid step 0.49 mm · Shell walls from about 1.2 mm hold, and from about 2.5 mm where its own branches meet',
+    'Grid step 0.32 mm · Shell walls from about 0.8 mm hold, and from about 1.9 mm where its own branches meet',
+  ]);
   clearCageGrids(); setCageGridMaker(builder);
   const [box, cross, pinched, needle, large] = [cageAt(roundedBox, 'balanced', 'Rounded box'), cageAt(crossing, 'balanced', 'Crossing'),
-    cageAt(named('Pinch'), 'balanced', 'Pinch'), cageAt(named('Needle'), 'balanced', 'Needle'), cageAt(crossing, 'balanced', 'Large crossing')];
+    cageAt(named('Pinch'), 'balanced', 'Pinch'), cageAt(named('Needle'), 'balanced', 'Needle'), cageAt(crossing, 'fine', 'Large crossing')];
   large.scale.setScalar(2); large.updateMatrixWorld();
   await cagesSettled([box, cross, pinched, needle, large]);
   assert.equal(cageDetailShown([box]).hint, 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold');
   assert.equal(cageDetailShown([pinched]).hint, 'Grid step 0.36 mm · Shell walls from about 0.9 mm hold');
   assert.equal(cageDetailShown([needle]).hint, 'Grid step 0.36 mm · Shell walls from about 0.9 mm hold');
-  assert.equal(cageDetailShown([cross]).hint, 'Grid step 0.65 mm · Shell walls from about 1.5 mm hold, and from about 2.6 mm where its own branches meet');
-  assert.equal(cageDetailShown([large]).hint, 'Grid step 1.29 mm · Shell walls from about 3.0 mm hold, and from about 5.2 mm where its own branches meet');
+  // (Twice the size, at Fine: its steps and the depth it keeps, both in the scene's millimetres.)
+  assert.equal(cageDetailShown([large]).hint, 'Grid step 0.97 mm · Shell walls from about 2.3 mm hold, and from about 5.0 mm where its own branches meet');
   assert.equal(cageDetailShown([box, cross]).hint,
-    'Grid steps 0.40 to 0.65 mm · Shell walls from about 1.5 mm hold on all of them, and from about 2.6 mm where a Cage\'s own branches meet');
+    'Grid steps 0.40 to 0.65 mm · Shell walls from about 1.5 mm hold on all of them, and from about 3.0 mm where a Cage\'s own branches meet');
+});
+
+/** `record` with each point `id` of `moves` at its `point`, as a drag leaves it: freeform, its frozen guide dropped. */
+function pulled(record, moves) {
+  const next = { ...structuredClone(record), freeform: true };
+  delete next.frozen;
+  for (const [id, point] of moves) next.verts[id] = point;
+  return next;
+}
+
+// Dragged, a Cage whose own branches meet can read too deep beside its surface where the deepest corner kept says
+// nothing of it. Four poses of the census (scripts/cage-census.mjs, as its pose maker moves them): the Crossing pulled
+// by a point (seed 29) and with a point pulled far out (seed 123) were told that depth alone at Balanced, 2.4 and 3.5 mm,
+// which came out at 0.850 and 0.867 of itself at the thinnest, where their branches meet; the Needle with a point pulled
+// across its own shaft (seed 223) was told nothing more, and its first wall, 1.2 mm, came out at 0.876 of itself there;
+// and the Crossing with a cell collapsed (seed 89) was told 2.0 mm at Fine, which came out at 0.896. Of the census's 300
+// poses, 93 have branches that meet; at Balanced the wall named for them came out under nine tenths of itself on 7 of
+// the 21 told one (0.774 at the least), and the first wall on 8 of the 72 told none (0.839). Each of the four is now
+// told the wall that holds there (volume-quality.ts cageMeetingWall), and it holds to nine tenths of itself. Seen
+// failing before, on all four. And on wrong cures: half a step more than the deepest corner, named where that is thicker
+// than the first wall (the Crossing pulled far out told 4.0 mm, at 0.898 of itself, and the Needle nothing more); and
+// 3.5 or 4 steps in place of 4.5 (3.5: the Crossing pulled by a point told 2.7 mm, at 0.887; 4: the collapsed cell told
+// 2.0 mm at Fine, at 0.896).
+test('where a dragged Cage\'s own branches meet, the hint names a Shell wall that holds there', async () => {
+  const cages = elevenCages(labScripts()), named = name => cages.find(([title]) => title === name)[1];
+  const collapsed = [[8, [0.6989120763158866, -0.653414613535749, -0.0062108978125266735]], [9, [0.6971553691316889, -0.641117663246365, -0.0062108978125266735]],
+    [10, [0.6989120763158866, -0.653414613535749, 0.0062108978125266735]], [11, [0.6971553691316889, -0.641117663246365, 0.0062108978125266735]],
+    [12, [0.7157388191286415, -0.6472378146368429, -0.00587517360644415]], [13, [0.7081937354237834, -0.638229908581043, -0.00587517360644415]],
+    [14, [0.7157388191286415, -0.6472378146368429, 0.00587517360644415]], [15, [0.7081937354237834, -0.638229908581043, 0.00587517360644415]]];
+  const poses = [
+    ['Crossing pulled by a point', 'balanced', pulled(named('Crossing'), [[4, [0.5181788227749873, -1.2430272983150625, -1.5710058646103102]]])],
+    ['Crossing with a point pulled far out', 'balanced', pulled(named('Crossing'), [[27, [-10.10930914021136, -0.7448384051478236, -2.6061410949881614]]])],
+    ['Needle with a point pulled across its shaft', 'balanced', pulled(named('Needle'), [[21, [-0.8645064885714278, -0.861644973946251, -1.1253812385667117]]])],
+    ['Crossing with a cell collapsed', 'fine', pulled(named('Crossing'), collapsed)],
+  ];
+  const failed = [];
+  for (const [name, level, record] of poses) {
+    clearCageGrids(); setCageGridMaker(builder);
+    const cage = cageAt(record, level, name);
+    assert.deepEqual(await cagesSettled([cage]), [], name);
+    const { hint } = cageDetailShown([cage]), wall = Number(/, and from about ([\d.]+) mm where its own branches meet$/.exec(hint)?.[1]);
+    if (!(wall > 0)) { failed.push(`${name}: ${hint}`); continue; }
+    const held = await shelled(level, wall, record);
+    if (!(held.cavities >= 1 && held.least >= .9 * wall)) failed.push(`${name} (${hint}): ${held.said}`);
+  }
+  assert.deepEqual(failed, []);
 });
 
 test('each of the eleven cages alone exports at its grid\'s step wherever the Inspector says nothing, and as coarsely as its note says where it says so', async () => {
