@@ -12,7 +12,7 @@ import { geometryFromMeshData, weldPositions } from './mesh-data';
 import { isLocator } from './locator';
 import { sourceGeometry } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { cageFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, eyeClosed, formsAwaited, formsComingSaid, formsComingWhen, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
+import { cageFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, formsAwaited, formsComingSaid, formsComingWhen, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
 import { cageAwaited, cageBounds, cageGuessBounds, cagesSettled, cageTroubled, type CageLeftOut } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
@@ -99,6 +99,7 @@ export function createBake(deps: BakeDeps) {
   // cut tools judge them: shown again, a shape hidden by its owner or isolated out of view was found with its cut gone,
   // unsaid), but not one inside a bake's hidden originals, at any depth: a copy put by, which takes no part (main-tools.ts).
   // `may`: some cut is told only by boxes, and so is said not as fact. Null with none.
+  // `hiding`: cutters it hides besides (the Hollower's own, panelOwn); `counts`: which shapes left out are asked about.
   type CutsTaken = { cutters: ModelMesh[]; shapes: ModelMesh[]; may: boolean };
   const putBy = (mesh: THREE.Mesh) => {
     for (let at: THREE.Mesh | null = mesh; at; at = parentOf(at, objects)) if (at.userData.bakeOriginals === true && at.userData.hidden === true) return true;
@@ -124,11 +125,11 @@ export function createBake(deps: BakeDeps) {
     const place = (mesh: THREE.Mesh) => at.get(mesh) ?? at.size + objects.indexOf(mesh as ModelMesh);
     return [...meshes].sort((a, b) => place(a) - place(b));
   };
-  function cutsTaken(stowed: ReadonlySet<THREE.Mesh>): CutsTaken | null {
+  function cutsTaken(stowed: ReadonlySet<THREE.Mesh>, hiding: readonly THREE.Mesh[] = [], counts: (shape: THREE.Mesh) => boolean = () => true): CutsTaken | null {
     // (Those that cut now, as main.ts cuttingSDFs has them: a hidden one cuts nothing.)
-    const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
+    const models = objects.filter(isSDF), held = sdfAssemblies(models, objects), gone = (model: THREE.Mesh) => stowed.has(model) || hiding.includes(model);
     const cut = (model: THREE.Mesh) => (normalizeSDF(model.userData.sdf).operation !== 'union' || held.has(model)) && !isObjectHidden(model, objects);
-    const cutters = models.filter(model => stowed.has(model) && cut(model));
+    const cutters = models.filter(model => gone(model) && cut(model));
     if (!cutters.length) return null;
     const paths = sdfScopeGroups(models, objects);
     // (A Cage whose form could not be made takes no part, whatever its eye says: it has no form to keep a cut in, and
@@ -138,7 +139,7 @@ export function createBake(deps: BakeDeps) {
     // cut there lost would be lost unsaid.)
     const solids = models.filter(model => !held.has(model) && normalizeSDF(model.userData.sdf).operation === 'union' && !putBy(model)
       && !cageRefused(model));
-    const left = solids.filter(model => !stowed.has(model)), reach = sdfCutReach([...solids, ...models.filter(cut)], objects, mesh => !stowed.has(mesh));
+    const left = solids.filter(model => !gone(model) && counts(model)), reach = sdfCutReach([...solids, ...models.filter(cut)], objects, mesh => !gone(mesh));
     const moved = (mesh: THREE.Mesh) => scopedModifiers(mesh, objects).length > 0, unknown = (mesh: THREE.Mesh) => isCage(mesh) && cageBounds(mesh).isEmpty();
     const cuts = (cutter: ModelMesh, shape: ModelMesh) => {
       const assembly = held.get(cutter)?.[0];
@@ -331,6 +332,9 @@ export function createBake(deps: BakeDeps) {
   // forms (the review of 20 December: the first Bake SDF was refused for a Cage 250 mm off, which a press a moment later
   // was not). Their forms are not the bake's: one that could not be made is not said to be left out.
   const unmadeMet = ({ taken, grows }: BakeSubject) => [...new Set([...taken?.shapes ?? [], ...grows])].filter(mesh => cageUnmade(mesh));
+  // What the Hollower says as it opens where its bakes would take a cut away (cutsTaken), as Bake SDF says it (bakeRefusal).
+  const hollowerTaken = (taken: CutsTaken) => panelRefusal(`${takenSaid(taken, 'this form')}: the Hollower's bakes would hide ${listed(taken.cutters)}, and ${
+    taken.may ? 'any cut there' : 'the cut'} would close.`, `${takenFix(taken, 'open the Hollower again')}.`);
   // Mesh Master (mesh-master-panel.ts) and the Hollower (hollower-panel.ts)
   // start from what Export STL would write, hold the scene still while open,
   // show their own meshes and bake new mesh objects.
@@ -381,8 +385,7 @@ export function createBake(deps: BakeDeps) {
     // (Its bakes hide the form with its cutters: one that cuts a shape left out would take that cut away. Said before
     // anything is meshed.)
     // (The cutters named again: "would hide it" after "Ball, which is hidden" read as Ball.)
-    if (subject.taken) throw panelRefusal(`${takenSaid(subject.taken, 'this form')}: the Hollower's bakes would hide ${listed(subject.taken.cutters)}, and ${
-      subject.taken.may ? 'any cut there' : 'the cut'} would close.`, `${takenFix(subject.taken, 'open the Hollower again')}.`);
+    if (subject.taken) throw hollowerTaken(subject.taken);
     const positions = stlTriangles(await selectionSTL(subject.chosen));
     if (!hollowing || !subject.spared.length) return { positions, label: subject.label };
     // (Those that reach the form as collected, with a voxel's slack: a cut face lies on its cutter's own surface.)
@@ -403,14 +406,25 @@ export function createBake(deps: BakeDeps) {
     // cageGuessBounds, which holds the surface each will have) such a cutter reaches are waited for here, and then judged
     // by their forms; not a Cage out of every such cutter's reach. One the cage helper could not make just now, still
     // with no form, is asked for again later and takes part once it comes: judged by its guess box, it keeps its cutter.
-    // (One whose form could not be made takes no part, and keeps nothing.)
+    // (One whose form could not be made takes no part, and keeps nothing.) One hidden by its eye or isolated out of view
+    // is waited for alike, to be judged by its form below (`taken`).
     const guessed = (mesh: THREE.Mesh) => { mesh.updateWorldMatrix(true, false); return cageGuessBounds(mesh).applyMatrix4(mesh.matrixWorld); };
     const plain = cutters.filter(cutter => !held.has(cutter)), awaited = models.filter(model => stays(model) && isCage(model) && cageAwaited(model)
-      && !eyeClosed(model, objects) && model.userData.isolatedOut !== true && cuttersNear(plain, guessed(model)).length > 0);
+      && cuttersNear(plain, guessed(model)).length > 0);
     if (awaited.length) await waited(cagesSettled(awaited));
     const formless = (model: THREE.Mesh) => cageFormless(model, objects) === 'coming' && model.userData.isolatedOut !== true;
-    const others = models.filter(model => stays(model) && (isObjectVisible(model, objects) || formless(model)));
+    const others = models.filter(model => stays(model) && (isObjectVisible(model, objects) || formless(model))), seen = new Set<THREE.Mesh>(others);
     panelOwn = plain.filter(cutter => !others.some(other => cuttersNear([cutter], formless(other) ? guessed(other) : worldBounds(other)).length));
+    // A shape hidden by its owner or isolated out of view counts too, as Bake SDF counts it (cutsTaken): hidden with the
+    // originals, its own cutter cut it no more, and shown again it was found with its cut gone, unsaid (Pot, bitten by
+    // Dent beside Ball, hidden: the review of item E, 20 December, and so on main with no Cage in the scene). Such a bake
+    // does nothing, and the Hollower says so as it opens, as for a cutter in its form ("Stop and say", the owner, 19
+    // December). Judged as Bake SDF judges a cut, by its reach (sdf.ts sdfCutReach: a cut of the form's Blend reaches past
+    // the cutter's box grown by its own); not a Cage still with no form whose guess box none of them reaches. (One the
+    // cage helper could not make just now, within reach, is asked for again later: any cut there may close.)
+    const taken = panelOwn.length ? cutsTaken(form, panelOwn, shape => !seen.has(shape)
+      && !(isCage(shape) && cageUnmade(shape) && !cuttersNear(panelOwn, guessed(shape)).length)) : null;
+    if (taken) { panelOwn = []; throw hollowerTaken(taken); }
     const kept = cutters.filter(cutter => !panelOwn.includes(cutter)), notes: string[] = [];
     if (panelOwn.length) { const one = panelOwn.length === 1; notes.push(`${listed(panelOwn)} ${one ? 'cuts' : 'cut'} this form: a bake keeps the cut as shown, walled, and hides ${one ? 'it' : 'them'} with the originals (to open the wall there instead, cut the baked form)`); }
     if (kept.length) { const one = kept.length === 1; notes.push(`${listed(kept)} ${one ? 'cuts' : 'cut'} this form and other shapes: a bake keeps the cut as shown, walled, and ${one ? 'it stays' : 'they stay'}, still reaching what is baked`); }

@@ -24,7 +24,7 @@ import { bakery, formAt } from './bake-kit.mjs';
 // though a cutter that stays may cut there too; a hidden shape, or one isolated out of view, not counted; a bake's
 // hidden originals counted; the shapes summed up as the cutters are; a cutter a mirror moves judged by its box; the
 // shapes of a cutting group not counted as cutters.
-const { applyObjectVisibility } = await load('object-visibility');
+const { applyObjectVisibility, isolateSelection } = await load('object-visibility');
 const { panelRefused } = await load('panel-refusal');
 const { createLocatorGeometry } = await load('locator');
 
@@ -413,5 +413,86 @@ test('a hidden cutter cuts nothing: hidden with a bake it takes no cut away, and
   const fact = bakery(capped).refusal(baking(capped));
   const wrong = [taken === null ? '' : `Nick hidden: ${taken}`,
     fact === 'Nothing changed: Cut also cuts Other, which is not in the bake · Select Other too, and bake again' ? '' : `Cap hidden: ${fact}`].filter(Boolean);
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+// The Hollower's bakes hide, with its form, a cutter at the scene's root that cuts nothing else on show (main-bake.ts
+// panelOwn): left cutting, it would cut the baked wall again. One that cuts a shape on show too stays, for it. A shape
+// hidden by its owner, or isolated out of view, was not counted: Dent, biting Ball and Pot with Pot hidden, was hidden
+// with Ball's originals, and shown again Pot had lost its bite, with nothing said (the review of item E, 20 December;
+// so on main too, with no Cage in the scene). Now the Hollower stops as it opens and says which, as it does for a
+// cutter in its form and as Bake SDF does ("Stop and say", the owner, 19 December). A shape is cut there as Bake SDF
+// judges a cut (cutsTaken): by the cut's reach, the largest Blend of the form it cuts; two balls exactly. A copy put by
+// in a bake's hidden originals takes no part. Wrong cures, each failing here: the cutter kept for such a shape, as for
+// one on show (no stop, nothing said: the shape keeps its bite, but the Hollower's form gains a cutter nobody sees);
+// shapes hidden by their eye counted, not those isolated out of view or hidden by their owner; a bake's hidden
+// originals counted; boxes, as the Hollower judges shapes on show (a Blend of 10 mm reaches past the cutter's box, and
+// two balls whose boxes meet need not touch); every cutter that reaches the form judged, the stop said for one that
+// stays for a shape on show.
+test('the Hollower stops and says where a cutter at the scene\'s root that its bakes would hide also cuts a shape hidden or isolated out of view', async () => {
+  // Ball, 100 mm across; Dent, a Subtract ball 24 mm across at x 52, at the scene's root, biting Ball's right side; Pot,
+  // 30 mm across at x 76, which Dent bites too. Blend 0 everywhere, Ball selected. `more`: other shapes (at 1/40 of
+  // their size); `set`: what is done to the scene before the Hollower opens.
+  const dented = ({ more = () => [], set = () => {}, blend = 0 } = {}) => {
+    const objects = [ball('Ball', 0, 0, 1.25), cutter('Dent', 1.3, 0, .3), ball('Pot', 1.9, 0, .375)];
+    objects.push(...more(objects));
+    enlarged(objects, 40);
+    for (const object of objects) if (object.userData.sdf) object.userData.sdf.blend = object.userData.sdf.operation === 'union' ? blend : 0;
+    applyObjectVisibility(objects);
+    set(objects);
+    applyObjectVisibility(objects);
+    return objects;
+  };
+  const opened = (objects, chosen = ['Ball']) => bakery(objects).collect(chosen.map(name => named(objects, name)), true).then(done => done.note ?? '', error => {
+    const refused = panelRefused(error);
+    return refused ? `refused: ${refused.message} ${refused.detail}` : `failed: ${error.message}`;
+  });
+  const own = 'Dent cuts this form: a bake keeps the cut as shown, walled, and hides it with the originals (to open the wall there instead, cut the baked form)';
+  const kept = 'Dent cuts this form and other shapes: a bake keeps the cut as shown, walled, and it stays, still reaching what is baked';
+  const stopped = why => `refused: Dent also cuts Pot, which is ${why}: the Hollower's bakes would hide Dent, and the cut would close. Show Pot and select it too, and open the Hollower again.`;
+  const hide = name => objects => { named(objects, name).userData.hidden = true; };
+  // [the scene, what the Hollower says as it opens on Ball]
+  const scenes = [
+    ['Pot on show', {}, kept],
+    ['Pot hidden by its eye', { set: hide('Pot') }, stopped('hidden')],
+    // (In a group whose eye is closed.)
+    ['Pot hidden by its owner', { more: objects => [group('Shelf', [named(objects, 'Pot')])], set: hide('Shelf') }, stopped('hidden')],
+    ['Pot isolated out of view (Ball and Dent isolated)', { set: objects => isolateSelection(['Ball', 'Dent'].map(name => named(objects, name)), objects) }, stopped('isolated out of view')],
+    // Jar, 12 mm across at (58, -15), on show, which Dent bites too: Dent stays for it, and so Pot keeps its bite.
+    ['Pot hidden, Jar on show bitten too', { more: () => [ball('Jar', 1.45, -.375, .15)], set: hide('Pot') }, kept],
+    // Pot in a bake's hidden originals, a copy put by: no cut is taken from it.
+    ['Pot in a bake\'s hidden originals', { more: objects => { const by = group('Pot · originals', [named(objects, 'Pot')]); by.userData.bakeOriginals = true; return [by]; },
+      set: hide('Pot · originals') }, own],
+    // Pot moved to (73, 21) mm and hidden: its box meets Dent's, but the two balls are 2.7 mm apart. Nothing to take.
+    ['Pot hidden, its box meeting Dent\'s, the balls apart', { set: objects => { hide('Pot')(objects); at(named(objects, 'Pot'), 73, 21); } }, own],
+    // Blend 10 mm for Ball and Pot, Pot hidden 8 mm clear of Dent (at x 87): Dent cuts with the form's Blend, which
+    // reaches it, though Dent's own box grown by its own Blend (none) does not.
+    ['Pot hidden 8 mm clear of Dent, Blend 10 mm', { blend: 10, set: objects => { hide('Pot')(objects); at(named(objects, 'Pot'), 87, 0); } }, stopped('hidden')],
+  ];
+  const wrong = [];
+  for (const [name, how, said] of scenes) {
+    const objects = dented(how), note = await opened(objects);
+    if (note !== said) wrong.push(`${name}: ${note}`);
+  }
+  // Its Bake SDF does nothing either: Dent stays where it was, and nothing is hidden.
+  {
+    const objects = dented({ set: hide('Pot') }), count = objects.length;
+    const done = await bakery(objects).bake([named(objects, 'Ball')], { wall: 3 }).then(made => made.line, error => `refused: ${panelRefused(error)?.message ?? error.message}`);
+    const dent = named(objects, 'Dent');
+    if (!done.startsWith('refused: Dent also cuts Pot') || objects.length !== count || dent.userData.parentId !== null || !dent.visible) wrong.push(`the Hollower's Bake SDF, Pot hidden: ${done}`);
+  }
+  // Done as it says (Pot shown and selected with Ball), the bake goes ahead, and Pot keeps its bite: 27 samples 1 to 2 mm
+  // into what Dent takes of Pot, within 3 mm of Pot's surface, where its wall would stand had the cut closed.
+  {
+    const objects = dented({ set: hide('Pot') });
+    named(objects, 'Pot').userData.hidden = false; applyObjectVisibility(objects);
+    const points = [];
+    for (const x of [62, 62.5, 63]) for (const y of [-.5, 0, .5]) for (const z of [-.5, 0, .5]) points.push(x, y, z);
+    const bite = Float32Array.from(points);
+    const note = await opened(objects, ['Ball', 'Pot']);
+    const done = await bakery(objects).bake(['Ball', 'Pot'].map(name => named(objects, name)), { wall: 3 });
+    const filled = formAt(objects, bite).filter(value => value < 0).length;
+    if (note !== own || filled || !done.line.startsWith('Cut of Dent baked in · Bake SDF · Ball and Pot · hollow · ')) wrong.push(`done as said: ${note}; ${filled} of 27 filled; ${done.line}`);
+  }
   assert.equal(wrong.length, 0, wrong.join('\n'));
 });
