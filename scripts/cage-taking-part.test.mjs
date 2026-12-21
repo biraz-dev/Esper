@@ -681,3 +681,33 @@ test('Shell and Matrix say a Cage\'s form is still being made, or could not be m
   }
   assert.equal(wrong.length, 0, wrong.join('\n'));
 });
+
+// A Cage hidden by its eye, or isolated out of view, that the cage helper could not make just now, within the reach of
+// a cutter the Hollower's bakes would hide: hidden with the originals, the cutter would cut it no more, and once its
+// form came its cut was gone, so the Hollower stops and says so. Its way out works at once: shown, such a Cage counts by
+// its guess box, as one on show does, and keeps the cutter, which stays. ("Open the Hollower again later" gave no way
+// out, and the helper's trouble may last: the review of track P, 21 December. Wrong cure failing here: those words.)
+test('the Hollower stopped by a Cage out of view that the cage helper could not make just now says to show it, and so shown it opens', async () => {
+  const { panelRefused } = await load('panel-refusal');
+  const kept = 'Dent cuts this form and other shapes: a bake keeps the cut as shown, walled, and it stays, still reaching what is baked';
+  const wrong = [];
+  for (const how of ['hidden', 'isolated']) {
+    // Dent, a Subtract ball 24 mm across at the scene's root at x 52; Cage 1 at x 72, across Dent.
+    const dent = sphere(1.3, 'Dent', .3);
+    enlarged([dent], 40); dent.userData.sdf = { ...dent.userData.sdf, blend: 0, operation: 'subtract' };
+    const shape = cage('Cage 1', [72, 0, 0], { hidden: how === 'hidden' }), { objects, ball } = bakeScene(() => [dent, shape]);
+    if (how === 'isolated') { visibility.isolateSelection([ball, dent], objects); applyObjectVisibility(objects); }
+    await helper('troubled', objects);
+    const opened = () => Promise.race([bakery(objects).collect([ball], true).then(done => done.note, error => {
+      const refused = panelRefused(error);
+      return refused ? `refused: ${refused.message} ${refused.detail}` : `failed: ${error.message}`;
+    }), later(3000).then(() => 'still waiting')]);
+    const said = await opened();
+    if (said !== 'refused: Dent may also cut Cage 1, whose form the cage helper could not make just now: the Hollower\'s bakes would hide Dent, and any cut there would close. '
+      + 'Show Cage 1, and open the Hollower again.') wrong.push(`Cage 1 ${how}: ${said}`);
+    visibility.showObjects([shape], objects); applyObjectVisibility(objects);
+    const shown = await opened();
+    if (shown !== kept) wrong.push(`Cage 1 ${how}, then shown: ${shown}`);
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
