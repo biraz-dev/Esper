@@ -30,19 +30,21 @@ const nano = async () => kernel ??= createVolumeKernel(await instantiateVolumeKe
  * STL button asks, the pieces of a Slice written as solids of their own; without it, as Bake SDF asks, the form as drawn.
  * Returns the file, what the export line would say of sliced pieces (`told`), the mesher's jobs, and what Finer where
  * detailed did in each job of the file written (`finer`: the job's total, as its converted shapes report it, or null)
- * and how much coarser than asked each was meshed (`coarser`: 1 where it was meshed as asked);
+ * and how much coarser than asked each was meshed (`coarser`: 1 where it was meshed as asked), and why (`coarsenedFor`:
+ * 'memory' or 'cells', as its converted shapes report it, or null);
  * with `surfaces`,
  * also the surfaces as the writer is handed them, before it cleans them: each one's triangles in the world (nine numbers
  * each) and its solid (0: none); with `alone`, each solid's file as the writer makes it by itself, before it sets any
  * back (by its number). Where a solid written is not closed, the export is made again with its form as one solid, as
  * drawn, as the page does (src/main-files.ts selectionSTL), and that one is returned. */
 export async function exportedSTL(objects, chosen = [], { resolution = 1, apart = true, surfaces: handed = false, alone: byItself = false, told: given } = {}) {
-  const jobs = [], finer = [], coarser = [], volumes = await nano();
+  const jobs = [], finer = [], coarser = [], coarsenedFor = [], volumes = await nano();
   const runner = { async run(job) {
     jobs.push(job);
     const out = needsVolumeCPU(job) ? await executeVolumeJob(wasm, volumes, job) : executeSDFJob(wasm, job);
     finer.push(out.find(buffer => buffer?.volume?.metrics?.refined)?.volume.metrics.refined ?? null);
     coarser.push(out.find(buffer => buffer?.volume?.metrics)?.volume.metrics.coarsened ?? 1);
+    coarsenedFor.push(out.find(buffer => buffer?.volume?.metrics)?.volume.metrics.coarsenedFor ?? null);
     return out;
   } };
   const meshes = exportObjects(chosen, objects), sources = exportSDFSources(meshes, objects, isSDF);
@@ -70,7 +72,7 @@ export async function exportedSTL(objects, chosen = [], { resolution = 1, apart 
       const made = await exportedSTL(objects, chosen, { resolution, apart, surfaces: handed, alone: byItself, told: again });
       return { ...made, jobs: [...jobs, ...made.jobs] };
     }
-    return { stl, told, jobs, finer, coarser, ...(inWorld ? { surfaces: inWorld } : {}), ...(alone ? { alone } : {}) };
+    return { stl, told, jobs, finer, coarser, coarsenedFor, ...(inWorld ? { surfaces: inWorld } : {}), ...(alone ? { alone } : {}) };
   } finally {
     proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();
     surfaces.forEach(geometry => geometry.dispose());

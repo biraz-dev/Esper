@@ -4,11 +4,12 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { elevenCages, labScripts } from './cage-grids.mjs';
 import { censusPoses } from './cage-poses.mjs';
-import { foldOf, levelFor, plantedSmall, searchScenes } from './cage-search-kit.mjs';
+import { foldOf, idsOf, levelFor, plantFound, plantedSmall, refusalWords, searchScenes, volumeChecks, withIds } from './cage-search-kit.mjs';
 
 // The random search for Cages (scripts/cage-search.mjs, run by hand) as scripts/cage-search-kit.mjs makes its scenes:
-// its stage 1 scenes as they were, the census's poses as they were, the level each scene is made at, and the fault it
-// plants to show that it finds one.
+// its stage 1 scenes as they were, the census's poses as they were, scenes drawn sound, the level each scene is made
+// at, the ids each is made with, what it says of a Cage the page refuses, the yardstick each volume is held to, and the
+// fault it plants to show that it finds one, judged by what it moves.
 
 const scripts = labScripts(), cages = elevenCages(scripts);
 const fingerprint = items => {
@@ -101,4 +102,83 @@ test('the planted fault makes a Cage\'s grid 1% small about its own middle', () 
   assert.equal(small.voxel, .25 * .99);
   assert.equal(new DataView(grid.buffer).getFloat64(56, true), .25, 'the Cage\'s own grid is left as it was');
   assert.equal(small.triangles, built.triangles);
+});
+
+// Drawn sound (CAGE_SEARCH_FOLD=sound): every scene's cage is one of the nine sound as saved (not the Needle or the
+// Pinched curl), taken by the scene's own number, and its points are moved again, from draws of their own, until the
+// lab's check finds it sound; the same scene for the same number every time. (Of the 300 scenes of the first stage 1c
+// search, only 33 were sound: its failures were nearly all in folded poses.)
+// Seen failing: before the search could draw them; on a search that leaves a scene out where its pose folds (numbers
+// with no scene); on one that keeps the census's wild poses for odd scenes; and on one that takes all eleven cages.
+test('drawn sound, every scene is sound and the same every time, each of the nine cages sound as saved taken', () => {
+  const sceneOf = searchScenes(scripts, cages, .5, { fold: 'sound' }), taken = new Map();
+  let folded = 0, unlike = 0, missing = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const scene = sceneOf(seed);
+    if (!scene) { missing++; continue; }
+    if (foldOf(scripts, scene.base, scene.record) !== 'sound') folded++;
+    if (fingerprint([sceneOf(seed).record]) !== fingerprint([scene.record])) unlike++;
+    taken.set(scene.name, (taken.get(scene.name) ?? 0) + 1);
+  }
+  assert.equal(missing, 0, 'every number has its scene');
+  assert.equal(folded, 0, 'every scene is sound');
+  assert.equal(unlike, 0, 'the same scene for the same number');
+  const nine = cages.filter(([, base]) => foldOf(scripts, base, base) === 'sound').map(([name]) => name).sort();
+  assert.equal(nine.length, 9);
+  assert.equal([...taken.keys()].sort().join(', '), nine.join(', '));
+  assert.throws(() => searchScenes(scripts, cages, .5, { fold: 'folded' }), /sound/);
+});
+
+// Each scene's ids come from its own number and its draw, whatever was made before it. three.js deals ids from
+// Math.random, and shapes fold in the order of their ids, so a verdict changed with them from run to run: scene 98
+// alone failed the print check under 2 of 6 seeds of Math.random. The stand (the Cage, or its To SDF mesh) is given
+// the first id, whatever its making drew, so that both hold the same ids in the same places.
+// Seen failing: before the search drew them; on ids drawn once for the whole run (scene 5 made after scenes 1 to 4
+// took other ids than scene 5 made first); on a stand that keeps the id it was made with; and on Math.random left
+// seeded after a scene.
+test('a scene\'s ids come from its own number and draw, whatever was made before it', () => {
+  const sceneOf = searchScenes(scripts, cages, .5), bounds = new THREE.Box3(new THREE.Vector3(-10, -5, -20), new THREE.Vector3(10, 15, 20));
+  const made = (seed, draw, stand = new THREE.Mesh()) => sceneOf(seed).made(stand, bounds, 2, idsOf(seed, draw)).map(object => object.uuid).join(' ');
+  // (Scene 5 is shelled deeper than its band: a Shell group and its Cage.)
+  const first = made(5, 0);
+  for (let seed = 1; seed <= 4; seed++) made(seed, 0);
+  assert.equal(made(5, 0), first);
+  assert.equal(made(5, 0, new THREE.Mesh(new THREE.BufferGeometry())), first, 'a stand whose making drew more ids');
+  assert.notEqual(made(5, 1), first);
+  const random = Math.random;
+  withIds(idsOf(5, 0), () => new THREE.Mesh());
+  assert.equal(Math.random, random, 'Math.random as it was');
+  assert.throws(() => withIds(idsOf(5, 0), () => { throw new Error('stopped'); }), /stopped/);
+  assert.equal(Math.random, random, 'Math.random as it was after a scene that stopped');
+});
+
+// What the search says of a Cage the page refuses: cagesSettled tells why in words on this branch, and as its name with
+// the words on the page's branch (cage-1c-page); the search says the words either way.
+// Seen failing: on the refusal put into the line as it comes ('[object Object]' for the page's branch).
+test('a refused Cage is said in words, as either branch tells it', () => {
+  assert.equal(refusalWords('the engine could not make it'), 'the engine could not make it');
+  assert.equal(refusalWords({ name: 'Cage', reason: 'the engine could not make it' }), 'the engine could not make it');
+});
+
+// Each volume check says which yardstick it used: the Cage alone, held to its own surface (the engine's triangles, at
+// the scene's size), and the scene, held to the same scene with its To SDF mesh, which converts a thin form up to 5%
+// small. The planted fault is judged by what it moved: the Cage alone, planted, beside the same unplanted.
+// Seen failing: before the search held a Cage alone to its own surface; on the scene held to its To SDF mesh alone
+// (scene 193, thin and shelled at Fine: the Cage 592.0 mm3, its own surface 593.9, its To SDF mesh 564.5, so "apart"
+// with no fault); and on a plant judged by how far the planted scene lies from its yardstick (scene 185, 2.70% apart
+// before the plant and 2.08% after, "found"; scene 285, +2.47% before and -0.57% after, "not found").
+test('a volume is held to a named yardstick, and the plant judged by what it moved', () => {
+  const [alone, scene] = volumeChecks({ alone: 592.0, own: 593.9, scene: 592.0, converted: 564.5 }, .01);
+  assert.equal(alone.yardstick, 'alone, beside its own surface');
+  assert.equal(alone.apart, false);
+  assert.ok(Math.abs(alone.ratio - (592.0 / 593.9 - 1)) < 1e-12);
+  assert.equal(scene.yardstick, 'in the scene, beside its To SDF mesh');
+  assert.equal(scene.apart, true);
+  const none = volumeChecks({ alone: undefined, own: 593.9, scene: 0, converted: 564.5 }, .01);
+  assert.equal(none.filter(check => check.ratio !== undefined).length, 0, 'no volume, no ratio');
+  assert.equal(plantFound(.0270, .0208, .01), false, 'scene 185: moved 0.6 points');
+  assert.equal(plantFound(.0247, -.0057, .01), true, 'scene 285: moved 3 points');
+  assert.equal(plantFound(0, 0, .01), false, 'not moved');
+  assert.equal(plantFound(.001, -.0287, .01), true);
+  assert.equal(plantFound(undefined, -.0297, .01), false, 'nothing to judge it by');
 });

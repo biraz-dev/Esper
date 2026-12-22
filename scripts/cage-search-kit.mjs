@@ -1,6 +1,7 @@
 // The random search for Cages (scripts/cage-search.mjs), apart from its run, so that scripts/cage-search.test.mjs can
-// hold it: its scenes, how folded each scene's cage is, the Detail each is made at, and the fault it plants to show
-// that it finds one.
+// hold it: its scenes, how folded each scene's cage is, the Detail each is made at, the ids each is made with, what it
+// says of a Cage the page refuses, the yardstick each volume is held to, and the fault it plants to show that it finds
+// one, judged by what it moves.
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
 import { dragged, extent } from './cage-grids.mjs';
@@ -21,28 +22,44 @@ const shape = (kind, sdf, at) => {
 /**
  * The search's scenes of `cages` (the eleven of scripts/cage-grids.mjs, with the lab's `scripts`): sceneOf(seed) is
  * scene `seed`: its cage's name, its saved record (`base`) and its record as posed, how it was posed, what is done to
- * it, and the scene made around a stand-in (the Cage, or its To SDF mesh). `reach` unset: stage 1's search, scene for
- * scene, draw for draw (one to three points on the cage's outside moved, each by at most 8% of the cage's size along
- * each axis). `reach` a share of the cage's size: stage 1c's (docs/cage-in-esper.md, item F), where even scenes move
- * one to four points by at most that share, and odd scenes take the census's wild pose of their own number
- * (scripts/cage-poses.mjs: scene 157 is census pose 157).
+ * it, its size, and the scene made around a stand-in (the Cage, or its To SDF mesh), or the stand-in alone at the
+ * scene's turn and size. `reach` unset: stage 1's search, scene for scene, draw for draw (one to three points on the
+ * cage's outside moved, each by at most 8% of the cage's size along each axis); only unset repeats it (0.08, say, draws
+ * as a reach does, below). `reach` a share of the cage's size: stage 1c's (docs/cage-in-esper.md, item F), where even
+ * scenes move one to four points by at most that share, and odd scenes take the census's wild pose of their own number
+ * (scripts/cage-poses.mjs: scene 157 is census pose 157). `fold` 'sound': every scene is drawn sound (as folded poses
+ * hid a sound one's failure): its cage is one of those sound as saved, taken by the scene's own draws, and its points
+ * are moved, one to four with a reach and one to three without, from draws of their own until the lab's check finds
+ * it sound (`redrawn`: how many times).
  */
-export function searchScenes(scripts, cages, reach) {
+export function searchScenes(scripts, cages, reach, { fold } = {}) {
+  if (fold !== undefined && fold !== 'sound') throw new Error(`a search's scenes are drawn sound, or as they come: ${fold}`);
   const pose = reach === undefined ? undefined : censusPoses(scripts, cages);
+  const sound = fold && cages.filter(([, saved]) => foldOf(scripts, saved, saved) === 'sound');
   return function sceneOf(seed) {
-    const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
-    let name, base, record, moves, how;
-    if (pose && seed % 2 === 1) {
-      [name, how, record] = pose(seed);
-      base = cages.find(([cage]) => cage === name)[1];
-    } else {
-      [name, base] = cages[Math.floor(r() * cages.length)];
+    let r = rng(seed), name, base, record, moves, how, redrawn = 0;
+    const pick = list => list[Math.floor(r() * list.length)];
+    const posed = () => {
       record = structuredClone(base);
       const pinned = new Set(record.pins ?? []), outside = [...new Set(scripts.Cage.topology(record).surface.flatMap(face => face.ids))].filter(id => !pinned.has(id));
       moves = 1 + Math.floor(r() * (pose ? 4 : 3));
       const far = extent(record) * (reach ?? .08);
       for (let m = 0; m < moves; m++) record = dragged(record, pick(outside), [0, 1, 2].map(() => (r() * 2 - 1) * far));
       how = `${moves} moved`;
+    };
+    if (sound) {
+      [name, base] = pick(sound);
+      for (posed(); foldOf(scripts, base, record) !== 'sound'; posed()) {
+        if (++redrawn > SOUND_TRIES) throw new Error(`scene ${seed}: ${name} not sound in ${SOUND_TRIES} draws`);
+        r = rng((Math.imul(seed, 0x9E3779B1) ^ Math.imul(redrawn, 0x85EBCA77)) >>> 0);
+      }
+      if (redrawn) how += `, drawn ${redrawn + 1} times`;
+    } else if (pose && seed % 2 === 1) {
+      [name, how, record] = pose(seed);
+      base = cages.find(([cage]) => cage === name)[1];
+    } else {
+      [name, base] = pick(cages);
+      posed();
     }
     const thing = THINGS[(seed - 1) % THINGS.length];
     const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(r() * 6.3, r() * 6.3, r() * 6.3));
@@ -53,9 +70,16 @@ export function searchScenes(scripts, cages, reach) {
     // size all passed.)
     const scale = .8 + r() * .4;
     const numbers = Array.from({ length: 8 }, r);
-    return { seed, name, base, record, moves, how, thing, made(stand, bounds, band) {
+    const placed = stand => {
       stand.userData.sdf = normalizeSDF({ ...NEW_SDF });
       stand.quaternion.copy(turn); stand.scale.setScalar(scale); stand.updateMatrixWorld();
+      return stand;
+    };
+    const scene = { seed, name, base, record, moves, how, redrawn, thing, scale, alone: stand => [placed(stand)], made(stand, bounds, band, ids) {
+      // (With `ids` (idsOf), the stand's id is drawn first, whatever its making drew, and every id made after it from
+      // the same draws: the scene holds the same ids with the Cage and with its To SDF mesh, in every run.)
+      if (ids) return withIds(ids, () => { stand.uuid = THREE.MathUtils.generateUUID(); return scene.made(stand, bounds, band); });
+      placed(stand);
       const box = bounds.clone().applyMatrix4(stand.matrixWorld), size = box.getSize(new THREE.Vector3()), across = Math.max(size.x, size.y, size.z);
       const somewhere = new THREE.Vector3(numbers[0], numbers[1], numbers[2]).multiply(size).add(box.min);
       if (thing === 'blended with a shape') {
@@ -90,7 +114,49 @@ export function searchScenes(scripts, cages, reach) {
       const centre = middle.clone().add(new THREE.Vector3(-Math.sin(angle), Math.cos(angle), 0).multiplyScalar(off));
       return [centre.clone().sub(along), centre.clone().add(along)];
     } };
+    return scene;
   };
+}
+
+const SOUND_TRIES = 2000;
+
+/** Numbers for the ids three.js deals (MathUtils.generateUUID draws them from Math.random) while scene `seed` is made,
+ * or sliced (`part` 1), in its `draw`th set of ids: the same in every run, whatever was made before. Shapes fold in the
+ * order of their ids (src/sdf.ts sorts by them), so a scene's verdict can change with them: a scene that fails is made
+ * again with other draws, and how many fail is said. */
+export function idsOf(seed, draw = 0, part = 0) {
+  return rng((Math.imul(seed, 0x2C1B3C6D) ^ Math.imul(draw * 2 + part + 1, 0x297A2D39)) >>> 0);
+}
+/** `make()` with Math.random giving `random`'s numbers, as it was again after (as scripts/slice-search-kit.mjs seeds it). */
+export function withIds(random, make) {
+  const original = Math.random;
+  Math.random = random;
+  try { return make(); } finally { Math.random = original; }
+}
+
+/** What the search says of a Cage the page refused (cagesSettled): its words, told as words here and as a name with
+ * words on the page's branch (cage-1c-page, where Export STL names the Cage left out). */
+export function refusalWords(refused) {
+  return typeof refused === 'string' ? refused : refused?.reason ?? String(refused);
+}
+
+/** A scene's volume checks, each with the yardstick it used and how far from it (`ratio`, as a share; undefined where
+ * either has no volume): the Cage `alone`, held to its `own` surface's volume (the engine's triangles, at the scene's
+ * size: a lone Cage's export follows its own surface within a few tenths of a percent); and the `scene` with the Cage,
+ * held to the same scene with its To SDF mesh (`converted`), which converts a thin form up to 5% small, and which a
+ * Field bends from the same surface (the export bends the Cage's surface, not its grid). */
+export function volumeChecks({ alone, own, scene, converted }, tolerance) {
+  const check = (yardstick, volume, yard) => {
+    const ratio = volume > 0 && yard > 0 ? volume / yard - 1 : undefined;
+    return { yardstick, ratio, apart: ratio !== undefined && Math.abs(ratio) > tolerance };
+  };
+  return [check('alone, beside its own surface', alone, own), check('in the scene, beside its To SDF mesh', scene, converted)];
+}
+/** Whether the planted fault was found: the Cage alone, planted (`after`), smaller beside its own surface than the same
+ * Cage unplanted (`before`) by more than `tolerance`. Judged by what the plant moved, not by how far the planted scene
+ * lies from a yardstick: a scene already apart would be "found", one the plant moved across the yardstick missed. */
+export function plantFound(before, after, tolerance) {
+  return before !== undefined && after !== undefined && after - before < -tolerance;
 }
 
 /** How folded a scene's cage is, by the lab's own check of its cells (cage.js validateCells, crossing not allowed), as
