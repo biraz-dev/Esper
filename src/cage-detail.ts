@@ -27,11 +27,23 @@ function settledGrid(mesh: Mesh, hidden: boolean) {
   return built && !built.preview && built.sizes && !cageAwaited(mesh) ? built : undefined;
 }
 
+/** The hint where no grid is spoken of and `unseen`, of the `selected` Cages, are hidden (the others' forms could not be
+ * made, which the note says): 'Hidden: it takes no part until it is shown' where every one selected is hidden; among
+ * others, each hidden one named, as the note names a Cage ('Cage A is hidden: it takes no part until it is shown').
+ * Singular or plural by the hidden ones, not by those selected. */
+function hiddenHint(unseen: readonly Mesh[], selected: number): string {
+  const several = unseen.length > 1, takes = several ? 'they take no part until they are shown' : 'it takes no part until it is shown';
+  if (unseen.length === selected) return `Hidden: ${takes}`;
+  const names = unseen.map((mesh, i) => mesh.name || (i ? 'a Cage' : 'A Cage'));
+  return `${several ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]} ${several ? 'are' : 'is'} hidden: ${takes}`;
+}
+
 /**
  * What the Inspector shows of the Detail of `cages`, those selected: the level they have ('mixed' where they differ);
  * whether the list waits (one whose own settled grid has not come); the hint (the grid's step in the scene, a span where
  * several differ, and the Shell walls that hold at the step it exports at, and where its own branches meet, if thicker:
- * cageDetailHint and cageMeetingWall; from the grids made, or a word that hidden Cages take no part until shown); and a
+ * cageDetailHint and cageMeetingWall; from the grids made, or a word that the hidden ones take no part until shown,
+ * hiddenHint); and a
  * note: a Cage whose form could not be made at its level, and why, one built below the level it has, and why, or one
  * shown finer than it exports (the first such, named where several are selected). `objects`: the scene's, where a
  * Cage's groups are found.
@@ -54,7 +66,7 @@ export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[]
     const meeting = made.map(({ built }, i) => cageMeetingWall({ contacts: built.contacts, replaced: built.replaced, kept: kept[i], step: exported[i] }));
     hint = cageDetailHint(Math.min(...steps), Math.max(...steps), { wallStep: Math.max(...exported), several: cages.length > 1,
       kept: Math.max(0, ...kept.filter((_, i) => !meeting[i])), meeting: Math.max(0, ...meeting) });
-  } else if (hidden.some(Boolean)) hint = cages.length > 1 ? 'Hidden: they take no part until they are shown' : 'Hidden: it takes no part until it is shown';
+  } else if (hidden.some(Boolean)) hint = hiddenHint(cages.filter((_, i) => hidden[i]), cages.length);
   for (const [i, mesh] of cages.entries()) {
     const built = grids[i], level = cageDetailOf(mesh), why = failures[i];
     // (A form that could not be made, in the words an export says of it, object-visibility.ts cagesLeftOut: the list
