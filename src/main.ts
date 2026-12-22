@@ -85,7 +85,7 @@ import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, set
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
-import { cageBounds, cageDrawn, cagesChanged, cageTroubled, cageWaiting, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
+import { cageBounds, cageDrawn, cagesChanged, cagesOnline, cageTroubled, cageWaiting, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
 import { cageCodeFailed, cageTeller } from './cage-fetch';
 import { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } from './volume-quality';
 import { openedCage } from './cage-file';
@@ -571,7 +571,9 @@ async function main() {
   // Cages' grids come from the cage helper (cage-client.ts), started when the
   // first Cage asks for its grid: as each comes, the scene is meshed and drawn
   // again with it; one that could not be made is said, and so is trouble in the
-  // helper, after which the Cage tries again (cage-volumes.ts). The Cage's code
+  // helper, after which the Cage tries again by itself at the end of each wait
+  // (the page's timer: one redraw each), and at once when the network comes
+  // back (the window's 'online') (cage-volumes.ts). The Cage's code
   // (the helper, and where its engine's builds are) is fetched then too, not as
   // the page opens (docs/cage-in-esper.md, stage 1c): a scene with no
   // Cage never fetches it. Until it has come the Cage is still being made, and
@@ -594,6 +596,7 @@ async function main() {
     syncActions(); modifiers.update(); invalidate();
     objectOptions?.sayCageDetail([mesh.uuid], cageDetailPutBackSaid(to, from, why));
   };
+  window.addEventListener('online', () => cagesOnline());
   const finest = CAGE_DETAIL_LEVELS[CAGE_DETAIL_LEVELS.length - 1].id;
   // (The helper's trouble is said of a Cage still drawn from a grid it showed before as staying so: it takes part as
   // drawn. Only where every Cage in that trouble is: one with nothing to draw takes no part, and is said so.)
@@ -612,7 +615,7 @@ async function main() {
     // there changing. Not while a gesture is under way, when what comes is a drag's preview: the list waits on for the
     // settle after it.)
     if (!hasActiveGesture()) objectOptions?.sync();
-  }, putCageDetailBack);
+  }, putCageDetailBack, (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); });
   // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)
   const sizedTo = (made: THREE.BufferGeometry, across: number) => {
     made.computeBoundingBox(); const size = made.boundingBox!.getSize(new THREE.Vector3()), scale = across / Math.max(size.x, size.y, size.z);

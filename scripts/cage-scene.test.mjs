@@ -325,6 +325,73 @@ test('with meshes drawn, a Cage is meshed as its grid comes: added, its Detail c
   assert.equal(wrong.length, 0, wrong.join('\n'));
 });
 
+// With meshes drawn (Troubleshooting's tick, Stats open, or the GPU display standing down) the page's meshing meshes its
+// own copies of the scene's shapes (progressive-sdf.ts), each given its original's id, a Cage being dragged among them.
+// Such a copy, marked as the meshing's copy of that Cage (cage-volumes.ts cageCopied), is shown what the Cage shows: the
+// drag's newest preview, at Balanced (the owner's answer 2), asked for of the Cage itself. Seen failing before the
+// change: the copy, not dragged itself, asked for each pose's settled grid at the Cage's own level, Extra fine here, one
+// after another, and the drag moved no faster than those came (the final review of 22 December, walk finding 3). And on
+// wrong cures, each failing here: the drags kept by the Cages' ids (the copy and the Cage share one drag, each asking
+// for previews of its own); the copy shown what the Cage showed last, without asking for its newest
+// pose (nothing asked while only the copy is looked at). A third, any shape with a dragged Cage's id taken for its copy,
+// fails cage-stats.test.mjs: a Cage made afresh under that id is shown the drag's preview. (What a Cage, or a copy,
+// showed is kept by it, never by its id: a Cage deleted lets its grids go, and one made anew by Undo under the same id
+// is shown its own.)
+test('with meshes drawn, a Cage dragged at Extra fine moves at Balanced, its settled grid asked for once as it is let go', async () => {
+  const { startCageDrag, endCageDrag, isCagePreviewKey } = await load('cage-volumes');
+  clearCageGrids();
+  const asks = [];
+  // (Each grid made at Balanced, whatever the level asked for, and said to be at that level: what is asked for counts.)
+  setCageGridMaker({ build: (model, pixel, ask) => {
+    asks.push(`${pixel ? 'preview' : 'settle'} at ${ask?.factor ?? 1}`);
+    return new Promise(resolve => setTimeout(() => resolve({ ...builder.build(model, pixel, { factor: 1 }), factor: ask?.factor ?? 1 }), 5));
+  } });
+  const c = Object.assign(cage('box'), { name: 'Cage 1' }), objects = [c];
+  setCageDetail(c, 'extra-fine');
+  const scene = new THREE.Scene(); scene.add(...objects);
+  const requests = [], runner = { run: job => new Promise((resolve, reject) => requests.push({ job, resolve, reject })), cancel() {} };
+  const meshing = createProgressiveSDF({}, objects, () => {}, runner, () => {});
+  /** The meshing looks (`interacting`: during a drag), as the page has it look each frame: the keys of the grids it
+   * meshes the Cage from, each job answered with a triangle, the helper's answers let come meanwhile. */
+  const look = async interacting => {
+    meshing.update(interacting);
+    const keys = [];
+    for (let round = 0; round < 20 && (requests.length || meshing.busy); round++) {
+      const jobs = requests.splice(0);
+      keys.push(...jobs.flatMap(({ job }) => job.objects).filter(object => object.id === c.uuid).map(object => object.volume.source.key));
+      for (const { job, resolve } of jobs) resolve(job.objects.map(object => ({ id: object.id, limited: false, index: new Uint16Array([0, 1, 2]),
+        vertices: new Float32Array([0, 0, 0, 0, 0, 1, .1, 0, 0, 0, 0, 1, 0, .1, 0, 0, 0, 1]) })));
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    return keys;
+  };
+  try {
+    assert.deepEqual(await cagesSettled(objects), []);
+    const before = cageShown(c).key;
+    await look(false);
+    asks.length = 0;
+    // A point dragged through four poses, the meshing looking after each, the helper's answers let come.
+    startCageDrag(c, .01);
+    const meshed = [];
+    for (let i = 1; i <= 4; i++) {
+      const record = c.userData.cage;
+      c.userData.cage = { ...record, verts: record.verts.map((p, n) => n ? p : [p[0] + .02, p[1], p[2]]), freeform: true };
+      meshed.push(...await look(true));
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const held = [...new Set(asks)], newest = cageShown(c).key, letGoAt = asks.length;
+    // Let go: its settled grid at Extra fine asked for, once; the last preview meshed until it comes, then that grid.
+    endCageDrag(c);
+    const meanwhile = await look(false);
+    assert.deepEqual(await cagesSettled(objects), []);
+    const settledKeys = await look(false), own = cageShown(c).key;
+    assert.deepEqual([held, isCagePreviewKey(newest), meshed.some(isCagePreviewKey), meshed.every(key => isCagePreviewKey(key) || key === before)],
+      [['preview at 1'], true, true, true], 'while held: asked for, shown and meshed');
+    assert.deepEqual([asks.slice(letGoAt), meanwhile.includes(before), isCagePreviewKey(own), settledKeys.includes(own)],
+      [['settle at 2'], false, false, true], 'let go');
+  } finally { meshing.dispose(); setCageGridMaker(maker); }
+});
+
 /** A command that waits for the current geometry of `target` (Drop to Floor, Align, Add modifier: main.ts
  * withCurrentGeometry, progressive-sdf.ts withCurrent) while Cage 1's grid comes, held until the command waits. As on the
  * page, the scene is looked at again as a grid comes (main.ts, the grid maker's `onChange`). `gpu`: the GPU display, as

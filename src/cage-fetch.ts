@@ -119,6 +119,11 @@ export function cageTeller(say: (line: string) => void, showing: () => string, t
   };
 }
 
+/** Whether a Cage whose form did not come for `failure`, the helper's trouble, is promised a try again (cageTroubleSaid),
+ * and so tries again by itself at the end of its wait (cage-volumes.ts): not where only a reload mends it (CAGE_RELOAD),
+ * nor another browser (CAGE_NO_SIMD). */
+export const cageTriesAgain = (failure: string): boolean => failure !== CAGE_RELOAD && failure !== CAGE_NO_SIMD;
+
 /** What the page says as a Cage's form does not come (cage-volumes.ts setCageGridMaker's `onChange`): `failure`, why, and
  * `again`, whether it is the cage helper's trouble, asked again after a wait, or the cage's own, refused for good. Where
  * asking again cannot mend it (an update, or this browser in Esper as one file), no trying again is promised; where the
@@ -129,6 +134,6 @@ export function cageTroubleSaid(failure: string, again: boolean, drawn = false):
   if (!again) return `Cage · Its form could not be made, so it takes no part: ${failure}`;
   const until = `${drawn ? 'stays as drawn' : 'takes no part'} until it tries again`;
   if (failure === CAGE_CODE_UNREACHED || failure === CAGE_ENGINE_UNREACHED) return `Cage · ${failure}, so it ${until}.`;
-  return failure === CAGE_RELOAD || failure === CAGE_NO_SIMD ? `Cage · ${failure}`
+  return !cageTriesAgain(failure) ? `Cage · ${failure}`
     : `Cage · The cage helper could not make its ${drawn ? 'newest ' : ''}form just now, so it ${until}: ${failure}`;
 }

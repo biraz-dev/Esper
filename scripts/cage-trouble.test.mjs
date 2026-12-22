@@ -221,6 +221,79 @@ test('a helper that could not be started is the helper\'s trouble: what it owed 
   });
 });
 
+// A Cage in the helper's trouble tries again by itself at the end of each wait: as it is put in trouble one timer is set,
+// for the end of its wait (setCageGridMaker's `later`, the page's timer: main.ts), which asks for one redraw (its onChange,
+// told nothing: main.ts draws the page again), in which the Cage, looked at, asks for its grid again. One timer for
+// each wait, 1 s, 2 s, 4 s and on to a minute; none where the words say no try again is coming (an update of Esper,
+// CAGE_RELOAD; Esper as one file in a browser too old for it, CAGE_NO_SIMD). When the network comes back (the window's
+// 'online', main.ts) every Cage waiting asks at once, in one redraw, its timer called off and its trouble kept (the wait
+// after goes on doubling). Nothing runs while nothing is in trouble: no timer, no redraw. Seen failing before the
+// change: no timer at all (the Cage waited for the owner's next touch of the page, though its words promised a try
+// again: the final review of 22 December, walk finding 2). And on wrong cures, each failing here: a timer at the first
+// wait each time, not the wait earned; a timer for words that promise no try again; a timer that, run a moment before
+// the page's clock says the wait is over, asks for a redraw too soon to try again, and none after; the network's return
+// forgetting the trouble (the waits after it start again from a second); a redraw on the network's return with nothing
+// waiting.
+test('a Cage in the helper\'s trouble tries again by itself at the end of each wait, and at once when the network is back; nothing runs while nothing is in trouble', async () => {
+  const { cagesOnline, cageTroubled } = await load('cage-volumes');
+  const { CAGE_RELOAD, CAGE_NO_SIMD } = await load('cage-fetch');
+  await withClock(async clock => {
+    clearCageGrids();
+    const timers = [], told = [];
+    const later = (run, ms) => { const timer = { run, ms, at: clock.now + ms, off: false, rung: false }; timers.push(timer); return () => { timer.off = true; }; };
+    const pending = () => timers.filter(timer => !timer.off && !timer.rung);
+    /** The page's next timer runs, at its time (`early`: that many milliseconds before it). */
+    const ring = async (early = 0) => {
+      const [timer] = pending().sort((a, b) => a.at - b.at);
+      timer.rung = true; clock.now = timer.at - early; timer.run(); await settled();
+    };
+    let failing = 'The cage helper stopped.', asked = 0;
+    const looked = [];
+    // (Told nothing, the page draws again, looking at its Cages: main.ts modifiers.update.)
+    setCageGridMaker({ build: async () => { asked++; if (failing) throw trouble(failing); return built(); } },
+      (failure, again, preview) => { told.push(failure ?? 'redraw'); if (!failure && !preview) for (const mesh of looked) cageShown(mesh); }, undefined, later);
+    try {
+      // Nothing in trouble: a Cage made at once, its one redraw as it comes, and no timer.
+      failing = undefined;
+      const one = cage('box', 'Cage 1'); looked.push(one);
+      cageShown(one); await settled();
+      assert.deepEqual([timers.length, told], [0, ['redraw']], 'a timer, or a redraw, with nothing in trouble');
+      // In trouble: a timer for the end of each wait, one at a time, each asking for one redraw, in which the Cage asks
+      // again; the waits doubling to a minute.
+      failing = 'The cage helper stopped.'; told.length = 0;
+      const two = cage('curl', 'Cage 2'); looked.push(two);
+      cageShown(two); await settled();
+      for (let i = 0; i < 7; i++) { assert.equal(pending().length, 1, 'one timer at a time'); await ring(); }
+      assert.deepEqual([timers.map(timer => timer.ms), asked], [[1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000], 1 + 8]);
+      assert.equal(told.filter(line => line === 'redraw').length, 7, 'a redraw for each wait');
+      // A timer run a moment early waits that moment more, and the Cage then asks.
+      await ring(.5);
+      assert.deepEqual([asked, pending().map(timer => timer.ms)], [9, [.5]]);
+      await ring();
+      assert.equal(asked, 10, 'not asked once the wait was over');
+      // The network back: asked at once, in one redraw, the timer under way called off; still in trouble meanwhile, and
+      // the wait after it is twice the last.
+      const calledOff = pending()[0];
+      cagesOnline(); await settled();
+      assert.deepEqual([calledOff.off, asked, pending().map(timer => timer.ms)], [true, 11, [60000]]);
+      failing = undefined;
+      clock.now += 1; cagesOnline(); await settled();
+      assert.deepEqual([asked, !!cageShown(two), cageTroubled(two), pending().length], [12, true, false, 0], 'mended, at once');
+      // Words that promise no try again: no timer.
+      for (const words of [CAGE_RELOAD, CAGE_NO_SIMD]) {
+        failing = words;
+        const three = cage('handle', 'Cage 3'); three.userData.cage = { ...three.userData.cage, name: words };
+        cageShown(three); await settled();
+        assert.deepEqual([told.at(-1), pending().length], [words, 0], 'a timer for words that promise no try again');
+      }
+      // Nothing in trouble any more that waits: the network's return draws nothing.
+      const before = told.length;
+      clock.now += 120_000; cagesOnline();
+      assert.equal(told.length, before, 'a redraw with nothing waiting');
+    } finally { setCageGridMaker(undefined); clearCageGrids(); }
+  });
+});
+
 test('the Cages\' grids kept on the page that no Cage shows come to 256 MiB at most, those used longest ago making way', async () => {
   // (docs/cage-in-esper.md, section 4: "those no Cage shows up to 256 MiB", 128 MiB in stage 1, raised as the plan's
   // fallback once an Undo through ten drags at Extra fine found the grids of its last steps made way for:
