@@ -112,6 +112,7 @@ export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (fai
 /** Forgets every grid made, and what Stats is told of them (for tests). */
 export function clearCageGrids() {
   entries.clear(); troubled.clear(); showing.clear(); shownById.clear(); figures.clear(); draggedLast = undefined; helperMemory = undefined;
+  holds.clear();
 }
 
 /** The name of an error that is the cage helper's trouble, not the cage's: kept by nobody, asked again. */
@@ -410,12 +411,47 @@ function standIn(mesh: Mesh, own: string): CageShown | undefined {
   return show(mesh, { key: key!, built: entry.built });
 }
 
+/** What each Cage held by holdCageGrids showed as it was first held (none: nothing), and how many hold it. */
+const holds = new Map<Mesh, { shown: CageShown | undefined; count: number }>();
+
+/** Holds what each Cage among `meshes` shows now (cageShown) until the function returned is called: meanwhile it is
+ * drawn, meshed and exported from that grid, whatever comes (a retry after the helper's trouble lands; nothing is asked
+ * for it). An operation meshed in several jobs (a Slice's two pieces, an export's parts, Make Panels' pieces) holds its
+ * Cages so that every job takes the same grid of each: each job read the grid shown as it began, and a grid that came
+ * between a Slice's two jobs gave pieces of two poses (the final review of 22 December). Held after the operation's wait
+ * for the Cages' forms, and only the Cages it waited for: a hidden Cage's grid is never asked for. Held twice, a Cage
+ * keeps what the first hold took. Let go, a Cage that would now show another grid (one came meanwhile, told then and
+ * drawn as the one held) is told again, so the page draws it. */
+export function holdCageGrids(meshes: readonly Mesh[]): () => void {
+  const cages = [...new Set(meshes)].filter(mesh => recordOf(mesh));
+  for (const mesh of cages) {
+    const hold = holds.get(mesh);
+    if (hold) hold.count++; else holds.set(mesh, { shown: cageShown(mesh), count: 1 });
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    let changed = false;
+    for (const mesh of cages) {
+      const hold = holds.get(mesh);
+      if (!hold || --hold.count > 0) continue;
+      holds.delete(mesh);
+      const now = cageShown(mesh);
+      if (now?.key !== hold.shown?.key || now?.built !== hold.shown?.built) changed = true;
+    }
+    if (changed) told();
+  };
+}
+
 /** The grid a Cage is drawn, meshed and exported from, and its key: its record's at its level, once it has come;
  * until then, the one it showed before its record or its level changed (while its points are dragged, its newest
  * preview), or for a Cage made anew by an Undo, the one a Cage of its id showed last (standIn). None for a new Cage
  * whose grid has not come, or for a Cage whose grid could not be made. Its own grid is asked for, if nobody has asked,
- * once the one it asked for before has come. */
+ * once the one it asked for before has come. While an operation holds it (holdCageGrids), what it showed then. */
 export function cageShown(mesh: Mesh): CageShown | undefined {
+  const hold = holds.get(mesh);
+  if (hold) return hold.shown;
   const record = recordOf(mesh);
   if (!record) return undefined;
   const level = levelOf(mesh), key = cageGridKey(record, level), before = last.get(mesh), drag = drags.get(mesh);

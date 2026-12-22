@@ -30,7 +30,7 @@ export interface SphereWasm extends CylinderWasm, SDFWasm {
 }
 
 // A bake under way (the Bake SDF command's, or the Hollower's: `panel`), or
-// Export STL waiting for the Cages' forms. Cancelled, it commits nothing,
+// Export STL or the Slice waiting for the Cages' forms. Cancelled, it commits nothing,
 // whatever it was waiting for (`stop` ends a wait no worker's cancelling ends).
 export type BakeJob = { cancelled: boolean; panel: boolean; stop?: () => void };
 

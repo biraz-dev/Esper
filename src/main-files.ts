@@ -22,7 +22,7 @@ import { newCageMesh } from './cage-record';
 import { isCage } from './grid-shape';
 import { cageFileRefusal, importedCage } from './cage-file';
 import { cagesAwaited, cagesComing, cagesLeftOut, formsAwaited } from './object-visibility';
-import type { CageLeftOut } from './cage-volumes';
+import { holdCageGrids, type CageLeftOut } from './cage-volumes';
 import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
 import type { createMeshWorker } from './mesh-worker-client';
 import type { createVolumeTextures } from './volume-textures';
@@ -239,38 +239,44 @@ export function createFiles(deps: FilesDeps) {
     // Include operator constraints even when only an additive target is
     // selected. They define that target's current solid, not extra exports.
     const cutting = cuttingSDFs(), constraints = objects.filter(mesh => cutting.has(mesh) && !sdfSelection.includes(mesh) && !spared?.has(mesh));
-    // (A sliced form's parts are joined, and whether the pieces of one written whole lie apart judged, in the mesh worker.)
-    const surfaces = await meshExportSDFs(meshes, sdfSelection, constraints, objects.filter(mesh => cutting.has(mesh) && !spared?.has(mesh)), objects,
-      models => meshSDFAsync(models, meshing, undefined, sdfWorker, false, 'export', 'export', objects, 0, true), told, meshWorker);
-    const proxies = objects.map(object => {
-      const proxy = object.clone(false); proxy.uuid = object.uuid;
-      proxy.geometry = sourceGeometry(object); proxy.material = object.material.clone();
-      return proxy;
-    });
-    const evaluator = createModifiers(proxies, report, proxy => {
-      const original = objects.find(mesh => mesh.uuid === proxy.uuid)!;
-      return surfaces.get(original) ?? sdf.geometry(original);
-    });
-    let parts: STLSurface[];
+    // Every job of it (a sliced form's parts, and the export written again where a solid is not closed) takes one grid of
+    // each Cage it takes in, though another comes meanwhile (cage-volumes.ts holdCageGrids): their forms have come already
+    // (Export STL, Bake SDF and the panels wait for them first).
+    const release = holdCageGrids(exportCages(chosen, objects));
     try {
-      evaluator.update();
-      // Baked Slice pieces can accompany live SDFs. Keep their STL cleanup
-      // allowance consistent with exporting the same pieces on their own.
-      parts = stlSurfaces(proxies.filter(proxy => meshes.some(mesh => mesh.uuid === proxy.uuid)), MAX_VOLUME_MEMORY_MB, told?.solids ? proxy => told.parts.get(proxy.uuid) : undefined);
-    } finally {
-      proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();
-      surfaces.forEach(geometry => geometry.dispose());
-    }
-    // (The writer tells which order it wrote the solids in, and any still lost: the export line names those.)
-    const file = await meshWorker.stl(parts, MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
-    // A parted form is never written with a solid that is not closed: where one is not, the export is written again
-    // with that form as one solid, as drawn (which may be open too, as under a Symmetry at the cut), and `told` says
-    // what that one did.
-    const again = told && closingAgain(told);
-    if (!told || !again) return file;
-    const written = await selectionSTL(chosen, meshing, spared, again);
-    Object.assign(told, { whole: undefined, instanced: undefined, order: undefined, lost: undefined, near: undefined, open: undefined, stopped: undefined }, again);
-    return written;
+      // (A sliced form's parts are joined, and whether the pieces of one written whole lie apart judged, in the mesh worker.)
+      const surfaces = await meshExportSDFs(meshes, sdfSelection, constraints, objects.filter(mesh => cutting.has(mesh) && !spared?.has(mesh)), objects,
+        models => meshSDFAsync(models, meshing, undefined, sdfWorker, false, 'export', 'export', objects, 0, true), told, meshWorker);
+      const proxies = objects.map(object => {
+        const proxy = object.clone(false); proxy.uuid = object.uuid;
+        proxy.geometry = sourceGeometry(object); proxy.material = object.material.clone();
+        return proxy;
+      });
+      const evaluator = createModifiers(proxies, report, proxy => {
+        const original = objects.find(mesh => mesh.uuid === proxy.uuid)!;
+        return surfaces.get(original) ?? sdf.geometry(original);
+      });
+      let parts: STLSurface[];
+      try {
+        evaluator.update();
+        // Baked Slice pieces can accompany live SDFs. Keep their STL cleanup
+        // allowance consistent with exporting the same pieces on their own.
+        parts = stlSurfaces(proxies.filter(proxy => meshes.some(mesh => mesh.uuid === proxy.uuid)), MAX_VOLUME_MEMORY_MB, told?.solids ? proxy => told.parts.get(proxy.uuid) : undefined);
+      } finally {
+        proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();
+        surfaces.forEach(geometry => geometry.dispose());
+      }
+      // (The writer tells which order it wrote the solids in, and any still lost: the export line names those.)
+      const file = await meshWorker.stl(parts, MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
+      // A parted form is never written with a solid that is not closed: where one is not, the export is written again
+      // with that form as one solid, as drawn (which may be open too, as under a Symmetry at the cut), and `told` says
+      // what that one did.
+      const again = told && closingAgain(told);
+      if (!told || !again) return file;
+      const written = await selectionSTL(chosen, meshing, spared, again);
+      Object.assign(told, { whole: undefined, instanced: undefined, order: undefined, lost: undefined, near: undefined, open: undefined, stopped: undefined }, again);
+      return written;
+    } finally { release(); }
   }
   // How many solids Export STL would write the sliced pieces of `chosen` as (none parted: 0), worked out as the
   // export works it out but with nothing meshed. Mesh Master and the Hollower ask before they mesh: they take one

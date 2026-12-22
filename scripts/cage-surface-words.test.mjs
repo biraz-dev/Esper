@@ -39,9 +39,9 @@ const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh, setCageDetail } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble } = await load('cage-volumes');
-const { sliceSDFAsync, sliceRefusal, sliceTargets, sliceLeftOut } = await load('sdf-slice');
-const { isObjectHidden } = await load('object-visibility');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, holdCageGrids } = await load('cage-volumes');
+const { sliceSDFAsync, sliceRefusal, sliceTargets, sliceLeftOut, sliceCages } = await load('sdf-slice');
+const { isObjectHidden, cagesComing, cagesAwaited, formsAwaited } = await load('object-visibility');
 const { sdfAssemblies } = await load('sdf-scope');
 const { instantiateVolumeKernel } = await load('volume-wasi');
 const { createVolumeKernel } = await load('volume-kernel');
@@ -203,7 +203,8 @@ async function sliced(objects, selected) {
     return new Set(models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || held.has(mesh)) && !isObjectHidden(mesh, objects)));
   };
   const scope = { isInteracting: () => false, getSelected: () => selected, isSDF, sliceRefusal, report: line => lines.push(line), workplane: { cancel() {} }, finishDrawing() {},
-    sliceTargets, sliceLeftOut, cuttingSDFs, objects, work: { slicing: false }, setSceneBusy() {}, sliceSDFAsync, sdf: { meshing: { resolution: 1, decimation: 0 } },
+    sliceTargets, sliceLeftOut, sliceCages, cagesComing, cagesAwaited, formsAwaited, holdCageGrids, cuttingSDFs, objects, work: { slicing: false, baking: null }, setSceneBusy() {},
+    sliceSDFAsync, sdf: { meshing: { resolution: 1, decimation: 0 } },
     sdfWorker: helperRunner, THREE, setWireDisplay() {}, arrivingWire: () => false, beginEdit() {}, selection: { select() {}, release() {} }, parentOf: () => null,
     isModifier: () => false, disposeSDFGuide() {}, letGo() {}, registerObject() {}, updateObjectCount() {}, modifiers: { update() {} }, commitEdit() {} };
   const cutSDF = new Function(...Object.keys(scope), `${sliceJS}\nreturn cutSDF;`)(...Object.values(scope));

@@ -24,6 +24,7 @@ const { stlSurfaces } = await load('stl');
 const { createModifiers, sourceGeometry } = await load('modifiers');
 const { MAX_VOLUME_MEMORY_MB } = await load('volume-types');
 const { isCage } = await load('grid-shape');
+const { holdCageGrids } = await load('cage-volumes');
 
 const kernel = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
 /** The mesher's helper workers, as they run a job: a Cage's and a converted mesh's in the volume kernel. */
@@ -48,9 +49,10 @@ async function injected(name, imports) {
   finally { delete globalThis[key]; }
 }
 
-/** Export STL of `objects` pressed on the page, `selected` selected, the scene meshed at `resolution`: the footer's line,
- * and the file written, by its digest (none where it could not be). */
-export async function exportedOnPage(objects, selected = [], { resolution = 1 } = {}) {
+/** Export STL of `objects` pressed on the page, `selected` selected, the scene meshed at `resolution`, its jobs run by
+ * `runner` (as the helper workers run them): the footer's line, and the file written, by its digest (none where it
+ * could not be). */
+export async function exportedOnPage(objects, selected = [], { resolution = 1, runner = helperRunner } = {}) {
   applyObjectVisibility(objects);
   const downloaded = [];
   class MeshWorker {
@@ -72,7 +74,7 @@ export async function exportedOnPage(objects, selected = [], { resolution = 1 } 
     const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
     return new Set(models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || held.has(mesh)) && !isObjectHidden(mesh, objects)));
   };
-  const sdfWorker = helperRunner;
+  const sdfWorker = runner;
   const work = { volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false, conversionRepairing: false, baking: null, ioVersion: 0, cancelFileRead: undefined };
   const status = { textContent: '' }, exportButton = {};
   const dependencies = {
@@ -81,7 +83,7 @@ export async function exportedOnPage(objects, selected = [], { resolution = 1 } 
     sdf: { meshing: { resolution, decimation: 0 }, geometry: mesh => mesh.geometry }, isCage,
     isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),
     isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote,
-    cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton,
+    cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, holdCageGrids,
   };
   new Function(...Object.keys(dependencies), `${exportJS}\nreturn { selectionSTL };`)(...Object.values(dependencies));
   await exportButton.onclick();
