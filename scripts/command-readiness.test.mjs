@@ -9,7 +9,7 @@ const { createModifiers } = await load('modifiers');
 const { dropToFloor } = await load('floor');
 const { exportSTL } = await load('stl');
 const { parentOf, withDescendants } = await load('hierarchy');
-const { isObjectVisible, isObjectHidden, formlessSaid, cagesAwaited, cagesComing, cagesLeftOut, cagesTakingPart, eyeClosed, formsAwaited } = await load('object-visibility');
+const { isObjectVisible, isObjectHidden, formlessSaid, cagesBeforeCommand, cagesAwaited, cagesComing, cagesLeftOut, cagesTakingPart, eyeClosed, formsAwaited } = await load('object-visibility');
 const { holdCageGrids } = await load('cage-volumes');
 const tick = async () => { for (let i = 0; i < 24; i++) await Promise.resolve(); };
 function model(kind = 'cube') {
@@ -72,9 +72,9 @@ const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf
 const adapterSource = mainSource.slice(mainSource.indexOf('  async function withCurrentGeometry('), mainSource.indexOf('  function setSceneBusy('));
 const adapterJS = ts.transpileModule(adapterSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function mainAdapter(s, selected, workplane, reports) {
-  return new Function('sdf', 'selected', 'workplane', 'meshModifiers', 'report', 'setSceneBusy',
+  return new Function('sdf', 'selected', 'workplane', 'meshModifiers', 'report', 'setSceneBusy', 'objects', 'withDescendants', 'cagesBeforeCommand',
     `let geometryCommand=null, sceneBusy=false, busyRevision=0; ${adapterJS}; return withCurrentGeometry;`)
-    (s.sdf, selected, workplane, s.mods, text => reports.push(text), () => {});
+    (s.sdf, selected, workplane, s.mods, text => reports.push(text), () => {}, s.objects, withDescendants, cagesBeforeCommand);
 }
 for (const context of ['selection', 'workplane']) test(`main command adapter rejects changed ${context} before mutation`, async () => {
   const cube = model(), s = setup([cube]), selected = [cube], reports = [];
