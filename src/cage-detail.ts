@@ -1,6 +1,6 @@
 import type { Mesh } from 'three';
 import { cageDetailOf } from './cage-record';
-import { cageAwaited, cageFailure, cageOwnGrid, cageShown } from './cage-volumes';
+import { cageAwaited, cageFailure, cageGridKey, cageOwnGrid, cageShown } from './cage-volumes';
 import { eyeClosed } from './object-visibility';
 import { CAGE_DETAIL_LEVELS, cageDetailExportNote, cageDetailHint, cageDetailOfFactor, cageDetailRefusal, cageExportFactor, cageMeetingWall } from './volume-quality';
 
@@ -8,9 +8,10 @@ import { CAGE_DETAIL_LEVELS, cageDetailExportNote, cageDetailHint, cageDetailOfF
 // (cage-volumes.ts). A settled grid comes with its size at every level for its pose (cage-build.ts), so a level too fine
 // for the Cage is refused beforehand, and one that would show more than it exports is said beforehand, as To SDF says
 // them; both are judged on the Cage's settled pose only, and while that is still to come (a new Cage, one dragged, one
-// whose level has just changed) the list waits. Not for a hidden Cage, which takes no part, so that nothing is made for
-// it (its grid is made once it is shown), nor for one whose form could not be made, which says why: a lower level can
-// still be chosen.
+// whose level has just changed) the list waits. Not for a hidden Cage, which takes no part, so that the Inspector asks
+// nothing for it (the scene's form may still have its grid made: sdf.ts describes every shape, hidden ones too, so the
+// hint promises nothing about when), nor for one whose form could not be made, which says why: a lower level can still
+// be chosen.
 
 /** The scale a Cage is drawn at in the scene: the cube root of its volume's scale, as fine as keeps the count of its
  * grid's nodes where it is scaled unevenly (as Bake SDF counts a converted mesh's voxels). */
@@ -30,7 +31,7 @@ function settledGrid(mesh: Mesh, hidden: boolean) {
  * What the Inspector shows of the Detail of `cages`, those selected: the level they have ('mixed' where they differ);
  * whether the list waits (one whose own settled grid has not come); the hint (the grid's step in the scene, a span where
  * several differ, and the Shell walls that hold at the step it exports at, and where its own branches meet, if thicker:
- * cageDetailHint and cageMeetingWall; from the grids made, or a word that hidden Cages' are made once shown); and a
+ * cageDetailHint and cageMeetingWall; from the grids made, or a word that hidden Cages take no part until shown); and a
  * note: a Cage whose form could not be made at its level, and why, one built below the level it has, and why, or one
  * shown finer than it exports (the first such, named where several are selected). `objects`: the scene's, where a
  * Cage's groups are found.
@@ -53,7 +54,7 @@ export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[]
     const meeting = made.map(({ built }, i) => cageMeetingWall({ contacts: built.contacts, replaced: built.replaced, kept: kept[i], step: exported[i] }));
     hint = cageDetailHint(Math.min(...steps), Math.max(...steps), { wallStep: Math.max(...exported), several: cages.length > 1,
       kept: Math.max(0, ...kept.filter((_, i) => !meeting[i])), meeting: Math.max(0, ...meeting) });
-  } else if (hidden.some(Boolean)) hint = cages.length > 1 ? 'Hidden: their grids are made once they are shown' : 'Hidden: its grid is made once it is shown';
+  } else if (hidden.some(Boolean)) hint = cages.length > 1 ? 'Hidden: they take no part until they are shown' : 'Hidden: it takes no part until it is shown';
   for (const [i, mesh] of cages.entries()) {
     const built = grids[i], level = cageDetailOf(mesh), why = failures[i];
     // (A form that could not be made, in the words an export says of it, object-visibility.ts cagesLeftOut: the list
@@ -72,7 +73,7 @@ export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[]
 
 /** Why `cages` cannot all take the level `id`, naming the one refused where several are selected; nothing where they
  * can. (While one's settled grid has not come its size is not known, and the list waits; a hidden one's is not asked
- * for, and the level chosen is tried once it is shown.) `objects`: as cageDetailShown. */
+ * for here, and the level chosen is tried when its grid is made.) `objects`: as cageDetailShown. */
 export function cageDetailRefusalOf(cages: readonly Mesh[], id: string, objects: readonly Mesh[] = cages): string | undefined {
   if (!CAGE_DETAIL_LEVELS.some(level => level.id === id)) return undefined;
   for (const mesh of cages) {
@@ -81,4 +82,11 @@ export function cageDetailRefusalOf(cages: readonly Mesh[], id: string, objects:
     if (why) return why;
   }
   return undefined;
+}
+
+/** The key of the grid each of `cages` is made at: its record's content at its level (cage-volumes.ts cageGridKey).
+ * Words said under Detail speak of the Cages as they were when said, and go once one of these changes (options.ts):
+ * an Undo, a drag, a Junction blend or another level. Nothing is asked for. */
+export function cageDetailKeys(cages: readonly Mesh[]): string[] {
+  return cages.map(mesh => mesh.userData.cage ? cageGridKey(mesh.userData.cage, cageDetailOf(mesh)) : '');
 }

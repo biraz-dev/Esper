@@ -45,7 +45,7 @@ import { type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { isCage, isGridShape } from './grid-shape';
 import { cageDetailOf, junctionBlendOf, setCageDetail } from './cage-record';
 import { cageBottom, cageBounds, cageDetailChanged, cageGuessBounds } from './cage-volumes';
-import { cageDetailRefusalOf, cageDetailShown } from './cage-detail';
+import { cageDetailKeys, cageDetailRefusalOf, cageDetailShown } from './cage-detail';
 import { CAGE_DETAIL_LEVELS } from './volume-quality';
 import { CAGE_FORMS, type CageFormName } from './cage-forms';
 import { keysFor, matches } from './hotkeys';
@@ -723,7 +723,7 @@ export function createMainTools(deps: ToolsDeps) {
   upgradeNumberInputs(document);
   setObjectOptions(createOptions({ getSelected: () => getSelected(),
     cagePointsOnSurface: { get: () => getCageHandles()?.onSurface ?? true, set: on => { getCageHandles()?.setOnSurface(on); invalidate(); } },
-    cageDetail: { shown: cages => cageDetailShown(cages, objects), refusal: (cages, id) => cageDetailRefusalOf(cages, id, objects) }, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => beginEdit(),
+    cageDetail: { shown: cages => cageDetailShown(cages, objects), refusal: (cages, id) => cageDetailRefusalOf(cages, id, objects), keys: cages => cageDetailKeys(cages) }, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => beginEdit(),
     onChange: (mesh, patch) => {
       if (mesh.userData.kind === 'radial') mesh.userData.radial = normalizeRadial({ ...mesh.userData.radial, ...patch });
       else if (mesh.userData.kind === 'scatter') mesh.userData.scatter = normalizeScatter({ ...mesh.userData.scatter, ...patch });

@@ -49,8 +49,10 @@ type Options = {
    * A way of viewing, the same for every Cage: neither undone nor saved. */
   cagePointsOnSurface?: { get: () => boolean; set: (on: boolean) => void };
   /** A Cage's Detail as the Inspector shows it (cage-detail.ts), for the Cages selected: their level ('mixed' where they
-   * differ), whether the list waits for their forms, its hint and its note; and why a level would be refused. */
-  cageDetail?: { shown: (cages: Mesh[]) => { value: string; waits: boolean; hint: string; note?: string }; refusal: (cages: Mesh[], id: string) => string | undefined };
+   * differ), whether the list waits for their forms, its hint and its note; why a level would be refused; and the key of
+   * the grid each is made at, which words said under Detail are kept with. */
+  cageDetail?: { shown: (cages: Mesh[]) => { value: string; waits: boolean; hint: string; note?: string }; refusal: (cages: Mesh[], id: string) => string | undefined;
+    keys: (cages: Mesh[]) => string[] };
 };
 
 // Selection-specific modeling parameters, separate from object transforms.
@@ -420,15 +422,24 @@ export function createOptions(options: Options) {
   // A Cage's Detail (volume-quality.ts CAGE_DETAIL_LEVELS), on every Cage selected, one Undo step for all. A level too
   // fine for one of them is refused beforehand, naming it where several are selected, and none changes; the list waits
   // while a Cage's form at its level is still to come. Words said under it (a refusal, or a level that could not be made
-  // and was put back: sayCageDetail) stay while one of the Cages they speak of stays selected.
+  // and was put back: sayCageDetail) stay while one of the Cages they speak of stays selected, and none of those has
+  // changed since (its record or its level: the key of its grid, kept with the words). A newer note then shows in their
+  // place: an Undo to a pose that takes the level refused, say, or a form that could not be made.
   const cageDetail = panel.querySelector<HTMLSelectElement>('#cage-detail')!;
   const cageDetailHint = panel.querySelector<HTMLElement>('#cage-detail-hint')!, cageDetailNote = panel.querySelector<HTMLElement>('#cage-detail-note')!;
-  let cageDetailSaid: { ids: string[]; words: string } | null = null;
+  let cageDetailSaid: { keys: Map<string, string>; words: string } | null = null;
+  const gridKeys = (cages: Mesh[]) => options.cageDetail?.keys(cages) ?? cages.map(() => '');
+  // (The words, with the key of each Cage selected that they speak of, as it is now: for a put back, once its level is
+  // set back.)
+  const saying = (ids: readonly string[], words: string) => {
+    const of = cageTargets().filter(object => ids.includes(object.uuid)), keys = gridKeys(of);
+    return { keys: new Map(of.map((object, i) => [object.uuid, keys[i]] as const)), words };
+  };
   cageDetail.onchange = () => {
     const targets = cageTargets(), index = CAGE_DETAIL_LEVELS.findIndex(level => level.id === cageDetail.value);
     if (options.isBusy() || !targets.length || index < 0 || !options.cageDetail || options.cageDetail.shown(targets).waits) { sync(); return; }
     const why = options.cageDetail.refusal(targets, cageDetail.value);
-    cageDetailSaid = why ? { ids: targets.map(object => object.uuid), words: why } : null;
+    cageDetailSaid = why ? saying(targets.map(object => object.uuid), why) : null;
     if (!why) {
       options.onStart();
       for (const object of targets) options.onChange(object, { cageDetail: index });
@@ -648,7 +659,10 @@ export function createOptions(options: Options) {
     setProperty(cageDetail, 'disabled', options.isBusy() || !detailShown || detailShown.waits);
     if (detailShown) setValue(cageDetail, detailShown.value);
     setText(cageDetailHint, detailShown?.hint ?? '');
-    if (cageDetailSaid && !cages.some(object => cageDetailSaid!.ids.includes(object.uuid))) cageDetailSaid = null;
+    if (cageDetailSaid) {
+      const said = cageDetailSaid, of = cages.filter(object => said.keys.has(object.uuid)), keys = gridKeys(of);
+      if (!of.length || of.some((object, i) => keys[i] !== said.keys.get(object.uuid))) cageDetailSaid = null;
+    }
     const cageNote = cageDetailSaid?.words ?? detailShown?.note;
     setProperty(cageDetailNote, 'hidden', !cageNote);
     if (cageNote) setText(cageDetailNote, cageNote);
@@ -808,8 +822,9 @@ export function createOptions(options: Options) {
   sync();
   document.querySelector('#view-quality')?.append(panel.querySelector('#sdf-mesher')!);
   return { element: panel, sync,
-    /** Says `words` under a Cage's Detail while one of the Cages `ids` stays selected. */
-    sayCageDetail(ids: string[], words: string) { cageDetailSaid = { ids, words }; sync(); },
+    /** Says `words` under a Cage's Detail while one of the Cages `ids` stays selected, unchanged from now (a Cage
+     * among them not selected now is not spoken of). */
+    sayCageDetail(ids: string[], words: string) { cageDetailSaid = saying(ids, words); sync(); },
     /** Whether a slider that changes shapes (Blend) is being dragged. */
     get sliding() { return blending; } };
 }
