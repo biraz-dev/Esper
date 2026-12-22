@@ -17,7 +17,7 @@ import { cageAwaited, cageBounds, cageBuilt, cageGuessBounds, cagesSettled, cage
 import { isCage, isGridShape } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
 import { exportCages, exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
-import { panelRefusal } from './panel-refusal';
+import { panelRefusal, panelRefused } from './panel-refusal';
 import { setWireDisplay } from './wire-display';
 import { isSDF, normalizeSDF, sdfCutReach, sdfOperationCode, volumeAsk, type SDFMeshing } from './sdf';
 import { scopedModifiers } from './sdf-deformation';
@@ -406,13 +406,21 @@ export function createBake(deps: BakeDeps) {
       work.baking ??= job;
       try { return await cagesAwaited(wait, job); } finally { if (work.baking === job) work.baking = null; }
     };
-    // (One still drawn from a grid it showed before is meshed as drawn, and said so: cagesLeftOut.)
-    const coming = cagesComing(objects, exportCages(chosenOf(hollowing), objects)), leftOut = cagesLeftOut(coming ? await waited(coming) : [], 'meshed');
+    const coming = cagesComing(objects, exportCages(chosenOf(hollowing), objects)), left = coming ? await waited(coming) : [];
     const unmade = hollowing ? unmadeMet(bakeSubject(true)) : [];
     if (unmade.length) await waited(cagesSettled(unmade));
-    const collected = await collectForm(hollowing, waited);
+    // (Where nothing could be meshed, what stopped it is said with the Cages left out, as Export STL's line says them, not
+    // with those that would have been meshed as drawn: they were lost, "Mesh Master stopped: There are no objects to
+    // export." of a Cage whose form could not be made, alone selected.)
+    const collected = await collectForm(hollowing, waited).catch(error => { throw stoppedWith(error, cagesLeftOut(left)); });
+    // (One still drawn from a grid it showed before is meshed as drawn, and said so: cagesLeftOut.)
+    const leftOut = cagesLeftOut(left, 'meshed');
     return leftOut ? { ...collected, note: collected.note ? `${collected.note}. ${leftOut}` : leftOut } : collected;
   }
+  // `error`, what stopped a panel's form being collected, with `leftOut` said after it (collectExport); a refusal worded
+  // for the panel, and a stop by Escape or the panel's closing, as they are.
+  const stoppedWith = (error: unknown, leftOut: string) => !leftOut || !(error instanceof Error) || error.name === 'AbortError' || panelRefused(error)
+    ? error : new Error(`${error.message} · ${leftOut}`, { cause: error });
   // (`waited`: collectExport's wait for Cages' forms, which the panel's closing stops.)
   async function collectForm(hollowing: boolean, waited: (wait: Promise<CageLeftOut[]>) => Promise<CageLeftOut[]>) {
     // (The Hollower's bakes hide its form; Mesh Master's bake hides nothing.)

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
-import { wasm, sphere, isSDF, normalizeSDF } from './slice-kit.mjs';
+import { wasm, sphere, isSDF, normalizeSDF, group, page } from './slice-kit.mjs';
 import { enlarged } from './slice-export-kit.mjs';
 import { bakery } from './bake-kit.mjs';
 
@@ -26,6 +26,11 @@ import { bakery } from './bake-kit.mjs';
 // showed last, not by what it shows now (a new pose refused for good shows nothing, and was said to be written as
 // drawn); the drawn words said after a refusal or a failure too; the footer's words chosen by any Cage in the helper's
 // trouble being drawn (a Cage with nothing to draw beside it said to stay as drawn), or left as they were.
+//
+// And where nothing could be meshed, Mesh Master and the Hollower say the Cages left out after what stopped them, as
+// Export STL's line does (they said only "There are no objects to export." of a Cage whose form could not be made, alone
+// selected). Seen failing before the change: no Cage named. Wrong cures, each failing here: a refusal worded for the panel
+// turned into a stop by the words added; the words joined as a note is ('. ', not ' · ').
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
@@ -50,6 +55,7 @@ const { isCage } = await load('grid-shape');
 const { CAGE_DETAIL_LEVELS } = await load('volume-quality');
 const { cageDetailOf } = await load('cage-record');
 const { cageFetchFailed, cageTeller, cageTroubleSaid, CAGE_ENGINE_UNREACHED } = await load('cage-fetch');
+const { panelRefused } = await load('panel-refusal');
 
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 const kernel = createVolumeKernel(await instantiateVolumeKernel(generated('sphere.wasm')));
@@ -232,6 +238,36 @@ test('Bake SDF, Mesh Master and the Hollower say a Cage still drawn from an olde
     expect('Bake SDF refused', await bakery(objects).command([one]), 'Bake SDF · Cage 1 only cuts: select the shapes it cuts too');
   }
   assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+// Where nothing could be meshed, Mesh Master and the Hollower stop (their host's collectExport) with what stopped them,
+// and the Cages left out are said after it, as Export STL's line says them: they were lost ("Mesh Master stopped: There
+// are no objects to export." of a Cage whose form could not be made, alone selected). A refusal worded for the panel is
+// said as it is.
+test('Mesh Master and the Hollower say the Cages left out where nothing could be meshed', async () => {
+  const refused = 'This cell would fold over.', left = `Cage 1 was left out: its form could not be made (${refused})`, wrong = [];
+  const none = 'There are no objects to export.', noSurface = 'The selection contains no mesh surfaces to export.';
+  for (const hollowing of [false, true]) {
+    clearCageGrids(); setCageGridMaker({ build: () => Promise.reject(new Error(refused)) });
+    const one = cage('Cage 1'), pot = group('Pot', [one]), objects = [pot, one];
+    await cagesSettled([one]);
+    for (const [how, chosen, said] of [['nothing selected', [], noSurface], ['Cage 1 selected', [one], none], ['Pot, holding only Cage 1, selected', [pot], noSurface]]) {
+      const why = await bakery(objects).collect(chosen, hollowing).then(() => 'collected', error => error.message);
+      if (why !== `${said} · ${left}`) wrong.push(`${hollowing ? 'the Hollower' : 'Mesh Master'}, ${how}: ${why}`);
+    }
+  }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+  // A ball sliced in two, both pieces handed to Mesh Master together, Cage 1 left out beside them: the panel's refusal.
+  clearCageGrids(); setCageGridMaker({ build: () => Promise.reject(new Error(refused)) });
+  const ball = sphere(0, 'Ball'), objects = [ball], tools = page(objects);
+  tools.selection.select([ball]);
+  tools.cut(tools.pixel(.1, 2), tools.pixel(.1, -2));
+  const one = cage('Cage 1', [200, 0, 0]);
+  objects.push(one);
+  await cagesSettled([one]);
+  const refusal = await bakery(objects).collect([]).then(() => null, error => error);
+  assert.deepEqual(panelRefused(refusal), { message: 'Mesh Master takes one sliced piece at a time, and 2 sliced pieces are here together.',
+    detail: 'Select one piece and open Mesh Master again. Export STL writes them together, as separate solids.' });
 });
 
 // The export's line when the file could not be written, the button's own code with a stand-in that fails to write it

@@ -17,7 +17,7 @@ const { sdfAssemblies, sdfShells, sdfScopeGroups, sdfPiecesApart, sdfScopeReache
 const { sdfOperationCode, sdfCutReach } = await load('sdf');
 const { scopedModifiers } = await load('sdf-deformation');
 const { resolveInstanceSources, instanceModels } = await load('instances');
-const { panelRefusal } = await load('panel-refusal');
+const { panelRefusal, panelRefused } = await load('panel-refusal');
 const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cageRefused, cageUnmade,
   eyeClosed, formsAwaited, formsComingSaid, formsComingWhen } = await load('object-visibility');
 const { isGridShape, isCage } = await load('grid-shape');
@@ -100,7 +100,7 @@ export function bakery(objects) {
     activeShading: 'white', getActiveShading: () => 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     sdfDisplayOn: () => false, volumeTextures: null, volumeSourcePositions: null, volumeDescriptor: null, volumeAsk: null, work,
     sdf: { meshing: { resolution: 2, decimation: 0 } }, sdfWorker: runner, sdfScopeReaches, sdfAssemblyReaches, sdfOperationCode, sdfCutReach, scopedModifiers,
-    resolveInstanceSources, instanceModels, panelRefusal,
+    resolveInstanceSources, instanceModels, panelRefusal, panelRefused,
     // (The panels' hosts: what they hand on as they are made, and the Hollower's made as it is.)
     module: null, invalidate() {}, activeMatcap: () => null, bakeTriangles() {}, downloadSTL() {}, createHollowerPanel: host => host };
   const scope = new Function(...Object.keys(deps), `
