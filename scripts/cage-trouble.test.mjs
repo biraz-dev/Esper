@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
 
@@ -223,11 +224,11 @@ test('a helper that could not be started is the helper\'s trouble: what it owed 
 
 // A Cage in the helper's trouble tries again by itself at the end of each wait: as it is put in trouble one timer is set,
 // for the end of its wait (setCageGridMaker's `later`, the page's timer: main.ts), which asks for one redraw (its onChange,
-// told nothing: main.ts draws the page again), in which the Cage, looked at, asks for its grid again. One timer for
-// each wait, 1 s, 2 s, 4 s and on to a minute; none where the words say no try again is coming (an update of Esper,
-// CAGE_RELOAD; Esper as one file in a browser too old for it, CAGE_NO_SIMD). When the network comes back (the window's
-// 'online', main.ts) every Cage waiting asks at once, in one redraw, its timer called off and its trouble kept (the wait
-// after goes on doubling). Nothing runs while nothing is in trouble: no timer, no redraw. Seen failing before the
+// told that nothing came: main.ts draws the page again), in which the Cage, looked at, asks for its grid again. One
+// timer for each wait, 1 s, 2 s, 4 s and on to a minute; none where the words say no try again is coming (an update of
+// Esper, CAGE_RELOAD; Esper as one file in a browser too old for it, CAGE_NO_SIMD). When the network comes back (the
+// window's 'online', main.ts) every Cage waiting asks at once, in one redraw, its timer called off and its trouble kept
+// (the wait after goes on doubling). Nothing runs while nothing is in trouble: no timer, no redraw. Seen failing before the
 // change: no timer at all (the Cage waited for the owner's next touch of the page, though its words promised a try
 // again: the final review of 22 December, walk finding 2). And on wrong cures, each failing here: a timer at the first
 // wait each time, not the wait earned; a timer for words that promise no try again; a timer that, run a moment before
@@ -290,6 +291,130 @@ test('a Cage in the helper\'s trouble tries again by itself at the end of each w
       const before = told.length;
       clock.now += 120_000; cagesOnline();
       assert.equal(told.length, before, 'a redraw with nothing waiting');
+    } finally { setCageGridMaker(undefined); clearCageGrids(); }
+  });
+});
+
+// The footer as main.ts wires it, run on its own: its teller over setCageGridMaker's onChange (the code from "const
+// finest" up to the sizes of new shapes, as scripts/cage-drawn-words.test.mjs runs it). What is told asks for a frame
+// (invalidate), in which the page looks at the Cages left in the scene: drawn by `frame`, where one was asked for.
+const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+async function mainFooter(objects) {
+  const { CAGE_DETAIL_LEVELS } = await load('volume-quality');
+  const { isCage } = await load('grid-shape');
+  const { cageDetailOf } = await load('cage-record');
+  const { cageTeller } = await load('cage-fetch');
+  const { lazyCageGridMaker, cageTroubled, cageWaiting } = await load('cage-volumes');
+  const from = '  const finest = ', to = '  // (Esper is millimetres:';
+  const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
+  assert.ok(start >= 0 && end > start);
+  const code = ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+    .replace(/\bimport\(/g, 'importModule(');
+  const page = { line: '', lines: [], frames: 0, asked: false };
+  let onChange;
+  const scope = { CAGE_DETAIL_LEVELS, objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageTeller, cageTroubled, cageWaiting,
+    importModule: () => { throw new Error('The Cage\'s code was asked for.'); }, setCageGridMaker: (maker, told) => { onChange = told; },
+    putCageDetailBack() {}, report: line => { page.line = line; page.lines.push(line); }, modifiers: { update() {} },
+    invalidate: () => { page.asked = true; }, hasActiveGesture: () => false, objectOptions: { sync() {} },
+    document: { querySelector: () => ({ textContent: page.line }), querySelectorAll: () => [] } };
+  new Function(...Object.keys(scope), code)(...Object.values(scope));
+  assert.equal(typeof onChange, 'function');
+  const frame = async () => {
+    if (!page.asked) return;
+    page.asked = false; page.frames++;
+    for (const mesh of objects) cageShown(mesh);
+    await settled();
+  };
+  return { onChange, frame, page };
+}
+
+// A Cage in the helper's trouble that is deleted, or whose addition is undone, leaves its wait behind it, and at the
+// wait's end, or as the network comes back, the page is drawn once, with nothing come. The footer took that for a form
+// that had come: with no Cage left in trouble, it said "The cage helper made its form after all, and it takes part.",
+// with no Cage on the page (the helper verifier of 22 December, on the page with Delete and with Undo); and where the
+// Cage's Detail had changed while it was in trouble, it said so while the new level's grid was still on its way, until
+// that was refused too. A level chosen in the Inspector and refused by the engine told the page the same way (since
+// stage 1c's Detail), and said the same where the Cage in trouble had been deleted. Now only a form that comes takes the
+// helper's trouble said back; what was said stays otherwise, as it did before the Cage tried again by itself.
+// Seen failing before the change: the words that the form had come, at the wait's end of the Cage deleted. And on wrong
+// cures, each failing here: the teller told to let such a redraw pass, but main.ts not handing that on; the wait's end
+// let pass, but not the network's return; both, but not a level refused; the words never taken back, a form come or
+// not; every Cage's trouble forgotten, and its wait called off, as the scene's Cages change (a Cage left in that trouble
+// then tried again only at the owner's next touch); and nothing taken back only where no Cage is left in the scene.
+test('the helper\'s trouble said is taken back only by a form that comes: not by the wait\'s end of a Cage deleted, the network\'s return, nor a level refused', async () => {
+  const { cagesOnline, cageDetailChanged, cagesChanged } = await load('cage-volumes');
+  const { setCageDetail, cageDetailOf } = await load('cage-record');
+  const { CAGE_CODE_UNREACHED, CAGE_CAME, cageTroubleSaid } = await load('cage-fetch');
+  await withClock(async clock => {
+    clearCageGrids();
+    const objects = [], { onChange, frame, page } = await mainFooter(objects);
+    const timers = [];
+    const later = (run, ms) => { const timer = { run, at: clock.now + ms, off: false, rung: false }; timers.push(timer); return () => { timer.off = true; }; };
+    /** The page's next timer, if there is one, runs at its time, and the frame it asked for is drawn. */
+    const ring = async () => {
+      const [next] = timers.filter(timer => !timer.off && !timer.rung).sort((a, b) => a.at - b.at);
+      if (!next) return;
+      next.rung = true; clock.now = Math.max(clock.now, next.at); next.run(); await settled(); await frame();
+    };
+    // (While `failing`, the Cage's code is not fetched just now; while `refusing`, a level chosen in the Inspector is refused
+    // by the engine; while `holding`, grids are held back for the test to answer. `owners`: the Cages that asked, in turn.)
+    const maker = { failing: false, refusing: false, holding: false, held: [], owners: [], build(model, pixel, ask) {
+      maker.owners.push(ask?.owner);
+      if (maker.holding) return new Promise((resolve, reject) => maker.held.push({ resolve, reject }));
+      if (maker.failing) return Promise.reject(trouble(CAGE_CODE_UNREACHED));
+      return ask?.exact && maker.refusing ? Promise.reject(new Error('The engine could not make it at that level.')) : built();
+    } };
+    setCageGridMaker(maker, onChange, ({ mesh, from }) => setCageDetail(mesh, from), later);
+    const said = cageTroubleSaid(CAGE_CODE_UNREACHED, true);
+    // (Each change of the scene's objects is told, as main.ts's updateObjectCount tells it: cagesChanged.)
+    /** `mesh` added to the scene, or brought back, and drawn. */
+    const add = async mesh => { objects.push(mesh); cagesChanged(); cageShown(mesh); await settled(); await frame(); };
+    const remove = mesh => { objects.splice(objects.indexOf(mesh), 1); cagesChanged(); };
+    try {
+      // Cage 1 made, taking part; Cage 2 added while the Cage's code cannot be fetched, and said so.
+      const one = cage('box', 'Cage 1'), two = cage('curl', 'Cage 2');
+      await add(one);
+      maker.failing = true; await add(two);
+      assert.equal(page.line, said);
+      // Cage 2 deleted: at the end of its wait the words stay.
+      remove(two);
+      await ring();
+      assert.equal(page.line, said, 'the wait\'s end of a Cage deleted');
+      // Brought back (Undo), it asks again at once, its wait over, and is in trouble again; its addition undone, the
+      // network comes back during its next wait: the words stay.
+      await add(two);
+      assert.equal(page.line, said);
+      remove(two);
+      clock.now += 10; cagesOnline(); await settled(); await frame();
+      assert.equal(page.line, said, 'the network\'s return, the Cage in trouble deleted');
+      // Cage 1's Extra fine chosen in the Inspector, which the engine refuses: the level put back, and the words stay.
+      maker.failing = false; maker.refusing = true;
+      setCageDetail(one, 'extra-fine'); cageDetailChanged(one, 'balanced'); cageShown(one); await settled(); await frame();
+      assert.deepEqual([page.line, cageDetailOf(one).id], [said, 'balanced'], 'a level refused');
+      // Cage 2 brought back once more, in trouble again; its Detail changed to Fine, the new grid on its way as the wait of
+      // its Balanced grid ends: the words stay; and that grid refused, in the helper's trouble too, they are said again.
+      maker.refusing = false; maker.failing = true;
+      await add(two);
+      maker.holding = true;
+      setCageDetail(two, 'fine'); cageDetailChanged(two, 'balanced'); cageShown(two); await settled();
+      await ring();
+      assert.deepEqual([page.line, maker.held.length], [said, 1], 'the wait\'s end of its level before, the new one\'s grid on its way');
+      maker.held.shift().reject(trouble(CAGE_CODE_UNREACHED)); await settled();
+      assert.equal(page.line, said);
+      // At the end of that wait it asks again, and its form comes: now the words are taken back, said once in all.
+      maker.holding = false; maker.failing = false;
+      await ring();
+      assert.ok(cageShown(two), 'Cage 2 made at Fine');
+      assert.deepEqual([page.line, page.lines.filter(line => line === CAGE_CAME).length], [CAGE_CAME, 1], 'taken back as the form came, and only then');
+      // Cage 3 and Cage 4 added in that trouble, and Cage 4 deleted: Cage 3 still tries again by itself at the end of its
+      // wait, and the words, true of it, stay.
+      maker.failing = true;
+      const three = cage('handle', 'Cage 3'), four = cage('horns', 'Cage 4');
+      await add(three); await add(four);
+      remove(four);
+      const asks = () => maker.owners.filter(owner => owner === three.uuid).length, before = asks();
+      await ring();
+      assert.deepEqual([asks() - before, page.line], [1, said], 'Cage 3 tried again by itself, Cage 4 deleted beside it');
     } finally { setCageGridMaker(undefined); clearCageGrids(); }
   });
 });

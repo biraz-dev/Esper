@@ -608,8 +608,8 @@ async function main() {
   const runningScripts = () => Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]'), script => script.getAttribute('src') ?? '');
   setCageGridMaker(lazyCageGridMaker(() => import('./cage-client').then(client => client.createCageClient(bytes, undefined,
     () => !objects.some(object => isCage(object) && cageDetailOf(object).id === finest), () => objects.some(object => isCage(object)))),
-    () => cageCodeFailed(navigator.onLine, runningScripts(), thisPage())), (failure, again, preview) => {
-    cageTold(failure, again, preview);
+    () => cageCodeFailed(navigator.onLine, runningScripts(), thisPage())), (failure, again, preview, nothingCame) => {
+    cageTold(failure, again, preview, nothingCame);
     modifiers.update(); invalidate();
     // (And the Options panel: a Cage's Detail list waits for its grid (cage-detail.ts), which may come with nothing else
     // there changing. Not while a gesture is under way, when what comes is a drag's preview: the list waits on for the

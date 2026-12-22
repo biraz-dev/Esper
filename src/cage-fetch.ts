@@ -105,15 +105,17 @@ export const CAGE_CAME = 'Cage · The cage helper made its form after all, and i
  * (its newest pose's not made). Each failure is said (cageTroubleSaid). Once a form is made and no Cage is in
  * that trouble any more, the helper's trouble said takes those words back if they still show: a reload asked for, or a
  * try again promised, is no longer wanted (the code fetched after all, the page reached again). Not while another Cage
- * still has none for that trouble, and not by a drag's preview (`preview`), which is no form made: the words spoke of a
- * Cage with no form (the review of track P, 21 December: another Cage's form, or a preview, took them back). A refusal
- * is for good, and another line said meanwhile is the page's own: neither is touched. */
+ * still has none for that trouble, and not by a drag's preview (`preview`), nor where nothing came (`nothingCame`: the
+ * page only drawn again, so that its Cages look again, cage-volumes.ts lookAgain), which are no form made: the words
+ * spoke of a Cage with no form (the review of track P, 21 December: another Cage's form, or a preview, took them back;
+ * the helper verifier of 22 December: the wait's end of a Cage in that trouble, deleted, did). A refusal is for good,
+ * and another line said meanwhile is the page's own: neither is touched. */
 export function cageTeller(say: (line: string) => void, showing: () => string, troubled: () => boolean = () => false,
-  drawn: () => boolean = () => false): (failure?: string, again?: boolean, preview?: boolean) => void {
+  drawn: () => boolean = () => false): (failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean) => void {
   let trouble = '';
-  return (failure, again, preview) => {
+  return (failure, again, preview, nothingCame) => {
     if (failure) { const line = cageTroubleSaid(failure, !!again, !!again && drawn()); trouble = again ? line : ''; say(line); return; }
-    if (preview || !trouble || troubled()) return;
+    if (preview || nothingCame || !trouble || troubled()) return;
     if (showing() === trouble) say(CAGE_CAME);
     trouble = '';
   };

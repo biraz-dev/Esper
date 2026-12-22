@@ -9,9 +9,10 @@ import { clickControl, closeWorkspaceSheets } from './workspace-actions.mjs';
 // opened with a project or imported from the cage lab fetches it then, once, and is drawn; an export asked for while
 // it is still coming waits for it; pasted, sliced, deleted and brought back by Undo and Redo, a Cage is drawn with the
 // code already there; a fetch that fails says so and tries again, or, where the page on the server names another
-// script (Esper updated since the page opened), asks for a reload, and either is taken back once the code comes; and
-// Esper as one file carries Cages, with the SIMD build of the engine alone. Drawn on the GPU, as the page is first
-// opened (the tests otherwise draw meshes), on a small view (cage-display.spec.mjs).
+// script (Esper updated since the page opened), asks for a reload, and either is taken back once the code comes, but
+// never by a Cage deleted while it waited for it; and Esper as one file carries Cages, with the SIMD build of the engine
+// alone. Drawn on the GPU, as the page is first opened (the tests otherwise draw meshes), on a small view
+// (cage-display.spec.mjs).
 const test = base.extend({
   page: async ({ page }, use) => {
     const errors = [];
@@ -224,6 +225,39 @@ test('offline, a Cage says so and tries again, and when the network comes back i
   await expect.poll(() => drawn(page), { timeout: 120_000, message: 'the Cage drawn' }).toBe('1');
   expect(Date.now() - back, 'drawn only at the end of the wait under way, not at once').toBeLessThan(5_000);
   await expect(page.locator('#status')).toHaveText('Cage · The cage helper made its form after all, and it takes part.');
+});
+
+// A Cage in the helper's trouble deleted, or its addition undone, leaves its wait behind it: at the wait's end, or as the
+// network comes back, the page is drawn once, and the footer said "The cage helper made its form after all, and it takes
+// part." with no Cage on the page (the helper verifier of 22 December). Its words now stay, as they did before the Cage
+// tried again by itself (held in Node by scripts/cage-trouble.test.mjs).
+test('a Cage in the helper\'s trouble deleted, or its addition undone, is never said to have come', async ({ page }) => {
+  test.setTimeout(120_000);
+  let asked = 0;
+  await page.route('**/assets/cage-client-*.js', route => { asked++; return route.abort('connectionrefused'); });
+  await start(page);
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  const said = await lines(page), trouble = 'Cage · The Cage\'s code could not be fetched just now, so it takes no part until it tries again.';
+  const added = Date.now();
+  await clickControl(page, '[data-add-cage="box"]');
+  await expect(page.locator('#status')).toHaveText(trouble);
+  await key(page, 'Delete');
+  await expect(cages(page)).toHaveCount(0);
+  // Past the end of the wait under way as it was deleted (a second, or two once it had tried again). (Any word said later
+  // is still read below, with every other line said.)
+  await page.waitForTimeout(Math.max(0, added + 4_500 - Date.now()));
+  await expect(page.locator('#status')).toHaveText(trouble);
+  // Brought back by Undo, it tries again at once, and is in trouble again; its addition then undone, the network comes
+  // back during its next wait.
+  const before = { asked, lines: (await said()).length };
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => asked > before.asked && (await said()).slice(before.lines).includes(trouble), { message: 'tried again once brought back' }).toBe(true);
+  await page.keyboard.press('Control+z');
+  await expect(cages(page)).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(1_000);
+  await expect(page.locator('#status')).toHaveText(trouble);
+  expect((await said()).filter(line => /made its form after all/.test(line)), 'said to have come').toEqual([]);
 });
 
 test('Esper as one file carries Cages, with the SIMD build of the engine alone, and fetches nothing for them', async ({ page }) => {

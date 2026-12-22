@@ -78,7 +78,7 @@ export type CageDetailPutBack = (back: { mesh: Mesh; from: CageDetailId; to: Cag
  * box's 18.2 MiB grids were kept, and ten are now. */
 const LIMIT = 256 * 1024 * 1024;
 const entries = new Map<string, Entry>(), keys = new WeakMap<object, string>(), last = new WeakMap<Mesh, CageShown>();
-let clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean, preview?: boolean) => void = () => {};
+let clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean) => void = () => {};
 let putBack: CageDetailPutBack = () => {};
 /** How many Cages' grids have come, or been refused for good, this session (cageGridsCame). */
 let came = 0;
@@ -105,10 +105,11 @@ let draggedLast: string | undefined, helperMemory: CageBuilt['memory'] | undefin
 
 /** Where Cages' grids are made from now on (none: nowhere), and what is told when one comes, or could not be made:
  * why, and whether it is to be asked for again (`again`: the helper was in trouble, not the cage). `preview`: what came
- * is a drag's preview, shown while the points are dragged, not a grid made for good. And what puts back a level
- * chosen in the Inspector that could not be made (`back`), and the page's timer (`later`), which wakes a Cage in the
- * helper's trouble at the end of its wait (none given, as in the Node tests: none woken). */
-export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (failure?: string, again?: boolean, preview?: boolean) => void = () => {},
+ * is a drag's preview, shown while the points are dragged, not a grid made for good. `nothingCame`: nothing came, the
+ * page is only to be drawn again (lookAgain). And what puts back a level chosen in the Inspector that could not be made
+ * (`back`), and the page's timer (`later`), which wakes a Cage in the helper's trouble at the end of its wait (none
+ * given, as in the Node tests: none woken). */
+export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean) => void = () => {},
   back: CageDetailPutBack = () => {}, later?: (run: () => void, ms: number) => () => void) {
   maker = next; told = onChange; putBack = back; helperMemory = undefined; wake = later; calmAll();
 }
@@ -169,10 +170,16 @@ const wakes = new Map<string, () => void>();
 /** Calls off the wake under way for `key`, where there is one. */
 function calm(key: string) { wakes.get(key)?.(); wakes.delete(key); }
 function calmAll() { for (const off of wakes.values()) off(); wakes.clear(); }
-/** At the end of `key`'s wait, in `ms`, one redraw (`told`, with nothing to say: main.ts draws the page again), in which
- * a Cage still in the helper's trouble, looked at, asks for its grid again: so a Cage tries again by itself, though
- * nothing else on the page changes (the final review of 22 December, walk finding 2). One timer for each wait, none
- * while nothing is in trouble. A timer run a moment before the page's clock says the wait is over waits that moment. */
+/** The page told with nothing come, only to be drawn again (main.ts), so that its Cages look again: at the end of a
+ * Cage's wait in the helper's trouble, as the network comes back, or as a level chosen in the Inspector is refused. No
+ * form came, so nothing said of the helper's trouble is taken back (cage-fetch.ts cageTeller): told as a form that
+ * came, with no Cage left in that trouble (the one in it deleted, say), the page said the helper had made its form after
+ * all (the helper verifier of 22 December). */
+function lookAgain() { told(undefined, false, false, true); }
+/** At the end of `key`'s wait, in `ms`, one redraw (lookAgain), in which a Cage still in the helper's trouble, looked
+ * at, asks for its grid again: so a Cage tries again by itself, though nothing else on the page changes (the final
+ * review of 22 December, walk finding 2). One timer for each wait, none while nothing is in trouble. A timer run a
+ * moment before the page's clock says the wait is over waits that moment. */
 function wakeAt(key: string, ms: number) {
   calm(key);
   if (!wake) return;
@@ -181,18 +188,18 @@ function wakeAt(key: string, ms: number) {
     const after = troubled.get(key)?.after;
     if (after === undefined) return;
     const left = after - performance.now();
-    if (left > 0) wakeAt(key, left); else told();
+    if (left > 0) wakeAt(key, left); else lookAgain();
   }, ms));
 }
 /** The network is back (main.ts, the window's 'online'): every Cage waiting out the helper's trouble may ask again at
- * once, in one redraw, its wake called off. Its trouble is kept, and so is what is said of it, until its grid comes;
- * nothing happens where nothing waits. */
+ * once, in one redraw (lookAgain), its wake called off. Its trouble is kept, and so is what is said of it, until its
+ * grid comes; nothing happens where nothing waits. */
 export function cagesOnline() {
   const now = performance.now();
   let waiting = false;
   for (const entry of troubled.values()) if (entry.after > now) { entry.after = now; waiting = true; }
   if (!waiting) return;
-  calmAll(); told();
+  calmAll(); lookAgain();
 }
 
 /** The key a Cage's record is known by: its content, by two hashes of its text, and its length. A record is never
@@ -308,7 +315,7 @@ function requested(record: CageRecord, level: CageDetailLevel, ask: Omit<CageAsk
       // (Woken at the wait's end to try again, where the words said promise it.)
       if (cageTriesAgain(reason(error))) wakeAt(key, wait);
     } else if (ask.exact) {
-      entries.delete(key); told();
+      entries.delete(key); lookAgain();
       throw Object.assign(new Error(reason(error)), { name: CAGE_LEVEL_REFUSED });
     } else { made.failure = reason(error); delete made.coming; came++; told(made.failure); }
     throw error;
