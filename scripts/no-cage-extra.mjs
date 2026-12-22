@@ -14,9 +14,12 @@
 // December), so seeds above 1000 make scenes that do: Ball, a shape set to Add; Dent, a cutter at the scene's root
 // biting its side; Pot, a shape set to Add beyond Dent, a few millimetres clear of it (within a Blend's reach or not) or
 // far off, shown, hidden by its eye or in a group hidden; Pot moved by a Symmetry or a Radial group, a Field or a
-// Lattice, or Dent bent by a Field, or neither; sometimes Hole, a second cutter, biting Pot. Seeds up to 1000 make
-// no-cage-run.mjs's own scenes, by its own code, and their first answers are those its first copy gave (track P's, 21
-// December), so that runs recorded then can be compared seed for seed.
+// Lattice, or Dent bent by a Field, or neither; sometimes Hole, a second cutter, biting Pot. Seeds above 2000 move the
+// cutter instead (in those above 1000 only a Field bends Dent, and no mirror or array copies a cutter: the check of 22
+// December): Dent bent by a Lattice beneath it, or Ball, Dent and Pot held together in a Symmetry or a Radial group, which
+// copies each of them, Dent cut where it stands; there a selection pairs each shape with the cutters beside it in its
+// group too. Seeds up to 1000 make no-cage-run.mjs's own scenes, by its own code, and their first answers are those its
+// first copy gave (track P's, 21 December), so that runs recorded then can be compared seed for seed.
 //
 // Answers: those first ones (Shell, Matrix, and the Hollower's note as a short hash); the scene's hidden shapes and those
 // a modifier moves; the Hollower's answer in words (stopped, and why; or opened, the cutters its bakes hide with the
@@ -25,8 +28,11 @@
 // the form sampled about that shape, shown for it, with the cutter and without, counted where that shape's material is
 // nearer than the bake's form, the scene otherwise as it was, each bent shape bent before it blends (formAt below));
 // with each of those two, what its bake would take a cut away from, worked out before anything is meshed (bakeSubject's
-// `taken`). About 7 s a scene of no-cage-run.mjs's and 20 s a reach scene here, a full bake being made for each
-// selection; a process's memory grows from scene to scene, so a long run goes in batches (twenty scenes or so each).
+// `taken`). Last, the scene's evidence, which the compare holds the Hollower's differences to (evidenceOf): for each
+// cutter and each shape set to Add, whether the cut may reach the shape by the rule Bake SDF and the Hollower judge it
+// by, and what the cut does there, sampled; and the shapes on show that each selection's bakes leave. About 7 s a scene
+// of no-cage-run.mjs's and 20 s a reach scene here, a full bake being made for each selection; a process's memory grows
+// from scene to scene, so a long run goes in batches (twenty scenes or so each).
 // Usage: node scripts/no-cage-extra.mjs <tree> <out.json> <first> <last>
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -46,7 +52,8 @@ const { load } = await import(`${root}/scripts/load-typescript.mjs`);
 const { bakery } = await import(`${root}/scripts/bake-kit.mjs`);
 const slice = await import(`${root}/scripts/slice-kit.mjs`);
 const sdf = await load('sdf'), types = await load('volume-types'), visibility = await load('object-visibility');
-const exportSelection = await load('export-selection'), { sdfAddingSolids } = await load('sdf-scope'), { withDescendants, parentOf } = await load('hierarchy');
+const exportSelection = await load('export-selection'), { withDescendants, parentOf } = await load('hierarchy');
+const { sdfAddingSolids, sdfAssemblies, sdfScopeGroups, sdfScopeReaches, sdfAssemblyReaches } = await load('sdf-scope');
 const { isLocator, createLocatorGeometry } = await load('locator'), { isModifier } = await load('modifier-objects');
 const { scopedModifiers, deformationDescriptor } = await load('sdf-deformation'), { localExtent } = await load('object-extent');
 
@@ -68,8 +75,9 @@ if (runFrom < 0 || runTo < runFrom) throw new Error('no-cage-run.mjs no longer h
 const { sceneOf, rng } = new Function('THREE', 'mergeVertices', 'sdf', 'types', `${runSource.slice(runFrom, runTo)}\nreturn { sceneOf, rng };`)(THREE, mergeVertices, sdf, types);
 
 // Scenes that reach the round's meant changes (above): millimetres throughout; the modifiers at 40 times their own size,
-// as scripts/bake-cuts-kept.test.mjs has them.
-function reachSceneOf(seed) {
+// as scripts/bake-cuts-kept.test.mjs has them. `cutterMoved` (seeds above 2000): Dent bent by a Lattice, or the three
+// held in a Symmetry or a Radial group (Pot's eye closed or not, as before; Hole, where there is one, outside it).
+function reachSceneOf(seed, cutterMoved = false) {
   const r = rng(seed), pick = list => list[Math.floor(r() * list.length)], chance = p => r() < p, objects = [];
   const add = (mesh, id) => { mesh.uuid = id; mesh.name = id; objects.push(mesh); return mesh; };
   const at = (mesh, x, y = 0, scale = 1) => { mesh.position.set(x, y, 0); mesh.scale.setScalar(scale); return mesh; };
@@ -89,12 +97,15 @@ function reachSceneOf(seed) {
   const far = chance(.3), gap = pick([-2, 2, 2, 5, 8, 12, 30]);
   const pot = ball('Pot', far ? 300 : 52 + 12 + 15 + gap, far ? 0 : pick([0, 0, 21]), 15, { blend });
   let eye = pot;
-  const moved = pick(['none', 'none', 'symmetry', 'radial', 'field', 'lattice', 'dent']);
+  const moved = cutterMoved ? pick(['dent lattice', 'dent lattice', 'all mirrored', 'all in a ring']) : pick(['none', 'none', 'symmetry', 'radial', 'field', 'lattice', 'dent']);
   if (moved === 'symmetry') eye = chance(.5) ? group('symmetry', 'Mirror', far ? pot.position.x - 10 : (pot.position.x + 44) / 2, [pot]) : pot;
   if (moved === 'radial') eye = chance(.5) ? group('radial', 'Ring', pot.position.x - 10, [pot], { radial: { count: 8, radius: 50 } }) : pot;
   if (moved === 'field') field(pot, pick([[-30, 0], [0, 12]]));
   if (moved === 'lattice') lattice(pot, pick([[-12, 0], [0, 4]]));
   if (moved === 'dent') field(dent, pick([[8, 0], [0, 12]]));
+  if (moved === 'dent lattice') lattice(dent, pick([[6, 0], [-6, 0], [0, 4]]));
+  if (moved === 'all mirrored') group('symmetry', 'Mirror', -60, [objects[0], dent, pot]);
+  if (moved === 'all in a ring') group('radial', 'Ring', -60, [objects[0], dent, pot], { radial: { count: 4, radius: 50 } });
   if (chance(.3)) ball('Hole', pot.position.x + 15, pot.position.y, 6, { operation: 'subtract', blend: 0 });
   if (chance(.5)) eye.userData.hidden = true;
   for (const mesh of objects) mesh.updateMatrixWorld(true);
@@ -102,7 +113,7 @@ function reachSceneOf(seed) {
 }
 // (As main.ts makes a scene's: the seed set again, then the scene.)
 const seedOf = s => 9000 + s * 7919;
-function made(s) { const seed = seedOf(s); state = seed >>> 0; const objects = s > 1000 ? reachSceneOf(seed) : sceneOf(seed); visibility.applyObjectVisibility(objects); return objects; }
+function made(s) { const seed = seedOf(s); state = seed >>> 0; const objects = s > 1000 ? reachSceneOf(seed, s > 2000) : sceneOf(seed); visibility.applyObjectVisibility(objects); return objects; }
 
 const arrangeSource = readFileSync(`${root}/src/main-arrange.ts`, 'utf8');
 const shellStart = arrangeSource.indexOf('  function shellSelection():'), shellEnd = arrangeSource.indexOf('  function shellCommand() {', shellStart);
@@ -127,11 +138,13 @@ const eyeClosed = (object, objects) => {
 const adds = mesh => sdf.isSDF(mesh) && sdf.normalizeSDF(mesh.userData.sdf).operation === 'union';
 const cuts = mesh => sdf.isSDF(mesh) && sdf.normalizeSDF(mesh.userData.sdf).operation !== 'union';
 /** What is selected for each answer: each shape set to Add that is shown, alone, and with each cutter at the scene's root
- * that is shown (by name, so that a scene made again finds them). */
-function selections(objects) {
+ * that is shown (by name, so that a scene made again finds them); `grouped` (seeds above 2000), and with each cutter
+ * shown in its own group. */
+function selections(objects, grouped = false) {
   const solids = objects.filter(object => adds(object) && visibility.isObjectVisible(object, objects));
-  const cutters = objects.filter(object => cuts(object) && !object.userData.parentId && visibility.isObjectVisible(object, objects));
-  return solids.flatMap((solid, i) => [{ key: `shape ${i}`, names: [solid.name], alone: i }, ...cutters.map(cutter => ({ key: `shape ${i} and ${cutter.name}`, names: [solid.name, cutter.name] }))]);
+  const shown = object => cuts(object) && visibility.isObjectVisible(object, objects), cutters = objects.filter(object => shown(object) && !object.userData.parentId);
+  const beside = solid => grouped && solid.userData.parentId ? objects.filter(object => shown(object) && object.userData.parentId === solid.userData.parentId) : [];
+  return solids.flatMap((solid, i) => [{ key: `shape ${i}`, names: [solid.name], alone: i }, ...[...cutters, ...beside(solid)].map(cutter => ({ key: `shape ${i} and ${cutter.name}`, names: [solid.name, cutter.name] }))]);
 }
 const named = (objects, names) => names.map(name => objects.find(object => object.name === name));
 /** What the Hollower or Bake SDF would take a cut away from, worked out before anything is meshed (bakeSubject's
@@ -220,6 +233,59 @@ async function baked(s, names) {
   }
   return `baked · ${line} · hid ${hid.join(', ') || 'nothing'} · made ${fresh.map(object => object.name).join(', ')}${lost.length ? ` · cuts: ${lost.join('; ')}` : ''} · ${taken}`;
 }
+// The scene's evidence, which no-cage-compare.mjs holds the Hollower's differences to. `pairs`: for each cutter on show
+// and each shape set to Add (hidden ones too; not one put by, nor one held in a cutting group), "Dent on Pot": first the
+// rule Bake SDF and the Hollower judge a cut by as stage 1c has it (main-bake.ts cutJudge: the cutter's scope, then
+// sdf.ts sdfCutReach, anything but 'no' taken as 'may' where a mirror, an array, a Field or a Lattice moves either),
+// worked out here from the tree's own parts, which are main's too; then what the cut does, sampled: the shape shown,
+// with what holds it, the scene otherwise as it was, the form sampled about the shape with the cutter and without,
+// counted where the shape's own material is nearer than that of every other shape set to Add on show (so that a cut of
+// another shape is not taken for one of this), `touched` those whose distance the cutter changes, `lost` those that
+// change side. `outside`: for each selection, the shapes set to Add on show that the Hollower's bakes leave (not in
+// bakeSubject's form nor among its sources): a cutter it keeps, it keeps for them.
+const TOUCHED = 1e-3;
+function evidenceOf(s, chosen) {
+  const objects = made(s), models = objects.filter(sdf.isSDF), held = sdfAssemblies(models, objects);
+  const putBy = mesh => { for (let at = mesh; at; at = parentOf(at, objects)) if (at.userData.bakeOriginals === true && at.userData.hidden === true) return true; return false; };
+  const cutters = models.filter(model => (cuts(model) || held.has(model)) && !visibility.isObjectHidden(model, objects));
+  const shapes = models.filter(model => adds(model) && !held.has(model) && !putBy(model));
+  const paths = sdfScopeGroups(models, objects), reach = sdf.sdfCutReach([...shapes, ...cutters], objects);
+  const moved = mesh => scopedModifiers(mesh, objects).length > 0;
+  const rule = (cutter, shape) => {
+    const assembly = held.get(cutter)?.[0];
+    if (!(assembly ? sdfAssemblyReaches(assembly.scope, paths.get(shape)) : sdfScopeReaches(paths.get(cutter), paths.get(shape)))) return 'no';
+    const how = reach(cutter, shape);
+    return moved(cutter) || moved(shape) ? how === 'no' ? 'no' : 'may' : how;
+  };
+  const pairs = {}, grow = [...shapes, ...cutters].some(moved) ? 30 : 0;
+  for (const shape of shapes) {
+    if (!cutters.length) break;
+    const scene = made(s), sdfs = scene.filter(sdf.isSDF), heldHere = sdfAssemblies(sdfs, scene), [target] = named(scene, [shape.name]);
+    for (let at = target; at; at = parentOf(at, scene)) delete at.userData.hidden;
+    const eyes = new Map(scene.map(object => [object, object.userData.hidden])), points = samplesAbout(target, grow);
+    const sampled = keep => { for (const object of sdfs) object.userData.hidden = keep(object) ? eyes.get(object) : true; visibility.applyObjectVisibility(scene); return formAt(scene, points); };
+    const withAll = sampled(() => true), own = sampled(object => object === target);
+    const rest = sampled(object => object !== target && adds(object) && !heldHere.has(object));
+    for (const cutter of cutters) {
+      const without = sampled(object => object.name !== cutter.name);
+      let counted = 0, touched = 0, lost = 0;
+      for (let i = 0; i < withAll.length; i++) {
+        if (!(own[i] < rest[i])) continue;
+        counted++;
+        if (Math.abs(withAll[i] - without[i]) > TOUCHED) touched++;
+        if ((withAll[i] < 0) !== (without[i] < 0)) lost++;
+      }
+      pairs[`${cutter.name} on ${shape.name}`] = `${rule(cutter, shape)} · touched ${touched} · lost ${lost} · of ${counted}`;
+    }
+  }
+  const outside = {};
+  for (const { key, names } of chosen) {
+    const scene = made(s), subject = bakery(scene).subject(named(scene, names), true), heldHere = sdfAssemblies(scene.filter(sdf.isSDF), scene);
+    const gone = new Set([...withDescendants(subject.form, scene), ...subject.sources]);
+    outside[key] = scene.filter(object => adds(object) && !heldHere.has(object) && !gone.has(object) && visibility.isObjectVisible(object, scene)).map(object => object.name);
+  }
+  return JSON.stringify({ pairs, outside });
+}
 
 const results = {};
 const started = Date.now();
@@ -258,10 +324,11 @@ for (let s = first; s <= last; s++) {
   // cutter at the scene's root that is shown; Bake SDF of the scene, and of each of those.
   await check('the scene', () => JSON.stringify({ hidden: objects.filter(object => eyeClosed(object, objects)).map(object => object.name),
     moved: objects.filter(object => sdf.isSDF(object) && scopedModifiers(object, objects).length > 0).map(object => object.name) }));
-  const chosen = selections(objects);
+  const chosen = selections(objects, s > 2000);
   for (const { key, names, alone } of chosen) await check(`the Hollower on ${key}, in words`, async () =>
     hollowerSaid(objects, names, alone !== undefined && opened[alone] ? opened[alone] : await outcome(bakery(objects).collect(named(objects, names), true))));
   for (const { key, names } of [{ key: 'the scene', names: [] }, ...chosen]) await check(`Bake SDF of ${key}`, () => baked(s, names));
+  await check('the cuts', () => evidenceOf(s, chosen));
   results[seed] = answers;
   if (s % 5 === 0 || s === last) console.log(`${s - first + 1} scenes, ${((Date.now() - started) / 1000).toFixed(0)} s`);
 }
