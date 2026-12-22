@@ -65,6 +65,34 @@ test('a related failed SDF instance cannot use its old geometry; retry waits for
   assert.equal(calls, 0); s.requests.filter(r => r.pending).forEach(s.finish); await retry; assert.equal(calls, 1); s.dispose();
 });
 
+// With no Cage in the scene and the GPU display drawing it (as Esper starts), a command that waits for the current
+// geometry (Drop to Floor on Ball, say) is cancelled when a second one begins on a shape nothing has meshed (Align on
+// Pot), as on main: meshing that shape is an evaluation asked for afresh (progressive-sdf.ts update), though nobody
+// changed the scene. Scenes without a Cage keep main's way; letting the first run would be a choice, not a mistake. A
+// wrong cure of the rule that lets a Cage's grid be meshed without cancelling a waiting command passed every other test
+// (the final review of 22 December, W2b: grids alone judged without `needless`, which says no shape left unmeshed is
+// now needed): under it the first command ran. Seen passing on main and on the head, and failing on W2b.
+test('under the GPU display, a command still waiting is cancelled when a second begins on a shape left unmeshed, as on main', async () => {
+  const ball = model('sdf-sphere'), pot = model('sdf-sphere'), s = setup([ball, pot]);
+  ball.position.x = -20; pot.position.x = 20;
+  // (setup() draws meshes: the GPU display draws every shape instead, and nothing is meshed until a command needs it.)
+  s.sdf.setDrawn(() => new Set(s.objects.filter(mesh => mesh.userData.kind === 'sdf-sphere')));
+  const answer = () => s.requests.filter(r => r.pending).forEach(s.finish);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  s.sdf.update(false);
+  for (let i = 0; i < 4; i++) { answer(); await settle(); }
+  const told = {};
+  const command = (name, target) => s.sdf.withCurrent(() => { told[name] = 'ran'; }, undefined, target)
+    .then(() => {}, error => { told[name] = error?.name === 'AbortError' ? 'cancelled' : `failed: ${error?.message}`; });
+  const first = command('first', [ball]);
+  await settle();
+  const second = command('second', [pot]);
+  for (let round = 0; round < 30 && Object.keys(told).length < 2; round++) { s.sdf.update(false); answer(); await settle(); await settle(); }
+  await Promise.all([first, second]);
+  assert.deepEqual([told.first, told.second], ['cancelled', 'ran']);
+  s.dispose();
+});
+
 // Exercise the actual private main adapter without booting WebGL or duplicating
 // its selection/workplane guards. This is not browser event/layout validation.
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
