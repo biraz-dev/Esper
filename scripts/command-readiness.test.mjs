@@ -9,7 +9,8 @@ const { createModifiers } = await load('modifiers');
 const { dropToFloor } = await load('floor');
 const { exportSTL } = await load('stl');
 const { parentOf, withDescendants } = await load('hierarchy');
-const { isObjectVisible, isObjectHidden, formlessSaid } = await load('object-visibility');
+const { isObjectVisible, isObjectHidden, formlessSaid, cagesAwaited, cagesComing, cagesLeftOut, cagesTakingPart, eyeClosed, formsAwaited } = await load('object-visibility');
+const { holdCageGrids } = await load('cage-volumes');
 const tick = async () => { for (let i = 0; i < 24; i++) await Promise.resolve(); };
 function model(kind = 'cube') {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry());
@@ -248,7 +249,8 @@ test('Make Panels is ready only while a Panel cut is shown, as it cuts only alon
   const proceeded = new Error('past the refusal');
   const makePanelsJS = between('  async function makePanels() {', '  // Make blocks (docs/matrix-blocks.md', 'main-make.ts');
   const acts = async scene => {
-    const makePanels = ran(makePanelsJS, 'makePanels', { ...scene.scope, cuttingSDFs: () => { throw proceeded; } });
+    const makePanels = ran(makePanelsJS, 'makePanels', { ...scene.scope, cuttingSDFs: () => { throw proceeded; },
+      cagesAwaited, cagesComing, cagesLeftOut, cagesTakingPart, eyeClosed, formsAwaited, holdCageGrids });
     try { await makePanels(); } catch (error) { if (error === proceeded) return true; throw error; }
     return false;
   };

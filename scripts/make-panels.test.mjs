@@ -15,7 +15,8 @@ const { isSDF, meshSDFAsync, sdfBentWhole, sdfFieldAt, sdfFieldAtAsync, sdfSeed,
 const { bakeSDFPiece } = await load('sdf-slice');
 const { executeSDFJob } = await load('sdf-job-executor');
 const { needsVolumeCPU } = await load('sdf-job');
-const { isObjectVisible } = await load('object-visibility');
+const { isObjectVisible, cagesAwaited, cagesComing, cagesLeftOut, cagesTakingPart, eyeClosed, formsAwaited } = await load('object-visibility');
+const { holdCageGrids } = await load('cage-volumes');
 const { parentOf, withDescendants } = await load('hierarchy');
 const { normalizeField } = await load('field');
 const { instantiateVolumeKernel } = await load('volume-wasi');
@@ -106,6 +107,7 @@ function panelsPage(objects, { hold = false, holdField = false, meshed = false, 
   const dependencies = {
     THREE, objects, report: text => said.push(text), isInteracting: () => false, getSelected: () => [],
     isPanelNull, isObjectVisible, isSDF, withDescendants, parentOf, cuttingSDFs: () => new Set(), sdfBentWhole, sdfFieldAt, wasm,
+    cagesAwaited, cagesComing, cagesLeftOut, cagesTakingPart, eyeClosed, formsAwaited, holdCageGrids,
     normalizePanelSDF, sdfFieldAtAsync, sdfWorker, sdf: { meshing: { resolution } }, workplane: { cancel() {} }, finishDrawing() {},
     setSceneBusy: value => busy.push(value), sdfSolidBounds, sdfShells, ...panelCuts,
     // A piece meshed as the worker meshes it (its run above), and baked to a mesh of its own.
