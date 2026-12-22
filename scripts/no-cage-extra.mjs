@@ -23,9 +23,10 @@
 // originals and those that stay, its label and a hash of the form); Bake SDF's (refused, in its words; or baked: its
 // line, what it hid, and for each cutter it hid and each shape set to Add it left out, whether a cut there was lost:
 // the form sampled about that shape, shown for it, with the cutter and without, counted where that shape's material is
-// nearer than the bake's form, the scene otherwise as it was); with each of those two, what its bake would take a cut
-// away from, worked out before anything is meshed (bakeSubject's `taken`). About 7 s a scene of no-cage-run.mjs's and 20
-// s a reach scene here, a full bake being made for each selection.
+// nearer than the bake's form, the scene otherwise as it was, each bent shape bent before it blends (formAt below));
+// with each of those two, what its bake would take a cut away from, worked out before anything is meshed (bakeSubject's
+// `taken`). About 7 s a scene of no-cage-run.mjs's and 20 s a reach scene here, a full bake being made for each
+// selection; a process's memory grows from scene to scene, so a long run goes in batches (twenty scenes or so each).
 // Usage: node scripts/no-cage-extra.mjs <tree> <out.json> <first> <last>
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -42,12 +43,12 @@ const THREE = await import(`${root}/node_modules/three/build/three.module.js`);
 const { mergeVertices } = await import(`${root}/node_modules/three/examples/jsm/utils/BufferGeometryUtils.js`);
 const ts = (await import(`${root}/node_modules/typescript/lib/typescript.js`)).default;
 const { load } = await import(`${root}/scripts/load-typescript.mjs`);
-const { bakery, formAt } = await import(`${root}/scripts/bake-kit.mjs`);
+const { bakery } = await import(`${root}/scripts/bake-kit.mjs`);
 const slice = await import(`${root}/scripts/slice-kit.mjs`);
 const sdf = await load('sdf'), types = await load('volume-types'), visibility = await load('object-visibility');
 const exportSelection = await load('export-selection'), { sdfAddingSolids } = await load('sdf-scope'), { withDescendants, parentOf } = await load('hierarchy');
 const { isLocator, createLocatorGeometry } = await load('locator'), { isModifier } = await load('modifier-objects');
-const { scopedModifiers } = await load('sdf-deformation'), { localExtent } = await load('object-extent');
+const { scopedModifiers, deformationDescriptor } = await load('sdf-deformation'), { localExtent } = await load('object-extent');
 
 const sha = (...parts) => {
   const hash = createHash('sha256');
@@ -160,6 +161,21 @@ function samplesAbout(mesh, grow) {
   const span = box.getSize(new THREE.Vector3()), step = Math.max(1, Math.cbrt(span.x * span.y * span.z / 25_000)), points = [];
   for (let x = box.min.x; x <= box.max.x; x += step) for (let y = box.min.y; y <= box.max.y; y += step) for (let z = box.min.z; z <= box.max.z; z += step) points.push(x + .013, y + .021, z + .017);
   return Float32Array.from(points);
+}
+// The form at points as a field job has it (src/volume.ts volumeFieldAt, as scripts/bake-kit.mjs formAt asks it), but
+// with each shape a Lattice bends bent before it blends, as the worker bends one. Where a form's Lattices bend its
+// finished surface (sdf.ts sdfBentWhole), a field job leaves the bend out, and whether they do turns on what else is
+// near: hiding a cutter beside a bent shape switched its bend off and seemed to take a cut away (reach scene 1011, a
+// Lattice lifting Pot 4 mm, Dent 5 mm clear of it: 110 samples "lost" where Pot moved, though Export STL draws Pot in
+// the same place either way).
+const sphereKernel = new WebAssembly.Module(readFileSync(`${root}/src/generated/sphere.wasm`));
+function formAt(objects, points) {
+  for (const mesh of objects) mesh.updateMatrixWorld(true);
+  const models = sdf.sdfFormParts(objects).filter(sdf.isSDF);
+  const entries = sdf.sdfJobObjects(models, objects).map((entry, i) => entry.deformation || entry.volume ? entry
+    : { ...entry, deformation: deformationDescriptor(models[i], objects) });
+  return slice.volumeFieldAt(slice.wasm, slice.createVolumeKernel(new WebAssembly.Instance(sphereKernel).exports),
+    { objects: entries, quality: 'export', indexed: false, settings: { resolution: 2, decimation: 0 } }, points, 0);
 }
 /** Whether hiding `cutter` (as a bake that hid `hid` does) takes a cut away from `shape`, left out of it: samples about
  * the shape, shown for it, that change side without the cutter, of those nearer the shape than the bake's form. */
