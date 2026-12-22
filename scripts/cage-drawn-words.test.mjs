@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import * as THREE from 'three';
-import ts from 'typescript';
 import { load } from './load-typescript.mjs';
-import { wasm, sphere, isSDF, normalizeSDF, group, page } from './slice-kit.mjs';
+import { sphere, group, page } from './slice-kit.mjs';
 import { enlarged } from './slice-export-kit.mjs';
 import { bakery } from './bake-kit.mjs';
+import { exportedOnPage, filesPart, js } from './export-page-kit.mjs';
 
 // A Cage still drawn from an older grid is written as drawn, and the words say so (the lead's pick 6, stage 1c's fourth
 // round). Where the cage helper stopped while an export, Bake SDF, Mesh Master or the Hollower waited for a moved Cage's
@@ -18,8 +17,9 @@ import { bakery } from './bake-kit.mjs';
 // nothing of the Cages taken as drawn; and the footer says a Cage still drawn stays as drawn until the helper tries again.
 //
 // Run through the page's own Export STL (main-files.ts, selectionSTL and the button, the mesher's jobs run here as its
-// helper workers run them, the Cage's volume jobs too), main-bake.ts's own Bake SDF, Mesh Master's and the Hollower's
-// host (scripts/bake-kit.mjs), and main.ts's own wiring of the footer (setCageGridMaker's onChange and its teller).
+// helper workers run them, the Cage's volume jobs too: scripts/export-page-kit.mjs), main-bake.ts's own Bake SDF, Mesh
+// Master's and the Hollower's host (scripts/bake-kit.mjs), and main.ts's own wiring of the footer (setCageGridMaker's
+// onChange and its teller).
 // Seen failing before the change: each Cage drawn said to be left out, and the footer's words that it takes no part.
 // Wrong cures, each failing here: the drawn words for every Cage whose newest form could not be made (one with nothing
 // to draw too); the drawn Cage left out of the file to match the old words; whether a Cage is drawn judged by the grid it
@@ -39,18 +39,7 @@ const { newCageMesh } = await load('cage-record');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, lazyCageGridMaker, cageTroubled, cageWaiting } = await load('cage-volumes');
 const visibility = await load('object-visibility');
 const { isObjectHidden, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, applyObjectVisibility } = visibility;
-const { exportCages, exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, finerExportNote, closingAgain } = await load('export-selection');
-const { meshSDFAsync } = await load('sdf');
-const { sdfAssemblies } = await load('sdf-scope');
-const { needsVolumeCPU } = await load('sdf-job');
-const { executeSDFJob } = await load('sdf-job-executor');
-const { executeVolumeJob } = await load('volume');
-const { instantiateVolumeKernel } = await load('volume-wasi');
-const { createVolumeKernel } = await load('volume-kernel');
-const { executeMeshTask } = await load('mesh-job');
-const { stlSurfaces } = await load('stl');
-const { createModifiers, sourceGeometry } = await load('modifiers');
-const { MAX_VOLUME_MEMORY_MB } = await load('volume-types');
+const { exportCages, exportObjects, slicedExport, slicedExportNote, finerExportNote } = await load('export-selection');
 const { isCage } = await load('grid-shape');
 const { CAGE_DETAIL_LEVELS } = await load('volume-quality');
 const { cageDetailOf } = await load('cage-record');
@@ -58,7 +47,6 @@ const { cageFetchFailed, cageTeller, cageTroubleSaid, CAGE_ENGINE_UNREACHED } = 
 const { panelRefused } = await load('panel-refusal');
 
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
-const kernel = createVolumeKernel(await instantiateVolumeKernel(generated('sphere.wasm')));
 const stopped = 'The cage helper stopped.';
 /** The cage helper in trouble from now on: each grid asked for fails as the helper's trouble, not the cage's. */
 const troubled = () => setCageGridMaker({ build: () => Promise.reject(cageHelperTrouble(stopped)) });
@@ -74,66 +62,8 @@ const moved = mesh => {
   mesh.userData.cage = { ...record, verts: record.verts.map((point, n) => n ? point : [point[0] + .3, point[1], point[2]]), freeform: true };
 };
 
-// Export STL as the page runs it: selectionSTL and the Export STL button, cut out of main-files.ts, with the mesh
-// worker's own client, its worker a stand-in that does the mesh worker's own tasks, and the mesher's jobs run as the
-// helper workers run them (a Cage's in the volume kernel), as scripts/slice-export-page.test.mjs runs it.
-const filesSource = readFileSync(new URL('../src/main-files.ts', import.meta.url), 'utf8');
-const filesPart = (from, to) => {
-  const start = filesSource.indexOf(from), end = filesSource.indexOf(to, start);
-  assert.ok(start >= 0 && end > start, `main-files.ts still has ${JSON.stringify(from)} before ${JSON.stringify(to)}`);
-  return filesSource.slice(start, end);
-};
-const js = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const exportJS = js(filesPart('  async function selectionSTL(', '  // How many solids Export STL would write the sliced pieces of')
-  + filesPart('  exportButton.onclick = async () => {', '  return { selectionSTL, slicedSolids };'));
-let serial = 0;
-/** A module of src with its imports given (`imports`), as scripts/mesh-worker.test.mjs loads the client. */
-async function injected(name, imports) {
-  const key = `esper-cage-drawn-words-${++serial}`; globalThis[key] = imports;
-  const source = readFileSync(new URL(`../src/${name}.ts`, import.meta.url), 'utf8');
-  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/^import .*?;\n/gm, '');
-  try { return await import(`data:text/javascript;base64,${Buffer.from(`const {${Object.keys(imports).join(',')}} = globalThis[${JSON.stringify(key)}];\n${code}`).toString('base64')}`); }
-  finally { delete globalThis[key]; }
-}
-/** Export STL of `objects` pressed on the page, `selected` selected: the footer's line, and the file written (none where
- * it could not be). */
-async function exported(objects, selected = []) {
-  applyObjectVisibility(objects);
-  const downloaded = [];
-  class MeshWorker {
-    onmessage; onerror;
-    constructor() { setTimeout(() => this.onmessage({ data: { type: 'ready' } })); }
-    postMessage(message, transfer = []) {
-      const { id, task } = structuredClone(message, { transfer });
-      setTimeout(() => {
-        let data;
-        try { data = { type: 'result', id, ...executeMeshTask(task) }; } catch (error) { data = { type: 'error', id, error: error.message }; }
-        this.onmessage({ data });
-      });
-    }
-    terminate() {}
-  }
-  const { createMeshWorker } = await injected('mesh-worker-client', { MeshWorker, executeMeshTask });
-  const meshWorker = createMeshWorker(() => {});
-  const cuttingSDFs = () => {
-    const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
-    return new Set(models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || held.has(mesh)) && !isObjectHidden(mesh, objects)));
-  };
-  const sdfWorker = { async run(job) { return needsVolumeCPU(job) ? executeVolumeJob(wasm, kernel, job) : executeSDFJob(wasm, job); }, cancel() {} };
-  const work = { volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false, conversionRepairing: false, baking: null, ioVersion: 0, cancelFileRead: undefined };
-  const status = { textContent: '' }, exportButton = {};
-  const dependencies = {
-    modifiers: { update() {} }, getSelected: () => selected, exportCages, exportObjects, objects, exportSDFSources, isSDF, meshWorker, stlSurfaces, MAX_VOLUME_MEMORY_MB,
-    cuttingSDFs, meshExportSDFs, meshSDFAsync, sdfWorker, sourceGeometry, createModifiers, report() {}, closingAgain,
-    sdf: { meshing: { resolution: 1, decimation: 0 }, geometry: mesh => mesh.geometry }, isCage,
-    isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),
-    isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote,
-    cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton,
-  };
-  new Function(...Object.keys(dependencies), `${exportJS}\nreturn { selectionSTL };`)(...Object.values(dependencies));
-  await exportButton.onclick();
-  return { line: status.textContent, file: downloaded[0] && createHash('sha256').update(new Uint8Array(downloaded[0].buffer, downloaded[0].byteOffset, downloaded[0].byteLength)).digest('hex') };
-}
+// Export STL as the page runs it (scripts/export-page-kit.mjs): the footer's line, and the file written by its digest.
+const exported = (objects, selected = []) => exportedOnPage(objects, selected);
 const written = 'Exported 1 mesh object(s) to esper.stl in millimetres';
 const drawnSaid = done => `Cage 1 is ${done} as drawn: its newest form could not be made just now (${stopped})`;
 const leftSaid = name => `${name} was left out: its form could not be made (${stopped})`;

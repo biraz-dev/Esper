@@ -11,6 +11,7 @@ import type { Softened } from './thin-shape';
 import { sourceGeometry } from './modifiers';
 import { isCage, isGridShape } from './grid-shape';
 import { cageBounds } from './cage-volumes';
+import { cageSurfaceFailure, cagesSent } from './cage-surface';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { cageFormless, formlessSaid, isObjectHidden, isObjectVisible } from './object-visibility';
 import { parentOf } from './hierarchy';
@@ -1014,7 +1015,10 @@ export async function meshSDFAsync(objects: THREE.Mesh[], settings: Partial<SDFM
     // Export STL only (SDFJob.finer, SDFJob.outgoing).
     ...(finer && quality === 'export' ? { finer: models.filter(mesh => mesh.userData.volume?.finer === true).map(mesh => mesh.uuid), outgoing: true as const } : {}),
     cut: cut ? { cutter: descriptor(cut.cutter, context, undefined, whole), inside: cut.inside } : undefined };
-  const buffers = await runner.run(job, key), result = new Map<THREE.Mesh, THREE.BufferGeometry>();
+  // (Where the volume kernel could not read a Cage's surface, the Cage is named, with a way out: cage-surface.ts. Its
+  // grid's level is the one it shows now, as the job is made.)
+  const cages = cagesSent(cut ? [...models, cut.cutter] : models, job);
+  const buffers = await runner.run(job, key).catch(error => { throw cageSurfaceFailure(error, cages); }), result = new Map<THREE.Mesh, THREE.BufferGeometry>();
   const identities = new Map(models.map(mesh => [mesh.uuid, mesh]));
   try {
     if (!Array.isArray(buffers)) throw new Error('The worker returned invalid SDF results.');
