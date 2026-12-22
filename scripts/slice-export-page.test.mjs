@@ -24,7 +24,7 @@ const { sdfAssemblies } = await load('sdf-scope');
 const { executeSDFJob } = await load('sdf-job-executor');
 const THREE = await import('three');
 const { isObjectHidden, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited } = await load('object-visibility');
-const { setCageGridMaker, clearCageGrids } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, holdCageGrids } = await load('cage-volumes');
 const { newCageMesh } = await load('cage-record');
 const { cageForm } = await load('cage-forms');
 const { exportCages, exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, finerExportNote, closingAgain } = await load('export-selection');
@@ -166,7 +166,7 @@ async function exportingPage(objects, resolution, { holding = [] } = {}) {
     cuttingSDFs: () => new Set(cutters), meshExportSDFs, meshSDFAsync, sdfWorker, sourceGeometry, createModifiers, report() {}, closingAgain,
     sdf: { meshing: { resolution, decimation: 0 }, geometry: mesh => mesh.geometry },
     isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),
-    isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton,
+    isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, holdCageGrids,
   };
   const { selectionSTL } = new Function(...Object.keys(dependencies), `${exportJS}\nreturn { selectionSTL };`)(...Object.values(dependencies));
   return { selectionSTL, exportButton, tasks, downloaded, status, work, meshWorker, sdfWorker, answer: () => held.splice(0).forEach(reply => reply()) };

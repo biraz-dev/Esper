@@ -145,6 +145,24 @@ export async function cagesAwaited(coming: Promise<CageLeftOut[]>, job: { stop?:
   } finally { job.stop = undefined; }
 }
 
+/** Before a command reads the surfaces of `targets` (main.ts withCurrentGeometry: Drop to Floor, Align, Center pivot,
+ * Contour, Emboss, a modifier fitted): the Cages among them with no eye closed over them whose newest grids are still to
+ * come (cage-volumes.ts cageAwaited: points just moved, a Detail just chosen) are waited for first, as an export waits
+ * for its own, `waiting` told what for ("Cage 1's form"). The surfaces were meshed from the grid each still showed, and
+ * Drop to Floor put a Cage whose lowest points had just been dragged 10 mm down 9.2 mm below the workplane once its
+ * grid came (the final review of 22 December). `signal` stops the wait: it fails as cagesAwaited's does (an
+ * AbortError). Those the cage helper could not make just now are taken as drawn: what to say of them after what the
+ * command says ("Cage 1 is taken as drawn: its newest form could not be made just now (why)"), '' where none is. */
+export async function cagesBeforeCommand(targets: readonly Mesh[], objects: Mesh[], signal: AbortSignal, waiting: (awaited: string) => void): Promise<string> {
+  const cages = [...new Set(targets)].filter(mesh => isCage(mesh) && !eyeClosed(mesh, objects) && cageAwaited(mesh));
+  if (!cages.length) return '';
+  waiting(formsOf(cages));
+  const job: { stop?: () => void } = {}, stop = () => job.stop?.(), coming = cagesAwaited(cagesSettled(cages), job);
+  signal.addEventListener('abort', stop);
+  if (signal.aborted) stop();
+  try { return cagesLeftOut((await coming).filter(({ drawn }) => drawn), 'taken'); } finally { signal.removeEventListener('abort', stop); }
+}
+
 /** What an export says of the Cages it left out (`left`, cagesComing's): each by its name, two at most, then how many
  * more, and why, each reason once: "Cage 1 was left out: its form could not be made (why)", "Cage 1 and Cage 1 · other
  * side were left out: their forms could not be made (why)". Then, where something was written (`done`: "written",

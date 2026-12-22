@@ -53,7 +53,7 @@ import { createAlignmentControls } from './alignment-controls';
 import { createScreenCut } from './screen-cut';
 import { createSurfaceDraw } from './surface-draw';
 import { leaveIsolationBehind, relinkCopies } from './object-copies';
-import { applyObjectVisibility, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects } from './object-visibility';
+import { applyObjectVisibility, cagesBeforeCommand, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects } from './object-visibility';
 import { createChannels } from './channels';
 import { createPanels } from './panels';
 import { createOptions } from './options';
@@ -914,12 +914,17 @@ async function main() {
     const controller = new AbortController(); geometryCommand = controller;
     const selectionBefore = [...selected], planeBefore = JSON.stringify([workplane.position, workplane.orientation]);
     setSceneBusy(true); const busyOwner = busyRevision; report(`${label} · Waiting for current geometry · Escape cancels`);
+    const targets = required ?? (selectionBefore.length ? withDescendants(selectionBefore, objects) : objects.filter(mesh => mesh.visible));
     try {
+      // (A Cage among them whose newest form is still to come is waited for first; one the cage helper could not make
+      // just now is taken as drawn, and said after what the command says: object-visibility.ts cagesBeforeCommand.)
+      const drawn = await cagesBeforeCommand(targets, objects, controller.signal, awaited => report(`${label} · Waiting for ${awaited} · Escape cancels`));
       await sdf.withCurrent(() => {
         if (selectionBefore.length !== selected.length || selectionBefore.some((mesh, i) => mesh !== selected[i]) ||
           planeBefore !== JSON.stringify([workplane.position, workplane.orientation])) throw new DOMException('Command context changed', 'AbortError');
         meshModifiers.update(); report(`${label} · Current geometry ready`); action();
-      }, controller.signal, required ?? (selectionBefore.length ? withDescendants(selectionBefore, objects) : objects.filter(mesh => mesh.visible)));
+        if (drawn) report(`${document.querySelector('#status')!.textContent} · ${drawn}`);
+      }, controller.signal, targets);
     } catch (error) { report(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
     finally { if (geometryCommand === controller) { geometryCommand = null; if (busyRevision === busyOwner) setSceneBusy(false); } }
   }

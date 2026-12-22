@@ -517,10 +517,15 @@ function trueBall(entry: Shape): { centre: THREE.Vector3; radius: number } | nul
  * original stands (modifiers.ts), and Bake SDF and the Hollower judge such a pair by this reach, anything but 'no' taken
  * as 'may' (main-bake.ts cutJudge).
  */
-export function sdfCutReach(models: THREE.Mesh[], hierarchy: THREE.Mesh[], stays: (cutter: THREE.Mesh) => boolean = () => true): (cutter: THREE.Mesh, target: THREE.Mesh) => 'no' | 'may' | 'yes' {
+export function sdfCutReach(models: THREE.Mesh[], hierarchy: THREE.Mesh[], stays: (cutter: THREE.Mesh) => boolean = () => true,
+  boxes?: (mesh: THREE.Mesh) => THREE.Box3 | undefined): (cutter: THREE.Mesh, target: THREE.Mesh) => 'no' | 'may' | 'yes' {
   const shapes = shapesOf(models, hierarchy), byMesh = new Map(shapes.map(entry => [entry.mesh, entry] as const));
-  // (Bent shapes join their forms by their bounds grown as far as their deformers can move them, as sdfGroups' bentApart.)
+  // (Bent shapes join their forms by their bounds grown as far as their deformers can move them, as sdfGroups' bentApart.
+  // `boxes`: a box in a shape's own frame that it is judged by in place of the one it shows, for a Cage whose newest grid
+  // is still to come, main-bake.ts.)
   for (const entry of shapes) {
+    const own = boxes?.(entry.mesh);
+    if (own) { entry.localBounds = own; entry.bounds = own.clone().applyMatrix4(entry.frame); }
     const reach = (deformationDescriptor(entry.mesh, hierarchy) ?? []).reduce((sum, deformation) => sum + deformationReach(deformation), 0);
     if (reach > 0) { entry.reach = reach; entry.bounds = entry.bounds.clone().expandByScalar(reach); }
   }
