@@ -7,6 +7,7 @@ import { sdfDistanceScale } from './sdf-distance';
 import { sdfShells } from './sdf-scope';
 import { sourceGeometry } from './modifiers';
 import { shadedSmooth, smoothSource } from './smooth-source';
+import { cageDetailOfFactor, VOLUME_DETAIL_PRESETS } from './volume-quality';
 import { normalizeVolumeSettings, storedBand } from './volume-types';
 import type { VolumeDescriptor, VolumeResult, VolumeSettings } from './volume-types';
 
@@ -127,11 +128,14 @@ export function volumeSourcePositions(mesh: Mesh, smooth = normalizeVolumeSettin
 /** A Cage's settings, from the grid it shows (cage-volumes.ts): shown, meshed and exported at its grid's own spacing,
  * as a converted mesh is at its Detail; its band its grid's whatever its walls (deeper ones are measured to its
  * triangles, as deep blends are). Its triangles are its surface alone, none buried in another to leave out
- * (`nested`). Before it has a grid (it takes no part until then), the usual ones. */
+ * (`nested`). Its RAM allowance is To SDF's at the level of the same name as its grid's (Balanced's the usual one,
+ * Fine's and Extra fine's more), as its Detail follows To SDF's levels: a Cage has no box of its own for it. Before it
+ * has a grid (it takes no part until then), the usual ones. */
 function cageSettings(mesh: Mesh): VolumeSettings {
-  const built = cageShown(mesh)?.built;
+  const built = cageShown(mesh)?.built, level = built && cageDetailOfFactor(built.factor);
+  const memoryLimitMB = VOLUME_DETAIL_PRESETS.find(preset => preset.id === level?.id)?.memoryMB;
   return normalizeVolumeSettings(built && { voxelSize: built.voxel, previewVoxelSize: built.voxel, exportVoxelSize: built.voxel,
-    bandVoxels: Math.round(built.band / built.voxel), nested: true });
+    bandVoxels: Math.round(built.band / built.voxel), nested: true, ...(memoryLimitMB ? { memoryLimitMB } : {}) });
 }
 const NO_TRIANGLES = new Float32Array(0);
 

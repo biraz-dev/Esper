@@ -23,6 +23,7 @@ import { load } from './load-typescript.mjs';
 const { slicedExport, slicedExportNote, finerExportNote } = await load('export-selection');
 const { softenedNote } = await load('thin-shape');
 const { cagesComing, cagesAwaited, cagesLeftOut, formsAwaited } = await load('object-visibility');
+const { isCage, CAGE_KIND } = await load('grid-shape');
 
 const source = readFileSync(new URL('../src/main-files.ts', import.meta.url), 'utf8');
 const start = source.indexOf('  exportButton.onclick = async () => {'), end = source.indexOf('  return { selectionSTL, slicedSolids };', start);
@@ -35,7 +36,7 @@ const pieces = () => [{ name: 'Ball', userData: {} }, { name: 'Ball · other sid
  * form could not be made; `failing`, why the file could not be written, if it could not. */
 async function exportLine(said, meshes = pieces(), names = new Map(), cagesFailed = null, failing = null) {
   const status = { textContent: '' }, exportButton = {};
-  const dependencies = { isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work: { exporting: false }, setSceneBusy() {}, slicedExport,
+  const dependencies = { isCage, isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work: { exporting: false }, setSceneBusy() {}, slicedExport,
     selectionSTL: async (chosen, meshing, spared, told) => {
       if (failing) throw new Error(failing);
       Object.assign(told, said); return new DataView(new ArrayBuffer(84));
@@ -72,6 +73,23 @@ test('the sliced pieces that would not close come before what was meshed coarser
   // With nothing sliced, what was meshed coarser follows what was exported, as before.
   assert.equal(await exportLine({ refined }, coarse.slice(0, 1)), 'Exported 1 mesh object(s) to esper.stl in millimetres'
     + ' · Volumes sampled 2.0× coarser to fit the RAM allowance; raise it in the Inspector for full detail' + finer);
+});
+
+// A Cage's RAM allowance follows its Detail, and it has no box of its own in the Inspector: where only Cages were
+// meshed coarser to fit it, the footer says so without telling the owner to raise it there; where a converted mesh
+// was too, the advice stays, as before.
+// Seen failing: before the Cage's words differed (the advice told of a box a Cage does not have); and on the advice
+// left out wherever a Cage was among the coarser ones, a converted mesh beside it.
+test('a Cage meshed coarser to fit its RAM allowance is told so without advice it cannot follow', async () => {
+  const metrics = { volumeMetrics: { quality: 'export', coarsened: 1.5 } };
+  const cageMesh = { name: 'Cage 1', userData: { kind: CAGE_KIND, ...metrics } }, converted = { name: 'Vase', userData: { kind: 'sdf-volume', ...metrics } };
+  assert.equal(await exportLine({ refined }, [cageMesh]), 'Exported 1 mesh object(s) to esper.stl in millimetres'
+    + ' · Volumes sampled 1.5× coarser to fit the RAM allowance' + finer);
+  assert.equal(await exportLine({ refined }, [cageMesh, converted]), 'Exported 2 mesh object(s) to esper.stl in millimetres'
+    + ' · Volumes sampled 1.5× coarser to fit the RAM allowance; raise it in the Inspector for full detail' + finer);
+  // (A Cage meshed as asked, beside a converted mesh meshed coarser: the advice, for the converted mesh.)
+  assert.equal(await exportLine({ refined }, [{ ...cageMesh, userData: { kind: CAGE_KIND } }, converted]), 'Exported 2 mesh object(s) to esper.stl in millimetres'
+    + ' · Volumes sampled 1.5× coarser to fit the RAM allowance; raise it in the Inspector for full detail' + finer);
 });
 
 test('a sliced piece that fails the print check comes before what may come out softened, and what was written after both', async () => {

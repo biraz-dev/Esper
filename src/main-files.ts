@@ -19,6 +19,7 @@ import { sourceShadedSmooth, volumeSourcePositions, sourceSmoothPieces } from '.
 import { setupSDFGuide } from './sdf-guide';
 import { type ModelMesh, type Shading } from './scene-state';
 import { newCageMesh } from './cage-record';
+import { isCage } from './grid-shape';
 import { cageFileRefusal, importedCage } from './cage-file';
 import { cagesAwaited, cagesComing, cagesLeftOut, formsAwaited } from './object-visibility';
 import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
@@ -305,9 +306,10 @@ export function createFiles(deps: FilesDeps) {
       const meshes = exportObjects(getSelected(), objects);
       // A volume scene too large for its RAM allowance, or for the mesher, at
       // the chosen detail was exported more coarsely; say so, and how to get
-      // full detail where an allowance gives it.
-      const exported = objects.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' && (mesh.userData.volumeMetrics.coarsened ?? 1) > 1
-        ? [mesh.userData.volumeMetrics as VolumeMetrics] : []);
+      // full detail where an allowance gives it: a converted mesh's, in the
+      // Inspector (a Cage's follows its Detail, with no box of its own).
+      const coarse = objects.filter(mesh => mesh.userData.volumeMetrics?.quality === 'export' && (mesh.userData.volumeMetrics.coarsened ?? 1) > 1);
+      const exported = coarse.map(mesh => mesh.userData.volumeMetrics as VolumeMetrics), raisable = coarse.some(mesh => !isCage(mesh));
       const coarsened = Math.max(1, ...exported.map(metrics => metrics.coarsened ?? 1)), cells = exported.some(metrics => metrics.coarsenedFor === 'cells');
       // Thin shapes that were given fewer steps than they asked for, so that the form beside them could be exported at all.
       const softened = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).softened] : []).find(Boolean);
@@ -321,7 +323,7 @@ export function createFiles(deps: FilesDeps) {
       status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${
         slicedExportNote(told, 'warnings')}${leftOut ? ` · ${leftOut}` : ''}${coarsened > 1
         ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
-          : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${
+          : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance${raisable ? '; raise it in the Inspector for full detail' : ''}` : ''}${
         softenedNote(softened, nameOf, sceneLength)}${slicedExportNote(told, 'advice')}${slicedExportNote(told, 'written')}${finerNote}`;
     } catch (error) {
       status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
