@@ -561,16 +561,20 @@ export function cageReport() {
   };
 }
 
-/** A Cage an export or bake left out: its name, and why its form could not be made. */
-export type CageLeftOut = { name: string; reason: string };
+/** A Cage an export or bake left out, or took as drawn: its name, and why its form could not be made. `drawn`: its newest
+ * form could not be made, but it is still drawn from a grid it showed before (an older pose, another level, or for one
+ * made anew by an Undo the grid standing in for its own: cageShown), and so it takes part as drawn, and is written so. */
+export type CageLeftOut = { name: string; reason: string; drawn?: true };
 
 /** Every Cage among `meshes` with its own grid, at its own level, as an export needs them: those coming waited for,
  * those not asked for asked for (a grid a Cage still shows taken as it is, not made again), each grid once (the copies
  * of a Cage, and the pieces of a sliced one, share their record's at a level: cageGridKey). One whose grid could not be
  * made takes no part, as a hidden shape takes none: each such Cage is answered for, by its name, with why (its pieces
- * each once, though built once). A level chosen in the Inspector whose grid is still coming is waited for; where that
- * grid cannot be made, the level is put back (cageShown), and the Cage is taken at the level it goes back to, with the
- * grid it showed meanwhile: it takes part, and is not named. */
+ * each once, though built once). One still drawn from a grid it showed before (the cage helper could not make its new
+ * pose's just now) takes part as drawn, and is answered for so (`drawn`): it was said to be left out, though the file held
+ * it as drawn (stage 1c's fourth round). A level chosen in the Inspector whose grid is still coming is waited for; where
+ * that grid cannot be made, the level is put back (cageShown), and the Cage is taken at the level it goes back to, with
+ * the grid it showed meanwhile: it takes part, and is not named. */
 export async function cagesSettled(meshes: readonly Mesh[]): Promise<CageLeftOut[]> {
   const cages = [...new Set(meshes)].filter(mesh => recordOf(mesh));
   const answers = new Map<string, Promise<{ why: string; refused: boolean } | undefined>>();
@@ -595,7 +599,8 @@ export async function cagesSettled(meshes: readonly Mesh[]): Promise<CageLeftOut
   for (const { mesh, record, answered, back } of wanted) {
     let failed = await answered;
     if (failed?.refused && back) { keptAgain(mesh, cageGridKey(record, back)); failed = await answer(record, back); }
-    if (failed) left.push({ name: mesh.name, reason: failed.why });
+    // (What it is drawn from now is what the export writes of it: volume-source.ts reads the same.)
+    if (failed) left.push(cageShown(mesh) ? { name: mesh.name, reason: failed.why, drawn: true } : { name: mesh.name, reason: failed.why });
   }
   return left;
 }

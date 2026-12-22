@@ -86,16 +86,18 @@ export const CAGE_CAME = 'Cage · The cage helper made its form after all, and i
 
 /** What the page says as Cages' forms come or do not (cage-volumes.ts setCageGridMaker's `onChange`): `say` puts a line
  * on the page, `showing` reads the line there, `troubled` tells whether a Cage of the scene is still in the helper's
- * trouble (cage-volumes.ts cageTroubled). Each failure is said (cageTroubleSaid). Once a form is made and no Cage is in
+ * trouble (cage-volumes.ts cageTroubled), and `drawn` whether every such Cage is still drawn from a grid it showed before
+ * (its newest pose's not made). Each failure is said (cageTroubleSaid). Once a form is made and no Cage is in
  * that trouble any more, the helper's trouble said takes those words back if they still show: a reload asked for, or a
  * try again promised, is no longer wanted (the code fetched after all, the page reached again). Not while another Cage
  * still has none for that trouble, and not by a drag's preview (`preview`), which is no form made: the words spoke of a
  * Cage with no form (the review of track P, 21 December: another Cage's form, or a preview, took them back). A refusal
  * is for good, and another line said meanwhile is the page's own: neither is touched. */
-export function cageTeller(say: (line: string) => void, showing: () => string, troubled: () => boolean = () => false): (failure?: string, again?: boolean, preview?: boolean) => void {
+export function cageTeller(say: (line: string) => void, showing: () => string, troubled: () => boolean = () => false,
+  drawn: () => boolean = () => false): (failure?: string, again?: boolean, preview?: boolean) => void {
   let trouble = '';
   return (failure, again, preview) => {
-    if (failure) { const line = cageTroubleSaid(failure, !!again); trouble = again ? line : ''; say(line); return; }
+    if (failure) { const line = cageTroubleSaid(failure, !!again, !!again && drawn()); trouble = again ? line : ''; say(line); return; }
     if (preview || !trouble || troubled()) return;
     if (showing() === trouble) say(CAGE_CAME);
     trouble = '';
@@ -106,10 +108,12 @@ export function cageTeller(say: (line: string) => void, showing: () => string, t
  * `again`, whether it is the cage helper's trouble, asked again after a wait, or the cage's own, refused for good. Where
  * asking again cannot mend it (an update, or this browser in Esper as one file), no trying again is promised; where the
  * Cage's code or its engine could not be fetched just now (CAGE_CODE_UNREACHED, CAGE_ENGINE_UNREACHED), it is, in words of
- * its own. */
-export function cageTroubleSaid(failure: string, again: boolean): string {
+ * its own. `drawn`: the Cage is still drawn from a grid it showed before (its newest pose's not made), and takes part as
+ * drawn, so it is said to stay so, not to take no part (stage 1c's fourth round). */
+export function cageTroubleSaid(failure: string, again: boolean, drawn = false): string {
   if (!again) return `Cage · Its form could not be made, so it takes no part: ${failure}`;
-  if (failure === CAGE_CODE_UNREACHED || failure === CAGE_ENGINE_UNREACHED) return `Cage · ${failure}, so it takes no part until it tries again.`;
+  const until = `${drawn ? 'stays as drawn' : 'takes no part'} until it tries again`;
+  if (failure === CAGE_CODE_UNREACHED || failure === CAGE_ENGINE_UNREACHED) return `Cage · ${failure}, so it ${until}.`;
   return failure === CAGE_RELOAD || failure === CAGE_NO_SIMD ? `Cage · ${failure}`
-    : `Cage · The cage helper could not make its form just now, so it takes no part until it tries again: ${failure}`;
+    : `Cage · The cage helper could not make its ${drawn ? 'newest ' : ''}form just now, so it ${until}: ${failure}`;
 }

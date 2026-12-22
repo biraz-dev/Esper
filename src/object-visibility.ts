@@ -147,12 +147,20 @@ export async function cagesAwaited(coming: Promise<CageLeftOut[]>, job: { stop?:
 
 /** What an export says of the Cages it left out (`left`, cagesComing's): each by its name, two at most, then how many
  * more, and why, each reason once: "Cage 1 was left out: its form could not be made (why)", "Cage 1 and Cage 1 · other
- * side were left out: their forms could not be made (why)". Nothing where none was. */
-export function cagesLeftOut(left: readonly CageLeftOut[]): string {
-  if (!left.length) return '';
-  const why = [...new Set(left.map(({ reason }) => reason))].join(' ');
-  return left.length === 1 ? `${left[0].name} was left out: its form could not be made (${why})`
-    : `${namesOf(left.map(({ name }) => name))} were left out: their forms could not be made (${why})`;
+ * side were left out: their forms could not be made (why)". Then, where something was written (`done`: "written",
+ * "baked", "meshed"), those taken as drawn, their newest forms not made just now (CageLeftOut `drawn`): "Cage 1 is
+ * written as drawn: its newest form could not be made just now (why)". Without `done` (nothing was written: a refusal, a
+ * failure), those are not said. Nothing where none was. */
+export function cagesLeftOut(left: readonly CageLeftOut[], done = ''): string {
+  const out = left.filter(({ drawn }) => !drawn), drawn = done ? left.filter(({ drawn }) => drawn) : [];
+  const why = (some: readonly CageLeftOut[]) => [...new Set(some.map(({ reason }) => reason))].join(' ');
+  const names = (some: readonly CageLeftOut[]) => namesOf(some.map(({ name }) => name));
+  return [
+    !out.length ? '' : out.length === 1 ? `${out[0].name} was left out: its form could not be made (${why(out)})`
+      : `${names(out)} were left out: their forms could not be made (${why(out)})`,
+    !drawn.length ? '' : drawn.length === 1 ? `${drawn[0].name} is ${done} as drawn: its newest form could not be made just now (${why(drawn)})`
+      : `${names(drawn)} are ${done} as drawn: their newest forms could not be made just now (${why(drawn)})`,
+  ].filter(Boolean).join(' · ');
 }
 
 function setHidden(object: Mesh, hidden: boolean): boolean {

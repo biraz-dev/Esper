@@ -22,6 +22,7 @@ import { newCageMesh } from './cage-record';
 import { isCage } from './grid-shape';
 import { cageFileRefusal, importedCage } from './cage-file';
 import { cagesAwaited, cagesComing, cagesLeftOut, formsAwaited } from './object-visibility';
+import type { CageLeftOut } from './cage-volumes';
 import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
 import type { createMeshWorker } from './mesh-worker-client';
 import type { createVolumeTextures } from './volume-textures';
@@ -282,11 +283,12 @@ export function createFiles(deps: FilesDeps) {
     if (isInteracting()) return;
     workplane.cancel(); finishDrawing();
     work.exporting = true; setSceneBusy(true);
-    let leftOut = '';
+    let left: CageLeftOut[] = [];
     try {
       // (The grids still coming of the Cages that go into the file are waited for, the scene held: they take part once
       // they have come. Those that could not be made are left out, and said, by name, whether the file is written or
-      // not. Not a Cage that has no part in the file: export-selection.ts exportCages. Escape stops the wait as it stops
+      // not; one still drawn from a grid it showed before is written as drawn, and said so once the file is written.
+      // Not a Cage that has no part in the file: export-selection.ts exportCages. Escape stops the wait as it stops
       // the export, and nothing is downloaded: a job stands for the wait, main-arrange.ts.)
       const cages = exportCages(getSelected(), objects), coming = cagesComing(objects, cages);
       if (coming) {
@@ -296,7 +298,7 @@ export function createFiles(deps: FilesDeps) {
         // told. Then it says what it said before, as an export with no Cage does until the file is written.)
         const awaited = formsAwaited(objects, cages), before = status.textContent;
         if (awaited) status.textContent = `Export STL · Waiting for ${awaited} · Escape cancels`;
-        try { leftOut = cagesLeftOut(await cagesAwaited(coming, job)); } finally {
+        try { left = await cagesAwaited(coming, job); } finally {
           if (work.baking === job) work.baking = null;
           if (awaited) status.textContent = before;
         }
@@ -319,13 +321,15 @@ export function createFiles(deps: FilesDeps) {
       // after them a Cage left out (a warning too, but one that also shows on the screen, and was said as its form failed);
       // then what was meshed coarser or may come out softened; then the advice for a file of a piece alone (the fourth
       // round's check: before them, it pushed them out of view); then what was written.
-      const finerNote = finerExportNote(told.refined);
+      const finerNote = finerExportNote(told.refined), leftOut = cagesLeftOut(left, 'written');
       status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${
         slicedExportNote(told, 'warnings')}${leftOut ? ` · ${leftOut}` : ''}${coarsened > 1
         ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
           : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance${raisable ? '; raise it in the Inspector for full detail' : ''}` : ''}${
         softenedNote(softened, nameOf, sceneLength)}${slicedExportNote(told, 'advice')}${slicedExportNote(told, 'written')}${finerNote}`;
     } catch (error) {
+      // (Nothing written: the Cages left out are said, not those that would have been written as drawn.)
+      const leftOut = cagesLeftOut(left);
       status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
         : `Unable to export: ${error instanceof Error ? error.message : String(error)}${leftOut ? ` · ${leftOut}` : ''}`;
     } finally { work.exporting = false; setSceneBusy(false); }

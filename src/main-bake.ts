@@ -406,7 +406,8 @@ export function createBake(deps: BakeDeps) {
       work.baking ??= job;
       try { return await cagesAwaited(wait, job); } finally { if (work.baking === job) work.baking = null; }
     };
-    const coming = cagesComing(objects, exportCages(chosenOf(hollowing), objects)), leftOut = cagesLeftOut(coming ? await waited(coming) : []);
+    // (One still drawn from a grid it showed before is meshed as drawn, and said so: cagesLeftOut.)
+    const coming = cagesComing(objects, exportCages(chosenOf(hollowing), objects)), leftOut = cagesLeftOut(coming ? await waited(coming) : [], 'meshed');
     const unmade = hollowing ? unmadeMet(bakeSubject(true)) : [];
     if (unmade.length) await waited(cagesSettled(unmade));
     const collected = await collectForm(hollowing, waited);
@@ -656,8 +657,8 @@ export function createBake(deps: BakeDeps) {
   }
   // What a bake did, in one line, what is unusual first: the status bar
   // cuts a long line short (about 190 characters fit a laptop's window).
-  // `leftOut`: what it says of the Cages it left out (cagesLeftOut), a warning too, after the fillets', as Export STL says
-  // it after the sliced pieces' warnings (it was said last, past what the footer shows).
+  // `leftOut`: what it says of the Cages it left out, and of those baked as drawn (cagesLeftOut), a warning too, after the
+  // fillets', as Export STL says it after the sliced pieces' warnings (it was said last, past what the footer shows).
   function bakeLine({ mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn, coarse, subject }: Baked, leftOut = '') {
     const exact = (value: number) => `${Number(value.toPrecision(3)).toLocaleString(undefined, { maximumSignificantDigits: 3 })} mm`;
     const held = subject.held, cut = `cut${cutters.length === 1 ? 's' : ''} it`;
@@ -759,11 +760,12 @@ export function createBake(deps: BakeDeps) {
       } finally { if (work.baking === job) work.baking = null; setSceneBusy(false); }
     };
     const cages = exportCages(chosenOf(true), objects), coming = cagesComing(objects, cages);
-    let leftOut = '';
+    // (`leftOut`: the Cages left out, said whatever comes of the bake; `asDrawn`, with those baked as drawn, once baked.)
+    let leftOut = '', asDrawn = '';
     if (coming) {
       const left = await waited(coming, formsAwaited(objects, cages));
       if (!left) return;
-      leftOut = cagesLeftOut(left);
+      leftOut = cagesLeftOut(left); asDrawn = cagesLeftOut(left, 'baked');
     }
     let subject = bakeSubject();
     const unmade = unmadeMet(subject);
@@ -795,7 +797,7 @@ export function createBake(deps: BakeDeps) {
       if (job.cancelled) throw bakeCancelled();
       work.exporting = false;
       report(`Bake SDF · Converting ${subject.label} · Escape cancels`);
-      report(bakeLine(await bakeSDFObject(stlTriangles(data), subject, job, { suffix: 'baked', coarse, stowing: () => subject.form }), leftOut));
+      report(bakeLine(await bakeSDFObject(stlTriangles(data), subject, job, { suffix: 'baked', coarse, stowing: () => subject.form }), asDrawn));
     } catch (error) {
       report((error as Error)?.name === 'AbortError' ? 'Bake SDF cancelled · nothing changed' : `Bake SDF · Nothing changed: ${bakeSaid(error)}${andLeftOut}`);
     } finally { work.exporting = false; if (work.baking === job) work.baking = null; setSceneBusy(false); }

@@ -85,7 +85,7 @@ import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, set
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
-import { cageBounds, cageDrawn, cageTroubled, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
+import { cageBounds, cageDrawn, cageTroubled, cageWaiting, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
 import { cageCodeFailed, cageTeller } from './cage-fetch';
 import { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } from './volume-quality';
 import { openedCage } from './cage-file';
@@ -594,7 +594,10 @@ async function main() {
     objectOptions?.sayCageDetail([mesh.uuid], cageDetailPutBackSaid(to, from, why));
   };
   const finest = CAGE_DETAIL_LEVELS[CAGE_DETAIL_LEVELS.length - 1].id;
-  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '', () => objects.some(object => isCage(object) && cageTroubled(object)));
+  // (The helper's trouble is said of a Cage still drawn from a grid it showed before as staying so: it takes part as
+  // drawn. Only where every Cage in that trouble is: one with nothing to draw takes no part, and is said so.)
+  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '', () => objects.some(object => isCage(object) && cageTroubled(object)),
+    () => { const troubled = objects.filter(object => isCage(object) && cageTroubled(object)); return troubled.length > 0 && !troubled.some(cageWaiting); });
   // (Where the Cage's code could not be fetched while online, this page is read afresh from the server, to tell an
   // update of Esper from a fetch that failed just now: cage-fetch.ts cageCodeFailed.)
   const thisPage = () => { const url = new URL(location.href); url.hash = ''; return url.href; };
