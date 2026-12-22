@@ -44,7 +44,7 @@ import { updateSDFGuide, colorSDFGuide } from './sdf-guide';
 import { type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { isCage, isGridShape } from './grid-shape';
 import { cageDetailOf, junctionBlendOf, setCageDetail } from './cage-record';
-import { cageBottom, cageBounds, cageDetailChanged, cageGuessBounds } from './cage-volumes';
+import { cageAwaited, cageBottom, cageBounds, cageDetailChanged, cageGuessBounds } from './cage-volumes';
 import { cageDetailRefusalOf, cageDetailShown } from './cage-detail';
 import { CAGE_DETAIL_LEVELS } from './volume-quality';
 import { CAGE_FORMS, type CageFormName } from './cage-forms';
@@ -288,13 +288,19 @@ export function createMainTools(deps: ToolsDeps) {
       // December). Among what the cut may take, or where its cutter will cut, one whose guess box the cut reaches stops
       // the cut, said plainly, to be made again in a moment, or later where the cage helper could not make its form just
       // now (never "hidden": its eye is open). One whose form could not be made takes no part, as a hidden shape takes
-      // none, and stops nothing. (One hidden by its eye whose grid has never been made stops it too, below.)
+      // none, and stops nothing. (One hidden by its eye whose grid has never been made stops it too, below.) So does one
+      // drawn from a grid it showed before, its newest still to come (its points just moved, or its Detail just chosen),
+      // where the cut reaches its guess box with the box it shows (`awaited`): judged by the box it showed, a Cage not
+      // selected in a group taken whole, or one hidden there, that its newest form brought into the cut's reach was not
+      // seen, and once its grid came it was cut (the final review of 22 December).
       const guessed = (mesh: THREE.Mesh) => { mesh.updateWorldMatrix(true, false); return cageGuessBounds(mesh).applyMatrix4(mesh.matrixWorld); };
+      const awaited = (mesh: THREE.Mesh) => isCage(mesh) && !cageUnmade(mesh) && cageAwaited(mesh) ? guessed(mesh).union(lineCutBounds(mesh)) : null;
       const sayComing = (coming: readonly THREE.Mesh[]) => {
         if (coming.length) report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${formsComingSaid(coming)} · ${sliceMode ? 'Slice' : 'Cut'} again ${formsComingWhen(coming)}`);
         return coming.length > 0;
       };
-      const stillComing = (meshes: readonly THREE.Mesh[]) => sayComing(meshes.filter(mesh => cageFormless(mesh, objects) === 'coming' && reaches(guessed(mesh))));
+      const stillComing = (meshes: readonly THREE.Mesh[]) => sayComing(meshes.filter(mesh => cageFormless(mesh, objects) === 'coming' ? reaches(guessed(mesh))
+        : !isObjectHidden(mesh, objects) && reaches(awaited(mesh) ?? new THREE.Box3())));
       if (stillComing(lineCutTargets())) { again(); return; }
       const affected = lineCutTargets().filter(reached);
       const target = [...getSelected()].reverse().find(mesh => affected.includes(mesh)) ?? affected[0];
@@ -405,7 +411,7 @@ export function createMainTools(deps: ToolsDeps) {
         for (const mesh of withDescendants(within, objects)) if (!mesh.visible && isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'
           && !held.has(mesh) && !putBy(mesh)) {
           if (meets(mesh)) blockers.push({ mesh, holder: holding(within, mesh), seen: false });
-          else if (cageUnmade(mesh) && meetsBox(guessed(mesh))) unmade.push(mesh);
+          else if (cageUnmade(mesh) ? meetsBox(guessed(mesh)) : meetsBox(awaited(mesh) ?? new THREE.Box3())) unmade.push(mesh);
         }
         if (sayComing(unmade)) { again(); return; }
       }
