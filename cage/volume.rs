@@ -68,7 +68,13 @@ struct Triangle {
     inward: [V; 3],
     n: V,
     owner: usize,
+    // The facet's normal summed in float64: the slope a column's crossing height is read from.
     scan_normal: [f64; 3],
+    // Which way the facet faces, seen from above (turn, so its sign is exact): more than nothing
+    // where it faces up, less where it faces down, nothing where it stands upright. Summed in
+    // float64, as scan_normal[2] is, it comes to nothing (or, more rarely, to the wrong sign) for a
+    // facet all but upright: a corner a rounding's width off the line through the other two.
+    facing: f64,
 }
 impl Triangle {
     fn new(row: &[f32; 10]) -> Self {
@@ -85,7 +91,9 @@ impl Triangle {
             u[2] * v[0] - u[0] * v[2],
             u[0] * v[1] - u[1] * v[0],
         ];
+        let facing = turn([p[0][0], p[0][1]], [p[1][0], p[1][1]], [p[2][0], p[2][1]]);
         Self {
+            facing,
             scan_normal,
             p,
             edge,
@@ -168,14 +176,21 @@ impl Triangle {
         // The projected determinant of a float32 edge can cancel differently
         // from each incident facet in float32. Its sign is taken exactly (turn),
         // so a shared edge has the same coverage from either side, and a corner
-        // shared by many facets is met by one of them.
-        let [nx, ny, nz] = self.scan_normal;
-        if nz == 0. {
+        // shared by many facets is met by one of them. So is the facet's own
+        // facing, which orders its edges and gives the crossing its step: from
+        // float64, a facet all but upright was passed over (its facing nothing)
+        // or covered no column (turned over), and the column was crossed once
+        // less, from there to the grid's end.
+        if self.facing == 0. {
             return None;
         }
         for i in 0..3 {
             let edge = [self.p[i], self.p[(i + 1) % 3]];
-            let [a, b] = if nz > 0. { edge } else { [edge[1], edge[0]] };
+            let [a, b] = if self.facing > 0. {
+                edge
+            } else {
+                [edge[1], edge[0]]
+            };
             // Always evaluate the determinant from the same endpoint. Adjacent
             // facets reverse only the half-open comparison, never its arithmetic.
             let forward = b[1] > a[1] || (b[1] == a[1] && b[0] < a[0]);
@@ -184,9 +199,29 @@ impl Triangle {
                 return None;
             }
         }
+        // The height from the float64 normal, kept within the facet's own heights (with max and
+        // min: clamp would panic on a facet whose heights are not numbers). Where float64 cannot
+        // read the facet's slope (its facing summed to nothing, or the other way round), the
+        // middle of those heights: never more than half the facet's height out.
+        let z = self.p.map(|p| p[2]);
+        let (low, high) = (z[0].min(z[1]).min(z[2]), z[0].max(z[1]).max(z[2]));
+        let [nx, ny, nz] = self.scan_normal;
+        if nz == 0. || (nz > 0.) != (self.facing > 0.) {
+            return Some(((f64::from(low) + f64::from(high)) * 0.5) as f32);
+        }
         let (x, y) = (f64::from(x), f64::from(y));
         let [ax, ay, az] = self.p[0].map(f64::from);
-        Some((az - (nx * (x - ax) + ny * (y - ay)) / nz) as f32)
+        let height = (az - (nx * (x - ax) + ny * (y - ay)) / nz) as f32;
+        Some(height.max(low).min(high))
+    }
+    // The step a column's winding takes where it crosses the facet (crossing): one going in,
+    // where the facet faces down, and back coming out. Its sign is the facet's exact facing.
+    fn winding_step(&self) -> i16 {
+        if self.facing < 0. {
+            1
+        } else {
+            -1
+        }
     }
 }
 
@@ -592,8 +627,7 @@ impl Volume {
                 if let Some(z) = t.crossing(p[0], p[1]) {
                     let zi = ((z - self.origin[2]) / self.h).ceil() as usize;
                     if zi < self.dims[2] {
-                        events[self.idx(x, y, zi)] +=
-                            if t.scan_normal[2] < 0. { sign } else { -sign };
+                        events[self.idx(x, y, zi)] += t.winding_step() * sign;
                     }
                 }
             }
@@ -1059,7 +1093,7 @@ impl ScanBins {
             let Some(z) = t.crossing(at[0], at[1]) else {
                 continue;
             };
-            let sign = if t.scan_normal[2] < 0. { 1 } else { -1 };
+            let sign = i32::from(t.winding_step());
             if z < at[2] {
                 level += sign;
             }
@@ -2141,11 +2175,7 @@ mod seed_tests {
                     let expected = tris
                         .iter()
                         .filter_map(|t| {
-                            (t.crossing(x, 0.5)? < z).then_some(if t.scan_normal[2] < 0. {
-                                1
-                            } else {
-                                -1
-                            })
+                            (t.crossing(x, 0.5)? < z).then_some(i32::from(t.winding_step()))
                         })
                         .sum::<i32>();
                     assert_eq!(bins.winding(&vol, tris, at), expected);
@@ -2162,10 +2192,29 @@ mod seed_tests {
     // exports was open there, and the export stopped ("Mesh must be closed") at every Detail.
     // Here that base, closed by a pole above it, then random double fans whose poles lie off the
     // axis by from 2^-30 to 2^-80, crossed up the axis, up their poles, and up columns on their
-    // edges, or a rounding's width beside them.
-    // Seen failing: with the determinant summed in float64 from the edge's lower end, as it was
-    // (the Needle's axis adds to 1, and 742 of 322,050 other columns do not add to nothing).
-    // Summed in float64 from the column it passes here: the test of the turn below fails it.
+    // edges, or a rounding's width beside them. Then double fans with two neighbouring corners of
+    // the ring in line with the axis (the second the first times -1/2, -2, -1/4 or -1) and poles
+    // from 2^-30 to 2^-90 off it, crossed up the axis and the poles and a float32 step to either
+    // side: a facet from a pole to that pair stands all but upright, and its facing summed in
+    // float64 comes to nothing, where turn() finds which way it faces.
+    // Each column is crossed as build crosses it (mark_crossings, then added up from the bottom)
+    // and as the contact search does (ScanBins::winding). Each crossing must lie within its
+    // facet's own heights, and where float64 cannot read the facet's slope (its facing summed in
+    // float64 nothing, or against turn()), no further than half the facet's height from where the
+    // column truly meets it.
+    // Seen failing (counting crossing() itself): with the determinant summed in float64 from the
+    // edge's lower end, as it was (the Needle's axis adds to 1, and 742 of 322,050 other columns
+    // do not add to nothing). Summed in float64 from the column it passes here: the test of the
+    // turn below fails it.
+    // Seen failing as it then was, the facing summed in float64: of 367,051 columns, 11,094
+    // uneven as build adds them up, 9 inside off the surface and 243 with a crossing beyond its
+    // facet's heights, and no crossing at all on a facet whose slope float64 cannot read (13,340
+    // with the facing from turn()). And on the wrong cures: the facing from turn() but the step
+    // still from float64, in both places or in mark_crossings alone (6,621 uneven as build adds
+    // them up); ScanBins::winding left on float64 (6,621 uneven as the contact search adds them
+    // up); the height clamped with no middle, by max and min (6,422 with a crossing over half its
+    // facet's height out) or by clamp, which keeps the NaN of nothing over nothing (1,152 inside
+    // off the surface, 5,817 over half out).
     #[test]
     fn a_closed_surface_is_crossed_evenly_up_columns_by_a_corner_off_the_axis() {
         fn facet(p: [V; 3]) -> Triangle {
@@ -2182,13 +2231,105 @@ mod seed_tests {
                 })
                 .collect()
         }
-        // What the column at `x`, `y` adds up to, as build counts its crossings.
-        fn total(tris: &[Triangle], x: f32, y: f32) -> i32 {
-            let sign = |t: &Triangle| if t.scan_normal[2] < 0. { 1 } else { -1 };
-            tris.iter()
-                .filter_map(|t| t.crossing(x, y).map(|_| sign(t)))
-                .sum()
+        // Columns crossed one at a time, each through a grid one column wide moved to it (so every
+        // facet lies in the one bin of a fan's ScanBins): what is amiss, by kind, and the first.
+        struct Columns {
+            vol: Volume,
+            events: Vec<i16>,
+            crossed: usize,
+            // Crossings on facets whose slope float64 cannot read.
+            unread: usize,
+            faults: std::collections::BTreeMap<&'static str, usize>,
+            first: Option<String>,
         }
+        impl Columns {
+            fn fan(&mut self, tris: &[Triangle], at: &[[f32; 2]], case: (&str, usize)) {
+                let mut bins = ScanBins::new(&self.vol, tris);
+                for &q in at {
+                    self.cross(tris, &mut bins, q, case);
+                }
+            }
+            fn cross(
+                &mut self,
+                tris: &[Triangle],
+                bins: &mut ScanBins,
+                q: [f32; 2],
+                case: (&str, usize),
+            ) {
+                self.crossed += 1;
+                if let Some(fault) = self.amiss(tris, bins, q) {
+                    *self.faults.entry(fault).or_default() += 1;
+                    self.first
+                        .get_or_insert_with(|| format!("{fault}: {} {}, at {q:?}", case.0, case.1));
+                }
+            }
+            fn amiss(
+                &mut self,
+                tris: &[Triangle],
+                bins: &mut ScanBins,
+                q: [f32; 2],
+            ) -> Option<&'static str> {
+                let vol = &mut self.vol;
+                vol.origin = [q[0], q[1], vol.origin[2]];
+                self.events.fill(0);
+                let (mut low, mut high, mut placed) = (f32::MAX, f32::MIN, None);
+                for t in tris {
+                    vol.mark_crossings(t, &mut self.events, 1);
+                    let z = t.p.map(|p| p[2]);
+                    let (bottom, top) = (z[0].min(z[1]).min(z[2]), z[0].max(z[1]).max(z[2]));
+                    (low, high) = (low.min(bottom), high.max(top));
+                    let Some(height) = t.crossing(q[0], q[1]) else {
+                        continue;
+                    };
+                    if !(bottom..=top).contains(&height) {
+                        placed = placed.or(Some("a crossing beyond its facet's heights"));
+                    }
+                    let c = t.p.map(|p| [p[0], p[1]]);
+                    let (nz, facing) = (t.scan_normal[2], turn(c[0], c[1], c[2]));
+                    if nz == 0. || (nz > 0.) != (facing > 0.) {
+                        self.unread += 1;
+                        // Where the column truly meets the facet: its corners' heights, each
+                        // weighed by the turn from the other two to the column.
+                        let w = [
+                            turn(c[1], c[2], q),
+                            turn(c[2], c[0], q),
+                            turn(c[0], c[1], q),
+                        ];
+                        let truth = (0..3).map(|i| w[i] * f64::from(z[i])).sum::<f64>()
+                            / w.iter().sum::<f64>();
+                        if (f64::from(height) - truth).abs() > 0.5 * f64::from(top - bottom) + 1e-6
+                        {
+                            placed = placed.or(Some("a crossing over half its facet's height out"));
+                        }
+                    }
+                }
+                let (mut level, mut beyond) = (0, false);
+                for (k, &event) in self.events.iter().enumerate() {
+                    level += i32::from(event);
+                    let z = vol.world(0, 0, k)[2];
+                    beyond |= level != 0 && (z < low - vol.h || z > high + vol.h);
+                }
+                let above = bins.winding(vol, tris, [q[0], q[1], high + 0.25]);
+                if level != 0 {
+                    Some("uneven as build adds it up")
+                } else if beyond {
+                    Some("inside off the surface")
+                } else if above != 0 {
+                    Some("uneven as the contact search adds it up")
+                } else {
+                    placed
+                }
+            }
+        }
+        let mut columns = Columns {
+            vol: Volume::new([0., 0., -2.], 1. / 16., [1, 1, 65]),
+            events: vec![0; 65],
+            crossed: 0,
+            unread: 0,
+            faults: Default::default(),
+            first: None,
+        };
+
         let (r, d) = (0.099_562_295, 0.096_912_53);
         let (side, corner) = (-0.599_306_7, -0.588_853);
         let base = [
@@ -2203,7 +2344,7 @@ mod seed_tests {
         ];
         let low = [-(2f32.powi(-58)), 0., -0.609_918_8];
         let needle = closed(low, &base, [0., 0., 1.384_721_2]);
-        let axis = total(&needle, 0., 0.);
+        columns.fan(&needle, &[[0., 0.]], ("the Needle's base", 0));
 
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
         let mut random = move || {
@@ -2212,7 +2353,6 @@ mod seed_tests {
             state ^= state << 17;
             (state >> 11) as f64 / (1u64 << 53) as f64
         };
-        let (mut uneven, mut columns, mut first) = (0, 0, None);
         for case in 0..3000 {
             let off = |random: &mut dyn FnMut() -> f64| {
                 if random() < 0.25 {
@@ -2263,18 +2403,69 @@ mod seed_tests {
                     }
                 }
             }
-            for [x, y] in at {
-                columns += 1;
-                if total(&tris, x, y) != 0 {
-                    uneven += 1;
-                    first.get_or_insert((case, x, y));
-                }
-            }
+            columns.fan(&tris, &at, ("random fan", case));
         }
+
+        let mut state = 0x2f69_3b1c_8a1d_e5c3_u64;
+        let mut random = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for case in 0..3000 {
+            let mut off = || {
+                if random() < 0.25 {
+                    return 0.;
+                }
+                let sign = if random() < 0.5 { -1. } else { 1. };
+                (sign * 2f64.powi(-30 - (random() * 61.) as i32)) as f32
+            };
+            let low = [off(), off(), -1.];
+            let high = [off(), off(), 1.];
+            let count = 3 + (random() * 6.) as usize;
+            let mut ring: Vec<V> = (0..count)
+                .map(|k| {
+                    let reach = 0.01 + random();
+                    let angle = (k as f64 + 0.8 * random()) / count as f64;
+                    let (sin, cos) = (std::f64::consts::TAU * angle).sin_cos();
+                    [
+                        (reach * cos) as f32,
+                        (reach * sin) as f32,
+                        (random() - 0.5) as f32,
+                    ]
+                })
+                .collect();
+            let k = (random() * count as f64) as usize;
+            let times = [-0.5, -2., -0.25, -1.][(random() * 4.) as usize];
+            let next = (k + 1) % count;
+            ring[next] = [ring[k][0] * times, ring[k][1] * times, ring[next][2]];
+            let tris = closed(low, &ring, high);
+            let at: Vec<[f32; 2]> = [[0., 0.], [low[0], low[1]], [high[0], high[1]]]
+                .into_iter()
+                .flat_map(|[x, y]| {
+                    [
+                        [x, y],
+                        [x.next_up(), y],
+                        [x.next_down(), y],
+                        [x, y.next_up()],
+                        [x, y.next_down()],
+                    ]
+                })
+                .collect();
+            columns.fan(&tris, &at, ("fan with a pair in line", case));
+        }
+        let Columns {
+            crossed,
+            unread,
+            faults,
+            first,
+            ..
+        } = columns;
         assert!(
-            axis == 0 && uneven == 0,
-            "the Needle's axis adds to {axis}; {uneven} of {columns} other columns do not add \
-             to nothing; the first: {first:?}"
+            faults.is_empty() && unread > 1000,
+            "{faults:?} in {crossed} columns; the first: {first:?}; crossings on facets whose slope \
+             float64 cannot read: {unread}"
         );
     }
 
