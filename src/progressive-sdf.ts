@@ -5,7 +5,7 @@ import { pinGeometry } from './geometry-leases';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { withDescendants } from './hierarchy';
 import { isCage, isGridShapeKind } from './grid-shape';
-import { cageGridsCame } from './cage-volumes';
+import { cageCopied, cageGridsCame } from './cage-volumes';
 import type { SDFRunner } from './sdf-job';
 import type { Softened } from './thin-shape';
 import type { CapturedSurface, DisplayGroup } from './display-snapshots';
@@ -63,7 +63,12 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
   function start(input: Input) {
     const generation = epoch; attempted = input.key; activeInput = input; failure = undefined;
     if (!core) {
-      clones = input.rows.map(row => { const clone = new THREE.Mesh(row.geometry); clone.uuid = row.model.uuid; clone.matrixAutoUpdate = false; originals.set(clone, row.model); return clone; });
+      clones = input.rows.map(row => {
+        const clone = new THREE.Mesh(row.geometry); clone.uuid = row.model.uuid; clone.matrixAutoUpdate = false; originals.set(clone, row.model);
+        // (A Cage's copy is shown its drag's previews while the Cage's points are dragged: cage-volumes.ts cageShown.)
+        if (isCage(row.model)) cageCopied(clone, row.model);
+        return clone;
+      });
       const keys = new Set<string>(), prefix = `revision:${generation}:`;
       core = createSDF(wasm, clones, report, {
         run(job, key) { const scoped = prefix + key; keys.add(scoped); return runner.run(job, scoped).finally(() => keys.delete(scoped)); },

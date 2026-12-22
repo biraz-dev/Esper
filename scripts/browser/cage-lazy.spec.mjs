@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { test as base, expect } from '@playwright/test';
-import { asFirstOpened } from '../../playwright.config.mjs';
+import { asFirstOpened, keepMeshes } from '../../playwright.config.mjs';
 import { clickControl, closeWorkspaceSheets } from './workspace-actions.mjs';
 
 // The Cage's code (the cage helper: src/cage-client.ts, with its worker and where the engine's builds are) is fetched
@@ -9,9 +9,10 @@ import { clickControl, closeWorkspaceSheets } from './workspace-actions.mjs';
 // opened with a project or imported from the cage lab fetches it then, once, and is drawn; an export asked for while
 // it is still coming waits for it; pasted, sliced, deleted and brought back by Undo and Redo, a Cage is drawn with the
 // code already there; a fetch that fails says so and tries again, or, where the page on the server names another
-// script (Esper updated since the page opened), asks for a reload, and either is taken back once the code comes; and
-// Esper as one file carries Cages, with the SIMD build of the engine alone. Drawn on the GPU, as the page is first
-// opened (the tests otherwise draw meshes), on a small view (cage-display.spec.mjs).
+// script (Esper updated since the page opened), asks for a reload, and either is taken back once the code comes, but
+// never by a Cage deleted while it waited for it; and Esper as one file carries Cages, with the SIMD build of the engine
+// alone. Drawn on the GPU, as the page is first opened (the tests otherwise draw meshes), on a small view
+// (cage-display.spec.mjs).
 const test = base.extend({
   page: async ({ page }, use) => {
     const errors = [];
@@ -135,7 +136,10 @@ test('a Cage opened with a project, or imported from the cage lab, fetches the C
 });
 
 // Online, the page read afresh from the server tells an update of Esper from a fetch that failed just now (cage-fetch.ts
-// cageCodeFailed; the review of track P, finding 7, 21 December: every such failure was said as an update).
+// cageCodeFailed; the review of track P, finding 7, 21 December: every such failure was said as an update). Where the
+// words promise a try again, it comes by itself at the end of the wait, nothing pressed; words that ask for a reload
+// promise none, and none comes by itself (the final review of 22 December, walk finding 2: the Cage waited for a touch
+// of the page).
 test('where the Cage\'s code could not be fetched, the page says so and tries again, or, Esper updated since the page opened, asks for a reload; either is taken back once the code comes', async ({ page }) => {
   test.setTimeout(180_000);
   const seen = fetched(page);
@@ -153,19 +157,107 @@ test('where the Cage\'s code could not be fetched, the page says so and tries ag
   await clickControl(page, '[data-add-cage="box"]');
   await expect(page.locator('#status')).toHaveText('Cage · The Cage\'s code could not be fetched just now, so it takes no part until it tries again.');
   expect(await drawn(page)).toBe('0');
-  // Looked at again once the helper's first wait (a second) has passed: fetched again, failing again, the page now
-  // another's.
-  await page.waitForTimeout(1_200); await key(page, 'f');
-  await expect(page.locator('#status')).toHaveText('Cage · Esper was updated since this page opened: reload the page to make Cages.');
+  // Tried again by itself once the helper's first wait (a second) has passed, nothing pressed: fetched again, failing
+  // again, the page now another's.
+  await expect(page.locator('#status')).toHaveText('Cage · Esper was updated since this page opened: reload the page to make Cages.', { timeout: 15_000 });
   expect(await drawn(page)).toBe('0');
-  // And once the second wait (two seconds) has passed: fetched again, and come.
-  await page.waitForTimeout(2_200); await key(page, 'f');
+  // Those words promise no try again, and none comes by itself: past the second wait (two seconds), nothing fetched.
+  await page.waitForTimeout(2_500);
+  expect(seen, 'fetched again by itself after words that ask for a reload').toEqual(['cage-client.js', 'cage-client.js']);
+  // Looked at again: fetched again, and come.
+  await key(page, 'f');
   await expect.poll(() => drawn(page), { timeout: 120_000, message: 'the Cage drawn' }).toBe('1');
   await expect(page.locator('#status')).toHaveText('Cage · The cage helper made its form after all, and it takes part.');
   expect(seen).toEqual(['cage-client.js', 'cage-client.js', 'cage-client.js', 'cage.wasm']);
   expect(read, 'the page read afresh as each fetch failed').toBe(2);
   // (Never said as a page that could not start: src/index.html.in hears a file that could not load as the page opens.)
   expect((await said()).filter(line => /Unable to start|Something went wrong/.test(line))).toEqual([]);
+});
+
+// A click in the view while a Cage has no form yet, its code held back (a slow connection), with meshes drawn (Settings,
+// Troubleshooting; the Cage then keeps its frame, empty, as it does with Stats open, whose panel covers the middle of
+// this small view): each click said "Something went wrong" and picked nothing, on empty space or on the Ball beside it
+// (the final review of 22 December, finding walk 0; held in Node by scripts/sdf-guide.test.mjs).
+test.describe('with meshes drawn', () => {
+  test.use({ storageState: keepMeshes });
+  test('a click in the view while a Cage has no form yet picks as ever: empty space clears the selection, the Ball is picked, and nothing goes wrong', async ({ page }) => {
+    test.setTimeout(180_000);
+    let held = true;
+    await page.route('**/assets/cage-client-*.js', async route => { while (held) await new Promise(resolve => setTimeout(resolve, 100)); await route.continue(); });
+    await start(page);
+    await key(page, 'Control+a'); await key(page, 'Delete');
+    const rows = page.locator('#object-list button[data-object-id]'), selected = page.locator('#object-list button[data-object-id][aria-pressed="true"]');
+    await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+    const ball = (await rows.allTextContents()).at(-1);
+    await key(page, 'f');
+    const said = await lines(page);
+    // (No wait for the page to settle from here: it may wait for the Cage.)
+    await clickControl(page, '[data-add-cage="box"]');
+    await expect(cages(page)).toHaveCount(1); await expect(selected).toHaveCount(1);
+    const rect = await canvas(page).boundingBox();
+    await page.mouse.click(rect.x + rect.width * .1, rect.y + rect.height * .2);
+    await expect(selected, 'a click on empty space: nothing selected').toHaveCount(0);
+    await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await expect(selected, 'a click on the Ball: the Ball selected').toHaveText([ball]);
+    held = false;
+    await idle(page);
+    expect((await said()).filter(line => /Something went wrong/.test(line))).toEqual([]);
+  });
+});
+
+// Offline, the Cage's code cannot be fetched: said so, and tried again by itself at the end of each wait (1 s, 2 s, 4 s:
+// one redraw each), failing while the computer stays offline. When the network comes back the Cage tries again at once,
+// not at the end of the wait under way (8 s, from about 7 s after it was added), and is drawn (the final review of 22
+// December, walk finding 2).
+test('offline, a Cage says so and tries again, and when the network comes back it tries again at once and is drawn', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await start(page);
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  await context.setOffline(true);
+  const added = Date.now();
+  await clickControl(page, '[data-add-cage="box"]');
+  await expect(page.locator('#status')).toContainText('could not be fetched: this computer is offline');
+  // Through the waits of 1, 2 and 4 seconds, into the 8 seconds' wait.
+  await page.waitForTimeout(Math.max(0, added + 8_500 - Date.now()));
+  expect(await drawn(page)).toBe('0');
+  await context.setOffline(false);
+  const back = Date.now();
+  await expect.poll(() => drawn(page), { timeout: 120_000, message: 'the Cage drawn' }).toBe('1');
+  expect(Date.now() - back, 'drawn only at the end of the wait under way, not at once').toBeLessThan(5_000);
+  await expect(page.locator('#status')).toHaveText('Cage · The cage helper made its form after all, and it takes part.');
+});
+
+// A Cage in the helper's trouble deleted, or its addition undone, leaves its wait behind it: at the wait's end, or as the
+// network comes back, the page is drawn once, and the footer said "The cage helper made its form after all, and it takes
+// part." with no Cage on the page (the helper verifier of 22 December). Its words now stay, as they did before the Cage
+// tried again by itself (held in Node by scripts/cage-trouble.test.mjs).
+test('a Cage in the helper\'s trouble deleted, or its addition undone, is never said to have come', async ({ page }) => {
+  test.setTimeout(120_000);
+  let asked = 0;
+  await page.route('**/assets/cage-client-*.js', route => { asked++; return route.abort('connectionrefused'); });
+  await start(page);
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  const said = await lines(page), trouble = 'Cage · The Cage\'s code could not be fetched just now, so it takes no part until it tries again.';
+  const added = Date.now();
+  await clickControl(page, '[data-add-cage="box"]');
+  await expect(page.locator('#status')).toHaveText(trouble);
+  await key(page, 'Delete');
+  await expect(cages(page)).toHaveCount(0);
+  // Past the end of the wait under way as it was deleted (a second, or two once it had tried again). (Any word said later
+  // is still read below, with every other line said.)
+  await page.waitForTimeout(Math.max(0, added + 4_500 - Date.now()));
+  await expect(page.locator('#status')).toHaveText(trouble);
+  // Brought back by Undo, it tries again at once, and is in trouble again; its addition then undone, the network comes
+  // back during its next wait.
+  const before = { asked, lines: (await said()).length };
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => asked > before.asked && (await said()).slice(before.lines).includes(trouble), { message: 'tried again once brought back' }).toBe(true);
+  await page.keyboard.press('Control+z');
+  await expect(cages(page)).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(1_000);
+  await expect(page.locator('#status')).toHaveText(trouble);
+  expect((await said()).filter(line => /made its form after all/.test(line)), 'said to have come').toEqual([]);
 });
 
 test('Esper as one file carries Cages, with the SIMD build of the engine alone, and fetches nothing for them', async ({ page }) => {

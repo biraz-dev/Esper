@@ -487,7 +487,9 @@ test('the Detail list answers as a Cage\'s grid comes, as the page is told of it
 // one: not while a Cage is at Extra fine, whose next grid would grow it again (cage-requests.ts). And it hands
 // setCageGridMaker what puts back a level that could not be made. Run as main.ts wires it. Seen failing on a copy of
 // the merge of the lazy Cage code whose client was made without that third argument (where the tests before it, whose
-// stand-in read no arguments, pass), and on one that did not hand on the put back.
+// stand-in read no arguments, pass), and on one that did not hand on the put back. Since the final review of 22
+// December it is also told, fourth, whether any Cage is left to want a helper: with none, a helper grown too large is
+// let go with none started in its place (cage-requests.ts; seen failing before that change: three arguments).
 test('the cage helper\'s client, made as the Cage\'s code comes, is told whether a helper grown too large may be replaced', async () => {
   clearCageGrids();
   const box = cage('Cage 1'), state = { objects: [box] }, wired = {};
@@ -495,14 +497,19 @@ test('the cage helper\'s client, made as the Cage\'s code comes, is told whether
   assert.equal(wired.back, wired.putBack, 'what puts a level back not handed to setCageGridMaker');
   assert.equal(wired.clients.length, 0, 'the client made before a grid was asked for');
   await wired.maker.build(structuredClone(box.userData.cage), 0, { factor: 1 });
-  assert.deepEqual(wired.clients.map(({ specifier, given }) => [specifier, given.length]), [['./cage-client', 3]], 'the client made otherwise');
-  const fresh = wired.clients[0].given[2];
+  assert.deepEqual(wired.clients.map(({ specifier, given }) => [specifier, given.length]), [['./cage-client', 4]], 'the client made otherwise');
+  const fresh = wired.clients[0].given[2], wanted = wired.clients[0].given[3];
   assert.equal(typeof fresh, 'function', 'not told whether a helper grown too large may be replaced');
   assert.equal(fresh(), true, 'no fresh helper with no Cage at Extra fine');
   setCageDetail(state.objects[0], 'extra-fine');
   assert.equal(fresh(), false, 'a fresh helper while a Cage is at Extra fine');
   setCageDetail(state.objects[0], 'fine');
   assert.equal(fresh(), true, 'no fresh helper with the Cage at Fine');
+  assert.equal(typeof wanted, 'function', 'not told whether any Cage is left');
+  assert.equal(wanted(), true, 'no Cage left, with one in the scene');
+  const all = state.objects.splice(0);
+  assert.equal(wanted(), false, 'a Cage left, with none in the scene');
+  state.objects.push(...all);
 });
 
 test('Bake SDF holds a Cage\'s grid step at its scale, and lowers the bake for it by name where the form is too large', async () => {

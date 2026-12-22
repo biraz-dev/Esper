@@ -71,14 +71,29 @@ export async function cageBuildBytes(url: string, fetcher: (url: string) => Prom
   return new Uint8Array(await response.arrayBuffer());
 }
 
+/** The build of the cage engine a helper starts from, its bytes: the SIMD one, or the plain one. */
+export type CageEngineBuild = { simd: Uint8Array<ArrayBuffer> } | { plain: Uint8Array<ArrayBuffer> };
 /** The builds the cage helper starts the engine from (cage-build.ts createCageBuilder): the SIMD one where this browser
  * takes it, as the lab does, else the plain one. Esper as one file has no plain one (`plain` empty): CAGE_NO_SIMD. */
 export async function cageEngineBuilds(request: { simd: string; plain: string }, bytes: (url: string) => Promise<Uint8Array<ArrayBuffer>> = url => cageBuildBytes(url),
-  validate: (build: Uint8Array<ArrayBuffer>) => boolean = build => WebAssembly.validate(build)): Promise<{ simd: Uint8Array<ArrayBuffer> } | { plain: Uint8Array<ArrayBuffer> }> {
+  validate: (build: Uint8Array<ArrayBuffer>) => boolean = build => WebAssembly.validate(build)): Promise<CageEngineBuild> {
   const simd = await bytes(request.simd);
   if (validate(simd)) return { simd };
   if (!request.plain) throw new Error(CAGE_NO_SIMD);
   return { plain: await bytes(request.plain) };
+}
+
+/** A cage helper's engine as it starts (cage-worker.ts, on the page's 'init'), made by `make` from a build: the one the
+ * page hands it (`init.engine`), or else the one fetched (`builds`), which is handed to `keep` once its engine has started,
+ * to be sent to the page. The page keeps it and hands it to every helper it starts later (cage-requests.ts), which so
+ * needs no network: a fresh helper put in the place of one grown too large fetched the build again in the middle of a
+ * session, and where the network was down just then the Cage took no part (the final review of 22 December). */
+export async function cageHelperEngine<T>(init: { simd: string; plain: string; engine?: CageEngineBuild }, make: (build: CageEngineBuild) => Promise<T>,
+  keep: (build: CageEngineBuild) => void, builds: (request: { simd: string; plain: string }) => Promise<CageEngineBuild> = request => cageEngineBuilds(request)): Promise<T> {
+  if (init.engine) return make(init.engine);
+  const build = await builds(init), made = await make(build);
+  keep(build);
+  return made;
 }
 
 /** Said where a Cage's form came after the helper's trouble was said, in place of those words if they still show. */
@@ -90,19 +105,26 @@ export const CAGE_CAME = 'Cage · The cage helper made its form after all, and i
  * (its newest pose's not made). Each failure is said (cageTroubleSaid). Once a form is made and no Cage is in
  * that trouble any more, the helper's trouble said takes those words back if they still show: a reload asked for, or a
  * try again promised, is no longer wanted (the code fetched after all, the page reached again). Not while another Cage
- * still has none for that trouble, and not by a drag's preview (`preview`), which is no form made: the words spoke of a
- * Cage with no form (the review of track P, 21 December: another Cage's form, or a preview, took them back). A refusal
- * is for good, and another line said meanwhile is the page's own: neither is touched. */
+ * still has none for that trouble, and not by a drag's preview (`preview`), nor where nothing came (`nothingCame`: the
+ * page only drawn again, so that its Cages look again, cage-volumes.ts lookAgain), which are no form made: the words
+ * spoke of a Cage with no form (the review of track P, 21 December: another Cage's form, or a preview, took them back;
+ * the helper verifier of 22 December: the wait's end of a Cage in that trouble, deleted, did). A refusal is for good,
+ * and another line said meanwhile is the page's own: neither is touched. */
 export function cageTeller(say: (line: string) => void, showing: () => string, troubled: () => boolean = () => false,
-  drawn: () => boolean = () => false): (failure?: string, again?: boolean, preview?: boolean) => void {
+  drawn: () => boolean = () => false): (failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean) => void {
   let trouble = '';
-  return (failure, again, preview) => {
+  return (failure, again, preview, nothingCame) => {
     if (failure) { const line = cageTroubleSaid(failure, !!again, !!again && drawn()); trouble = again ? line : ''; say(line); return; }
-    if (preview || !trouble || troubled()) return;
+    if (preview || nothingCame || !trouble || troubled()) return;
     if (showing() === trouble) say(CAGE_CAME);
     trouble = '';
   };
 }
+
+/** Whether a Cage whose form did not come for `failure`, the helper's trouble, is promised a try again (cageTroubleSaid),
+ * and so tries again by itself at the end of its wait (cage-volumes.ts): not where only a reload mends it (CAGE_RELOAD),
+ * nor another browser (CAGE_NO_SIMD). */
+export const cageTriesAgain = (failure: string): boolean => failure !== CAGE_RELOAD && failure !== CAGE_NO_SIMD;
 
 /** What the page says as a Cage's form does not come (cage-volumes.ts setCageGridMaker's `onChange`): `failure`, why, and
  * `again`, whether it is the cage helper's trouble, asked again after a wait, or the cage's own, refused for good. Where
@@ -114,6 +136,6 @@ export function cageTroubleSaid(failure: string, again: boolean, drawn = false):
   if (!again) return `Cage · Its form could not be made, so it takes no part: ${failure}`;
   const until = `${drawn ? 'stays as drawn' : 'takes no part'} until it tries again`;
   if (failure === CAGE_CODE_UNREACHED || failure === CAGE_ENGINE_UNREACHED) return `Cage · ${failure}, so it ${until}.`;
-  return failure === CAGE_RELOAD || failure === CAGE_NO_SIMD ? `Cage · ${failure}`
+  return !cageTriesAgain(failure) ? `Cage · ${failure}`
     : `Cage · The cage helper could not make its ${drawn ? 'newest ' : ''}form just now, so it ${until}: ${failure}`;
 }
