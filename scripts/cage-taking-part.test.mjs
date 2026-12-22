@@ -581,16 +581,24 @@ test('a bake of one piece of a sliced Cage waits for the other piece still being
     ['never', { hidden: true }, 'Bake SDF · Cage 1 · baked · ', 'Bake SDF · Cage 1 · hollow · '],
   ];
   const wrong = [];
+  // (Each bake raced against a minute, to catch a wait that never ends. Not three seconds: the Hollower's bakes take
+  // about 5 s here, and a runner can be 2.5 times slower; a three-second race passed only because, once the other
+  // piece had come, the bake ran to its end without letting a timer run, and one step that did made it say 'still
+  // waiting' of a bake that was not (the final review of 22 December). The timer is cleared once the bake ends.)
+  const unlessStuck = bake => {
+    let timer;
+    return Promise.race([bake, new Promise(resolve => { timer = setTimeout(resolve, 60_000, 'still waiting'); })]).finally(() => clearTimeout(timer));
+  };
   for (const [how, where, command, hollower] of scenes) {
     const name = `the other piece ${how}${where.x ? `, ${where.x} mm off` : ''}${where.hidden ? ', hidden by its eye' : ''}`;
     {
       const { objects, c } = await sliced(how, where);
-      const line = await Promise.race([bakery(objects).command([c]), later(3000).then(() => 'still waiting')]);
+      const line = await unlessStuck(bakery(objects).command([c]));
       if (!line.startsWith(command)) wrong.push(`Bake SDF, ${name}: ${line}`);
     }
     {
       const { objects, c } = await sliced(how, where);
-      const line = await Promise.race([bakery(objects).bake([c], { wall: 3 }).then(done => done.line, error => `refused: ${error.message}`), later(3000).then(() => 'still waiting')]);
+      const line = await unlessStuck(bakery(objects).bake([c], { wall: 3 }).then(done => done.line, error => `refused: ${error.message}`));
       if (!line.startsWith(hollower)) wrong.push(`the Hollower's Bake SDF, ${name}: ${line}`);
     }
   }
