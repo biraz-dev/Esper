@@ -83,25 +83,46 @@ test('each scene takes a level the page allows it, at random among those it allo
   assert.equal(levelFor(1, all, 'fine').level.id, 'fine');
 });
 
-// The planted fault: the stored grid made 1% small about its middle, its step with it, nothing else.
-// Seen failing: on a fault that shrinks the grid about nothing (its first node times 0.99: the middle moves), and on
-// one that leaves the step the export takes as it was.
-test('the planted fault makes a Cage\'s grid 1% small about its own middle', () => {
+// The planted fault: the stored grid made 1% small, its step with it, nothing else (the Cage's own surface, the
+// yardstick, and its box left as they were), about a point near the form's middle chosen so that every node keeps its
+// place in whole steps from the Cage's origin. A Cage alone is exported in its own frame (volume.ts, a lone volume
+// moved rigidly), on a lattice its grid's nodes lie on; a plant that moves them off it adds the export's sampling
+// between nodes to the plant. Made 1% small about the grid's middle, as it was, scene 185 (Pinched curl, spike, at
+// Balanced) came out 0.78% smaller where its grid was 2.97% smaller, 239 1.64% and 267 2.37% (so 185 was "not
+// found"). About the Cage's origin, every node keeps its place, but a form far from the origin moves: scene 143's, a
+// speck 0.03 mm long 9 mm from it, went 0.09 mm, off its surface's box, and nothing was exported. About a whole
+// multiple of 99 steps from the origin (99 = 0.99 / 0.01), nearest the middle of the form's box, every node keeps its
+// place and the form moves at most half a step: all seven of those scenes 2.97% smaller (measured).
+// Seen failing: on the plant as it was (about the grid's middle: its first nodes 0.32, 0.04 and 5.1 steps off their
+// places), on one about the Cage's origin (the form 5.1 steps off its place), on one that shrinks the step and leaves
+// the first node where it was, and on one that leaves the step the export takes as it was.
+test('the planted fault makes a Cage\'s grid 1% small near its own place, every node kept on its lattice', () => {
   const grid = new Uint8Array(160), view = new DataView(grid.buffer);
   [40, 50, 60].forEach((nodes, axis) => view.setInt32(8 + 4 * axis, nodes, true));
   [3, -7, 120].forEach((first, axis) => view.setFloat64(32 + 8 * axis, first, true));
   view.setFloat64(56, .25, true);
-  const built = { grid, voxel: .25, triangles: new Float32Array(9) }, small = plantedSmall(built);
+  const box = [2.5, -6.25, 121, 9.5, 4.5, 133.5];
+  const built = { grid, voxel: .25, triangles: new Float32Array(9), bounds: box.slice() }, small = plantedSmall(built);
   const read = bytes => {
     const at = new DataView(bytes.buffer, bytes.byteOffset), step = at.getFloat64(56, true);
-    return [0, 1, 2].map(axis => { const first = at.getFloat64(32 + 8 * axis, true), nodes = at.getInt32(8 + 4 * axis, true); return { first, middle: first + (nodes - 1) * step / 2, span: (nodes - 1) * step }; });
+    return [0, 1, 2].map(axis => { const first = at.getFloat64(32 + 8 * axis, true), nodes = at.getInt32(8 + 4 * axis, true); return { first, step, place: first / step, span: (nodes - 1) * step, nodes }; });
   };
   const before = read(grid), after = read(small.grid);
-  const off = before.map((axis, i) => Math.max(Math.abs(after[i].middle - axis.middle), Math.abs(after[i].span / axis.span - .99)));
-  assert.ok(Math.max(...off) < 1e-12, `the grid is not 1% small about its middle: ${off}`);
+  const span = before.map((axis, i) => Math.abs(after[i].span / axis.span - .99));
+  assert.ok(Math.max(...span) < 1e-12, `the grid is not 1% small: ${span}`);
+  const off = before.map((axis, i) => { const moved = after[i].place - axis.place; return Math.abs(moved - Math.round(moved)); });
+  assert.ok(Math.max(...off) < 1e-9, `a node is off the lattice, by ${off} of a step`);
+  // Where the middle of the form's box goes: x to c + (x - c) * 0.99, about the point c the plant took.
+  const went = before.map((axis, i) => {
+    const centre = (after[i].first - .99 * axis.first) / (1 - .99), middle = (box[i] + box[i + 3]) / 2;
+    return Math.abs((1 - .99) * (centre - middle)) / axis.step;
+  });
+  assert.ok(Math.max(...went) <= .5 + 1e-9, `the form moved ${went} steps off its place`);
+  assert.deepEqual(after.map(axis => axis.nodes), [40, 50, 60]);
   assert.equal(small.voxel, .25 * .99);
   assert.equal(new DataView(grid.buffer).getFloat64(56, true), .25, 'the Cage\'s own grid is left as it was');
   assert.equal(small.triangles, built.triangles);
+  assert.deepEqual(small.bounds, box, 'its box left as it was');
 });
 
 // Drawn sound (CAGE_SEARCH_FOLD=sound): every scene's cage is one of the nine sound as saved (not the Needle or the

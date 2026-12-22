@@ -20,11 +20,13 @@
 // does not print; and each scene's export is held by volume to the same scene's with its To SDF mesh, a yardstick
 // that converts a thin form up to 5% small, and that a Field bends from the same surface (the export bends the Cage's
 // surface and converts it again, not reading its grid): each volume apart says which yardstick it was held to.
-// CAGE_SEARCH_PLANT=small makes every Cage's grid 1% small, and exports each Cage alone first unplanted, then planted:
-// the plant is found where it made the Cage alone more than the tolerance smaller beside its own surface, which every
-// scene should show. The coarsening of the Cage alone (how much coarser than its grid the mesher took it, and whether
-// for memory or for the mesher's cells) is held to the Inspector's note for its level, reckoned for the Cage alone
-// (about so many samples across; none where there is no note); a scene's own coarsening is said, not held to it.
+// CAGE_SEARCH_PLANT=small makes every Cage's grid 1% small where it stands, its nodes kept on the lattice a Cage alone
+// is exported on (cage-search-kit.mjs plantedSmall), and exports each Cage alone first unplanted, then planted: the
+// plant is found where it made the Cage alone more than the tolerance smaller beside its own surface, which every
+// scene whose Cage alone exports should show. The coarsening of the Cage alone (how much coarser than its grid the
+// mesher took it, and whether for memory or for the mesher's cells) is held to the Inspector's note for its level,
+// reckoned for the Cage alone (about so many samples across; none where there is no note); a scene's own coarsening
+// is said, not held to it.
 // Shapes fold in the order of their ids, which three.js draws from Math.random: each scene's are drawn from its own
 // number, the same in every run (scripts/cage-search-kit.mjs idsOf), and a scene that fails the print check is made
 // again with CAGE_SEARCH_DRAWS sets of ids in all (4 unset; 1 for none again), and how many of them fail is said.

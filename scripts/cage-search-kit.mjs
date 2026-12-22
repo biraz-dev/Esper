@@ -177,16 +177,20 @@ export function levelFor(seed, sizes, held) {
   return { allowed, level: allowed[Math.floor(rng(seed * 101 + 7)() * allowed.length)] };
 }
 
-/** `built` (a Cage's grid as cage-build.ts makes it) with its grid made `by` times its size about its middle, in the
- * stored grid's own head (rust/src/volume.rs Grid::read: nodes along each axis at bytes 8 to 20, the first node at 32
- * to 56, the step at 56), and the step it is exported at with it; its surface left as it was. The search's planted
- * fault: every scene should find it. */
+/** `built` (a Cage's grid as cage-build.ts makes it) with its grid made `by` times its size, in the stored grid's own
+ * head (rust/src/volume.rs Grid::read: nodes along each axis at bytes 8 to 20, the first node at 32 to 56, the step at
+ * 56), and the step it is exported at with it; its surface and its box left as they were. The search's planted fault:
+ * every scene should find it. It shrinks about the point nearest the middle of the form's box that lies a whole
+ * multiple of by / (1 - by) steps (99) from the Cage's origin: there every node keeps its place in whole steps from
+ * the origin, on the lattice a Cage alone is exported on (in its own frame), so the export shrinks as the grid does,
+ * and the form moves at most half a step. (About the grid's middle, the export's sampling between nodes hid most of
+ * the plant in coarse scenes, scene 185 0.78% for 2.97%; about the origin, a form far from it left its box.) */
 export function plantedSmall(built, by = .99) {
   const grid = built.grid.slice(), view = new DataView(grid.buffer, grid.byteOffset, grid.byteLength);
-  const voxel = view.getFloat64(56, true);
+  const voxel = view.getFloat64(56, true), apart = voxel * by / (1 - by);
   for (let axis = 0; axis < 3; axis++) {
-    const nodes = view.getInt32(8 + 4 * axis, true), first = view.getFloat64(32 + 8 * axis, true), middle = first + (nodes - 1) * voxel / 2;
-    view.setFloat64(32 + 8 * axis, middle - (middle - first) * by, true);
+    const first = view.getFloat64(32 + 8 * axis, true), centre = Math.round((built.bounds[axis] + built.bounds[axis + 3]) / 2 / apart) * apart;
+    view.setFloat64(32 + 8 * axis, centre + (first - centre) * by, true);
   }
   view.setFloat64(56, voxel * by, true);
   return { ...built, grid, voxel: built.voxel * by };
