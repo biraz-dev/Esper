@@ -588,3 +588,87 @@ test('a helper grown past 256 MiB is not put away during a drag, nor in front of
   time.quiet();
   assert.deepEqual([started[0].stopped, started.length], [true, 2]);
 });
+
+// A Detail change or a deletion that leaves no Cage at Extra fine may ask the helper for nothing (the grids wanted are
+// kept), so no settle comes to begin the quiet moment, and the helper stayed grown past 256 MiB for the session (the
+// final review of 22 December, loading finding 0). The page now asks for the same check then (cage-volumes.ts
+// cagesChanged: from the Inspector's Detail, cageDetailChanged, and from every change of the scene's objects, main.ts:
+// a deletion, Undo and Redo, an opened project or a new scene), with the same guards: at a quiet moment, nothing being
+// made or waiting, the wait called off by anything asked meanwhile. Where no Cage is left, the helper is put away and
+// none started, until a Cage asks for a grid again, which starts one as the first did. Wired as the page wires it, the
+// page's Cages read by the two tests main.ts gives (cage-client.ts). Seen failing before the change: the grown helper
+// kept after the Detail change, the first step to fail. And on wrong cures, each failing here: the check made at once,
+// not at a quiet moment; the wait not called off by a drag's pose asked meanwhile (put away in the middle of the drag);
+// a fresh helper started with no Cage left; the check asked for after a deletion but not after a Detail change.
+test('a helper grown past 256 MiB is let go at a quiet moment once a Detail change or a deletion leaves no Cage at Extra fine, and with no Cage left none is started until one asks', async () => {
+  const { cagesChanged } = await load('cage-volumes');
+  clearCageGrids();
+  const { started, start, answer } = helpers(), time = clock(), big = CAGE_HELPER_FRESH_AFTER + 1;
+  const one = cage(), two = cage('curl'), objects = [one, two];
+  const fresh = () => !objects.some(object => cageDetailOf(object).id === 'extra-fine'), wanted = () => objects.length > 0;
+  setCageGridMaker(createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' }, fresh, time.later, wanted));
+  const asked = helper => helper.sent.filter(message => message.type === 'build').length;
+  try {
+    // Both at Balanced, then the first at Extra fine: each grid made, the helper growing past 256 MiB with the last.
+    for (const mesh of objects) { cageShown(mesh); answer(started[0]); await settled(); }
+    setCageDetail(one, 'extra-fine'); cageDetailChanged(one, 'balanced'); cageShown(one);
+    // (A grid asked for calls off any wait for a quiet moment under way.)
+    assert.ok(time.waits.every(wait => wait.off), 'a wait left standing with a grid asked for');
+    answer(started[0], big); await settled();
+    time.quiet();
+    assert.deepEqual([started.length, started[0].stopped], [1, false], 'put away with a Cage at Extra fine');
+    // Back to Balanced, whose grid is kept: nothing asked of the helper, and at the quiet moment after, it is let go and a
+    // fresh one started at once.
+    setCageDetail(one, 'balanced'); cageDetailChanged(one, 'extra-fine');
+    assert.ok(cageShown(one)); assert.equal(asked(started[0]), 3);
+    assert.equal(started[0].stopped, false, 'put away at once, not at a quiet moment');
+    time.quiet();
+    assert.deepEqual([started[0].stopped, started.length, started[1]?.sent[0].type], [true, 2, 'init'], 'kept after the Detail change');
+    // The second at Extra fine: the fresh helper grows, and is kept at the quiet moment after. The page's Cages told of a
+    // change (main.ts, cagesChanged) while a grid is on its way, or just before one is asked for: nothing done.
+    setCageDetail(two, 'extra-fine'); cageDetailChanged(two, 'balanced'); cageShown(two);
+    cagesChanged(); time.quiet();
+    assert.equal(started[1].stopped, false, 'put away with a grid on its way');
+    answer(started[1], big); await settled();
+    time.quiet();
+    assert.equal(started[1].stopped, false, 'put away with a Cage at Extra fine');
+    // The second Cage deleted, after its grid's quiet moment: let go at the quiet moment after the deletion.
+    objects.splice(objects.indexOf(two), 1); cagesChanged();
+    assert.equal(started[1].stopped, false, 'put away at once');
+    time.quiet();
+    assert.deepEqual([started[1].stopped, started.length], [true, 3], 'kept after the deletion');
+    // The last Cage deleted, its helper grown (by a new pose at Extra fine): let go, and none started in its place.
+    moved(one, .1); setCageDetail(one, 'extra-fine'); cageDetailChanged(one, 'balanced'); cageShown(one); answer(started[2], big); await settled();
+    assert.equal(asked(started[2]), 1);
+    objects.length = 0; cagesChanged();
+    time.quiet();
+    assert.deepEqual([started[2].stopped, started.length], [true, 3], 'a helper left, or started, with no Cage');
+    // A Cage added: it starts one, as the first did.
+    const three = cage('handle'); objects.push(three);
+    cageShown(three);
+    assert.deepEqual([started.length, started[3].sent.map(message => message.type)], [4, ['init', 'build']]);
+    answer(started[3]); await settled();
+    assert.ok(cageShown(three));
+  } finally { setCageGridMaker(undefined); }
+  // A drag begun after such a change: its pose calls off the wait, and no quiet moment begins with a pose (cage-requests.ts
+  // CAGE_HELPER_QUIET_MS), so the helper is not put away in the middle of the drag; once it is let go, it is.
+  {
+    const { started, start, answer } = helpers(), time = clock(), model = cageForm('box');
+    let allowed = false;
+    const requests = createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' }, () => allowed, time.later, () => true);
+    const grown = requests.build(model); answer(started[0], big); await grown; time.quiet();
+    allowed = true; requests.tidy();
+    const pose = requests.build(model, .01, { factor: 1, owner: 'A' }); answer(started[0], big); await pose;
+    time.quiet();
+    assert.equal(started.length, 1, 'put away in the middle of a drag');
+    const letGo = requests.build(model, 0, { factor: 1, owner: 'A' }); answer(started[0], big); await letGo;
+    time.quiet();
+    assert.deepEqual([started[0].stopped, started.length], [true, 2]);
+  }
+  // (main.ts gives the helper both tests, and tells the page's Cages of every change of its objects, Undo and Redo of a
+  // Detail chosen among them: each comes through updateObjectCount.)
+  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+  assert.match(main, /createCageClient\(bytes, undefined,\s*\(\) => !objects\.some\(object => isCage\(object\) && cageDetailOf\(object\)\.id === finest\), \(\) => objects\.some\(object => isCage\(object\)\)\)/);
+  assert.match(main, /function updateObjectCount\(\) \{\n(?:\s*\/\/[^\n]*\n)*\s*cagesChanged\(\);/);
+  assert.match(main, /function restoreScene\([^]*?\n    updateObjectCount\(\);[^]*?\n  \}\n/);
+});

@@ -60,8 +60,9 @@ import { CAGE_DETAIL_UNNAMED, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailOfFac
  * all (a level chosen in the Inspector), where otherwise a level past the limits, or one that fails, gives way to the
  * finest below that fits; `owner`, the Cage asking, whose settle not yet begun gives way to a newer pose of it. */
 export type CageAsk = { factor: number; exact?: boolean; owner?: string };
-/** What makes Cages' grids: the cage helper on the page (cage-client.ts), the helper's own work in tests. */
-export type CageGridMaker = { build(model: CageModel, pixel?: number, ask?: CageAsk): Promise<CageBuilt> | CageBuilt };
+/** What makes Cages' grids: the cage helper on the page (cage-client.ts), the helper's own work in tests. `tidy`: the
+ * page's Cages have changed (cagesChanged), where the maker keeps something for them (cage-requests.ts). */
+export type CageGridMaker = { build(model: CageModel, pixel?: number, ask?: CageAsk): Promise<CageBuilt> | CageBuilt; tidy?(): void };
 /** A Cage's grid as it is drawn, meshed and exported, and the key it is kept under (its record's and its level's). */
 export type CageShown = { key: string; built: CageBuilt };
 /** `used`: when it was last asked for, by a count (the least recently used make way first). */
@@ -145,8 +146,15 @@ export function lazyCageGridMaker(load: () => Promise<CageGridMaker>, words: (er
       const said = await Promise.resolve().then(() => words(error)).catch(() => reason(error));
       made = undefined; throw cageHelperTrouble(said);
     })).then(maker => maker.build(...asked)),
+    // (Only where the code has come, or is coming: it is never fetched for this.)
+    tidy: () => { made?.then(maker => maker.tidy?.(), () => {}); },
   };
 }
+/** The page's Cages have changed: a Detail chosen (cageDetailChanged), a Cage deleted, or the scene's objects made anew
+ * by Undo, Redo, an opened project or a new scene (main.ts). The cage helper, grown too large, is let go at the next
+ * quiet moment where no Cage is at Extra fine (none started in its place where no Cage is left): such a change may ask
+ * it for nothing, the grids wanted being kept, so no settle would come to begin that moment (cage-requests.ts). */
+export function cagesChanged() { maker?.tidy?.(); }
 /** The first wait before a Cage whose helper was in trouble asks again, and the longest, in milliseconds. */
 const FIRST_WAIT = 1000, LONGEST_WAIT = 60_000;
 /** For each key whose grid did not come for the helper's trouble: when it may be asked for again, and the wait. */
@@ -281,6 +289,7 @@ const changing = new WeakMap<Mesh, { from: CageDetailId; to: CageDetailId; token
 export function cageDetailChanged(mesh: Mesh, from: CageDetailId, token?: unknown) {
   const to = levelOf(mesh).id;
   if (to === from) changing.delete(mesh); else changing.set(mesh, { from, to, token });
+  cagesChanged();
 }
 
 /** A drag of a Cage's points under way: the size of a pixel at its form (the lab's units) its previews are made

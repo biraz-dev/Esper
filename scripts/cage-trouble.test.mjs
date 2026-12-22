@@ -158,6 +158,69 @@ test('a helper in trouble is put away, its grids refused as its trouble, and the
   assert.equal((await fifth).voxel, 1);
 });
 
+// A helper that could not be started (`new Worker` refused, as where the browser takes neither the helper's Blob URL nor
+// its data: URL), or not be written to, is the helper's trouble too: every grid it owed refused as that trouble, asked
+// for again after the wait, and the next grid asked for tries to start another. Seen failing before the change, with
+// the loading verifier's stand-in whose first start throws (the final review of 22 December, loading finding 3): the
+// first grid refused with the bare error, as the cage's fault, kept for good; the grid left marked as being made, so
+// every grid asked for after it waited behind it for ever, an export too. And on wrong cures, each failing here: the
+// grid marked as being made only once it was sent (the first refused as the cage's fault, for good); the error caught
+// and the grid refused as the helper's trouble, but still marked as being made (the rest wait for ever); the grid
+// refused, those waiting behind it left waiting (never answered).
+test('a helper that could not be started is the helper\'s trouble: what it owed is refused as such and asked again after the wait, and the next grid starts another', async () => {
+  let starts = 0;
+  const helpers = [], throwing = new Set([1]), unwritable = new Set();
+  const start = () => {
+    if (throwing.has(++starts)) throw new Error('A worker could not be made just then.');
+    const helper = { sent: [], stopped: false, postMessage(message) {
+      if (unwritable.has(helper)) throw new Error('The cage helper could not be written to.');
+      helper.sent.push(message);
+    }, terminate() { helper.stopped = true; } };
+    helpers.push(helper); return helper;
+  };
+  const answer = helper => helper.onmessage({ data: { id: helper.sent.at(-1).id, type: 'built', built: built() } });
+  const outcome = promise => Promise.race([promise.then(() => 'made', error => isTrouble(error) ? `trouble: ${error.message}` : `refused: ${error.message}`),
+    new Promise(resolve => setTimeout(() => resolve('never answered'), 200))]);
+  const requests = createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' });
+  const model = cageForm('box');
+  // The first start throws; the grid asked for next starts a helper, and the one after it waits its turn.
+  const first = requests.build(model), second = requests.build(model), third = requests.build(model, .01);
+  assert.equal(await outcome(first), 'trouble: A worker could not be made just then.');
+  assert.deepEqual([starts, helpers.length], [2, 1]);
+  answer(helpers[0]); await settled(); answer(helpers[0]);
+  assert.deepEqual([await outcome(second), await outcome(third)], ['made', 'made']);
+  // A helper that can no longer be written to, two grids waiting behind the one it is making: as it answers, the next
+  // cannot be sent, and it is put away, both grids refused as its trouble.
+  const fourth = requests.build(model), fifth = requests.build(model), sixth = requests.build(model);
+  unwritable.add(helpers[0]); answer(helpers[0]);
+  assert.deepEqual([await outcome(fourth), await outcome(fifth), await outcome(sixth)],
+    ['made', 'trouble: The cage helper could not be written to.', 'trouble: The cage helper could not be written to.']);
+  assert.equal(helpers[0].stopped, true, 'the helper that could not be written to stays');
+  const seventh = requests.build(model);
+  assert.equal(helpers.length, 2, 'the next grid starts no other helper');
+  answer(helpers[1]);
+  assert.equal(await outcome(seventh), 'made');
+  // On the page: the first Cage, its helper not started, is in the helper's trouble, said so, and asked for again after
+  // the wait, when it is made; a second Cage and an export of it are answered meanwhile, not held behind it.
+  await withClock(async clock => {
+    clearCageGrids();
+    starts = 0; helpers.length = 0; throwing.clear(); throwing.add(1);
+    const told = [];
+    setCageGridMaker(createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' }), (failure, again) => told.push([failure ?? 'came', again]));
+    const one = cage('box', 'Cage 1'), two = cage('curl', 'Cage 2');
+    try {
+      cageShown(one); await settled();
+      assert.deepEqual(told, [['A worker could not be made just then.', true]], 'said as the helper\'s trouble');
+      cageShown(two); await settled(); answer(helpers[0]); await settled();
+      assert.ok(cageShown(two), 'the second Cage made');
+      const exported = cagesSettled([two]);
+      assert.deepEqual(await exported, []);
+      clock.now += 1001; cageShown(one); await settled(); answer(helpers[0]); await settled();
+      assert.ok(cageShown(one), 'the first Cage made after the wait');
+    } finally { setCageGridMaker(undefined); }
+  });
+});
+
 test('the Cages\' grids kept on the page that no Cage shows come to 256 MiB at most, those used longest ago making way', async () => {
   // (docs/cage-in-esper.md, section 4: "those no Cage shows up to 256 MiB", 128 MiB in stage 1, raised as the plan's
   // fallback once an Undo through ten drags at Extra fine found the grids of its last steps made way for:

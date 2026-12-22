@@ -168,6 +168,35 @@ test('where the Cage\'s code could not be fetched, the page says so and tries ag
   expect((await said()).filter(line => /Unable to start|Something went wrong/.test(line))).toEqual([]);
 });
 
+// A click in the view while a Cage has no form yet, its code held back (a slow connection), with Stats open (the Cage
+// then keeps its frame, empty, as it does with meshes drawn): each click said "Something went wrong" and picked nothing,
+// on empty space or on the Ball beside it (the final review of 22 December, finding walk 0; held in Node by
+// scripts/sdf-guide.test.mjs).
+test('a click in the view while a Cage has no form yet picks as ever: empty space clears the selection, the Ball is picked, and nothing goes wrong', async ({ page }) => {
+  test.setTimeout(180_000);
+  let held = true;
+  await page.route('**/assets/cage-client-*.js', async route => { while (held) await new Promise(resolve => setTimeout(resolve, 100)); await route.continue(); });
+  await start(page);
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  await clickControl(page, '#hud-toggle'); await closeWorkspaceSheets(page);
+  const rows = page.locator('#object-list button[data-object-id]'), selected = page.locator('#object-list button[data-object-id][aria-pressed="true"]');
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+  const ball = (await rows.allTextContents()).at(-1);
+  await key(page, 'f');
+  const said = await lines(page);
+  // (No wait for the page to settle from here: it waits for the Cage.)
+  await clickControl(page, '[data-add-cage="box"]');
+  await expect(cages(page)).toHaveCount(1); await expect(selected).toHaveCount(1);
+  const rect = await canvas(page).boundingBox();
+  await page.mouse.click(rect.x + rect.width * .1, rect.y + rect.height * .2);
+  await expect(selected, 'a click on empty space: nothing selected').toHaveCount(0);
+  await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  await expect(selected, 'a click on the Ball: the Ball selected').toHaveText([ball]);
+  held = false;
+  await idle(page);
+  expect((await said()).filter(line => /Something went wrong/.test(line))).toEqual([]);
+});
+
 test('Esper as one file carries Cages, with the SIMD build of the engine alone, and fetches nothing for them', async ({ page }) => {
   test.setTimeout(180_000);
   const assets = [];

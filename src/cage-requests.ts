@@ -1,6 +1,7 @@
 import type { CageBuilt } from './cage-build';
+import type { CageEngineBuild } from './cage-fetch';
 import type { CageModel } from './cage-module';
-import type { CageReply, CageRequest } from './cage-worker';
+import type { CageHelperSaid, CageRequest } from './cage-worker';
 import { cageHelperGone, cageHelperTrouble, cageOvertaken, type CageAsk } from './cage-volumes';
 
 /** The most bytes the helper's two heaps (the cage engine's and Esper's geometry module's) may hold, while no Cage asks
@@ -24,13 +25,22 @@ export const CAGE_HELPER_QUIET_MS = 5000;
  * for (cageOvertaken): a drag begun just after letting go waits for no more than the grid being made. Where the
  * helper's heaps have grown past CAGE_HELPER_FRESH_AFTER and `fresh` allows it (no Cage at Extra fine, whose next
  * grid would grow them again), the helper is put away at a quiet moment, once nothing has been asked of it for
- * CAGE_HELPER_QUIET_MS after a settle, and a fresh one started. (`later`: the page's timer, a stand-in in tests.)
+ * CAGE_HELPER_QUIET_MS after a settle, or after the page's Cages have changed (`tidy`: a Detail changed, a Cage deleted,
+ * which may ask for nothing), and a fresh one started; or none, where `wanted` says no Cage is left, until a grid is
+ * asked for again. (`later`: the page's timer, a stand-in in tests.)
+ *
+ * The first helper to fetch the engine's build sends it here once its engine has started, and every helper started
+ * after is handed it (cage-fetch.ts cageHelperEngine), needing no network. A helper that could not be started, or
+ * written to, is in trouble as one that stopped.
  */
 export function createCageRequests(geometry: Uint8Array, start: () => Worker, builds: { simd: string; plain: string },
   fresh: () => boolean = () => false,
-  later: (run: () => void, ms: number) => () => void = (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); }) {
+  later: (run: () => void, ms: number) => () => void = (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); },
+  wanted: () => boolean = () => true) {
   type Job = { request: Extract<CageRequest, { type: 'build' }>; owner?: string; resolve: (built: CageBuilt) => void; reject: (error: Error) => void };
   let worker: Worker | null = null, serial = 0, running: Job | null = null, heap = 0;
+  /** The engine's build the first helper to fetch it sent, its engine started: handed to every helper started after. */
+  let engine: CageEngineBuild | undefined;
   /** Calls off the wait for a quiet moment, where one is under way. */
   let calm: (() => void) | undefined;
   const stir = () => { calm?.(); calm = undefined; };
@@ -45,7 +55,8 @@ export function createCageRequests(geometry: Uint8Array, start: () => Worker, bu
   function started(): Worker {
     if (worker) return worker;
     const made = worker = start();
-    made.onmessage = ({ data }: MessageEvent<CageReply>) => {
+    made.onmessage = ({ data }: MessageEvent<CageHelperSaid>) => {
+      if (data.type === 'engine') { engine ??= data.engine; return; }
       if (data.type === 'error' && data.helper) { putAway(made, cageHelperTrouble(data.error)); return; }
       const job = running;
       if (worker !== made || !job || job.request.id !== data.id) return;
@@ -54,22 +65,45 @@ export function createCageRequests(geometry: Uint8Array, start: () => Worker, bu
       next(!job.request.pixel);
     };
     made.onerror = event => { event.preventDefault(); putAway(made, cageHelperTrouble(event.message || 'The cage helper stopped.')); };
-    made.postMessage({ type: 'init', simd: builds.simd, plain: builds.plain, geometry: geometry.slice().buffer } satisfies CageRequest);
+    made.postMessage({ type: 'init', simd: builds.simd, plain: builds.plain, geometry: geometry.slice().buffer, ...(engine ? { engine } : {}) } satisfies CageRequest);
     return made;
   }
   /** The next grid waiting, given to the helper. With none just after a settle (`settled`), a helper grown too large is
-   * put away once nothing more has been asked of it for CAGE_HELPER_QUIET_MS, and a fresh one started. */
+   * looked at again at a quiet moment (quiet). */
   function next(settled = false) {
     if (running) return;
     const job = queue.shift();
-    if (job) { stir(); running = job; started().postMessage(job.request); return; }
-    if (!settled || !worker || heap <= CAGE_HELPER_FRESH_AFTER) return;
+    if (job) {
+      stir(); running = job;
+      // (A helper that could not be started, or written to, is put away as one in trouble: every grid it owed refused as
+      // its trouble, asked for again after the wait, and the next grid asked for tries to start another.)
+      try { started().postMessage(job.request); } catch (error) {
+        const trouble = cageHelperTrouble(error instanceof Error ? error.message : String(error));
+        if (worker) { putAway(worker, trouble); return; }
+        const owed = [job, ...queue.splice(0)];
+        running = null;
+        for (const one of owed) one.reject(trouble);
+      }
+      return;
+    }
+    if (settled) quiet();
+  }
+  /** Once nothing has been asked of the helper for CAGE_HELPER_QUIET_MS, nothing being made or waiting, a helper grown
+   * past CAGE_HELPER_FRESH_AFTER is put away where `fresh` allows it, and a fresh one started at once, so that the next
+   * grid does not wait for it; or none, where `wanted` says no Cage is left. */
+  function quiet() {
+    if (running || queue.length || !worker || heap <= CAGE_HELPER_FRESH_AFTER) return;
     stir();
     calm = later(() => {
       calm = undefined;
-      if (running || queue.length || !worker || heap <= CAGE_HELPER_FRESH_AFTER || !fresh()) return;
+      if (running || queue.length || !worker || heap <= CAGE_HELPER_FRESH_AFTER) return;
+      const another = wanted();
+      if (another && !fresh()) return;
       const made = worker;
-      worker = null; heap = 0; made.terminate(); cageHelperGone(); started();
+      worker = null; heap = 0; made.terminate(); cageHelperGone();
+      // (One that could not be started is tried again when a grid is asked for.)
+      if (!another) return;
+      try { started(); } catch { if (worker) putAway(worker, cageHelperTrouble('The cage helper could not be started.')); }
     }, CAGE_HELPER_QUIET_MS);
   }
   return {
@@ -92,5 +126,8 @@ export function createCageRequests(geometry: Uint8Array, start: () => Worker, bu
         next();
       });
     },
+    /** The page's Cages have changed (a Detail changed, a Cage deleted or brought back: cage-volumes.ts cagesChanged), with
+     * no grid asked for, it may be: a helper grown too large is looked at again at a quiet moment, as after a settle. */
+    tidy() { quiet(); },
   };
 }

@@ -85,7 +85,7 @@ import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, set
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
-import { cageBounds, cageDrawn, cageTroubled, cageWaiting, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
+import { cageBounds, cageDrawn, cagesChanged, cageTroubled, cageWaiting, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
 import { cageCodeFailed, cageTeller } from './cage-fetch';
 import { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } from './volume-quality';
 import { openedCage } from './cage-file';
@@ -580,7 +580,8 @@ async function main() {
   // taken back if the form comes after all, once no Cage is in that trouble.
   // A level chosen in the Inspector whose grid could not be made is put back (cage-volumes.ts): taken back as if never
   // chosen where the choice is still the last step, otherwise as an edit of its own (or within one under way); and said
-  // under Detail. A helper grown too large is replaced while no Cage is at Extra fine (cage-requests.ts).
+  // under Detail. A helper grown too large is replaced while no Cage is at Extra fine, and let go with none in its place
+  // where no Cage is left (cage-requests.ts; asked again as the scene's objects change: updateObjectCount).
   const putCageDetailBack: CageDetailPutBack = ({ mesh, from, to, why, token }) => {
     const live = objects.find(object => object.uuid === mesh.uuid);
     if (!live || !isCage(live) || cageDetailOf(live).id !== to || !history) return;
@@ -602,7 +603,8 @@ async function main() {
   // update of Esper from a fetch that failed just now: cage-fetch.ts cageCodeFailed.)
   const thisPage = () => { const url = new URL(location.href); url.hash = ''; return url.href; };
   const runningScripts = () => Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]'), script => script.getAttribute('src') ?? '');
-  setCageGridMaker(lazyCageGridMaker(() => import('./cage-client').then(client => client.createCageClient(bytes, undefined, () => !objects.some(object => isCage(object) && cageDetailOf(object).id === finest))),
+  setCageGridMaker(lazyCageGridMaker(() => import('./cage-client').then(client => client.createCageClient(bytes, undefined,
+    () => !objects.some(object => isCage(object) && cageDetailOf(object).id === finest), () => objects.some(object => isCage(object)))),
     () => cageCodeFailed(navigator.onLine, runningScripts(), thisPage())), (failure, again, preview) => {
     cageTold(failure, again, preview);
     modifiers.update(); invalidate();
@@ -1071,6 +1073,8 @@ async function main() {
     geometryResources.sync(objects); projectSession?.scheduleRecovery(); invalidate();
   }
   function updateObjectCount() {
+    // (Every change of the scene's objects comes here: a Cage deleted, or made anew by Undo, Redo or an opened project.)
+    cagesChanged();
     outliner.sync(selected);
     document.querySelector<HTMLOutputElement>('#object-count')!.value = `${objects.length} object${objects.length === 1 ? '' : 's'}`;
     // (The board is one of the objects: deleted, its pictures go with it.)

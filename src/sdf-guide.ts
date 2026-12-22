@@ -125,8 +125,10 @@ export function updateSDFGuide(mesh: THREE.Mesh, cutting?: 'subtract' | 'interse
     guide.pick = (raycaster, hits) => {
       const camera = raycaster.camera, display = guide.display;
       if (!camera || !display || !display.visible) return;
-      display.updateWorldMatrix(true, false);
+      // (A Cage with no form yet has a frame with no lines at all, geometry(): nothing of it to pick.)
       const positions = display.geometry.getAttribute('position');
+      if (!positions) return;
+      display.updateWorldMatrix(true, false);
       for (let i = 0; i < positions.count; i += 2) {
         a.fromBufferAttribute(positions, i).applyMatrix4(display.matrixWorld);
         b.fromBufferAttribute(positions, i + 1).applyMatrix4(display.matrixWorld);

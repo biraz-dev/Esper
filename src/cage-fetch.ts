@@ -71,14 +71,29 @@ export async function cageBuildBytes(url: string, fetcher: (url: string) => Prom
   return new Uint8Array(await response.arrayBuffer());
 }
 
+/** The build of the cage engine a helper starts from, its bytes: the SIMD one, or the plain one. */
+export type CageEngineBuild = { simd: Uint8Array<ArrayBuffer> } | { plain: Uint8Array<ArrayBuffer> };
 /** The builds the cage helper starts the engine from (cage-build.ts createCageBuilder): the SIMD one where this browser
  * takes it, as the lab does, else the plain one. Esper as one file has no plain one (`plain` empty): CAGE_NO_SIMD. */
 export async function cageEngineBuilds(request: { simd: string; plain: string }, bytes: (url: string) => Promise<Uint8Array<ArrayBuffer>> = url => cageBuildBytes(url),
-  validate: (build: Uint8Array<ArrayBuffer>) => boolean = build => WebAssembly.validate(build)): Promise<{ simd: Uint8Array<ArrayBuffer> } | { plain: Uint8Array<ArrayBuffer> }> {
+  validate: (build: Uint8Array<ArrayBuffer>) => boolean = build => WebAssembly.validate(build)): Promise<CageEngineBuild> {
   const simd = await bytes(request.simd);
   if (validate(simd)) return { simd };
   if (!request.plain) throw new Error(CAGE_NO_SIMD);
   return { plain: await bytes(request.plain) };
+}
+
+/** A cage helper's engine as it starts (cage-worker.ts, on the page's 'init'), made by `make` from a build: the one the
+ * page hands it (`init.engine`), or else the one fetched (`builds`), which is handed to `keep` once its engine has started,
+ * to be sent to the page. The page keeps it and hands it to every helper it starts later (cage-requests.ts), which so
+ * needs no network: a fresh helper put in the place of one grown too large fetched the build again in the middle of a
+ * session, and where the network was down just then the Cage took no part (the final review of 22 December). */
+export async function cageHelperEngine<T>(init: { simd: string; plain: string; engine?: CageEngineBuild }, make: (build: CageEngineBuild) => Promise<T>,
+  keep: (build: CageEngineBuild) => void, builds: (request: { simd: string; plain: string }) => Promise<CageEngineBuild> = request => cageEngineBuilds(request)): Promise<T> {
+  if (init.engine) return make(init.engine);
+  const build = await builds(init), made = await make(build);
+  keep(build);
+  return made;
 }
 
 /** Said where a Cage's form came after the helper's trouble was said, in place of those words if they still show. */
