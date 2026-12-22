@@ -17,14 +17,14 @@ const generated = name => readFileSync(new URL(`../src/generated/${name}`, impor
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
-const { newCageMesh } = await load('cage-record');
+const { newCageMesh, setCageDetail } = await load('cage-record');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageBuilt, cageWaiting, cageBounds, cageShown } = await load('cage-volumes');
 const { createProgressiveSDF } = await load('progressive-sdf');
 const { isObjectHidden, isObjectVisible, cagesComing } = await load('object-visibility');
 const { localExtent } = await load('object-extent');
 const { volumeDescriptor } = await load('volume-source');
 const { sdfSeed, NEW_SDF } = await load('sdf');
-const { defaultVolumeSettings } = await load('volume-types');
+const { defaultVolumeSettings, normalizeVolumeSettings } = await load('volume-types');
 const { instantiateVolumeKernel } = await load('volume-wasi');
 const { createVolumeKernel } = await load('volume-kernel');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
@@ -125,6 +125,33 @@ test('Export STL writes a Cage as its grid\'s surface, closed and print ready, a
     // As much clay as the lab's own surface holds, to a hundredth.
     assert.ok(Math.abs(volumeOf(triangles) / own - 1) < 0.01, `Detail ${resolution}: ${volumeOf(triangles)} mm³ against ${own}`);
   }
+});
+
+// A Cage's RAM allowance is To SDF's at the level of the same name as its grid's (volume-quality.ts
+// VOLUME_DETAIL_PRESETS: Balanced 1,024 MB, as every Cage had, Fine 2,048 and Extra fine 4,096), as its Detail follows
+// To SDF's levels and it has no box of its own for it. With 1,024 at every level, a Cage alone at Extra fine was
+// exported 1.5 times coarser to fit it where its To SDF mesh was not (the search's scene 264).
+// Seen failing: before the allowance followed the level; on 4,096 at every level (a Balanced Cage's export would
+// change); and on the allowance of the level asked for rather than of the grid shown (a grid built at Fine, where
+// Extra fine was asked for after a drag past the limits, is meshed as Fine's).
+test('a Cage\'s RAM allowance is To SDF\'s at the level of the grid it shows', async () => {
+  const balanced = builder.build(cageForm('box'));
+  // (The grid of the box at Balanced, told as built at the level asked, or at Fine whatever was asked.)
+  const asked = { build: (model, pixel, ask) => ({ ...balanced, factor: ask?.factor ?? 1 }) }, fine = { build: () => ({ ...balanced, factor: 4 / 3 }) };
+  const allowance = async (maker, id) => {
+    clearCageGrids(); setCageGridMaker(maker);
+    const mesh = cage('box');
+    setCageDetail(mesh, id);
+    assert.deepEqual(await cagesSettled([mesh]), []);
+    return volumeDescriptor(mesh, [mesh]).settings.memoryLimitMB;
+  };
+  try {
+    assert.equal(await allowance(asked, 'balanced'), 1024);
+    assert.equal(normalizeVolumeSettings(undefined).memoryLimitMB, 1024, 'Balanced\'s is the allowance every Cage had');
+    assert.equal(await allowance(asked, 'fine'), 2048);
+    assert.equal(await allowance(asked, 'extra-fine'), 4096);
+    assert.equal(await allowance(fine, 'extra-fine'), 2048, 'a grid built at Fine where Extra fine was asked for');
+  } finally { clearCageGrids(); setCageGridMaker(maker); }
 });
 
 function shelled(wall) {

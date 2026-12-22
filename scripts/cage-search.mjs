@@ -282,7 +282,7 @@ for (const seed of seeds) {
   // coarser. (Planted, its grid's step is not its own: not held.) A scene's own coarsening is said beside it.
   const across = Math.round(longest / (built.voxel * (lone.coarsened ?? 1)));
   if (!plant && lone.coarsened !== undefined && (told !== undefined ? told !== across : lone.coarsened > 1 + 1e-9)) {
-    notes.push(`${where}: ${told !== undefined ? `the note says about ${told} samples across` : 'no note'}, the export took the Cage alone ${shown(lone.coarsened, lone.why)} coarser (${across} across)`);
+    notes.push(`${where}: ${told !== undefined ? `the note says about ${told} samples across` : 'no note'}, the export took the Cage alone ${+lone.coarsened.toFixed(3)}x coarser${lone.why ? `, for ${lone.why}` : ''} (${across} across)`);
   }
   if (coarsened.some(made => made.coarsened > 1 + 1e-9)) coarsenedInScene.push(`${where}: ${coarsened.map(made => shown(made.coarsened, made.why)).join('/')}`);
   const seconds = (Date.now() - began) / 1000;
