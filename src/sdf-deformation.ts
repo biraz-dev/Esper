@@ -1,7 +1,9 @@
 import type { Mesh } from 'three';
 import { normalizeField } from './field';
 import { parentOf, withDescendants } from './hierarchy';
+import { isInstance, isInstanceSource } from './instances';
 import { isCurve, isModifier, latticeData, latticeDivisions } from './modifier-objects';
+import { scatterPieces } from './scatter';
 import type { SDFDeformation } from './sdf-job';
 import { sdfSlicedSets } from './sdf-scope';
 import { passMemo, passMemo2 } from './update-pass';
@@ -32,6 +34,22 @@ export function tiedToItsPlace(object: Mesh): string | null {
   return null;
 }
 
+/** What stands beside `roots` (all in one group, or all at the top) for another's sake, each with why in the footer's
+ * words; in a group of its own, where it was not asked to go, it would stand there no longer. The shape that an
+ * instance with no source picked copies from beside it: the first shape there (src/instances.ts), not counting the
+ * roots, which go as asked (an instance among them finds what it copies where it goes; one beneath a shape copies
+ * that shape, wherever it goes). And each piece of a Scatter: the shapes straight beneath it (src/scatter.ts). */
+function neededInPlace<T extends Mesh>(roots: readonly T[], objects: T[]): Map<T, string> {
+  const needed = new Map<T, string>(), level = roots.length ? parentOf(roots[0], objects) : null;
+  const beside = objects.filter(object => parentOf(object, objects) === level && !roots.includes(object));
+  if (level?.userData.kind === 'scatter') for (const piece of scatterPieces(level, objects) as T[]) if (beside.includes(piece)) needed.set(piece, `is a piece of ${level.name}`);
+  if (!(level && isInstanceSource(level))) for (const copy of beside) if (isInstance(copy) && typeof copy.userData.instanceSourceId !== 'string') {
+    const source = beside.find(object => object !== copy && isInstanceSource(object));
+    if (source && !needed.has(source)) needed.set(source, `${copy.name} copies from beside it`);
+  }
+  return needed;
+}
+
 /**
  * What goes into a new group with `roots` (what was asked for, none inside another) so that nothing loses its bend: a
  * Field or a Lattice bends only its parent, or what stands beside it by name.
@@ -41,9 +59,10 @@ export function tiedToItsPlace(object: Mesh): string | null {
  * them, and so does all else it bends there, and every other Field or Lattice that bends what comes, and so on (G, the
  * cut tools). Otherwise (G across groups; Shell, Lattice, Symmetry, Radial, Scatter and Bake SDF over a selection) one
  * beside a root that bends it by name goes in only when all it bends goes in anyway. Never brought in: what is tied to
- * its place (tiedToItsPlace); a Field or Lattice that would bring one in stays where it is, and so what was not asked
- * for keeps every bend it had. One that bends the group it stands in stays too (where the new group stands in that
- * group, it bends that too).
+ * its place (tiedToItsPlace), nor what another needs where it stands (neededInPlace: the shape an instance with no
+ * source picked copies from beside it, a piece of a Scatter); a Field or Lattice that would bring one in stays where it
+ * is, and so what was not asked for keeps every bend it had. One that bends the group it stands in stays too (where the
+ * new group stands in that group, it bends that too).
  *
  * Nor is a piece of a Slice brought into a new group that holds a cutter (one of the roots, hidden or not, or with
  * `cutter` the cut tools' own) unless every piece it is kept apart from goes there too. Marked pieces join with no
@@ -59,10 +78,12 @@ export function tiedToItsPlace(object: Mesh): string | null {
  * where they are, each with what it bends that moves, and so loses its bend.
  */
 export function keepingBends<T extends Mesh>(roots: readonly T[], objects: T[], gather: boolean, cutter = false) {
-  // Found by trying: first all that the bends ask for; then, while a set of sliced pieces would come in part, again
-  // without what came unasked and holds a piece of it (`barred`, each with why in the footer's words). Nothing is ever
-  // barred where the first try parts no set, so there the answer is the first try's.
-  const sets = gather && (cutter || roots.some(cuts)) ? sdfSlicedSets(objects) : [], barred = new Map<T, string>();
+  // `barred`: what may not come, each with why in the footer's words. From the start, what another needs where it
+  // stands (only gathering brings in a shape that was not asked for). Then found by trying: first all that the bends
+  // ask for; then, while a set of sliced pieces would come in part, again without what came unasked and holds a piece
+  // of it. Where the first try parts no set, the answer is the first try's.
+  const sets = gather && (cutter || roots.some(cuts)) ? sdfSlicedSets(objects) : [];
+  const barred = gather ? neededInPlace(roots, objects) : new Map<T, string>();
   for (;;) {
     const kept = bendsKept(roots, objects, gather, barred), known = barred.size;
     const all = new Set(withDescendants(kept.moving, objects));

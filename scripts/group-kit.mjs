@@ -30,7 +30,8 @@ const { sdfAddingSolids, normalizeShellSDF } = await load('sdf-scope');
 const { modifierFit } = await load('object-extent');
 const { DEFAULT_FIELD, normalizeField } = await load('field');
 const { DEFAULT_RADIAL } = await load('radial');
-const { DEFAULT_SCATTER } = await load('scatter');
+const { DEFAULT_SCATTER, scatterPieces } = await load('scatter');
+const { resolveInstanceSources } = await load('instances');
 export const { captureSceneObjects, restoreSceneObject } = await load('scene-state');
 const { volumeFieldAt } = await load('volume');
 const { createVolumeKernel } = await load('volume-kernel');
@@ -137,6 +138,24 @@ export function field(name, targets, { parent = null, at = [0, 0, 0], radius = 1
     field: { radius, strength: 1, translation, rotation: [0, 0, 0], scale: [1, 1, 1] } };
   mesh.position.set(...at); mesh.name = name; mesh.updateMatrixWorld(); return mesh;
 }
+/** An instance of `source`, picked; with none picked it copies the shape that holds it, or else the first shape beside it. */
+export function instance(name, { parent = null, source = null, position = [0, 1.2, 0] } = {}) {
+  const mesh = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshMatcapMaterial());
+  mesh.userData = { kind: 'instance', shading: 'white', parentId: parent?.uuid ?? null, ...(source ? { instanceSourceId: source.uuid } : {}) };
+  mesh.position.set(...position); mesh.name = name; mesh.updateMatrixWorld(); return mesh;
+}
+/** A Scatter that covers `surface`, picked: the shapes straight beneath it are its pieces. */
+export function scatter(name, { parent = null, surface = null } = {}) {
+  const mesh = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshMatcapMaterial());
+  mesh.userData = { kind: 'scatter', shading: 'white', parentId: parent?.uuid ?? null, symmetrySize: 1, scatter: { ...DEFAULT_SCATTER, targetId: surface?.uuid ?? null } };
+  mesh.name = name; mesh.updateMatrixWorld(); return mesh;
+}
+/** What stands where it does for another's sake, in words: what each instance copies (the page's own answer,
+ * src/instances.ts) and what each Scatter's pieces are (src/scatter.ts). */
+export const copiesAndPieces = objects => [
+  ...[...resolveInstanceSources(objects)].map(([copy, source]) => `${copy.name} copies ${source?.name ?? 'nothing'}`),
+  ...objects.filter(object => object.userData.kind === 'scatter').map(object => `${object.name} scatters ${scatterPieces(object, objects).map(piece => piece.name).join(', ') || 'nothing'}`),
+].join('; ');
 /** A Symmetry modifier: what it holds is mirrored. */
 export function symmetry(name, { parent = null } = {}) {
   const mesh = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshMatcapMaterial());

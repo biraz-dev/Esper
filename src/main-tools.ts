@@ -323,10 +323,11 @@ export function createMainTools(deps: ToolsDeps) {
       // it is that would bring in what works on all about it, so that in the
       // new group it would work on less: a cutter (a shape or a group set to
       // Subtract or Intersect), a Scatter or a curve working on what holds
-      // it, an instance with no source picked (or one that another brought
-      // in with it would bring in). So does one that would bring in a piece
-      // of an earlier Slice without its other side: the new group holds the
-      // cutter, so there the piece would blend with its other side (sdf-scope.ts).
+      // it, an instance with no source picked, the shape such an instance
+      // copies from beside it, a piece of a Scatter (or one that another
+      // brought in with it would bring in). So does one that would bring in
+      // a piece of an earlier Slice without its other side: the new group holds
+      // the cutter, so there the piece would blend with its other side (sdf-scope.ts).
       // What it bends here loses that bend, and the footer says so.
       // (sdf-deformation.ts keepingBends: G does the same.)
       const above = (mesh: THREE.Mesh) => { const chain: THREE.Mesh[] = []; for (let at = parentOf(mesh, objects); at && !chain.includes(at); at = parentOf(at, objects)) chain.push(at); return chain; };
