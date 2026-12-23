@@ -28,12 +28,6 @@ import { helperRunner } from './export-page-kit.mjs';
 // Escape during the wait says "Drop to Floor cancelled · nothing changed", as Bake SDF says its own (it said "Drop to
 // Floor: Stopped while the Cages' forms were being made", of one Cage too).
 //
-// And Align, which is given the selected rows and measures each with all it holds (alignment.ts), waits for the Cages
-// in all that those rows hold. A group whose Cage had just moved was aligned by the form the Cage showed before, with
-// no wait, and stood 9.2 mm off once the grid had come (seen failing so before the change). A hidden Cage in such a
-// group is not waited for, nor is a moved Cage outside the selection. Wrong cures, each run and failing here: Align
-// giving its rows alone, as before; the wait not taking what Align reads; Align waiting for every Cage in the scene.
-//
 // Seen failing before that change: each of the copies moved at once, with no wait, and stood off the workplane
 // once the grid had come; the two cases of what must not happen passed before it and pass after. Wrong cures, each run
 // and failing here: every Cage on show waited for, whatever the command reads; hidden rows waited for (all of them, the
@@ -41,6 +35,12 @@ import { helperRunner } from './export-page-kit.mjs';
 // targets; a copy's Cage waited for only while the Cage itself is on show; a copy of a copy not followed; a copy followed
 // to its source alone, not to the shapes of a group it copies; a stopped wait not told from one that ended (the command
 // goes on to the display's own stop, and says that); the stop said, and the command carried on.
+//
+// And Align, which is given the selected rows and measures each with all it holds (alignment.ts), waits for the Cages
+// in all that those rows hold. A group whose Cage had just moved was aligned by the form the Cage showed before, with
+// no wait, and stood 9.2 mm off once the grid had come (seen failing so before the change). A hidden Cage in such a
+// group is not waited for, nor is a moved Cage outside the selection. Wrong cures, each run and failing here: Align
+// giving its rows alone, as before; the wait not taking what Align reads; Align waiting for every Cage in the scene.
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
