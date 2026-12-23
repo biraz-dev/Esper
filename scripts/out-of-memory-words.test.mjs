@@ -415,3 +415,27 @@ test('Import out of memory says so in words of its own, with what helps where fe
     });
   } finally { setGeometryCore(kept); }
 });
+
+// A 3MF is unpacked before it is read (src/three-mf.ts), up to 512 MB of model, and whatever stopped the unpacking was
+// told as a damaged file: "This 3MF cannot be unpacked (Array buffer allocation failed). The file may be damaged:
+// export it again from the program that made it." So the browser's lack of room never reached the page's rule, and the
+// advice was untrue. Now that failure goes on as it is (the mesh helper then says that memory ran out, and Import its
+// own words); a file that cannot be unpacked for any other reason is told as before. The unpacking is a stand-in here
+// that throws what it is given.
+test('a 3MF that the browser has no room to unpack is not told as a damaged file; one that cannot be unpacked otherwise is, as before', async () => {
+  const given = { ...await load('mesh-import-shared'), ...await load('volume-types'), noRoom: stops.noRoom }, seen = {};
+  const DAMAGED = 'The file may be damaged: export it again from the program that made it.';
+  for (const [name, failure] of [['no room to unpack it', noBuffer()], ['not a package', Object.assign(new Error('invalid zip data'), { code: 13 })], ['cut short', new Error('unexpected EOF')],
+    ['a RangeError not for want of memory', new RangeError('Invalid typed array length: -1')], ['the browser\'s words in another kind of failure', new Error('Array buffer allocation failed')]]) {
+    const { import3MF } = await injected('three-mf', { ...given, unzipSync: () => { throw failure; } });
+    try { import3MF(Uint8Array.of(0x50, 0x4b, 3, 4, 0, 0, 0, 0).buffer); seen[name] = 'read'; }
+    catch (error) { seen[name] = [error === failure ? 'as it is' : 'worded', error.message, stops.ranOutOfMemory(error, Infinity)]; }
+  }
+  assert.deepEqual(seen, {
+    'no room to unpack it': ['as it is', 'Array buffer allocation failed', true],
+    'not a package': ['worded', `Choose a valid 3MF file: this one is not a 3MF package. ${DAMAGED}`, false],
+    'cut short': ['worded', `This 3MF cannot be unpacked (unexpected EOF). ${DAMAGED}`, false],
+    'a RangeError not for want of memory': ['worded', `This 3MF cannot be unpacked (Invalid typed array length: -1). ${DAMAGED}`, false],
+    'the browser\'s words in another kind of failure': ['worded', `This 3MF cannot be unpacked (Array buffer allocation failed). ${DAMAGED}`, false],
+  });
+});
