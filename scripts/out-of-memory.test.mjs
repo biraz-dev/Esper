@@ -21,9 +21,10 @@ import { ball, fillMemory, moduleWithCeiling, workerOnThisThread } from './memor
 // - A trap that is not for want of memory is told in its own words, as before, and leaves a fresh module too.
 // The modules here are the page's own code with less room (memory-kit.mjs): a lower ceiling, or their memory used up
 // just as a call begins, and what stops them is their own code finding no more (that call's own allocation refused,
-// not only the blocks taken to use the memory up). Four tests stand in for what cannot be made to happen so: a slip in
-// the module's code, the browser refusing the worker a copy, Mesh Master's code ready for a refused allocation, and the
-// mesher's largest size.
+// not only the blocks taken to use the memory up). Seven tests stand in for what cannot be made to happen so: a slip in
+// the module's code (Mesh Master's making a count, the Hollower's as it prepares), the browser refusing the worker a
+// copy, Mesh Master's code ready for a refused allocation, the mesher's largest size, code that calls itself too deep,
+// and the browser refusing a fresh module its memory.
 // Wrong cures run against these, each in a scratch copy, and the tests that failed (counted in their order here): a
 // worker that renews its module but answers in the trap's own words (1, 2, 3, 5, 7, 8); one that says the sentence but
 // goes on with the stopped module (1, 2, 3, 6, 7, 8); one that calls every trap out of memory (6); one that renews after
@@ -36,6 +37,11 @@ import { ball, fillMemory, moduleWithCeiling, workerOnThisThread } from './memor
 // out of memory, and so its mesher's largest size too (13). Using the memory up is refused too, inside the request: as
 // first written, tests 3 and 8 passed when the call armed then stopped not for want of memory, and 4 and 9 when it
 // failed so with no trap. They now ask that the call itself was refused, and fail both ways.
+// Since the second review, whose three wrong cures passed every test above: a Hollower's worker that tells a stop as it
+// prepares by the refused allocations alone, so that a stop not for want of memory is a refusal of the form again, on
+// the stopped module (14); one that takes any RangeError for the browser out of room (15); and one that makes the fresh
+// copy with no guard, so that where the browser has no room for it nothing is answered (16). And one more beside the
+// last: a worker that says what it held is gone only where a fresh copy was made (16).
 
 const SAID = 'Not enough memory for mesh processing. Lower output detail.';
 const { getGeometryCore, setGeometryCore } = await load('geometry-core');
@@ -298,5 +304,64 @@ test('The Hollower at its mesher\'s largest size: its own words, not the page\'s
     // The wall asked for again, of the form it holds.
     const next = hollower({ id: 123, type: 'inner', thickness: 2.5, radius: 0, coarse: false });
     assert.deepEqual(after(reply, next, whole), { said: words, stopped: false, next: 'inner', fresh: false });
+  } finally { setGeometryCore(kept); }
+});
+
+// A stop of the Hollower's module as it prepares is a stop whatever stopped it, as Mesh Master's is: told in its own
+// words when it is not for want of memory, and never as a refusal of the form, which the panel would show above the
+// advice to repair the mesh while the worker went on with the stopped module. (As a slip in its code would stop it,
+// with every allocation it asked for given.)
+test('A stop of the Hollower\'s module as it prepares that is not for want of memory is told in its own words, not as a refusal of the form, and the next run is on a fresh module', async () => {
+  const hollower = await hollowerWorker();
+  try {
+    const module = moduleWithCeiling(64);
+    hollower({ type: 'init', module });
+    const stopped = usedUpAt(module);
+    stopped.nv_hollow_prepare = () => { throw new WebAssembly.RuntimeError('unreachable'); };
+    const reply = hollower({ id: 131, type: 'prepare', positions: ball(20, 25), samples: 20_000 });
+    const next = hollower({ id: 132, type: 'prepare', positions: ball(20, 25), samples: 20_000 });
+    assert.deepEqual(after(reply, next, stopped), { said: 'unreachable', stopped: true, next: 'prepared', fresh: true });
+  } finally { setGeometryCore(kept); }
+});
+
+// The browser says that it has no room for a buffer with a RangeError, and it throws one too when code calls itself
+// too deep, which comes out of the module as it is, with no trap. Only the first is out of memory: the other keeps its
+// own words. (Whether the module is whole after a call too deep is not held here: the worker goes on with it, as it
+// always has.)
+test('A call too deep in Mesh Master\'s module (a RangeError, as the browser\'s no room for a buffer is, but not for want of memory) is told in its own words, not the page\'s sentence', async () => {
+  const master = await masterWorker();
+  try {
+    const module = moduleWithCeiling(64);
+    master({ type: 'init', module });
+    const whole = usedUpAt(module);
+    const prepared = master({ id: 141, type: 'prepare', positions: ball(20), minAngle: 10 });
+    assert.equal(told(prepared), 'prepared');
+    whole.nv_mm_mesh = () => { throw new RangeError('Maximum call stack size exceeded'); };
+    assert.equal(told(master({ id: 142, type: 'mesh', step: prepared.base })), 'Maximum call stack size exceeded');
+  } finally { setGeometryCore(kept); }
+});
+
+// After a stop the worker makes a fresh copy of its module, which needs little room. Where the browser has not even
+// that (it refuses the new instance its memory), the answer still goes, in the same words, and still says that what
+// the worker held is gone: the panel ends the opening on it, and its next opening starts another worker. Thrown out of
+// the worker instead, the failure would reach the panel as the browser's own words for it.
+test('Mesh Master out of memory making a count, the browser without room even for a fresh module: the page\'s sentence all the same, and the worker holds nothing', async () => {
+  const master = await masterWorker();
+  try {
+    const module = moduleWithCeiling(64);
+    master({ type: 'init', module });
+    const stopped = usedUpAt(module);
+    setGeometryCore(stopped, () => { throw new RangeError('WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance'); });
+    // (What the worker answers, or what came out of it in place of an answer.)
+    const asked = data => { try { return master(data); } catch (error) { return { type: 'error', error: `thrown out of the worker: ${error.message}` }; } };
+    const prepared = asked({ id: 151, type: 'prepare', positions: ball(40), minAngle: 10 });
+    assert.equal(told(prepared), 'prepared');
+    stopped.armed = 'nv_mm_mesh';
+    const reply = asked({ id: 152, type: 'mesh', step: prepared.base });
+    stopped.giveBack();
+    // The count asked for again, of a worker that holds no mesh now.
+    const again = asked({ id: 153, type: 'mesh', step: prepared.base });
+    assert.deepEqual({ said: told(reply), stopped: reply.stopped === true, refusedItself: stopped.refusedItself(), again: told(again) },
+      { said: SAID, stopped: true, refusedItself: true, again: 'Mesh Master holds no mesh.' });
   } finally { setGeometryCore(kept); }
 });

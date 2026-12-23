@@ -556,7 +556,10 @@ test('hollower-panel: Escape while it waits for a Cage that a cutter it would hi
 // told as out of memory only when it stopped, or its preparation refusing after an allocation was refused, which fail
 // the last test. Before the cure, the owner's case shows "Mesh Master cannot take this: unreachable", the old advice
 // beneath; and the last test "The Hollower cannot take this: Not enough memory to hollow at this detail." above the
-// advice to repair, then "The Hollower stopped: The cavity is too large to mesh at this detail.")
+// advice to repair, then "The Hollower stopped: The cavity is too large to mesh at this detail." Since the second
+// review, whose wrong cure passed every test here: Mesh Master's hand-out saying the sentence whatever went wrong; and
+// beside it the Hollower's saying it for anything that is neither a stop nor a cancel. Each fails the slip making the
+// file.)
 const SAID = 'Not enough memory for mesh processing. Lower output detail.', LARGEST = 'The cavity is too large to mesh at this detail.';
 const { ball, moduleWithCeiling, workerOnThisThread } = await import('./memory-kit.mjs');
 const passing = triangles => ({ triangles, shells: 1, minAngle: 30, volume: 1, counts: { sliver: 0, intersecting: 0 }, passes: true });
@@ -670,6 +673,20 @@ for (const p of panels) {
     console.warn = () => {};
     try { assert.deepEqual(await stoppedPanel(p, page, instead, how), expected); }
     finally { console.warn = warn; page.restore(); }
+  });
+
+  // What goes wrong making the file is out of memory only when the browser says it had no room. Anything else is told
+  // as before: Mesh Master's goes out of the click and its line stays as it was, the Hollower says that it stopped, in
+  // the failure's own words; and either opening goes on as one that exported nothing does.
+  test(`${p.name}: a slip making the file Export STL makes, not for want of memory, is not told as out of memory, and the opening goes on`, async () => {
+    const page = installPanelPage(), warn = console.warn;
+    console.warn = () => {};
+    try {
+      const slip = () => { throw new TypeError('a slip in the writer'); };
+      const opened = await stoppedPanel(p, page, {}), exported = await stoppedPanel(p, page, {}, { exporting: true, stl: slip });
+      assert.match(opened.line, /^pass: /);
+      assert.deepEqual(exported, master ? opened : { ...opened, line: `fail: ${said}: a slip in the writer` });
+    } finally { console.warn = warn; page.restore(); }
   });
 
   // The browser with no room on the page as the panel opens: for the selection's triangles (export's file read into
