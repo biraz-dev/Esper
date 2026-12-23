@@ -23,6 +23,17 @@ import { bakery } from './bake-kit.mjs';
 // through: in trouble, the bake went ahead and the Cage as drawn lost the cut). Wider: every such Cage "may" by scope
 // alone (a Cage far from the cut, in the helper's trouble, refuses the bake: the second test); a Cage with no grid at
 // all judged by its guess box too, not "may" by scope (scripts/cage-release-rules.test.mjs fails).
+//
+// And what is baked is the selection made at the press (the last two tests). The Scene list takes clicks while the scene
+// is held, and Bake SDF, the Hollower and Mesh Master read the selection afresh after each wait: a row clicked while
+// they waited for a Cage's form was baked, or opened, in place of what was selected at the press, its own Cages never
+// waited for (the fifth round's check, 22 December, by reading). Now each looks again after each of its waits, and stops
+// if the selection changed, as the Slice and Make Panels do. Seen failing before the change: Ball baked where Cage 1 had
+// been selected, and Ball, Cut and Cage 1 where Ball and Cut had been; the Hollower and Mesh Master opened on the row
+// clicked. Wrong cures, each run and failing here: Bake SDF looking after its first wait alone, or after its second
+// alone; the two selections compared by their length alone (one row clicked in place of another); any click counted as
+// a change, the same rows too; a panel not looking after its first wait, or after its second; a panel stopped as Escape
+// stops it, which says nothing (it went on saying that it was meshing the selection); Mesh Master left as it was.
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
@@ -134,4 +145,85 @@ test('Bake SDF of Ball and its Knob says its fillet with Cage 1 may grow, Cage 1
   } finally { helper.open(); }
   const line = await done;
   assert.ok(line.startsWith('Its fillet with Cage 1 may grow: the baked form has one Blend, 10 mm · Bake SDF · Ball and Knob · baked · '), line);
+});
+
+const changed = 'Bake SDF cancelled · The selection changed while it waited · nothing changed';
+
+test('Bake SDF bakes the selection made at the press or nothing: a row clicked in the Scene list while it waits for a Cage\'s form stops it, after either wait', async () => {
+  // (What each press said last, and how many objects it added: gathered, and looked at together.)
+  const said = {};
+  // Its first wait, for the Cages that go into the bake: Cage 1 alone selected, its points just moved. Ball is clicked
+  // in its place meanwhile (one row for another: the selection is as long as it was).
+  {
+    const helper = gated(), { objects, ball, one } = await cutScene(helper), count = objects.length;
+    moved(one, -1.6);
+    const bakes = bakery(objects), done = bakes.command([one]);
+    try {
+      await flush();
+      assert.equal(bakes.reports.at(-1), 'Bake SDF · Waiting for Cage 1\'s form · Escape cancels');
+      bakes.choose([ball]);
+    } finally { helper.open(); }
+    said.first = { line: await done, added: objects.length - count, waiting: !!bakes.work.baking, held: bakes.busy.at(-1) };
+  }
+  // Its second wait, for a Cage that its rules meet: Ball and Cut selected, Cage 1 just moved into Cut's reach. Cage 1 is
+  // clicked as well meanwhile (what the refusal would have advised, a moment early).
+  {
+    const helper = gated(), { objects, ball, knife, one } = await cutScene(helper), count = objects.length;
+    moved(one, -1.6);
+    const bakes = bakery(objects), done = bakes.command([ball, knife]);
+    try {
+      await flush();
+      assert.equal(bakes.reports.at(-1), 'Bake SDF · Waiting for Cage 1\'s form · Escape cancels');
+      bakes.choose([ball, knife, one]);
+    } finally { helper.open(); }
+    said.second = { line: await done, added: objects.length - count };
+  }
+  // The same rows clicked again in the same order are no change: the bake is judged as it would have been.
+  {
+    const helper = gated(), { objects, ball, knife, one } = await cutScene(helper), count = objects.length;
+    moved(one, -1.6);
+    const bakes = bakery(objects), done = bakes.command([ball, knife]);
+    try {
+      await flush();
+      bakes.choose([ball, knife]);
+    } finally { helper.open(); }
+    said.same = { line: await done, added: objects.length - count };
+  }
+  assert.deepEqual(said, { first: { line: changed, added: 0, waiting: false, held: false }, second: { line: changed, added: 0 }, same: { line: kept, added: 0 } });
+});
+
+test('the Hollower and Mesh Master take the selection they were opened on, or stop and say so: a row clicked while they wait for a Cage\'s form', async () => {
+  /** What the panel was given: 'opened', or the stop it shows, its sentence and then what to do. */
+  const given = collecting => collecting.then(() => 'opened', error => { const refused = panelRefused(error); return refused ? `${refused.message} | ${refused.detail}` : `${error.name}: ${error.message}`; });
+  const said = {};
+  // The Hollower's first wait, for the Cages that go into its form: opened on Cage 1, just moved; Ball clicked meanwhile.
+  {
+    const helper = gated(), { objects, ball, one } = await cutScene(helper);
+    moved(one, -1.6);
+    const bakes = bakery(objects), opened = given(bakes.collect([one], true));
+    try { await flush(); bakes.choose([ball]); } finally { helper.open(); }
+    said.first = await opened;
+    assert.equal(bakes.work.baking, null, 'no wait left under way');
+  }
+  // Its second wait, for a Cage that its rules meet: opened on Ball and Cut, Cage 1 just moved into Cut's reach.
+  {
+    const helper = gated(), { objects, ball, knife, one } = await cutScene(helper);
+    moved(one, -1.6);
+    const bakes = bakery(objects), opened = given(bakes.collect([ball, knife], true));
+    try { await flush(); bakes.choose([ball]); } finally { helper.open(); }
+    said.second = await opened;
+  }
+  // Mesh Master waits only for the Cages that go into what it meshes: opened on Cage 1, just moved.
+  {
+    const helper = gated(), { objects, ball, one } = await cutScene(helper);
+    moved(one, -1.6);
+    const bakes = bakery(objects), opened = given(bakes.collect([one], false));
+    try { await flush(); bakes.choose([ball]); } finally { helper.open(); }
+    said.meshMaster = await opened;
+  }
+  assert.deepEqual(said, {
+    first: 'The selection changed while the Hollower waited for Cage 1\'s form. | Open the Hollower again.',
+    second: 'The selection changed while the Hollower waited for Cage 1\'s form. | Open the Hollower again.',
+    meshMaster: 'The selection changed while Mesh Master waited for Cage 1\'s form. | Open Mesh Master again.',
+  });
 });

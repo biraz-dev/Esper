@@ -284,6 +284,12 @@ export function createBake(deps: BakeDeps) {
     return !hiding ? selected : [...new Set(selected.flatMap(object => withDescendants([object], objects)
       .filter(mesh => mesh === object || !(isLocator(mesh) || isModifier(mesh) || cuts(mesh)))))];
   }
+  // Whether the selection is still `picked`, the one made at the press: the same objects, in the same order. Bake SDF,
+  // the Hollower and Mesh Master look after each wait for a Cage's form, and stop where it is not (bakeSDFCommand,
+  // collectExport), as the Slice and Make Panels do. The Scene list takes clicks while the scene is held, and all three
+  // read the selection afresh once the wait is over: a row clicked meanwhile was baked, or opened, in place of what was
+  // selected at the press, and its own Cages were never waited for.
+  const stillSelected = (picked: readonly THREE.Mesh[]) => getSelected().length === picked.length && getSelected().every((mesh, i) => mesh === picked[i]);
   function bakeSubject(hiding = true): BakeSubject {
     const selected = [...getSelected()], cutting = sdfAssemblies(objects.filter(isSDF), objects);
     const chosen = chosenOf(hiding);
@@ -392,6 +398,13 @@ export function createBake(deps: BakeDeps) {
     const chosen = both ? show.length === 1 ? 'it' : 'them' : every(select);
     return `${!show.length ? `Select ${chosen} too` : `Show ${every(show)}${select.length ? ` and select ${chosen} too` : ''}`}, and open the Hollower again`;
   };
+  // What a panel says where the selection changed while it waited for Cages' forms (stillSelected; `awaited`, the forms
+  // it waited for: "Cage 1's form"), as it says its other stops: the sentence, then what to do. Its own line says only
+  // that it is meshing the selection, so the sentence names what it waited for.
+  const selectionChanged = (hollowing: boolean, awaited: string) => {
+    const panel = hollowing ? 'the Hollower' : 'Mesh Master';
+    return panelRefusal(`The selection changed while ${panel} waited${awaited ? ` for ${awaited}` : ''}.`, `Open ${panel} again.`);
+  };
   // Mesh Master (mesh-master-panel.ts) and the Hollower (hollower-panel.ts)
   // start from what Export STL would write, hold the scene still while open,
   // show their own meshes and bake new mesh objects.
@@ -412,15 +425,23 @@ export function createBake(deps: BakeDeps) {
     // is meshed, those a cutter its bakes would hide may cut (collectForm). The wait is a job
     // of the panel's (`panel`: the page's Escape leaves it to the panel, main-arrange.ts), which the panel's closing stops
     // (cancelBake), and nothing is meshed: closed, the panel held the scene until the forms came, and then the selection
-    // was meshed for nothing.)
-    const job: BakeJob = { cancelled: false, panel: true };
+    // was meshed for nothing. After each of these two waits the panel takes the selection it was opened on, or stops and
+    // says so (stillSelected): what it meshes is read once they are over. Not after collectForm's wait: by then the form
+    // is meshed, and the panel keeps what it was opened on, panelSubject.)
+    const job: BakeJob = { cancelled: false, panel: true }, picked = [...getSelected()];
     const waited = async (wait: Promise<CageLeftOut[]>) => {
       work.baking ??= job;
       try { return await cagesAwaited(wait, job); } finally { if (work.baking === job) work.baking = null; }
     };
-    const coming = cagesComing(objects, exportCages(chosenOf(hollowing), objects)), left = coming ? await waited(coming) : [];
+    const cages = exportCages(chosenOf(hollowing), objects), coming = cagesComing(objects, cages), forms = formsAwaited(objects, cages);
+    const left = coming ? await waited(coming) : [];
+    if (!stillSelected(picked)) throw selectionChanged(hollowing, forms);
     const unmade = hollowing ? unmadeMet(bakeSubject(true)) : [];
-    if (unmade.length) await waited(cagesSettled(unmade));
+    if (unmade.length) {
+      const met = formsAwaited(objects, unmade);
+      await waited(cagesSettled(unmade));
+      if (!stillSelected(picked)) throw selectionChanged(hollowing, met);
+    }
     // (Where nothing could be meshed, what stopped it is said with the Cages left out, as Export STL's line says them, not
     // with those that would have been meshed as drawn: they were lost, "Mesh Master stopped: There are no objects to
     // export." of a Cage whose form could not be made, alone selected.)
@@ -781,14 +802,18 @@ export function createBake(deps: BakeDeps) {
     // (The grids still coming of the Cages that go into what it bakes are waited for (exportCages), the scene held
     // meanwhile: they take part once they have come. Escape stops the wait, and nothing changes: the bake's job stands
     // for it, main-arrange.ts. Then those with no grid yet where the bake's rules meet them (unmadeMet), and the bake is
-    // judged again.)
-    const job: BakeJob = { cancelled: false, panel: false };
-    // (Null where Escape stopped it: said so. While a form is still to come, it says so, and that Escape stops it: it
-    // said nothing, so nobody was told.)
+    // judged again. What it bakes is read after each wait: it is the selection made at the press, or nothing, stillSelected.)
+    const job: BakeJob = { cancelled: false, panel: false }, picked = [...getSelected()];
+    // (Null where Escape stopped it, or the selection changed meanwhile: said so. While a form is still to come, it says
+    // so, and that Escape stops it: it said nothing, so nobody was told.)
     const waited = async (wait: Promise<CageLeftOut[]>, awaited: string) => {
       work.baking = job; setSceneBusy(true);
       if (awaited) report(`Bake SDF · Waiting for ${awaited} · Escape cancels`);
-      try { return await cagesAwaited(wait, job); } catch (error) {
+      try {
+        const left = await cagesAwaited(wait, job);
+        if (stillSelected(picked)) return left;
+        report('Bake SDF cancelled · The selection changed while it waited · nothing changed'); return null;
+      } catch (error) {
         if ((error as Error)?.name !== 'AbortError') throw error;
         report('Bake SDF cancelled · nothing changed'); return null;
       } finally { if (work.baking === job) work.baking = null; setSceneBusy(false); }
