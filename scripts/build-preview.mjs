@@ -2,13 +2,30 @@
 import { build } from 'vite';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
+// It carries Cages with one build of the cage engine, the SIMD one, which every browser Esper runs in takes: the plain
+// build, for a browser without SIMD, is left out (the owner, 20 December: about 8.4 MB instead of 10.7), and such a
+// browser is told so as it makes a Cage (src/cage-fetch.ts, CAGE_NO_SIMD).
+let plainLeftOut = false;
+const simdOnly = {
+  name: 'esper-preview-simd-only',
+  enforce: 'pre',
+  resolveId(source) {
+    if (!/(^|\/)cage-plain\.wasm\?url$/.test(source)) return null;
+    plainLeftOut = true;
+    return '\0esper-no-plain-build';
+  },
+  load: id => id === '\0esper-no-plain-build' ? 'export default "";' : null,
+};
 const result = await build({
+  plugins: [simdOnly],
   build: {
     write: false,
     assetsInlineLimit: Infinity,
     rollupOptions: { output: { inlineDynamicImports: true } },
   },
 });
+// (Were the plain build imported some other way, the file would quietly be about 2.3 MB larger: said, not written.)
+if (!plainLeftOut) throw new Error('The plain build of the cage engine was not imported as src/cage-client.ts did: say here how to leave it out of the single-file preview.');
 const files = result.output;
 let html = files.find(file => file.fileName === 'index.html').source;
 for (const file of files) {

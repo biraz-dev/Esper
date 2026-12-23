@@ -106,7 +106,7 @@ export function createCommands(deps: CommandsDeps) {
       run: () => { toggleFormOnly(); } },
     { id: 'toggle-free-tumble', label: 'Free Tumble On/Off (turn the view past the poles)', keywords: 'orbit tumble trackball turntable gimbal lock poles rotate view camera roll free zbrush',
       run: () => { view.setTumble(!view.tumble); report(view.tumble ? 'Free tumble: the view turns about the screen, with no poles · a view button sets it level again' : 'Turntable: the view turns about the upright'); } },
-    { id: 'toggle-guides', label: 'Show/Hide Guides', keywords: 'guides helpers wireframes nulls cutters negative lattice cage overlays', run: () => setGuides(!guidesShown()) },
+    { id: 'toggle-guides', label: 'Show/Hide Guides', keywords: 'guides helpers wireframes nulls cutters negative lattice frames overlays', run: () => setGuides(!guidesShown()) },
     { id: 'toggle-board', label: 'Show/Hide Mood Board', keywords: 'mood board reference images pictures inspiration hide show', shortcut: 'B',
       enabled: () => !!getBoards()?.present, run: () => getBoards()?.toggle() },
     { id: 'add-board-images', label: 'Add Images to Mood Board', keywords: 'mood board reference images pictures inspiration photos drop', run: () => getImagePanel()?.pick('board') },

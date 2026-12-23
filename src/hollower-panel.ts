@@ -32,7 +32,8 @@ export type HollowerHost = {
    * grid cannot hold or a form it cannot bake; with an AbortError once
    * cancelled. */
   bakeSDF(positions: Float32Array, wall: number, deepest: number): Promise<{ name: string; said: string }>;
-  /** Stops a bakeSDF under way: nothing is changed. */
+  /** Stops a bakeSDF under way, or the wait for the Cages' forms before the form is collected (`collect`): nothing is
+   * changed, and nothing meshed. */
   cancelBake(): void;
   download(data: DataView<ArrayBuffer>): void;
   matcap(): THREE.Texture | null;

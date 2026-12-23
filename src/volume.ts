@@ -19,6 +19,7 @@ import { thinShapeError, type Softened } from './thin-shape';
 
 export interface VolumeMesherWasm {
   memory: WebAssembly.Memory;
+  esper_heap_bytes?(): number;
   sdf_alloc(count: number): number;
   sdf_free(pointer: number, count: number): void;
   sdf_mesh_samples(values: number, nx: number, ny: number, nz: number, bounds: number): number;
@@ -68,12 +69,28 @@ function conversionRefusal(needed: number, limit: number, largest: number): stri
 }
 const budgetError = (budget: number) => new Error(`Volume sampling exceeds the ${budget / 1024 ** 2} MiB processing budget. Lower detail, increase RAM allowance, or reduce the connected scene extent or number of volumes.`);
 
+// What lies below the geometry module's heap: its stack (1 MiB) and static
+// data, in the first 1.1 MiB of its memory, counted with room to spare.
+const MODULE_BASE_BYTES = 2 * 1024 * 1024;
+/** What the geometry module holds: its heap in use and what lies below it,
+ * never more than its memory. That memory never shrinks, and in the page the
+ * module also makes every plain-shape mesh (the view's, exports, Matrix):
+ * counted whole, the session's largest such build made every later
+ * converted export that memory limits coarser, for the rest of the session
+ * (scripts/volume-session-memory.test.mjs). What it has freed it holds no
+ * more, as the kernel counts its own (volume-kernel.ts memoryBytes); while
+ * the module is as small as it starts, its memory is what counts. */
+function moduleBytes(rust: VolumeMesherWasm) {
+  const memory = rust.memory.buffer.byteLength;
+  return rust.esper_heap_bytes ? Math.min(memory, rust.esper_heap_bytes() + MODULE_BASE_BYTES) : memory;
+}
+
 function workingBytes(rust: VolumeMesherWasm, nano: VolumeCPU, retained: Retained, extra: ArrayBufferView[] = []) {
   // Source/evaluated grids can alias, as can copied objects' immutable sources.
   // Count backing stores once, including cached buffers and temporary geometry.
   const buffers = new Set(retained);
   for (const view of [...extra, ...surfaceCache.values(), evaluatedCache?.grid, evaluatedCache?.triangles]) if (view) buffers.add(view.buffer);
-  let bytes = rust.memory.buffer.byteLength + nano.memoryBytes;
+  let bytes = moduleBytes(rust) + nano.memoryBytes;
   for (const buffer of buffers) bytes += buffer.byteLength;
   return bytes;
 }
@@ -537,11 +554,13 @@ function sharedFrame(component: Prepared[], applicable: Prepared[]): Map<Prepare
   }
   return into;
 }
-const rigidCache = new Map<string, SDFBuffer>(), RIGID_CACHE_LIMIT = 32 * 1024 * 1024;
-function rememberRigid(key: string, buffer: SDFBuffer) {
+// (`refined`: what Finer where detailed did for it, told again with it: the same finer mesh.)
+type Refined = NonNullable<FinishedField['refined']>;
+const rigidCache = new Map<string, SDFBuffer & { refined?: Refined }>(), RIGID_CACHE_LIMIT = 32 * 1024 * 1024;
+function rememberRigid(key: string, buffer: SDFBuffer, refined?: Refined) {
   const bytes = (entry: SDFBuffer) => entry.vertices.byteLength + (entry.index?.byteLength ?? 0);
   if (bytes(buffer) > RIGID_CACHE_LIMIT) return;
-  rigidCache.set(key, { ...buffer, vertices: buffer.vertices.slice(), index: buffer.index?.slice() ?? null });
+  rigidCache.set(key, { ...buffer, vertices: buffer.vertices.slice(), index: buffer.index?.slice() ?? null, ...(refined?.cells ? { refined } : {}) });
   let total = 0; for (const entry of rigidCache.values()) total += bytes(entry);
   for (const [oldest, entry] of rigidCache) { if (total <= RIGID_CACHE_LIMIT) break; total -= bytes(entry); rigidCache.delete(oldest); }
 }
@@ -832,9 +851,10 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
     const cached = cacheKey ? rigidCache.get(cacheKey) : undefined;
     if (cached) {
       rigidCache.delete(cacheKey!); rigidCache.set(cacheKey!, cached);
-      const buffer = { ...cached, vertices: cached.vertices.slice(), index: cached.index?.slice() ?? null };
+      const { refined: kept, ...entry } = cached, buffer = { ...entry, vertices: entry.vertices.slice(), index: entry.index?.slice() ?? null };
       outputs.set(buffer.id, buffer); outputBytes += buffer.vertices.byteLength + (buffer.index?.byteLength ?? 0);
       triangleCount += (buffer.index?.length ?? buffer.vertices.length / 6) / 3; rigidReused++;
+      if (kept) refined = { marked: refined.marked + kept.marked, cells: refined.cells + kept.cells, before: refined.before + kept.before, after: refined.after + kept.after };
       continue;
     }
     const additiveBlend = Math.max(...component.map(shape => shape.descriptor.parameters.blend));
@@ -1019,7 +1039,7 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
       const buffer: SDFBuffer = { id: shape.descriptor.id, vertices,
         index: index ? vertices.length / 6 <= 65535 ? new Uint16Array(index) : index : null, limited, ...(limitReason ? { limitReason } : {}) };
       outputs.set(buffer.id, buffer);
-      if (cacheKey) rememberRigid(cacheKey, buffer);
+      if (cacheKey) rememberRigid(cacheKey, buffer, finished.refined);
       outputBytes += buffer.vertices.byteLength + (buffer.index?.byteLength ?? 0);
     }
     meshingMs += now() - meshingStart; cells += (nx - 1) * (ny - 1) * (nz - 1); triangleCount += finished.kept;

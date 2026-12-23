@@ -648,3 +648,18 @@ test('a Field whose sphere reaches no part of a converted mesh leaves its mesh a
     assert(!meshBytes(over).equals(meshBytes(plain)), `${quality}: over the rim it bends it`);
   }
 });
+
+// Jobs reach the worker as copies, so a volume met again is found by its bytes (volume-kernel.ts volumeId), and keeps its
+// id. Two shapes of one job may hand it the same copy (the two pieces of a sliced Cage share one grid, and its
+// triangles): the first found it by its bytes but kept the triangles it was added with, so the second, finding the grid
+// by itself with triangles of another array, dropped the volume the first one's plan still named, and the export failed
+// ("The volume is no longer loaded"), once their grid had been made again. Now the volume is the copy's, and triangles
+// of the same bytes in another array are the same volume too. (Wrong cure this catches: a grid found by itself taken
+// whatever triangles come with it: other triangles make another volume.)
+test('a volume handed again as a copy keeps its id for each shape of the job, and other triangles make another', () => {
+  const positions = boxTriangles(), grid = nano.convert(positions, settings), id = nano.volumeId(grid, positions);
+  const copy = grid.slice(), triangles = positions.slice();
+  assert.deepEqual([nano.volumeId(copy, triangles), nano.volumeId(copy, triangles), nano.volumeId(copy, triangles.slice())], [id, id, id]);
+  const moved = triangles.map((value, i) => i % 3 ? value : value + 1);
+  assert.notEqual(nano.volumeId(copy, moved), id, 'other triangles: another volume');
+});

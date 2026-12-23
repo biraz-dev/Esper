@@ -151,7 +151,7 @@ export function setupModifier(object: THREE.Mesh, canvas?: HTMLCanvasElement) {
   display.renderOrder = 3;
   object.add(display);
   updateModifierDisplay(object);
-  // Pick only cage/plane strokes, with the same screen tolerance as nulls.
+  // Pick only lattice/plane strokes, with the same screen tolerance as nulls.
   const a = new THREE.Vector3(), b = new THREE.Vector3(), onRay = new THREE.Vector3(), onLine = new THREE.Vector3();
   object.raycast = (raycaster, hits) => {
     const camera = raycaster.camera;

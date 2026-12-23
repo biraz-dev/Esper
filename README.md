@@ -38,8 +38,9 @@ export PATH="$CARGO_HOME/bin:$PATH"
 ## Build, test, and preview
 
 ```sh
-npm run wasm         # Prepare both CPU Wasm kernels for the numerical tests
+npm run wasm         # Prepare both CPU Wasm kernels for the numerical tests, and the cage engine
 npm test             # Rust, actual Wasm kernels, and editor/history regression tests
+npm run test:cage    # The cage engine's Rust tests, the cage lab's own Node tests, and Esper's cage builds against the lab's (needs Python 3)
 npm run check        # TypeScript type checking
 npm run build        # Compile the Rust Wasm module, type-check, build into dist/
 npm run build:web    # Cacheable website build only
@@ -62,8 +63,9 @@ npm run build && npm run ci:browser   # Every browser test, in CI's three shards
 ```
 
 `ci:checks` is `cargo fmt -- --check`, `cargo clippy --all-targets -- -D
-warnings`, `tsc` and `npm test`, with the pinned Rust. `ci:browser -- 2` runs
-two shards on a machine with fewer cores.
+warnings`, `tsc` and `npm test`, with the pinned Rust, and the same for the
+cage engine in `cage/` (`lint:cage`, with and without its project parts, and
+`test:cage`). `ci:browser -- 2` runs two shards on a machine with fewer cores.
 
 `npm run dev` compiles Rust and the CPU NanoVDB kernel before starting Vite. After changing either, run
 `npm run wasm` in another terminal and refresh the browser. TypeScript and CSS
@@ -89,7 +91,10 @@ running tests:
    including editable cylinders and SDF meshing, despite its historical filename.
    The same library holds the volume kernel (`rust/src/volume.rs`): its CPU
    triangle distance/BVH stage creates a signed narrow-band grid, and the Rust
-   isosurface mesher converts evaluated fields back to triangles.
+   isosurface mesher converts evaluated fields back to triangles. The script
+   also compiles the cage engine (`cage/`, the cage lab's crate, without its
+   project parts) to `src/generated/cage.wasm`, with WebAssembly SIMD, and
+   `src/generated/cage-plain.wasm`, without.
 2. TypeScript checks and Vite build the frontend from `src/index.html.in`.
 3. Vite's `dist/index.html` remains the website entry and references hashed assets.
    `scripts/build-preview.mjs` separately embeds the application into
@@ -1582,10 +1587,10 @@ handles, transforms, hierarchy, copies, undo/redo, and cancellation.
   lattice is saved as before, so older versions open it).
 - You can still drag a selected dot to move the selected points in the camera's
   view plane. **Escape** cancels an active point gesture; otherwise it clears
-  point selection and returns the transform tools to the whole cage. Reselecting
-  the lattice in the outliner also returns to cage transforms. **Q/W/E/R** and
+  point selection and returns the transform tools to the whole lattice. Reselecting
+  the lattice in the outliner also returns to lattice transforms. **Q/W/E/R** and
   the scale slider then transform its influence frame independently of the model,
-  about the cage's own pivot. Fixed lattice points cannot be deleted or parented;
+  about the lattice's own pivot. Fixed lattice points cannot be deleted or parented;
   exit point selection for those object operations. Point selection is retained
   through undo/redo, but creates no document edit by itself.
 - With multiple models selected (additive shapes, cutters, anything),

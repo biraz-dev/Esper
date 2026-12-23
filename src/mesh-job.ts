@@ -1,15 +1,22 @@
 import * as THREE from 'three';
 import { writeSTL, type SolidsWritten, type STLSurface } from './stl';
+import { piecesApart, type ShapeCorners } from './solids-apart';
+import { joinCorners, type Joined, type JoinPart } from './join-corners';
 import { importMeshFile, type MeshFormat } from './mesh-import';
 import { repairMesh, type MeshRepairReport } from './mesh-repair';
 import type { MeshData, MeshInput } from './mesh-data';
 
 /** `import`: a mesh file's bytes, an STL unless `format` says otherwise.
- * `stl`: Export STL's file of surfaces already gathered (stl.ts stlSurfaces). */
+ * `stl`: Export STL's file of surfaces already gathered (stl.ts stlSurfaces).
+ * `apart`: whether the pieces of a form Export STL writes whole lie apart in the file all the same (solids-apart.ts
+ * piecesApart), and `join`: a sliced form's part's triangles joined into one surface (join-corners.ts joinCorners),
+ * both done here rather than on the page. */
 export type MeshTask = { kind: 'import'; bytes: ArrayBuffer; format?: MeshFormat } | { kind: 'repair'; data: MeshInput }
-  | { kind: 'stl'; surfaces: STLSurface[]; memoryLimitMB: number };
+  | { kind: 'stl'; surfaces: STLSurface[]; memoryLimitMB: number } | { kind: 'apart'; pieces: ShapeCorners[][] }
+  | { kind: 'join'; parts: JoinPart[]; ownerScale: number };
 /** `note`: what an import did to the file's size (a 3MF in centimetres made millimetres). */
-export type MeshResult = { data: MeshData; report?: MeshRepairReport; note?: string } | { stl: DataView<ArrayBuffer>; written?: SolidsWritten };
+export type MeshResult = { data: MeshData; report?: MeshRepairReport; note?: string } | { stl: DataView<ArrayBuffer>; written?: SolidsWritten }
+  | { apart: boolean } | { joined: Joined };
 
 // Preserve existing smooth/hard shading on unchanged faces. Caps get geometric
 // normals; the lookup uses bounded typed arrays instead of per-face strings.
@@ -66,6 +73,8 @@ function preserveNormals(input: MeshInput, positions: Float32Array, normals: Flo
 
 // Shared by the CPU worker and the explicitly reported compatibility fallback.
 export function executeMeshTask(task: MeshTask): MeshResult {
+  if (task.kind === 'apart') return { apart: piecesApart(task.pieces) };
+  if (task.kind === 'join') return { joined: joinCorners(task.parts, task.ownerScale) };
   if (task.kind === 'stl') {
     // (What the writer tells of a Slice's solids, where it wrote any.)
     const written: SolidsWritten = {}, stl = writeSTL(task.surfaces, task.memoryLimitMB, written);

@@ -30,7 +30,9 @@ type Entry = { volume?: PreviewVolume; near?: Near; bytes: number; used: number;
   asks?: Map<string, Asked>;
   /** A widened build failed (no memory for its search, or the worker was lost): none is asked for again this
    * session, and its plain textures draw it, as they did before widening (`wanted`). */
-  plain?: boolean };
+  plain?: boolean;
+  /** Passing textures held back in this frame while their owner's last are built (`passing`). */
+  heldBack?: number };
 type Asked = { cap: number; needed: number; wide: Near; frame: number };
 
 /** `bytes`: the geometry module; `onReady`: a texture can be drawn now;
@@ -44,6 +46,12 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
   // For each converted mesh (`get`'s owner), the source key whose textures it
   // was last drawn with: drawn on while those of a new grid are built.
   const shown = new Map<string, string>();
+  // For each converted mesh (`get`'s owner), the passing textures last sent to be built for it (a Cage's drag pose,
+  // cage-volumes.ts). Its poses can come faster than their textures are built: each sent in turn, they would queue
+  // in the worker, and the pose shown would never be ready while it moves. So while those are built a newer pose's
+  // are held back, the newest asked being sent once they are done; and once built they are drawn in the place of
+  // the newer pose's (`shown`), until those are built, or the owner's settled ones are drawn.
+  const passing = new Map<string, string>();
   // Entries with a texture sent to the GPU since `drawn` last asked about them.
   const sent = new Set<Entry>();
   // The GPU did not take a near texture: none of as many texels is made again this session.
@@ -105,6 +113,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       if (entry.used >= frame || total <= BYTES_LIMIT && unused <= UNUSED_KEPT) break;
       total -= entry.bytes; unused--; release(entry); entries.delete(key); settle(entry);
       for (const [owner, drawn] of shown) if (drawn === key) shown.delete(owner);
+      for (const [owner, building] of passing) if (building === key) passing.delete(owner);
     }
   }
   // The worker, started where there is none. None where none can be started
@@ -125,7 +134,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
         if (data.type === 'result' && data.data.near.reach || keptWide && ![...entries.values()].includes(keptWide)) { instance?.postMessage({ type: 'forget' }); keptWide = undefined; }
         return;
       }
-      const [, entry] = found, { cap, voxel, near } = entry.pending!;
+      const [key, entry] = found, { cap, voxel, near } = entry.pending!;
       entry.pending = undefined;
       // (A frame asked for: what stands in, plain textures held or built, is drawn or asked with the page at rest.)
       if (data.type === 'error') { failure(entry, { cap, voxel, near }); entry.next = undefined; console.warn(`Volume display: ${data.error}`); settle(entry); onReady(); return; }
@@ -150,6 +159,8 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       if (kept) kept.far.dispose(); else if (keptFar) keptFar.near.dispose(); else release(entry);
       entry.volume = upload(entry, data.data, voxel, kept, parts, keptFar); entry.near = near;
       entry.bytes = data.data.near.texels.byteLength + data.data.far.texels.byteLength;
+      // (Passing textures, built: drawn in the place of the newer pose's their owner asks meanwhile.)
+      for (const [owner, building] of passing) if (building === key) shown.set(owner, key);
       next?.send();
       if (!entry.pending) settle(entry);
       evict(); onReady();
@@ -206,7 +217,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
   // cover). One build at a time for each source: a slider dragged across many reaches builds few, and the
   // worker does not build textures no longer wanted. As far and as wide as those held or being built (the one
   // under way too: two copies whose asks neither holds the other's are both served by the next).
-  function ask(entry: Entry, builder: Worker, grid: Uint8Array, triangles: Float32Array, cap: number, wide: Near, voxel: number, crisp: boolean) {
+  function ask(entry: Entry, builder: Worker, grid: Uint8Array, triangles: Float32Array, cap: number, wide: Near, voxel: number, crisp: boolean, kept: boolean) {
     const most = (builds: (Build | undefined)[]): Build => ({ voxel, cap: Math.max(cap, ...builds.map(build => build?.cap ?? 0)),
       near: [0, 1].map(side => Math.max(wide[side], ...builds.map(build => build?.near[side] ?? 0))) as unknown as Near });
     const send = (build: Build) => {
@@ -215,7 +226,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       // (`have`: the near texture held, where it has its boxes, so that the worker need not work them out again.)
       const held = entry.volume?.parts ? entry.volume : undefined;
       builder.postMessage({ type: 'build', id, grid, triangles, cap: build.cap, voxel: build.voxel, maxCount, ...(build.near[0] || build.near[1] ? { near: build.near } : {}),
-        ...(nearTexels !== undefined ? { nearTexels } : {}), ...(store() ? { store: true } : {}), ...(crisp ? { crisp: true } : {}),
+        ...(nearTexels !== undefined ? { nearTexels } : {}), ...(kept && store() ? { store: true } : {}), ...(crisp ? { crisp: true } : {}),
         ...(held ? { have: { spacing: held.nearSpacing, band: held.band, origin: held.nearOrigin.toArray(), counts: held.nearCounts.toArray() } } : {}) });
     };
     if (!entry.pending) { send(most([entry.volume && { cap: entry.volume.cap, voxel, near: entry.near ?? [0, 0] }])); return; }
@@ -251,8 +262,11 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
      * hold exact distances (where a group's blends are wide; sdf.ts
      * volumeReach): textures whose near texture holds them as far stand in
      * while it is built, and a near texture that holds them farther serves.
-     * Where a widened build failed, plain textures serve (`Entry.plain`). */
-    get(owner: string, key: string, grid: Uint8Array | undefined, triangles: Float32Array, reach: number, voxel: number, band: number, crisp = false, near?: Near): PreviewVolume | null {
+     * Where a widened build failed, plain textures serve (`Entry.plain`).
+     * `kept`: false for passing textures (a Cage's drag preview, cage-volumes.ts), which the browser neither keeps nor
+     * is asked for. */
+    get(owner: string, key: string, grid: Uint8Array | undefined, triangles: Float32Array, reach: number, voxel: number, band: number, crisp = false, near?: Near,
+      kept = true): PreviewVolume | null {
       const { needed, cap } = extent(reach, voxel, band);
       let entry = entries.get(key);
       if (!entry) entries.set(key, entry = { bytes: 0, used: frame });
@@ -261,12 +275,15 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       entry.asks ??= new Map();
       for (const [other, asked] of entry.asks) if (asked.frame < frame - 1) entry.asks.delete(other);
       entry.asks.set(owner, { cap, needed, wide, frame });
-      if (entry.volume && entry.volume.cap >= needed && covers(entry.near, wide)) { shown.set(owner, key); return draw(entry); }
-      if (grid && triangles.length && !serves(entry.pending, cap, wide) && !serves(entry.next, cap, wide) && !(entry.failed !== undefined && entry.failed >= cap)) {
+      if (entry.volume && entry.volume.cap >= needed && covers(entry.near, wide)) { shown.set(owner, key); if (kept) passing.delete(owner); return draw(entry); }
+      // (Passing textures wait while the owner's last passing ones are built, which are kept meanwhile: `passing`.)
+      const building = kept ? undefined : passing.get(owner), under = building !== undefined && building !== key ? entries.get(building) : undefined;
+      if (under?.pending) { under.used = frame; entry.heldBack = frame; }
+      else if (grid && triangles.length && !serves(entry.pending, cap, wide) && !serves(entry.next, cap, wide) && !(entry.failed !== undefined && entry.failed >= cap)) {
         const builder = start();
         // (No worker can be started: left to its mesh, as by a worker that fails.)
         if (!builder) entry.failed = cap;
-        else ask(entry, builder, grid, triangles, cap, wide, voxel, crisp);
+        else { ask(entry, builder, grid, triangles, cap, wide, voxel, crisp, kept); if (!kept) passing.set(owner, key); }
       }
       if (entry.volume) return draw(entry);
       const before = shown.get(owner), held = before !== undefined && before !== key ? entries.get(before) : undefined;
@@ -282,8 +299,9 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
       if (serves(entry?.pending, cap, wide) || serves(entry?.next, cap, wide)) return 'building';
       return entry?.failed !== undefined && entry.failed >= cap ? 'failed' : 'wanted';
     },
-    /** Whether textures for the source `key` are being built (`get` asked). */
-    building(key: string) { return !!entries.get(key)?.pending; },
+    /** Whether textures for the source `key` are being built (`get` asked), or held back in this frame while
+     * others of its owner's are (`passing`). */
+    building(key: string) { const entry = entries.get(key); return !!entry?.pending || entry?.heldBack === frame; },
     /** After a frame is drawn. If it sent textures to the GPU, `refusal`
      * is asked then, and only then, whether the GPU did not take them (it
      * is given the textures of every entry it sent any of; main.ts reads
@@ -319,7 +337,7 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
     },
     dispose() {
       for (const entry of entries.values()) { release(entry); settle(entry); }
-      entries.clear(); shown.clear(); instance?.terminate(); instance = undefined; keptWide = undefined;
+      entries.clear(); shown.clear(); passing.clear(); instance?.terminate(); instance = undefined; keptWide = undefined;
     },
   };
 }

@@ -9,13 +9,17 @@ import { FIELD_RESULT, type SDFDeformation, type SDFDescriptor, type SDFJob, typ
 import { volumeDescriptor, retainVolumeResult, volumeSourcePositions } from './volume-source';
 import type { Softened } from './thin-shape';
 import { sourceGeometry } from './modifiers';
+import { isCage, isGridShape } from './grid-shape';
+import { cageBounds } from './cage-volumes';
+import { cageSurfaceFailure, cagesSent } from './cage-surface';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
-import { isObjectHidden, isObjectVisible } from './object-visibility';
+import { cageFormless, formlessSaid, isObjectHidden, isObjectVisible } from './object-visibility';
 import { parentOf } from './hierarchy';
 import { isCurve } from './modifier-objects';
 import type { CurveData } from './curve-geometry';
 import { deformationDescriptor, deformers, latticeReach, scopedModifiers } from './sdf-deformation';
-import { SDF_SHAPES, absorbedPrimitive, primitiveBounds, primitiveDistance, primitiveRecord, SDF_SHAPE_RECORD, normalizePrimitiveParameters, type PlacedParameters, type SDFPrimitiveParameters } from './sdf-primitives';
+import { SDF_SHAPES, absorbedPrimitive, primitiveBounds, primitiveDistance, primitiveParameters, primitiveRecord, SDF_SHAPE_RECORD, normalizePrimitiveParameters, type PlacedParameters,
+  type SDFPrimitiveParameters } from './sdf-primitives';
 import { MAX_SHELL_WALL, MIN_SCOPE_LENGTH, sdfAssemblies, sdfAssemblyReaches, sdfPiecePaths, sdfPiecesApart, sdfScopeEncode, sdfScopeGroups, sdfScopeReaches, sdfShells, type SDFAssembly, type SDFShell } from './sdf-scope';
 import { inUpdatePass, passMemo } from './update-pass';
 import { buildLayers, canSpread, finishLayers, joinFinished, latticeCells, layerWork, LIMIT_MESSAGE, setAssemblies, splitLayers, SPREAD_CELLS, type LayerHelpers,
@@ -59,7 +63,7 @@ export function normalizeSDFMeshing(value: Partial<SDFMeshing> = {}): SDFMeshing
   };
 }
 export function isSDF(object: THREE.Mesh): boolean {
-  return object.userData.kind === 'sdf-volume' || SDF_SHAPES.some(shape => object.userData.kind === `sdf-${shape}`);
+  return isGridShape(object) || SDF_SHAPES.some(shape => object.userData.kind === `sdf-${shape}`);
 }
 export function normalizeSDF(value: Partial<SDFParameters> = {}): SDFParameters {
   const operation = SDF_OPERATIONS.includes(value.operation!) ? value.operation! : 'union';
@@ -122,7 +126,7 @@ function placed(mesh: THREE.Mesh): Shape | null {
   const kind = SDF_SHAPES.findIndex(shape => mesh.userData.kind === `sdf-${shape}`);
   const absorbed = kind >= 0 ? absorbedPrimitive(mesh.userData.kind, mesh.userData.sdf, matrix) : null;
   const frame = absorbed?.matrix ?? matrix, primitive: PlacedParameters = absorbed?.parameters ?? mesh.userData.sdf;
-  const localBounds = mesh.userData.kind === 'sdf-volume'
+  const localBounds = isCage(mesh) ? cageBounds(mesh) : isGridShape(mesh)
     ? (sourceGeometry(mesh).boundingBox ?? (sourceGeometry(mesh).computeBoundingBox(), sourceGeometry(mesh).boundingBox!)).clone()
     : primitiveBounds(mesh.userData.kind, primitive);
   const bounds = localBounds.clone().applyMatrix4(frame);
@@ -289,7 +293,7 @@ function bentWhole(components: Shape[][], shapes: Shape[], context: THREE.Mesh[]
   const key = (mesh: THREE.Mesh) => {
     let value = keys.get(mesh);
     if (value === undefined) {
-      const stack = mesh.userData.kind === 'sdf-volume' ? null : deformers(mesh, context);
+      const stack = isGridShape(mesh) ? null : deformers(mesh, context);
       value = !stack || stack.some(modifier => modifier.userData.kind !== 'lattice') ? '!' : stack.map(modifier => modifier.uuid).join(' ');
       if (stack && value !== '!' && !reaches.has(value)) reaches.set(value, stack.reduce((sum, lattice) => sum + latticeReach(lattice), 0));
       keys.set(mesh, value);
@@ -392,7 +396,7 @@ function shapesOf(objects: THREE.Mesh[], hierarchy: THREE.Mesh[]) {
 export function sdfFieldAt(wasm: SDFWasm, models: THREE.Mesh[], hierarchy: THREE.Mesh[]): ((points: Float32Array) => Float32Array) | null {
   if (!wasm.sdf_evaluate_points) return null;
   const shapes = shapesOf(models, hierarchy);
-  if (!shapes.some(solid) || shapes.some(entry => entry.mesh.userData.kind === 'sdf-volume' || !!deformationDescriptor(entry.mesh, hierarchy)?.length)) return null;
+  if (!shapes.some(solid) || shapes.some(entry => isGridShape(entry.mesh) || !!deformationDescriptor(entry.mesh, hierarchy)?.length)) return null;
   const groups = sdfGroups(models, models, hierarchy).map(group => {
     const encoded = sdfScopeEncode(group.map(entry => ({ groups: entry.groups, operator: entry.operation !== 0, assemblies: entry.assemblies, shells: entry.shells })));
     const records: number[] = [], contour: number[] = [];
@@ -447,7 +451,7 @@ export function sdfSolidBounds(meshes: THREE.Mesh[]): THREE.Box3 {
  * only when the same lattices bend it too, and it is then among them. */
 export function sdfBentWhole(models: THREE.Mesh[], context: THREE.Mesh[], hierarchy: THREE.Mesh[] = context, cutter?: THREE.Mesh): Set<THREE.Mesh> {
   // Only a lattice bends a finished surface: without one there is nothing to find.
-  if (!models.some(mesh => mesh.userData.kind !== 'sdf-volume' && deformers(mesh, context).some(modifier => modifier.userData.kind === 'lattice'))) return new Set();
+  if (!models.some(mesh => !isGridShape(mesh) && deformers(mesh, context).some(modifier => modifier.userData.kind === 'lattice'))) return new Set();
   const shapes = shapesOf(models, hierarchy), cut = cutter && shape(cutter);
   if (cut) shapes.push({ ...cut, operation: 3, blend: 0 });
   return new Set(bentWhole(connected(shapes), shapes, context).flatMap(entry => entry.members.map(shape => shape.mesh)));
@@ -475,12 +479,91 @@ export function sdfGroups(objects: THREE.Mesh[], context: THREE.Mesh[] = objects
   const bent = bentWhole(components, shapes, context);
   const apart = new Set(bent.flatMap(entry => entry.members)), whole = new Set([...apart].map(entry => entry.mesh));
   const separate = bent.map(entry => entry.members), plain = components.filter(component => !bent.some(entry => entry.component === component));
-  const bentFirst = (entry: Shape) => (!volumesApart && entry.mesh.userData.kind === 'sdf-volume')
+  const bentFirst = (entry: Shape) => (!volumesApart && isGridShape(entry.mesh))
     || !whole.has(entry.mesh) && !!deformationDescriptor(entry.mesh, context)?.length;
   if (!shapes.some(bentFirst)) return [...separate, ...plain];
   // Deformed operand bounds are known inside the worker. Submit one request
   // for everything not bent whole; the evaluator partitions its actual bounds.
   return [...separate, shapes.filter(entry => !apart.has(entry))];
+}
+
+// A ball's middle and radius in world units, where its distance is a true one: a sphere scaled alike every way (one
+// scaled unevenly is evaluated as an ellipsoid: absorbedPrimitive), not slanted, not bent. Null for any other shape.
+function trueBall(entry: Shape): { centre: THREE.Vector3; radius: number } | null {
+  if (entry.mesh.userData.kind !== 'sdf-sphere' || entry.absorbed || entry.reach) return null;
+  const e = entry.frame.elements, columns = [0, 4, 8].map(i => new THREE.Vector3(e[i], e[i + 1], e[i + 2])), [sx, sy, sz] = columns.map(column => column.length());
+  const alike = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(a, b);
+  if (!(sx > 0) || !alike(sx, sy) || !alike(sx, sz) || [[0, 1], [0, 2], [1, 2]].some(([a, b]) => Math.abs(columns[a].dot(columns[b])) > 1e-6 * sx * sx)) return null;
+  return { centre: new THREE.Vector3(e[12], e[13], e[14]), radius: primitiveParameters('sdf-sphere', entry.primitive).radius * sx };
+}
+
+/**
+ * Whether a cutter cuts a solid, as the mesher folds them (rust/src/sdf.rs scoped_group), for Bake SDF's refusal
+ * (main-bake.ts cutsTaken): 'no' where it cannot, 'yes' where it does, 'may' where boxes alone cannot tell. `models`: the
+ * shapes that take part (the solids as though shown, and the cutters that cut); `hierarchy`: every scene object;
+ * `stays`: the cutters that go on cutting (one that is hidden too can hide nothing a cutter hidden with it cut).
+ * A cut reaches past its cutter's surface by the Blend it is made with: none for a hard one, else the larger of the
+ * cutter's own (its cutting null's, for a shape in one) and the Blend its group folds, the largest of the solids in its
+ * scope that make one form with the solid (connected). (The review of 19 December: a cutter of Blend 0 among shapes of
+ * Blend 10 mm bit a neighbour up to 10 mm past its own surface, where its box was grown by its own Blend alone.)
+ * Within that reach it changes the form where the solid's surface is, or its fillet with another shape of its form,
+ * within the largest Blend of that form. So it is judged by boxes grown by those Blends in each shape's own frame (as
+ * connected() grows them): apart, 'no'; else 'may'. Two balls (scaled alike every way, not bent; the solid with no wall,
+ * in no Shell) are told exactly: 'no' where the reach is clear of the solid and its fillets; 'yes' where the cutter
+ * overlaps the solid, or reaches it with the solid alone in its form; else 'may'. One that keeps only what is inside it
+ * (Intersect) takes away all of a solid its box is apart from: 'yes'; else 'may'. 'yes' only where no other cutter that
+ * stays may have taken that part away already. A bent shape is judged by its box grown as far as it can be moved; a
+ * mirror or array that copies a shape elsewhere is the caller's to judge: it copies the finished mesh, cut where its
+ * original stands (modifiers.ts), and Bake SDF and the Hollower judge such a pair by this reach, anything but 'no' taken
+ * as 'may' (main-bake.ts cutJudge).
+ */
+export function sdfCutReach(models: THREE.Mesh[], hierarchy: THREE.Mesh[], stays: (cutter: THREE.Mesh) => boolean = () => true,
+  boxes?: (mesh: THREE.Mesh) => THREE.Box3 | undefined): (cutter: THREE.Mesh, target: THREE.Mesh) => 'no' | 'may' | 'yes' {
+  const shapes = shapesOf(models, hierarchy), byMesh = new Map(shapes.map(entry => [entry.mesh, entry] as const));
+  // (Bent shapes join their forms by their bounds grown as far as their deformers can move them, as sdfGroups' bentApart.
+  // `boxes`: a box in a shape's own frame that it is judged by in place of the one it shows, for a Cage whose newest grid
+  // is still to come, main-bake.ts.)
+  for (const entry of shapes) {
+    const own = boxes?.(entry.mesh);
+    if (own) { entry.localBounds = own; entry.bounds = own.clone().applyMatrix4(entry.frame); }
+    const reach = (deformationDescriptor(entry.mesh, hierarchy) ?? []).reduce((sum, deformation) => sum + deformationReach(deformation), 0);
+    if (reach > 0) { entry.reach = reach; entry.bounds = entry.bounds.clone().expandByScalar(reach); }
+  }
+  const forms = new Map<Shape, Shape[]>();
+  for (const component of connected(shapes)) { const solids = component.filter(solid); for (const entry of solids) forms.set(entry, solids); }
+  const largest = (some: Shape[]) => some.reduce((most, entry) => Math.max(most, entry.blend), 0);
+  // An assembly's shapes blend into one before it cuts, which lies within a quarter of their largest Blend of them.
+  const united = new Map<string, number>();
+  for (const entry of shapes) { const id = entry.assemblies?.[0]?.id; if (id !== undefined) united.set(id, Math.max(united.get(id) ?? 0, entry.blend)); }
+  const cutting = shapes.filter(entry => !solid(entry)), known = new Map<Shape, Map<Shape[], { keeps: boolean; k: number; grown: number }>>();
+  // How a cutter cuts a form: whether it keeps what is inside it, the Blend it cuts with (`k`), and how far past its own
+  // box its shape can cut (never less than its own Blend and its cutting nulls', as these were judged before).
+  const cutOf = (cutter: Shape, form: Shape[]) => {
+    let byForm = known.get(cutter), found = byForm?.get(form);
+    if (found) return found;
+    const assembly = cutter.assemblies?.[0], code = assembly ? assembly.operation === 'intersect' ? 2 : assembly.hardCut ? 3 : 1 : cutter.operation;
+    const k = code === 3 || code === 4 ? 0 : Math.max(assembly?.blend ?? cutter.blend, largest(form.filter(other => cuts(cutter, other))));
+    found = { keeps: code === 2 || code === 4, k, grown: Math.max(cutter.blend, ...(cutter.assemblies ?? []).map(above => above.blend), k + (assembly ? (united.get(assembly.id) ?? 0) / 4 : 0)) };
+    if (!byForm) known.set(cutter, byForm = new Map());
+    byForm.set(form, found);
+    return found;
+  };
+  return (cutterMesh, targetMesh) => {
+    const cutter = byMesh.get(cutterMesh), target = byMesh.get(targetMesh);
+    if (!cutter || !target || solid(cutter) || !solid(target)) return 'may';
+    if (!cuts(cutter, target)) return 'no';
+    const form = forms.get(target) ?? [target], { keeps, k, grown } = cutOf(cutter, form), fillet = form.length > 1 ? largest(form) : 0;
+    const alone = () => !cutting.some(other => other !== cutter && stays(other.mesh) && cuts(other, target)
+      && (cutOf(other, form).keeps || expandedBounds(other, cutOf(other, form).grown).intersectsBox(target.bounds)));
+    if (keeps) return !cutter.assemblies?.length && !cutter.bounds.intersectsBox(target.bounds) && alone() ? 'yes' : 'may';
+    const a = !cutter.assemblies?.length && trueBall(cutter), b = !target.shells?.length && trueBall(target);
+    if (a && b) {
+      const apart = a.centre.distanceTo(b.centre);
+      if (apart >= a.radius + k + b.radius + fillet) return 'no';
+      return (apart < a.radius + b.radius || form.length === 1 && apart < a.radius + k + b.radius) && alone() ? 'yes' : 'may';
+    }
+    return expandedBounds(cutter, grown).intersectsBox(expandedBounds(target, fillet)) ? 'may' : 'no';
+  };
 }
 
 // One group's build: its records, lattice and what finishing it needs.
@@ -493,7 +576,7 @@ type GroupBuild = {
 // volumes (see recordDragUpdate); the result after release is unchanged.
 // `modern` uses the versioned record for every shape, which a spread build needs.
 function planGroup(wasm: SDFWasm, group: Shape[], meshing: SDFMeshing, coarsening = 1, modern = false, outgoing = false): GroupBuild {
-  if (group.some(entry => entry.mesh.userData.kind === 'sdf-volume')) throw new Error('SDF volumes require the CPU geometry worker.');
+  if (group.some(entry => isGridShape(entry.mesh))) throw new Error('SDF volumes require the CPU geometry worker.');
   withinShapeLimit(group);
   const additive = group.filter(solid);
   const bounds = additive.reduce((box, entry) => box.union(entry.bounds), new THREE.Box3());
@@ -748,7 +831,7 @@ const UNTAKEN: Record<string, string> = { lattice: 'bent by a Lattice', symmetry
 /** Why converted meshes among `meshes` have no textures, for Stats: a
  * modifier they do not take, where one is on them, or else none to be had. */
 function volumeLacks(meshes: THREE.Mesh[], objects: THREE.Mesh[]): string {
-  const untaken = [...new Set(meshes.filter(mesh => mesh.userData.kind === 'sdf-volume').flatMap(mesh => scopedModifiers(mesh, objects))
+  const untaken = [...new Set(meshes.filter(isGridShape).flatMap(mesh => scopedModifiers(mesh, objects))
     .flatMap(modifier => UNTAKEN[String(modifier.userData.kind)] ?? []))];
   return untaken.length ? `a converted mesh in it is ${untaken.join(' and ')}, which converted meshes do not take (only Fields bend them)`
     : 'a converted mesh in it has no textures on this graphics card';
@@ -852,7 +935,7 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
       // widenedSlots: software WebGL lost the page its graphics context
       // drawing such a lookup through the bent shader), and one widened
       // already is drawn as one of its band.
-      const reaches = new Map(group.filter(entry => entry.mesh.userData.kind === 'sdf-volume').map(entry => [entry.mesh, volumeReach(group, entry)]));
+      const reaches = new Map(group.filter(entry => isGridShape(entry.mesh)).map(entry => [entry.mesh, volumeReach(group, entry)]));
       const textures = new Map<THREE.Mesh, PreviewVolume>(), coming = new Set<THREE.Mesh>();
       for (const [mesh, { textures: reach, near }] of reaches) {
         const found = volumes ? volumes(mesh, reach, warps.length ? [0, 0] : near) : null;
@@ -861,7 +944,7 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
       // Every shape mirrored alike, or the group's mesh is not one surface mirrored.
       const mirrored = group.map(entry => previewMirrors(entry.mesh, objects)), mirrors = mirrored[0];
       const alike = mirrored.every(list => list && mirrors && list.length === mirrors.length && list.every((mirror, i) => mirror === mirrors[i]));
-      const cannot = !alike || group.some(entry => entry.mesh.userData.kind === 'sdf-volume'
+      const cannot = !alike || group.some(entry => isGridShape(entry.mesh)
         ? !textures.has(entry.mesh) && !coming.has(entry.mesh) : !PREVIEW_KINDS.has(entry.mesh.userData.kind));
       if (cannot || coming.size) {
         for (const entry of group) (cannot ? undrawable : waiting)?.add(entry.mesh);
@@ -869,7 +952,7 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
         // shape mirrored, not alike: by different Symmetries, or one inside another.)
         if (cannot) why?.push(mirrored.some(list => !list) ? 'a Radial array, a path or a Scatter copies it, and the graphics card draws no copies'
           : !alike ? mirrored.every(list => list?.length) ? 'its shapes are mirrored by different Symmetries' : 'some of its shapes are mirrored and others are not'
-          : group.some(entry => entry.mesh.userData.kind === 'sdf-volume') ? volumeLacks(group.filter(entry => !textures.has(entry.mesh)).map(entry => entry.mesh), objects)
+          : group.some(entry => isGridShape(entry.mesh)) ? volumeLacks(group.filter(entry => !textures.has(entry.mesh)).map(entry => entry.mesh), objects)
           : 'a shape in it is of a kind the graphics card does not draw');
         return null;
       }
@@ -918,8 +1001,8 @@ function descriptor(mesh: THREE.Mesh, objects: THREE.Mesh[], groups?: Map<THREE.
   mesh.updateWorldMatrix(true, false);
   const path = groups?.get(mesh), above = assemblies?.get(mesh), shelled = shells?.get(mesh);
   return { id: mesh.uuid, kind: mesh.userData.kind, matrix: mesh.matrixWorld.toArray(), parameters: normalizeSDF(mesh.userData.sdf),
-    volume: mesh.userData.kind === 'sdf-volume' ? volumeDescriptor(mesh, objects, shells ? (shelled ?? []).map(shell => shell.wall) : undefined) : undefined,
-    deformation: mesh.userData.kind === 'sdf-volume' || whole?.has(mesh) ? undefined : deformationDescriptor(mesh, objects),
+    volume: isGridShape(mesh) ? volumeDescriptor(mesh, objects, shells ? (shelled ?? []).map(shell => shell.wall) : undefined) : undefined,
+    deformation: isGridShape(mesh) || whole?.has(mesh) ? undefined : deformationDescriptor(mesh, objects),
     ...(path ? { groups: path } : {}), ...(above?.length ? { assemblies: above } : {}), ...(shelled?.length ? { shells: shelled } : {}) };
 }
 
@@ -937,7 +1020,10 @@ export async function meshSDFAsync(objects: THREE.Mesh[], settings: Partial<SDFM
     // Export STL only (SDFJob.finer, SDFJob.outgoing).
     ...(finer && quality === 'export' ? { finer: models.filter(mesh => mesh.userData.volume?.finer === true).map(mesh => mesh.uuid), outgoing: true as const } : {}),
     cut: cut ? { cutter: descriptor(cut.cutter, context, undefined, whole), inside: cut.inside } : undefined };
-  const buffers = await runner.run(job, key), result = new Map<THREE.Mesh, THREE.BufferGeometry>();
+  // (Where the volume kernel could not read a Cage's surface, the Cage is named, with a way out: cage-surface.ts. Its
+  // grid's level is the one it shows now, as the job is made.)
+  const cages = cagesSent(cut ? [...models, cut.cutter] : models, job);
+  const buffers = await runner.run(job, key).catch(error => { throw cageSurfaceFailure(error, cages); }), result = new Map<THREE.Mesh, THREE.BufferGeometry>();
   const identities = new Map(models.map(mesh => [mesh.uuid, mesh]));
   try {
     if (!Array.isArray(buffers)) throw new Error('The worker returned invalid SDF results.');
@@ -948,6 +1034,9 @@ export async function meshSDFAsync(objects: THREE.Mesh[], settings: Partial<SDFM
         const geometry = sdfGeometry(buffer);
         // Thin shapes given fewer steps than they asked for beside this converted form (thin-shape.ts): the display says so.
         if (buffer.volume?.metrics.softened) geometry.userData.softened = buffer.volume.metrics.softened;
+        // What Finer where detailed did in this job, all of it (each converted shape of a job carries the job's total):
+        // an export adds each job's once (export-selection.ts meshExportSDFs).
+        if (buffer.volume?.metrics.refined) geometry.userData.refined = buffer.volume.metrics.refined;
         // These surfaces already evaluated operand deformation before blending,
         // unless their deformers bend the finished surface (sdfBentWhole).
         geometry.userData.preBooleanDeformation = !whole.has(mesh);
@@ -1013,13 +1102,23 @@ export function sdfAddingParts<T extends THREE.Mesh>(parts: T[], hierarchy: THRE
   return held.size ? models.filter(mesh => !held.has(mesh)) : models;
 }
 
+/** Why Matrix has nothing to check, for its line (matrix-preview.ts): see sdfFormOutOfView. */
+export type FormOutOfView = '' | 'hidden' | 'isolated' | { said: string };
+
 /** Matrix with nothing to check (no shape that adds to the form on view): why, for its line. 'hidden': each shape
  * that would add to it is hidden; 'isolated': one at least is only isolated out of view; '' where there are none,
- * or where one is on view after all (as the moment a hidden shape is shown again, before Matrix has looked). */
-export function sdfFormOutOfView(objects: THREE.Mesh[]): '' | 'hidden' | 'isolated' {
+ * or where one is on view after all (as the moment a hidden shape is shown again, before Matrix has looked). Where
+ * Cages on show with no form are among them (a Cage still being made is hidden to isObjectHidden until its grid has
+ * come), what to say of those (`said`: "Cage 1's form is still being made", object-visibility.ts formlessSaid), never
+ * that they are hidden: one still being made in view first, as the form comes with it; else, where the rest are
+ * hidden, one whose form could not be made. Then, where any of the others is hidden by its eye, in view or not, that they
+ * are hidden, as 'hidden' says it (matrix-preview.ts). */
+export function sdfFormOutOfView(objects: THREE.Mesh[]): FormOutOfView {
   const adding = sdfAddingParts(objects.filter(isSDF), objects);
   if (!adding.length || adding.some(mesh => isObjectVisible(mesh, objects))) return '';
-  if (adding.every(mesh => isObjectHidden(mesh, objects))) return 'hidden';
+  const inView = adding.filter(mesh => mesh.userData.isolatedOut !== true), hidden = 'the other shapes that make the form are hidden (show them)';
+  if (inView.some(mesh => cageFormless(mesh, objects) === 'coming')) return { said: formlessSaid(inView, objects, '', hidden, adding) };
+  if (adding.every(mesh => isObjectHidden(mesh, objects))) { const said = formlessSaid(inView, objects, '', hidden, adding); return said ? { said } : 'hidden'; }
   return adding.some(mesh => mesh.userData.isolatedOut === true && !isObjectHidden(mesh, objects)) ? 'isolated' : '';
 }
 
@@ -1150,7 +1249,7 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
       if (Number.isInteger(stored) && stored >= 0 && stored < DRAG_LEVELS.length) dragLevels[kind] = stored;
     } catch { /* Storage may be unavailable; start at the default level. */ }
   }
-  const dragKind = (state: Group): DragKind => state.models.some(mesh => mesh.userData.kind === 'sdf-volume') ? 'volume' : 'analytic';
+  const dragKind = (state: Group): DragKind => state.models.some(isGridShape) ? 'volume' : 'analytic';
   // After a volume group settles, compute one drag-quality preview of it in
   // the background and discard it: its samples and chunk meshes then wait in
   // the worker's caches, so grabbing an object starts from warm caches
@@ -1159,7 +1258,7 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
   // restarting the worker, which would lose every cache.
   const dragState = (state: Group) => state.drag ??= { level: dragLevels[dragKind(state)], times: [] };
   function warmDrag(meshes: THREE.Mesh[], id: string, level: number) {
-    if (!runner || !meshes.some(mesh => mesh.userData.kind === 'sdf-volume')) return;
+    if (!runner || !meshes.some(isGridShape)) return;
     const models = meshes.filter(isSDF), groups = sdfScopeGroups(models, objects), whole = sdfBentWhole(models, objects), assemblies = sdfAssemblies(models, objects);
     const shells = sdfShells(models, objects);
     const job: SDFJob = { objects: models.map(mesh => descriptor(mesh, objects, groups, whole, assemblies, shells)),

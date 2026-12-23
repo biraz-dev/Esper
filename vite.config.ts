@@ -9,7 +9,9 @@ const template = () => readFileSync(new URL('./src/index.html.in', import.meta.u
 export default defineConfig({
   root: 'src',
   base: './',
-  build: { outDir: '../dist', emptyOutDir: true },
+  build: {
+    outDir: '../dist', emptyOutDir: true,
+  },
   // Keep the development template out of HTML preview discovery. Vite serves
   // it virtually; every actual .html file is a compiled, runnable application.
   plugins: [{

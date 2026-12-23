@@ -7,6 +7,15 @@ export function setText(node: Node, text: string) {
   if (node.textContent !== text) node.textContent = text;
 }
 
+/** Keeps an element's title its whole text, whoever writes it, so that a line cut short on screen (an ellipsis)
+ * reads in full on hover: the footer's line, which many places write. A write of textContent replaces the
+ * element's children; a write to its text node changes that node: the watcher sees both. */
+export function titledByText(element: HTMLElement) {
+  const follow = () => { const text = element.textContent ?? ''; if (element.title !== text) element.title = text; };
+  follow();
+  new MutationObserver(follow).observe(element, { childList: true, characterData: true, subtree: true });
+}
+
 export function setValue(field: { value: string }, value: string) {
   if (field.value !== value) field.value = value;
 }

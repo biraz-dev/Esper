@@ -219,10 +219,10 @@ function cleanedLine(prepared) {
   new Function('input', 'result', 'cleaned', `${panelHelpers}\n${panelJS('      const most = result.counts[result.base]', '      count.min = String(fewest);')}`)(prepared.input, prepared, cleaned);
   return cleaned.textContent;
 }
-/** The source line, and the report while cleaning, for triangles as exported. */
-function exportedLines(label, positions) {
+/** The source line, and the report while cleaning, for triangles as exported (and what else was said of them). */
+function exportedLines(label, positions, note) {
   const source = { textContent: '' }, reported = [];
-  new Function('s', 'label', 'positions', 'source', 'setReport', `${panelHelpers}\n${panelJS('      s.label = label;', '      const result = await master.prepare(positions);')}`)({}, label, positions, source, (state, text) => reported.push(text));
+  new Function('s', 'label', 'positions', 'note', 'source', 'setReport', `${panelHelpers}\n${panelJS('      s.label = label;', '      const result = await master.prepare(positions);')}`)({}, label, positions, note, source, (state, text) => reported.push(text));
   return [source.textContent, ...reported];
 }
 
@@ -262,4 +262,7 @@ test('Mesh Master tells a count of one in the singular', () => {
   assert.equal(cleanedLine(answer({ sliver: 0, intersecting: 0 }, 0, 0)), 'Cleaned to 90 triangles. As low as 40.');
   assert.deepEqual(exportedLines('Cube', new Float32Array(9)), ['Cube · 1 triangle as exported', 'Cleaning and decimating 1 triangle…']);
   assert.deepEqual(exportedLines('Cube', new Float32Array(9 * 1200)), ['Cube · 1,200 triangles as exported', 'Cleaning and decimating 1,200 triangles…']);
+  // Cages left out of what was collected are said after it (main-bake.ts collectExport).
+  assert.equal(exportedLines('Cube', new Float32Array(9), 'Cage 1 was left out: its form could not be made (This cell would fold over.)')[0],
+    'Cube · 1 triangle as exported. Cage 1 was left out: its form could not be made (This cell would fold over.)');
 });

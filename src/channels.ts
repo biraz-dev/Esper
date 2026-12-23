@@ -34,7 +34,8 @@ export function createChannels(options: Options) {
   const buttons = new Map<Channel, HTMLButtonElement>();
   const groups = new Map<string, HTMLButtonElement>();
   let selected: Channel[] = [], scrubbing = false;
-  const componentMode = () => options.getTargets().some(target => target.userData.latticePoint !== undefined || target.userData.curvePoint !== undefined || target.userData.polygonPoint !== undefined);
+  const componentMode = () => options.getTargets().some(target => target.userData.latticePoint !== undefined || target.userData.cagePoint !== undefined
+    || target.userData.curvePoint !== undefined || target.userData.polygonPoint !== undefined);
   const pivotMode = () => options.getTargets().some(target => target.userData.pivotOwner !== undefined);
   // Pivot frames have no scale or size; points have position alone.
   const scaling = (key: string) => key.startsWith('s') || key.startsWith('d');

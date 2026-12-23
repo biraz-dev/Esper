@@ -1,8 +1,9 @@
 import type { Mesh } from 'three';
 import { withDescendants } from './hierarchy';
+import { GRID_SHAPE_KINDS } from './grid-shape';
 
 const helpers = new Set(['null', 'lattice', 'symmetry', 'radial', 'curve', 'circle', 'field', 'scatter']);
-const models = new Set(['sphere', 'cube', 'cylinder', 'suzanne', 'stl', 'instance', 'sdf-sphere', 'sdf-cube', 'sdf-cone', 'sdf-cylinder', 'sdf-torus', 'sdf-polygon', 'sdf-volume']);
+const models = new Set(['sphere', 'cube', 'cylinder', 'suzanne', 'stl', 'instance', 'sdf-sphere', 'sdf-cube', 'sdf-cone', 'sdf-cylinder', 'sdf-torus', 'sdf-polygon', ...GRID_SHAPE_KINDS]);
 
 export function isInstance(object: Mesh): boolean { return object.userData.kind === 'instance'; }
 

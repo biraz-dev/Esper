@@ -125,11 +125,11 @@ function page(groups = 1, inside = 2, empty = 0) {
     document, objects, selected, tools, polygonEditor, withDescendants, THREE, history, NO_PINS,
     // The list, as main.ts makes it: the real one, with main.ts's own rename and reorder; the rest stand in.
     createOutliner, reorderObject, setObjectsHidden, showObjects, changeParent() {}, changeVisibility() {},
-    workplane: { placing: false, cancel() {} }, curveEditor: null, screenCut: null, surfaceDraw: null, pivotEditor: null, latticeHandles: null, cylinderHandles: null,
+    workplane: { placing: false, cancel() {} }, curveEditor: null, screenCut: null, surfaceDraw: null, pivotEditor: null, latticeHandles: null, cageHandles: null, cylinderHandles: null,
     selectionModes: null, channels: null, alignmentControls: null, inspector: null, toolContext: null, workspaceUI: null,
     ceramicControls: null, cylinderControls: null, light: null, projectSession: null, sliding: false,
     modifiers: { update() {} }, invalidate() {}, syncActions() {},
-    isLocator: mesh => mesh.userData.kind === 'null', isModifier: () => false, isCurve: () => false, getLocatorDisplayScale: mesh => mesh.scale,
+    isLocator: mesh => mesh.userData.kind === 'null', isModifier: () => false, isCurve: () => false, isCage: () => false, getLocatorDisplayScale: mesh => mesh.scale,
     scaleMagnitude: () => 1, spawnScale: 1, slider: {}, value: {}, shadingModels: () => [], wireModels: () => [], selectedWire: () => 'off',
     wireframe: { setAttribute() {}, dataset: {} }, WIRE_LABELS: { off: 'off' }, shadingButtons: [], ceramicButton: { setAttribute() {} },
     ceramicOf: () => null, ceramicKey: () => '', drawCeramicPins() {}, matcapsLit: false, MATCAP_STAND_INS: {}, editableCylinder: () => null,

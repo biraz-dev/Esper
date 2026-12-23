@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
+import { objectNumbers } from './object-numbers.mjs';
 
 // A copy folds as its original does. Shapes that blend into one form are folded in the order of their ids (src/sdf.ts
 // shapesOf and connected, and the worker's volume.ts), and a copy's ids are fresh: several shapes copied together sorted
@@ -57,8 +58,6 @@ const placeBeforeJS = `
     return copies;
   }`;
 
-const OBJECT_KINDS = ['sphere', 'cube', 'cylinder', 'suzanne', 'null', 'stl', 'lattice', 'symmetry', 'curve', 'circle', 'radial', 'field', 'scatter', 'instance',
-  'sdf-sphere', 'sdf-cube', 'sdf-cone', 'sdf-cylinder', 'sdf-torus', 'sdf-polygon', 'sdf-volume'];
 /** The page around Copy, Paste and the Shift+drag duplicate, over a scene of `objects`. `before`: with placeCopies as it
  * stood. `registered` is told each object as registerObject takes it; `history`: the page's, if it keeps one. `own`: an
  * object is registered with the page's own helpers and scene (a group's cross, a Field's ring, a Lattice's cage and a
@@ -67,7 +66,7 @@ function page(objects, { before = false, registered = () => {}, history = null, 
   const made = own ? { setupLocator, setupModifier, setupSDFGuide: (mesh, canvas) => { registered(mesh); setupSDFGuide(mesh, canvas); }, scene: new THREE.Scene() }
     : { setupLocator() {}, setupModifier() {}, setupSDFGuide: registered, scene: { add() {} } };
   const dependencies = { objects, isSDF, withDescendants, sourceGeometry, relinkCopies, leaveIsolationBehind, applyObjectVisibility, configureAffineBounds,
-    objectNumbers: Object.fromEntries(OBJECT_KINDS.map(kind => [kind, 0])), ...made, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },
+    objectNumbers: objectNumbers(), ...made, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },
     updateObjectCount() {}, modifiers: { update() {} }, history, commitEdit: () => history?.commit(), ceramicOf: () => null, ceramics: { texture: () => null },
     componentTargets: () => [], instancesForDrag: () => null };
   return new Function(...Object.keys(dependencies), `

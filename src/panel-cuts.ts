@@ -5,6 +5,7 @@ import { roundLength } from './hollower';
 import { isObjectHidden } from './object-visibility';
 import { deformationDescriptor } from './sdf-deformation';
 import { deformationReach } from './sdf-warp';
+import { isGridShape } from './grid-shape';
 
 // Panels: a form split by Panel cuts (nulls set to Panel, sdf-scope.ts) into
 // pieces that print apart and go together again. Each cut is a plane, its
@@ -347,7 +348,7 @@ export function samePlane(a: PanelPlane, b: PanelPlane): boolean {
  * farther past their own box (sdfSolidBounds). Converted meshes are not
  * bent so. `hierarchy`: every scene object. */
 export function bendReach(models: THREE.Mesh[], hierarchy: THREE.Mesh[]): number {
-  return models.reduce((most, mesh) => mesh.userData.kind === 'sdf-volume' ? most
+  return models.reduce((most, mesh) => isGridShape(mesh) ? most
     : Math.max(most, (deformationDescriptor(mesh, hierarchy) ?? []).reduce((sum, deformation) => sum + deformationReach(deformation), 0)), 0);
 }
 

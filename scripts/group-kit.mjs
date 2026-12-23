@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
+import { objectNumbers } from './object-numbers.mjs';
 
 // The commands that move shapes into a group or out of one, as the page runs them, without WebGL: the Group command
 // (G), Ungroup, Delete and Shell from main-arrange.ts as they are, Create's Lattice, Field, Symmetry, Radial and Scatter
@@ -12,7 +13,9 @@ import { load } from './load-typescript.mjs';
 // (history.ts, scene-state.ts). And a form's field at points, bent shapes and all, as the helper workers work it out
 // (src/volume.ts volumeFieldAt; the page's own field takes no bent shape).
 export const { isSDF, sdfSeed, normalizeSDF, sdfJobObjects, sdfFormParts } = await load('sdf');
-const { isObjectHidden, applyObjectVisibility, setObjectsHidden } = await load('object-visibility');
+const { isObjectHidden, applyObjectVisibility, setObjectsHidden, formlessSaid } = await load('object-visibility');
+const { isGridShape, isCage } = await load('grid-shape');
+const { cageBounds } = await load('cage-volumes');
 export const { withDescendants, parentOf, reparent, reorderObject, dropFromList } = await load('hierarchy');
 const { sourceGeometry } = await load('modifiers');
 const { primitiveBounds } = await load('sdf-primitives');
@@ -64,9 +67,6 @@ export const pageCode = ({ group } = {}) => transpiled([
   passage('  const stowedOf = (form: readonly ModelMesh[]) => shellForm([], objects, form);', "  // The Hollower's form is stowed once per opening", 'main-bake.ts'),
 ].join('\n'));
 
-const KINDS = ['sphere', 'cube', 'cylinder', 'suzanne', 'null', 'stl', 'lattice', 'symmetry', 'curve', 'circle', 'radial', 'field', 'scatter', 'instance',
-  'sdf-sphere', 'sdf-cube', 'sdf-cone', 'sdf-cylinder', 'sdf-torus', 'sdf-polygon', 'sdf-volume'];
-
 /**
  * The page around `objects`: `select(list)`, then `group()` (G), `ungroup()` (Alt+G), `parent(children, parent)` (P, or a
  * drop on a row's middle; null: Shift+P, or a drop on the Scene root), `reorder(object, target, before)` (a drop on a
@@ -80,8 +80,9 @@ export function scenePage(objects, { code = pageCode() } = {}) {
   const restore = rows => { objects.length = 0; objects.push(...rows.map(row => restoreSceneObject(row, new THREE.MeshMatcapMaterial()))); };
   const history = createHistory(() => captureSceneObjects(objects), restore, rows => JSON.stringify(rows.map(({ geometry, ...row }) => row)));
   const dependencies = { THREE, objects, isSDF, withDescendants, parentOf, reparent, dropFromList, sourceGeometry, primitiveBounds, isModifier, isLocator,
-    configureAffineBounds, applyObjectVisibility, isObjectHidden, setObjectsHidden, normalizeSDF, history, ...deformation,
-    objectNumbers: Object.fromEntries(KINDS.map(kind => [kind, 0])),
+    configureAffineBounds, applyObjectVisibility, isObjectHidden, setObjectsHidden, formlessSaid, isGridShape, isCage, cageBounds, normalizeSDF, history, ...deformation,
+    // (The page's own count of each kind, a Cage among them: object-numbers.mjs.)
+    objectNumbers: objectNumbers(),
     setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },
     disposeModifierDisplay() {}, disposeSDFGuide() {}, letGo() {}, setPickingInstance() {}, updateObjectCount() {}, modifiers: { update() {} },
     shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
@@ -155,12 +156,13 @@ export function lattice(name, targets, { parent = null, at = [0, 0, 0], size = 3
  * the field at points would leave the bend out: here such shapes are bent one by one, the workers' other way. The
  * surface is nearly the page's, and the same wherever what bends what is the same, which is what these tests compare.
  * A bent shape is worked out on a grid, so a sample farther than a few grid steps from its surface reads the same
- * clipped value, bent or not: the samples that tell are those near a surface.) */
+ * clipped value, bent or not: the samples that tell are those near a surface. A converted mesh or a Cage is left as
+ * its own descriptor has it: its grid, and the Fields that bend it.) */
 export function formAt(objects, points, { resolution = 2, leftOut = [] } = {}) {
   for (const mesh of objects) mesh.updateMatrixWorld(true);
   const models = sdfFormParts(objects).filter(mesh => isSDF(mesh) && !leftOut.includes(mesh));
   if (!models.length) return new Float32Array(points.length / 3).fill(Infinity);
-  const job = sdfJobObjects(models, objects).map((entry, i) => entry.deformation || entry.kind === 'sdf-volume' ? entry
+  const job = sdfJobObjects(models, objects).map((entry, i) => entry.deformation || entry.volume ? entry
     : { ...entry, deformation: deformation.deformationDescriptor(models[i], objects) });
   return volumeFieldAt(wasm, freshKernel(), { objects: job, settings: { resolution, decimation: 0 }, indexed: false, quality: 'export' }, points, 0);
 }

@@ -15,11 +15,15 @@ import { boxTriangles } from './volume-experiment-fixtures.mjs';
 // - The verdict checks the cleaned mesh only: the check of the triangles as they came told only whether they were inside
 //   out, which the check of the cleaned mesh tells as well (cleaning keeps every shell facing as it faced).
 // - A solid is set back from the solids before it that come within reach of it, not from every one.
+// - And the search for a better order than the one given asks two verdicts a solid at most (ORDER_VERDICTS), then keeps
+//   the best it found, and the line says not every order was tried: without a bound, the verdicts grew with the square
+//   of the solids where their set-backs failed.
 // (The order chosen, the solids lost and every file are what they were: scripts/slice-solids-order.test.mjs pins them.)
 const { solidsInOrder, SOLIDS_NEAR } = await load('solids-apart');
 const { meshMasterPasses, prepareAsMeshMaster } = await load('master-verdict');
 const { setGeometryCore, getGeometryCore } = await load('geometry-core');
 const { printCheck } = await load('print-check');
+const { slicedExport, slicedExportNote } = await load('export-selection');
 
 // Solids told apart by their first number; a stand-in set-back that marks where a solid was placed (how many before it)
 // in its second number, so that each placement is a mesh of its own.
@@ -91,4 +95,30 @@ test('Mesh Master\'s verdict checks the cleaned mesh alone, and says what it sai
       assert.equal(panel(triangles), verdict, `${name}: as the panel judges it`);
     }
   } finally { setGeometryCore(kept); }
+});
+
+test('while it looks for a better order the guard asks at most two verdicts a solid, then keeps the best it found, and the line says so', () => {
+  // Eight solids that fail as written wherever they are set back, and pass alone: every order loses seven. Without a
+  // bound each was tried first in turn, and every solid after it judged again, set back anew: 64 verdicts, their count
+  // growing with the square of the solids'. Now the order given is judged in full (14 verdicts) and the search asks 16
+  // more at most: then the order given is kept, its lost solids named as ever, and the line says the search was cut
+  // short (not that every order was not tried: the search tries only some, bound or not; the review of 19 December).
+  // (Seen failing on the wrong cures: the bound counted from the first verdict, so the order given is not judged in
+  // full; the order being tried when the verdicts ran out kept, half placed; the search stopped without saying so.)
+  const eight = Array.from({ length: 8 }, (_, n) => new Float32Array([n + 1, 0, 0, 0, 1, 0, 0, 0, 1]));
+  // (A stand-in set-back that marks the solids before it, in their order: each order tried sets every solid back anew.)
+  const anew = (earlier, triangles) => {
+    triangles[1] = 10 + earlier.length; triangles[2] = earlier.reduce((mark, solid) => (mark * 9 + solid[0]) % 16777213, 0);
+    return { corners: 3, coincided: 1, moved: 1, farthest: .01, near: 0, turned: 0 };
+  };
+  let asked = 0;
+  const kept = solidsInOrder(eight, triangles => { asked++; return eight.includes(triangles); }, anew);
+  assert.deepEqual([asked, kept.stopped], [30, true], 'the verdicts asked, and that the guard stopped');
+  assert.deepEqual([kept.order.join(' '), kept.lost.join(' ')], ['0 1 2 3 4 5 6 7', '1 2 3 4 5 6 7'], 'the order given, its lost solids named');
+  // The export line says so, and only then.
+  const told = { ...slicedExport(), order: [1, 2], lost: [2] };
+  assert.match(slicedExportNote({ ...told, stopped: true }), / · The search for an order with fewer failing pieces was cut short, to save time$/);
+  assert.doesNotMatch(slicedExportNote(told), /search|order/);
+  // (A search that ends before the verdicts run out says nothing: the tests above, and slice-solids-order.test.mjs.)
+  assert.equal('stopped' in solidsInOrder(solids.slice(0, 3), () => true, setBack), false);
 });

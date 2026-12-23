@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
+import { objectNumbers } from './object-numbers.mjs';
 
 // A copy is bent as its original is. Lattices and Fields bend an object in the order they stand in the Scene list
 // (src/sdf-deformation.ts scopedModifiers; src/modifiers.ts for a mesh), and the copies of one placing are listed level
@@ -15,17 +16,19 @@ import { load } from './load-typescript.mjs';
 // and Emboss, the actual ones, run without WebGL as copy-order.test.mjs, screen-slice.test.mjs and relief.test.mjs run
 // them, with what they call (registerObject, clipboardEntries, placeCopies) cut out of main.ts with them.
 const { isSDF, sdfSeed, sdfJobObjects, normalizeSDF, DEFAULT_SDF } = await load('sdf');
+const { isGridShape, isCage } = await load('grid-shape');
+const { cageBounds } = await load('cage-volumes');
 const { sdfAssemblies } = await load('sdf-scope');
-const { isObjectHidden, applyObjectVisibility } = await load('object-visibility');
+const { isObjectHidden, applyObjectVisibility, cageFormless, cageUnmade, formsComingSaid, formsComingWhen } = await load('object-visibility');
 const { withDescendants, parentOf, reparent } = await load('hierarchy');
 const { sourceGeometry, createModifiers } = await load('modifiers');
 const { primitiveBounds } = await load('sdf-primitives');
 const { isModifier } = await load('modifier-objects');
 const { isLocator, createLocatorGeometry } = await load('locator');
 const { relinkCopies, leaveIsolationBehind } = await load('object-copies');
-const { cutSolidReaches, screenCutBox } = await load('screen-cut');
+const { cutBoxReaches, cutSolidReaches, screenCutBox } = await load('screen-cut');
 const { configureAffineBounds } = await load('affine-bounds');
-const { deformers, keepingBends, names } = await load('sdf-deformation');
+const { deformers, bendTargets, keepingBends, names } = await load('sdf-deformation');
 const { volumeFieldAt } = await load('volume');
 const { instantiateVolumeKernel } = await load('volume-wasi');
 const { createVolumeKernel } = await load('volume-kernel');
@@ -92,11 +95,9 @@ const beforeJS = `
     return copies;
   }`;
 
-const OBJECT_KINDS = ['sphere', 'cube', 'cylinder', 'suzanne', 'null', 'stl', 'lattice', 'symmetry', 'curve', 'circle', 'radial', 'field', 'scatter', 'instance',
-  'sdf-sphere', 'sdf-cube', 'sdf-cone', 'sdf-cylinder', 'sdf-torus', 'sdf-polygon', 'sdf-volume'];
 /** What registering and placing a copy call, over a scene of `objects`. */
-const placing = (objects, history = null) => ({ objects, isSDF, withDescendants, sourceGeometry, relinkCopies, leaveIsolationBehind, applyObjectVisibility, configureAffineBounds,
-  objectNumbers: Object.fromEntries(OBJECT_KINDS.map(kind => [kind, 0])), setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} },
+const placing = (objects, history = null) => ({ objects, isSDF, isGridShape, isCage, cageBounds, withDescendants, sourceGeometry, relinkCopies, leaveIsolationBehind, applyObjectVisibility, configureAffineBounds,
+  objectNumbers: objectNumbers(), setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} },
   frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} }, updateObjectCount() {}, modifiers: { update() {} }, history, commitEdit: () => history?.commit() });
 /** The page around Copy, Paste and the Shift+drag duplicate, over a scene of `objects`. `before`: copying as it stood.
  * `history`: the page's, if it keeps one. */
@@ -214,7 +215,7 @@ function slicePage(objects) {
   const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, .1, 100);
   camera.position.set(0, 0, 10); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const viewport = { width: 800, height: 600 }, pixel = (x, y) => new THREE.Vector2((x + 4) / 8 * viewport.width, (3 - y) / 6 * viewport.height);
-  const dependencies = { ...placing(objects), THREE, wasm, ...sliceModule, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutSolidReaches, keepingBends, names, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
+  const dependencies = { ...placing(objects), THREE, wasm, ...sliceModule, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, cageFormless, cageUnmade, formsComingSaid, formsComingWhen, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutBoxReaches, cutSolidReaches, bendTargets, keepingBends, names, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
     report: message => reports.push(message), shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     document: { querySelector: button }, createScreenCut: given => { options = given; return tool; },
     view: { camera, setNavigationEnabled() {} }, sceneBusy: false, hasActiveGesture: () => false, placementActive: () => false, isInteracting: () => false,
