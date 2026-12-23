@@ -55,6 +55,8 @@ export type GeometryCore = {
   nv_project_geometry_size(index: number, sizes: number): number;
   nv_project_geometry(index: number, positions: number, normals: number, indices: number): number;
   nv_project_release(): void;
+  /** How many allocations the module has been refused (rust/src/lib.rs). */
+  esper_alloc_refused?(): number;
 };
 let core: GeometryCore | undefined, renewal: (() => unknown) | undefined;
 /** The module the wrappers here call, and (`renew`) how to make a fresh copy of it, where the caller can: a worker
@@ -68,13 +70,19 @@ export function renewGeometryCore(): boolean {
   core = renewal() as GeometryCore;
   return true;
 }
+/** How many allocations the registered module has been refused since it was made: one refused before a trap tells that
+ * the trap was the module out of memory (worker-stop.ts). 0 with none registered. */
+export function allocationsRefused(): number {
+  return core?.esper_alloc_refused?.() ?? 0;
+}
 function loaded() {
   if (!core) throw new Error('The Rust geometry module is not loaded.');
   return core;
 }
 /** The registered module, for wrappers kept in their own files (print-check.ts, mesh-master.ts). */
 export const getGeometryCore = loaded;
-const OUT_OF_MEMORY = 'Not enough memory for mesh processing. Lower output detail.';
+/** What the page says when the module has no room for what it is asked to make. */
+export const OUT_OF_MEMORY = 'Not enough memory for mesh processing. Lower output detail.';
 /**
  * A buffer of `bytes` the module makes for the caller. When it cannot (its
  * memory budget, or the browser's, is spent) the address is 0, the bottom of

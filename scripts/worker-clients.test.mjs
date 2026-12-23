@@ -25,7 +25,9 @@ async function moduleWithImports(name, imports) {
   try { return await import(`data:text/javascript;base64,${Buffer.from(prefix + code).toString('base64')}`); }
   finally { delete globalThis[key]; }
 }
-async function loadClient(name, workerName) {
+// How a panel's worker says it stopped, and how the panel tells it (src/worker-stop.ts; none before it was written).
+const stops = await load('worker-stop').catch(() => ({}));
+async function loadClient(name, workerName, Worker) {
   const workers = [];
   class StandIn {
     constructor() { this.sent = []; this.terminated = false; workers.push(this); }
@@ -37,7 +39,7 @@ async function loadClient(name, workerName) {
     fail(message) { if (!this.terminated) this.onerror({ message, preventDefault() {} }); }
     get types() { return this.sent.map(({ message }) => message.type); }
   }
-  return { module: await moduleWithImports(name, { [workerName]: StandIn }), workers };
+  return { module: await moduleWithImports(name, { [workerName]: Worker ?? StandIn, workerFailure: stops.workerFailure }), workers };
 }
 
 // What became of a request once everything under way has run: answered,
@@ -178,6 +180,18 @@ for (const c of clients) {
     assert.equal((await fresh).type, c.laterType);
   });
 
+  // A stop of the worker's module (src/worker-stop.ts): the worker goes on with a fresh one, holding nothing, and the
+  // panel needs to know.
+  test(`${c.name}: a stop of its worker's module is told apart from the worker's other failures, in the worker's words`, async () => {
+    const { client, workers } = await readyClient();
+    const stopped = c.later(client), failing = c.later(client);
+    await settle();
+    workers[0].post({ id: workers[0].sent[2].message.id, type: 'error', error: 'Not enough memory for mesh processing. Lower output detail.', stopped: true });
+    workers[0].post({ id: workers[0].sent[3].message.id, type: 'error', error: 'holds no mesh' });
+    const told = (await Promise.all([outcome(stopped), outcome(failing)])).map(({ state, error }) => `${state}: ${error?.name}: ${error?.message}`);
+    assert.deepEqual(told, ['refused: ModuleStopped: Not enough memory for mesh processing. Lower output detail.', 'refused: Error: holds no mesh']);
+  });
+
   test(`${c.name}: a worker that fails refuses what waits on it with its own words, and the next request starts afresh`, async () => {
     const { module: code, workers } = await loadClient(c.name, c.worker);
     const client = code[c.create](module);
@@ -276,7 +290,7 @@ function installPanelPage() {
   return page;
 }
 const { describePrintReport } = await load('print-check'), { trianglesSTL } = await load('stl'), { panelRefused, panelRefusal } = await load('panel-refusal');
-const { setCageGridMaker, clearCageGrids } = await load('cage-volumes'), { cageForm } = await load('cage-forms'), { newCageMesh } = await load('cage-record');
+const { setCageGridMaker, clearCageGrids, cagesSettled } = await load('cage-volumes'), { cageForm } = await load('cage-forms'), { newCageMesh } = await load('cage-record');
 const { applyObjectVisibility } = await load('object-visibility');
 const panels = [
   {
@@ -302,7 +316,7 @@ for (const p of panels) {
   // while the worker is still starting, or (a cancel as it was) once it works.
   async function closedWhile(page, working) {
     const { module: client, workers } = await loadClient(p.client.name, p.client.worker);
-    const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...await p.imports() });
+    const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
     const said = { released: 0, reports: [] };
     const panel = code[p.create]({
       module, collect: async () => ({ positions: selection.slice(), label: 'Box' }), hold: () => true, release: () => { said.released++; },
@@ -328,7 +342,7 @@ for (const p of panels) {
       const shown = [];
       for (const failure of [panelRefusal('Taken one piece at a time.', 'Select one piece.'), new Error('broken')]) {
         const { module: client } = await loadClient(p.client.name, p.client.worker);
-        const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...await p.imports() });
+        const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
         const panel = code[p.create]({
           module, collect: async () => { throw failure; }, hold: () => true, release() {},
           bake() {}, bakeSDF: async () => ({}), cancelBake() {}, download() {}, matcap: () => null, background: () => null,
@@ -370,7 +384,7 @@ for (const p of panels) {
     const page = installPanelPage();
     try {
       const { module: client } = await loadClient(p.client.name, p.client.worker);
-      const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...await p.imports() });
+      const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
       // (The selection still being meshed: the panel is open, its form to come.)
       const panel = code[p.create]({
         module, collect: () => new Promise(() => {}), hold: () => true, release() {},
@@ -415,7 +429,7 @@ for (const p of panels) {
         if (toolOut && event.key === 'Escape' && !page.holding) { toolOut = false; event.preventDefault(); event.stopImmediatePropagation(); }
       }, true);
       const { module: client } = await loadClient(p.client.name, p.client.worker);
-      const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...await p.imports() });
+      const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
       const panel = code[p.create]({
         module, collect: () => new Promise(() => {}), hold: () => true, release() {},
         bake() {}, bakeSDF: async () => ({}), cancelBake() {}, download() {}, matcap: () => null, background: () => null,
@@ -474,7 +488,7 @@ for (const p of panels) {
       // (The page's Escape that stops the work under way, made before the panel's.)
       globalThis.window.addEventListener('keydown', event => bakes.escape(event));
       const { module: client } = await loadClient(p.client.name, p.client.worker);
-      const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...await p.imports() });
+      const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
       const panel = code[p.create]({ ...host, collect: () => host.collect().then(done => { meshed++; return done; }) });
       const dialog = page.dialogs.at(-1), opening = panel.open();
       await new Promise(resolve => setTimeout(resolve, 20));
@@ -508,7 +522,7 @@ test('hollower-panel: Escape while it waits for a Cage that a cutter it would hi
     // (The page's Escape that stops the work under way, made before the panel's.)
     globalThis.window.addEventListener('keydown', event => bakes.escape(event));
     const { module: client } = await loadClient(p.client.name, p.client.worker);
-    const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...await p.imports() });
+    const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
     const panel = code[p.create]({ ...host, collect: () => host.collect().then(done => { collected++; return done; }) });
     const dialog = page.dialogs.at(-1), opening = panel.open();
     // (Ball is meshed first, then the wait begins: up to five seconds for it.)
@@ -520,3 +534,514 @@ test('hollower-panel: Escape while it waits for a Cage that a cutter it would hi
       bakes.work.baking ? 'a job' : 'no job'}`, 'open, a job, held true · then ended, closed, not shown, held true false, 0 collected, no job');
   } finally { setCageGridMaker(undefined); clearCageGrids(); page.restore(); }
 });
+
+// Out of memory, and stops of the worker's module (src/worker-stop.ts), in the panels. When Mesh Master's module ran out
+// of memory as it prepared (where the browser gives it less than the 2 GiB it may have: memory-kit.mjs), it said "Mesh
+// Master cannot take this: unreachable" above advice that does not fit (Repair Mesh, Convert to SDF). The owner's answer
+// of 14 December: the page's own sentence. Each panel says it alone wherever it runs out (a worker without room to
+// start, at the end of this file; preparing; a count or a wall; its check; the work ahead; what it copies or hands out
+// on the page), but for one small line beneath it in the Hollower, where a wall did not fit and is still there to
+// move (THICKER, below). A stop of the worker's module ends the opening, since what the worker held is gone with it
+// (in plain words when it is not for want of memory, its cause kept: "Mesh Master stopped unexpectedly (unreachable) ·
+// Close it and open it again"); a buffer the worker could not make leaves the opening going. The Hollower checks and
+// cleans as Mesh Master does, so it says the same; after a stop its Bake SDF still bakes, as it needs nothing of the
+// worker.
+// (Wrong cures run against these as first written, each in a scratch copy: the panels saying the sentence after their
+// old words ("Mesh Master stopped: Not enough memory…"), which fails all but the stops not for want of memory and the
+// file Mesh Master makes; going on asking a worker whose module stopped, which fails the stops; and ending the opening
+// after any memory failure, which fails the buffers that could not be made. Since review: Bake SDF off after a stop, as
+// before, which fails its test, and all three of the Hollower's buttons as before a stop, which fails it and the stops
+// in the work ahead and at Export STL; Mesh Master's buttons following the count shown and its check alone, which fails
+// the stop after a count passed; the browser's own lack of room told as before, which fails the openings without room
+// and the Hollower's file; a stop not for want of memory in plain words but its cause dropped, which fails those five;
+// the Hollower's words taken for out of memory, which fails its mesher's largest size; and the Hollower's own reckoning
+// told as out of memory only when it stopped, or its preparation refusing after an allocation was refused, which fail
+// the last test. Before the cure, the owner's case shows "Mesh Master cannot take this: unreachable", the old advice
+// beneath; and the last test "The Hollower cannot take this: Not enough memory to hollow at this detail." above the
+// advice to repair, then "The Hollower stopped: The cavity is too large to mesh at this detail." Since the second
+// review, whose wrong cure passed every test here: Mesh Master's hand-out saying the sentence whatever went wrong; and
+// beside it the Hollower's saying it for anything that is neither a stop nor a cancel. Each fails the slip making the
+// file.)
+const SAID = 'Not enough memory for mesh processing. Lower output detail.', LARGEST = 'The cavity is too large to mesh at this detail.';
+// What the Hollower says beneath the sentence where a wall did not fit and its wall and simplicity are still there to
+// move: the sentence's own advice, less output detail, helps a wall less often than a thicker wall does (measured: the
+// tests of a wall on its real worker, further down).
+const THICKER = 'A thicker wall needs less memory.';
+// What the browser says of a module it has no room for (the tests at the end of this file).
+const NO_ROOM_FOR_A_MODULE = 'WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance';
+const { ball, moduleWithCeiling, workerOnThisThread } = await import('./memory-kit.mjs');
+const passing = triangles => ({ triangles, shells: 1, minAngle: 30, volume: 1, counts: { sliver: 0, intersecting: 0 }, passes: true });
+const twoTriangles = () => ({ positions: selection.slice(), index: Uint32Array.of(0, 1, 2, 3, 4, 5) });
+const stopsIn = {
+  'mesh-master-panel': {
+    controls: '#mm-target', buttons: { bake: '#mm-bake', export: '#mm-export' }, slider: '#mm-slider', said: 'Mesh Master stopped',
+    // What its worker answers, as the real one does; and once its module has stopped, as the fresh one does.
+    answers: {
+      prepare: () => ({ type: 'prepared', input: passing(2), counts: Uint32Array.of(8, 6, 4), errors: Float32Array.of(0, .1, .2), base: 0, unfixed: 0, tangled: 0, tolerance: 0 }),
+      mesh: ({ step }) => ({ type: 'mesh', step, ...twoTriangles() }),
+      check: ({ step }) => ({ type: 'check', step, report: passing(2) }),
+    },
+    fresh: () => ({ type: 'error', error: 'Mesh Master holds no mesh.' }),
+  },
+  'hollower-panel': {
+    controls: '#hw-controls', buttons: { bake: '#hw-bake', bakeSDF: '#hw-bake-sdf', export: '#hw-export' }, slider: '#hw-thickness-slider', said: 'The Hollower stopped',
+    answers: {
+      prepare: () => ({ type: 'prepared', ms: 1, info: { dims: [10, 10, 10], step: 1, deepest: 10, min: [0, 0, 0], max: [20, 20, 20], coarse: false, bytes: 0, cleaned: false, triangles: 2, outerPasses: true, buried: false } }),
+      inner: ({ thickness, radius, coarse }) => ({ type: 'inner', thickness, radius, coarse, ms: 1, ...twoTriangles(), normals: new Float32Array(18), walls: new Float32Array(6).fill(2), thinnest: 2, cavities: 1, pockets: 0 }),
+      warm: () => ({ type: 'warmed', count: 0 }),
+      finish: ({ thickness, radius }) => ({ type: 'finished', thickness, radius, ms: 1, mesh: { ...twoTriangles(), inner: 1, cleaned: false, unfixed: 0, tangled: 0, tolerance: 0, thinnest: 2 }, report: passing(2) }),
+    },
+    fresh: ({ type }) => type === 'warm' ? { type: 'warmed', count: 0 } : { type: 'error', error: 'The Hollower holds no mesh.' },
+  },
+};
+const stop = error => ({ type: 'error', error, stopped: true }), noBuffer = { type: 'error', error: SAID };
+const idle = async () => { for (let n = 0; n < 40; n++) await settle(); };
+const fileTooLarge = () => { throw new RangeError('Array buffer allocation failed'); };
+
+// The panel on the selection, its worker a stand-in that answers as the real one does, except as `instead` says: for
+// each type of request named there, the answer to the first one, or a list of answers in turn (none in a place: as the
+// real one; `lost`: no answer, but the browser's line of a failure that came out of the worker uncaught). `host`: the
+// page, where it differs (`stl`: how Export STL's file is made; `worker`: the real worker of that name on this thread,
+// in place of the stand-in). `look`: what the panel shows, its line, whether its controls show, and which of its
+// buttons can be pressed; `asked`: how many requests its stand-in workers had; `press(name, value, type)`: one of its
+// fields given a value, and the event sent.
+async function panelOn(p, page, instead, { stl = trianglesSTL, worker, ...host } = {}) {
+  const own = stopsIn[p.name], workers = [];
+  const planned = Object.fromEntries(Object.entries(instead).map(([type, answers]) => [type, [answers].flat()]));
+  class Answering {
+    constructor() { this.sent = []; this.terminated = false; this.stopped = false; workers.push(this); setTimeout(() => this.onmessage({ data: { type: 'ready' } })); }
+    postMessage(message) {
+      if (this.terminated) return;
+      this.sent.push(message);
+      if (message.type === 'init') return;
+      const reply = planned[message.type]?.shift() ?? (this.stopped ? own.fresh(message) : own.answers[message.type](message));
+      if (reply.stopped) this.stopped = true;
+      setTimeout(() => {
+        if (this.terminated) return;
+        if (reply.lost) this.onerror({ message: reply.lost, preventDefault() {} }); else this.onmessage({ data: { id: message.id, ...reply } });
+      });
+    }
+    terminate() { this.terminated = true; }
+  }
+  const { module: client } = await loadClient(p.client.name, p.client.worker, worker ? onThisThread(worker) : Answering);
+  const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL: stl, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
+  const panel = code[p.create]({
+    module, collect: async () => ({ positions: selection.slice(), label: 'Box' }), hold: () => true, release() {},
+    bake() {}, bakeSDF: async () => ({}), cancelBake() {}, download() {}, matcap: () => null, background: () => null,
+    units: () => 'mm', report() {}, clipping() {}, invalidate() {}, ...host,
+  });
+  const dialog = page.dialogs.at(-1), report = dialog.querySelector(p.report), controls = dialog.querySelector(own.controls);
+  const look = () => ({ line: `${report.dataset.state}: ${report.textContent}`, controls: !controls.hidden,
+    ...Object.fromEntries(Object.entries(own.buttons).map(([name, id]) => [name, !dialog.querySelector(id).disabled])) });
+  const asked = () => workers.reduce((sum, worker) => sum + worker.sent.length, 0);
+  const press = (name, value, type) => { const field = dialog.querySelector(name); field.value = value; for (const listener of field.listeners[type] ?? []) listener(); };
+  return { panel, dialog, look, asked, press, button: name => dialog.querySelector(own.buttons[name]) };
+}
+// The panel opened as `panelOn` makes it; `exporting`: then its Export STL pressed. What it shows: its line, whether
+// its controls show and its Export STL can be pressed; and whether its slider, let go elsewhere after, asks the worker
+// anything more (the opening going on).
+async function stoppedPanel(p, page, instead, { exporting = false, stl = trianglesSTL } = {}) {
+  const { panel, look, asked, press, button } = await panelOn(p, page, instead, { stl });
+  void panel.open();
+  await idle();
+  if (exporting) {
+    try { await button('export').onclick(); } catch { /* (Thrown out of the click: nothing said.) */ }
+    await idle();
+  }
+  const { line, controls, export: exports } = look(), before = asked();
+  press(stopsIn[p.name].slider, '100', 'change');
+  await idle();
+  panel.close();
+  return { line, controls, exports, more: asked() > before };
+}
+
+for (const p of panels) {
+  const { said } = stopsIn[p.name], master = p.name === 'mesh-master-panel';
+  const ended = { line: `fail: ${SAID}`, controls: false, exports: false, more: false };
+  // (A stop not for want of memory, in plain words: what stopped, its cause kept for diagnosis, and what to do.)
+  const unexpected = what => ({ ...ended, line: `fail: ${what} unexpectedly (unreachable) · Close it and open it again` });
+  const cases = [
+    ['out of memory as it prepares', { prepare: stop(SAID) }, {}, ended],
+    [`out of memory making ${master ? 'a count' : 'a wall'}`, { [master ? 'mesh' : 'inner']: stop(SAID) }, {}, ended],
+    master
+      ? ['out of memory checking a count for printing', { check: stop(SAID) }, {}, ended]
+      : ['out of memory making the hollow form and checking it for printing, for Export STL', { finish: stop(SAID) }, { exporting: true }, ended],
+    ...master ? [] : [['out of memory working ahead (nearby walls made ready while nothing is asked)', { warm: stop(SAID) }, {}, ended]],
+    // (The real worker's check makes the count first: without a buffer for it, both say so. The Hollower says what
+    // helps a wall beneath the sentence: only here, where memory ran out at a wall and its controls are still there.)
+    [`without room for a buffer for ${master ? 'a count: the sentence' : 'a wall: the sentence, with what helps beneath it'}, and the opening goes on`,
+      master ? { mesh: noBuffer, check: noBuffer } : { inner: noBuffer }, {}, { line: `fail: ${SAID}${master ? '' : THICKER}`, controls: true, exports: false, more: true }],
+    // (The worker itself gone for want of room in the browser, its failure out of it uncaught: the sentence alone, in
+    // the Hollower too, since the wall went with the worker. The tests at the end of this file have how it was seen.)
+    [`its worker gone for want of room in the browser, making ${master ? 'a count' : 'a wall'}: the sentence alone`,
+      { [master ? 'mesh' : 'inner']: { lost: `Uncaught RangeError: ${NO_ROOM_FOR_A_MODULE}` } }, {}, { line: `fail: ${SAID}`, controls: true, exports: false, more: true }],
+    // (A limit of the module's own asks for nothing. At its mesher's largest size the Hollower says the words it also
+    // says when a reservation is refused: its worker tells which, by the sentence; the panel shows what it is told.)
+    ...master ? [] : [['at its mesher\'s largest size: its own words, and the opening goes on', { inner: { type: 'error', error: LARGEST, stopped: false } }, {},
+      { line: `fail: ${said}: ${LARGEST}`, controls: true, exports: false, more: true }]],
+    ['stopped as it prepares, not for want of memory: in plain words, the cause kept, and the opening ends', { prepare: stop('unreachable') }, {}, unexpected(said)],
+    [`stopped making ${master ? 'a count' : 'a wall'}, not for want of memory: in plain words, the cause kept, and the opening ends`,
+      { [master ? 'mesh' : 'inner']: stop('unreachable') }, {}, unexpected(said)],
+    ...master ? [['the check stopped, not for want of memory: in plain words, the cause kept, and the opening ends', { check: stop('unreachable') }, {}, unexpected('The check stopped')]] : [],
+    ['without room in the page for the file Export STL makes: the sentence, and the opening goes on', {}, { exporting: true, stl: fileTooLarge },
+      { line: `fail: ${SAID}`, controls: true, exports: true, more: true }],
+  ];
+  for (const [name, instead, how, expected] of cases) test(`${p.name}: ${name}`, async () => {
+    const page = installPanelPage(), warn = console.warn;
+    console.warn = () => {};
+    try { assert.deepEqual(await stoppedPanel(p, page, instead, how), expected); }
+    finally { console.warn = warn; page.restore(); }
+  });
+
+  // What goes wrong making the file is out of memory only when the browser says it had no room. Anything else is told
+  // as before: Mesh Master's goes out of the click and its line stays as it was, the Hollower says that it stopped, in
+  // the failure's own words; and either opening goes on as one that exported nothing does.
+  test(`${p.name}: a slip making the file Export STL makes, not for want of memory, is not told as out of memory, and the opening goes on`, async () => {
+    const page = installPanelPage(), warn = console.warn;
+    console.warn = () => {};
+    try {
+      const slip = () => { throw new TypeError('a slip in the writer'); };
+      const opened = await stoppedPanel(p, page, {}), exported = await stoppedPanel(p, page, {}, { exporting: true, stl: slip });
+      assert.match(opened.line, /^pass: /);
+      assert.deepEqual(exported, master ? opened : { ...opened, line: `fail: ${said}: a slip in the writer` });
+    } finally { console.warn = warn; page.restore(); }
+  });
+
+  // The browser with no room on the page as the panel opens: for the selection's triangles (export's file read into
+  // them), or for the Hollower's preview of them.
+  test(`${p.name}: no room in the page as it opens, for the selection's triangles${master ? '' : ' or the preview of them'}: the sentence`, async () => {
+    const page = installPanelPage(), seen = [];
+    try {
+      const hosts = [{ collect: async () => fileTooLarge() }];
+      if (!master) hosts.push({ collect: async () => { const positions = selection.slice(); positions.slice = fileTooLarge; return { positions, label: 'Box' }; } });
+      for (const host of hosts) {
+        const { panel, look } = await panelOn(p, page, {}, host);
+        void panel.open();
+        await idle();
+        seen.push(look());
+        panel.close();
+      }
+      const none = Object.fromEntries(Object.keys(stopsIn[p.name].buttons).map(name => [name, false]));
+      assert.deepEqual(seen, hosts.map(() => ({ line: `fail: ${SAID}`, controls: false, ...none })));
+    } finally { page.restore(); }
+  });
+
+  // The same as it opens through the page's own host (main-bake.ts collectExport, as bake-kit.mjs runs it), with a
+  // Cage left out. Since stage 1c the host says the Cages left out after whatever stopped the meshing ("Mesh Master
+  // stopped: There are no objects to export. · Cage 1 was left out: its form could not be made (…)"), in a failure of
+  // its own made around the first. One for want of memory went the same way, and the panel no longer knew it: it said
+  // "Mesh Master stopped: Array buffer allocation failed · Cage 1 was left out: …", and the page's sentence after its
+  // old words again, "Mesh Master stopped: Not enough memory for mesh processing. Lower output detail. · Cage 1 was
+  // left out: …". Now the host hands a failure for want of memory on as it is, and the panel says the sentence alone
+  // (the Cage left out is said beside what is meshed, once the selection fits); any other stop still names it.
+  // The scene: Ball, and beside it Cage 1, whose form could not be made, both selected. The meshing fails as the
+  // browser does with no room for the file, as the page's own code does out of memory, and as the page's mesh helper
+  // does where the browser has no room for its module (the tests at the end of this file); and with Cage 1 alone
+  // selected there is nothing to mesh.
+  // (Wrong cures run against this, each in a scratch copy, and each failing it for both panels: the host handing on
+  // only a failure that says the sentence, which leaves the browser's own lack of room said as before; only the
+  // browser's own, which leaves the sentence after the old words; every stop as it is, which loses the Cage after
+  // any other stop, and fails scripts/cage-drawn-words.test.mjs too; and the host as it was, the panel taking a
+  // failure that begins with the sentence for out of memory, which leaves the browser's own said as before.)
+  test(`${p.name}: out of memory as it opens with a Cage left out: the sentence alone; any other stop still names the Cage`, async () => {
+    const page = installPanelPage(), seen = {};
+    clearCageGrids(); setCageGridMaker({ build: () => Promise.reject(new Error('This cell would fold over.')) });
+    try {
+      const ball = sphere(0, 'Ball', 1.25), objects = [ball];
+      enlarged(objects, 40);
+      const cage = newCageMesh(cageForm('box'), new THREE.MeshMatcapMaterial(), 'white');
+      cage.userData.parentId = null; cage.name = 'Cage 1'; cage.position.x = 150; cage.updateMatrixWorld();
+      objects.push(cage); applyObjectVisibility(objects);
+      await cagesSettled([cage]);
+      const openings = [
+        ['no room in the browser', [ball, cage], fileTooLarge],
+        ['out of memory on the page', [ball, cage], () => { throw new Error(SAID); }],
+        ['no room for the mesh helper\'s module', [ball, cage], () => { throw new Error(`Uncaught RangeError: ${NO_ROOM_FOR_A_MODULE}`); }],
+        ['nothing to mesh', [cage]],
+      ];
+      for (const [name, chosen, meshed] of openings) {
+        const host = bakery(objects, meshed && { selectionSTL: async () => meshed() }).panels(chosen)[master ? 'meshMaster' : 'hollower'];
+        const { panel, look } = await panelOn(p, page, {}, host);
+        // (The opening ends once its meshing has failed: ten seconds for it at the most.)
+        let timer;
+        await Promise.race([panel.open(), new Promise(resolve => { timer = setTimeout(resolve, 10_000); })]);
+        clearTimeout(timer);
+        seen[name] = look().line;
+        panel.close();
+      }
+      assert.deepEqual(seen, { 'no room in the browser': `fail: ${SAID}`, 'out of memory on the page': `fail: ${SAID}`, 'no room for the mesh helper\'s module': `fail: ${SAID}`,
+        'nothing to mesh': `fail: ${said}: There are no objects to export. · Cage 1 was left out: its form could not be made (This cell would fold over.)` });
+    } finally { setCageGridMaker(undefined); clearCageGrids(); page.restore(); }
+  });
+}
+
+// After a stop of the Hollower's module, with a wall shown (while it worked ahead; as Export STL made the hollow form),
+// Bake SDF still can: it asks nothing of the worker (the form itself becomes an SDF, on the page) and needs the least
+// memory of the three. Bake mesh and Export STL need the worker's hollow form, which went with the module.
+test('hollower-panel: after a stop of its worker\'s module, Bake SDF still bakes; Bake mesh and Export STL stay off', async () => {
+  const p = panels[0], seen = [];
+  for (const [at, exporting] of [['warm', false], ['finish', true]]) {
+    const page = installPanelPage(), warn = console.warn, baked = [];
+    console.warn = () => {};
+    try {
+      const bakeSDF = async (positions, wall) => { baked.push({ triangles: positions.length / 9, wall }); return { name: 'Box · SDF', said: 'Baked' }; };
+      const { panel, look, button } = await panelOn(p, page, { [at]: stop(SAID) }, { bakeSDF });
+      void panel.open();
+      await idle();
+      if (exporting) { try { await button('export').onclick(); } catch { /* (Thrown out of the click: nothing said.) */ } await idle(); }
+      const shown = look();
+      await button('bakeSDF').onclick();
+      await idle();
+      seen.push({ at, ...shown, baked });
+      panel.close();
+    } finally { console.warn = warn; page.restore(); }
+  }
+  assert.deepEqual(seen, ['warm', 'finish'].map(at => ({ at, line: `fail: ${SAID}`, controls: false, bake: false, bakeSDF: true, export: false, baked: [{ triangles: 2, wall: 1.5 }] })));
+});
+
+// Mesh Master stopped while the count shown has passed its check (its buttons on): the count asked for again, whose
+// check stops the module; or the slider moved away and back before the other count came, whose making stops it. What
+// passed went with the module, and the opening has ended: Bake mesh and Export STL stay off. (A wrong cure, the buttons
+// following the count shown and its check alone, fails both.)
+test('mesh-master-panel: a stop of its worker\'s module after the count shown passed its check: Bake mesh and Export STL stay off', async () => {
+  const p = panels[1], seen = [];
+  for (const scene of ['the same count again', 'away and back']) {
+    const page = installPanelPage(), warn = console.warn;
+    console.warn = () => {};
+    try {
+      const again = scene === 'the same count again';
+      const { panel, look, press } = await panelOn(p, page, again ? { check: [undefined, stop(SAID)] } : { mesh: [undefined, stop(SAID)] });
+      void panel.open();
+      await idle();
+      const opened = look();
+      if (again) press('#mm-count', '8', 'change');
+      else { press('#mm-slider', '1000', 'input'); press('#mm-slider', '0', 'input'); }
+      await idle();
+      seen.push({ scene, before: [opened.bake, opened.export], ...look() });
+      panel.close();
+    } finally { console.warn = warn; page.restore(); }
+  }
+  assert.deepEqual(seen, ['the same count again', 'away and back'].map(scene => ({ scene, before: [true, true], line: `fail: ${SAID}`, controls: false, bake: false, export: false })));
+});
+
+// The real worker of src/<name>.ts, on this thread, as a panel's client starts it (a fresh copy each time). A failure
+// that comes out of it uncaught reaches the client as the browser sends it: an error on the worker, its message the
+// failure's kind and words after "Uncaught ".
+const onThisThread = name => class {
+  constructor() {
+    this.terminated = false;
+    this.scope = workerOnThisThread(name, data => setTimeout(() => { if (!this.terminated) this.onmessage({ data }); }));
+  }
+  postMessage(data) {
+    void this.scope.then(scope => setTimeout(() => {
+      if (this.terminated) return;
+      try { scope.onmessage({ data }); } catch (error) { this.onerror?.({ message: `Uncaught ${error.name}: ${error.message}`, preventDefault() {} }); }
+    }));
+  }
+  terminate() { this.terminated = true; }
+};
+
+// The owner's case on the real worker (src/mesh-master-worker.ts on this thread, through the client and the panel):
+// its module given 32 MiB, less than its mesh needs, as a browser short of memory gives the page's less than its 2 GiB.
+// Fewer triangles then open as before, on a fresh worker.
+test('mesh-master-panel: a mesh too large for the memory its module may have: the page\'s sentence alone; fewer triangles open as before', async () => {
+  const page = installPanelPage(), { getGeometryCore, setGeometryCore } = await load('geometry-core'), kept = getGeometryCore();
+  try {
+    const { module: client } = await loadClient('mesh-master-client', 'MasterWorker', onThisThread('mesh-master-worker'));
+    const p = panels[1], code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
+    // 74,420 triangles: prepared, 70 MiB at the most; then 19,220.
+    let positions = ball(60);
+    const panel = code[p.create]({
+      module: moduleWithCeiling(32), collect: async () => ({ positions: positions.slice(), label: 'Ball' }), hold: () => true, release() {},
+      bake() {}, bakeSDF: async () => ({}), cancelBake() {}, download() {}, matcap: () => null, background: () => null,
+      units: () => 'mm', report() {}, clipping() {}, invalidate() {},
+    });
+    const dialog = page.dialogs.at(-1), report = dialog.querySelector(p.report), target = dialog.querySelector('#mm-target');
+    const settled = async () => { for (let n = 0; n < 400 && report.dataset.state === 'busy'; n++) await settle(); };
+    const shown = () => ({ line: `${report.dataset.state}: ${report.textContent}`, count: !target.hidden });
+    await panel.open(); await settled();
+    const tooLarge = shown();
+    panel.close();
+    positions = ball(30);
+    await panel.open(); await settled();
+    const fewer = shown();
+    panel.close();
+    assert.deepEqual({ tooLarge, fewer: { ready: fewer.line.startsWith('pass: Print ready · '), count: fewer.count } },
+      { tooLarge: { line: `fail: ${SAID}`, count: false }, fewer: { ready: true, count: true } }, fewer.line);
+  } finally { setGeometryCore(kept); page.restore(); }
+});
+
+// The Hollower's own code ready for a refused allocation (its 3 million points measured; a wall's cavity meshed), on
+// its real worker, client and panel, with less room: it said "The Hollower cannot take this: Not enough memory to
+// hollow at this detail." above the advice to repair the mesh, and "The Hollower stopped: The cavity is too large to
+// mesh at this detail." Now the page's sentence: alone as it prepares; at a wall the module is whole, so the wall's
+// controls stay, and what helps is said beneath it.
+test('hollower-panel: out of memory by the Hollower\'s own reckoning, on its real worker: the page\'s sentence, alone as it prepares, and at its first wall with what helps beneath it', async () => {
+  const page = installPanelPage(), { getGeometryCore, setGeometryCore } = await load('geometry-core'), kept = getGeometryCore(), seen = {};
+  try {
+    const p = panels[0], { module: client } = await loadClient(p.client.name, p.client.worker, onThisThread('hollower-worker'));
+    const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
+    // 2,420 triangles on 24 MiB: its distances do not fit; 8,820 on 48 MiB: they do, and its first wall's cavity not.
+    for (const [when, mebibytes, positions] of [['as it prepares', 24, ball(10, 25)], ['at its first wall', 48, ball(20, 25)]]) {
+      const panel = code[p.create]({
+        module: moduleWithCeiling(mebibytes), collect: async () => ({ positions: positions.slice(), label: 'Ball' }), hold: () => true, release() {},
+        bake() {}, bakeSDF: async () => ({}), cancelBake() {}, download() {}, matcap: () => null, background: () => null,
+        units: () => 'mm', report() {}, clipping() {}, invalidate() {},
+      });
+      const dialog = page.dialogs.at(-1), report = dialog.querySelector(p.report), controls = dialog.querySelector('#hw-controls');
+      await panel.open();
+      for (let n = 0; n < 400 && report.dataset.state === 'busy'; n++) await settle();
+      seen[when] = { line: `${report.dataset.state}: ${report.textContent}`, controls: !controls.hidden };
+      panel.close();
+    }
+    assert.deepEqual(seen, { 'as it prepares': { line: `fail: ${SAID}`, controls: false }, 'at its first wall': { line: `fail: ${SAID}${THICKER}`, controls: true } });
+  } finally { setGeometryCore(kept); page.restore(); }
+});
+
+// A wall refused for want of memory, the module whole and the wall still there to move. The sentence says to lower the
+// output detail, and that helps here less often than a thicker wall does: what did not fit is mostly the cavity's
+// mesh, made on the panel's own 3 million points whatever the form's triangles, and a thicker wall leaves a smaller
+// cavity. So the panel says that in a small line of its own beneath the sentence, as "No cavity" has one; the sentence
+// stays as it is, and comes first. Here on the real worker with 128 MiB: a ball of 8,820 triangles, whose first wall
+// (2.5 mm) does not fit; 16 mm typed then does.
+// (Measured on 23 December, the real worker on balls of 2,420, 8,820, 74,420 and 204,020 triangles, each with 64, 128,
+// 160, 192 and 224 MiB and six walls from 2.5 to 20 mm, 120 walls asked: the first wall was refused in 15 of the 20. A
+// thicker wall was then made in 10 of the 15: in none of the 4 with 64 MiB, nor with 128 MiB at 204,020 triangles.
+// Fewer triangles made the first wall fit in 3 of the 15, those with 192 and 224 MiB, and in none with less, 84 times
+// fewer triangles included. All 62 walls refused left the module whole.)
+// (Wrong cures run against these, each in a scratch copy: the line said after a stop of the module too, where the wall
+// is gone, which fails the stop making a wall; said for whatever stops a wall, which fails the mesher's largest size;
+// said wherever the panel runs out of memory, which fails the real worker as it prepares, the page without room as it
+// opens, and the file Export STL makes; said for that file too, which fails it; said as the panel opens too, where no
+// wall is there to move, which fails the openings without room and the real worker as it prepares; said in Mesh
+// Master too, which fails its count without a buffer and its openings without room; what helps said first, with the
+// sentence beneath it, which fails all three tests of the line; and the words run into the sentence's own text, which
+// fails this test alone.)
+test('hollower-panel: a wall refused for want of memory, on its real worker: what helps is said beneath the sentence, and a thicker wall is then made', async () => {
+  const page = installPanelPage(), { getGeometryCore, setGeometryCore } = await load('geometry-core'), kept = getGeometryCore();
+  try {
+    const p = panels[0], { module: client } = await loadClient(p.client.name, p.client.worker, onThisThread('hollower-worker'));
+    const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
+    const panel = code[p.create]({
+      module: moduleWithCeiling(128), collect: async () => ({ positions: ball(20, 25), label: 'Ball' }), hold: () => true, release() {},
+      bake() {}, bakeSDF: async () => ({}), cancelBake() {}, download() {}, matcap: () => null, background: () => null,
+      units: () => 'mm', report() {}, clipping() {}, invalidate() {},
+    });
+    const dialog = page.dialogs.at(-1), report = dialog.querySelector(p.report), controls = dialog.querySelector('#hw-controls');
+    // (`beneath`: the report's small lines, each a line of its own under what it says.)
+    const shown = async () => {
+      for (let n = 0; n < 400 && report.dataset.state === 'busy'; n++) await settle();
+      return { line: `${report.dataset.state}: ${report.textContent}`, beneath: report.children.map(child => `${child.tagName}: ${child.textContent}`), controls: !controls.hidden };
+    };
+    await panel.open();
+    const first = await shown(), thickness = dialog.querySelector('#hw-thickness');
+    thickness.value = '16';
+    for (const listener of thickness.listeners.change) listener();
+    const thicker = await shown();
+    panel.close();
+    assert.deepEqual({ first, thicker: { made: thicker.line.startsWith('pass: Wall at least 16 mm, '), controls: thicker.controls } },
+      { first: { line: `fail: ${SAID}${THICKER}`, beneath: [`SMALL: ${THICKER}`], controls: true }, thicker: { made: true, controls: true } }, thicker.line);
+  } finally { setGeometryCore(kept); page.restore(); }
+});
+
+// The browser without room for a worker's module itself, as the worker starts. Seen in the test browser on 23 December
+// (the second review, and again for this cure): with 115 to 117 memories made on the page first, each with a ceiling
+// of 2 GiB, the browser refuses the next worker its module. Opened then, Mesh Master read "Mesh Master stopped:
+// Uncaught RangeError: WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance", and the
+// Hollower the same after "The Hollower stopped: ". A worker makes its module as it is set up, before anything is
+// asked of it, so the browser's refusal comes out of the worker uncaught, and of that the browser gives the page one
+// line, which the worker's client hands on as the failure of whatever waited. The panels now know the browser's lack
+// of room by that line too (worker-stop.ts noRoomInWorker), and say the page's sentence alone.
+// In the browser, on a page just opened, the worker without room was not the panel's own: it was the page's mesh
+// helper (src/mesh-worker.ts), which writes the file a panel's form is read from and is started for it the first time,
+// and the panel's own worker was never started. Where the helper is running already (a panel opened once before), the
+// panel's own worker is the one without room, and the panel read the same. Each is here on this thread, through its
+// real client, with the refusal a stand-in in the browser's words (in Node the engine was not brought to refuse: 6,000
+// such memories were made, and the module after them).
+// What else stops a worker's start is told as before, in the browser's words for it: a module that is not one (the
+// engine's own TypeError), a RangeError that is not for want of memory, and another kind of failure though its words
+// speak of memory. So is a helper's own answer that speaks of memory, as the page's volume helpers word theirs.
+// (Wrong cures run against these four tests, the two openings with a Cage left out and the two workers gone at a count
+// or a wall, further up, each in a scratch copy. A panel that takes whatever comes out of a worker uncaught for out of
+// memory fails the four, on the module that is not one; one that takes any uncaught RangeError fails the four, on the
+// one not for want of memory; one that takes any failure whose words speak of memory, or any uncaught one, whatever
+// its kind, fails the helper's two; and one that needs the word "Uncaught" fails those two as well. The rule in Mesh
+// Master's panel alone, or in the Hollower's alone, fails the other panel's four. The Hollower's small line said with
+// its worker gone too fails the wall whose worker is gone. And the cure tried first, each panel's own worker keeping
+// the browser's refusal and answering what is asked next with the sentence, fails the helper's two, the two with a
+// Cage left out and the two workers gone: it changed nothing where the review saw the fault.)
+const TOO_DEEP = 'Maximum call stack size exceeded', VOLUME_HELPERS = 'Volume memory allocation failed. Lower detail or use a smaller mesh.';
+// While `run` runs, making an instance of any module throws what `stopped.failure` makes, if it is set.
+async function startsStopped(run) {
+  const Instance = WebAssembly.Instance, stopped = { failure: null };
+  WebAssembly.Instance = function (...given) { if (stopped.failure) throw stopped.failure(); return new Instance(...given); };
+  // (What the engine says of a module that is not one, as it reaches the page.)
+  let notOne;
+  try { new Instance({}); } catch (error) { notOne = `Uncaught ${error.name}: ${error.message}`; }
+  try { assert.match(String(notOne), /^Uncaught TypeError: /); await run(stopped, notOne); } finally { WebAssembly.Instance = Instance; }
+}
+// `panel` opened and closed: what it showed once its opening had ended (ten seconds for that at the most).
+async function openedOnce(panel, look) {
+  let timer;
+  await Promise.race([panel.open(), new Promise(resolve => { timer = setTimeout(resolve, 10_000); })]);
+  clearTimeout(timer);
+  for (let n = 0; n < 400 && look().line.startsWith('busy: '); n++) await settle();
+  const shown = look();
+  panel.close();
+  return shown;
+}
+for (const p of panels) {
+  const { said, buttons } = stopsIn[p.name], master = p.name === 'mesh-master-panel';
+  const none = Object.fromEntries(Object.keys(buttons).map(name => [name, false]));
+  const ended = line => ({ line: `fail: ${line}`, controls: false, ...none });
+
+  test(`${p.name}: the browser without room for its worker's module as it starts: the sentence alone, and with room again the next opening prepares; what else stops its start is told as before`, () => startsStopped(async (stopped, notOne) => {
+    const page = installPanelPage(), { getGeometryCore, setGeometryCore } = await load('geometry-core'), kept = getGeometryCore(), seen = {};
+    try {
+      const module = moduleWithCeiling(64);
+      for (const [when, failure, given = module] of [['no room for its module', () => new RangeError(NO_ROOM_FOR_A_MODULE)], ['not a module', null, {}],
+        ['a RangeError that is not for want of memory', () => new RangeError(TOO_DEEP)]]) {
+        const { panel, look } = await panelOn(p, page, {}, { worker: master ? 'mesh-master-worker' : 'hollower-worker', module: given, collect: async () => ({ positions: ball(10, 25), label: 'Ball' }) });
+        // (No module registered, as in a worker that has just started: on this thread the worker shares the test's.)
+        setGeometryCore(undefined);
+        stopped.failure = failure;
+        seen[when] = await openedOnce(panel, look);
+        stopped.failure = null;
+        // (Prepared: its count, or its wall, is there to move.)
+        if (when === 'no room for its module') seen['with room again'] = { prepared: (await openedOnce(panel, look)).controls };
+      }
+      assert.deepEqual(seen, { 'no room for its module': ended(SAID), 'with room again': { prepared: true }, 'not a module': ended(`${said}: ${notOne}`),
+        'a RangeError that is not for want of memory': ended(`${said}: Uncaught RangeError: ${TOO_DEEP}`) });
+    } finally { setGeometryCore(kept); page.restore(); }
+  }));
+
+  test(`${p.name}: the browser without room for the module of the page's mesh helper, as the panel's form is made: the sentence alone; what else stops the helper is told as before`, () => startsStopped(async (stopped, notOne) => {
+    const page = installPanelPage(), { getGeometryCore, setGeometryCore } = await load('geometry-core'), kept = getGeometryCore(), seen = {};
+    try {
+      const { executeMeshTask } = await load('mesh-job');
+      const { createMeshWorker } = await moduleWithImports('mesh-worker-client', { MeshWorker: onThisThread('mesh-worker'), executeMeshTask });
+      const module = moduleWithCeiling(64), triangle = () => ({ positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), index: null, matrix: new THREE.Matrix4().toArray(), generated: false });
+      // A panel's form as the page makes it: its file written by the mesh helper, started for it, then read.
+      const formWith = given => async () => {
+        const helper = createMeshWorker(() => {}, given);
+        try { await helper.stl([triangle()], 256); } finally { helper.dispose(); }
+        return { positions: ball(10, 25), label: 'Ball' };
+      };
+      for (const [when, failure, collect = formWith(module)] of [['no room for its module', () => new RangeError(NO_ROOM_FOR_A_MODULE)], ['not a module', null, formWith({})],
+        ['a RangeError that is not for want of memory', () => new RangeError(TOO_DEEP)], ['another kind of failure that speaks of memory', () => new Error(VOLUME_HELPERS)],
+        ['an answer of its own that speaks of memory', null, async () => { throw new Error(VOLUME_HELPERS); }],
+        // (The browser's line as one that does not put "Uncaught" before it would give it: none was tried.)
+        ['no room for its module, the line without "Uncaught"', null, async () => { throw new Error(`RangeError: ${NO_ROOM_FOR_A_MODULE}`); }]]) {
+        const { panel, look } = await panelOn(p, page, {}, { collect });
+        setGeometryCore(undefined);
+        stopped.failure = failure;
+        seen[when] = await openedOnce(panel, look);
+        stopped.failure = null;
+      }
+      assert.deepEqual(seen, { 'no room for its module': ended(SAID), 'not a module': ended(`${said}: ${notOne}`),
+        'a RangeError that is not for want of memory': ended(`${said}: Uncaught RangeError: ${TOO_DEEP}`),
+        'another kind of failure that speaks of memory': ended(`${said}: Uncaught Error: ${VOLUME_HELPERS}`), 'an answer of its own that speaks of memory': ended(`${said}: ${VOLUME_HELPERS}`),
+        'no room for its module, the line without "Uncaught"': ended(SAID) });
+    } finally { setGeometryCore(kept); page.restore(); }
+  }));
+}

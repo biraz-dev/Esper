@@ -1,6 +1,7 @@
 import MasterWorker from './mesh-master-worker?worker&inline';
 import type { MasterRequest } from './mesh-master-worker';
 import type { PrintReport } from './print-check';
+import { workerFailure } from './worker-stop';
 
 /** What preparing found: the input's check, then every step's triangle count and error. */
 export type MasterPrepared = {
@@ -12,7 +13,7 @@ export type MasterRefused = { type: 'refused'; input: PrintReport; reason: strin
 export type MasterMesh = { step: number; positions: Float32Array; index: Uint32Array };
 
 type Reply = { id: number } & (MasterPrepared | MasterRefused | ({ type: 'mesh' } & MasterMesh)
-  | { type: 'check'; step: number; report: PrintReport } | { type: 'released' } | { type: 'error'; error: string });
+  | { type: 'check'; step: number; report: PrintReport } | { type: 'released' } | { type: 'error'; error: string; stopped?: boolean });
 const cancelled = () => Object.assign(new Error('Mesh Master cancelled'), { name: 'AbortError' });
 // A request as the client sends it: without the id it is given.
 type Unnumbered<T> = T extends unknown ? Omit<T, 'id'> : never;
@@ -36,7 +37,7 @@ export function createMeshMaster(module: WebAssembly.Module) {
         const waiting = pending.get(reply.id);
         if (!waiting) return;
         pending.delete(reply.id);
-        if (reply.type === 'error') waiting.reject(new Error(reply.error)); else waiting.resolve(reply);
+        if (reply.type === 'error') waiting.reject(workerFailure(reply)); else waiting.resolve(reply);
       };
       started.onerror = event => {
         event.preventDefault();

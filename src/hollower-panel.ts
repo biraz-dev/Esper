@@ -6,6 +6,7 @@ import { describePrintReport } from './print-check';
 import { trianglesSTL } from './stl';
 import { boxHoldsPage } from './box-presses';
 import { panelRefused } from './panel-refusal';
+import { moduleStopped, noRoomInWorker, OUT_OF_MEMORY, outOfMemory, stoppedUnexpectedly } from './worker-stop';
 
 // The Hollower's panel. It takes what Export STL would write for the
 // selection, samples its distance once in its worker, and shows the inner
@@ -130,6 +131,8 @@ export function createHollowerPanel(host: HollowerHost) {
     closed: boolean; collecting: boolean; finishing: boolean;
     /** Its form is in the Hollower's scene (not while the selection is meshed, nor if that failed). */
     formed?: boolean;
+    /** The worker's module stopped (worker-stop.ts): what it held is gone, and the opening ends with what was said. */
+    stopped?: boolean;
   };
   let session: Session | null = null;
   let wanted: Wanted | null = null, fetching = false;
@@ -148,7 +151,26 @@ export function createHollowerPanel(host: HollowerHost) {
   function syncButtons() {
     const s = session, shown = s?.shown;
     const settled = !!shown && !shown.coarse && shown.cavities > 0 && same(shown, wanted);
-    bake.disabled = bakeSDF.disabled = exportButton.disabled = !settled || !!s?.finishing;
+    // After a stop of the worker's module, Bake SDF still can: it asks nothing of the worker (the form itself becomes
+    // an SDF, on the page), and needs the least memory of the three. Bake mesh and Export STL need its hollow form.
+    bakeSDF.disabled = !settled || !!s?.finishing;
+    bake.disabled = exportButton.disabled = bakeSDF.disabled || !!s?.stopped;
+  }
+  // A request the worker, or the page, could not answer; out of memory, the page's own sentence (it says what to do),
+  // alone but for `helps`. After a stop of its module the worker holds nothing: the wall and simplicity go, and the
+  // panel says why until it is closed (the next opening starts afresh); not for want of memory, in plain words, the
+  // cause kept.
+  // `helps`: a small line for beneath the sentence, said only where memory ran out and the module is whole (it did
+  // not stop, and its worker is not gone for want of room in the browser), so that the wall it speaks of is still
+  // there to move.
+  function failed(failure: unknown, helps = '') {
+    const s = session;
+    if (!s || s.stopped || (failure as Error)?.name === 'AbortError') return;
+    const stopped = moduleStopped(failure), memory = outOfMemory(failure);
+    setReport('fail', memory ? OUT_OF_MEMORY
+      : stopped ? stoppedUnexpectedly('The Hollower stopped', failure) : `The Hollower stopped: ${(failure as Error).message}`,
+      memory && !stopped && !noRoomInWorker(failure) ? helps : '');
+    if (stopped) { s.stopped = true; controls.hidden = true; syncButtons(); }
   }
   function paint(surface: HollowInner) {
     const colour = new Float32Array(surface.walls.length * 3), rgb = [0, 0, 0];
@@ -190,14 +212,16 @@ export function createHollowerPanel(host: HollowerHost) {
     if (warming) return;
     warming = true;
     try {
-      while (session && !session.closed && !fetching && !session.finishing) {
+      while (session && !session.closed && !fetching && !session.finishing && !session.stopped) {
         const s = session, shown = s.shown;
         if (!shown || shown.coarse || !same(shown, wanted)) break;
         if (!await hollower.warm(shown.thickness, shown.radius, 10_000)) break;
         if (s !== session) break;
       }
     } catch (failure) {
-      if ((failure as Error)?.name !== 'AbortError') console.warn('The Hollower could not work ahead:', failure);
+      // (Nobody asked for the work ahead, but a stop of the module while doing it is still said: what it held is gone.)
+      if (moduleStopped(failure)) failed(failure);
+      else if ((failure as Error)?.name !== 'AbortError') console.warn('The Hollower could not work ahead:', failure);
     } finally { warming = false; }
   }
   // The latest values asked for are made; values passed over meanwhile are not.
@@ -207,7 +231,7 @@ export function createHollowerPanel(host: HollowerHost) {
     if (fetching) return;
     fetching = true;
     try {
-      while (session && !session.closed && session.info && !same(session.shown, wanted)) {
+      while (session && !session.closed && session.info && !session.stopped && !same(session.shown, wanted)) {
         const s = session, asked = wanted!;
         const surface = await hollower.inner(asked.thickness, asked.radius, asked.coarse);
         if (s.closed || s !== session) return;
@@ -217,7 +241,11 @@ export function createHollowerPanel(host: HollowerHost) {
         syncButtons();
       }
     } catch (failure) {
-      if ((failure as Error)?.name !== 'AbortError') setReport('fail', `The Hollower stopped: ${(failure as Error).message}`);
+      // (A wall that did not fit. The sentence says to lower the output detail, which helps here less often than a
+      // thicker wall does: what did not fit is mostly the cavity's mesh, made on the panel's own grid whatever the
+      // form's triangles, and a thicker wall leaves a smaller cavity. The figures are with its tests, in
+      // scripts/worker-clients.test.mjs.)
+      failed(failure, 'A thicker wall needs less memory.');
     } finally { fetching = false; }
     void warmAhead();
   }
@@ -234,7 +262,7 @@ export function createHollowerPanel(host: HollowerHost) {
   }
   function go(coarse: boolean) {
     const s = session;
-    if (!s?.info) return;
+    if (!s?.info || s.stopped) return;
     const t = s.thickness;
     syncReadouts(t);
     // The coarse grid only helps a large one; a small grid is quick anyway.
@@ -288,7 +316,9 @@ export function createHollowerPanel(host: HollowerHost) {
       if (s.closed || s !== session) return;
       if (said) setReport('pass', ...said); else setReport('pass', describePrintReport(check), detail);
     } catch (failure) {
-      if ((failure as Error)?.name !== 'AbortError') setReport('fail', `The Hollower stopped: ${(failure as Error).message}`);
+      // (The file, and the scene's copy for a bake, are made here, on the page: a browser with no room for one is told
+      // in the page's own sentence.)
+      failed(failure);
     } finally {
       s.finishing = false; syncButtons();
     }
@@ -395,7 +425,7 @@ export function createHollowerPanel(host: HollowerHost) {
       // (A refusal worded for the panel, as sliced pieces handed over together are, is shown as it is.)
       const refused = panelRefused(failure);
       if (!s.closed && refused) setReport('fail', refused.message, refused.detail);
-      else if (!s.closed && (failure as Error)?.name !== 'AbortError') setReport('fail', `The Hollower stopped: ${(failure as Error).message}`);
+      else if (!s.closed) failed(failure);
     }
   }
   function close() {
