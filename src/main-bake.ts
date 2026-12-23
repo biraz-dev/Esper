@@ -539,10 +539,10 @@ export function createBake(deps: BakeDeps) {
   // edit: one Undo brings it back. The group, or null with nothing to stow.
   // (What stowForm hides of `form`.)
   const stowedOf = (form: readonly ModelMesh[]) => shellForm([], objects, form);
-  // A Field or Lattice beside them that bends nothing else goes in with them,
-  // so that shown again they are bent as they were; one that bends what
-  // stays too stays with it, and `stowLost` says what lost its bend
-  // (sdf-deformation.ts keepingBends).
+  // A Field or Lattice beside them that bends nothing else, and holds nothing
+  // else, goes in with them, so that shown again they are bent as they were;
+  // one that bends or holds what stays too stays with it, and `stowLost` says
+  // what lost its bend (sdf-deformation.ts keepingBends).
   let stowLost = '';
   function stowForm(form: readonly ModelMesh[], label: string): ModelMesh | null {
     const originals = stowedOf(form);

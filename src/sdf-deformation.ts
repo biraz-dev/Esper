@@ -58,7 +58,9 @@ function neededInPlace<T extends Mesh>(roots: readonly T[], objects: T[]): Map<T
  * joins them is subject to all it was before: a Field or Lattice there that bends some of them by name goes in with
  * them, and so does all else it bends there, and every other Field or Lattice that bends what comes, and so on (G, the
  * cut tools). Otherwise (G across groups; Shell, Lattice, Symmetry, Radial, Scatter and Bake SDF over a selection) one
- * beside a root that bends it by name goes in only when all it bends goes in anyway. Never brought in: what is tied to
+ * beside a root that bends it by name goes in only when all it bends goes in anyway, and all it holds: what stands
+ * beneath it goes where it goes, and there that would be hollowed, mirrored, hidden or taken out of its group, not
+ * asked for (a plain group where it stood changes nothing for what it holds). Never brought in: what is tied to
  * its place (tiedToItsPlace), nor what another needs where it stands (neededInPlace: the shape an instance with no
  * source picked copies from beside it, a piece of a Scatter); a Field or Lattice that would bring one in stays where it
  * is, and so what was not asked for keeps every bend it had. One that bends the group it stands in stays too (where the
@@ -130,6 +132,9 @@ function bendsKept<T extends Mesh>(roots: readonly T[], objects: T[], gather: bo
     for (const [bend, bent] of sideways) {
       const asked = open.has(bend);
       if (stays.some(entry => entry.bend === bend) || !asked && (moving.includes(bend) || !bent.some(target => moving.includes(target)))) continue;
+      // (Under something new, all that such a one holds would go with it: there one that was not asked for stays
+      // where it is while it holds what is not going anyway. It is looked at again when more is known to go.)
+      if (!gather && !asked && objects.some(object => parentOf(object, objects) === bend && !moving.includes(object))) continue;
       const coming = along(bend), tied = coming.find(object => tiedToItsPlace(object)) ?? coming.find(object => barred.has(object));
       const why = tied && (tiedToItsPlace(tied) ?? barred.get(tied));
       open.delete(bend);

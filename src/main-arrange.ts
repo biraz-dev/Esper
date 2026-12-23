@@ -199,8 +199,9 @@ export function createArrange(deps: ArrangeDeps) {
     }
     const mesh = members.find(object => !isSDF(object) && !isLocator(object) && !isModifier(object));
     if (mesh) return { refused: `${mesh.name} is a mesh: To SDF makes an SDF of it first, or the Hollower's Bake mesh hollows it as a mesh.` };
-    // (A Field or Lattice beside them comes in only when all it bends does:
-    // in a Shell, what else it bends would be hollowed. sdf-deformation.ts.)
+    // (A Field or Lattice beside them comes in only when all it bends does,
+    // and all it holds: in a Shell, what else it bends or holds would be
+    // hollowed. sdf-deformation.ts.)
     const bent = bendsOf(objects), tops = chosen.filter(mesh => !chosen.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
     const also = keepingBends(tops, objects, false).moving.filter(mesh => !tops.includes(mesh));
     beginEdit();

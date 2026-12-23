@@ -185,7 +185,8 @@ export function createCreate(deps: CreateDeps) {
       }
       modifiers.update();
       // (What goes under it takes along a Field or Lattice beside it only when
-      // all that one bends goes too: sdf-deformation.ts keepingBends.)
+      // all that one bends goes too, and all it holds: sdf-deformation.ts
+      // keepingBends.)
       const bent = bendsOf(objects), moving = () => keepingBends(roots, objects, false).moving;
       beginEdit();
       const mesh = new THREE.Mesh(createLocatorGeometry(), shadingMaterial());
