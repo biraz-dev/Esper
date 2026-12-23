@@ -147,6 +147,26 @@ test('Bake SDF of Ball and its Knob says its fillet with Cage 1 may grow, Cage 1
   assert.ok(line.startsWith('Its fillet with Cage 1 may grow: the baked form has one Blend, 10 mm · Bake SDF · Ball and Knob · baked · '), line);
 });
 
+// The fifth round's builder left a note, by reading: in the helper's trouble the Hollower might judge a Cage that stays
+// by the box it shows alone, and hide with the originals a cutter that reaches only the Cage's newest pose. It does not:
+// it keeps such a cutter, judged by where the Cage's newest form may reach (main-bake.ts collectForm's `keeps`, through
+// cutJudge). No test could be seen failing, so nothing was changed, and this holds it. Wrong cures, each run and failing
+// here: the Hollower keeping a cutter by the boxes shown alone; an awaited Cage judged by the box it shows alone.
+test('the Hollower opened on Ball keeps Cut for Cage 1, moved into Cut\'s reach while the cage helper cannot make its newest form', async () => {
+  // Cage 1 stays, on show, still drawn from its grid before, which Cut does not reach; its newest form, once it comes,
+  // Cut bites. Hidden with the originals, Cut would cut that form no more.
+  const helper = gated(), { objects, ball, one } = await cutScene(helper);
+  helper.open(); helper.trouble = true;
+  moved(one, -1.6);
+  assert.deepEqual((await cagesSettled([one])).map(left => left.drawn), [true]);
+  assert.equal((await bakery(objects).collect([ball], true)).note, 'Cut cuts this form and other shapes: a bake keeps the cut as shown, walled, and it stays, still reaching what is baked');
+  // Not moved, Cage 1 is out of Cut's reach: Cut is the form's own, and is hidden with the originals.
+  const again = gated(), scene = await cutScene(again);
+  again.open(); again.trouble = true;
+  assert.equal((await bakery(scene.objects).collect([scene.ball], true)).note,
+    'Cut cuts this form: a bake keeps the cut as shown, walled, and hides it with the originals (to open the wall there instead, cut the baked form)');
+});
+
 const changed = 'Bake SDF cancelled · The selection changed while it waited · nothing changed';
 
 test('Bake SDF bakes the selection made at the press or nothing: a row clicked in the Scene list while it waits for a Cage\'s form stops it, after either wait', async () => {
