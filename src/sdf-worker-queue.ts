@@ -26,8 +26,10 @@ export function createSDFWorkerQueue(bytes: Uint8Array, factory: () => WorkerLik
   // name them (kept-sources.ts). A new worker holds none.
   const sources = createSourceSender();
   function stop() { epoch++; worker?.terminate(); worker = null; ready = false; sources.reset(); }
-  function failed(error: Error) {
-    if (!ready) Object.assign(error, { workerUnavailable: true });
+  // (`unavailable`: a worker that could not start stands for a browser without workers, where the page does the work
+  // itself from then on: sdf-compatible-runner.ts.)
+  function failed(error: Error, unavailable = !ready) {
+    if (unavailable) Object.assign(error, { workerUnavailable: true });
     active?.reject(error); active = null;
     for (const pending of queue.values()) pending.reject(error);
     queue.clear(); stop(); onComplete();
@@ -67,7 +69,10 @@ export function createSDFWorkerQueue(bytes: Uint8Array, factory: () => WorkerLik
         // (How far the active job has gone: told to whoever asked, and nothing else changes.)
         if (response.type === 'progress') { if (active && response.id === active.id) active.progress?.(response.done, response.total); return; }
         if (response.type === 'error' && response.id === null) {
-          failed(new Error(response.error)); return;
+          // A worker for whose module the browser had no room has said so (worker-stop.ts). That is no browser without
+          // workers: the page would have no room for its own copy of the module either, and kept that failure for
+          // every later job. Its jobs fail as out of memory, and the next job starts another worker.
+          failed(workerFailure(response), !ready && response.memory !== true); return;
         }
         // After a failed job the next sends every source again, whatever the
         // worker still holds. A job it dropped because it was asked to has not

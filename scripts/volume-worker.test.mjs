@@ -316,6 +316,63 @@ test('a crashed ready worker is replaced successfully without a fallback notice'
   assert.equal(terminated, 2);
 });
 
+// The browser without room for the worker's module as the worker starts: the worker says so (src/worker-stop.ts), and
+// that is not a browser without workers. Taken for one, the page did the mesher's work itself from then on, for which
+// it makes its own copy of the module: with no room for that either, the failure was kept, and every later job failed
+// with it until the page was loaded again, though room had come back. Now its job fails as out of memory, and the next
+// job starts another worker. A start that failed otherwise is taken as before, also one whose words only speak of
+// memory: the page does the work itself, and says so once. And a worker that had started, and then could not read
+// what it was sent, fails its jobs in its own words as before, and the next job starts another.
+// (The worker is a stand-in that answers its start as the real one answers a module the browser has no room for; and
+// while there is no room, the page's own copy is refused as the browser refuses it. In a test browser filled until it
+// refused another module's memory, the real worker answered so, and before this change Export STL then failed until
+// the page was loaded again.)
+// (Wrong cures run against this in a scratch copy, each failing it: a worker that could not start never taken for a
+// browser without workers, which fails the two other starts; the worker's word dropped at its start, the start taken
+// as before with the word handed on, and the queue as it was with the page forgetting the copy of the module it could
+// not make, each of which fails the start without room; a start told by words that speak of memory, which fails the
+// start that only speaks of it; and a worker that said memory ran out held to be no browser without workers also once
+// it had started, any other failure then being one, which fails the request it could not read.)
+test('a worker for whose module the browser had no room is not taken for a browser without workers: its job fails as out of memory, and with room again the next job starts another', async () => {
+  const { createSDFWorkerQueue } = await load('sdf-worker-queue'), { outOfMemory } = await load('worker-stop');
+  const NO_ROOM = 'WebAssembly.instantiate(): Out of memory: Cannot allocate Wasm memory for new instance', UNREAD = 'Unable to decode SDF worker request', seen = {};
+  const instantiate = WebAssembly.instantiate, room = { none: false };
+  WebAssembly.instantiate = function (...given) { return room.none ? Promise.reject(new RangeError(NO_ROOM)) : instantiate.apply(this, given); };
+  try {
+    // (`start`, `later`: what the first worker answers to its start, and to a job, where not as a sound one does.)
+    for (const [name, { start, later }, none] of [['no room for its module', { start: { type: 'error', id: null, error: NO_ROOM, memory: true } }, true],
+      ['a start that failed in words that speak of memory', { start: { type: 'error', id: null, error: NO_ROOM } }, false],
+      ['a start that failed otherwise', { start: { type: 'error', id: null, error: 'The worker could not start' } }, false],
+      ['started, then a request it could not read', { later: { type: 'error', id: null, error: UNREAD } }, false]]) {
+      let created = 0, built = 0;
+      class Worker {
+        constructor() { this.id = ++created; }
+        postMessage(message) {
+          queueMicrotask(() => {
+            if (message.type === 'init') this.onmessage({ data: this.id === 1 && start ? start : { type: 'ready' } });
+            else this.onmessage({ data: this.id === 1 && later ? later : { type: 'result', id: message.id, buffers: [] } });
+          });
+        }
+        terminate() {}
+      }
+      const { runner, warnings } = await clientHarness(false, { createSDFWorkerQueue: (bytes, _factory, done) => createSDFWorkerQueue(bytes, () => new Worker(), done), executeSDFJob: () => { built++; return []; } });
+      try {
+        room.none = none;
+        const first = await runner.run(job(false), 'shape').then(() => 'done', failure => `${failure.message} [out of memory: ${outOfMemory(failure)}]`);
+        room.none = false;
+        const second = await runner.run(job(false), 'shape').then(() => 'done', failure => failure.message);
+        seen[name] = { first, 'then, with room': second, workers: created, 'jobs done on the page': built, 'said to be without workers': warnings.length };
+      } finally { room.none = false; runner.dispose(); }
+    }
+  } finally { WebAssembly.instantiate = instantiate; }
+  const onThePage = { first: 'done', 'then, with room': 'done', workers: 1, 'jobs done on the page': 2, 'said to be without workers': 1 };
+  assert.deepEqual(seen, {
+    'no room for its module': { first: `${NO_ROOM} [out of memory: true]`, 'then, with room': 'done', workers: 2, 'jobs done on the page': 0, 'said to be without workers': 0 },
+    'a start that failed in words that speak of memory': onThePage, 'a start that failed otherwise': onThePage,
+    'started, then a request it could not read': { first: `${UNREAD} [out of memory: false]`, 'then, with room': 'done', workers: 2, 'jobs done on the page': 0, 'said to be without workers': 0 },
+  });
+});
+
 test('a mesh job asking for another helper count replaces the helpers before it runs; the same count keeps them', async () => {
   const original = globalThis.self, messages = [];
   const scope = { onmessage: null, postMessage: message => messages.push(message) };
