@@ -538,13 +538,13 @@ test('hollower-panel: Escape while it waits for a Cage that a cutter it would hi
 // Out of memory, and stops of the worker's module (src/worker-stop.ts), in the panels. When Mesh Master's module ran out
 // of memory as it prepared (where the browser gives it less than the 2 GiB it may have: memory-kit.mjs), it said "Mesh
 // Master cannot take this: unreachable" above advice that does not fit (Repair Mesh, Convert to SDF). The owner's answer
-// of 14 December: the page's own sentence. Each panel says it alone wherever it runs out (preparing; a count or a wall;
-// its check; the work ahead; what it copies or hands out on the page), but for one small line beneath it in the
-// Hollower, where a wall did not fit and is still there to move (THICKER, below). A stop of the worker's module ends
-// the opening, since what the worker held is gone with it (in plain words when it is not for want of memory, its cause
-// kept: "Mesh Master stopped unexpectedly (unreachable) · Close it and open it again"); a buffer the worker could not
-// make leaves the opening going. The Hollower checks and cleans as Mesh Master does, so it says the same; after a stop
-// its Bake SDF still bakes, as it needs nothing of the worker.
+// of 14 December: the page's own sentence. Each panel says it alone wherever it runs out (its worker starting, at the
+// end of this file; preparing; a count or a wall; its check; the work ahead; what it copies or hands out on the page),
+// but for one small line beneath it in the Hollower, where a wall did not fit and is still there to move (THICKER,
+// below). A stop of the worker's module ends the opening, since what the worker held is gone with it (in plain words
+// when it is not for want of memory, its cause kept: "Mesh Master stopped unexpectedly (unreachable) · Close it and
+// open it again"); a buffer the worker could not make leaves the opening going. The Hollower checks and cleans as Mesh
+// Master does, so it says the same; after a stop its Bake SDF still bakes, as it needs nothing of the worker.
 // (Wrong cures run against these as first written, each in a scratch copy: the panels saying the sentence after their
 // old words ("Mesh Master stopped: Not enough memory…"), which fails all but the stops not for want of memory and the
 // file Mesh Master makes; going on asking a worker whose module stopped, which fails the stops; and ending the opening
@@ -597,10 +597,11 @@ const fileTooLarge = () => { throw new RangeError('Array buffer allocation faile
 
 // The panel on the selection, its worker a stand-in that answers as the real one does, except as `instead` says: for
 // each type of request named there, the answer to the first one, or a list of answers in turn (none in a place: as the
-// real one). `host`: the page, where it differs (`stl`: how Export STL's file is made). `look`: what the panel shows,
-// its line, whether its controls show, and which of its buttons can be pressed; `asked`: how many requests its workers
-// had; `press(name, value, type)`: one of its fields given a value, and the event sent.
-async function panelOn(p, page, instead, { stl = trianglesSTL, ...host } = {}) {
+// real one). `host`: the page, where it differs (`stl`: how Export STL's file is made; `worker`: the real worker of
+// that name on this thread, in place of the stand-in). `look`: what the panel shows, its line, whether its controls
+// show, and which of its buttons can be pressed; `asked`: how many requests its stand-in workers had; `press(name,
+// value, type)`: one of its fields given a value, and the event sent.
+async function panelOn(p, page, instead, { stl = trianglesSTL, worker, ...host } = {}) {
   const own = stopsIn[p.name], workers = [];
   const planned = Object.fromEntries(Object.entries(instead).map(([type, answers]) => [type, [answers].flat()]));
   class Answering {
@@ -615,7 +616,7 @@ async function panelOn(p, page, instead, { stl = trianglesSTL, ...host } = {}) {
     }
     terminate() { this.terminated = true; }
   }
-  const { module: client } = await loadClient(p.client.name, p.client.worker, Answering);
+  const { module: client } = await loadClient(p.client.name, p.client.worker, worker ? onThisThread(worker) : Answering);
   const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL: stl, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
   const panel = code[p.create]({
     module, collect: async () => ({ positions: selection.slice(), label: 'Box' }), hold: () => true, release() {},
@@ -810,13 +811,20 @@ test('mesh-master-panel: a stop of its worker\'s module after the count shown pa
   assert.deepEqual(seen, ['the same count again', 'away and back'].map(scene => ({ scene, before: [true, true], line: `fail: ${SAID}`, controls: false, bake: false, export: false })));
 });
 
-// The real worker of src/<name>.ts, on this thread, as a panel's client starts it (a fresh copy each time).
+// The real worker of src/<name>.ts, on this thread, as a panel's client starts it (a fresh copy each time). A failure
+// that comes out of it uncaught reaches the client as the browser sends it: an error on the worker, its message the
+// failure's kind and words after "Uncaught ".
 const onThisThread = name => class {
   constructor() {
     this.terminated = false;
     this.scope = workerOnThisThread(name, data => setTimeout(() => { if (!this.terminated) this.onmessage({ data }); }));
   }
-  postMessage(data) { void this.scope.then(scope => setTimeout(() => { if (!this.terminated) scope.onmessage({ data }); })); }
+  postMessage(data) {
+    void this.scope.then(scope => setTimeout(() => {
+      if (this.terminated) return;
+      try { scope.onmessage({ data }); } catch (error) { this.onerror?.({ message: `Uncaught ${error.name}: ${error.message}`, preventDefault() {} }); }
+    }));
+  }
   terminate() { this.terminated = true; }
 };
 
@@ -921,4 +929,50 @@ test('hollower-panel: a wall refused for want of memory, on its real worker: wha
     assert.deepEqual({ first, thicker: { made: thicker.line.startsWith('pass: Wall at least 16 mm, '), controls: thicker.controls } },
       { first: { line: `fail: ${SAID}${THICKER}`, beneath: [`SMALL: ${THICKER}`], controls: true }, thicker: { made: true, controls: true } }, thicker.line);
   } finally { setGeometryCore(kept); page.restore(); }
+});
+
+// The browser without room for a worker's module itself, as the worker starts (the worker's side, and how it was seen
+// in the browser, are in out-of-memory.test.mjs). Mesh Master read "Mesh Master stopped: Uncaught RangeError:
+// WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance", and the Hollower the same after
+// "The Hollower stopped: ". Now each says the page's sentence alone. The opening ends there as it did, with no count
+// or wall and nothing to bake or export; closed and opened again once there is room, the panel starts another worker,
+// and prepares as ever. A worker that cannot start for any other reason is told as before, in the browser's words for
+// it: here a module that is not one.
+// Through the real worker, client and panel. The refusal is a stand-in, in the browser's words, for that one module.
+// (The wrong cures run against these two and the workers' own are listed in out-of-memory.test.mjs.)
+for (const p of panels) test(`${p.name}: the browser without room for its worker's module as it starts: the sentence alone, and with room again the next opening prepares; a worker that cannot start for another reason is told as before`, async () => {
+  const page = installPanelPage(), { getGeometryCore, setGeometryCore } = await load('geometry-core'), kept = getGeometryCore(), seen = {};
+  const Instance = WebAssembly.Instance, refused = moduleWithCeiling(64), master = p.name === 'mesh-master-panel';
+  let room = false;
+  WebAssembly.Instance = function (module, ...rest) {
+    if (module === refused && !room) throw new RangeError('WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance');
+    return new Instance(module, ...rest);
+  };
+  try {
+    // (What the engine says of a module that is not one, as it reaches the page.)
+    let notOne;
+    try { new Instance({}); } catch (error) { notOne = `Uncaught ${error.name}: ${error.message}`; }
+    assert.match(String(notOne), /^Uncaught TypeError: /);
+    for (const [when, module] of [['no room for its module', refused], ['not a module', {}]]) {
+      const { panel, look } = await panelOn(p, page, {}, { worker: master ? 'mesh-master-worker' : 'hollower-worker', module, collect: async () => ({ positions: ball(10, 25), label: 'Ball' }) });
+      const opened = async () => {
+        // (No module registered, as in a worker that has just started: on this thread the worker shares the test's.)
+        setGeometryCore(undefined);
+        // (The opening ends once its worker has failed, or answered: ten seconds for it at the most.)
+        let timer;
+        await Promise.race([panel.open(), new Promise(resolve => { timer = setTimeout(resolve, 10_000); })]);
+        clearTimeout(timer);
+        for (let n = 0; n < 400 && look().line.startsWith('busy: '); n++) await settle();
+        const shown = look();
+        panel.close();
+        return shown;
+      };
+      seen[when] = await opened();
+      // (Prepared: its count, or its wall, is there to move.)
+      if (module === refused) { room = true; seen['with room again'] = { prepared: (await opened()).controls }; room = false; }
+    }
+    const none = Object.fromEntries(Object.keys(stopsIn[p.name].buttons).map(name => [name, false]));
+    assert.deepEqual(seen, { 'no room for its module': { line: `fail: ${SAID}`, controls: false, ...none }, 'with room again': { prepared: true },
+      'not a module': { line: `fail: ${stopsIn[p.name].said}: ${notOne}`, controls: false, ...none } });
+  } finally { WebAssembly.Instance = Instance; setGeometryCore(kept); page.restore(); }
 });

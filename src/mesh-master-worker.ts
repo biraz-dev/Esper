@@ -2,7 +2,7 @@ import { allocationsRefused, setGeometryCore } from './geometry-core';
 import { type Decimation } from './mesh-master';
 import { prepareAsMeshMaster } from './master-verdict';
 import { printCheck } from './print-check';
-import { refusedSince, stopReply } from './worker-stop';
+import { noRoom, refusedSince, stopReply } from './worker-stop';
 
 // Mesh Master's worker: holds one decimation (every step of it, in its own
 // copy of the Rust module) and answers for the mesh after a step and for
@@ -19,13 +19,24 @@ const scope = self as unknown as {
   postMessage(message: unknown, transfer?: Transferable[]): void;
 };
 let module: WebAssembly.Module | null = null, decimation: Decimation | null = null;
+// The browser's refusal, where it had no room for the module itself as the worker started. Nothing had been asked yet,
+// so there was nobody to answer: it is kept, and told to whatever is asked next as out of memory is everywhere else
+// (below). Left to go out of the worker, it reached the panel in the browser's words for it: "Mesh Master stopped:
+// Uncaught RangeError: WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance".
+let unmade: unknown = null;
 // A fresh copy of the module: at the start, and after a stop (worker-stop.ts).
 const fresh = () => new WebAssembly.Instance(module!).exports;
 scope.onmessage = event => {
   const request = event.data;
-  if (request.type === 'init') { module = request.module; setGeometryCore(fresh(), fresh); return; }
+  if (request.type === 'init') {
+    module = request.module;
+    // (Only the browser without room is kept: anything else that stops the start goes out of the worker, as before.)
+    try { setGeometryCore(fresh(), fresh); } catch (error) { if (!noRoom(error)) throw error; unmade = error; }
+    return;
+  }
   const { id } = request, refused = allocationsRefused();
   try {
+    if (unmade) throw unmade;
     if (request.type === 'prepare') {
       decimation?.release(); decimation = null;
       // (Taken as Export STL judges the sliced solids it writes: master-verdict.ts.)
