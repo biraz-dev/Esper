@@ -340,8 +340,9 @@ export function createMainTools(deps: ToolsDeps) {
         && withDescendants([shared], objects).every(mesh => !lineCutModels().includes(mesh) || affected.includes(mesh) || !reached(mesh));
       // (Where the cutter goes into the group they share, nothing moves.)
       const unbent = reuse || !kept ? [] : kept.left;
-      const bendsLost = unbent.length ? ` · ${unbent.map(({ bend, lost }) => `${names(lost)} ${lost.length > 1 ? 'are' : 'is'} no longer bent by ${bend.name}`).join(' · ')}`
-        + ` · ${keysFor('undo')[0] ?? 'Undo'} puts ${unbent.length > 1 || unbent[0].lost.length > 1 ? 'them' : 'it'} back` : '';
+      // (Said right after the tool's name, before its standing words: the status bar cuts a long line short.)
+      const bendsLost = unbent.length ? `${unbent.map(({ bend, lost }) => `${names(lost)} ${lost.length > 1 ? 'are' : 'is'} no longer bent by ${bend.name}`).join(' · ')}`
+        + ` · ${keysFor('undo')[0] ?? 'Undo'} puts ${unbent.length > 1 || unbent[0].lost.length > 1 ? 'them' : 'it'} back · ` : '';
       // A cut the selection limits must not cut a shape not selected that
       // comes in with a group taken whole (`seen`). Nor may any cut reach a
       // shape that is not on show (hidden, or isolated out of view) where its
@@ -508,12 +509,12 @@ export function createMainTools(deps: ToolsDeps) {
         piece.name = named(`${parent.name} · ${cut.shape === 'line' ? 'other side' : 'inside'}`); twin.name = named(`${mesh.name} · keeps`);
         selection.select(piece); updateObjectCount();
         modifiers.update(); commitEdit();
-        report(`Slice · ${parent.name} is two pieces now: ${piece.name} is selected, W moves it away · Each keeps its own cutter (Scene list) · Undo joins them again${bendsLost}`);
+        report(`Slice · ${bendsLost}${parent.name} is two pieces now: ${piece.name} is selected, W moves it away · Each keeps its own cutter (Scene list) · Undo joins them again`);
         again(); return;
       }
       selection.select(keepSelected.length ? keepSelected : target); updateObjectCount();
       modifiers.update(); commitEdit();
-      report(`${name} · Cutter added ${roots.length === 1 ? `beneath ${parent.name}` : reuse ? `to ${parent.name}, with the cut solids` : `to ${parent.name}, a new group holding the cut solids`} · It cuts only there · Select it in the Scene list to move it; its eye turns the cut off${bendsLost}`);
+      report(`${name} · ${bendsLost}Cutter added ${roots.length === 1 ? `beneath ${parent.name}` : reuse ? `to ${parent.name}, with the cut solids` : `to ${parent.name}, a new group holding the cut solids`} · It cuts only there · Select it in the Scene list to move it; its eye turns the cut off`);
       again();
     },
   }));

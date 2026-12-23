@@ -208,8 +208,25 @@ test('B: a Field that names a cut shape and a cutter beside it stays where it is
     tools.circle(tools.pixel(0, 0), 45);
     assert.equal(differing(bentForm(objects, aboutD, [a, b]), before), 0, `${cutting}: samples about D where the form is not what it was`);
     assert.deepEqual([a, b, bite, bend].map(object => holder(object, objects)), ['Group', 'Group', 'the scene', 'the scene'], cutting);
-    assert.ok(tools.reports.at(-1).endsWith(' · A is no longer bent by Field 1 · Ctrl+Z puts it back'), `${cutting}: ${tools.reports.at(-1)}`);
+    // (Said right after the tool's name: the status bar cuts a line short where the window ends, at about 200 letters
+    // in a window 1,280 px wide, and this line's standing words are 159 letters long. Said last, as they were, the
+    // words ended at letter 214; now they end at letter 65.)
+    assert.equal(tools.reports.at(-1), 'Circle cut · A is no longer bent by Field 1 · Ctrl+Z puts it back · Cutter added to Group, a new group holding the cut solids'
+      + ' · It cuts only there · Select it in the Scene list to move it; its eye turns the cut off', cutting);
   }
+});
+
+test('B: a Slice says a bend lost right after its name too, before its standing words', () => {
+  // (Wrong cures this and the test above catch, each tried: the words moved in the cut tools' line and not in the
+  // Slice's; the words said first and once more at the end.)
+  const a = sphere(-.7, 'A', .5), b = sphere(.7, 'B', .5), ball = sphere(0, 'Bite', .35);
+  ball.position.y = -1.6; ball.userData.sdf = { ...ball.userData.sdf, operation: 'subtract', blend: 0 };
+  const bend = field([a, ball]), objects = [a, b, ball, bend], tools = page(objects, { slice: true });
+  tools.selection.select([a, b]);
+  tools.cut(tools.pixel(-4, .05), tools.pixel(4, .05));
+  assert.deepEqual([a, b, ball, bend].map(object => holder(object, objects)), ['Group', 'Group', 'the scene', 'the scene']);
+  assert.equal(tools.reports.at(-1), 'Slice · A is no longer bent by Field 1 · Ctrl+Z puts it back · Group is two pieces now: Group · other side is selected, W moves it away'
+    + ' · Each keeps its own cutter (Scene list) · Undo joins them again');
 });
 
 test('B: a Field or Lattice that names its own group and a cut shape stays in that group: all else there keeps its bend, and so do the cut shapes', () => {
@@ -254,7 +271,7 @@ test('B: a Field that would bring in a shape the cut does not reach stays where 
     assert.deepEqual([a, b, c, e, first, second].map(object => holder(object, objects)), cutting
       ? ['Group', 'Group', 'the scene', 'the scene', 'the scene', 'the scene'] : Array(6).fill('Group'), `cutter: ${cutting}`);
     assert.deepEqual(bends(), ['Field 1', 'Field 2'], `cutter: ${cutting}: C keeps both its bends`);
-    const lost = / · ([^·]*) · Ctrl\+Z puts (it|them) back$/.exec(tools.reports.at(-1))?.[1] ?? 'nothing';
+    const lost = /^Circle cut · ([^·]*) · Ctrl\+Z puts (it|them) back · Cutter added /.exec(tools.reports.at(-1))?.[1] ?? 'nothing';
     assert.equal(lost, cutting ? 'A is no longer bent by Field 1' : 'nothing', `cutter: ${cutting}: bends lost (the footer said: ${tools.reports.at(-1)})`);
   }
 });

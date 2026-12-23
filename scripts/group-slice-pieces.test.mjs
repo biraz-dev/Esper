@@ -189,6 +189,6 @@ test('a cut across two balls: a Field that would bring one piece of a Slice into
     assert.deepEqual([ball, ball2, bend, pot, other].map(object => holderOf(object, objects)), ['Group', 'Group', 'the scene', 'the scene', 'the scene'], drawn);
     assert.ok(apart(pot, other, objects), `${drawn}: the pieces, neither cut, are kept apart still`);
     assert.equal(differing(before, formAt(objects, aboutCut, { leftOut: [ball] })), 0, `${drawn}: samples about the Slice's cut where the form, the ball aside, is not what it was`);
-    assert.match(cuts.reports.at(-1), /^Line cut · Cutter added to Group, a new group holding the cut solids · .* · Ball is no longer bent by Field 1 · Ctrl\+Z puts it back$/, drawn);
+    assert.match(cuts.reports.at(-1), /^Line cut · Ball is no longer bent by Field 1 · Ctrl\+Z puts it back · Cutter added to Group, a new group holding the cut solids · /, drawn);
   }
 });
