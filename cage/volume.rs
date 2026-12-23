@@ -79,7 +79,7 @@ struct Triangle {
     n: V,
     owner: usize,
     // The facet's normal summed in float64: the slope a column's crossing height is read from. Its
-    // upright part is nothing where float64 cannot read that slope surely (Triangle::new).
+    // upright part is set to nothing where, summed from the first corner, it is all but nothing.
     scan_normal: [f64; 3],
     // Which way the facet faces, seen from above (turn, so its sign is exact): more than nothing
     // where it faces up, less where it faces down, nothing where it stands upright. Summed in
@@ -103,13 +103,13 @@ impl Triangle {
             u[0] * v[1] - u[1] * v[0],
         ];
         let facing = turn([p[0][0], p[0][1]], [p[1][0], p[1][1]], [p[2][0], p[2][1]]);
-        // Float64 reads the facet's slope only where its upright part, summed as turn() first sums
-        // the facing, is more than 2^20 times the margin turn() needs to trust that sum's sign.
-        // Nearer nothing the facet stands all but upright, its corners on a line, seen from above,
-        // to within far less than a float32 step, and the slope can face the other way; a height
-        // read from it was out by up to a quarter of the facet's height just past turn()'s margin,
-        // and by up to 3e-4 of it past 2^10 times that margin (the column test below). There the
-        // part is set to nothing, and crossing() weighs the facet's corners instead.
+        // The slope is kept only where its upright part, summed from the first corner as turn()
+        // first sums the facing, is more than 2^20 times the margin turn() needs to trust that
+        // sum's sign. Nearer nothing the slope can face the other way: a height read from it was
+        // out by up to a quarter of the facet's height just past turn()'s margin, and by up to
+        // 3e-4 of it past 2^10 times that margin (the column test below). There the part is set
+        // to nothing, and crossing() weighs the facet's corners instead. Left as it is: a needle
+        // whose first corner is at its short end lies past this band (no census build has one).
         if scan_normal[2].abs() <= 2f64.powi(-30) * ((u[0] * v[1]).abs() + (u[1] * v[0]).abs()) {
             scan_normal[2] = 0.;
         }
@@ -221,8 +221,8 @@ impl Triangle {
             }
         }
         // The height from the float64 normal, kept within the facet's own heights (with max and
-        // min: clamp would panic on a facet whose heights are not numbers). Where float64 cannot
-        // read the facet's slope surely (Triangle::new), the corners' heights instead, each
+        // min: clamp would panic on a facet whose heights are not numbers). Where Triangle::new
+        // set the normal's upright part to nothing, the corners' heights instead, each
         // weighed by the turn from the other two corners to the column: where the column meets
         // the facet, to a rounding. So a column along an edge that two such facets share meets
         // both at one height, and their steps cancel. Each turn is its exact parts added up:
@@ -2231,7 +2231,7 @@ mod seed_tests {
     // from 2^-30 to 2^-90 off it, crossed up the axis and the poles and a float32 step to either
     // side: a facet from a pole to that pair stands all but upright, and its facing summed in
     // float64 comes to nothing, or near it, where turn() finds which way it faces. Then such
-    // fans with the pair on the diagonal, crossed up the diagonal a grid's step (1/32) apart: a
+    // fans with the pair on the diagonal, crossed up it 1/32 apart in x and y (half a step): a
     // column there runs along the edge that two of those facets share, one from each pole, and
     // must meet both at one height. Then facets from a far corner to two near the axis, from
     // 2^-56 to 2^-49 out (the shape of the one the final review met): the first 500 whose facing
