@@ -6,7 +6,7 @@ import { describePrintReport } from './print-check';
 import { trianglesSTL } from './stl';
 import { boxHoldsPage } from './box-presses';
 import { panelRefused } from './panel-refusal';
-import { moduleStopped, OUT_OF_MEMORY, outOfMemory, stoppedUnexpectedly } from './worker-stop';
+import { moduleStopped, noRoomInWorker, OUT_OF_MEMORY, outOfMemory, stoppedUnexpectedly } from './worker-stop';
 
 // The Hollower's panel. It takes what Export STL would write for the
 // selection, samples its distance once in its worker, and shows the inner
@@ -160,15 +160,16 @@ export function createHollowerPanel(host: HollowerHost) {
   // alone but for `helps`. After a stop of its module the worker holds nothing: the wall and simplicity go, and the
   // panel says why until it is closed (the next opening starts afresh); not for want of memory, in plain words, the
   // cause kept.
-  // `helps`: a small line for beneath the sentence, said only where memory ran out and the module is whole, so that
-  // the wall it speaks of is still there to move.
+  // `helps`: a small line for beneath the sentence, said only where memory ran out and the module is whole (it did
+  // not stop, and its worker is not gone for want of room in the browser), so that the wall it speaks of is still
+  // there to move.
   function failed(failure: unknown, helps = '') {
     const s = session;
     if (!s || s.stopped || (failure as Error)?.name === 'AbortError') return;
     const stopped = moduleStopped(failure), memory = outOfMemory(failure);
     setReport('fail', memory ? OUT_OF_MEMORY
       : stopped ? stoppedUnexpectedly('The Hollower stopped', failure) : `The Hollower stopped: ${(failure as Error).message}`,
-      memory && !stopped ? helps : '');
+      memory && !stopped && !noRoomInWorker(failure) ? helps : '');
     if (stopped) { s.stopped = true; controls.hidden = true; syncButtons(); }
   }
   function paint(surface: HollowInner) {

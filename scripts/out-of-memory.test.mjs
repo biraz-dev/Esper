@@ -23,10 +23,10 @@ import { ball, fillMemory, moduleWithCeiling, workerOnThisThread } from './memor
 // - A trap that is not for want of memory is told in its own words, as before, and leaves a fresh module too.
 // The modules here are the page's own code with less room (memory-kit.mjs): a lower ceiling, or their memory used up
 // just as a call begins, and what stops them is their own code finding no more (that call's own allocation refused,
-// not only the blocks taken to use the memory up). Nine tests stand in for what cannot be made to happen so: a slip in
+// not only the blocks taken to use the memory up). Seven tests stand in for what cannot be made to happen so: a slip in
 // the module's code (Mesh Master's making a count, the Hollower's as it prepares), the browser refusing the worker a
 // copy, Mesh Master's code ready for a refused allocation, the mesher's largest size, code that calls itself too deep,
-// and the browser refusing a module its memory (a fresh one after a stop; each worker's own as it starts).
+// and the browser refusing a fresh module its memory.
 // Wrong cures run against these, each in a scratch copy, and the tests that failed (counted in their order here): a
 // worker that renews its module but answers in the trap's own words (1, 2, 3, 5, 7, 8); one that says the sentence but
 // goes on with the stopped module (1, 2, 3, 6, 7, 8); one that calls every trap out of memory (6); one that renews after
@@ -44,16 +44,6 @@ import { ball, fillMemory, moduleWithCeiling, workerOnThisThread } from './memor
 // the stopped module (14); one that takes any RangeError for the browser out of room (15); and one that makes the fresh
 // copy with no guard, so that where the browser has no room for it nothing is answered (16). And one more beside the
 // last: a worker that says what it held is gone only where a fresh copy was made (16).
-// For the browser without room for the module as a worker starts (17 Mesh Master's, 18 the Hollower's; with them the
-// panels' two tests of it, the last two of worker-clients.test.mjs), ten wrong cures: a worker that keeps whatever
-// stops its start (all four tests), or tells whatever stops it as out of memory (all four); one that keeps any
-// RangeError (17, 18); one that tells the refusal it kept in the browser's words (all four), once only (17, 18), only
-// when asked to prepare (17, 18), or as a stop of a module there never was (17, 18); one that catches the refusal and
-// keeps nothing, so that the Hollower takes the missing module for a fault of the form (all four); and the cure in one
-// worker alone (the other's test, and its panel's). The review's other cure, a client that takes a worker's failure
-// for out of memory by its words, leaves the workers as they were and fails 17 and 18, which hold the worker's side;
-// done wrongly, a client telling any failure of its worker as out of memory, it fails the panels' two and the
-// clients' own two of a worker that fails.
 
 const SAID = 'Not enough memory for mesh processing. Lower output detail.';
 const { getGeometryCore, setGeometryCore } = await load('geometry-core');
@@ -375,53 +365,5 @@ test('Mesh Master out of memory making a count, the browser without room even fo
     const again = asked({ id: 153, type: 'mesh', step: prepared.base });
     assert.deepEqual({ said: told(reply), stopped: reply.stopped === true, refusedItself: stopped.refusedItself(), again: told(again) },
       { said: SAID, stopped: true, refusedItself: true, again: 'Mesh Master holds no mesh.' });
-  } finally { setGeometryCore(kept); }
-});
-
-// The browser without room for a worker's module itself, as the worker starts. Seen in the test browser on 23 December
-// (the second review): with 117 memories of the module's own ceiling made on the page first, the browser refused the
-// worker's new instance its memory. The worker made its module before anything was asked of it, outside its answers,
-// so the refusal went out of the worker as it was, and the panel said the browser's words for it: "Mesh Master
-// stopped: Uncaught RangeError: WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance"
-// (the Hollower likewise). Now the worker keeps the refusal and tells it to whatever is asked next, by the rule that
-// tells out of memory everywhere else: the page's sentence. No module stopped (there is none), so the answer does not
-// say that what the worker held is gone. Anything else that stops the start still goes out of the worker, and reaches
-// the panel as before: here a module that is not one (the engine's own TypeError, no stand-in), and a RangeError that
-// is not for want of memory.
-// (The refusal is a stand-in, in the browser's words: to bring it about takes a hundred memories or more, and how many
-// is the engine's own business.)
-const NO_ROOM_FOR_A_MODULE = 'WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance';
-// A worker started (its `init`) on `module`, where making an instance of anything throws `failure`, if one is given:
-// what came out of the worker.
-function startedOn(worker, module, failure) {
-  const Instance = WebAssembly.Instance;
-  if (failure) WebAssembly.Instance = function () { throw failure; };
-  try { worker({ type: 'init', module }); return 'nothing'; }
-  catch (error) { return `${error.name}: ${error.message}`; }
-  finally { WebAssembly.Instance = Instance; }
-}
-// What each is asked: to prepare, as its panel asks first; then something else (a count, a wall).
-for (const [name, start, prepare, more] of [
-  ['Mesh Master', masterWorker, () => ({ type: 'prepare', positions: ball(20), minAngle: 10 }), { type: 'mesh', step: 0 }],
-  ['The Hollower', hollowerWorker, () => ({ type: 'prepare', positions: ball(20, 25), samples: 20_000 }), { type: 'inner', thickness: 2.5, radius: 0, coarse: false }],
-]) test(`${name} where the browser has no room for its module as its worker starts: the page's sentence to whatever is asked next, and nothing out of the worker; anything else that stops the start goes out of the worker as before`, async () => {
-  try {
-    const module = moduleWithCeiling(64), answer = reply => reply ? told(reply) : 'no answer';
-    const worker = await start();
-    // (No module registered, as in a worker that has just started.)
-    setGeometryCore(undefined);
-    const out = startedOn(worker, module, new RangeError(NO_ROOM_FOR_A_MODULE));
-    const reply = worker({ id: 161, ...prepare() }), then = worker({ id: 162, ...more });
-    // The others, each on a worker of its own (a worker starts once). What the engine says of a module that is not one:
-    let notOne;
-    try { new WebAssembly.Instance({}); } catch (error) { notOne = `${error.name}: ${error.message}`; }
-    assert.match(String(notOne), /^TypeError: /);
-    const others = {
-      'not a module': startedOn(await start(), {}),
-      'a RangeError that is not for want of memory': startedOn(await start(), module, new RangeError('Maximum call stack size exceeded')),
-    };
-    assert.deepEqual({ out, said: answer(reply), then: answer(then), stopped: reply?.stopped === true || then?.stopped === true, others },
-      { out: 'nothing', said: SAID, then: SAID, stopped: false,
-        others: { 'not a module': notOne, 'a RangeError that is not for want of memory': 'RangeError: Maximum call stack size exceeded' } });
   } finally { setGeometryCore(kept); }
 });
