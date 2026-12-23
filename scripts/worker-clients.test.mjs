@@ -290,7 +290,7 @@ function installPanelPage() {
   return page;
 }
 const { describePrintReport } = await load('print-check'), { trianglesSTL } = await load('stl'), { panelRefused, panelRefusal } = await load('panel-refusal');
-const { setCageGridMaker, clearCageGrids } = await load('cage-volumes'), { cageForm } = await load('cage-forms'), { newCageMesh } = await load('cage-record');
+const { setCageGridMaker, clearCageGrids, cagesSettled } = await load('cage-volumes'), { cageForm } = await load('cage-forms'), { newCageMesh } = await load('cage-record');
 const { applyObjectVisibility } = await load('object-visibility');
 const panels = [
   {
@@ -689,6 +689,52 @@ for (const p of panels) {
       const none = Object.fromEntries(Object.keys(stopsIn[p.name].buttons).map(name => [name, false]));
       assert.deepEqual(seen, hosts.map(() => ({ line: `fail: ${SAID}`, controls: false, ...none })));
     } finally { page.restore(); }
+  });
+
+  // The same as it opens through the page's own host (main-bake.ts collectExport, as bake-kit.mjs runs it), with a
+  // Cage left out. Since stage 1c the host says the Cages left out after whatever stopped the meshing ("Mesh Master
+  // stopped: There are no objects to export. · Cage 1 was left out: its form could not be made (…)"), in a failure of
+  // its own made around the first. One for want of memory went the same way, and the panel no longer knew it: it said
+  // "Mesh Master stopped: Array buffer allocation failed · Cage 1 was left out: …", and the page's sentence after its
+  // old words again, "Mesh Master stopped: Not enough memory for mesh processing. Lower output detail. · Cage 1 was
+  // left out: …". Now the host hands a failure for want of memory on as it is, and the panel says the sentence alone
+  // (the Cage left out is said beside what is meshed, once the selection fits); any other stop still names it.
+  // The scene: Ball, and beside it Cage 1, whose form could not be made, both selected. The meshing fails as the
+  // browser does with no room for the file, and as the page's own code does out of memory; and with Cage 1 alone
+  // selected there is nothing to mesh.
+  // (Wrong cures run against this, each in a scratch copy, and each failing it for both panels: the host handing on
+  // only a failure that says the sentence, which leaves the browser's own lack of room said as before; only the
+  // browser's own, which leaves the sentence after the old words; every stop as it is, which loses the Cage after
+  // any other stop, and fails scripts/cage-drawn-words.test.mjs too; and the host as it was, the panel taking a
+  // failure that begins with the sentence for out of memory, which leaves the browser's own said as before.)
+  test(`${p.name}: out of memory as it opens with a Cage left out: the sentence alone; any other stop still names the Cage`, async () => {
+    const page = installPanelPage(), seen = {};
+    clearCageGrids(); setCageGridMaker({ build: () => Promise.reject(new Error('This cell would fold over.')) });
+    try {
+      const ball = sphere(0, 'Ball', 1.25), objects = [ball];
+      enlarged(objects, 40);
+      const cage = newCageMesh(cageForm('box'), new THREE.MeshMatcapMaterial(), 'white');
+      cage.userData.parentId = null; cage.name = 'Cage 1'; cage.position.x = 150; cage.updateMatrixWorld();
+      objects.push(cage); applyObjectVisibility(objects);
+      await cagesSettled([cage]);
+      const openings = [
+        ['no room in the browser', [ball, cage], fileTooLarge],
+        ['out of memory on the page', [ball, cage], () => { throw new Error(SAID); }],
+        ['nothing to mesh', [cage]],
+      ];
+      for (const [name, chosen, meshed] of openings) {
+        const host = bakery(objects, meshed && { selectionSTL: async () => meshed() }).panels(chosen)[master ? 'meshMaster' : 'hollower'];
+        const { panel, look } = await panelOn(p, page, {}, host);
+        // (The opening ends once its meshing has failed: ten seconds for it at the most.)
+        let timer;
+        await Promise.race([panel.open(), new Promise(resolve => { timer = setTimeout(resolve, 10_000); })]);
+        clearTimeout(timer);
+        seen[name] = look().line;
+        panel.close();
+      }
+      assert.deepEqual(seen, { 'no room in the browser': `fail: ${SAID}`, 'out of memory on the page': `fail: ${SAID}`,
+        'nothing to mesh': `fail: ${said}: There are no objects to export. · Cage 1 was left out: its form could not be made (This cell would fold over.)` });
+    } finally { setCageGridMaker(undefined); clearCageGrids(); page.restore(); }
   });
 }
 

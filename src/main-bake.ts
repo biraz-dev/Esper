@@ -18,6 +18,7 @@ import { isCage, isGridShape } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
 import { exportCages, exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
 import { panelRefusal, panelRefused } from './panel-refusal';
+import { outOfMemory } from './worker-stop';
 import { setWireDisplay } from './wire-display';
 import { isSDF, normalizeSDF, sdfCutReach, sdfOperationCode, volumeAsk, type SDFMeshing } from './sdf';
 import { scopedModifiers } from './sdf-deformation';
@@ -428,9 +429,11 @@ export function createBake(deps: BakeDeps) {
     return leftOut ? { ...collected, note: collected.note ? `${collected.note}. ${leftOut}` : leftOut } : collected;
   }
   // `error`, what stopped a panel's form being collected, with `leftOut` said after it (collectExport); a refusal worded
-  // for the panel, and a stop by Escape or the panel's closing, as they are.
+  // for the panel, and a stop by Escape or the panel's closing, as they are. So is a failure for want of memory: the
+  // panel says the page's own sentence for it, alone (worker-stop.ts), and with the Cages left out said after it here
+  // the panel no longer knew it ("Mesh Master stopped: Array buffer allocation failed · Cage 1 was left out: …").
   const stoppedWith = (error: unknown, leftOut: string) => !leftOut || !(error instanceof Error) || error.name === 'AbortError' || panelRefused(error)
-    ? error : new Error(`${error.message} · ${leftOut}`, { cause: error });
+    || outOfMemory(error) ? error : new Error(`${error.message} · ${leftOut}`, { cause: error });
   // (`waited`: collectExport's wait for Cages' forms, which the panel's closing stops.)
   async function collectForm(hollowing: boolean, waited: (wait: Promise<CageLeftOut[]>) => Promise<CageLeftOut[]>) {
     // (The Hollower's bakes hide its form; Mesh Master's bake hides nothing.)
