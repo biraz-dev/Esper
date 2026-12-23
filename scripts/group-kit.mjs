@@ -72,7 +72,7 @@ export const pageCode = ({ group } = {}) => transpiled([
  * The page around `objects`: `select(list)`, then `group()` (G), `ungroup()` (Alt+G), `parent(children, parent)` (P, or a
  * drop on a row's middle; null: Shift+P, or a drop on the Scene root), `reorder(object, target, before)` (a drop on a
  * row's edge), `remove()` (Delete), `shell()` (Shell), `add(kind)` (Create's Lattice, Field, Symmetry, Radial or Scatter),
- * `stow(form, label)` (Bake SDF hiding what it stands in for) and `stowLost()` (what that said was lost);
+ * `stow(form, label)` (Bake SDF hiding what it stands in for) and `stowSaid()` (what that said of bends lost or gained);
  * `undo()` and `redo()`. `reports`: what the footer said. `code`: the commands' code to run instead of the
  * tree's (the tree before a change, say). After an Undo the scene's objects are new ones: find them again by id.
  */
@@ -100,7 +100,7 @@ export function scenePage(objects, { code = pageCode() } = {}) {
     const shellShapeBounds = mesh => worldBounds(mesh);
     ${code}
     return { selection, selected: () => selected, groupSelection, ungroupSelection, deleteSelection, changeParent, moveRow, shellCommand, addModifier, stowForm,
-      stowLost: () => typeof stowLost === 'string' ? stowLost : '' };`)(...Object.values(dependencies));
+      stowSaid: () => typeof stowBends === 'string' ? stowBends : '' };`)(...Object.values(dependencies));
   const said = () => { if (status.textContent) { reports.push(status.textContent); status.textContent = ''; } };
   return {
     reports, selected: scope.selected,
@@ -112,9 +112,9 @@ export function scenePage(objects, { code = pageCode() } = {}) {
     reorder(object, target, before) { scope.moveRow(object, target, before); said(); },
     shell() { scope.shellCommand(); },
     add(kind) { scope.addModifier(kind); said(); },
-    // Bake SDF's stowing of `form` (one edit), and what it said was lost.
+    // Bake SDF's stowing of `form` (one edit), and what it said of bends lost or gained.
     stow(form, label) { history.begin(); scope.stowForm(form, label); history.commit(); },
-    stowLost: () => scope.stowLost(),
+    stowSaid: () => scope.stowSaid(),
     undo() { history.undo(); },
     redo() { history.redo(); },
   };

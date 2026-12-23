@@ -3,7 +3,7 @@
 // and hands it what it may reach (main-context.ts).
 import * as THREE from 'three';
 import { parentOf, withDescendants, reparent } from './hierarchy';
-import { bendsOf, keepingBends, lostBendsLine } from './sdf-deformation';
+import { bendsOf, changedBendsLine, keepingBends } from './sdf-deformation';
 import { keysFor } from './hotkeys';
 import { createLocatorGeometry, isLocator } from './locator';
 import { isModifier, type LatticeData } from './modifier-objects';
@@ -227,13 +227,13 @@ export function createCreate(deps: CreateDeps) {
       modifiers.update();
       selection.select(mesh);
       commitEdit();
-      const lost = lostBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
+      const bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
       document.querySelector('#status')!.textContent = (kind === 'lattice'
         ? `Lattice${roots.length > 1 ? ' · Grouped with the selection under Lattice group: it bends its siblings' : ''} · Click or Shift-click points · W/E/R transforms selected points · Escape returns to the lattice`
         : kind === 'field' ? 'Field · Assign a transform in Options, then move/rotate/scale its influence sphere'
         : kind === 'radial' ? 'Radial · Children repeat around local Y · Count and radius are in Options'
         : kind === 'scatter' ? 'Scatter · Its children are the pieces · Pick the surface to cover in Options (or parent the Scatter to it)'
-        : 'Symmetry · Children use local +X mirrored across YZ · Delete keeps the children') + (lost ? ` · ${lost}` : '');
+        : 'Symmetry · Children use local +X mirrored across YZ · Delete keeps the children') + (bends ? ` · ${bends}` : '');
     });
   }
   function addCurve(data: CurveData, kind: 'curve' | 'circle' = 'curve') {

@@ -147,14 +147,14 @@ test('Shell over a Cage, and Bake SDF hiding one: a Field beside it that bends i
     if (wrap === 'shell') page.shell(); else page.stow([alone.c], 'Cage 1');
     assert.deepEqual([alone.c, alone.bend, alone.ball].map(object => holderOf(object, alone.objects)), [group, group, 'the scene'], wrap);
     assert.deepEqual(deformers(alone.c, alone.objects).map(object => object.name), ['Field 1'], wrap);
-    assert.equal(wrap === 'shell' ? /no longer bent/.test(page.reports.at(-1)) : page.stowLost() !== '', false, `${wrap}: no bend lost, none said`);
+    assert.equal(wrap === 'shell' ? /no longer bent/.test(page.reports.at(-1)) : page.stowSaid() !== '', false, `${wrap}: no bend lost, none said`);
     const shared = scene(true), second = scenePage(shared.objects);
     assert.deepEqual(await cagesSettled(shared.objects), []);
     second.select([shared.c]);
     if (wrap === 'shell') second.shell(); else second.stow([shared.c], 'Cage 1');
     assert.deepEqual([shared.c, shared.bend, shared.ball].map(object => holderOf(object, shared.objects)), [group, 'the scene', 'the scene'], wrap);
     assert.deepEqual(deformers(shared.ball, shared.objects).map(object => object.name), ['Field 1'], `${wrap}: the ball, not asked for, keeps its bend`);
-    const said = wrap === 'shell' ? second.reports.at(-1) : second.stowLost();
+    const said = wrap === 'shell' ? second.reports.at(-1) : second.stowSaid();
     assert.ok(said.endsWith('Cage 1 is no longer bent by Field 1 · Ctrl+Z puts it back'), `${wrap}: ${said}`);
   }
 });

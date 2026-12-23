@@ -15,7 +15,7 @@ import { exportedSTL, stlTriangles } from './slice-export-kit.mjs';
 const { sdfFormParts } = await load('sdf');
 const { sdfAssemblies, sdfShells, sdfScopeGroups, sdfPiecesApart, sdfScopeReaches, sdfAssemblyReaches } = await load('sdf-scope');
 const { sdfOperationCode, sdfCutReach } = await load('sdf');
-const { scopedModifiers, bendsOf, keepingBends, lostBendsLine } = await load('sdf-deformation');
+const { scopedModifiers, bendsOf, keepingBends, changedBendsLine } = await load('sdf-deformation');
 const { resolveInstanceSources, instanceModels } = await load('instances');
 const { panelRefusal, panelRefused } = await load('panel-refusal');
 const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cageRefused, cageUnmade,
@@ -101,7 +101,7 @@ export function bakery(objects) {
     sdfDisplayOn: () => false, volumeTextures: null, volumeSourcePositions: null, volumeDescriptor: null, volumeAsk: null, work,
     sdf: { meshing: { resolution: 2, decimation: 0 } }, sdfWorker: runner, sdfScopeReaches, sdfAssemblyReaches, sdfOperationCode, sdfCutReach, scopedModifiers,
     // (What stowForm keeps of a Field or Lattice beside what it hides, and the key its footer names: sdf-deformation.ts.)
-    bendsOf, keepingBends, lostBendsLine, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
+    bendsOf, keepingBends, changedBendsLine, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
     resolveInstanceSources, instanceModels, panelRefusal, panelRefused,
     // (The panels' hosts: what they hand on as they are made, and the Hollower's made as it is.)
     module: null, invalidate() {}, activeMatcap: () => null, bakeTriangles() {}, downloadSTL() {}, createHollowerPanel: host => host };

@@ -128,7 +128,7 @@ function shelled(objects) {
     shellShapeBounds: () => null, modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {},
     // (What Shell keeps of a Field or Lattice beside what it hollows, sdf-deformation.ts keepingBends: none of it in a tree
     // from before Shell did so, whose Shell asks for none of these.)
-    bendsOf: deformation.bendsOf, keepingBends: deformation.keepingBends, lostBendsLine: deformation.lostBendsLine, keysFor: () => [] };
+    bendsOf: deformation.bendsOf, keepingBends: deformation.keepingBends, changedBendsLine: deformation.changedBendsLine, keysFor: () => [] };
   const done = new Function(...Object.keys(scope), `${shellJS}\nreturn shellSelection;`)(...Object.values(scope))();
   return done.group ? `grouped ${grouped.map(object => object.name).join(', ')}` : `refused ${done.refused}`;
 }

@@ -46,11 +46,11 @@ test('Bake SDF hides what it stands in for in a group of its own: a Field beside
   page.stow([b], 'Ball');
   assert.deepEqual([b, bend, c].map(object => holderOf(object, objects)), ['Ball · originals', 'Ball · originals', 'the scene']);
   assert.deepEqual(deformers(b, objects).map(object => object.name), ['Field 1'], 'shown again, it is bent as it was');
-  assert.equal(page.stowLost(), '');
+  assert.equal(page.stowSaid(), '');
   b = ball(); c = cube(); bend = field('Field 1', [b, c]); objects = [b, c, bend]; page = scenePage(objects);
   page.stow([b], 'Ball');
   assert.deepEqual([b, bend, c].map(object => holderOf(object, objects)), ['Ball · originals', 'the scene', 'the scene']);
-  assert.equal(page.stowLost(), lost.slice(' · '.length));
+  assert.equal(page.stowSaid(), lost.slice(' · '.length));
 });
 
 // What stands beneath a Field or Lattice goes wherever that one goes. So one that bends the selection alone, and holds
@@ -86,7 +86,7 @@ for (const [command, run, wrapper] of wraps) for (const inGroup of [false, true]
     assert.deepEqual([b, d].map(object => holderOf(object, objects)), [wrapper, wrapper], 'the selection goes as asked');
     assert.equal(above(c, objects), was, 'the cube, not selected, stands where it stood');
     assert.equal(differing(before, alone()), 0, 'samples of the cube alone that changed');
-    const said = command === 'Bake SDF' ? page.stowLost() : page.reports.at(-1);
+    const said = command === 'Bake SDF' ? page.stowSaid() : page.reports.at(-1);
     assert.ok(said.includes(`${pot ? 'Ball is' : 'Ball and Dome are'} no longer bent by Field 1 · Ctrl+Z puts ${pot ? 'it' : 'them'} back`), said);
   });
 }

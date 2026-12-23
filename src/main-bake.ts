@@ -20,7 +20,7 @@ import { exportCages, exportObjects, shellForm, exportSDFSources, onePieceAtATim
 import { panelRefusal, panelRefused } from './panel-refusal';
 import { setWireDisplay } from './wire-display';
 import { isSDF, normalizeSDF, sdfCutReach, sdfOperationCode, volumeAsk, type SDFMeshing } from './sdf';
-import { bendsOf, keepingBends, lostBendsLine, scopedModifiers } from './sdf-deformation';
+import { bendsOf, changedBendsLine, keepingBends, scopedModifiers } from './sdf-deformation';
 import { keysFor } from './hotkeys';
 import { normalizeVolumeSettings, MAX_VOLUME_MEMORY_MB } from './volume-types';
 import { prepareVolumeConversion } from './volume-conversion';
@@ -541,16 +541,17 @@ export function createBake(deps: BakeDeps) {
   const stowedOf = (form: readonly ModelMesh[]) => shellForm([], objects, form);
   // A Field or Lattice beside them that bends nothing else, and holds nothing
   // else, goes in with them, so that shown again they are bent as they were;
-  // one that bends or holds what stays too stays with it, and `stowLost` says
-  // what lost its bend (sdf-deformation.ts keepingBends).
-  let stowLost = '';
+  // one that bends or holds what stays too stays with it, and `stowBends`
+  // says what lost its bend, or came to be bent (sdf-deformation.ts
+  // keepingBends).
+  let stowBends = '';
   function stowForm(form: readonly ModelMesh[], label: string): ModelMesh | null {
     const originals = stowedOf(form);
     if (!originals.length) return null;
     const tops = originals.filter(mesh => !originals.some(other => other !== mesh && withDescendants([other], objects).includes(mesh))), bent = bendsOf(objects);
     const also = keepingBends(tops, objects, false).moving.filter(mesh => !tops.includes(mesh));
     const group = groupUnder([...originals, ...also], `${label} · originals`);
-    stowLost = lostBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
+    stowBends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
     // (Marked so, kept with it: a cut that takes in the group it stands in is not refused for what it holds, which is
     // hidden only as a bake's originals: main-tools.ts.)
     group.userData.bakeOriginals = true;
@@ -673,7 +674,7 @@ export function createBake(deps: BakeDeps) {
       throw error;
     } finally { work.volumeConversionKey = null; job.stop = undefined; }
     beginEdit();
-    const made = stowForm(options.stowing(), subject.label), group = options.stowed ? options.stowed(made) : made, hid = group === made, lost = made ? stowLost : '';
+    const made = stowForm(options.stowing(), subject.label), group = options.stowed ? options.stowed(made) : made, hid = group === made, lost = made ? stowBends : '';
     // An SDF: drawn from its volume, with no edges.
     setWireDisplay(mesh.material, 'off');
     registerObject(mesh, false, `${subject.label} · ${options.suffix}`);
@@ -686,7 +687,8 @@ export function createBake(deps: BakeDeps) {
   // cuts a long line short (about 190 characters fit a laptop's window).
   // `leftOut`: what it says of the Cages it left out, and of those baked as drawn (cagesLeftOut), a warning too, after the
   // fillets', as Export STL says it after the sliced pieces' warnings (it was said last, past what the footer shows).
-  // `lost`: a shape it hid that a Field or Lattice left on show no longer bends (stowForm), said before them all.
+  // `lost`: a shape it hid that a Field or Lattice left on show no longer bends, or one that a Field hidden with it
+  // now bends (stowForm), said before them all.
   function bakeLine({ mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn, coarse, subject, lost }: Baked, leftOut = '') {
     const exact = (value: number) => `${Number(value.toPrecision(3)).toLocaleString(undefined, { maximumSignificantDigits: 3 })} mm`;
     const held = subject.held, cut = `cut${cutters.length === 1 ? 's' : ''} it`;

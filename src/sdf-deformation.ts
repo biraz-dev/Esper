@@ -165,26 +165,32 @@ export function names(list: readonly { name: string }[]): string {
   return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0] ?? '';
 }
 
-/** Each shape and the Fields and Lattices that bend it now: what lostBends compares with, after a change. */
-export function bendsOf(objects: Mesh[]): Map<Mesh, Mesh[]> {
-  return new Map(objects.filter(object => !isModifier(object) && object.userData.kind !== 'null').map(object => [object, deformers(object, objects)]));
+/** What bends each shape now, and the Fields and Lattices there are: what changedBends compares with, after a change. */
+export type Bends = { of: Map<Mesh, Mesh[]>; benders: Set<Mesh> };
+export function bendsOf(objects: Mesh[]): Bends {
+  return { of: new Map(objects.filter(object => !isModifier(object) && object.userData.kind !== 'null').map(object => [object, deformers(object, objects)])),
+    benders: new Set(objects.filter(bender)) };
 }
 
-/** What a footer says of the shapes that a Field or Lattice bent `before` (bendsOf) and bends no longer, and how many
- * such bends there are (0 and '' where none was lost). */
-export function lostBends(before: Map<Mesh, Mesh[]>, objects: Mesh[]): { words: string; count: number } {
-  const lost = new Map<Mesh, Mesh[]>();
-  for (const [shape, was] of before) if (objects.includes(shape)) {
+/** What a footer says of the bends that changed since `before` (bendsOf): the shapes that a Field or Lattice bent and
+ * bends no longer, then those that one bends now and did not before; and how many such bends there are (0 and ''
+ * where none changed). Only of a Field or Lattice that was there before: what a new one bends is what it was made for. */
+export function changedBends(before: Bends, objects: Mesh[]): { words: string; count: number } {
+  const lost = new Map<Mesh, Mesh[]>(), gained = new Map<Mesh, Mesh[]>();
+  const note = (changed: Map<Mesh, Mesh[]>, bend: Mesh, shape: Mesh) => changed.set(bend, [...changed.get(bend) ?? [], shape]);
+  for (const [shape, was] of before.of) if (objects.includes(shape)) {
     const now = deformers(shape, objects);
-    for (const bend of was) if (!now.includes(bend) && objects.includes(bend)) lost.set(bend, [...lost.get(bend) ?? [], shape]);
+    for (const bend of was) if (!now.includes(bend) && objects.includes(bend)) note(lost, bend, shape);
+    for (const bend of now) if (!was.includes(bend) && before.benders.has(bend)) note(gained, bend, shape);
   }
-  return { words: [...lost].map(([bend, shapes]) => `${names(shapes)} ${shapes.length > 1 ? 'are' : 'is'} no longer bent by ${bend.name}`).join(' · '),
-    count: [...lost.values()].reduce((sum, shapes) => sum + shapes.length, 0) };
+  const said = (changed: Map<Mesh, Mesh[]>, how: string) => [...changed].map(([bend, shapes]) => `${names(shapes)} ${shapes.length > 1 ? 'are' : 'is'} ${how} ${bend.name}`);
+  return { words: [...said(lost, 'no longer bent by'), ...said(gained, 'now bent by')].join(' · '),
+    count: [...lost.values(), ...gained.values()].reduce((sum, shapes) => sum + shapes.length, 0) };
 }
 
-/** The footer's words for the bends lost since `before` (bendsOf), with the key that puts them back, or ''. */
-export function lostBendsLine(before: Map<Mesh, Mesh[]>, objects: Mesh[], undo: string): string {
-  const { words, count } = lostBends(before, objects);
+/** The footer's words for the bends lost or gained since `before` (bendsOf), with the key that puts them back, or ''. */
+export function changedBendsLine(before: Bends, objects: Mesh[], undo: string): string {
+  const { words, count } = changedBends(before, objects);
   return count ? `${words} · ${undo} puts ${count > 1 ? 'them' : 'it'} back` : '';
 }
 
