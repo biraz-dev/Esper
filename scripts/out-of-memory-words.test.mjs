@@ -439,3 +439,36 @@ test('a 3MF that the browser has no room to unpack is not told as a damaged file
     'the browser\'s words in another kind of failure': ['worded', `This 3MF cannot be unpacked (Array buffer allocation failed). ${DAMAGED}`, false],
   });
 });
+
+// The writer's verdict on a sliced solid goes on with a fresh copy of the module when the module stops inside it
+// (src/master-verdict.ts), in the middle of the helper's task, and the task goes on. A fresh copy has been refused
+// nothing, so what the module had been refused as the task began no longer compared with it: after an earlier refusal
+// that left the module whole (the count at one), a task whose module was renewed and then ran out of memory (the fresh
+// copy's count at one) answered "unreachable" and nothing of memory. Now the count goes on across a copy renewed so
+// (src/geometry-core.ts allocationsRefused). The helper's own code runs here on the page's module with 16 MiB; the
+// tasks are stand-ins that do what is said of each.
+test('the mesh helper still tells a lack of memory after its module was renewed in the middle of a task, as the writer\'s verdict renews it', async () => {
+  const core = await load('geometry-core'), kept = getGeometryCore(), answers = [], seen = {};
+  const scope = { onmessage: null, postMessage: message => answers.push(message) }, previous = globalThis.self;
+  globalThis.self = scope;
+  try {
+    await injected('mesh-worker', { executeMeshTask: task => task(), setGeometryCore: core.setGeometryCore, allocationsRefused: core.allocationsRefused, ranOutOfMemory: stops.ranOutOfMemory });
+    scope.onmessage({ data: { type: 'init', module: moduleWithCeiling(16) } });
+    // (More than the module may hold: its allocator refuses it, and counts that.)
+    const refusedABuffer = () => { if (core.getGeometryCore().nv_alloc(64 * 1048576)) throw new Error('The module had room after all.'); };
+    const stop = () => { throw new WebAssembly.RuntimeError('unreachable'); };
+    let id = 0;
+    for (const [name, task] of [
+      ['refused a buffer, the module whole', () => { refusedABuffer(); throw new Error('no buffer'); }],
+      ['renewed, then out of memory', () => { core.renewGeometryCore(); refusedABuffer(); stop(); }],
+      ['renewed, then stopped, not for want of memory', () => { core.renewGeometryCore(); stop(); }],
+      ['refused a buffer and renewed, then stopped', () => { refusedABuffer(); core.renewGeometryCore(); stop(); }],
+      ['stopped, not for want of memory', stop],
+    ]) { scope.onmessage({ data: { id: ++id, task } }); seen[name] = told(answers.at(-1)); }
+    assert.deepEqual(seen, {
+      'refused a buffer, the module whole': 'no buffer [memory: true]', 'renewed, then out of memory': 'unreachable [memory: true]',
+      'renewed, then stopped, not for want of memory': 'unreachable [memory: undefined]', 'refused a buffer and renewed, then stopped': 'unreachable [memory: true]',
+      'stopped, not for want of memory': 'unreachable [memory: undefined]',
+    });
+  } finally { globalThis.self = previous; setGeometryCore(kept); }
+});
