@@ -1,9 +1,13 @@
 // The Rust module out of memory, for tests, without gigabytes. As built, its memory may grow to 2 GiB (the memory
-// section's maximum, scripts/build-wasm.mjs), which a mesh near two million triangles fills in Mesh Master. Here a copy
-// of the module is given a lower ceiling, the same code with less room, as when the browser will not let its memory
-// grow further: a mesh of tens of thousands of triangles then fills it, and what it asks for past the ceiling is
-// refused as it is in the page. Or a module that is working is filled: every block its own allocator can still give
-// taken, up to its ceiling, as near two million triangles leave it.
+// section's maximum, scripts/build-wasm.mjs). No mesh was found that fills that in Mesh Master or in the Hollower,
+// which take two million triangles at the most. Measured on 23 December, the real workers on the module as built: six
+// meshes of 1,989,160 to 1,997,120 triangles left Mesh Master's module at 1,091 to 1,441 MiB (a ball plain, rough,
+// folded, and folded hard; two balls crossing; 1,232 small balls), and the ball, plain and folded, left the Hollower's
+// at 701 and 1,029 MiB. Nothing was refused in any of the eight. So a module runs out where the browser will not let
+// its memory grow that far, as on a computer short of memory, or where a fault in its own code uses the memory up.
+// Here a copy of the module is given a lower ceiling, the same code with less room: a mesh of tens of thousands of
+// triangles then fills it, and what it asks for past the ceiling is refused as it is in the page. Or a module that is
+// working is filled: every block its own allocator can still give taken, up to its ceiling.
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { moduleURL } from './load-typescript.mjs';

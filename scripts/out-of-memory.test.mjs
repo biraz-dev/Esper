@@ -4,10 +4,12 @@ import { load } from './load-typescript.mjs';
 import { ball, fillMemory, moduleWithCeiling, workerOnThisThread } from './memory-kit.mjs';
 
 // Mesh Master's worker when its Rust module runs out of memory (src/mesh-master-worker.ts), and the Hollower's, which
-// checks and cleans as Mesh Master does (src/hollower-worker.ts). Near two million triangles Mesh Master fills the
-// 2 GiB its module may have; it said "Mesh Master cannot take this: unreachable" above advice that does not fit (Repair
-// Mesh, Convert to SDF), and went on with the module the stop had left. The owner's answer of 14 December: the page's
-// own sentence, and a fresh module after such a stop.
+// checks and cleans as Mesh Master does (src/hollower-worker.ts). Out of memory, Mesh Master said "Mesh Master cannot
+// take this: unreachable" above advice that does not fit (Repair Mesh, Convert to SDF), and went on with the module the
+// stop had left. (Where it runs out: the two million triangles it takes at the most were measured well within the
+// 2 GiB its module may have, so only where the browser gives the module less, or a fault uses the memory up. The
+// figures are in memory-kit.mjs.) The owner's answer of 14 December: the page's own sentence, and a fresh module after
+// such a stop.
 // - Out of memory, the worker answers with the page's sentence (geometry-core.ts OUT_OF_MEMORY), never as a refusal of
 //   the mesh: whatever stopped it or was said, once the module was refused an allocation while it answered (Rust
 //   stops when one is refused, and where its code is ready for one it says so in its own words), a buffer in the module
@@ -99,7 +101,7 @@ test('Mesh Master out of memory making a count: the page\'s sentence, and the ne
     const stopped = getGeometryCore();
     const prepared = master({ id: 11, type: 'prepare', positions: ball(40), minAngle: 10 });
     assert.equal(told(prepared), 'prepared');
-    // Its memory used up, as near two million triangles leave it, and a count asked for.
+    // Its memory used up (every block its allocator can still give taken), and a count asked for.
     const giveBack = fillMemory(stopped);
     const reply = master({ id: 12, type: 'mesh', step: prepared.base });
     // Room again in the stopped module: it still cannot take another mesh (the one it held stays borrowed).

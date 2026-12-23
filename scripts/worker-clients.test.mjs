@@ -535,15 +535,15 @@ test('hollower-panel: Escape while it waits for a Cage that a cutter it would hi
   } finally { setCageGridMaker(undefined); clearCageGrids(); page.restore(); }
 });
 
-// Out of memory, and stops of the worker's module (src/worker-stop.ts), in the panels. Near two million triangles Mesh
-// Master's module runs out of memory as it prepares, and it said "Mesh Master cannot take this: unreachable" above advice
-// that does not fit (Repair Mesh, Convert to SDF). The owner's answer of 14 December: the page's own sentence. Each panel
-// says it alone wherever it runs out (preparing; a count or a wall; its check; the work ahead; what it copies or hands
-// out on the page); a stop of the worker's module ends the opening, since what the worker held is gone with it (in
-// plain words when it is not for want of memory, its cause kept: "Mesh Master stopped unexpectedly (unreachable) ·
-// Close it and open it again"); a buffer the worker could not make leaves the opening going. The Hollower checks and
-// cleans as Mesh Master does, so it says the same; after a stop its Bake SDF still bakes, as it needs nothing of the
-// worker.
+// Out of memory, and stops of the worker's module (src/worker-stop.ts), in the panels. When Mesh Master's module ran out
+// of memory as it prepared (where the browser gives it less than the 2 GiB it may have: memory-kit.mjs), it said "Mesh
+// Master cannot take this: unreachable" above advice that does not fit (Repair Mesh, Convert to SDF). The owner's answer
+// of 14 December: the page's own sentence. Each panel says it alone wherever it runs out (preparing; a count or a wall;
+// its check; the work ahead; what it copies or hands out on the page); a stop of the worker's module ends the opening,
+// since what the worker held is gone with it (in plain words when it is not for want of memory, its cause kept: "Mesh
+// Master stopped unexpectedly (unreachable) · Close it and open it again"); a buffer the worker could not make leaves
+// the opening going. The Hollower checks and cleans as Mesh Master does, so it says the same; after a stop its Bake SDF
+// still bakes, as it needs nothing of the worker.
 // (Wrong cures run against these as first written, each in a scratch copy: the panels saying the sentence after their
 // old words ("Mesh Master stopped: Not enough memory…"), which fails all but the stops not for want of memory and the
 // file Mesh Master makes; going on asking a worker whose module stopped, which fails the stops; and ending the opening
@@ -815,8 +815,8 @@ const onThisThread = name => class {
 };
 
 // The owner's case on the real worker (src/mesh-master-worker.ts on this thread, through the client and the panel):
-// its module given 32 MiB, as the page's 2 GiB is to a mesh near two million triangles. Fewer triangles then open as
-// before, on a fresh worker.
+// its module given 32 MiB, less than its mesh needs, as a browser short of memory gives the page's less than its 2 GiB.
+// Fewer triangles then open as before, on a fresh worker.
 test('mesh-master-panel: a mesh too large for the memory its module may have: the page\'s sentence alone; fewer triangles open as before', async () => {
   const page = installPanelPage(), { getGeometryCore, setGeometryCore } = await load('geometry-core'), kept = getGeometryCore();
   try {
