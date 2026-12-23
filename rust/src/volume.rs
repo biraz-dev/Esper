@@ -10,6 +10,8 @@ use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod crisp;
+mod samples;
+pub use samples::grid_from_samples;
 
 const KERNEL_LIMIT: usize = 2 * 1024 * 1024 * 1024;
 const CELL_LIMIT: usize = 16 * 1024 * 1024;
@@ -1083,6 +1085,9 @@ pub struct Grid<'a> {
     voxel: f64,
     inverse: f64,
     active: [[i32; 3]; 2],
+    /// Its values are its shape's own distances, kept as they are (a Cage's:
+    /// samples.rs), not a converted mesh's estimate of its triangles'.
+    kept: bool,
     table: Values<'a, u32>,
     leaves: Values<'a, f32>,
 }
@@ -1142,6 +1147,7 @@ impl<'a> Grid<'a> {
         ];
         let leaf_count = header_i32(bytes, 20);
         let band = f32::from_le_bytes(bytes[24..28].try_into().unwrap());
+        let flags = header_i32(bytes, 28) as u32;
         let origin = [
             header_f64(bytes, 32),
             header_f64(bytes, 40),
@@ -1190,6 +1196,7 @@ impl<'a> Grid<'a> {
             voxel,
             inverse: 1.0 / voxel,
             active,
+            kept: flags & samples::KEPT != 0,
             table,
             leaves: words(&bytes[table_end..end], f32::from_le_bytes),
         })
@@ -1206,9 +1213,16 @@ impl<'a> Grid<'a> {
             voxel: self.voxel,
             inverse: self.inverse,
             active: self.active,
+            kept: self.kept,
             table: own(self.table),
             leaves: Values::Owned(self.leaves.to_vec()),
         }
+    }
+
+    /// Whether its values are its shape's own distances, kept as they are
+    /// (samples.rs): nothing measured from triangles replaces them.
+    pub fn kept(&self) -> bool {
+        self.kept
     }
 
     /// The stored value at an index; +band outside the sampled domain.
@@ -3559,6 +3573,52 @@ pub unsafe extern "C" fn nv_grid_meta(data: *const u8, bytes: usize, output: *mu
     0
 }
 
+/// A grid of distances sampled elsewhere (a Cage's: samples.rs
+/// `grid_from_samples`): `nx * ny * nz` values, x fastest, node (i, j, k) at
+/// `(ox, oy, oz) + spacing * (i, j, k)`, everything times `scale`, allocated
+/// as `nv_alloc` allocates (`nv_result_size` bytes); null with an error on
+/// failure.
+///
+/// # Safety
+/// `values` must hold `nx * ny * nz` floats.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn nv_grid_from_samples(
+    values: *const f32,
+    nx: usize,
+    ny: usize,
+    nz: usize,
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    spacing: f64,
+    scale: f64,
+    max_bytes: usize,
+) -> *mut u8 {
+    clear();
+    RESULT_BYTES.with(|size| size.set(0));
+    let count = nx.checked_mul(ny).and_then(|n| n.checked_mul(nz));
+    let (Some(count), false) = (count, values.is_null()) else {
+        report(error(1, "The cage's grid is not a grid of distances."));
+        return std::ptr::null_mut();
+    };
+    let values = std::slice::from_raw_parts(values, count);
+    let limit = max_bytes.min(KERNEL_LIMIT);
+    match grid_from_samples(values, [nx, ny, nz], [ox, oy, oz], spacing, scale, limit) {
+        Ok(bytes) => {
+            let pointer = copy_out(bytes);
+            if pointer.is_null() {
+                report(error(2, "The cage's grid does not fit in memory."));
+            }
+            pointer
+        }
+        Err(failure) => {
+            report(failure);
+            std::ptr::null_mut()
+        }
+    }
+}
+
 /// A grid's 3D texture for the GPU display (`Grid::texture`), at most
 /// `max_texels` texels and `max_count` along each axis, allocated as
 /// `nv_alloc` allocates (`nv_result_size` bytes); null with an error on
@@ -4718,6 +4778,7 @@ mod tests {
             voxel: 1.,
             inverse: 1.,
             active: [[0; 3], dims.map(|n| n - 1)],
+            kept: false,
             table: Values::Owned(table),
             leaves: Values::Owned(Vec::new()),
         };

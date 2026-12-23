@@ -1,5 +1,6 @@
 import type { Command } from './command-search';
 import { CERAMIC_PRESETS } from './ceramic';
+import { CAGE_FORMS } from './cage-forms';
 
 // Search calls the same buttons as the toolbar, including their availability
 // checks and undo behavior. Numeric parameters remain in their existing panels.
@@ -18,7 +19,8 @@ export function buttonCommands(): Command[] {
     button('tool-rotate', 'Rotate Tool', '[data-tool="rotate"]', 'rotation transform angle', 'R'),
     button('add-suzanne', 'Add Suzanne', '[data-add="suzanne"]', 'create mesh monkey primitive'),
     button('add-null', 'Add Null', '[data-add="null"]', 'create locator empty pivot helper'),
-    button('add-lattice', 'Add Lattice', '#add-lattice', 'create deformer cage control points'),
+    button('add-lattice', 'Add Lattice', '#add-lattice', 'create deformer bend box control points'),
+    // (Add Cage: last of all, below.)
     button('add-symmetry', 'Add Symmetry', '#add-symmetry', 'create modifier mirror bilateral'),
     button('add-radial', 'Add Radial', '#add-radial', 'create modifier circular duplicate array'),
     button('add-instance', 'Add Instance', '#add-instance', 'create linked copy duplicate'),
@@ -104,5 +106,12 @@ export function buttonCommands(): Command[] {
       `[data-align-axis="${axis}"][data-align-mode="${mode}"]`, 'selection bounds position alignment', undefined,
       () => document.querySelector<HTMLButtonElement>('#align-objects')?.disabled === false));
   }
+  // A Cage, one of the cage lab's four starting forms (cage-forms.ts), as its tile on the Create sheet adds it. Last of
+  // all: Search lists first a command whose name holds the words typed, and otherwise keeps this order, and Enter runs
+  // the first. So a Cage's broad words (shape, subdivision, control points, create) find it after every other command
+  // they find ("vis" and Enter hide the selection, and must not add a Curled tentacle Cage through "subdivision"),
+  // while the words of its own name (box, round, twin, tentacle) find it first.
+  commands.push(...CAGE_FORMS.map(form => button(`add-cage-${form.name}`, `Add Cage: ${form.label}`, `[data-add-cage="${form.name}"]`,
+    'create cage shape sculpt subdivision control points lab')));
   return commands;
 }

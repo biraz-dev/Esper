@@ -4,11 +4,13 @@ import { DEFAULT_FIELD } from './field';
 import { DEFAULT_SCATTER, scatterStatus } from './scatter';
 import type { VolumeMetrics } from './volume-types';
 import { sourceGeometry } from './modifiers';
-import { VOLUME_DETAIL_PRESETS, volumeDetailExportNote, volumeDetailId, volumeDetailRefusal, volumeDetailSettings, volumeQualityRatio } from './volume-quality';
+import { CAGE_DETAIL_LEVELS, VOLUME_DETAIL_PRESETS, volumeDetailExportNote, volumeDetailId, volumeDetailRefusal, volumeDetailSettings, volumeQualityRatio } from './volume-quality';
 import { PRIMITIVE_FIELDS, primitiveParameters, type PrimitiveField, type SDFShape } from './sdf-primitives';
 import { DEFAULT_SDF_MESHING, NEW_SDF } from './sdf';
 import type { ArrayCost } from './array-geometry';
 import { formatCount, setAttribute, setProperty, setText, setValue } from './dom-sync';
+import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
+import { CAGE_BLEND_LIMIT, junctionBlendMM, type CageRecord } from './cage-record';
 
 type Options = {
   getSelected: () => Mesh[];
@@ -43,6 +45,14 @@ type Options = {
   assemblyReach?: (object: Mesh) => { group: string | null; shapes: number };
   /** For an SDF: the name of the subtracting group (assembly) it is part of, or null. */
   assemblyOf?: (object: Mesh) => string | null;
+  /** Points on surface (cage-handles.ts): a Cage's points shown on its surface (the default), or as its control cage.
+   * A way of viewing, the same for every Cage: neither undone nor saved. */
+  cagePointsOnSurface?: { get: () => boolean; set: (on: boolean) => void };
+  /** A Cage's Detail as the Inspector shows it (cage-detail.ts), for the Cages selected: their level ('mixed' where they
+   * differ), whether the list waits for their forms, its hint and its note; why a level would be refused; and the key of
+   * the grid each is made at, which words said under Detail are kept with. */
+  cageDetail?: { shown: (cages: Mesh[]) => { value: string; waits: boolean; hint: string; note?: string }; refusal: (cages: Mesh[], id: string) => string | undefined;
+    keys: (cages: Mesh[]) => string[] };
 };
 
 // Selection-specific modeling parameters, separate from object transforms.
@@ -157,6 +167,14 @@ export function createOptions(options: Options) {
         <small title="SDF objects merge with each other; ordinary meshes stay separate. Set both objects' Blend to 0 for a hard union.">Blend distance in millimetres · 0 keeps a hard edge</small>
         <label id="sdf-hard-edge-label" class="check" title="Keeps what is inside with no blend at the cut, even where the form blends: a Circle or Poly slice's plug comes out square and fits the hole in the other piece. A Blend set on it unticks it. Off unless ticked." hidden><input id="sdf-hard-edge" type="checkbox" aria-label="Hard edge: keep inside with no blend at the cut"> Hard edge</label>
         </div>
+        <div id="cage-options" class="option-fields" hidden>
+          <h3>Cage</h3>
+          <label title="How fine the Cage's grid is: finer holds smaller detail and thinner Shell walls, and takes longer to make and more memory. Balanced is the fineness every Cage had before.">Detail <select id="cage-detail" aria-label="Cage detail">${CAGE_DETAIL_LEVELS.map(level => `<option value="${level.id}">${level.label}</option>`).join('')}<option value="mixed" disabled>Mixed</option></select></label>
+          <small id="cage-detail-hint" aria-live="polite"></small>
+          <small id="cage-detail-note" aria-live="polite" hidden></small>
+          <label title="Softens where the cage's own branches meet, as Blend softens where shapes meet. 0 keeps a hard edge.">Junction blend <input id="cage-junction-blend" type="number" min="0" max="${CAGE_BLEND_LIMIT * CAGE_MM_PER_UNIT}" step="any" data-quantity="length" aria-label="Cage junction blend"></label>
+          <label class="check" title="Shows the cage's points on its surface, where they are easiest to reach. Off, the control cage around the form, which reaches points buried inside it. A way of viewing: neither undone nor saved."><input id="cage-points-on-surface" type="checkbox" checked aria-label="Cage points on surface"> Points on surface</label>
+        </div>
         <div id="sdf-primitive-options" class="option-fields" hidden>
           <h3>Shape</h3>
           <div id="sdf-primitive-fields" class="option-fields"></div>
@@ -213,6 +231,9 @@ export function createOptions(options: Options) {
   const primitiveFields = panel.querySelector<HTMLElement>('#sdf-primitive-fields')!;
   const polygonHint = panel.querySelector<HTMLElement>('#sdf-polygon-hint')!;
   const sdfBlend = panel.querySelector<HTMLInputElement>('#sdf-blend')!;
+  const cageOptions = panel.querySelector<HTMLElement>('#cage-options')!;
+  const junctionBlend = panel.querySelector<HTMLInputElement>('#cage-junction-blend')!;
+  const pointsOnSurface = panel.querySelector<HTMLInputElement>('#cage-points-on-surface')!;
   const sdfSlider = panel.querySelector<HTMLInputElement>('#sdf-blend-slider')!;
   const sdfOperationButtons = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-sdf-operation]'));
   const scopeHint = panel.querySelector<HTMLElement>('#sdf-scope-hint')!;
@@ -383,6 +404,50 @@ export function createOptions(options: Options) {
   };
   sdfSlider.oninput = () => changeBlend(sdfSlider);
   sdfSlider.onchange = finishBlend;
+  // A Cage's Junction blend (cage-record.ts): where its own branches meet, in
+  // millimetres, on every Cage selected.
+  const cageTargets = () => {
+    const selected = options.getSelected();
+    return selected.length && selected.every(isCage) ? selected : [];
+  };
+  const junctionOf = (object: Mesh) => object.userData.cage ? junctionBlendMM(object.userData.cage as CageRecord) : NaN;
+  junctionBlend.onchange = () => {
+    const targets = cageTargets(), value = Number(junctionBlend.value);
+    if (options.isBusy() || !targets.length || !junctionBlend.value.trim() || !(value >= 0)) { sync(); return; }
+    options.onStart();
+    for (const object of targets) options.onChange(object, { junctionBlend: value });
+    options.onEnd(); sync();
+  };
+  junctionBlend.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); junctionBlend.blur(); } };
+  // A Cage's Detail (volume-quality.ts CAGE_DETAIL_LEVELS), on every Cage selected, one Undo step for all. A level too
+  // fine for one of them is refused beforehand, naming it where several are selected, and none changes; the list waits
+  // while a Cage's form at its level is still to come. Words said under it (a refusal, or a level that could not be made
+  // and was put back: sayCageDetail) stay while one of the Cages they speak of stays selected, and none of those has
+  // changed since (its record or its level: the key of its grid, kept with the words). A newer note then shows in their
+  // place: an Undo to a pose that takes the level refused, say, or a form that could not be made.
+  const cageDetail = panel.querySelector<HTMLSelectElement>('#cage-detail')!;
+  const cageDetailHint = panel.querySelector<HTMLElement>('#cage-detail-hint')!, cageDetailNote = panel.querySelector<HTMLElement>('#cage-detail-note')!;
+  let cageDetailSaid: { keys: Map<string, string>; words: string } | null = null;
+  const gridKeys = (cages: Mesh[]) => options.cageDetail?.keys(cages) ?? cages.map(() => '');
+  // (The words, with the key of each Cage selected that they speak of, as it is now: for a put back, once its level is
+  // set back.)
+  const saying = (ids: readonly string[], words: string) => {
+    const of = cageTargets().filter(object => ids.includes(object.uuid)), keys = gridKeys(of);
+    return { keys: new Map(of.map((object, i) => [object.uuid, keys[i]] as const)), words };
+  };
+  cageDetail.onchange = () => {
+    const targets = cageTargets(), index = CAGE_DETAIL_LEVELS.findIndex(level => level.id === cageDetail.value);
+    if (options.isBusy() || !targets.length || index < 0 || !options.cageDetail || options.cageDetail.shown(targets).waits) { sync(); return; }
+    const why = options.cageDetail.refusal(targets, cageDetail.value);
+    cageDetailSaid = why ? saying(targets.map(object => object.uuid), why) : null;
+    if (!why) {
+      options.onStart();
+      for (const object of targets) options.onChange(object, { cageDetail: index });
+      options.onEnd();
+    }
+    sync();
+  };
+  pointsOnSurface.onchange = () => { options.cagePointsOnSurface?.set(pointsOnSurface.checked); sync(); };
   sdfSlider.onblur = finishBlend;
   // Hard edge: a cutter set to Intersect keeps what is inside it with no
   // blend at the cut (src/sdf.ts, docs/hard-edge-cutter.md). One edit for
@@ -584,6 +649,28 @@ export function createOptions(options: Options) {
     const sdfObjects = sdfTargets(), combined = combineTargets(), nulls = combined.length > 0 && combined.every(isNull);
     sdf.hidden = !combined.length;
     combine.hidden = !combined.length;
+    const cages = cageTargets(), junction = cages.length ? junctionOf(cages[0]) : NaN;
+    setProperty(cageOptions, 'hidden', !cages.length);
+    setProperty(junctionBlend, 'disabled', options.isBusy() || !cages.length);
+    // (Asked of the Cage's points only while a Cage is selected: hidden, the tick shows nothing.)
+    if (cages.length) setProperty(pointsOnSurface, 'checked', options.cagePointsOnSurface?.get() ?? true);
+    setProperty(pointsOnSurface, 'disabled', !cages.length || !options.cagePointsOnSurface);
+    const detailShown = cages.length ? options.cageDetail?.shown(cages) : undefined;
+    setProperty(cageDetail, 'disabled', options.isBusy() || !detailShown || detailShown.waits);
+    if (detailShown) setValue(cageDetail, detailShown.value);
+    setText(cageDetailHint, detailShown?.hint ?? '');
+    if (cageDetailSaid) {
+      const said = cageDetailSaid, of = cages.filter(object => said.keys.has(object.uuid)), keys = gridKeys(of);
+      if (!of.length || of.some((object, i) => keys[i] !== said.keys.get(object.uuid))) cageDetailSaid = null;
+    }
+    const cageNote = cageDetailSaid?.words ?? detailShown?.note;
+    setProperty(cageDetailNote, 'hidden', !cageNote);
+    if (cageNote) setText(cageDetailNote, cageNote);
+    if (cages.length && document.activeElement !== junctionBlend) {
+      const mixed = cages.some(object => junctionOf(object) !== junction);
+      setValue(junctionBlend, mixed || !Number.isFinite(junction) ? '' : String(junction));
+      setProperty(junctionBlend, 'placeholder', mixed ? 'Mixed' : '');
+    }
     const shape = shapeKind(object);
     const shapeFields = shape ? PRIMITIVE_FIELDS[shape] ?? [] : [];
     primitive.hidden = !shapeFields.length;
@@ -735,6 +822,9 @@ export function createOptions(options: Options) {
   sync();
   document.querySelector('#view-quality')?.append(panel.querySelector('#sdf-mesher')!);
   return { element: panel, sync,
+    /** Says `words` under a Cage's Detail while one of the Cages `ids` stays selected, unchanged from now (a Cage
+     * among them not selected now is not spoken of). */
+    sayCageDetail(ids: string[], words: string) { cageDetailSaid = saying(ids, words); sync(); },
     /** Whether a slider that changes shapes (Blend) is being dragged. */
     get sliding() { return blending; } };
 }

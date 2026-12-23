@@ -531,8 +531,7 @@ mod tests {
     #[test]
     fn old_weld_bridges_through_the_split_interface_and_preserves_unrelated_fields() {
         let mut doc: Value =
-            serde_json::from_str(include_str!("test-fixtures/post-weld-interface.esper"))
-                .unwrap();
+            serde_json::from_str(include_str!("test-fixtures/post-weld-interface.esper")).unwrap();
         doc["model"]["studio"] = json!({"scale":123});
         let p = CageProject::read(&doc.to_string()).unwrap();
         let original = p.document().to_string();

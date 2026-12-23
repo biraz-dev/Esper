@@ -11,7 +11,7 @@ import { formatLength } from './hollower';
 import { dropToFloor, notDropped } from './floor';
 import { createLocatorGeometry, isLocator } from './locator';
 import { isModifier } from './modifier-objects';
-import { applyObjectVisibility, setObjectsHidden, showObjects, isolateSelection, exitIsolation, showAll, isObjectHidden, isObjectVisible } from './object-visibility';
+import { applyObjectVisibility, setObjectsHidden, showObjects, isolateSelection, isolateRefusal, exitIsolation, showAll, isObjectHidden, isObjectVisible, formlessSaid } from './object-visibility';
 import { shellForm, defaultShellWall } from './export-selection';
 import { isSDF, normalizeSDF, sdfSolidBounds } from './sdf';
 import { type ModelMesh, type Shading } from './scene-state';
@@ -90,7 +90,12 @@ export function createArrange(deps: ArrangeDeps) {
   }
   document.querySelector<HTMLButtonElement>('#hide-selection')!.onclick = () => changeVisibility(() => setObjectsHidden(getSelected(), true), 'Selection hidden · Use the Outliner eyes or Show All to reveal it');
   document.querySelector<HTMLButtonElement>('#show-selection')!.onclick = () => changeVisibility(() => showObjects(getSelected(), objects), 'Selection shown');
-  document.querySelector<HTMLButtonElement>('#isolate-selection')!.onclick = () => changeVisibility(() => isolateSelection(getSelected(), objects), 'Selection isolated · Exit Isolate returns to the scene as it was');
+  // (A bake's hidden originals alone stay hidden: isolated, they left an empty view. Isolate does nothing, and says why.)
+  document.querySelector<HTMLButtonElement>('#isolate-selection')!.onclick = () => {
+    const refused = isolateRefusal(getSelected(), objects);
+    if (!refused) changeVisibility(() => isolateSelection(getSelected(), objects), 'Selection isolated · Exit Isolate returns to the scene as it was');
+    else if (!isInteracting() && !placementActive()) report(refused);
+  };
   document.querySelector<HTMLButtonElement>('#exit-isolation')!.onclick = () => changeVisibility(() => exitIsolation(objects), 'Isolation ended · What was hidden stays hidden; Show All reveals it');
   document.querySelector<HTMLButtonElement>('#show-all')!.onclick = () => changeVisibility(() => showAll(objects), 'All objects shown');
   // An in-app clipboard snapshots the object, not its outline/manipulator.
@@ -170,9 +175,13 @@ export function createArrange(deps: ArrangeDeps) {
     const solids = sdfAddingSolids(members.filter(mesh => isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'), objects);
     if (!solids.length) {
       // (With nothing selected it takes what is shown, shellForm. Where every shape that would add to a form is hidden,
-      // there are shapes all the same: it says they are hidden, not that there are none.)
+      // there are shapes all the same: it says they are hidden, not that there are none. A Cage on show with no form yet
+      // is not hidden, nor one whose form could not be made: it says which, object-visibility.ts formlessSaid, and then
+      // that the rest are hidden, where they are.)
       const adding = getSelected().length ? [] : sdfAddingSolids(objects.filter(mesh => isSDF(mesh) && normalizeSDF(mesh.userData.sdf).operation === 'union'), objects);
-      return { refused: adding.length && adding.every(mesh => isObjectHidden(mesh, objects))
+      const unseen = adding.length > 0 && adding.every(mesh => isObjectHidden(mesh, objects));
+      const formless = unseen ? formlessSaid(adding, objects, 'Shell again', 'the other SDF shapes are hidden (show them, or select them)') : '';
+      return { refused: formless ? `Nothing shown to hollow: ${formless}.` : unseen
         ? 'Nothing shown to hollow: the SDF shapes are hidden (show them, or select them).'
         : 'No SDF shapes to hollow: an SDF shell hollows SDF shapes (To SDF makes one of a mesh).' };
     }
@@ -247,14 +256,18 @@ export function createArrange(deps: ArrangeDeps) {
     if (stops && getMatrixPreview().making) { event.preventDefault(); getMatrixPreview().cancelMake(); report('Make blocks cancelled · nothing was added'); return; }
     // (Make Panels under way: stopped, and the form is as it was.)
     if (stops && getStopPanels()) { event.preventDefault(); getStopPanels()!(); return; }
-    // (The Hollower's bake is cancelled by its closing, which Escape does: hollower-panel.ts.)
-    if (stops && (work.volumeConversionKey || work.meshOperation || work.exporting || work.slicing) && !work.baking?.panel) {
+    // (The Hollower's bake, and Mesh Master's and the Hollower's wait for the Cages' forms, are the panels' own jobs
+    // (`panel`), stopped by their closing, which Escape does: hollower-panel.ts, mesh-master-panel.ts. Bake SDF waiting
+    // for the Cages' forms has only its job under way: main-bake.ts.)
+    if (stops && (work.volumeConversionKey || work.meshOperation || work.exporting || work.slicing || work.baking) && !work.baking?.panel) {
       event.preventDefault();
       cancelBake();
       if (work.meshOperation) { work.ioVersion++; work.cancelFileRead?.(); meshWorker.cancel(); }
       if (work.volumeConversionKey) sdfWorker.cancel?.(work.volumeConversionKey);
       if (work.conversionRepairing) { work.ioVersion++; meshWorker.cancel(); }
-      if (work.exporting) sdfWorker.cancel?.('export');
+      // (Export STL, and Bake SDF meshing the form: the mesher's jobs, and the mesh worker's part, the writer's above
+      // all, which can take seconds. Stopped, the export downloads nothing and says it was cancelled.)
+      if (work.exporting) { sdfWorker.cancel?.('export'); meshWorker.cancel(); }
       if (work.slicing) sdfWorker.cancel?.('slice');
       return;
     }

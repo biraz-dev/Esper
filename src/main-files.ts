@@ -9,7 +9,7 @@ import { markRepairedGeometry } from './mesh-repair-source';
 import { isLocator } from './locator';
 import { sourceGeometry, createModifiers } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { closingAgain, exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, slicedSolidCount, type SlicedExport } from './export-selection';
+import { closingAgain, exportCages, exportObjects, exportSDFSources, finerExportNote, meshExportSDFs, slicedExport, slicedExportNote, slicedSolidCount, type SlicedExport } from './export-selection';
 import { setWireDisplay } from './wire-display';
 import { type SDFMeshing, isSDF, meshSDFAsync } from './sdf';
 import { MAX_VOLUME_MEMORY_MB, type VolumeMetrics } from './volume-types';
@@ -18,7 +18,12 @@ import { prepareVolumeConversion } from './volume-conversion';
 import { sourceShadedSmooth, volumeSourcePositions, sourceSmoothPieces } from './volume-source';
 import { setupSDFGuide } from './sdf-guide';
 import { type ModelMesh, type Shading } from './scene-state';
-import type { Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
+import { newCageMesh } from './cage-record';
+import { isCage } from './grid-shape';
+import { cageFileRefusal, importedCage } from './cage-file';
+import { cagesAwaited, cagesComing, cagesLeftOut, formsAwaited } from './object-visibility';
+import { holdCageGrids, type CageLeftOut } from './cage-volumes';
+import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
 import type { createMeshWorker } from './mesh-worker-client';
 import type { createVolumeTextures } from './volume-textures';
 import type { createSDFWorker } from './sdf-worker-client';
@@ -76,29 +81,40 @@ export function createFiles(deps: FilesDeps) {
       const cancelled = new Promise<never>((_resolve, reject) => {
         work.cancelFileRead = () => reject(Object.assign(new Error('Import cancelled'), { name: 'AbortError' }));
       });
+      // A cage the cage lab saved (.esper): a Cage, checked whole before it is
+      // made, as an imported mesh arrives (cage-file.ts). An Esper project is
+      // Open project's.
+      const cage = /\.esper$/i.test(file.name);
       // Too large a file or too many triangles is told from its size and
-      // header, before a hundred megabytes of it are read. An STL, an OBJ
-      // and a 3MF all become the same imported mesh, its surface only.
-      const format = meshFormat(file.name);
-      const refusal = meshFileRefusal(format, file.size, await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]));
+      // header, before a hundred megabytes of it are read (and an Esper
+      // project from its first bytes). An STL, an OBJ and a 3MF all become
+      // the same imported mesh, its surface only.
+      const format = meshFormat(file.name), head = await Promise.race([file.slice(0, 84).arrayBuffer(), cancelled]);
+      const refusal = cage ? cageFileRefusal(file.size, head) : meshFileRefusal(format, file.size, head);
       if (refusal) throw new Error(refusal);
       const bytes = await Promise.race([file.arrayBuffer(), cancelled]);
       work.cancelFileRead = undefined;
       if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
-      const { data, note } = await meshWorker.import(bytes, format);
-      if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
-      const geometry = geometryFromMeshData(data);
-      const material = modelMaterial();
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.userData = { kind: 'stl', shading: getActiveShading() };
+      let mesh: ModelMesh, name: string, note: string | undefined;
+      if (cage) {
+        const read = importedCage(new Uint8Array(bytes), file.name);
+        mesh = newCageMesh(read.file.cage, modelMaterial(false), getActiveShading()); name = read.name;
+      } else {
+        const imported = await meshWorker.import(bytes, format);
+        if (version !== work.ioVersion) throw Object.assign(new Error('Import cancelled'), { name: 'AbortError' });
+        mesh = new THREE.Mesh(geometryFromMeshData(imported.data), modelMaterial());
+        mesh.userData = { kind: 'stl', shading: getActiveShading() };
+        name = meshFileName(file.name) || `Imported ${format.toUpperCase()}`; note = imported.note;
+      }
       mesh.position.copy(workplane.position);
       mesh.quaternion.copy(workplane.orientation);
       beginEdit();
-      registerObject(mesh, false, meshFileName(file.name) || `Imported ${format.toUpperCase()}`);
+      registerObject(mesh, false, name);
       commitEdit();
       frameDisplayed([mesh]);
       status.textContent = `Imported ${file.name}${note ? ` · ${note}` : ''}`;
-      warmConversion();
+      // (A mesh is likely to be converted next: To SDF's helper is made ready. A Cage needs none.)
+      if (!cage) warmConversion();
     } catch (error) {
       status.textContent = (error as Error)?.name === 'AbortError' ? 'Import cancelled'
         : `Unable to import: ${error instanceof Error ? error.message : String(error)}`;
@@ -223,36 +239,44 @@ export function createFiles(deps: FilesDeps) {
     // Include operator constraints even when only an additive target is
     // selected. They define that target's current solid, not extra exports.
     const cutting = cuttingSDFs(), constraints = objects.filter(mesh => cutting.has(mesh) && !sdfSelection.includes(mesh) && !spared?.has(mesh));
-    const surfaces = await meshExportSDFs(meshes, sdfSelection, constraints, objects.filter(mesh => cutting.has(mesh) && !spared?.has(mesh)), objects,
-      models => meshSDFAsync(models, meshing, undefined, sdfWorker, false, 'export', 'export', objects, 0, true), told);
-    const proxies = objects.map(object => {
-      const proxy = object.clone(false); proxy.uuid = object.uuid;
-      proxy.geometry = sourceGeometry(object); proxy.material = object.material.clone();
-      return proxy;
-    });
-    const evaluator = createModifiers(proxies, report, proxy => {
-      const original = objects.find(mesh => mesh.uuid === proxy.uuid)!;
-      return surfaces.get(original) ?? sdf.geometry(original);
-    });
-    let parts: STLSurface[];
+    // Every job of it (a sliced form's parts, and the export written again where a solid is not closed) takes one grid of
+    // each Cage it takes in, though another comes meanwhile (cage-volumes.ts holdCageGrids): their forms have come already
+    // (Export STL, Bake SDF and the panels wait for them first).
+    const release = holdCageGrids(exportCages(chosen, objects));
     try {
-      evaluator.update();
-      // Baked Slice pieces can accompany live SDFs. Keep their STL cleanup
-      // allowance consistent with exporting the same pieces on their own.
-      parts = stlSurfaces(proxies.filter(proxy => meshes.some(mesh => mesh.uuid === proxy.uuid)), MAX_VOLUME_MEMORY_MB, told?.solids ? proxy => told.parts.get(proxy.uuid) : undefined);
-    } finally {
-      proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();
-      surfaces.forEach(geometry => geometry.dispose());
-    }
-    // (The writer tells which order it wrote the solids in, and any still lost: the export line names those.)
-    const file = await meshWorker.stl(parts, MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
-    // A file that is not closed never leaves Esper: where a solid of a parted form is not closed, the export is
-    // written again with that form as one solid, as drawn, and `told` says what that one did.
-    const again = told && closingAgain(told);
-    if (!told || !again) return file;
-    const written = await selectionSTL(chosen, meshing, spared, again);
-    Object.assign(told, { whole: undefined, order: undefined, lost: undefined, near: undefined, open: undefined }, again);
-    return written;
+      // (A sliced form's parts are joined, and whether the pieces of one written whole lie apart judged, in the mesh worker.)
+      const surfaces = await meshExportSDFs(meshes, sdfSelection, constraints, objects.filter(mesh => cutting.has(mesh) && !spared?.has(mesh)), objects,
+        models => meshSDFAsync(models, meshing, undefined, sdfWorker, false, 'export', 'export', objects, 0, true), told, meshWorker);
+      const proxies = objects.map(object => {
+        const proxy = object.clone(false); proxy.uuid = object.uuid;
+        proxy.geometry = sourceGeometry(object); proxy.material = object.material.clone();
+        return proxy;
+      });
+      const evaluator = createModifiers(proxies, report, proxy => {
+        const original = objects.find(mesh => mesh.uuid === proxy.uuid)!;
+        return surfaces.get(original) ?? sdf.geometry(original);
+      });
+      let parts: STLSurface[];
+      try {
+        evaluator.update();
+        // Baked Slice pieces can accompany live SDFs. Keep their STL cleanup
+        // allowance consistent with exporting the same pieces on their own.
+        parts = stlSurfaces(proxies.filter(proxy => meshes.some(mesh => mesh.uuid === proxy.uuid)), MAX_VOLUME_MEMORY_MB, told?.solids ? proxy => told.parts.get(proxy.uuid) : undefined);
+      } finally {
+        proxies.forEach(proxy => proxy.material.dispose()); proxies.length = 0; evaluator.update();
+        surfaces.forEach(geometry => geometry.dispose());
+      }
+      // (The writer tells which order it wrote the solids in, and any still lost: the export line names those.)
+      const file = await meshWorker.stl(parts, MAX_VOLUME_MEMORY_MB, told?.solids ? told : undefined);
+      // A parted form is never written with a solid that is not closed: where one is not, the export is written again
+      // with that form as one solid, as drawn (which may be open too, as under a Symmetry at the cut), and `told` says
+      // what that one did.
+      const again = told && closingAgain(told);
+      if (!told || !again) return file;
+      const written = await selectionSTL(chosen, meshing, spared, again);
+      Object.assign(told, { whole: undefined, instanced: undefined, order: undefined, lost: undefined, near: undefined, open: undefined, stopped: undefined }, again);
+      return written;
+    } finally { release(); }
   }
   // How many solids Export STL would write the sliced pieces of `chosen` as (none parted: 0), worked out as the
   // export works it out but with nothing meshed. Mesh Master and the Hollower ask before they mesh: they take one
@@ -265,27 +289,55 @@ export function createFiles(deps: FilesDeps) {
     if (isInteracting()) return;
     workplane.cancel(); finishDrawing();
     work.exporting = true; setSceneBusy(true);
+    let left: CageLeftOut[] = [];
     try {
+      // (The grids still coming of the Cages that go into the file are waited for, the scene held: they take part once
+      // they have come. Those that could not be made are left out, and said, by name, whether the file is written or
+      // not; one still drawn from a grid it showed before is written as drawn, and said so once the file is written.
+      // Not a Cage that has no part in the file: export-selection.ts exportCages. Escape stops the wait as it stops
+      // the export, and nothing is downloaded: a job stands for the wait, main-arrange.ts.)
+      const cages = exportCages(getSelected(), objects), coming = cagesComing(objects, cages);
+      if (coming) {
+        const job: BakeJob = { cancelled: false, panel: false };
+        work.baking ??= job;
+        // (While a form is still to come, the footer says so, and that Escape stops it: it said nothing, so nobody was
+        // told. Then it says what it said before, as an export with no Cage does until the file is written.)
+        const awaited = formsAwaited(objects, cages), before = status.textContent;
+        if (awaited) status.textContent = `Export STL · Waiting for ${awaited} · Escape cancels`;
+        try { left = await cagesAwaited(coming, job); } finally {
+          if (work.baking === job) work.baking = null;
+          if (awaited) status.textContent = before;
+        }
+      }
       const told = slicedExport();
       downloadSTL(await selectionSTL(getSelected(), sdf.meshing, undefined, told));
       const meshes = exportObjects(getSelected(), objects);
       // A volume scene too large for its RAM allowance, or for the mesher, at
       // the chosen detail was exported more coarsely; say so, and how to get
-      // full detail where an allowance gives it.
-      const exported = objects.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' && (mesh.userData.volumeMetrics.coarsened ?? 1) > 1
-        ? [mesh.userData.volumeMetrics as VolumeMetrics] : []);
+      // full detail where an allowance gives it: a converted mesh's, in the
+      // Inspector (a Cage's follows its Detail, with no box of its own).
+      const coarse = objects.filter(mesh => mesh.userData.volumeMetrics?.quality === 'export' && (mesh.userData.volumeMetrics.coarsened ?? 1) > 1);
+      const exported = coarse.map(mesh => mesh.userData.volumeMetrics as VolumeMetrics), raisable = coarse.some(mesh => !isCage(mesh));
       const coarsened = Math.max(1, ...exported.map(metrics => metrics.coarsened ?? 1)), cells = exported.some(metrics => metrics.coarsenedFor === 'cells');
       // Thin shapes that were given fewer steps than they asked for, so that the form beside them could be exported at all.
       const softened = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).softened] : []).find(Boolean);
-      // Finer where detailed: how much of the form it meshed finer (rust/src/adaptive.rs).
-      const refined = meshes.flatMap(mesh => mesh.userData.volumeMetrics?.quality === 'export' ? [(mesh.userData.volumeMetrics as VolumeMetrics).refined ?? []].flat() : []);
-      const finerNote = refined.length ? ` · Finer where detailed: ${refined.reduce((sum, r) => sum + r.cells, 0).toLocaleString()} cells meshed twice as finely, ${refined.reduce((sum, r) => sum + r.before, 0).toLocaleString()} triangles became ${refined.reduce((sum, r) => sum + r.after, 0).toLocaleString()}` : '';
-      status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${coarsened > 1
+      // Finer where detailed: how much of the form it meshed finer, over every job of the export (rust/src/adaptive.rs).
+      // Said last, as it asks nothing of anyone. First, as the footer shows about 190 characters, the sliced pieces'
+      // warnings, which ask most (the third review: a softened note before them pushed a failing piece out of view), and
+      // after them a Cage left out (a warning too, but one that also shows on the screen, and was said as its form failed);
+      // then what was meshed coarser or may come out softened; then the advice for a file of a piece alone (the fourth
+      // round's check: before them, it pushed them out of view); then what was written.
+      const finerNote = finerExportNote(told.refined), leftOut = cagesLeftOut(left, 'written');
+      status.textContent = `Exported ${meshes.filter(mesh => !isLocator(mesh) && !isModifier(mesh)).length} mesh object(s) to esper.stl in millimetres${
+        slicedExportNote(told, 'warnings')}${leftOut ? ` · ${leftOut}` : ''}${coarsened > 1
         ? cells ? ` · Sampled ${coarsened.toFixed(1)}× coarser: one lattice spans the form, and the mesher takes at most 8 million cells`
-          : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance; raise it in the Inspector for full detail` : ''}${softenedNote(softened, nameOf, sceneLength)}${finerNote}${slicedExportNote(told)}`;
+          : ` · Volumes sampled ${coarsened.toFixed(1)}× coarser to fit the RAM allowance${raisable ? '; raise it in the Inspector for full detail' : ''}` : ''}${
+        softenedNote(softened, nameOf, sceneLength)}${slicedExportNote(told, 'advice')}${slicedExportNote(told, 'written')}${finerNote}`;
     } catch (error) {
+      // (Nothing written: the Cages left out are said, not those that would have been written as drawn.)
+      const leftOut = cagesLeftOut(left);
       status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
-        : `Unable to export: ${error instanceof Error ? error.message : String(error)}`;
+        : `Unable to export: ${error instanceof Error ? error.message : String(error)}${leftOut ? ` · ${leftOut}` : ''}`;
     } finally { work.exporting = false; setSceneBusy(false); }
   };
   return { selectionSTL, slicedSolids };

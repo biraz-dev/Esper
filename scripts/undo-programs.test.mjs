@@ -32,11 +32,12 @@ const { setupLocator, createLocatorGeometry, isLocator } = await load('locator')
 const { setupModifier, disposeModifierDisplay, isModifier } = await load('modifier-objects');
 const { createModifiers } = await load('modifiers');
 const { configureAffineBounds } = await load('affine-bounds');
-const { applyObjectVisibility, isObjectHidden } = await load('object-visibility');
+const { applyObjectVisibility, isObjectHidden, cagesComing, cagesAwaited, formsAwaited } = await load('object-visibility');
+const { holdCageGrids } = await load('cage-volumes');
 const { parentOf, dropFromList } = await load('hierarchy');
 const { isInstance, resolveInstanceSources } = await load('instances');
 const { isSDF, sdfSeed, normalizeSDF } = await load('sdf');
-const { sliceLeftOut, sliceRefusal, sliceTargets } = await load('sdf-slice');
+const { sliceLeftOut, sliceRefusal, sliceTargets, sliceCages } = await load('sdf-slice');
 const { sdfAssemblies } = await load('sdf-scope');
 
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
@@ -114,16 +115,17 @@ function studio({ instances = false } = {}) {
     DEFAULT_CERAMIC, parseCeramic, setWireDisplay, loadWire, wireDisplay, captureSceneObjects, restoreSceneObject, isSDF, isLocator, isModifier, isInstance,
     resolveInstanceSources, configureAffineBounds, setupLocator, setupModifier, setupSDFGuide, disposeSDFGuide, disposeModifierDisplay, colorSDFGuide, parentOf, dropFromList,
     sdf: { invalidate() {} }, modifiers: { update: () => meshModifiers.update() }, geometryResources, projectSession: null,
-    latticeHandles: null, curveEditor: null, polygonEditor: null, pivotEditor: null,
+    latticeHandles: null, cageHandles: null, curveEditor: null, polygonEditor: null, pivotEditor: null,
     updateObjectCount() {}, drawCeramicPins() {}, invalidate() {}, syncPalette: () => meshModifiers.update(), swatch: () => ({}), isInteracting: () => false,
     history: { begin: () => history.begin() }, commitEdit: () => history.commit(),
     sliceLeftOut, sliceRefusal, sliceTargets, sliceSDFAsync: async () => slices(), sdfAssemblies, normalizeSDF, isObjectHidden, registerObject: register,
+    sliceCages, cagesComing, cagesAwaited, formsAwaited, holdCageGrids,
     workplane: { cancel() {} }, finishDrawing() {}, setSceneBusy() {}, report() {}, sdfWorker: null,
   };
   // (The selection as selection.ts keeps it for the scene: which models are chosen, and their guides' colours.)
   const made = new Function(...Object.keys(scope), `
     let activeShading = 'white', activeCeramic = { ...DEFAULT_CERAMIC }, spawnScale = 1, selected = [];
-    const work = { slicing: false };
+    const work = { slicing: false, baking: null };
     const selection = { release() {}, select(value) {
       for (const mesh of selected) colorSDFGuide(mesh, false);
       selected = value ? [value].flat() : [];

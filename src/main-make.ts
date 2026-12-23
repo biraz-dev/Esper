@@ -6,7 +6,8 @@ import { withDescendants, parentOf } from './hierarchy';
 import { isPanelNull, normalizePanelSDF, sdfShells } from './sdf-scope';
 import { type FieldAt, panelPlane, panelPieces, bendReach, panelKeys, pieceCutters, planeCrosses, pieceNames, samePlane } from './panel-cuts';
 import { isLocator } from './locator';
-import { isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
+import { isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesAwaited, cagesComing, cagesLeftOut, cagesTakingPart, eyeClosed, formsAwaited } from './object-visibility';
+import { holdCageGrids, type CageLeftOut } from './cage-volumes';
 import { STANDARD_104, type createHUD } from './hud';
 import { mouldScale, keptNamed, keptSet, addKeptWhenFree, keptSaid } from './matrix-kept';
 import { setWireDisplay, type WireDisplay } from './wire-display';
@@ -51,13 +52,47 @@ export function createMakeCommands(deps: MakeCommandsDeps) {
   let panelling = false, stopPanels: (() => void) | null = null;
   async function makePanels() {
     if (isInteracting() || panelling) return;
+    if (!objects.some(mesh => isPanelNull(mesh) && isObjectVisible(mesh, objects))) { report('Make Panels · Add a Panel cut first (Create, Panel cut) and place it across the form'); return; }
+    // The Cages the form takes in are waited for first, as Export STL waits for its own, the scene held: its shapes with
+    // no eye closed over them, a Cage still being made counted as shown, and the Cages that cut them (object-visibility.ts
+    // cagesTakingPart). A Cage still being made was left out of the form, unsaid, and one just moved, or at a Detail just
+    // chosen, was cut from the grid it still showed (the final review of 22 December). Escape stops the wait as it stops
+    // the rest. Then every piece, and the search for them, takes one grid of each, though another comes meanwhile
+    // (cage-volumes.ts holdCageGrids); one the cage helper could not make just now is cut as drawn, and said so.
+    const picked = [...getSelected()], chosen = picked.filter(mesh => !isPanelNull(mesh));
+    const cages = cagesTakingPart((chosen.length ? withDescendants(chosen, objects) : objects).filter(mesh => isSDF(mesh) && !eyeClosed(mesh, objects)), objects, isSDF);
+    const coming = cagesComing(objects, cages);
+    let left: CageLeftOut[] = [];
+    if (coming) {
+      workplane.cancel(); finishDrawing();
+      panelling = true; setSceneBusy(true);
+      const job: { stop?: () => void } = {};
+      stopPanels = () => job.stop?.();
+      const awaited = formsAwaited(objects, cages);
+      if (awaited) report(`Make Panels · Waiting for ${awaited} · Escape cancels`);
+      try { left = await cagesAwaited(coming, job); } catch (error) {
+        report((error as Error)?.name === 'AbortError' ? 'Make Panels cancelled · the form is as it was' : `Make Panels · ${error instanceof Error ? error.message : String(error)}`);
+        return;
+      } finally { panelling = false; stopPanels = null; setSceneBusy(false); }
+      // (The Scene list takes clicks while the scene is held: a selection changed meanwhile is not cut.)
+      if (getSelected().length !== picked.length || getSelected().some((mesh, i) => mesh !== picked[i])) {
+        report('Make Panels cancelled · The selection changed while it waited · the form is as it was'); return;
+      }
+    }
+    const release = holdCageGrids(cages);
+    try { await panelForm(left); } finally { release(); }
+  }
+  // Make Panels once the Cages' forms have come: `left`, those left out or cut as drawn (cagesComing's answer).
+  async function panelForm(left: readonly CageLeftOut[]) {
     const cuts = objects.filter(mesh => isPanelNull(mesh) && isObjectVisible(mesh, objects));
     if (!cuts.length) { report('Make Panels · Add a Panel cut first (Create, Panel cut) and place it across the form'); return; }
     const chosen = getSelected().filter(mesh => !isPanelNull(mesh));
     const cutting = cuttingSDFs();
     const targets = (chosen.length ? withDescendants(chosen, objects) : objects)
       .filter(mesh => isSDF(mesh) && !cutting.has(mesh) && isObjectVisible(mesh, objects));
-    if (!targets.length) { report('Make Panels · No SDF form to cut: select one, or nothing for the scene'); return; }
+    // (Where nothing is left to cut, the Cages left out are said, as Export STL says them where it writes nothing.)
+    const leftOut = cagesLeftOut(left);
+    if (!targets.length) { report(`Make Panels · No SDF form to cut: select one, or nothing for the scene${leftOut ? ` · ${leftOut}` : ''}`); return; }
     const constraints = objects.filter(mesh => cutting.has(mesh)), parts = [...targets, ...constraints];
     // A lattice that bends the finished surface leaves no field to cut where it shows.
     if (sdfBentWhole(parts, objects).size) { report('Make Panels · A lattice bends the finished surface of this form: its pieces would not lie where it shows (Split into Two can cut one in two)'); return; }
@@ -156,14 +191,16 @@ export function createMakeCommands(deps: MakeCommandsDeps) {
       });
       const roomless = keyed.filter(plane => planeCrosses(kept, planes.indexOf(plane)) && !keys.some(key => planes[key.plane] === plane)
         && !stacked.some(pair => pair.includes(plane))).map(named);
-      report(`Make Panels · ${made.length} panels${keyed.length ? `, ${keys.length} ${keys.length === 1 ? 'key' : 'keys'}` : ''}, spread a little apart · the form and its cuts are hidden; Undo brings them back · Mesh Master each panel before printing`
+      // (A Cage left out, or cut as drawn, said straight after what was made, as Export STL says it: cagesLeftOut.)
+      const cagesSaid = cagesLeftOut(left, 'cut into panels');
+      report(`Make Panels · ${made.length} panels${keyed.length ? `, ${keys.length} ${keys.length === 1 ? 'key' : 'keys'}` : ''}, spread a little apart${cagesSaid ? ` · ${cagesSaid}` : ''} · the form and its cuts are hidden; Undo brings them back · Mesh Master each panel before printing`
         + (roomless.length ? ` · No room for keys at ${roomless.join(', ')}: smaller keys fit a thinner wall` : '')
         + (stacked.length ? ` · ${stacked.map(([plane, under]) => `${named(plane)} lies on ${named(under)}`).join(', ')}: move or turn ${stacked.length === 1 ? 'it' : 'them'}` : '')
         + (thin.length ? ` · ${tooThin}` : '')
         + (missing.length ? ` · ${missing.join(', ')} ${missing.length === 1 ? 'misses' : 'miss'} the form and cut nothing` : ''));
     } catch (error) {
       report((error as Error)?.name === 'AbortError' ? 'Make Panels cancelled · the form is as it was'
-        : `Make Panels · ${error instanceof Error ? error.message : String(error)}`);
+        : `Make Panels · ${error instanceof Error ? error.message : String(error)}${leftOut ? ` · ${leftOut}` : ''}`);
     } finally { panelling = false; stopPanels = null; setSceneBusy(false); }
   }
   // Make blocks (docs/matrix-blocks.md, step 5): the blocks or the pieces with their backs that Matrix's Wall shows,

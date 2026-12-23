@@ -79,7 +79,7 @@ function page(groups = 1, inside = 2) {
   const outliner = { sync: (...values) => list.sync(...values), unlock: () => list.unlock() };
   const dependencies = {
     document, objects, selected: [], tools, polygonEditor, outliner, withDescendants,
-    workplane: { placing: false }, curveEditor: null, screenCut: null, surfaceDraw: null, pivotEditor: null, latticeHandles: null, cylinderHandles: null,
+    workplane: { placing: false }, curveEditor: null, screenCut: null, surfaceDraw: null, pivotEditor: null, latticeHandles: null, cageHandles: null, cylinderHandles: null,
     selectionModes: null, channels: null, objectOptions: null, alignmentControls: null, inspector: null, toolContext: null, workspaceUI: null,
     ceramicControls: null, cylinderControls: null, light: null, projectSession: null, sliding: false,
     modifiers: { update() {} }, selection: { invalidateSurfaceHover() {} }, invalidate() {}, syncActions() {},

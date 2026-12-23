@@ -94,6 +94,7 @@ mod transform;
 pub use transform::{
     fit_bend_sections, slide_at_cell_limit, BendSection, ComponentTransform, TransformFault,
 };
+mod true_distance;
 mod tunnel;
 pub use tunnel::{Tunnel, TunnelError};
 mod volume;
@@ -1263,6 +1264,54 @@ pub extern "C" fn extrusion_rim_scale() -> f32 {
 #[no_mangle]
 pub extern "C" fn extrude_layer(corners: usize, cells: usize, distance: f32) -> bool {
     INPUT.with_borrow_mut(|buf| extrusion::solve(buf, corners, cells, distance))
+}
+/// How many times finer than the lab's own rule each later grid is made, before the finer spacing
+/// for thin parts (a host's Detail setting: Esper's Cage). 1, the lab's rule, unless set; the
+/// lab's own page never sets it.
+#[no_mangle]
+pub extern "C" fn set_detail(factor: f32) {
+    volume::set_detail(factor);
+}
+thread_local! {
+    static LAYOUT: RefCell<[f32; 13]> = const { RefCell::new([0.; 13]) };
+}
+/// The grid `prepare` would make of the input (`count` samples and `pairs` contacts, as `prepare`
+/// takes them) at Detail `factor`, worked out by the code that builds, without building anything:
+/// thirteen numbers at the pointer returned, the nodes along x, y and z, the spacing, the first
+/// node's place, and the least and greatest corners of the samples' box. The factor `set_detail`
+/// set stays as it was.
+#[no_mangle]
+pub extern "C" fn grid_layout(count: usize, pairs: usize, factor: f32) -> *const f32 {
+    let (layout, ext) = INPUT.with_borrow(|buf| {
+        let data = &buf[..count * 10 + pairs * 2];
+        let (samples, contacts) = data.split_at(count * 10);
+        CONTACTS.with_borrow(|cache| {
+            // The contacts found for these very samples, as `prepare` takes them.
+            let known =
+                (!contacts.is_empty() && cache.samples == samples && cache.pairs == contacts)
+                    .then_some(&cache.seams);
+            volume::settled_layout(data, count, known, factor)
+        })
+    });
+    LAYOUT.with_borrow_mut(|out| {
+        let [nx, ny, nz] = layout.dims.map(|n| n as f32);
+        *out = [
+            nx,
+            ny,
+            nz,
+            layout.h,
+            layout.origin[0],
+            layout.origin[1],
+            layout.origin[2],
+            ext[0][0],
+            ext[0][1],
+            ext[0][2],
+            ext[1][0],
+            ext[1][1],
+            ext[1][2],
+        ];
+        out.as_ptr()
+    })
 }
 #[no_mangle]
 pub extern "C" fn prepare(count: usize, pairs: usize, blend: f32) {

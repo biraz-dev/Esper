@@ -67,7 +67,7 @@ export function createSelectionModes(canvas: HTMLCanvasElement, getCamera: () =>
     const bounds = viewport.getBoundingClientRect(); return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
   }
   function accepts(target: EventTarget | null) {
-    return target === canvas || target instanceof Element && !!target.closest('.lattice-handles, .curve-handles, .polygon-handles');
+    return target === canvas || target instanceof Element && !!target.closest('.lattice-handles, .cage-handles, .curve-handles, .polygon-handles');
   }
   function project(): Projected[] {
     const camera = getCamera(); camera.updateMatrixWorld();

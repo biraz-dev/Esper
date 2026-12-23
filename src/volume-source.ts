@@ -1,10 +1,13 @@
 import type { BufferGeometry, Mesh } from 'three';
+import { cageKey, cageShown } from './cage-volumes';
 import { normalizeField } from './field';
+import { isCage } from './grid-shape';
 import { scopedModifiers } from './sdf-deformation';
 import { sdfDistanceScale } from './sdf-distance';
 import { sdfShells } from './sdf-scope';
 import { sourceGeometry } from './modifiers';
 import { shadedSmooth, smoothSource } from './smooth-source';
+import { cageDetailOfFactor, VOLUME_DETAIL_PRESETS } from './volume-quality';
 import { normalizeVolumeSettings, storedBand } from './volume-types';
 import type { VolumeDescriptor, VolumeResult, VolumeSettings } from './volume-types';
 
@@ -84,6 +87,7 @@ function sourceKey(geometry: BufferGeometry, settings: VolumeSettings) {
  * units, found in `objects` when not given. The display and every job ask
  * the same, so they share one stored grid. */
 export function storedVolumeSettings(mesh: Mesh, objects: Mesh[], walls?: number[]): VolumeSettings {
+  if (isCage(mesh)) return cageSettings(mesh);
   // (Without Crisp edges and Smooth shading, which change no grid and no mesh: a job that knew of them would be another job, and mesh again.
   // Nor Finer where detailed, which changes Export STL alone: its job names the ticked objects, SDFJob.finer.)
   const { crisp: _display, smoothShading: _shading, finer: _finer, ...settings } = normalizeVolumeSettings(mesh.userData.volume);
@@ -121,13 +125,35 @@ export function volumeSourcePositions(mesh: Mesh, smooth = normalizeVolumeSettin
   return sourcePositions(sourceCache(sourceGeometry(mesh)), { smooth });
 }
 
+/** A Cage's settings, from the grid it shows (cage-volumes.ts): shown, meshed and exported at its grid's own spacing,
+ * as a converted mesh is at its Detail; its band its grid's whatever its walls (deeper ones are measured to its
+ * triangles, as deep blends are). Its triangles are its surface alone, none buried in another to leave out
+ * (`nested`). Its RAM allowance is To SDF's at the level of the same name as its grid's (Balanced's the usual one,
+ * Fine's and Extra fine's more), as its Detail follows To SDF's levels: a Cage has no box of its own for it. Before it
+ * has a grid (it takes no part until then), the usual ones. */
+function cageSettings(mesh: Mesh): VolumeSettings {
+  const built = cageShown(mesh)?.built, level = built && cageDetailOfFactor(built.factor);
+  const memoryLimitMB = VOLUME_DETAIL_PRESETS.find(preset => preset.id === level?.id)?.memoryMB;
+  return normalizeVolumeSettings(built && { voxelSize: built.voxel, previewVoxelSize: built.voxel, exportVoxelSize: built.voxel,
+    bandVoxels: Math.round(built.band / built.voxel), nested: true, ...(memoryLimitMB ? { memoryLimitMB } : {}) });
+}
+const NO_TRIANGLES = new Float32Array(0);
+
 export function volumeDescriptor(mesh: Mesh, objects: Mesh[], walls?: number[]): VolumeDescriptor {
-  const geometry = sourceGeometry(mesh), cached = sourceCache(geometry);
-  const settings = storedVolumeSettings(mesh, objects, walls), key = sourceKey(geometry, settings);
-  const modifiers = scopedModifiers(mesh, objects);
+  const settings = storedVolumeSettings(mesh, objects, walls), modifiers = scopedModifiers(mesh, objects);
+  let source: VolumeDescriptor['source'];
+  if (isCage(mesh)) {
+    // A Cage's source is the grid it shows, made by the cage helper, under that grid's key, with the surface the lab
+    // exports as its triangles: the same arrays for every copy of it. (None yet: it takes no part.)
+    const shown = cageShown(mesh);
+    source = { key: shown?.key ?? cageKey(mesh.userData.cage), positions: shown?.built.triangles ?? NO_TRIANGLES, grid: shown?.built.grid };
+  } else {
+    const geometry = sourceGeometry(mesh), cached = sourceCache(geometry), key = sourceKey(geometry, settings);
+    source = { key, positions: sourcePositions(cached, settings), grid: cachedGrid(cached, key) };
+  }
   return {
     settings,
-    source: { key, positions: sourcePositions(cached, settings), grid: cachedGrid(cached, key) },
+    source,
     // A Field at rest (no transform yet) or of no strength bends nothing, so
     // it takes no part, as on any shape (sdf-deformation.ts): bending the
     // triangles by it anyway split them finer and converted them again.
@@ -166,6 +192,11 @@ let countedAt = -Infinity;
 export const gridCountedAt = () => countedAt;
 
 export function retainVolumeResult(mesh: Mesh, result: VolumeResult, objects: Mesh[] = [mesh]) {
+  // (A Cage's grid is the page's own already: only what meshing it took is kept, for the export's word on it.)
+  if (isCage(mesh)) {
+    if (result.source.key === cageShown(mesh)?.key) mesh.userData.volumeMetrics = { ...result.metrics };
+    return;
+  }
   if (result.source.grid && (result.metrics.sourceStored || !result.metrics.sourceCached)) {
     if (result.metrics.sourceStored) counts.stored++; else counts.converted++;
     countedAt = performance.now();

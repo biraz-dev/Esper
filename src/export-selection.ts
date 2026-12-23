@@ -6,10 +6,17 @@ import { isCuttingNull, sdfAssemblies, sdfPiecePaths, sdfPiecesApart } from './s
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { isLocator } from './locator';
 import { isModifier } from './modifier-objects';
-import { isObjectHidden } from './object-visibility';
+import { cagesTakingPart, eyeClosed, isObjectHidden } from './object-visibility';
 import { panelRefusal } from './panel-refusal';
 import { deformers, scopedModifiers } from './sdf-deformation';
-import { SOLIDS_BACK, SOLIDS_NEAR } from './solids-apart';
+import { piecesApart, SOLIDS_BACK, SOLIDS_NEAR, type ShapeCorners } from './solids-apart';
+import { cornersIn, joinCorners, numbersOf, packed, type Joined, type JoinPart } from './join-corners';
+
+/** The heavy work on a sliced form's triangles, done where it is handed (Export STL: the mesh worker, off the page):
+ * whether the pieces of a form written whole lie apart all the same (solids-apart.ts piecesApart), and a part's
+ * triangles joined into one surface (join-corners.ts joinCorners). What is handed over is a copy, and may move. */
+export type OffPage = { apart(pieces: ShapeCorners[][]): Promise<boolean>; join(parts: JoinPart[], ownerScale: number): Promise<Joined> };
+const onThePage: OffPage = { apart: async pieces => piecesApart(pieces), join: async (parts, ownerScale) => joinCorners(parts, ownerScale) };
 
 /**
  * What Export STL writes for a selection: each selected object, and for a
@@ -19,10 +26,11 @@ import { SOLIDS_BACK, SOLIDS_NEAR } from './solids-apart';
  * ancestor's) are left out: hidden is out of the scene, for export as for
  * the view (one isolated out of view is still exported: isolation is only a
  * way of looking). A hidden SDF a shown instance copies is still read for
- * that instance (exportSDFSources).
+ * that instance (exportSDFSources). `hidden`: what counts as hidden (an
+ * export's wait counts a Cage still being made as shown: exportCages).
  */
-export function exportObjects<T extends THREE.Mesh>(selected: readonly T[], objects: T[]): T[] {
-  const shown = (mesh: T) => !isObjectHidden(mesh, objects);
+export function exportObjects<T extends THREE.Mesh>(selected: readonly T[], objects: T[], hidden: (mesh: T, objects: T[]) => boolean = isObjectHidden): T[] {
+  const shown = (mesh: T) => !hidden(mesh, objects);
   if (!selected.length) return objects.filter(shown);
   return [...new Set(selected.flatMap(mesh => isModifier(mesh) || isLocator(mesh) ? withDescendants([mesh], objects) : [mesh]))].filter(shown);
 }
@@ -37,24 +45,48 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
   return [...new Set(meshes.flatMap(mesh => instanceModels(mesh, objects, links).filter(isSDF)))];
 }
 
+/**
+ * The Cages an export of `selected` takes in once their forms have come
+ * (object-visibility.ts cagesTakingPart): those among the SDFs it writes,
+ * worked out as above with a Cage still being made counted as shown (it
+ * takes part once its grid has come), and those that cut what it writes.
+ * Export STL, Mesh Master, the Hollower and Bake SDF wait for these before
+ * they look at the scene, and name those whose forms could not be made.
+ */
+export function exportCages<T extends THREE.Mesh>(selected: readonly T[], objects: T[]): T[] {
+  return cagesTakingPart(exportSDFSources(exportObjects(selected, objects, eyeClosed), objects, isSDF), objects, isSDF) as T[];
+}
+
 /** What an export says of sliced pieces written together: `solids`, how many
  * were written as solids of their own; `joined`, how many forms hold pieces
  * that another shape joins (each written as one solid, as drawn); `whole`, how
  * many forms with pieces apart were written as one solid all the same, as
  * drawn, as the sides of their cut could not be told (export-selection.ts
- * sidesOf); `parts`,
+ * sidesOf); `instanced`, how many forms with pieces apart were written as one
+ * solid, as drawn, as an instance exported shows those pieces together; `parts`,
  * for the writer, each such solid's shapes by id (solids numbered from 1);
  * `names`, each solid's piece as the Scene list names it. From the writer
  * (stl.ts SolidsWritten): `order`, the solids in the order written; `lost`,
  * those Mesh Master passes alone and fails as written (`order` holds only
  * the solids written: a piece whose side of the cut holds nothing is left
  * out, and the export line counts those written); `open`, those not
- * closed. Asked of an export: `closing`, shapes (by id) whose forms are
+ * closed; `stopped`, that the search for an order with fewer of them lost was
+ * cut short (solids-apart.ts ORDER_VERDICTS). Of every export, sliced or not
+ * (meshExportSDFs): `refined`, what Finer where detailed did, over every job
+ * of it, each job once. Asked of an export: `closing`, shapes (by id) whose forms are
  * written as one solid, as drawn, as a solid of theirs was not closed when
  * parted (main-files.ts selectionSTL); `unclosed`, how many forms were. */
-export type SlicedExport = { solids: number; joined: number; whole?: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[]; near?: number[];
-  open?: number[]; closing?: Set<string>; unclosed?: number };
-export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map(), names: new Map() });
+export type SlicedExport = { solids: number; joined: number; whole?: number; instanced?: number; parts: Map<string, number>; names?: Map<number, string>; order?: number[]; lost?: number[]; near?: number[];
+  open?: number[]; stopped?: boolean; closing?: Set<string>; unclosed?: number; refined?: Refined };
+/** What Finer where detailed did (rust/src/adaptive.rs): cells marked, cells meshed twice as finely, and the triangles
+ * there before and after. */
+export type Refined = { marked: number; cells: number; before: number; after: number };
+// (A record of its own begins its count afresh: an export written again, closingAgain, counts only its own jobs.)
+export const slicedExport = (): SlicedExport => ({ solids: 0, joined: 0, parts: new Map(), names: new Map(), refined: { marked: 0, cells: 0, before: 0, after: 0 } });
+/** What the export line adds for Finer where detailed: how much of the form it meshed finer (nothing where none). */
+export function finerExportNote(refined: Refined | undefined): string {
+  return refined?.cells ? ` · Finer where detailed: ${refined.cells.toLocaleString()} cells meshed twice as finely, ${refined.before.toLocaleString()} triangles became ${refined.after.toLocaleString()}` : '';
+}
 /** What to ask of an export again after `told` wrote solids that are not closed (null: none): the forms that hold
  * them, as one solid each, as drawn. */
 export function closingAgain(told: SlicedExport): SlicedExport | null {
@@ -63,26 +95,43 @@ export function closingAgain(told: SlicedExport): SlicedExport | null {
   for (const [id, number] of told.parts) if (told.open.includes(number)) closing.add(id);
   return { ...slicedExport(), closing };
 }
-/** What the export line adds for sliced pieces written together (nothing where there are none). */
-export function slicedExportNote(told: SlicedExport | undefined): string {
+/** What the export line adds for sliced pieces written together (nothing where there are none). `part`: the warnings
+ * alone, the advice for a file of a piece alone, or what was written alone (main-files.ts puts what was meshed coarser
+ * and what may come out softened between the warnings and the advice), or all three. */
+export function slicedExportNote(told: SlicedExport | undefined, part: 'warnings' | 'advice' | 'written' | 'all' = 'all'): string {
   if (!told) return '';
   const names = (numbers: number[] | undefined) => (numbers ?? []).map(number => told.names?.get(number) ?? `piece ${number}`);
-  const listed = (pieces: string[]) => pieces.length > 1 ? `${pieces.slice(0, -1).join(', ')} and ${pieces[pieces.length - 1]}` : pieces[0];
+  const listed = (pieces: string[], and = 'and') => pieces.length > 1 ? `${pieces.slice(0, -1).join(', ')} ${and} ${pieces[pieces.length - 1]}` : pieces[0];
   const lost = names(told.lost), named = listed(lost);
+  const near = names(told.near?.filter(number => !told.lost?.includes(number))), nearNamed = listed(near);
   // What exporting such a piece by itself gives: a file of it alone, meshed without the other pieces' shapes, so where
   // it blends with another shape it can come out a little otherwise than in this file (each part's job here holds the
-  // whole form, and a fillet takes the largest Blend folded before it).
-  const alone = (count: number) => `; for a file of ${count > 1 ? 'each' : 'it'} alone, select ${count > 1 ? 'each' : 'it'} and export it: it is meshed without the other pieces, so where it blends with another shape it can come out a little different; check it in Mesh Master`;
-  const near = names(told.near?.filter(number => !told.lost?.includes(number))), nearNamed = listed(near);
+  // whole form, and a fillet takes the largest Blend folded before it). Said once, naming every piece it is for (the
+  // third review: it was said twice), after what was meshed coarser and what may come out softened (main-files.ts):
+  // said straight after its warning, in 187 characters, it pushed those out of the footer's view (the fourth round's
+  // check). The warnings themselves come first.
+  const advised = [...lost, ...near];
+  const advice = advised.length ? ` · For a file of ${listed(advised, 'or')} alone, select it and export it: meshed alone, it can differ a little where it blends; check it in Mesh Master` : '';
   // (The solids written: a piece whose side of the cut holds nothing is left out of the file. Before the writer has
   // told, the pieces parted.)
   const solids = told.order?.length ?? told.solids;
-  return `${solids > 1 ? ` · ${solids} sliced pieces written as ${solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
-    lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check in this file, though ${lost.length > 1 ? 'each passes' : 'it passes'} before being set apart at the cut${alone(lost.length)}` : ''}${
-    near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there${alone(near.length)}` : ''}${
-    told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}${
+  // What the owner must act on first, as the footer shows about 190 characters (the whole line on hover): a piece that
+  // fails the print check, pieces that would not close, a cut that could not be followed, a piece a slicer may join to
+  // another; then (main-files.ts) what was meshed coarser or may come out softened, the advice for a file of a piece
+  // alone, and what was written; the search cut short last.
+  const warnings = `${
+    lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check in this file, though ${lost.length > 1 ? 'each passes' : 'it passes'} before being set apart at the cut` : ''}${
+    // (Not "as one solid": the form as drawn can be open too, as under a Symmetry at the cut.)
+    told.unclosed ? ` · Sliced pieces that would not close as separate solids are written as drawn, which may be open too` : ''}${
     told.whole ? ` · Sliced pieces whose cut could not be followed are written as one solid, as drawn` : ''}${
-    told.unclosed ? ` · Sliced pieces that would not close as separate solids are written as one solid, as drawn` : ''}`;
+    near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there` : ''}`;
+  const written = `${
+    solids > 1 ? ` · ${solids} sliced pieces written as ${solids} separate solids, set ${SOLIDS_BACK} mm apart at the cut` : ''}${
+    told.joined ? ` · Sliced pieces that another shape joins are written as one solid` : ''}${
+    told.instanced ? ` · Sliced pieces that an instance shows together are written as one solid, as drawn` : ''}${
+    // (The search tries some orders, not all, bound or not: solids-apart.ts solidsInOrder.)
+    told.stopped ? ' · The search for an order with fewer failing pieces was cut short, to save time' : ''}`;
+  return part === 'warnings' ? warnings : part === 'advice' ? advice : part === 'written' ? written : warnings + advice + written;
 }
 
 /** What Mesh Master and the Hollower say when the pieces of a Slice are handed to them together (`count`: how many
@@ -135,13 +184,28 @@ export async function slicedSolidCount<T extends THREE.Mesh>(meshes: readonly T[
  * that side is that part's solid,
  * whichever shape owns it. `told.parts` gives the writer each solid's shapes
  * (stl.ts writeSTL keeps their corners apart). Where the sides cannot be
- * told, the form is one solid, as drawn (`told.whole`).
+ * told, the form is one solid, as drawn (`told.whole`), unless its pieces
+ * lie apart in the file all the same (solids-apart.ts piecesApart).
+ * `offPage` judges that, and joins each part's triangles into one surface
+ * (join-corners.ts joinCorners): Export STL hands both to the mesh worker.
  * Pieces another shape joins (its box reaches both) stay one form, as
  * drawn, and so do pieces one exported instance shows together (its copy
  * of them is one surface, which the clean-up would join).
  */
 export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[], sources: T[], constraints: T[], cutters: T[], objects: T[],
-  mesh: (models: T[]) => Promise<Map<THREE.Mesh, THREE.BufferGeometry>>, told?: SlicedExport): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
+  meshJob: (models: T[]) => Promise<Map<THREE.Mesh, THREE.BufferGeometry>>, told?: SlicedExport,
+  offPage: OffPage = onThePage): Promise<Map<THREE.Mesh, THREE.BufferGeometry>> {
+  // Each job meshed: what Finer where detailed did in it, added once to what the export says (every converted shape
+  // of a job carries the job's total, meshSDFAsync; a parted form is meshed in a job for each part).
+  const mesh = async (models: T[]) => {
+    const made = await meshJob(models);
+    const job = [...made.values()].find(geometry => geometry.userData.refined)?.userData.refined as Refined | undefined;
+    if (told && job?.cells) {
+      const sum = told.refined ?? { marked: 0, cells: 0, before: 0, after: 0 };
+      told.refined = { marked: sum.marked + job.marked, cells: sum.cells + job.cells, before: sum.before + job.before, after: sum.after + job.after };
+    }
+    return made;
+  };
   const exported = new Set<THREE.Mesh>(meshes), cutting = new Set<THREE.Mesh>(cutters), joined = new Set<THREE.Mesh>();
   const isBrought = (model: THREE.Mesh) => !exported.has(model) && !cutting.has(model) && !joined.has(model);
   const links = sources.some(isBrought) || told && meshes.some(isInstance) ? resolveInstanceSources(objects) : undefined;
@@ -171,11 +235,16 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
     if (apart.length === drawn.length) return mesh(models);
     // Forms written whole as their cut could not be followed: each one's pieces (asked again once meshed).
     const wholes: THREE.Mesh[][][] = [];
-    const settled = (made: Map<THREE.Mesh, THREE.BufferGeometry>) => {
+    const settled = async (made: Map<THREE.Mesh, THREE.BufferGeometry>) => {
       // (Pieces that lie apart in the file all the same, as a Field holds pieces moved far apart in one form, are not
       // written as one solid: a slicer takes them apart. The line speaks only of those that touch.)
-      for (const pieces of wholes) if (piecesApartIn(made, pieces, objects)) told!.whole = told!.whole! - 1;
-      return made;
+      try {
+        for (const pieces of wholes) {
+          const corners = piecesCorners(made, pieces, objects);
+          if (corners && await offPage.apart(corners)) told!.whole = told!.whole! - 1;
+        }
+        return made;
+      } catch (error) { made.forEach(geometry => geometry.dispose()); throw error; }
     };
     const shown = links ? meshes.filter(isInstance).map(instance => new Set<THREE.Mesh>(instanceModels(instance, objects, links))) : [];
     // Each form parted: its shapes, its parts (a piece with what joins it alone), the side of the cut each part keeps,
@@ -186,7 +255,9 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
       const split = apart.filter(part => solidsOf(part).some(entry => sdfPiecePaths(entry.groups).length)).map(part => solidsOf(part))
         .filter(part => part.length && members.has(part[0].mesh));
       const pieces = split.map(part => part.map(entry => entry.mesh));
-      if (pieces.length < 2 || shown.some(models => pieces.filter(part => part.some(model => models.has(model))).length > 1)) continue;
+      if (pieces.length < 2) continue;
+      // (An instance exported shows two of its pieces: its copy of them is one surface. One solid, as drawn.)
+      if (shown.some(models => pieces.filter(part => part.some(model => models.has(model))).length > 1)) { told.instanced = (told.instanced ?? 0) + 1; continue; }
       // (A form a solid of which was not closed when parted: one solid, as drawn.)
       if (told.closing && [...members].some(model => told.closing!.has(model.uuid))) { told.unclosed = (told.unclosed ?? 0) + 1; continue; }
       const sides = sidesOf(split, entries, objects, cutters);
@@ -232,13 +303,13 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
           }
           for (const [owner, theirs] of foreign) {
             const own = made.get(owner as T);
-            made.set(owner as T, joinedInto(owner, own, theirs));
+            made.set(owner as T, await joinedInto(owner, own, theirs, offPage.join));
             own?.dispose(); theirs.forEach(([, geometry]) => geometry.dispose());
           }
         }
       }
-      return settled(made);
     } catch (error) { made.forEach(geometry => geometry.dispose()); throw error; }
+    return settled(made);
   };
   const brought = new Set<THREE.Mesh>(sources.filter(isBrought));
   // (A group of the mesher's holding one brought in and a solid meshed with
@@ -262,32 +333,18 @@ export async function meshExportSDFs<T extends THREE.Mesh>(meshes: readonly T[],
  * by the one cutter that stands for the pair, so the sides of a form's parts never overlap and leave nothing out. */
 type Side = { cutter: THREE.Mesh; inside: boolean };
 
-/** Whether the pieces of a form written whole (`pieces`: each piece's shapes) lie apart in the file all the same:
- * meshed (`made`), no corner of one piece's triangles lies within SOLIDS_NEAR of a corner of another's, where a slicer
- * would join them. Not where a shape's triangles are missing (nothing meshed: Mesh Master's count), or move after
- * meshing (bent whole, or under a Symmetry, a Radial array, a lattice): there it cannot be told. */
-function piecesApartIn(made: Map<THREE.Mesh, THREE.BufferGeometry>, pieces: THREE.Mesh[][], objects: THREE.Mesh[]): boolean {
-  const cell = SOLIDS_NEAR, keyOf = (x: number, y: number, z: number) => `${x},${y},${z}`;
-  const owner = new Map<string, number[]>(), point = new THREE.Vector3();
-  for (const [k, part] of pieces.entries()) for (const model of part) {
+/** The pieces of a form written whole (`pieces`: each piece's shapes), meshed (`made`), as solids-apart.ts piecesApart
+ * judges whether they lie apart in the file all the same: each shape's corners as meshed, and the matrix that places
+ * them. None where a shape's triangles are missing (nothing meshed: Mesh Master's count), or move after meshing (bent
+ * whole, or under a Symmetry, a Radial array, a lattice): there it cannot be told. The corners are copies, three numbers
+ * a corner, that can be handed on whole (Export STL's mesh worker takes them, mesh-worker-client.ts apart). */
+function piecesCorners(made: Map<THREE.Mesh, THREE.BufferGeometry>, pieces: THREE.Mesh[][], objects: THREE.Mesh[]): ShapeCorners[][] | null {
+  for (const model of pieces.flat()) {
     const geometry = made.get(model);
-    if (!geometry || geometry.userData.preBooleanDeformation === false || scopedModifiers(model, objects).some(modifier => modifier.userData.kind !== 'field')) return false;
+    if (!geometry || geometry.userData.preBooleanDeformation === false || scopedModifiers(model, objects).some(modifier => modifier.userData.kind !== 'field')) return null;
     model.updateWorldMatrix(true, false);
-    const position = geometry.getAttribute('position');
-    for (let i = 0; i < position.count; i++) {
-      // (As the file holds it: in the world, in single precision.)
-      point.fromBufferAttribute(position, i).applyMatrix4(model.matrixWorld);
-      const x = Math.fround(point.x), y = Math.fround(point.y), z = Math.fround(point.z);
-      const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell);
-      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
-        const near = owner.get(keyOf(cx + dx, cy + dy, cz + dz));
-        if (near) for (let at = 0; at < near.length; at += 4) if (near[at] !== k && Math.hypot(near[at + 1] - x, near[at + 2] - y, near[at + 3] - z) <= cell) return false;
-      }
-      const key = keyOf(cx, cy, cz), list = owner.get(key) ?? [];
-      list.push(k, x, y, z); owner.set(key, list);
-    }
   }
-  return true;
+  return pieces.map(part => part.map(model => ({ positions: packed(cornersIn(made.get(model)!.getAttribute('position'))), matrix: model.matrixWorld.elements.slice() })));
 }
 
 /** A cutter's shape and size, whatever it does with them (its operation, hard cut or edge, and blend left out). */
@@ -370,79 +427,29 @@ function sideCutter(side: Side): THREE.Mesh {
   return made;
 }
 
-/** How far a corner brought through another frame is joined to one already there (see joinedInto): two to the power of
- * the largest coordinate's exponent less this, sixteen times the reach of the writer's weld (rust/src/stl.rs). */
-const SNAP = 18;
-
 /** `own` (the owner's triangles) with `foreign` triangles (other shapes' of the same solid) brought into the owner's
- * space: one surface, its corners shared as each part shared them (the writer's clean-up keeps shared corners
- * together). Shapes standing exactly where the owner stands are taken as they are. A shape standing elsewhere (a copy
- * a hair away, or another shape) has its corners brought through two frames, which can leave a corner the mesher shared
- * with the owner's surface a few units in the last place away from the owner's own (3e-5 mm on a 120 mm form, bent by a
- * Field): more than the writer welds within (two units in the last place of a solid's largest coordinate), and the seam
- * stayed open. Such a corner takes the very corner already here that lies within `SNAP` of it, sixteen times the
- * writer's weld. */
-function joinedInto(owner: THREE.Mesh, own: THREE.BufferGeometry | undefined, foreign: [THREE.Mesh, THREE.BufferGeometry][]): THREE.BufferGeometry {
+ * space: one surface, its corners shared as each part shared them (join-corners.ts joinCorners, done by `join`: Export
+ * STL's mesh worker, off the page, which is handed copies of the triangles). (Exported for its test.) */
+export async function joinedInto(owner: THREE.Mesh, own: THREE.BufferGeometry | undefined, foreign: [THREE.Mesh, THREE.BufferGeometry][],
+  join: OffPage['join']): Promise<THREE.BufferGeometry> {
   owner.updateWorldMatrix(true, false);
   const back = owner.matrixWorld.clone().invert(), parts = ([...(own ? [[owner, own]] : []), ...foreign] as [THREE.Mesh, THREE.BufferGeometry][])
     .filter(([, geometry]) => geometry.getAttribute('position'));
-  const corners = parts.reduce((sum, [, geometry]) => sum + geometry.getAttribute('position').count, 0);
-  const indices = parts.reduce((sum, [, geometry]) => sum + (geometry.index?.count ?? geometry.getAttribute('position').count), 0);
-  const positions = new Float32Array(corners * 3), normals = new Float32Array(corners * 3), index = new Uint32Array(indices);
-  const point = new THREE.Vector3(), normal = new THREE.Vector3();
-  // The reach of a snap, in the owner's space: SNAP of the largest coordinate in the world, by the owner's largest scale.
-  // (None where every shape stands where the owner stands: nothing goes through another frame.)
-  const elsewhere = parts.some(([model]) => { model.updateWorldMatrix(true, false); return model !== owner && !model.matrixWorld.equals(owner.matrixWorld); });
-  let largest = 0;
-  if (elsewhere) for (const [model, geometry] of parts) {
-    const position = geometry.getAttribute('position');
+  const copies = new Map<THREE.TypedArray, THREE.TypedArray>();
+  const handed = parts.map(([model, geometry]): JoinPart => {
     model.updateWorldMatrix(true, false);
-    for (let v = 0; v < position.count; v++) {
-      point.fromBufferAttribute(position, v).applyMatrix4(model.matrixWorld);
-      largest = Math.max(largest, Math.abs(point.x), Math.abs(point.y), Math.abs(point.z));
-    }
-  }
-  const reach = largest > 0 ? 2 ** (Math.floor(Math.log2(largest)) - SNAP) / owner.matrixWorld.getMaxScaleOnAxis() : 0;
-  const placed = new Map<string, number[]>(), cell = (value: number) => Math.floor(value / reach);
-  const snapped = (x: number, y: number, z: number) => {
-    let best = -1, nearest = reach;
-    const cx = cell(x), cy = cell(y), cz = cell(z);
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
-      for (const corner of placed.get(`${cx + dx},${cy + dy},${cz + dz}`) ?? []) {
-        const far = Math.hypot(positions[corner * 3] - x, positions[corner * 3 + 1] - y, positions[corner * 3 + 2] - z);
-        if (far <= nearest) { nearest = far; best = corner; }
-      }
-    }
-    return best;
-  };
-  let first = 0, at = 0;
-  for (const [model, geometry] of parts) {
-    const position = geometry.getAttribute('position'), turned = geometry.getAttribute('normal'), given = geometry.index;
-    model.updateWorldMatrix(true, false);
-    const to = model === owner || model.matrixWorld.equals(owner.matrixWorld) ? null : back.clone().multiply(model.matrixWorld);
-    const facing = to && new THREE.Matrix3().getNormalMatrix(to), mirrored = !!to && to.determinant() < 0;
-    for (let v = 0; v < position.count; v++) {
-      point.fromBufferAttribute(position, v); if (to) point.applyMatrix4(to);
-      const twin = to && reach > 0 ? snapped(point.x, point.y, point.z) : -1;
-      positions.set(twin < 0 ? [point.x, point.y, point.z] : positions.subarray(twin * 3, twin * 3 + 3), (first + v) * 3);
-      if (reach > 0) {
-        const key = `${cell(positions[(first + v) * 3])},${cell(positions[(first + v) * 3 + 1])},${cell(positions[(first + v) * 3 + 2])}`;
-        const list = placed.get(key); if (list) list.push(first + v); else placed.set(key, [first + v]);
-      }
-      if (turned) { normal.fromBufferAttribute(turned, v); if (facing) normal.applyMatrix3(facing).normalize(); normals.set([normal.x, normal.y, normal.z], (first + v) * 3); }
-    }
-    const n = given?.count ?? position.count;
-    for (let i = 0; i < n; i++) {
-      // (A mirroring between the two turns each triangle over: two of its corners swapped keep it facing out.)
-      const corner = mirrored && i % 3 ? i + (i % 3 === 1 ? 1 : -1) : i;
-      index[at++] = first + (given ? given.getX(corner) : corner);
-    }
-    first += position.count;
-  }
+    const turned = geometry.getAttribute('normal');
+    return { position: numbersOf(geometry.getAttribute('position'), copies), ...(turned ? { normal: numbersOf(turned, copies) } : {}),
+      ...(geometry.index ? { index: numbersOf(geometry.index, copies) } : {}), world: model.matrixWorld.elements.slice(),
+      // (None where it stands exactly where the owner stands: taken as it is.)
+      to: model === owner || model.matrixWorld.equals(owner.matrixWorld) ? null : back.clone().multiply(model.matrixWorld).elements.slice() };
+  });
+  const { positions, normals, index, sphere } = await join(handed, owner.matrixWorld.getMaxScaleOnAxis());
   const joined = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(positions, 3)).setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   joined.setIndex(new THREE.BufferAttribute(index, 1));
   joined.userData = { ...(own ?? foreign[0][1]).userData };
-  joined.computeBoundingSphere();
+  // (As computeBoundingSphere makes it, where the surface was joined.)
+  joined.boundingSphere = new THREE.Sphere(new THREE.Vector3(sphere[0], sphere[1], sphere[2]), sphere[3]);
   return joined;
 }
 

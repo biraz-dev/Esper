@@ -27,6 +27,7 @@ export interface VolumeKernel {
   nv_grid_meta(grid: number, gridBytes: number, output: number): number;
   nv_grid_encloses?(grid: number, gridBytes: number): number;
   nv_grid_texture?(grid: number, gridBytes: number, maxTexels: number, maxCount: number): number;
+  nv_grid_from_samples?(values: number, nx: number, ny: number, nz: number, ox: number, oy: number, oz: number, spacing: number, scale: number, maxBytes: number): number;
   nv_grid_texture_crisp?(grid: number, gridBytes: number, maxTexels: number, maxCount: number, triangles: number, triangleCount: number, degrees: number): number;
   nv_volume_add?(grid: number, gridBytes: number, triangles: number, triangleCount: number, external: number): number;
   nv_volume_drop?(id: number): void;
@@ -57,6 +58,9 @@ export interface VolumeKernel {
   esper_heap_bytes?(): number;
 }
 
+/** The most bytes a Cage's grid takes (gridFromSamples): the largest the cage note
+ * measured is about 10 MB. */
+export const SAMPLED_GRID_LIMIT = 256 * 1024 * 1024;
 export type VolumeField = { capped: number; recomputed: number; fallbacks: number; skipped: number };
 export type FieldOwner = { inverse: ArrayLike<number>; normal: ArrayLike<number>; mirrored: boolean };
 export type FinishedField = { sampled: number; kept: number; outputs: { vertices: Float32Array; index: Uint32Array | null }[];
@@ -260,12 +264,18 @@ export function createVolumeKernel(wasm: VolumeKernel) {
       let known = volumes.get(grid);
       // Jobs reach a worker as copies, so a volume is also recognized by its
       // bytes; it then keeps its id, distance BVH and helper copies, and is
-      // found by this job's array next.
+      // found by this job's arrays next: its grid and its triangles, which
+      // the job's other shapes may hand again (the pieces of a sliced Cage
+      // share one grid and one set of triangles: keeping the triangles it
+      // was added with, the next piece's dropped it while the first one's
+      // plan still named it). Triangles of the same bytes in another array
+      // are the same volume too.
       if (!known) for (const [stored, entry] of volumes) {
         if (entry.external === external && sameBytes(entry.bytes, grid) && sameBytes(entry.triangles, triangles)) {
-          volumes.delete(stored); volumes.set(grid, entry); known = entry; triangles = entry.triangles; break;
+          volumes.delete(stored); volumes.set(grid, entry); known = entry; entry.triangles = triangles; break;
         }
       }
+      if (known && known.triangles !== triangles && known.external === external && sameBytes(known.triangles, triangles)) known.triangles = triangles;
       if (known?.triangles === triangles && known.external === external) { volumes.delete(grid); volumes.set(grid, known); return known.id; }
       if (known) { wasm.nv_volume_drop!(known.id); volumes.delete(grid); }
       const id = call(grid.byteLength, gridPointer => {
@@ -554,6 +564,22 @@ export function createVolumeKernel(wasm: VolumeKernel) {
         if (wasm.nv_grid_meta(source, grid.byteLength, output)) throw error();
         return Array.from(new Float32Array(wasm.memory.buffer, output, 8));
       } finally { wasm.nv_free(source, grid.byteLength); if (output) wasm.nv_free(output, 32); }
+    },
+    /** A grid of distances sampled elsewhere, in a converted mesh's form (rust/src/volume/samples.rs): a Cage's,
+     * `values` one a node, x fastest, `dims` nodes from `origin`, `spacing` apart, everything times `scale`. Its
+     * values are kept as they are: nothing measured from triangles replaces them near its surface. */
+    gridFromSamples(values: Float32Array, dims: readonly [number, number, number], origin: readonly [number, number, number],
+      spacing: number, scale: number, maxBytes = SAMPLED_GRID_LIMIT): Uint8Array {
+      if (!wasm.nv_grid_from_samples) throw new Error('This geometry module makes no grid of a cage.');
+      // (The module reads as many values as the counts ask for.)
+      if (values.length !== dims[0] * dims[1] * dims[2]) throw new Error('Volume: The cage\'s grid is not a grid of distances.');
+      const pointer = allocate(Math.max(4, values.byteLength));
+      try {
+        new Float32Array(wasm.memory.buffer, pointer, values.length).set(values);
+        const result = wasm.nv_grid_from_samples(pointer, dims[0], dims[1], dims[2], origin[0], origin[1], origin[2], spacing, scale, maxBytes);
+        if (!result) throw error();
+        return taken(wasm, result);
+      } finally { wasm.nv_free(pointer, Math.max(4, values.byteLength)); }
     },
     /** The grid's stored values as a 3D texture for the GPU display, at most
      * `maxTexels` texels and `maxCount` along each axis (rust/src/volume.rs

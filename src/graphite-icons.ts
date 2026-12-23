@@ -290,6 +290,13 @@ export const GLYPHS: Record<string, { master: string; small: string; label: stri
     "small": "<path d=\"m4 6 13-3 4 15-15 3ZM4 6l2 15M10.5 4.5 13 19.5M17 3l4 15M5 13.5 19 10.5\"/><circle cx=\"4\" cy=\"6\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"17\" cy=\"3\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"21\" cy=\"18\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"6\" cy=\"21\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/>",
     "label": "Lattice"
   },
+  // Added in Esper for the Cage (docs/cage-in-esper.md), not in the hand-off's design-data.json: keep it when
+  // this file is made again (scripts/cage-record.test.mjs looks for it).
+  "cage": {
+    "master": "<path d=\"M12 2.75 21 7.75v9L12 21.25 3 16.75v-9Z\" opacity=\"0.6\"/><ellipse cx=\"12\" cy=\"12\" rx=\"5.5\" ry=\"5\" fill=\"currentColor\" fill-opacity=\"0.18\"/><circle cx=\"12\" cy=\"2.75\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"21\" cy=\"7.75\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"21\" cy=\"16.75\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"12\" cy=\"21.25\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"3\" cy=\"16.75\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"3\" cy=\"7.75\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/>",
+    "small": "<path d=\"M12 2.75 21 7.75v9L12 21.25 3 16.75v-9Z\" opacity=\"0.6\"/><ellipse cx=\"12\" cy=\"12\" rx=\"5.5\" ry=\"5\" fill=\"currentColor\" fill-opacity=\"0.18\"/><circle cx=\"12\" cy=\"2.75\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"21\" cy=\"7.75\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"21\" cy=\"16.75\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"12\" cy=\"21.25\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"3\" cy=\"16.75\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/><circle cx=\"3\" cy=\"7.75\" r=\"1.4\" fill=\"currentColor\" fill-opacity=\"1\"/>",
+    "label": "Cage"
+  },
   "field": {
     "master": "<circle cx=\"12\" cy=\"12\" r=\"9\" opacity=\"0.4\"/><circle cx=\"12\" cy=\"12\" r=\"5.5\" opacity=\"0.7\"/><circle cx=\"12\" cy=\"12\" r=\"2\" fill=\"currentColor\" fill-opacity=\"1\"/>",
     "small": "<circle cx=\"12\" cy=\"12\" r=\"9\" opacity=\"0.4\"/><circle cx=\"12\" cy=\"12\" r=\"5.5\" opacity=\"0.7\"/><circle cx=\"12\" cy=\"12\" r=\"2\" fill=\"currentColor\" fill-opacity=\"1\"/>",

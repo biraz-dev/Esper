@@ -119,7 +119,7 @@ export function stlSurfaces(objects: THREE.Mesh[], memoryLimitMB = 128, solidOf?
  * where the order mends them); `open`, those that are not closed as a printing
  * slicer reads them (each by itself, before any set-back: the page then writes
  * their forms again as one solid, as drawn; main-files.ts selectionSTL). */
-export type SolidsWritten = { order?: number[]; lost?: number[]; near?: number[]; open?: number[] };
+export type SolidsWritten = { order?: number[]; lost?: number[]; near?: number[]; open?: number[]; stopped?: boolean };
 
 /** A binary STL of `surfaces` (stlSurfaces): STLExporter's, generated
  * surfaces then cleaned (stl-cleanup.ts). On any thread with the geometry
@@ -153,6 +153,8 @@ export function writeSTL(surfaces: STLSurface[], memoryLimitMB = 128, written?: 
       written.order = kept.order.map(k => solids[k].number);
       written.lost = kept.lost.map(k => solids[k].number); written.near = kept.near.map(k => solids[k].number);
       written.open = solids.flatMap(({ number }, k) => isClosed(alone[k]) ? [] : [number]);
+      // (The search for a better order was cut short: the verdicts ran out, solidsInOrder.)
+      if (kept.stopped) written.stopped = true;
     }
   } else files.push(writeTogether(surfaces, memoryLimitMB));
   const count = files.reduce((sum, file) => sum + file.getUint32(80, true), 0);

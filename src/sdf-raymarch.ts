@@ -778,26 +778,24 @@ const INTERPRETER = /* glsl */ `
 `;
 
 // The same for a group that holds the pieces of a Slice (its program has a step 6, rust/src/sdf.rs preview_program):
-// a member of the pieces closes into them with no blend, the plain lesser, just inside where both read exactly
-// nothing (apart_min). Only such groups run it, so every other group's shader is what it was, to the letter.
+// a member of the pieces closes into them as any group closes, but with no blend: the plain lesser (the one there
+// first where they are equal), just inside where both read exactly nothing (apart_min). Only such groups run it, so
+// every other group's shader is what it was, to the letter. The step rides on the close (2) and its fold, changed in
+// three places, with no block of its own: a bent group's shader inlines the interpreter wherever it reads the field,
+// and a block of its own (thirteen lines) lost the software renderer its graphics context there (gpu-preview.spec.mjs,
+// a ball sliced in place in a group a Field or a Lattice bends). (Both read exactly nothing just when the piece does
+// and the lesser kept is the one already there, so that it does too.)
 const JUST_INSIDE = '-1.17549435e-38';
-const SHELL_BRANCH = `      } else if (instruction.x > 4.5) {
-        // A shell: the open group hollowed by its wall.`;
-const INTERPRETER_APART = INTERPRETER.replace(SHELL_BRANCH, `      } else if (instruction.x > 5.5) {
-        // A piece of a Slice closes into the pieces with no blend.
-        bool none = empty[top];
-        value = values[top]; owner = owners[top]; blend = blends[top]; top--;
-        if (none) continue;
-        if (empty[top]) {
-          values[top] = value; owners[top] = owner; blends[top] = blend; empty[top] = false;
-        } else {
-          if (values[top] == 0.0 && value == 0.0) values[top] = ${JUST_INSIDE};
-          else if (value < values[top]) { values[top] = value; owners[top] = owner; }
-          blends[top] = max(blends[top], blend);
-        }
-        continue;
-${SHELL_BRANCH}`);
-if (INTERPRETER_APART === INTERPRETER) throw new Error('The interpreter for sliced pieces could not be made.');
+const APART_CHANGES: [string, string][] = [
+  ['      } else if (instruction.x < 2.5) {\n', `      } else if (instruction.x < 2.5 || instruction.x > 5.5) {
+        // (Or 6: a piece of a Slice closes into the pieces with no blend.)\n`],
+  ['vec2 m = smoothMin(values[top], value, k);', 'vec2 m = smoothMin(values[top], value, instruction.x > 5.5 ? 0.0 : k);'],
+  ['values[top] = m.x; blends[top] = k;', `values[top] = instruction.x > 5.5 && value == 0.0 && m.x == 0.0 && m.y > 0.5 ? ${JUST_INSIDE} : m.x; blends[top] = k;`],
+];
+const INTERPRETER_APART = APART_CHANGES.reduce((text, [plain, apart]) => {
+  if (text.split(plain).length !== 2) throw new Error('The interpreter for sliced pieces could not be made.');
+  return text.replace(plain, apart);
+}, INTERPRETER);
 /** Whether a group's program holds the pieces of a Slice (a step 6): such a group is drawn by INTERPRETER_APART until its own program is compiled. */
 export function holdsSlicedPieces(group: Pick<PreviewGroup, 'program' | 'steps'>): boolean {
   for (let step = 0; step < group.steps; step++) if (Math.round(group.program[step * 4]) === 6) return true;

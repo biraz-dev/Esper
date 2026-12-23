@@ -15,6 +15,7 @@ import { createProgramKeeper } from './program-keeper';
 import { createCeramicLibrary, ceramicOf } from './ceramic-materials';
 import { createCeramicPainter, createCheckedPainter } from './ceramic-gpu';
 import { createPointerFrames, keyWantsFrame } from './pointer-frames';
+import { titledByText } from './dom-sync';
 import { DEFAULT_CERAMIC, MATCAP_STAND_INS, ceramicKey, parseCeramic, type CeramicSettings } from './ceramic';
 import { createCeramicControls, drawCeramicSwatch } from './ceramic-controls';
 import { createMatcapTransform } from './light';
@@ -52,7 +53,7 @@ import { createAlignmentControls } from './alignment-controls';
 import { createScreenCut } from './screen-cut';
 import { createSurfaceDraw } from './surface-draw';
 import { leaveIsolationBehind, relinkCopies } from './object-copies';
-import { applyObjectVisibility, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects } from './object-visibility';
+import { applyObjectVisibility, cagesBeforeCommand, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects } from './object-visibility';
 import { createChannels } from './channels';
 import { createPanels } from './panels';
 import { createOptions } from './options';
@@ -83,6 +84,14 @@ import { createVolumeTextures, crispKey } from './volume-textures';
 import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, setSDFGuideRelease } from './sdf-guide';
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
+import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
+import { cageBounds, cageDrawn, cagesChanged, cagesOnline, cageTroubled, cageWaiting, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
+import { cageCodeFailed, cageTeller } from './cage-fetch';
+import { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } from './volume-quality';
+import { openedCage } from './cage-file';
+import { cageDetailOf, newCageMesh, setCageDetail, type CageRecord } from './cage-record';
+import type { createCageHandles } from './cage-handles';
+import { cageForm, type CageFormName } from './cage-forms';
 import { createGeometryResources } from './geometry-resources';
 import { createRenderLoop } from './render-loop';
 import { guidesShown, hideGuideObjects, setGuidesShown } from './guides-view';
@@ -400,10 +409,10 @@ async function main() {
   };
   const volumesHeld = new Set<string>();
   // What each converted mesh was drawn from in the last frame, and whether
-  // those are its own textures for its settings (not others' standing in);
-  // whether one waited with nothing to draw (its mesh showed it); and which
-  // were drawn coarser than they are stored.
-  const volumesShown = new Map<string, { volume: PreviewVolume; own: boolean }>();
+  // those are its own textures for its settings (not others' standing in),
+  // with the mesh itself; whether one waited with nothing to draw (its mesh
+  // showed it); and which were drawn coarser than they are stored.
+  const volumesShown = new Map<string, { volume: PreviewVolume; own: boolean; mesh: THREE.Mesh }>();
   let volumesWaiting = false, volumesCoarse = '';
   // (`near`: how far outside and inside its surface its near texture must hold exact distances, sdf.ts volumeReach.)
   const volumeFor = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {
@@ -426,13 +435,14 @@ async function main() {
     // more is needed, its grid neither.
     if (volumeTextures.state(shown, reach, voxelSize, band, near) === 'ready') {
       volumesHeld.delete(mesh.uuid);
-      return { volume: volumeTextures.get(owner, shown, descriptor.source.grid, descriptor.source.positions, reach, voxelSize, band, crisp, near)!, own: true };
+      return { volume: volumeTextures.get(owner, shown, descriptor.source.grid, descriptor.source.positions, reach, voxelSize, band, crisp, near, !isCagePreviewKey(own))!, own: true };
     }
     // While its grid is made again for a new band (a shell's wall changed),
     // the one held still draws it. (`volumesHeld`: for tests.)
     const held = descriptor.source.grid ? undefined : heldVolumeGrid(mesh);
     const { key, grid, bandVoxels } = held ?? { key: own, grid: descriptor.source.grid, bandVoxels: descriptor.settings.bandVoxels };
-    const textures = volumeTextures.get(owner, crispKey(key, crisp), grid, descriptor.source.positions, reach, voxelSize, bandVoxels * voxelSize, crisp, near);
+    // (A Cage's drag preview is shown once: its textures are not kept in the browser, cage-volumes.ts.)
+    const textures = volumeTextures.get(owner, crispKey(key, crisp), grid, descriptor.source.positions, reach, voxelSize, bandVoxels * voxelSize, crisp, near, !isCagePreviewKey(key));
     if (held) volumesHeld.add(mesh.uuid); else volumesHeld.delete(mesh.uuid);
     const standIn = textures ? { volume: textures, own: false } : undefined;
     // From its grid its textures are being built (the ones it has are drawn
@@ -478,7 +488,7 @@ async function main() {
   };
   const previewVolume = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {
     const found = volumeFor(mesh, reach, near);
-    if (found) volumesShown.set(mesh.uuid, found); else volumesShown.delete(mesh.uuid);
+    if (found) volumesShown.set(mesh.uuid, { ...found, mesh }); else volumesShown.delete(mesh.uuid);
     if (found === undefined) volumesWaiting = true;
     return found ? found.volume : found;
   };
@@ -558,6 +568,54 @@ async function main() {
     viewport.dataset.isolated = String(isolated);
     viewport.dataset.visibleObjects = String(objects.filter(mesh => mesh.visible).length);
   } };
+  // Cages' grids come from the cage helper (cage-client.ts), started when the
+  // first Cage asks for its grid: as each comes, the scene is meshed and drawn
+  // again with it; one that could not be made is said, and so is trouble in the
+  // helper, after which the Cage tries again by itself at the end of each wait
+  // (the page's timer: one redraw each), and at once when the network comes
+  // back (the window's 'online') (cage-volumes.ts). The Cage's code
+  // (the helper, and where its engine's builds are) is fetched then too, not as
+  // the page opens (docs/cage-in-esper.md, stage 1c): a scene with no
+  // Cage never fetches it. Until it has come the Cage is still being made, and
+  // waited for alike; could it not be fetched, that is the helper's trouble,
+  // said (online, as an update that asks for a reload: cage-fetch.ts), and
+  // taken back if the form comes after all, once no Cage is in that trouble.
+  // A level chosen in the Inspector whose grid could not be made is put back (cage-volumes.ts): taken back as if never
+  // chosen where the choice is still the last step, otherwise as an edit of its own (or within one under way); and said
+  // under Detail. A helper grown too large is replaced while no Cage is at Extra fine, and let go with none in its place
+  // where no Cage is left (cage-requests.ts; asked again as the scene's objects change: updateObjectCount).
+  const putCageDetailBack: CageDetailPutBack = ({ mesh, from, to, why, token }) => {
+    const live = objects.find(object => object.uuid === mesh.uuid);
+    if (!live || !isCage(live) || cageDetailOf(live).id !== to || !history) return;
+    if (!(typeof token === 'number' && !history.editing && history.mark() === token + 1 && history.rollback(token))) {
+      const open = history.editing;
+      if (!open) history.begin();
+      setCageDetail(live, from);
+      if (!open) commitEdit();
+    }
+    syncActions(); modifiers.update(); invalidate();
+    objectOptions?.sayCageDetail([mesh.uuid], cageDetailPutBackSaid(to, from, why));
+  };
+  window.addEventListener('online', () => cagesOnline());
+  const finest = CAGE_DETAIL_LEVELS[CAGE_DETAIL_LEVELS.length - 1].id;
+  // (The helper's trouble is said of a Cage still drawn from a grid it showed before as staying so: it takes part as
+  // drawn. Only where every Cage in that trouble is: one with nothing to draw takes no part, and is said so.)
+  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '', () => objects.some(object => isCage(object) && cageTroubled(object)),
+    () => { const troubled = objects.filter(object => isCage(object) && cageTroubled(object)); return troubled.length > 0 && !troubled.some(cageWaiting); });
+  // (Where the Cage's code could not be fetched while online, this page is read afresh from the server, to tell an
+  // update of Esper from a fetch that failed just now: cage-fetch.ts cageCodeFailed.)
+  const thisPage = () => { const url = new URL(location.href); url.hash = ''; return url.href; };
+  const runningScripts = () => Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]'), script => script.getAttribute('src') ?? '');
+  setCageGridMaker(lazyCageGridMaker(() => import('./cage-client').then(client => client.createCageClient(bytes, undefined,
+    () => !objects.some(object => isCage(object) && cageDetailOf(object).id === finest), () => objects.some(object => isCage(object)))),
+    () => cageCodeFailed(navigator.onLine, runningScripts(), thisPage())), (failure, again, preview, nothingCame) => {
+    cageTold(failure, again, preview, nothingCame);
+    modifiers.update(); invalidate();
+    // (And the Options panel: a Cage's Detail list waits for its grid (cage-detail.ts), which may come with nothing else
+    // there changing. Not while a gesture is under way, when what comes is a drag's preview: the list waits on for the
+    // settle after it.)
+    if (!hasActiveGesture()) objectOptions?.sync();
+  }, putCageDetailBack, (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); });
   // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)
   const sizedTo = (made: THREE.BufferGeometry, across: number) => {
     made.computeBoundingBox(); const size = made.boundingBox!.getSize(new THREE.Vector3()), scale = across / Math.max(size.x, size.y, size.z);
@@ -602,10 +660,13 @@ async function main() {
   /** Whether a render shows its grey ball pass now (set once the render is made). */
   let greyBallShown = () => false;
   const objectNumbers: Record<Model, number> = { sphere: 0, cube: 0, cylinder: 0, suzanne: 0, null: 0, stl: 0, lattice: 0, symmetry: 0, curve: 0, circle: 0, radial: 0, field: 0, scatter: 0, instance: 0,
-    'sdf-sphere': 0, 'sdf-cube': 0, 'sdf-cone': 0, 'sdf-cylinder': 0, 'sdf-torus': 0, 'sdf-polygon': 0, 'sdf-volume': 0 };
+    'sdf-sphere': 0, 'sdf-cube': 0, 'sdf-cone': 0, 'sdf-cylinder': 0, 'sdf-torus': 0, 'sdf-polygon': 0,
+    ...Object.fromEntries(GRID_SHAPE_KINDS.map(kind => [kind, 0])) as Record<GridShapeKind, number> };
   let cylinderControls: ReturnType<typeof createCylinderControls> | null = null;
   let cylinderHandles: ReturnType<typeof createCylinderHandles> | null = null;
   let latticeHandles: ReturnType<typeof createLatticeHandles> | null = null;
+  // A Cage's points (cage-handles.ts, made in main-tools.ts).
+  let cageHandles: ReturnType<typeof createCageHandles> | null = null;
   let curveEditor: ReturnType<typeof createCurveEditor> | null = null;
   // Where history stood as the Bézier pen began, for Cancel.
   let curvePenMark: number | null = null;
@@ -626,13 +687,13 @@ async function main() {
   function gizmoSuspended(): boolean { return sceneBusy || placementActive() && !screenCut?.momentary || !!surfaceDraw?.active; }
   function placementActive(): boolean { return workplane.placing || !!curveEditor?.drawing || !!polygonEditor?.drawing || !!screenCut?.active; }
   function visibleSelected() { return selected.filter(mesh => mesh.visible); }
-  function componentTargets() { return visibleSelected().length ? pivotEditor?.editing ? pivotEditor.targets : latticeHandles?.targets.length ? latticeHandles.targets : polygonEditor?.targets.length ? polygonEditor.targets : curveEditor?.targets ?? [] : []; }
-  function applyComponents() { latticeHandles?.applyTransforms(); curveEditor?.applyTransforms(); polygonEditor?.applyTransforms(); pivotEditor?.applyTransforms(); }
+  function componentTargets() { return visibleSelected().length ? pivotEditor?.editing ? pivotEditor.targets : latticeHandles?.targets.length ? latticeHandles.targets : cageHandles?.targets.length ? cageHandles.targets : polygonEditor?.targets.length ? polygonEditor.targets : curveEditor?.targets ?? [] : []; }
+  function applyComponents() { latticeHandles?.applyTransforms(); cageHandles?.applyTransforms(); curveEditor?.applyTransforms(); polygonEditor?.applyTransforms(); pivotEditor?.applyTransforms(); }
   // (An arrow of Matrix's being dragged is a gesture like the rest: set where the preview is made.)
   let matrixDragging: () => boolean = () => false;
   // (Whether the finished render is on show: Matrix's colours are not, then. Set where the render mode is made.)
   let matrixRendering: () => boolean = () => false;
-  function hasActiveGesture() { return matrixDragging() || tools.interacting || !!cylinderHandles?.interacting || !!latticeHandles?.interacting || !!curveEditor?.interacting || !!polygonEditor?.interacting || !!selectionModes?.interacting || !!channels?.scrubbing || !!surfaceDraw?.drawing; }
+  function hasActiveGesture() { return matrixDragging() || tools.interacting || !!cylinderHandles?.interacting || !!latticeHandles?.interacting || !!cageHandles?.interacting || !!curveEditor?.interacting || !!polygonEditor?.interacting || !!selectionModes?.interacting || !!channels?.scrubbing || !!surfaceDraw?.drawing; }
   // A slider dragged (Scale, Blend) changes the scene on every move as a
   // gesture does, but leaves the panels free: the mesher waits for it, and the
   // view draws at its moving resolution, as for a gesture.
@@ -724,7 +785,7 @@ async function main() {
   // Panel elements present from the start, looked up once.
   let paletteElements: { addButtons: HTMLButtonElement[]; byId: Map<string, HTMLElement> } | null = null;
   const palette = () => paletteElements ??= { byId: new Map(), addButtons: Array.from(document.querySelectorAll<HTMLButtonElement>(
-    '[data-add], [data-add-sdf], #add-symmetry, #add-radial, #add-field, #add-scatter, #add-contour, #add-relief, #add-instance, #add-curve, #add-circle, #add-panel-cut')) };
+    '[data-add], [data-add-sdf], [data-add-cage], #add-symmetry, #add-radial, #add-field, #add-scatter, #add-contour, #add-relief, #add-instance, #add-curve, #add-circle, #add-panel-cut')) };
   const paletteElement = <T extends HTMLElement = HTMLButtonElement>(id: string): T => {
     const { byId } = palette();
     let element = byId.get(id);
@@ -783,7 +844,11 @@ async function main() {
     paletteElement('lattice-hint').hidden = !(selected.length === 1 && selected[0].userData.kind === 'lattice');
     if (selected.length === 1 && selected[0].userData.kind === 'lattice') paletteElement('lattice-size').textContent = latticeDivisions(selected[0]).join('×');
     paletteElement('curve-hint').hidden = !(selected.length === 1 && isCurve(selected[0]));
-    paletteElement('lattice-selection').textContent = points.length ? `${points.length} point${points.length === 1 ? '' : 's'} selected` : 'Whole cage';
+    paletteElement('lattice-selection').textContent = points.length ? `${points.length} point${points.length === 1 ? '' : 's'} selected` : 'Whole lattice';
+    // A Cage's points (cage-handles.ts): how many are chosen, and how many of those are pinned.
+    const cage = selected.length === 1 && isCage(selected[0]);
+    paletteElement('cage-hint').hidden = !cage;
+    if (cage) paletteElement('cage-selection').textContent = cageHandles?.summary ?? 'Whole cage';
     paletteElement('add-lattice').disabled = sceneBusy || !withDescendants(selected, objects)
       .some(mesh => !isModifier(mesh) && !isLocator(mesh));
     for (const button of palette().addButtons) button.disabled = sceneBusy;
@@ -810,7 +875,9 @@ async function main() {
   // (Undo keeps the mood board's pictures with the scene, and which
   // document's reference images it had: image-boards.ts. And which project
   // the scene is: `project`, below.)
-  type HistoryState = SceneState & { board: BoardHistory | null; references: Readonly<References> | null; matrix: MatrixPins; project: number };
+  // (`cagePoints`: a Cage's points chosen, kept by Undo alone, as a project keeps none: cage-handles.ts.)
+  type HistoryState = SceneState & { board: BoardHistory | null; references: Readonly<References> | null; matrix: MatrixPins; project: number;
+    cagePoints?: { id: string; indices: number[]; weights: number[] } | null };
   let history: ReturnType<typeof createHistory<HistoryState>> | null = null;
   // The mesh detail and the workplane are settings, not edits: an undo leaves them as they were last set.
   // But opening a project (Open, Restore, an earlier version) brings the file's with its scene, in one undo step: an
@@ -847,22 +914,27 @@ async function main() {
     const controller = new AbortController(); geometryCommand = controller;
     const selectionBefore = [...selected], planeBefore = JSON.stringify([workplane.position, workplane.orientation]);
     setSceneBusy(true); const busyOwner = busyRevision; report(`${label} · Waiting for current geometry · Escape cancels`);
+    const targets = required ?? (selectionBefore.length ? withDescendants(selectionBefore, objects) : objects.filter(mesh => mesh.visible));
     try {
+      // (A Cage among them whose newest form is still to come is waited for first; one the cage helper could not make
+      // just now is taken as drawn, and said after what the command says: object-visibility.ts cagesBeforeCommand.)
+      const drawn = await cagesBeforeCommand(targets, objects, controller.signal, awaited => report(`${label} · Waiting for ${awaited} · Escape cancels`));
       await sdf.withCurrent(() => {
         if (selectionBefore.length !== selected.length || selectionBefore.some((mesh, i) => mesh !== selected[i]) ||
           planeBefore !== JSON.stringify([workplane.position, workplane.orientation])) throw new DOMException('Command context changed', 'AbortError');
         meshModifiers.update(); report(`${label} · Current geometry ready`); action();
-      }, controller.signal, required ?? (selectionBefore.length ? withDescendants(selectionBefore, objects) : objects.filter(mesh => mesh.visible)));
+        if (drawn) report(`${document.querySelector('#status')!.textContent} · ${drawn}`);
+      }, controller.signal, targets);
     } catch (error) { report(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
     finally { if (geometryCommand === controller) { geometryCommand = null; if (busyRevision === busyOwner) setSceneBusy(false); } }
   }
   function setSceneBusy(busy: boolean) { busyRevision++; sceneBusy = busy; tools.setSuspended(gizmoSuspended()); syncPalette(); projectSession?.syncBusy(); invalidate(); }
-  function beginTransform() { latticeHandles?.beginTransform(); curveEditor?.beginTransform(); polygonEditor?.beginTransform(); pivotEditor?.beginTransform(); history?.begin(); }
-  function endTransform() { latticeHandles?.endTransform(); curveEditor?.endTransform(); polygonEditor?.endTransform(); pivotEditor?.endTransform(); snapping?.clear(); commitEdit(); syncPaletteSoon(); }
+  function beginTransform() { latticeHandles?.beginTransform(); cageHandles?.beginTransform(); curveEditor?.beginTransform(); polygonEditor?.beginTransform(); pivotEditor?.beginTransform(); history?.begin(); }
+  function endTransform() { latticeHandles?.endTransform(); cageHandles?.endTransform(); curveEditor?.endTransform(); polygonEditor?.endTransform(); pivotEditor?.endTransform(); snapping?.clear(); commitEdit(); syncPaletteSoon(); }
   const tools = createTools(scene, renderer.domElement, () => view.camera, view.setNavigationEnabled,
     () => { applyComponents(); syncPaletteSoon(); }, beginTransform, endTransform,
     objects, () => workplane.orientation, () => { workplane.cancel(); finishDrawing(); },
-    () => { sdf.invalidate(); latticeHandles?.cancelTransform(); curveEditor?.cancelTransform(); polygonEditor?.cancelTransform(); pivotEditor?.cancelTransform(); },
+    () => { sdf.invalidate(); latticeHandles?.cancelTransform(); cageHandles?.cancelTransform(); curveEditor?.cancelTransform(); polygonEditor?.cancelTransform(); pivotEditor?.cancelTransform(); },
     { beforeTranslate: (position, pointer) => snapping?.snap(position, pointer) ?? { position },
       duplicate: instance => duplicateForDrag(instance), abandonDuplicate: duplicate => abandonDuplicate(duplicate as NonNullable<ReturnType<typeof duplicateForDrag>>),
       onHover: () => invalidate(), blocked: () => !!screenCut?.drawing });
@@ -892,6 +964,7 @@ async function main() {
     if (focused?.closest('#cylinder-controls')) focused.blur();
     if (!creatingCurve && curveEditor?.drawing && selected.length === 1 && isCurve(selected[0]) && !mesh.includes(selected[0])) finishDrawing();
     latticeHandles?.clearSelection(false);
+    cageHandles?.clearSelection(false);
     curveEditor?.clearSelection(false);
     polygonEditor?.clearSelection(false);
     pivotEditor?.clearSelection(false);
@@ -961,7 +1034,7 @@ async function main() {
   /** New models' look (`activeCeramic` is absent in older files). */
   type SceneDefaults = { activeShading: Shading; activeCeramic?: CeramicSettings; defaultWireframe: boolean; spawnScale: number };
   function captureScene() {
-    const defaults: SceneDefaults = { activeShading, activeCeramic: { ...activeCeramic }, defaultWireframe: false, spawnScale };
+    const defaults = sceneDefaults();
     return {
       objects: captureSceneObjects(objects),
       selected: selected.map(mesh => mesh.uuid),
@@ -973,6 +1046,10 @@ async function main() {
       // objects' display: here a new mesh always arrives with its edges on.
       defaults,
     };
+  }
+  /** What new objects take, as the scene keeps it (a project, an Undo step). */
+  function sceneDefaults(): SceneDefaults {
+    return { activeShading, activeCeramic: { ...activeCeramic }, defaultWireframe: false, spawnScale };
   }
   function restoreScene(state: SceneState) {
     selection.select(null);
@@ -1004,6 +1081,8 @@ async function main() {
     geometryResources.sync(objects); projectSession?.scheduleRecovery(); invalidate();
   }
   function updateObjectCount() {
+    // (Every change of the scene's objects comes here: a Cage deleted, or made anew by Undo, Redo or an opened project.)
+    cagesChanged();
     outliner.sync(selected);
     document.querySelector<HTMLOutputElement>('#object-count')!.value = `${objects.length} object${objects.length === 1 ? '' : 's'}`;
     // (The board is one of the objects: deleted, its pictures go with it.)
@@ -1067,6 +1146,10 @@ async function main() {
     mesh.userData = { kind: `sdf-${shape}`, shading: activeShading, sdf: { ...NEW_SDF, ...NEW_PRIMITIVE_SIZES[shape] } };
     return mesh;
   }
+  // A new Cage: one of the cage lab's starting forms (cage-forms.ts), at Scale 1, the lab's units read at 25 mm each.
+  function newCage(form: CageFormName) {
+    return newCageMesh(cageForm(form), modelMaterial(false), activeShading) as ModelMesh;
+  }
   // A shape's world box for a new shell's wall (defaultShellWall): a shape drawn without a mesh by its own extent.
   function shellShapeBounds(mesh: THREE.Mesh) { return sdf.drawn.has(mesh) ? worldBounds(mesh) : new THREE.Box3().setFromObject(mesh); }
   // SDFs that only cut: cutters, and the shapes inside a null set to
@@ -1084,6 +1167,7 @@ async function main() {
   }, true);
   function selectAll(fromOutliner = false) {
     if (latticeHandles?.targets.length) latticeHandles.selectPoints(Array.from({ length: latticeCount(selected[0]) }, (_, i) => i));
+    else if (cageHandles?.targets.length) cageHandles.selectPoints(Array.from({ length: (selected[0].userData.cage as CageRecord).verts.length }, (_, i) => i));
     else if (polygonEditor?.targets.length) polygonEditor.selectPoints(polygonEditor.candidates().map(point => point.id));
     else if (curveEditor?.targets.length) curveEditor.selectPoints(curveEditor.candidates().map(point => point.id));
     else selection.select(fromOutliner ? objects : objects.filter(mesh => mesh.visible));
@@ -1174,7 +1258,7 @@ async function main() {
   function worldBounds(mesh: THREE.Mesh) {
     mesh.updateWorldMatrix(true, false);
     if (isSDF(mesh)) {
-      const local = mesh.userData.kind === 'sdf-volume'
+      const local = isCage(mesh) ? cageBounds(mesh) : isGridShape(mesh)
         ? (sourceGeometry(mesh).boundingBox ?? (sourceGeometry(mesh).computeBoundingBox(), sourceGeometry(mesh).boundingBox!))
         : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
       if (!local.isEmpty()) return local.clone().applyMatrix4(mesh.matrixWorld);
@@ -1206,10 +1290,13 @@ async function main() {
     getActiveShading: () => activeShading, NULL_SIZE, getSpawnScale: () => spawnScale, modelMaterial,
   });
   addObject('suzanne', true);
-  history = createHistory<HistoryState>(() => ({ ...captureScene(), board: boards?.historyState() ?? null, references: boards?.references ?? null, matrix: matrixPins, project }),
+  history = createHistory<HistoryState>(() => ({ ...captureScene(), cagePoints: cageHandles?.selection ?? null, board: boards?.historyState() ?? null,
+    references: boards?.references ?? null, matrix: matrixPins, project }),
     state => {
       if (state.project !== project) enterProject(state.project);
       restoreScene(state); boards?.restoreHistory(state.board, state.references); matrixPins = state.matrix ?? NO_PINS; matrixPinsChanged();
+      const cagePoints = state.cagePoints;
+      if (cagePoints && selected.length === 1 && selected[0].uuid === cagePoints.id) cageHandles?.selectPoints(cagePoints.indices, cagePoints.weights);
     },
     state => sceneHistoryKey(state) + boardHistoryKey(state.board, state.references) + pinsKey(state.matrix ?? NO_PINS), boardHistoryMemory);
   document.querySelector<HTMLButtonElement>('#reset')!.onclick = () => { view.reset(); frameDisplayed(framedAll()); };
@@ -1257,7 +1344,7 @@ async function main() {
   });
   // Create: shapes, modifiers, curves, instances, Slice, Contour, Emboss and the Create buttons (main-create.ts).
   const { setScatterTarget, setInstanceSource, addCurve, addPolygon, cutSDF, reliefDialog, contourDialog } = createCreate({
-    isInteracting, finishDrawing, workplane, beginEdit: () => history?.begin(), newSDF, getSpawnScale: () => spawnScale, registerObject, modifiers,
+    isInteracting, finishDrawing, workplane, beginEdit: () => history?.begin(), newSDF, newCage, getSpawnScale: () => spawnScale, registerObject, modifiers,
     commitEdit, report, outOfView, modelMaterial, getActiveShading: () => activeShading, getSelected: () => selected, objects, cuttingSDFs, work,
     setSceneBusy, sdf, sdfWorker, arrivingWire, selection, letGo, updateObjectCount, withCurrentGeometry, shadingMaterial, groupUnder,
     getCreatingCurve: () => creatingCurve, setCreatingCurve: value => { creatingCurve = value; }, syncPalette, addObject,
@@ -1272,15 +1359,16 @@ async function main() {
   });
   slider.disabled = false;
   let slidePointer: number | null = null;
-  slider.addEventListener('pointerdown', event => { sliding = true; slidePointer = event.pointerId; history?.begin(); });
+  // (A Cage's chosen points are scaled as one gesture of its points, begun and ended with the slider's: cage-handles.ts.)
+  slider.addEventListener('pointerdown', event => { sliding = true; slidePointer = event.pointerId; history?.begin(); cageHandles?.beginTransform(); });
   // A drag ends as the slider commits, or as its pointer is let go anywhere
   // (the slider may not see that).
-  const finishScale = () => { if (sliding) { sliding = false; commitEdit(); } };
+  const finishScale = () => { if (sliding) { sliding = false; cageHandles?.endTransform(); commitEdit(); } };
   for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, event => { if (event.pointerId === slidePointer) finishScale(); }, true);
   slider.addEventListener('change', finishScale);
   slider.oninput = () => {
     if (sceneBusy) return;
-    if (!sliding) history?.begin();
+    if (!sliding) { history?.begin(); cageHandles?.beginTransform(); }
     const scale = Number(slider.value);
     if (selected.length) {
       tools.scaleSelection(scale / uniformScale);
@@ -1289,7 +1377,7 @@ async function main() {
     else spawnScale = scale;
     syncPalette();
     tools.sync();
-    if (!sliding) commitEdit();
+    if (!sliding) { cageHandles?.endTransform(); commitEdit(); }
   };
   // The modelling tools, from the cylinder handles to snapping (main-tools.ts).
   const { chooseDrawShape } = createMainTools({
@@ -1297,14 +1385,15 @@ async function main() {
     beginEdit: () => history?.begin(), getHistory: () => history, editableCylinder, commitEdit, isInteracting, workplane,
     getCylinderHandles: () => cylinderHandles, setCylinderHandles: value => { cylinderHandles = value; }, renderer, view,
     isSceneBusy: () => sceneBusy, tools, placementActive, getSelectionModes: () => selectionModes,
-    setSelectionModes: value => { selectionModes = value; }, getLatticeHandles: () => latticeHandles,
+    setSelectionModes: value => { selectionModes = value; }, getLatticeHandles: () => latticeHandles, getCageHandles: () => cageHandles,
+    setCageHandles: value => { cageHandles = value; },
     setLatticeHandles: value => { latticeHandles = value; }, getSelected: () => selected, beginTransform, modifiers, selection, syncPaletteSoon,
     endTransform, visibleSelected, componentTargets, getCurveEditor: () => curveEditor, setCurveEditor: value => { curveEditor = value; }, addCurve,
     getCurvePenMark: () => curvePenMark, setCurvePenMark: value => { curvePenMark = value; }, gizmoSuspended, getProjectSession: () => projectSession,
     outliner, removeObjects, report, getPolygonEditor: () => polygonEditor, setPolygonEditor: value => { polygonEditor = value; },
     getScreenCut: () => screenCut, setScreenCut: value => { screenCut = value; }, addPolygon, invalidate, cuttingSDFs, objects, finishDrawing,
     getSurfaceDraw: () => surfaceDraw, setSurfaceDraw: value => { surfaceDraw = value; }, hasActiveGesture, groupUnder, shadingMaterial,
-    getActiveShading: () => activeShading, registerObject, objectNumbers, clipboardEntries, placeCopies, updateObjectCount, display, newSDF,
+    getActiveShading: () => activeShading, registerObject, objectNumbers, clipboardEntries, placeCopies, updateObjectCount, display, newSDF, newCage,
     getSpawnScale: () => spawnScale, getAlignmentControls: () => alignmentControls, setAlignmentControls: value => { alignmentControls = value; },
     withCurrentGeometry, addPanelCut, getMatrixPreview: () => matrixPreview, makeBlocks, sdf, worldBounds, getChannels: () => channels,
     setChannels: value => { channels = value; }, applyComponents, duplicateForDrag, abandonDuplicate, getObjectOptions: () => objectOptions,
@@ -1356,7 +1445,7 @@ async function main() {
       if (pivotEditor?.editing) return 'Pivot';
       const points = componentTargets();
       if (points.length) {
-        const label = points[0].userData.latticePoint !== undefined ? 'lattice points'
+        const label = points[0].userData.latticePoint !== undefined ? 'lattice points' : points[0].userData.cagePoint !== undefined ? 'cage points'
           : points[0].userData.polygonPoint !== undefined ? 'contour points' : 'curve points';
         return `${points.length} ${points.length === 1 ? label.slice(0, -1) : label}`;
       }
@@ -1403,6 +1492,8 @@ async function main() {
     isBusy: () => isInteracting() || placementActive(), setBusy: setSceneBusy, report, invalidate, timing: openingStep,
     // (A recovery saved changes nothing drawn: a resting view keeps its picture, and goes on refining.)
     refresh: refineFrame,
+    // A cage the cage lab saved: a new scene holding it alone, at the origin, as a new Cage arrives (cage-file.ts).
+    openCage: (file, fileName) => openedCage(file, fileName, modelMaterial(false), sceneDefaults()),
   });
 
   // A still view's occlusion refines over a few frames; it asks for them.
@@ -1715,6 +1806,7 @@ async function main() {
     getCompiledSDF: () => compiledSDF, meshedLine, surfaceAnalysis, getPureSDF: () => pureSDF, getSdfDisplayProblem: () => sdfDisplayProblem,
     getKeepGrids: () => keepGrids, getOpening: () => opening, openingReadout, getVolumeBoxes: () => volumeBoxes, getTightVolumes: () => tightVolumes,
     getPaintSaid: () => paintSaid, GPU_STAGES, GPU_STAGE_NAMES, getHudShown: () => hudShown, setHudShown: value => { hudShown = value; },
+    getSelected: () => selected,
   });
   let settleTimer: ReturnType<typeof setTimeout> | undefined, scriptMs = 0;
   // Whether the last frame was a moving one drawn sharper than Auto's resolution, the last frame's resolution, and
@@ -1739,6 +1831,7 @@ async function main() {
     tools.update();
     cylinderHandles!.update();
     latticeHandles!.update();
+    cageHandles!.update();
     curveEditor!.update();
     polygonEditor!.update();
     selectionModes!.setActive(!sceneBusy && tools.tool === 'select' && !placementActive());
@@ -1835,7 +1928,7 @@ async function main() {
       // asking for them here is what has them made), nor for the drag
       // preview's groups (what moves).
       let regrouped = false;
-      const keeps = pure && !objects.some(mesh => mesh.userData.kind === 'sdf-volume');
+      const keeps = pure && !objects.some(isGridShape);
       let kept = keeps ? previewGroups.get(objects, [renderMode.active, raymarch.warps, ...selected], () => { regrouped = true; return regroup(); }) : regroup();
       // (Asked to check: groups kept from an earlier frame are compared with ones made now; any difference is
       // said, and the fresh ones drawn.)
@@ -1887,6 +1980,10 @@ async function main() {
       raymarch.show(previewed, pixel, renderMode.active ? 0 : 1.5 * rows / Math.max(1, renderer.domElement.clientHeight),
         camera instanceof THREE.PerspectiveCamera ? camera.getWorldPosition(new THREE.Vector3()) : undefined,
         renderMode.active ? null : matrixPreview.shading() ?? (surfaceAnalysis.enabled ? surfaceAnalysis.shading : null));
+      // (What each Cage drawn was drawn from, its own textures or others standing in: a new form while it is dragged,
+      // Stats' Cages line counts. Only those drawn from textures are looked at, a few, not every object: a scene
+      // without a Cage spends nothing on it.)
+      for (const shown of volumesShown.values()) if (isCage(shown.mesh)) cageDrawn(shown.mesh, shown.volume, shown.own);
     } else if (raymarch.shown) raymarch.hide();
     if (!previewed.length) previewHolds = false;
     previewing = previewed.length > 0;
@@ -2073,7 +2170,11 @@ async function main() {
   warmGizmo();
 }
 
+// The footer's line is cut short where it is too long for the window: the whole of it reads on hover.
+titledByText(document.querySelector<HTMLElement>('#status')!);
+// (Started or not, the page's own script is told, which hears files that fail only while the page starts:
+// src/index.html.in.)
 main().catch((error: unknown) => {
   console.error(error);
   document.querySelector('#status')!.textContent = `Unable to start: ${error instanceof Error ? error.message : String(error)}`;
-});
+}).finally(() => window.dispatchEvent(new Event('esper-started')));

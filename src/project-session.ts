@@ -1,8 +1,12 @@
-import { createProjectRecovery, decodeProject, encodeProjectSnapshot, prepareProjectSnapshot, PROJECT_FILE_LIMIT, type ProjectScene, type ProjectExtras } from './project';
+import { createProjectRecovery, decodeEsperFile, decodeProject, encodeProjectSnapshot, prepareProjectSnapshot, PROJECT_FILE_LIMIT, type ProjectScene, type ProjectExtras } from './project';
+import type { CageFile } from './cage-record';
 
 export function createProjectSession(options: {
   capture: () => { scene: ProjectScene; extras: ProjectExtras };
   restore: (document: ReturnType<typeof decodeProject>) => Promise<string | void>;
+  /** A cage the cage lab saved, opened (`fileName`, its file's name): the document `restore` takes, a new
+   * scene holding that Cage (cage-record.ts). */
+  openCage: (file: CageFile, fileName: string) => ReturnType<typeof decodeProject>;
   isBusy: () => boolean; setBusy: (busy: boolean) => void;
   report: (message: string) => void; invalidate: () => void;
   /** A project being opened or a recovery restored: told as it starts, when its text is read, when it is
@@ -99,8 +103,8 @@ export function createProjectSession(options: {
   // become a string and 0.1 s to become bytes again. (A browser whose files have no arrayBuffer reads the text.)
   const bytesOf = (blob: Blob): Promise<string | Uint8Array> => typeof blob.arrayBuffer === 'function'
     ? blob.arrayBuffer().then(buffer => new Uint8Array(buffer)) : blob.text();
-  // (`read`: the project's text, or its file's bytes.)
-  async function load(read: () => string | Uint8Array | Promise<string | Uint8Array>, description: string) {
+  // (`read`: the project's text, or its file's bytes; `fileName`, a file's name, for a cage the lab saved.)
+  async function load(read: () => string | Uint8Array | Promise<string | Uint8Array>, description: string, fileName = '') {
     if (disposed || applying || options.isBusy()) return;
     const request = ++loading, current = () => !disposed && request === loading;
     const resumeRecovery = recoveryPending;
@@ -113,7 +117,8 @@ export function createProjectSession(options: {
       const text = await read();
       if (!current()) return;
       options.timing?.('read');
-      const document = decodeProject(text); // Finish validation before touching the current scene.
+      // Finish validation before touching the current scene. (A cage file is checked whole as well.)
+      const file = decodeEsperFile(text), document = 'project' in file ? file.project : options.openCage(file.cageFile, fileName);
       options.timing?.('decoded');
       restoreStarted = true;
       const warning = await options.restore(document);
@@ -154,7 +159,7 @@ export function createProjectSession(options: {
       await load(() => {
         if (selected.size > PROJECT_FILE_LIMIT) throw new Error('Project exceeds the 256 MB file limit.');
         return bytesOf(selected);
-      }, `Opened ${selected.name}`);
+      }, `Opened ${selected.name}`, selected.name);
     } finally { file.value = ''; }
   };
   restore.onclick = () => {
