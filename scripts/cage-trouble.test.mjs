@@ -554,17 +554,16 @@ test('a Cage in the helper\'s trouble is said to have come only once it has its 
 // The helper's trouble line goes with the Cages it speaks of (the lead's pick). Before, after a Cage in trouble was
 // deleted the footer went on saying that it "takes no part until it tries again", until the page's next message, with
 // no such Cage in the scene (the helper's second verifier, 22 December; and likewise once the first of two in trouble
-// had come and the second was deleted, or a level chosen in that trouble was undone to one whose grid is kept). Now
-// each change of the scene's objects is told to the footer (cage-volumes.ts cagesChanged, main.ts handing
-// setCageGridMaker what the footer's teller does then): once no Cage of the scene is in that trouble any more, the line
-// goes, if it still shows; a line of the page's own is never touched, so what the delete itself says, which comes
-// after, stays. A Cage brought back by Undo, still in that trouble, has its line again, if nothing else was said
-// meanwhile, and its form is said to have come if it then comes. The trouble of a Cage deleted before the helper
-// answered is said of no Cage, so it is not said (that of a Cage dragged on before the helper answered still is: it is
-// in the scene). While another Cage is still in that trouble the line stays, also a copy pasted of the Cage deleted,
-// whose form is then said to have come; and it stays while a Cage it speaks of still waits for its own form (a Detail
-// chosen in that trouble, its new level's grid on its way), whatever else changes in the scene. A Detail chosen is
-// itself no change of the scene's objects.
+// had come and the second was deleted, or a level chosen in that trouble was undone, or changed back, to one whose
+// grid is kept). Now each change of the page's Cages is told to the footer (cage-volumes.ts cagesChanged: the scene's
+// objects changed, or a Detail chosen; main.ts hands setCageGridMaker what the footer's teller does then): once the
+// line is true of no Cage of the scene, it goes, if it still shows; a line of the page's own is never touched, so what
+// the delete itself says, which comes after, stays. A Cage brought back by Undo, still in that trouble, has its line
+// again, if nothing else was said meanwhile, and its form is said to have come if it then comes. The trouble of a Cage
+// deleted before the helper answered is said of no Cage, so it is not said (that of a Cage dragged on before the helper
+// answered still is: it is in the scene). While another Cage is still in that trouble the line stays, also a copy
+// pasted of the Cage deleted, whose form is then said to have come; and it stays while a Cage it speaks of still waits
+// for its own form (a Detail chosen in that trouble, its new level's grid on its way), whatever else changes.
 //
 // Seen failing before the change: the line stayed in each case, and the trouble of a deleted Cage was said.
 test('the helper\'s trouble line goes with the last Cage it speaks of, comes back with it, and leaves the page\'s own lines alone', async () => {
@@ -642,6 +641,17 @@ test('the helper\'s trouble line goes with the last Cage it speaks of, comes bac
     at.undone([anew(one, 'balanced')]);
     expect('a level chosen in that trouble, undone to one whose grid is kept', at.page.line, '');
   });
+  // The same, the level it had chosen again by hand: a Detail chosen is told too.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1');
+    await at.add(one);
+    at.maker.fails = () => true;
+    setCageDetail(one, 'fine'); cageDetailChanged(one, 'balanced'); cageShown(one); await settled(); await at.frame();
+    assert.equal(at.page.line, cageTroubleSaid(CAGE_CODE_UNREACHED, true, true));
+    const asks = at.maker.owners.length;
+    setCageDetail(one, 'balanced'); cageDetailChanged(one, 'fine');
+    expect('a level chosen in that trouble, then the level it had chosen again', [at.page.line, at.maker.owners.length - asks], ['', 0]);
+  });
   // Deleted before the helper has answered: its trouble, when it comes, is said of no Cage.
   await inScene(true, async at => {
     const one = cage('box', 'Cage 1');
@@ -650,8 +660,8 @@ test('the helper\'s trouble line goes with the last Cage it speaks of, comes bac
     at.maker.held.shift().reject(trouble(CAGE_CODE_UNREACHED)); await settled(); await at.frame();
     expect('the trouble of a Cage deleted before the helper answered', [at.page.lines.length, at.page.line], [0, '']);
   });
-  // Two in that trouble, one deleted: the line, true of the other, stays. And a Detail chosen for that one is no change
-  // of the scene's objects: the line stays while its new level's grid is on its way.
+  // Two in that trouble, one deleted: the line, true of the other, stays. And a Detail chosen for that one: the line
+  // stays while its new level's grid is on its way.
   await inScene(true, async at => {
     const one = cage('box', 'Cage 1'), two = cage('curl', 'Cage 2');
     at.maker.fails = () => true; await at.add(one); await at.add(two);

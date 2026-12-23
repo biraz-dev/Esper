@@ -105,8 +105,8 @@ export const CAGE_CAME = 'Cage · The cage helper made its form after all, and i
  * own form, its record's at its level, neither made nor refused (cage-volumes.ts cageAwaited). */
 export type CageSceneRead = { troubled(): readonly string[]; has(id: string): boolean; awaited(id: string): boolean };
 /** The footer's teller (cageTeller): told as a Cage's form comes or does not (`owner`: the id of the Cage that asked for
- * a form the helper's trouble kept back, where it is known), and, by `changed`, as the scene's objects change (a Cage
- * deleted, or made anew by Undo, Redo or an opened project: cage-volumes.ts cagesChanged). */
+ * a form the helper's trouble kept back, where it is known), and, by `changed`, as the page's Cages change (a Cage
+ * deleted, or made anew by Undo, Redo or an opened project, or a Detail chosen: cage-volumes.ts cagesChanged). */
 export type CageTeller = ((failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean, owner?: string) => void) & { changed(): void };
 
 /** What the page says as Cages' forms come or do not (cage-volumes.ts setCageGridMaker's `onChange`): `say` puts a line
@@ -129,12 +129,12 @@ export type CageTeller = ((failure?: string, again?: boolean, preview?: boolean,
  *   (dragged on, or its Detail changed, in that trouble), another Cage's form does not take them back early.
  * - The trouble of a Cage that asked and is no longer in the scene (deleted before the helper answered) is said of no
  *   Cage, and so is not said, unless a Cage of the scene is in that trouble too.
- * - As the scene's objects change (`changed`), the line goes once it is true of no Cage of the scene, if it still shows:
- *   none in that trouble, and none it speaks of still waiting for its form. It went on saying that a deleted Cage "takes
- *   no part until it tries again" until the page's next message. It comes back with a Cage brought back still in that
- *   trouble (an Undo of its deletion), if the footer is still as its going left it, and is then taken back as any other
- *   once that Cage's form comes. A line of the page's own is never touched: what a Delete says of its own comes after,
- *   and stays. */
+ * - As the page's Cages change (`changed`), the line goes once it is true of no Cage of the scene, if it still shows:
+ *   none in that trouble, and none it speaks of still waiting for its form (a Detail chosen in that trouble, its new
+ *   level's grid on its way, keeps it). It went on saying that a deleted Cage "takes no part until it tries again" until
+ *   the page's next message. It comes back with a Cage brought back still in that trouble (an Undo of its deletion), if
+ *   the footer is still as its going left it, and is then taken back as any other once that Cage's form comes. A line
+ *   of the page's own is never touched: what a Delete says of its own comes after, and stays. */
 export function cageTeller(say: (line: string) => void, showing: () => string, troubled: () => boolean = () => false,
   drawn: () => boolean = () => false, scene?: CageSceneRead): CageTeller {
   // (The helper's trouble as last said, while it may still be taken back; whether that line has gone with the Cages it
