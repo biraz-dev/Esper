@@ -18,9 +18,11 @@ import { isCage, isGridShape } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
 import { exportCages, exportObjects, shellForm, exportSDFSources, onePieceAtATime } from './export-selection';
 import { panelRefusal, panelRefused } from './panel-refusal';
+import { outOfMemory } from './worker-stop';
 import { setWireDisplay } from './wire-display';
 import { isSDF, normalizeSDF, sdfCutReach, sdfOperationCode, volumeAsk, type SDFMeshing } from './sdf';
-import { scopedModifiers } from './sdf-deformation';
+import { bendsOf, changedBendsLine, keepingBends, scopedModifiers } from './sdf-deformation';
+import { keysFor } from './hotkeys';
 import { normalizeVolumeSettings, MAX_VOLUME_MEMORY_MB } from './volume-types';
 import { prepareVolumeConversion } from './volume-conversion';
 import { VOLUME_DETAIL_PRESETS, volumeDetailId } from './volume-quality';
@@ -428,9 +430,11 @@ export function createBake(deps: BakeDeps) {
     return leftOut ? { ...collected, note: collected.note ? `${collected.note}. ${leftOut}` : leftOut } : collected;
   }
   // `error`, what stopped a panel's form being collected, with `leftOut` said after it (collectExport); a refusal worded
-  // for the panel, and a stop by Escape or the panel's closing, as they are.
+  // for the panel, and a stop by Escape or the panel's closing, as they are. So is a failure for want of memory: the
+  // panel says the page's own sentence for it, alone (worker-stop.ts), and with the Cages left out said after it here
+  // the panel no longer knew it ("Mesh Master stopped: Array buffer allocation failed · Cage 1 was left out: …").
   const stoppedWith = (error: unknown, leftOut: string) => !leftOut || !(error instanceof Error) || error.name === 'AbortError' || panelRefused(error)
-    ? error : new Error(`${error.message} · ${leftOut}`, { cause: error });
+    || outOfMemory(error) ? error : new Error(`${error.message} · ${leftOut}`, { cause: error });
   // (`waited`: collectExport's wait for Cages' forms, which the panel's closing stops.)
   async function collectForm(hollowing: boolean, waited: (wait: Promise<CageLeftOut[]>) => Promise<CageLeftOut[]>) {
     // (The Hollower's bakes hide its form; Mesh Master's bake hides nothing.)
@@ -538,10 +542,19 @@ export function createBake(deps: BakeDeps) {
   // edit: one Undo brings it back. The group, or null with nothing to stow.
   // (What stowForm hides of `form`.)
   const stowedOf = (form: readonly ModelMesh[]) => shellForm([], objects, form);
+  // A Field or Lattice beside them that bends nothing else, and holds nothing
+  // else, goes in with them, so that shown again they are bent as they were;
+  // one that bends or holds what stays too stays with it, and `stowBends`
+  // says what lost its bend, or came to be bent (sdf-deformation.ts
+  // keepingBends).
+  let stowBends = '';
   function stowForm(form: readonly ModelMesh[], label: string): ModelMesh | null {
     const originals = stowedOf(form);
     if (!originals.length) return null;
-    const group = groupUnder(originals, `${label} · originals`);
+    const tops = originals.filter(mesh => !originals.some(other => other !== mesh && withDescendants([other], objects).includes(mesh))), bent = bendsOf(objects);
+    const also = keepingBends(tops, objects, false).moving.filter(mesh => !tops.includes(mesh));
+    const group = groupUnder([...originals, ...also], `${label} · originals`);
+    stowBends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
     // (Marked so, kept with it: a cut that takes in the group it stands in is not refused for what it holds, which is
     // hidden only as a bake's originals: main-tools.ts.)
     group.userData.bakeOriginals = true;
@@ -598,7 +611,7 @@ export function createBake(deps: BakeDeps) {
   // (`cutters`: those not hidden with its form that reach it, and so cut it.
   // `coarse`: its triangles are the mesher's lowest detail, all it took.
   // `bakedIn`: those whose cut is in its triangles and that are hidden with what it was made of.)
-  type Baked = { mesh: ModelMesh; group: ModelMesh | null; hid: boolean; voxel: number; wall: number; raised: boolean; lowered: boolean; cutters: ModelMesh[]; bakedIn: ModelMesh[]; coarse: boolean; subject: BakeSubject };
+  type Baked = { mesh: ModelMesh; group: ModelMesh | null; hid: boolean; voxel: number; wall: number; raised: boolean; lowered: boolean; cutters: ModelMesh[]; bakedIn: ModelMesh[]; coarse: boolean; subject: BakeSubject; lost: string };
   async function bakeSDFObject(positions: Float32Array, subject: BakeSubject, job: BakeJob,
     options: { wall?: number; deepest?: number; suffix: string; coarse?: boolean; bakedIn?: readonly ModelMesh[]; stowing: () => readonly ModelMesh[];
       stowed?: (group: ModelMesh | null) => ModelMesh | null }): Promise<Baked> {
@@ -664,23 +677,26 @@ export function createBake(deps: BakeDeps) {
       throw error;
     } finally { work.volumeConversionKey = null; job.stop = undefined; }
     beginEdit();
-    const made = stowForm(options.stowing(), subject.label), group = options.stowed ? options.stowed(made) : made, hid = group === made;
+    const made = stowForm(options.stowing(), subject.label), group = options.stowed ? options.stowed(made) : made, hid = group === made, lost = made ? stowBends : '';
     // An SDF: drawn from its volume, with no edges.
     setWireDisplay(mesh.material, 'off');
     registerObject(mesh, false, `${subject.label} · ${options.suffix}`);
     setupSDFGuide(mesh, renderer.domElement);
     selection.select(mesh);
     modifiers.update(); updateObjectCount(); commitEdit();
-    return { mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn: [...options.bakedIn ?? []], coarse: !!options.coarse, subject };
+    return { mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn: [...options.bakedIn ?? []], coarse: !!options.coarse, subject, lost };
   }
   // What a bake did, in one line, what is unusual first: the status bar
   // cuts a long line short (about 190 characters fit a laptop's window).
   // `leftOut`: what it says of the Cages it left out, and of those baked as drawn (cagesLeftOut), a warning too, after the
   // fillets', as Export STL says it after the sliced pieces' warnings (it was said last, past what the footer shows).
-  function bakeLine({ mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn, coarse, subject }: Baked, leftOut = '') {
+  // `lost`: a shape it hid that a Field or Lattice left on show no longer bends, or one that a Field hidden with it
+  // now bends (stowForm), said before them all.
+  function bakeLine({ mesh, group, hid, voxel, wall, raised, lowered, cutters, bakedIn, coarse, subject, lost }: Baked, leftOut = '') {
     const exact = (value: number) => `${Number(value.toPrecision(3)).toLocaleString(undefined, { maximumSignificantDigits: 3 })} mm`;
     const held = subject.held, cut = `cut${cutters.length === 1 ? 's' : ''} it`;
     const first = [
+      lost,
       subject.slice?.apart.length ? `Not kept apart from ${listed(subject.slice.apart)}: they blend where they meet` : '',
       subject.grows.length ? `${filletsSaid(subject.grows)} may grow: the baked form has one Blend, ${formatLength(normalizeSDF(mesh.userData.sdf).blend)}` : '',
       leftOut,

@@ -320,6 +320,31 @@ export function sdfPiecesApart(a: readonly string[] | undefined, b: readonly str
   return false;
 }
 
+/** The sets of sliced pieces of a whole scene (see the top of the file), each as its pieces: the marked objects
+ * themselves, each a shape or a group. For a command about to make a group that counts (one that holds a cutter, say):
+ * such a group takes a set whole or leaves it whole, or a piece in it blends with its other side. Counted two ways, and
+ * the sets of both are given: with every shape taking part, as once all are shown, and with those alone whose eye is
+ * open, as the form is now (a hidden cutter makes no group of what holds it, and a hidden piece is in no set). None
+ * where no Slice has two pieces together (nearly every scene). */
+export function sdfSlicedSets<T extends THREE.Object3D>(hierarchy: T[]): T[][] {
+  if (!hierarchy.some(object => typeof object.userData.sliceId === 'string')) return [];
+  const byId = new Map(hierarchy.map(object => [object.uuid, object])), { ancestors } = lookup([], hierarchy);
+  const shapes = hierarchy.filter(object => typeof object.userData.kind === 'string' && object.userData.kind.startsWith('sdf-')) as unknown as THREE.Mesh[];
+  const open = (object: THREE.Object3D) => ![object, ...ancestors(object)].some(node => node.userData.hidden === true);
+  const result: T[][] = [];
+  for (const models of [shapes, shapes.filter(open)]) {
+    const sets = new Map<string, Set<T>>();
+    for (const path of sdfScopeGroups(models, hierarchy).values()) path.forEach((id, at) => {
+      // (A set's id is followed by its piece's: the piece's own where it is a group already, else a made-up one.)
+      const name = id.startsWith(SLICED_SET) ? path[at + 1] : undefined;
+      const piece = name === undefined ? undefined : byId.get(name.startsWith(SLICED_PIECE) ? name.slice(SLICED_PIECE.length) : name);
+      if (piece) sets.set(id, (sets.get(id) ?? new Set<T>()).add(piece));
+    });
+    result.push(...[...sets.values()].map(set => [...set]));
+  }
+  return result;
+}
+
 /** Whether a grouped cutter (path `operator`) reaches an additive SDF (path `additive`). */
 export function sdfScopeReaches(operator: readonly string[] | undefined, additive: readonly string[] | undefined): boolean {
   return !operator?.length || !!additive?.includes(operator[0]);

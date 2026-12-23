@@ -11,6 +11,7 @@ import { formatLength } from './hollower';
 import { dropToFloor, notDropped } from './floor';
 import { createLocatorGeometry, isLocator } from './locator';
 import { isModifier } from './modifier-objects';
+import { bendsOf, changedBendsLine, keepingBends } from './sdf-deformation';
 import { applyObjectVisibility, setObjectsHidden, showObjects, isolateSelection, isolateRefusal, exitIsolation, showAll, isObjectHidden, isObjectVisible, formlessSaid } from './object-visibility';
 import { shellForm, defaultShellWall } from './export-selection';
 import { isSDF, normalizeSDF, sdfSolidBounds } from './sdf';
@@ -151,14 +152,26 @@ export function createArrange(deps: ArrangeDeps) {
     selection.select(duplicate.originals);
     removeObjects(duplicate.copies);
   }
-  // G: the selection goes into a new Group null.
+  // G: the selection goes into a new Group null. A Field or Lattice bends
+  // only its parent, or what stands beside it by name, so what bends the
+  // selection goes in with it, and where the selection stands in one group
+  // (or all at the top) all else such a one bends there comes too: the new
+  // group is a plain one where they all stood (sdf-deformation.ts
+  // keepingBends). What cannot keep its bend is named in the footer, and what
+  // comes to be bent that was not.
   function groupSelection() {
     if (isInteracting() || !getSelected().length) return;
+    const chosen = [...getSelected()], roots = chosen.filter(mesh => !chosen.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
+    const { moving, stays } = keepingBends(roots, objects, roots.every(mesh => parentOf(mesh, objects) === parentOf(roots[0], objects)));
+    const staying = stays.map(({ bend, why }) => `${bend.name} stays where it is: ${why}`);
+    if (!moving.length) { report(`Group: nothing to group · ${staying.join(' · ')}`); return; }
+    const bent = bendsOf(objects);
     beginEdit();
-    const group = groupUnder([...getSelected()]);
+    const group = groupUnder(moving);
     modifiers.update(); selection.select(group); updateObjectCount(); commitEdit();
-    const ungroup = keysFor('ungroup-selection')[0];
-    report(`Group · ${group.name} holds the selection${ungroup ? ` · ${ungroup} ungroups it` : ''}`);
+    const also = moving.filter(mesh => !roots.includes(mesh)), bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo'), ungroup = keysFor('ungroup-selection')[0];
+    report([`Group · ${group.name} holds the selection`, ...also.length ? [`Also in it, so that nothing loses its bend: ${also.map(mesh => mesh.name).join(', ')}`] : [], ...staying,
+      ...bends ? [bends] : [], ...ungroup ? [`${ungroup} ungroups it`] : []].join(' · '));
   }
   // An SDF shell: the SDF shapes go into a new null set to Shell
   // (sdf-scope.ts), hollowed to `wall` as they are, live: they stay
@@ -167,7 +180,7 @@ export function createArrange(deps: ArrangeDeps) {
   // SDF (a mesh: To SDF makes one of it, or the Hollower hollows it). The
   // Hollower's Bake SDF is the other way to an SDF hollow: one new object
   // of the form as it looks, walled across what its cutters cut.
-  function shellSelection(): { group: ModelMesh } | { refused: string } {
+  function shellSelection(): { group: ModelMesh; bends: string } | { refused: string } {
     if (isInteracting()) return { refused: 'Finish what is in progress first.' };
     const chosen = shellForm(getSelected(), objects).filter(mesh => !isModifier(mesh) || isLocator(mesh));
     const members = withDescendants(chosen, objects);
@@ -187,16 +200,22 @@ export function createArrange(deps: ArrangeDeps) {
     }
     const mesh = members.find(object => !isSDF(object) && !isLocator(object) && !isModifier(object));
     if (mesh) return { refused: `${mesh.name} is a mesh: To SDF makes an SDF of it first, or the Hollower's Bake mesh hollows it as a mesh.` };
+    // (A Field or Lattice beside them comes in only when all it bends does,
+    // and all it holds: in a Shell, what else it bends or holds would be
+    // hollowed. sdf-deformation.ts.)
+    const bent = bendsOf(objects), tops = chosen.filter(mesh => !chosen.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
+    const also = keepingBends(tops, objects, false).moving.filter(mesh => !tops.includes(mesh));
     beginEdit();
-    const group = groupUnder(chosen, 'Shell');
+    const group = groupUnder([...chosen, ...also], 'Shell');
     group.userData.sdf = normalizeShellSDF({ operation: 'shell' }, defaultShellWall(group, objects, shellShapeBounds));
     modifiers.update(); selection.select(group); updateObjectCount(); commitEdit();
-    return { group };
+    return { group, bends: changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo') };
   }
   function shellCommand() {
     const done = shellSelection();
     if ('refused' in done) { report(`Shell · ${done.refused}`); return; }
-    report(`Shell · ${done.group.name} hollows its SDFs to a ${formatLength(done.group.userData.sdf.wall)} wall · the Inspector sets it; a shape set to Subtract opens it`);
+    // (A bend lost or gained is said first: the status bar cuts a long line short.)
+    report(`Shell · ${done.bends ? `${done.bends} · ` : ''}${done.group.name} hollows its SDFs to a ${formatLength(done.group.userData.sdf.wall)} wall · the Inspector sets it; a shape set to Subtract opens it`);
   }
   // A Panel cut (a null set to Panel, sdf-scope.ts) through the middle of
   // the selected SDFs (or the scene's), level with the workplane, its square
@@ -225,11 +244,15 @@ export function createArrange(deps: ArrangeDeps) {
     if (isInteracting() || !groups.length) { if (!groups.length) report('Ungroup: select a group (a null) first'); return; }
     beginEdit();
     const freed = objects.filter(mesh => !groups.includes(mesh) && groups.some(group => mesh.userData.parentId === group.uuid));
+    // (What a Field or Lattice bent it mostly still bends, main.ts removeObjects. A shape that stays and loses a bend
+    // all the same, or gains one because a Field comes to stand beside it, is named, as after the other commands.)
+    const bent = bendsOf(objects);
     selection.select(null);
     removeObjects(groups);
     selection.select(freed.filter(mesh => objects.includes(mesh)));
     commitEdit();
-    report(`Ungroup · ${groups.length === 1 ? groups[0].name : `${groups.length} groups`} removed · ${freed.length} object(s) kept where they were`);
+    const bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
+    report(`Ungroup · ${groups.length === 1 ? groups[0].name : `${groups.length} groups`} removed · ${freed.length} object(s) kept where they were${bends ? ` · ${bends}` : ''}`);
   }
   function deleteSelection() {
     // A source pick still waiting ends here: the deselection below would
@@ -238,9 +261,13 @@ export function createArrange(deps: ArrangeDeps) {
     setPickingInstance(null);
     beginEdit();
     const removed = [...new Set(getSelected().flatMap(mesh => isModifier(mesh) ? [mesh] : withDescendants([mesh], objects)))];
+    const bent = bendsOf(objects);
     selection.select(null);
     removeObjects(removed);
     commitEdit();
+    // (Delete says nothing of its own. A shape that stays and loses or gains a bend by it is named, as after Ungroup.)
+    const bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
+    if (bends) report(`Delete · ${bends}`);
   }
   window.addEventListener('keydown', event => {
     // Escape stops the work under way, but not while a box that holds the page is open (a modal dialog: the rename

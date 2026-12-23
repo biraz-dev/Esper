@@ -15,9 +15,10 @@ import { exportedSTL, stlTriangles } from './slice-export-kit.mjs';
 const { sdfFormParts } = await load('sdf');
 const { sdfAssemblies, sdfShells, sdfScopeGroups, sdfPiecesApart, sdfScopeReaches, sdfAssemblyReaches } = await load('sdf-scope');
 const { sdfOperationCode, sdfCutReach } = await load('sdf');
-const { scopedModifiers } = await load('sdf-deformation');
+const { scopedModifiers, bendsOf, keepingBends, changedBendsLine } = await load('sdf-deformation');
 const { resolveInstanceSources, instanceModels } = await load('instances');
 const { panelRefusal, panelRefused } = await load('panel-refusal');
+const { outOfMemory } = await load('worker-stop');
 const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cageRefused, cageUnmade,
   eyeClosed, formsAwaited, formsComingSaid, formsComingWhen } = await load('object-visibility');
 const { isGridShape, isCage } = await load('grid-shape');
@@ -81,12 +82,13 @@ const escapeJS = (() => {
  * it said: `reports`; the work under way, which Escape stops: `work`; each time it held the scene or let it go: `busy`).
  * `escape(event)`: Escape pressed, as the page's own key handler takes it (main-arrange.ts). `cancelBake()`:
  * main-bake.ts's. `panels(chosen)`: the hosts main-bake.ts gives Mesh Master (`meshMaster`) and the Hollower
- * (`hollower`), opened on `chosen`. */
-export function bakery(objects) {
+ * (`hollower`), opened on `chosen`. `selectionSTL`, where given, takes the place of Export STL's meshing of what is
+ * chosen (a stand-in that fails as the page does out of memory, say). */
+export function bakery(objects, { selectionSTL: meshed } = {}) {
   const reports = [], busy = [];
   const work = { volumeConversionKey: null, conversionRepairing: false, meshOperation: null, ioVersion: 0, exporting: false, slicing: false, baking: null, cancelFileRead: undefined };
   // (Export STL's meshing of what is chosen, as drawn, at the detail asked for: main-files.ts selectionSTL.)
-  const selectionSTL = async (chosen, meshing = { resolution: 2 }) => (await exportedSTL(objects, chosen, { resolution: meshing.resolution ?? 2, apart: false })).stl;
+  const selectionSTL = meshed ?? (async (chosen, meshing = { resolution: 2 }) => (await exportedSTL(objects, chosen, { resolution: meshing.resolution ?? 2, apart: false })).stl);
   const deps = { isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, setSceneBusy: on => busy.push(on), report: message => reports.push(message), MESHER_LIMIT,
     THREE, objects, isSDF, normalizeSDF, sdfAssemblies, sdfShells, sdfScopeGroups, sdfPiecesApart, isObjectVisible, selectionSTL, stlTriangles,
     onePieceAtATime, slicedSolidCount, isGridShape, isCage, cageAwaited, cageBounds, cageBuilt, cageGuessBounds, cagesSettled, cageTroubled, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cageRefused, cageUnmade,
@@ -100,7 +102,9 @@ export function bakery(objects) {
     activeShading: 'white', getActiveShading: () => 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     sdfDisplayOn: () => false, volumeTextures: null, volumeSourcePositions: null, volumeDescriptor: null, volumeAsk: null, work,
     sdf: { meshing: { resolution: 2, decimation: 0 } }, sdfWorker: runner, sdfScopeReaches, sdfAssemblyReaches, sdfOperationCode, sdfCutReach, scopedModifiers,
-    resolveInstanceSources, instanceModels, panelRefusal, panelRefused,
+    // (What stowForm keeps of a Field or Lattice beside what it hides, and the key its footer names: sdf-deformation.ts.)
+    bendsOf, keepingBends, changedBendsLine, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
+    resolveInstanceSources, instanceModels, panelRefusal, panelRefused, outOfMemory,
     // (The panels' hosts: what they hand on as they are made, and the Hollower's made as it is.)
     module: null, invalidate() {}, activeMatcap: () => null, bakeTriangles() {}, downloadSTL() {}, createHollowerPanel: host => host };
   const scope = new Function(...Object.keys(deps), `

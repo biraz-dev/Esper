@@ -55,7 +55,7 @@ const sdf = await load('sdf'), types = await load('volume-types'), visibility = 
 const exportSelection = await load('export-selection'), { withDescendants, parentOf } = await load('hierarchy');
 const { sdfAddingSolids, sdfAssemblies, sdfScopeGroups, sdfScopeReaches, sdfAssemblyReaches } = await load('sdf-scope');
 const { isLocator, createLocatorGeometry } = await load('locator'), { isModifier } = await load('modifier-objects');
-const { scopedModifiers, deformationDescriptor } = await load('sdf-deformation'), { localExtent } = await load('object-extent');
+const deformation = await load('sdf-deformation'), { scopedModifiers, deformationDescriptor } = deformation, { localExtent } = await load('object-extent');
 
 const sha = (...parts) => {
   const hash = createHash('sha256');
@@ -125,7 +125,10 @@ function shelled(objects) {
   const scope = { isInteracting: () => false, getSelected: () => [], objects, shellForm: exportSelection.shellForm, isModifier, isLocator, withDescendants,
     sdfAddingSolids, isSDF: sdf.isSDF, normalizeSDF: sdf.normalizeSDF, isObjectHidden: visibility.isObjectHidden, formlessSaid: visibility.formlessSaid, beginEdit() {},
     groupUnder: roots => { grouped = roots; return { userData: {} }; }, normalizeShellSDF: () => ({ operation: 'shell', wall: 2 }), defaultShellWall: () => 2,
-    shellShapeBounds: () => null, modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {} };
+    shellShapeBounds: () => null, modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {},
+    // (What Shell keeps of a Field or Lattice beside what it hollows, sdf-deformation.ts keepingBends: none of it in a tree
+    // from before Shell did so, whose Shell asks for none of these.)
+    bendsOf: deformation.bendsOf, keepingBends: deformation.keepingBends, changedBendsLine: deformation.changedBendsLine, keysFor: () => [] };
   const done = new Function(...Object.keys(scope), `${shellJS}\nreturn shellSelection;`)(...Object.values(scope))();
   return done.group ? `grouped ${grouped.map(object => object.name).join(', ')}` : `refused ${done.refused}`;
 }

@@ -2,6 +2,7 @@ import HollowWorker from './hollower-worker?worker&inline';
 import type { HollowRequest } from './hollower-worker';
 import type { HollowInfo, HollowMesh, InnerSurface } from './hollower';
 import type { PrintReport } from './print-check';
+import { workerFailure } from './worker-stop';
 
 export type HollowPrepared = { type: 'prepared'; info: HollowInfo; ms: number };
 export type HollowRefused = { type: 'refused'; reason: string };
@@ -9,7 +10,7 @@ export type HollowInner = InnerSurface & { thickness: number; radius: number; co
 export type HollowFinished = { thickness: number; radius: number; ms: number; mesh: HollowMesh; report: PrintReport };
 
 type Reply = { id: number } & (HollowPrepared | HollowRefused | ({ type: 'inner' } & HollowInner)
-  | ({ type: 'finished' } & HollowFinished) | { type: 'warmed'; count: number } | { type: 'released' } | { type: 'error'; error: string });
+  | ({ type: 'finished' } & HollowFinished) | { type: 'warmed'; count: number } | { type: 'released' } | { type: 'error'; error: string; stopped?: boolean });
 const cancelled = () => Object.assign(new Error('The Hollower cancelled'), { name: 'AbortError' });
 // A request as the client sends it: without the id it is given.
 type Unnumbered<T> = T extends unknown ? Omit<T, 'id'> : never;
@@ -33,7 +34,7 @@ export function createHollower(module: WebAssembly.Module) {
         const waiting = pending.get(reply.id);
         if (!waiting) return;
         pending.delete(reply.id);
-        if (reply.type === 'error') waiting.reject(new Error(reply.error)); else waiting.resolve(reply);
+        if (reply.type === 'error') waiting.reject(workerFailure(reply)); else waiting.resolve(reply);
       };
       started.onerror = event => {
         event.preventDefault();

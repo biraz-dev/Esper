@@ -1,6 +1,7 @@
 import { prepareDecimation, stepFor, type Decimation } from './mesh-master';
 import { renewGeometryCore } from './geometry-core';
 import { printCheck, type PrintReport } from './print-check';
+import { stopsWork } from './worker-stop';
 
 // How Mesh Master takes triangles and judges them on opening, in one place: its worker prepares them
 // (mesh-master-worker.ts) and its panel checks the most it offers (mesh-master-panel.ts, open). Export STL asks the same
@@ -10,8 +11,9 @@ import { printCheck, type PrintReport } from './print-check';
 export const INSIDE_OUT = 'The mesh is inside out: a surface faces inwards, or one solid sits inside another with both facing out. Repair Mesh turns a single inside-out mesh the right way out; a solid inside another wants moving out of it, or joining to it.';
 
 /** `positions` (nine numbers a triangle, as export writes them) taken as Mesh Master's worker takes them: checked as
- * they came (`input`), then cleaned and decimated, or refused with the reason. `decimate` false: cleaned only, the
- * same mesh up to the step cleaning ends at (rust/src/meshmaster.rs `cleaned`), for a verdict without the decimation. */
+ * they came (`input`), then cleaned and decimated, or refused with the reason. Out of memory, or the module stopped (a
+ * trap), it throws: a stop, not a refusal of the mesh (worker-stop.ts). `decimate` false: cleaned only, the same mesh up
+ * to the step cleaning ends at (rust/src/meshmaster.rs `cleaned`), for a verdict without the decimation. */
 export function prepareAsMeshMaster(positions: Float32Array, minAngle = 10, decimate = true): { input: PrintReport; decimation: Decimation } | { input: PrintReport; refused: string } {
   // What it was given, checked as it came (export's triangles).
   const input = printCheck(positions, null);
@@ -20,8 +22,10 @@ export function prepareAsMeshMaster(positions: Float32Array, minAngle = 10, deci
   // inside which is unsure until cleaning has undone what it can.)
   if (input.counts.inverted && !input.counts.intersecting) return { input, refused: INSIDE_OUT };
   let decimation: Decimation;
-  try { decimation = prepareDecimation(positions, null, minAngle, decimate); }
-  catch (error) { return { input, refused: error instanceof Error ? error.message : String(error) }; }
+  try { decimation = prepareDecimation(positions, null, minAngle, decimate); } catch (error) {
+    if (stopsWork(error)) throw error;
+    return { input, refused: error instanceof Error ? error.message : String(error) };
+  }
   // Inside out where something crossed (folded specks): the cleaned mesh
   // tells, once cleaning has undone what it could. Inside out with
   // nothing crossing then, no count could pass either.
@@ -44,9 +48,9 @@ export function meshMasterPasses(positions: Float32Array): boolean {
   // (Not the check of the triangles as they came, which prepareAsMeshMaster makes first: it tells only whether they are
   // inside out, and so refused, and the check of the cleaned mesh tells that too, as cleaning keeps every shell facing as
   // it faced. A sixth of the time.)
-  // A trap (the module out of memory, say) is a refusal, as Mesh Master's panel shows it, but it leaves the module as
-  // the stop found it: what comes after (the rest of the export, and later ones) goes on with a fresh copy of it, as
-  // Mesh Master's own worker is replaced when its panel closes.
+  // A trap (the module out of memory, say) counts as failing, as Mesh Master shows no count of such a mesh print ready
+  // (its panel says it stopped), but it leaves the module as the stop found it: what comes after (the rest of the
+  // export, and later ones) goes on with a fresh copy of it, as Mesh Master's own worker does (worker-stop.ts).
   let decimation: Decimation;
   try { decimation = prepareDecimation(positions, null, 10, false); } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) renewGeometryCore();
