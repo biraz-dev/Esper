@@ -2,7 +2,63 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 20 to 22 December: a Detail setting on a Cage, and the rest of its next round (live time to follow)
+## 23 December: Mesh Master's words when memory runs out, and groups that keep their bends (live time to follow)
+
+Two side fixes, pull request #13. **The sentence is yours** (your "Yes" to question 6, 14 December): out of memory, Mesh Master says "Not enough memory for mesh processing. Lower output detail." **The grouping rule is mine**, on your standing word of 18 December ("Just go with your recommendations for now. I trust you."), and yours to change: no command changes what a shape you did not select is subject to (its group, cutters, Shell, benders, mirror); it keeps every bend that this allows; otherwise it does what you asked, and the footer names the shape whose bend changed. All but the sentence are picks (below).
+
+- **What you should see**
+  - **Out of memory**, Mesh Master and the Hollower say your sentence alone, not "Mesh Master cannot take this: unreachable". If the geometry module itself stopped, the count or wall goes, and Bake mesh and Export STL stay off, until the panel is opened again. Where the Hollower cannot fit a wall, a small line adds "A thicker wall needs less memory."
+  - **With no room in the browser for another helper**, both say it too, where the code now live would say "Mesh Master stopped: Uncaught RangeError: …" (read, not run there).
+  - **G keeps bends.** G on a shape that a Field beside it bends takes the Field into the new group, with all else it bends there; the form stays as it was: "Group · Group holds the selection · Also in it, so that nothing loses its bend: Field 1, Ball · Alt+G ungroups it". Before, the shape lost its bend, unsaid. A Lattice is treated as a Field throughout.
+  - **A bend that changes is named**: "Ball is no longer bent by Field 1 · Ctrl+Z puts it back", or "Cube is now bent by Field 1 · …". G, Ungroup, Delete, Shell, Create's Lattice, Symmetry, Radial and Scatter, Bake SDF and moves in the Scene list say both; the cut tools and Slice the first.
+  - **A Field never brings along** a cutter, a Scatter or curve working on what holds it, an instance with no source picked or the shape it copies, a Scatter's piece, or one piece of a Slice, without its other side, into a group with a cutter. It stays, and one you selected says why: "Field 1 stays where it is: it bends Pot too, which would no longer be kept apart from its other side".
+  - **A new Field or Lattice over shapes in different groups** is refused: "A Field bends shapes side by side: select shapes in one group, or group them first".
+  - A Cage follows the rule; with no Field or Lattice in the scene, G groups as before. **Each converted mesh converts afresh once** after this update: the geometry module changed (inferred).
+- **Measured** (Node: the page's code outside a browser; browser: a test browser; none on your Chromebook)
+  - **Memory**: just under two million triangles, the most either tool takes, Mesh Master's module held at most 1,441 MiB of its 2 GiB and the Hollower's 1,029, with no memory refused in 8 runs. With less room given on purpose, a thicker wall cured 10 of the Hollower's 15 refused first walls, and fewer triangles 3. On 31 saved meshes the two tools answer as on main (37 runs: 36 to the bit, 1 but for a mark the branch adds to a failed answer), before the last mends (all Node). With no room for a helper, both panels read the browser's words before the cure, on a build of this work (3 runs of 3; the live site's code reads the same, not run there), and the sentence now (2 complete runs, 3 more with a panel opened before; browser).
+  - **G** (Node; before the review's mends): 1,200 random scenes with a Field or Lattice, no fault at 2.4 million samples; in 887 the form is the same bit for bit, where the old G lost a bend in 514; in 82 a bend was lost, each one named. 1,200 with sliced pieces: no fault. 1,200 with no Field or Lattice: as before to the byte. After the mends, 300 of each of the three kinds: no fault.
+  - **Twelve commands, after the mends** (Node): 1,200 random scenes; one Undo put back every change; 12 flags, all under Known limits, against 45 (read) and 57 before.
+- **Known limits**
+  - **No way was found to bring up the sentence by hand.** My question of 14 December said Mesh Master still runs out near two million triangles; measured in Node, it does not. It shows only where the browser gives the module less than its 2 GiB.
+  - **Other words stay** (read): with no room for a helper the sentence's advice does not fit: closing other tabs or reloading helps, not lower detail (inferred); Export STL, Import and Repair say the browser's words there. As a panel opens, Export STL's helpers still answer a lack of memory in their own words ("Mesh Master stopped: unreachable" among them); so do the Hollower's Bake SDF button and a Cage's stop. Past two million triangles a mesh is refused above the advice on holes. Only Chromium was tried.
+  - **Older, left**: where the page does a helper's work itself, a stop renews nothing; reopening the Hollower resets the wall.
+  - **Ungroup still loses one bend**, of a shape parented beneath a Field inside the group, and now says so. A Field that stood alone in a group ungrouped inside another bends nothing from then on.
+  - **Older (the first two inferred so), unsaid**: Ungroup of a group that is itself a sliced piece lets its shapes blend with the other piece (2 scenes of 600); an instance with no source picked turns to another shape when it, the shape it copies or a shape that comes to stand before that one is grouped, ungrouped or moved (10 flags); a later cut taking in a plain group that holds one piece of an earlier Slice lets the piece blend with its other side.
+  - **Smaller**: a piece hidden as a bake's original still counts, so a shape can lose a bend it could keep; a Subtract Cage with no form yet is not counted as a cutter; in a narrow window the standing hint's tail is what is cut, and G's line with two changed bends can pass 200 letters (inferred); the Hollower's Bake mesh says nothing of a lost bend (read).
+  - **Not tried**: isolation, dragged copies, paste (part of a group; a Field that bends its parent), a drawn instance's bend. Beside a Field, Symmetry, Radial, Scatter, Bake SDF, P and Shift+P ran in Node only.
+- **Picks made for you**, each yours to change, and all the words:
+  1. The Hollower says the sentence too.
+  2. After the module stops: a fresh copy; the panel's work ends until it is opened again; the Hollower's Bake SDF stays on. Without a stop the panel goes on. A stop while the Hollower works ahead is said.
+  3. Any other stop reads "Mesh Master stopped unexpectedly (unreachable) · Close it and open it again".
+  4. The browser's own lack of room gets the sentence too, in these two panels only.
+  5. With a Cage left out, the sentence stands alone.
+  6. The Hollower's small line, only where a wall was refused and is still there to move.
+  7. The rule above.
+  8. G where the selection stands brings the Field and all it bends there; Shell, Create's four, Bake SDF and G across groups only when all it bends and holds was selected.
+  9. A Field grouped alone takes what it bends; one that bends its own group stays.
+  10. Moves go as asked, with the footer line.
+  11. After Ungroup, or Delete of a Symmetry or the like, a Field that bent it bends what it held, keeping its other names; one alone in a group inside another is left bending nothing.
+  12. What a Field never brings; the shape an instance copies is held in place, not made its picked source; sliced pieces come whole or not at all; a hidden cutter counts.
+  13. The refusal of a Field or Lattice over shapes in different groups.
+  14. A gained bend is said, not prevented ("is now bent by", not "again"): so Ungroup or Delete can still bend a shape you did not select, where a Field had kept its name, as on the live site, and now says so.
+  15. The words come after the name for Shell, Create, the cuts and Slice; first for Bake SDF; last but for "Alt+G ungroups it" for G, at the end for Ungroup and moves. Delete speaks only when a bend changed. Names in a list read "A and B", where the cut tools wrote "A, B"; a Field or Lattice that the command itself made is never named.
+  16. A cut once refused for a sliced piece that a Field would bring goes ahead, leaving the piece out.
+  17. One pull request for both.
+- **Reviews**
+  - **Memory words**, twice. The first (18 and 19 December): no high fault, six points mended; joining main showed one more (a Cage left out), mended. The second (23 December): 4 findings, all low, 2 older than the branch, none refuted; 3 mended, one left as the first known limit.
+  - **Grouping**, once (23 December): 9 findings, 6 low and 3 medium (G took away the shape an instance copies, or a Scatter's piece; a shape beneath a Field was hollowed or mirrored with it; a kept name bent a shape again, unsaid), 3 older than the branch. All 9 failed a test first; none refuted; 8 mended, 1 half (Ungroup says the bend it still loses).
+  - Left: the review's five wrong versions of the rule still pass all 577 tests that reach it (run today).
+- **How it was checked**: on the joined branch, here: formatting, lint and TypeScript; Rust 208 tests; Node 2,775 of 2,775; the cage engine's 349 and the lab's 34. Every mend had a test seen failing first; with a mend taken out again, or a wrong version written in where a mend was tests only, tests fail in each of 25 runs (14 single mends, 9 wrong versions, each branch's whole change). Shell, Matrix, the Hollower and Bake SDF on 20 scenes without a Cage answer as main, 322 of 322. In a browser, on its build: 143 tests passed, none failed, in 11 files, and a walk through G, Ungroup and Shell beside a Field, the export the same after G and Ungroup. **The whole browser suite was not run here: GitHub runs it.**
+- **What to try** (hard refresh first):
+  1. In an empty scene add an SDF Sphere at X −50 and an SDF Cube at X 50, select both, press G, then Create → Field; in Options set Radius to 250 and Translate Y to 12.5: the form lifts.
+  2. Select the group and press Alt+G, then the sphere alone and press G: nothing moves either time; after G the footer says "Also in it, so that nothing loses its bend: Field 1, SDF Cube 1".
+  3. Ctrl+Z, select the sphere, then Search (Space) → **Shell Selection**: the sphere drops back, and the footer begins "Shell · SDF Sphere 1 is no longer bent by Field 1 · Ctrl+Z puts it back".
+- **Open questions**
+  1. Should Export STL, Import and Repair, and so a panel while it opens, say your sentence too?
+  2. Which words belong on the Hollower's Bake SDF button when it runs out? Lower detail does not help a bake.
+  3. A later cut that takes in a plain group holding one piece of an earlier Slice: stop and say, leave the group out, or say so in the footer?
+
+## 20 to 22 December: a Detail setting on a Cage, and the rest of its next round (live 04:11 UTC 23 December)
 
 Your word of 19 December: a Cage gets a Detail setting in its next round, as To SDF objects have, starting at today's fineness. Your "Stop and say" (a bake that might close a cut in a shape it leaves out stops and says which) holds for Cages too. Your answers of 20 December, "Please go with your recomendations, I approve them.": a Cage's Detail levels are Balanced, Fine and Extra fine, with new Cages at Balanced, today's fineness. A drag on a Cage at Fine or Extra fine moves at Balanced and sharpens when you let go. The single-file preview (esper-preview.html) carries Cages, with one build of the Cage's engine (the SIMD build every current Chrome, Firefox and Safari runs): about 8.4 MB instead of 10.7 MB. On 21 December you answered my picks for the round's third part with "Go with your picks.":
 - the round ships as one update without smoother dragging, which waits for your Stats readings;
@@ -315,7 +371,7 @@ Your word of 19 December: a Cage gets a Detail setting in its next round, as To 
   - the planted search: all 20 plants found in 20 scenes;
   - in a browser, on a build of the final code: 54 tests of 54 passed. They were 17 of the Cage's and start-up's (its Detail, display, loading and Stats among them), 13 on commands the waits changed in scenes without a Cage, and Bake SDF's 12 and the Hollower's 12.
 
-  Each round ran its own checks the same way, one heavy job at a time. Every change came with a test seen failing first, and failing again on plausible wrong cures. The census, the search and the wall measures ran in Node through the page's own export; the final review's walk and the fifth round's checks of the page ran in the test browser. Not run here: the whole browser suite, and the display comparisons other than the Cage's own two display tests (among the 17). GitHub's ordinary checks now include browser tests of a Cage (its Detail, its loading, its Stats line); the Cage's display tests run only with the display comparisons. On GitHub two runs are made for this pull request: its own run, and one with the display comparisons. Their results, and the live time, are to follow.
+  Each round ran its own checks the same way, one heavy job at a time. Every change came with a test seen failing first, and failing again on plausible wrong cures. The census, the search and the wall measures ran in Node through the page's own export; the final review's walk and the fifth round's checks of the page ran in the test browser. Not run here: the whole browser suite, and the display comparisons other than the Cage's own two display tests (among the 17). GitHub's ordinary checks now include browser tests of a Cage (its Detail, its loading, its Stats line); the Cage's display tests run only with the display comparisons. On GitHub two runs are made for this pull request: its own run, and one with the display comparisons. Both passed on 23 December, and it went live at 04:11 UTC.
 - **What to try** (hard refresh first):
   1. Create, then **Rounded box** under Cage. Select it: the Inspector's Cage section shows **Detail** at Balanced, with "Grid step 0.40 mm · Shell walls from about 1.0 mm hold".
   2. Choose **Fine**: the list waits a moment, then reads 0.30 mm and 0.7 mm. Try **Extra fine** too.
