@@ -156,15 +156,19 @@ export function createHollowerPanel(host: HollowerHost) {
     bakeSDF.disabled = !settled || !!s?.finishing;
     bake.disabled = exportButton.disabled = bakeSDF.disabled || !!s?.stopped;
   }
-  // A request the worker, or the page, could not answer; out of memory, the page's own sentence, alone (it says what to
-  // do). After a stop of its module the worker holds nothing: the wall and simplicity go, and the panel says why until
-  // it is closed (the next opening starts afresh); not for want of memory, in plain words, the cause kept.
-  function failed(failure: unknown) {
+  // A request the worker, or the page, could not answer; out of memory, the page's own sentence (it says what to do),
+  // alone but for `helps`. After a stop of its module the worker holds nothing: the wall and simplicity go, and the
+  // panel says why until it is closed (the next opening starts afresh); not for want of memory, in plain words, the
+  // cause kept.
+  // `helps`: a small line for beneath the sentence, said only where memory ran out and the module is whole, so that
+  // the wall it speaks of is still there to move.
+  function failed(failure: unknown, helps = '') {
     const s = session;
     if (!s || s.stopped || (failure as Error)?.name === 'AbortError') return;
-    const stopped = moduleStopped(failure);
-    setReport('fail', outOfMemory(failure) ? OUT_OF_MEMORY
-      : stopped ? stoppedUnexpectedly('The Hollower stopped', failure) : `The Hollower stopped: ${(failure as Error).message}`);
+    const stopped = moduleStopped(failure), memory = outOfMemory(failure);
+    setReport('fail', memory ? OUT_OF_MEMORY
+      : stopped ? stoppedUnexpectedly('The Hollower stopped', failure) : `The Hollower stopped: ${(failure as Error).message}`,
+      memory && !stopped ? helps : '');
     if (stopped) { s.stopped = true; controls.hidden = true; syncButtons(); }
   }
   function paint(surface: HollowInner) {
@@ -236,7 +240,11 @@ export function createHollowerPanel(host: HollowerHost) {
         syncButtons();
       }
     } catch (failure) {
-      failed(failure);
+      // (A wall that did not fit. The sentence says to lower the output detail, which helps here less often than a
+      // thicker wall does: what did not fit is mostly the cavity's mesh, made on the panel's own grid whatever the
+      // form's triangles, and a thicker wall leaves a smaller cavity. The figures are with its tests, in
+      // scripts/worker-clients.test.mjs.)
+      failed(failure, 'A thicker wall needs less memory.');
     } finally { fetching = false; }
     void warmAhead();
   }

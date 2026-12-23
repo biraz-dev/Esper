@@ -539,11 +539,12 @@ test('hollower-panel: Escape while it waits for a Cage that a cutter it would hi
 // of memory as it prepared (where the browser gives it less than the 2 GiB it may have: memory-kit.mjs), it said "Mesh
 // Master cannot take this: unreachable" above advice that does not fit (Repair Mesh, Convert to SDF). The owner's answer
 // of 14 December: the page's own sentence. Each panel says it alone wherever it runs out (preparing; a count or a wall;
-// its check; the work ahead; what it copies or hands out on the page); a stop of the worker's module ends the opening,
-// since what the worker held is gone with it (in plain words when it is not for want of memory, its cause kept: "Mesh
-// Master stopped unexpectedly (unreachable) · Close it and open it again"); a buffer the worker could not make leaves
-// the opening going. The Hollower checks and cleans as Mesh Master does, so it says the same; after a stop its Bake SDF
-// still bakes, as it needs nothing of the worker.
+// its check; the work ahead; what it copies or hands out on the page), but for one small line beneath it in the
+// Hollower, where a wall did not fit and is still there to move (THICKER, below). A stop of the worker's module ends
+// the opening, since what the worker held is gone with it (in plain words when it is not for want of memory, its cause
+// kept: "Mesh Master stopped unexpectedly (unreachable) · Close it and open it again"); a buffer the worker could not
+// make leaves the opening going. The Hollower checks and cleans as Mesh Master does, so it says the same; after a stop
+// its Bake SDF still bakes, as it needs nothing of the worker.
 // (Wrong cures run against these as first written, each in a scratch copy: the panels saying the sentence after their
 // old words ("Mesh Master stopped: Not enough memory…"), which fails all but the stops not for want of memory and the
 // file Mesh Master makes; going on asking a worker whose module stopped, which fails the stops; and ending the opening
@@ -561,6 +562,10 @@ test('hollower-panel: Escape while it waits for a Cage that a cutter it would hi
 // beside it the Hollower's saying it for anything that is neither a stop nor a cancel. Each fails the slip making the
 // file.)
 const SAID = 'Not enough memory for mesh processing. Lower output detail.', LARGEST = 'The cavity is too large to mesh at this detail.';
+// What the Hollower says beneath the sentence where a wall did not fit and its wall and simplicity are still there to
+// move: the sentence's own advice, less output detail, helps a wall less often than a thicker wall does (measured: the
+// tests of a wall on its real worker, further down).
+const THICKER = 'A thicker wall needs less memory.';
 const { ball, moduleWithCeiling, workerOnThisThread } = await import('./memory-kit.mjs');
 const passing = triangles => ({ triangles, shells: 1, minAngle: 30, volume: 1, counts: { sliver: 0, intersecting: 0 }, passes: true });
 const twoTriangles = () => ({ positions: selection.slice(), index: Uint32Array.of(0, 1, 2, 3, 4, 5) });
@@ -654,9 +659,10 @@ for (const p of panels) {
       ? ['out of memory checking a count for printing', { check: stop(SAID) }, {}, ended]
       : ['out of memory making the hollow form and checking it for printing, for Export STL', { finish: stop(SAID) }, { exporting: true }, ended],
     ...master ? [] : [['out of memory working ahead (nearby walls made ready while nothing is asked)', { warm: stop(SAID) }, {}, ended]],
-    // (The real worker's check makes the count first: without a buffer for it, both say so.)
-    [`without room for a buffer for ${master ? 'a count' : 'a wall'}: the sentence, and the opening goes on`,
-      master ? { mesh: noBuffer, check: noBuffer } : { inner: noBuffer }, {}, { line: `fail: ${SAID}`, controls: true, exports: false, more: true }],
+    // (The real worker's check makes the count first: without a buffer for it, both say so. The Hollower says what
+    // helps a wall beneath the sentence: only here, where memory ran out at a wall and its controls are still there.)
+    [`without room for a buffer for ${master ? 'a count: the sentence' : 'a wall: the sentence, with what helps beneath it'}, and the opening goes on`,
+      master ? { mesh: noBuffer, check: noBuffer } : { inner: noBuffer }, {}, { line: `fail: ${SAID}${master ? '' : THICKER}`, controls: true, exports: false, more: true }],
     // (A limit of the module's own asks for nothing. At its mesher's largest size the Hollower says the words it also
     // says when a reservation is refused: its worker tells which, by the sentence; the panel shows what it is told.)
     ...master ? [] : [['at its mesher\'s largest size: its own words, and the opening goes on', { inner: { type: 'error', error: LARGEST, stopped: false } }, {},
@@ -847,8 +853,9 @@ test('mesh-master-panel: a mesh too large for the memory its module may have: th
 // The Hollower's own code ready for a refused allocation (its 3 million points measured; a wall's cavity meshed), on
 // its real worker, client and panel, with less room: it said "The Hollower cannot take this: Not enough memory to
 // hollow at this detail." above the advice to repair the mesh, and "The Hollower stopped: The cavity is too large to
-// mesh at this detail." Now the page's sentence alone; the module is whole, so a wall's controls stay.
-test('hollower-panel: out of memory by the Hollower\'s own reckoning, on its real worker: the page\'s sentence alone, as it prepares and at its first wall', async () => {
+// mesh at this detail." Now the page's sentence: alone as it prepares; at a wall the module is whole, so the wall's
+// controls stay, and what helps is said beneath it.
+test('hollower-panel: out of memory by the Hollower\'s own reckoning, on its real worker: the page\'s sentence, alone as it prepares, and at its first wall with what helps beneath it', async () => {
   const page = installPanelPage(), { getGeometryCore, setGeometryCore } = await load('geometry-core'), kept = getGeometryCore(), seen = {};
   try {
     const p = panels[0], { module: client } = await loadClient(p.client.name, p.client.worker, onThisThread('hollower-worker'));
@@ -866,6 +873,52 @@ test('hollower-panel: out of memory by the Hollower\'s own reckoning, on its rea
       seen[when] = { line: `${report.dataset.state}: ${report.textContent}`, controls: !controls.hidden };
       panel.close();
     }
-    assert.deepEqual(seen, { 'as it prepares': { line: `fail: ${SAID}`, controls: false }, 'at its first wall': { line: `fail: ${SAID}`, controls: true } });
+    assert.deepEqual(seen, { 'as it prepares': { line: `fail: ${SAID}`, controls: false }, 'at its first wall': { line: `fail: ${SAID}${THICKER}`, controls: true } });
+  } finally { setGeometryCore(kept); page.restore(); }
+});
+
+// A wall refused for want of memory, the module whole and the wall still there to move. The sentence says to lower the
+// output detail, and that helps here less often than a thicker wall does: what did not fit is mostly the cavity's
+// mesh, made on the panel's own 3 million points whatever the form's triangles, and a thicker wall leaves a smaller
+// cavity. So the panel says that in a small line of its own beneath the sentence, as "No cavity" has one; the sentence
+// stays as it is, and comes first. Here on the real worker with 128 MiB: a ball of 8,820 triangles, whose first wall
+// (2.5 mm) does not fit; 16 mm typed then does.
+// (Measured on 23 December, the real worker on balls of 2,420, 8,820, 74,420 and 204,020 triangles, each with 64, 128,
+// 160, 192 and 224 MiB and six walls from 2.5 to 20 mm, 120 walls asked: the first wall was refused in 15 of the 20. A
+// thicker wall was then made in 10 of the 15: in none of the 4 with 64 MiB, nor with 128 MiB at 204,020 triangles.
+// Fewer triangles made the first wall fit in 3 of the 15, those with 192 and 224 MiB, and in none with less, 84 times
+// fewer triangles included. All 62 walls refused left the module whole.)
+// (Wrong cures run against these, each in a scratch copy: the line said after a stop of the module too, where the wall
+// is gone, which fails the stop making a wall; said for whatever stops a wall, which fails the mesher's largest size;
+// said wherever the panel runs out of memory, which fails the real worker as it prepares, the page without room as it
+// opens, and the file Export STL makes; said for that file too, which fails it; said as the panel opens too, where no
+// wall is there to move, which fails the openings without room and the real worker as it prepares; said in Mesh
+// Master too, which fails its count without a buffer and its openings without room; what helps said first, with the
+// sentence beneath it, which fails all three tests of the line; and the words run into the sentence's own text, which
+// fails this test alone.)
+test('hollower-panel: a wall refused for want of memory, on its real worker: what helps is said beneath the sentence, and a thicker wall is then made', async () => {
+  const page = installPanelPage(), { getGeometryCore, setGeometryCore } = await load('geometry-core'), kept = getGeometryCore();
+  try {
+    const p = panels[0], { module: client } = await loadClient(p.client.name, p.client.worker, onThisThread('hollower-worker'));
+    const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...stops, ...await p.imports() });
+    const panel = code[p.create]({
+      module: moduleWithCeiling(128), collect: async () => ({ positions: ball(20, 25), label: 'Ball' }), hold: () => true, release() {},
+      bake() {}, bakeSDF: async () => ({}), cancelBake() {}, download() {}, matcap: () => null, background: () => null,
+      units: () => 'mm', report() {}, clipping() {}, invalidate() {},
+    });
+    const dialog = page.dialogs.at(-1), report = dialog.querySelector(p.report), controls = dialog.querySelector('#hw-controls');
+    // (`beneath`: the report's small lines, each a line of its own under what it says.)
+    const shown = async () => {
+      for (let n = 0; n < 400 && report.dataset.state === 'busy'; n++) await settle();
+      return { line: `${report.dataset.state}: ${report.textContent}`, beneath: report.children.map(child => `${child.tagName}: ${child.textContent}`), controls: !controls.hidden };
+    };
+    await panel.open();
+    const first = await shown(), thickness = dialog.querySelector('#hw-thickness');
+    thickness.value = '16';
+    for (const listener of thickness.listeners.change) listener();
+    const thicker = await shown();
+    panel.close();
+    assert.deepEqual({ first, thicker: { made: thicker.line.startsWith('pass: Wall at least 16 mm, '), controls: thicker.controls } },
+      { first: { line: `fail: ${SAID}${THICKER}`, beneath: [`SMALL: ${THICKER}`], controls: true }, thicker: { made: true, controls: true } }, thicker.line);
   } finally { setGeometryCore(kept); page.restore(); }
 });
