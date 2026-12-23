@@ -171,7 +171,8 @@ const wakes = new Map<string, () => void>();
 function calm(key: string) { wakes.get(key)?.(); wakes.delete(key); }
 function calmAll() { for (const off of wakes.values()) off(); wakes.clear(); }
 /** The page told with nothing come, only to be drawn again (main.ts), so that its Cages look again: at the end of a
- * Cage's wait in the helper's trouble, as the network comes back, or as a level chosen in the Inspector is refused. No
+ * Cage's wait in the helper's trouble, as the network comes back, or once a level chosen in the Inspector has been
+ * refused and put back (cageShown). No
  * form came, so nothing said of the helper's trouble is taken back (cage-fetch.ts cageTeller): told as a form that
  * came, with no Cage left in that trouble (the one in it deleted, say), the page said the helper had made its form after
  * all (the helper verifier of 22 December). */
@@ -315,7 +316,10 @@ function requested(record: CageRecord, level: CageDetailLevel, ask: Omit<CageAsk
       // (Woken at the wait's end to try again, where the words said promise it.)
       if (cageTriesAgain(reason(error))) wakeAt(key, wait);
     } else if (ask.exact) {
-      entries.delete(key); lookAgain();
+      // (Nothing is kept, and the page is not told from here: whoever asked exactly puts the level back first and has
+      // the page look again after that, cageShown. Told from here, the page looked while the choice still stood, and
+      // asked a second time, exactly, for the level that had just been refused.)
+      entries.delete(key);
       throw Object.assign(new Error(reason(error)), { name: CAGE_LEVEL_REFUSED });
     } else { made.failure = reason(error); delete made.coming; came++; told(made.failure); }
     throw error;
@@ -325,7 +329,8 @@ function requested(record: CageRecord, level: CageDetailLevel, ask: Omit<CageAsk
 }
 
 /** Levels chosen in the Inspector whose grids have not come: the level each Cage was at (`from`), the one chosen
- * (`to`) and the host's token. */
+ * (`to`) and the host's token. Kept for the Cage itself; the page's meshing's copy of it is asked about by the Cage it
+ * stands for (cageShown). */
 const changing = new WeakMap<Mesh, { from: CageDetailId; to: CageDetailId; token: unknown }>();
 /** `mesh`'s level has just been chosen in the Inspector, from `from` (`token`: the host's own, handed back to `back`,
  * setCageGridMaker): its grid at the new level is asked for exactly, the grid it had shown meanwhile. If that grid
@@ -344,8 +349,9 @@ type Drag = { pixel: number; busy: boolean; tried?: CageRecord; shown?: CageShow
 const drags = new WeakMap<Mesh, Drag>();
 /** The copies the page's meshing makes of Cages (progressive-sdf.ts, cageCopied), each with the Cage it copies: while
  * that Cage's points are dragged, a copy is shown what the Cage shows, its drag's newest preview, rather than asking for
- * each pose's settled grid at the Cage's own level (cageShown). Weakly, as what each Cage or copy showed is kept by it:
- * never by its id, which a Cage made anew by Undo or an opened project shares, and is shown its own. */
+ * each pose's settled grid at the Cage's own level (cageShown); and a level just chosen for that Cage in the Inspector
+ * is asked for by its copy as by the Cage, exactly. Weakly, as what each Cage or copy showed is kept by it: never by
+ * its id, which a Cage made anew by Undo or an opened project shares, and is shown its own. */
 const copies = new WeakMap<Mesh, Mesh>();
 /** `copy` is the page's meshing's copy of the Cage `original` (progressive-sdf.ts), given its id and its settings. */
 export function cageCopied(copy: Mesh, original: Mesh) { copies.set(copy, original); }
@@ -527,10 +533,14 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
     drag.seen = pose; drag.count.owed ??= performance.now();
     if (!drag.posed) { drag.posed = true; figuresOf(mesh).drag = drag.count; draggedLast = mesh.uuid; }
   }
-  const entry = keptAgain(mesh, key), change = changing.get(mesh);
+  // (A level chosen in the Inspector is recorded for the Cage itself, cageDetailChanged. The page's meshing's copy of it,
+  // which the page's update looks at before anything looks at the Cage, asks as the Cage would: looked up for the copy,
+  // no choice was found, and the level was asked for as any other, built at the level below and never put back.)
+  const chosenFor = original ?? mesh;
+  const entry = keptAgain(mesh, key), change = changing.get(chosenFor);
   if (entry?.built) {
     entry.used = ++clock;
-    if (change?.to === level.id) changing.delete(mesh);
+    if (change?.to === level.id) changing.delete(chosenFor);
     if (before?.key === key && before.built === entry.built) return before;
     const kept = figuresOf(mesh);
     kept.samples = samplesOf(entry.built); kept.ms = msOf(entry.built); kept.factor = entry.built.factor;
@@ -546,9 +556,14 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
     requested(record, level, { ...(exact ? { exact } : {}), owner: mesh.uuid }).catch(error => {
       // (A level chosen in the Inspector that could not be made is put back, the grid it had shown all along; any
       // other failure is told, and the Cage takes no part.)
-      if (!exact || changing.get(mesh) !== change || overtaken(error) || inTrouble(error)) return;
-      changing.delete(mesh);
-      putBack({ mesh, from: change!.from, to: change!.to, why: reason(error), token: change!.token });
+      if (!exact || overtaken(error) || inTrouble(error)) return;
+      if (changing.get(chosenFor) === change) {
+        changing.delete(chosenFor);
+        putBack({ mesh: chosenFor, from: change!.from, to: change!.to, why: reason(error), token: change!.token });
+      }
+      // (Only now is the page to look again, requested: the level is put back, or the choice was let go of meanwhile, by
+      // a drag begun, and the level is asked for as any other.)
+      lookAgain();
     });
   }
   return entries.get(key)?.failure === undefined ? before ?? standIn(mesh, key) : undefined;
