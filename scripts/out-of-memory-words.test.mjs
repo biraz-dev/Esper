@@ -25,6 +25,32 @@ import { exportedOnPage, filesPart, injected, js } from './export-page-kit.mjs';
 // The modules here are the page's own code with less room (memory-kit.mjs), and the workers the real ones, on this
 // thread. Where the browser itself has no room (for a buffer in the helper, for the helper's module as it starts) a
 // stand-in throws what the browser throws: Node was not brought to refuse either.
+// Wrong cures run against these tests, each a small change to the sources in a scratch copy, with the tests of this
+// file and of scripts/worker-clients.test.mjs that fail on it (every one fails at least one):
+// - a worker saying of every failure that memory ran out: the mesh helper (the helper's three tests, Repair's other
+//   failures, the renewed module) and the mesher's worker (its two tests, Export STL's other failures);
+// - the workers' rule going by words that speak of memory (the helper's first two tests, Repair's other failures), and
+//   the page's rule doing so (the three commands' other failures, and the panels' in worker-clients);
+// - the helper asking the rule after a fresh module has taken the stopped one's place (the helper's tests, Export
+//   STL's and Repair's, the renewed module, the panels');
+// - the mesher's worker counting its own module only (its two tests, Export STL's, To SDF's); comparing a kernel
+//   started for the job with what the kernel before it had been refused (its two tests); counting the kernel since it
+//   was made, not since the job began (the kernel's count); saying that memory ran out of a job dropped because it was
+//   asked to (the kernel's count);
+// - a client dropping the worker's word, the helper's client (the client's test, Export STL's, Repair's, the panels')
+//   or the mesher's queue (the mesher's first test, Export STL's); and the page's rule not knowing the word (those,
+//   Import's, and the panels' openings with a Cage left out);
+// - a worker answering in the page's sentence in place of its own words: the helper (its tests, To SDF's) and the
+//   mesher's worker (its two tests, To SDF's);
+// - Export STL keeping "Unable to export: " before the sentence, or saying a Cage left out after it (Export STL's);
+// - what helps said also where the helper itself is gone (Repair's, Import's); Repair no longer saying that the mesh
+//   is as it was (Repair's); a cage file told of triangles (Import's);
+// - Export STL, Import or Repair asking the rule before it looks for a cancel (each one's other failures, by a cancel
+//   that bears the word that memory ran out: Import's and Repair's tests first had none, and passed this);
+// - the 3MF unpacking letting every RangeError go on as it is, or whatever uses the browser's words (the 3MF's);
+// - a renewal of the module counted as a refusal, or the count beginning again with a renewed module (the renewed
+//   module's);
+// - To SDF asking the rule and saying Repair's words (To SDF's).
 const { getGeometryCore, setGeometryCore } = await load('geometry-core');
 const stops = await load('worker-stop');
 const { executeMeshTask } = await load('mesh-job');
@@ -369,12 +395,13 @@ test('Repair\'s other failures read as they did, word for word: a stop not for w
     helper.dispose();
     for (const [name, failure] of [['a helper stopped, not for want of memory', stops.workerFailure({ error: 'unreachable' })], ['words that speak of memory', new Error(VOLUME_HELPERS)],
       ['the browser\'s words in another kind of failure', new Error('Array buffer allocation failed')], ['a RangeError not for want of memory', new RangeError('Maximum call stack size exceeded')],
-      ['a cancel', cancelled()]]) seen[name] = await repaired(imported3D(open(4)), refusing(failure));
+      ['a cancel', cancelled()], ['a cancel that bears the word that memory ran out', Object.assign(cancelled(), { outOfMemory: true })]]) seen[name] = await repaired(imported3D(open(4)), refusing(failure));
     assert.deepEqual(seen, {
       'its own limit': `Unable to repair: Mesh repair takes up to 2,000,000 triangles within its memory budget; this mesh has 2,000,001. Decimate it first (Mesh Master). · ${PRESERVED} [as it was]`,
       'a helper stopped, not for want of memory': `Unable to repair: unreachable · ${PRESERVED} [as it was]`, 'words that speak of memory': `Unable to repair: ${VOLUME_HELPERS} · ${PRESERVED} [as it was]`,
       'the browser\'s words in another kind of failure': `Unable to repair: Array buffer allocation failed · ${PRESERVED} [as it was]`,
       'a RangeError not for want of memory': `Unable to repair: Maximum call stack size exceeded · ${PRESERVED} [as it was]`, 'a cancel': `Mesh repair cancelled · ${PRESERVED} [as it was]`,
+      'a cancel that bears the word that memory ran out': `Mesh repair cancelled · ${PRESERVED} [as it was]`,
     });
   } finally { setGeometryCore(kept); }
 });
@@ -405,7 +432,7 @@ test('Import out of memory says so in words of its own, with what helps where fe
     // Not for want of memory: as before.
     for (const [name, failure] of [['a helper stopped, not for want of memory', stops.workerFailure({ error: 'unreachable' })], ['words that speak of memory', new Error(VOLUME_HELPERS)],
       ['the browser\'s words in another kind of failure', new Error('Array buffer allocation failed')], ['a RangeError not for want of memory', new RangeError('Invalid string length')],
-      ['a cancel', cancelled()]]) seen[name] = await imported('Vase.stl', file, { meshWorker: refusing(failure) });
+      ['a cancel', cancelled()], ['a cancel that bears the word that memory ran out', Object.assign(cancelled(), { outOfMemory: true })]]) seen[name] = await imported('Vase.stl', file, { meshWorker: refusing(failure) });
     assert.deepEqual(seen, {
       'no room for a buffer in the helper': `${NO_IMPORT} ${FEWER_IN_A_FILE} [0]`, 'no room for a buffer on the page': `${NO_IMPORT} ${FEWER_IN_A_FILE} [0]`,
       'no room for the helper\'s module': `${NO_IMPORT} [0]`, 'a cage file': `${NO_IMPORT} [0]`,
@@ -413,6 +440,7 @@ test('Import out of memory says so in words of its own, with what helps where fe
       'a helper stopped, not for want of memory': 'Unable to import: unreachable [0]', 'words that speak of memory': `Unable to import: ${VOLUME_HELPERS} [0]`,
       'the browser\'s words in another kind of failure': 'Unable to import: Array buffer allocation failed [0]',
       'a RangeError not for want of memory': 'Unable to import: Invalid string length [0]', 'a cancel': 'Import cancelled [0]',
+      'a cancel that bears the word that memory ran out': 'Import cancelled [0]',
     });
   } finally { setGeometryCore(kept); }
 });

@@ -809,6 +809,8 @@ test('hollower-panel: after a stop of its worker\'s module, Bake SDF still bakes
 // The Hollower's Bake SDF button is not among what says the page's sentence (the owner's word of 23 December: Export
 // STL and a panel as it opens; Import and Repair in words of their own): it says "No SDF: " and the failure's words,
 // as it did, also where the mesher's worker says beside its words that memory ran out.
+// (A wrong cure run against this in a scratch copy, which fails it: the button asking the page's rule, and saying the
+// sentence.)
 test('hollower-panel: Bake SDF that fails for want of memory in the mesher\'s worker says what it said, "No SDF: " and the worker\'s own words', async () => {
   const p = panels[0], page = installPanelPage(), seen = [];
   try {
