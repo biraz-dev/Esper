@@ -82,6 +82,20 @@ export const noRoomInWorker = (failure: unknown) => {
  * that stopped for it. */
 export const outOfMemory = (failure: unknown) =>
   (failure as Error | null)?.message === OUT_OF_MEMORY || noRoom(failure) || noRoomInWorker(failure) || saidByWorker(failure);
+// What Import and Repair say when memory ran out (main-files.ts), in place of "Unable to import: …" and "Unable to
+// repair: …". The page's sentence speaks of output detail, and neither has any to lower: each says what happened, then
+// what helps, which is fewer triangles. Measured: an import holds 122 bytes a triangle from 100,000 triangles to two
+// million (a binary STL's 50 and the mesh's 72), and with the browser's room for buffers held down a file of a million
+// triangles was refused where one of half a million came in; the repair's module holds about 400 bytes a triangle at its
+// most (mesh-repair.ts), so that with 16 MiB an open ball of 74,419 triangles stops it and one of 42,319 is repaired.
+// Fewer triangles do not help where the helper itself is gone for want of room in the browser (noRoomInWorker): it was
+// refused before the mesh was looked at, and a smaller mesh is refused the same. There, what happened is said alone.
+const withFewer = (failure: unknown, said: string, helps: string) => noRoomInWorker(failure) ? said : `${said} ${helps}`;
+/** What Import says when memory ran out (`cage`: of a cage file, which has no triangles to speak of). */
+export const importOutOfMemory = (failure: unknown, cage = false) =>
+  cage ? 'Not enough memory to import this file.' : withFewer(failure, 'Not enough memory to import this file.', 'A file with fewer triangles needs less memory.');
+/** What Repair says when memory ran out (it goes on to say that the mesh is as it was). */
+export const repairOutOfMemory = (failure: unknown) => withFewer(failure, 'Not enough memory to repair this mesh.', 'A mesh with fewer triangles needs less memory.');
 /** What a panel says when its worker's module stopped, not for want of memory: plainly, the cause kept (for whoever
  * looks into it), and what to do. `stopped`: what stopped ("Mesh Master stopped"). */
 export const stoppedUnexpectedly = (stopped: string, failure: unknown) =>

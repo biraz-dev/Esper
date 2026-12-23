@@ -5,7 +5,7 @@ import { load } from './load-typescript.mjs';
 import { ball, bytesWithCeiling, meshHelperOnThisThread, mesherOnThisThread, moduleWithCeiling, workerOnThisThread } from './memory-kit.mjs';
 import { coarse, converted, sphere } from './slice-kit.mjs';
 import { enlarged } from './slice-export-kit.mjs';
-import { exportedOnPage, injected } from './export-page-kit.mjs';
+import { exportedOnPage, filesPart, injected, js } from './export-page-kit.mjs';
 
 // What Export STL, Import and Repair say when memory runs out, and how they are told that it did (the owner's answer
 // of 23 December). The two panels have said the page's sentence since their own change, each from its own worker
@@ -73,11 +73,14 @@ test('the mesh helper out of memory answers in its own words and says beside the
     ask = await helperWith(moduleWithCeiling(8));
     seen['repair, no room for a buffer in its module'] = told(ask({ kind: 'repair', data: { positions: open(100) } }));
     seen['then fewer triangles, at 8 MiB'] = told(ask({ kind: 'repair', data: { positions: open(10) } }));
+    // (That refusal left the module whole, and counted: a later failure not for want of memory is still not told as one.)
+    seen['then a mesh that is not whole'] = told(ask(incomplete));
     assert.deepEqual(seen, {
       'repair, its module stopped': 'unreachable [memory: true]', 'then fewer triangles': 'repaired: true',
       'the file, its module stopped': 'unreachable [memory: true]', 'then a smaller file': 'stl',
       'a mesh that is not whole': [true, false, 'error'], 'a damaged file': [true, false, 'error'], 'the repair\'s own limit': [true, false, 'error'], 'the limit\'s words': true,
       'repair, no room for a buffer in its module': `${SAID} [memory: true]`, 'then fewer triangles, at 8 MiB': 'repaired: true',
+      'then a mesh that is not whole': 'Mesh repair requires complete XYZ triangles. [memory: undefined]',
     });
   } finally { setGeometryCore(kept); }
 });
@@ -142,6 +145,8 @@ test('the mesher\'s worker out of memory answers in its own words and says besid
     mesher.runner.dispose();
     mesher = mesherWith(64);
     seen['a converted mesh, the kernel\'s module stopped'] = [(await exportedOnPage(convertedBall(), [], { runner: mesher.runner })).file === undefined, mesher.answers(), mesher.failures()];
+    // (The next job starts a kernel of its own, refused as often as the one before it: counted from where it began.)
+    seen['and stopped again'] = [(await exportedOnPage(convertedBall(), [], { runner: mesher.runner })).file === undefined, mesher.answers(), mesher.failures()];
     mesher.runner.dispose();
     mesher = mesherWith();
     // (Not for want of memory: a mesh the kernel cannot read, in the kernel's words.)
@@ -152,6 +157,7 @@ test('the mesher\'s worker out of memory answers in its own words and says besid
       'a ball, a reservation refused': [true, [`${MESHER_LIMIT} [memory: true]`], [[MESHER_LIMIT, true]]],
       'then less output detail': ['Exported 1 mesh object(s) to esper.stl in millimetres', []],
       'a converted mesh, the kernel\'s module stopped': [true, ['unreachable [memory: true]'], [['unreachable', true]]],
+      'and stopped again': [true, ['unreachable [memory: true]'], [['unreachable', true]]],
       'a mesh that is not closed': [true, [`${NOT_CLOSED} [memory: undefined]`], [[NOT_CLOSED, false]]],
       'the converted mesh, as built': 'Exported 1 mesh object(s) to esper.stl in millimetres',
     });
@@ -252,6 +258,160 @@ test('Export STL\'s other failures read as they did, word for word: a stop not f
       'words that speak of memory': `Unable to export: ${VOLUME_HELPERS}`, 'the browser\'s words in another kind of failure': 'Unable to export: Array buffer allocation failed',
       'a RangeError not for want of memory': 'Unable to export: Maximum call stack size exceeded', 'a cancel': 'STL export cancelled',
       'a stop with a Cage left out': `Unable to export: unreachable · ${LEFT_OUT}`, 'a cancel with a Cage left out': 'STL export cancelled',
+    });
+  } finally { setGeometryCore(kept); }
+});
+
+// Import and Repair (src/main-files.ts): out of memory, words of their own. The page's sentence speaks of output
+// detail, and neither has any to lower; they said "Unable to import: Array buffer allocation failed", "Unable to
+// repair: unreachable · Original mesh preserved", and, where a buffer could not be made in the helper's module,
+// "Unable to repair: Not enough memory for mesh processing. Lower output detail. · Original mesh preserved". Now each
+// says what happened, then what helps, which is fewer triangles (src/worker-stop.ts has the measurements): shown
+// below for Repair, on the real helper with less room, where the mesh that did not fit is repaired with fewer. Where
+// the helper itself is gone for want of room in the browser, fewer triangles do not help (it was refused before the
+// mesh was looked at), and that is not said; nor of a cage file, which has no triangles. Repair goes on saying that
+// the mesh is as it was. Any other failure reads as it did, word for word.
+const { meshFormat, meshFileRefusal, meshFileName } = await load('mesh-import');
+const { cageFileRefusal, importedCage } = await load('cage-file');
+const { dataFromGeometry, geometryFromMeshData } = await load('mesh-data');
+const { markRepairedGeometry } = await load('mesh-repair-source');
+const { sourceGeometry } = await load('modifiers');
+const NO_IMPORT = 'Not enough memory to import this file.', FEWER_IN_A_FILE = 'A file with fewer triangles needs less memory.';
+const NO_REPAIR = 'Not enough memory to repair this mesh.', FEWER_IN_A_MESH = 'A mesh with fewer triangles needs less memory.', PRESERVED = 'Original mesh preserved';
+const importJS = js(filesPart('  fileInput.onchange = async () => {', '  document.querySelector<HTMLButtonElement>(\'#repair-mesh\')!.onclick'));
+const repairJS = js(filesPart('function repairSummary(', 'export type FilesDeps')
+  + filesPart('  document.querySelector<HTMLButtonElement>(\'#repair-mesh\')!.onclick = async () => {', '  document.querySelector<HTMLButtonElement>(\'#convert-volume\')!.onclick'));
+/** A binary STL of `count` triangles. */
+function stlFile(count) {
+  const bytes = new ArrayBuffer(84 + count * 50), view = new DataView(bytes);
+  view.setUint32(80, count, true);
+  for (let n = 0; n < count; n++) for (const [corner, x, y] of [[0, n, 0], [1, n + 1, 0], [2, n, 1]]) { view.setFloat32(84 + n * 50 + 12 + corner * 12, x, true); view.setFloat32(84 + n * 50 + 16 + corner * 12, y, true); }
+  return new Uint8Array(bytes);
+}
+/** Import of a file called `name` holding `data`, the page's own code: the footer's line and how many objects came in.
+ * `meshWorker`: the mesh helper's client, or a stand-in; `read`: the browser's reading of the file, where it fails. */
+async function imported(name, data, { meshWorker, read } = {}) {
+  const registered = [], status = { textContent: '' };
+  const file = { name, size: data.byteLength, slice: (start, end) => ({ arrayBuffer: async () => data.buffer.slice(data.byteOffset + start, data.byteOffset + Math.min(end, data.byteLength)) }),
+    arrayBuffer: read ?? (async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)) };
+  const fileInput = { files: [file], value: name }, material = () => new THREE.MeshMatcapMaterial();
+  const scope = { THREE, fileInput, isInteracting: () => false, workplane: { position: new THREE.Vector3(), orientation: new THREE.Quaternion(), cancel() {} }, finishDrawing() {},
+    work: { ioVersion: 0, meshOperation: null }, setSceneBusy() {}, status, meshFormat, meshFileRefusal, meshFileName, cageFileRefusal, importedCage, newCageMesh, geometryFromMeshData, meshWorker,
+    modelMaterial: material, getActiveShading: () => 'gold', beginEdit() {}, registerObject: mesh => { registered.push(mesh); }, commitEdit() {}, frameDisplayed() {}, warmConversion() {},
+    outOfMemory: stops.outOfMemory, importOutOfMemory: stops.importOutOfMemory };
+  new Function(...Object.keys(scope), importJS)(...Object.values(scope));
+  await fileInput.onchange();
+  return `${status.textContent} [${registered.length}]`;
+}
+/** Repair pressed with `mesh` selected, the page's own code: the footer's line, and whether the mesh is as it was. */
+async function repaired(mesh, meshWorker) {
+  const said = [], button = {}, before = mesh.geometry;
+  const scope = { document: { querySelector: () => button }, isInteracting: () => false, getSelected: () => [mesh], workplane: { cancel() {} }, finishDrawing() {}, sourceGeometry,
+    work: { ioVersion: 0, meshOperation: null }, setSceneBusy() {}, report: line => said.push(line), meshWorker, dataFromGeometry, geometryFromMeshData, markRepairedGeometry,
+    beginEdit() {}, modifiers: { update() {} }, tools: { sync() {} }, selection: { invalidateSurfaceHover() {} }, commitEdit() {},
+    outOfMemory: stops.outOfMemory, repairOutOfMemory: stops.repairOutOfMemory };
+  new Function(...Object.keys(scope), repairJS)(...Object.values(scope));
+  await button.onclick();
+  return `${said.at(-1)} [${mesh.geometry === before ? 'as it was' : 'changed'}]`;
+}
+/** An imported mesh of `positions`, as Repair takes one. */
+const imported3D = positions => { const mesh = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(positions, 3))); mesh.userData = { kind: 'stl' }; return mesh; };
+/** The mesh helper's own client over the real helper on this thread, its module `module`. */
+async function helperClient(module) {
+  const { createMeshWorker } = await injected('mesh-worker-client', { MeshWorker: meshHelperOnThisThread(), executeMeshTask, workerFailure: stops.workerFailure });
+  return createMeshWorker(() => {}, module);
+}
+/** A helper's client whose every task fails with `failure`. */
+const refusing = failure => ({ import: async () => { throw failure; }, repair: async () => { throw failure; } });
+const noBuffer = () => new RangeError('Array buffer allocation failed'), noModule = () => new Error(`Uncaught RangeError: ${NO_ROOM_FOR_A_MODULE}`);
+const cancelled = () => Object.assign(new Error('Mesh processing cancelled'), { name: 'AbortError' });
+
+test('Repair out of memory says so in words of its own, with what helps, and that the mesh is as it was; with fewer triangles the mesh is then repaired', async () => {
+  const kept = getGeometryCore(), seen = {};
+  try {
+    // The real helper with 16 MiB: its module stops at 74,419 triangles, and repairs 8,819.
+    let helper = await helperClient(moduleWithCeiling(16));
+    seen['its module stopped'] = await repaired(imported3D(open(60)), helper);
+    seen['then fewer triangles'] = await repaired(imported3D(open(20)), helper);
+    helper.dispose();
+    // With 8 MiB: no room for a buffer in its module, which the module says itself, in the page's sentence.
+    setGeometryCore(kept); helper = await helperClient(moduleWithCeiling(8));
+    seen['no room for a buffer in its module'] = await repaired(imported3D(open(100)), helper);
+    helper.dispose();
+    // The browser without room for the helper's module as it starts, and with room again.
+    await withNoRoomForModules(async stopped => {
+      for (const now of [true, false]) {
+        setGeometryCore(kept); stopped.now = now; helper = await helperClient(moduleWithCeiling(64));
+        seen[now ? 'no room for the helper\'s module' : 'with room again'] = await repaired(imported3D(open(20)), helper);
+        helper.dispose();
+      }
+    });
+    // The browser without room for a buffer: in the helper (its word), and on the page (its own failure).
+    seen['no room for a buffer in the helper'] = await repaired(imported3D(open(4)), refusing(stops.workerFailure({ error: 'Array buffer allocation failed', memory: true })));
+    seen['no room for a buffer on the page'] = await repaired(imported3D(open(4)), refusing(noBuffer()));
+    const mended = 'Mesh repaired · Filled 1 holes · Original retained (Undo) [changed]';
+    assert.deepEqual(seen, {
+      'its module stopped': `${NO_REPAIR} ${FEWER_IN_A_MESH} · ${PRESERVED} [as it was]`, 'then fewer triangles': mended,
+      'no room for a buffer in its module': `${NO_REPAIR} ${FEWER_IN_A_MESH} · ${PRESERVED} [as it was]`,
+      'no room for the helper\'s module': `${NO_REPAIR} · ${PRESERVED} [as it was]`, 'with room again': mended,
+      'no room for a buffer in the helper': `${NO_REPAIR} ${FEWER_IN_A_MESH} · ${PRESERVED} [as it was]`, 'no room for a buffer on the page': `${NO_REPAIR} ${FEWER_IN_A_MESH} · ${PRESERVED} [as it was]`,
+    });
+  } finally { setGeometryCore(kept); }
+});
+
+test('Repair\'s other failures read as they did, word for word: a stop not for want of memory, its own limit, words that only speak of memory, and a cancel', async () => {
+  const kept = getGeometryCore(), seen = {};
+  try {
+    // (The repair's own limit, on the real helper as built: 2,000,001 triangles, refused before any work.)
+    const helper = await helperClient(moduleWithCeiling(64));
+    seen['its own limit'] = await repaired(imported3D(new Float32Array(2_000_001 * 9)), helper);
+    helper.dispose();
+    for (const [name, failure] of [['a helper stopped, not for want of memory', stops.workerFailure({ error: 'unreachable' })], ['words that speak of memory', new Error(VOLUME_HELPERS)],
+      ['the browser\'s words in another kind of failure', new Error('Array buffer allocation failed')], ['a RangeError not for want of memory', new RangeError('Maximum call stack size exceeded')],
+      ['a cancel', cancelled()]]) seen[name] = await repaired(imported3D(open(4)), refusing(failure));
+    assert.deepEqual(seen, {
+      'its own limit': `Unable to repair: Mesh repair takes up to 2,000,000 triangles within its memory budget; this mesh has 2,000,001. Decimate it first (Mesh Master). · ${PRESERVED} [as it was]`,
+      'a helper stopped, not for want of memory': `Unable to repair: unreachable · ${PRESERVED} [as it was]`, 'words that speak of memory': `Unable to repair: ${VOLUME_HELPERS} · ${PRESERVED} [as it was]`,
+      'the browser\'s words in another kind of failure': `Unable to repair: Array buffer allocation failed · ${PRESERVED} [as it was]`,
+      'a RangeError not for want of memory': `Unable to repair: Maximum call stack size exceeded · ${PRESERVED} [as it was]`, 'a cancel': `Mesh repair cancelled · ${PRESERVED} [as it was]`,
+    });
+  } finally { setGeometryCore(kept); }
+});
+
+test('Import out of memory says so in words of its own, with what helps where fewer triangles would; any other failure reads as it did', async () => {
+  const kept = getGeometryCore(), seen = {}, file = stlFile(12);
+  try {
+    // The browser without room for a buffer: in the helper as it reads the file (the real helper's own answer to
+    // the failure, thrown here by a stand-in for the reading), and on the page as the file is read into memory.
+    const answers = [], scope = { onmessage: null, postMessage: message => answers.push(message) }, previous = globalThis.self, core = await load('geometry-core');
+    globalThis.self = scope;
+    try { await injected('mesh-worker', { executeMeshTask: () => { throw noBuffer(); }, setGeometryCore: core.setGeometryCore, allocationsRefused: core.allocationsRefused, ranOutOfMemory: stops.ranOutOfMemory }); }
+    finally { globalThis.self = previous; }
+    scope.onmessage({ data: { id: 1, task: { kind: 'import', bytes: file.buffer.slice(0), format: 'stl' } } });
+    seen['no room for a buffer in the helper'] = await imported('Vase.stl', file, { meshWorker: refusing(stops.workerFailure(answers.at(-1))) });
+    seen['no room for a buffer on the page'] = await imported('Vase.stl', file, { meshWorker: refusing(new Error('not asked')), read: async () => { throw noBuffer(); } });
+    seen['no room for the helper\'s module'] = await imported('Vase.stl', file, { meshWorker: refusing(noModule()) });
+    seen['a cage file'] = await imported('Vase.esper', file, { meshWorker: refusing(new Error('not asked')), read: async () => { throw noBuffer(); } });
+    // The real helper, as built: the file comes in; and the browser without room for its module, then with room again.
+    await withNoRoomForModules(async stopped => {
+      for (const now of [true, false]) {
+        setGeometryCore(kept); stopped.now = now;
+        const helper = await helperClient(moduleWithCeiling(64));
+        seen[now ? 'the real helper, no room for its module' : 'with room again'] = await imported('Vase.stl', file, { meshWorker: helper });
+        helper.dispose();
+      }
+    });
+    // Not for want of memory: as before.
+    for (const [name, failure] of [['a helper stopped, not for want of memory', stops.workerFailure({ error: 'unreachable' })], ['words that speak of memory', new Error(VOLUME_HELPERS)],
+      ['the browser\'s words in another kind of failure', new Error('Array buffer allocation failed')], ['a RangeError not for want of memory', new RangeError('Invalid string length')],
+      ['a cancel', cancelled()]]) seen[name] = await imported('Vase.stl', file, { meshWorker: refusing(failure) });
+    assert.deepEqual(seen, {
+      'no room for a buffer in the helper': `${NO_IMPORT} ${FEWER_IN_A_FILE} [0]`, 'no room for a buffer on the page': `${NO_IMPORT} ${FEWER_IN_A_FILE} [0]`,
+      'no room for the helper\'s module': `${NO_IMPORT} [0]`, 'a cage file': `${NO_IMPORT} [0]`,
+      'the real helper, no room for its module': `${NO_IMPORT} [0]`, 'with room again': 'Imported Vase.stl [1]',
+      'a helper stopped, not for want of memory': 'Unable to import: unreachable [0]', 'words that speak of memory': `Unable to import: ${VOLUME_HELPERS} [0]`,
+      'the browser\'s words in another kind of failure': 'Unable to import: Array buffer allocation failed [0]',
+      'a RangeError not for want of memory': 'Unable to import: Invalid string length [0]', 'a cancel': 'Import cancelled [0]',
     });
   } finally { setGeometryCore(kept); }
 });
