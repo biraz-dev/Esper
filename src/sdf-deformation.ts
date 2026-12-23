@@ -6,7 +6,7 @@ import { isCurve, isModifier, latticeData, latticeDivisions } from './modifier-o
 import { scatterPieces } from './scatter';
 import type { SDFDeformation } from './sdf-job';
 import { sdfSlicedSets } from './sdf-scope';
-import { passMemo, passMemo2 } from './update-pass';
+import { inUpdatePass, passMemo, passMemo2 } from './update-pass';
 
 /** What a lattice or a Field is set to bend, each with all beneath it: its parent, or those it names among its
  * parent and its siblings. */
@@ -171,8 +171,10 @@ export function names(list: readonly { name: string }[]): string {
 /** What bends each shape now, and the Fields and Lattices there are: what changedBends compares with, after a change. */
 export type Bends = { of: Map<Mesh, Mesh[]>; benders: Set<Mesh> };
 export function bendsOf(objects: Mesh[]): Bends {
-  return { of: new Map(objects.filter(object => !isModifier(object) && object.userData.kind !== 'null').map(object => [object, deformers(object, objects)])),
-    benders: new Set(objects.filter(bender)) };
+  // (In one pass, update-pass.ts: what each Field and Lattice bends is worked out once, not once for every shape. Every
+  // command that names a changed bend reads this before and after, a move in the Scene list and Delete among them.)
+  return inUpdatePass(() => ({ of: new Map(objects.filter(object => !isModifier(object) && object.userData.kind !== 'null').map(object => [object, deformers(object, objects)])),
+    benders: new Set(objects.filter(bender)) }));
 }
 
 /** What a footer says of the bends that changed since `before` (bendsOf): the shapes that a Field or Lattice bent and
@@ -181,11 +183,13 @@ export function bendsOf(objects: Mesh[]): Bends {
 export function changedBends(before: Bends, objects: Mesh[]): { words: string; count: number } {
   const lost = new Map<Mesh, Mesh[]>(), gained = new Map<Mesh, Mesh[]>();
   const note = (changed: Map<Mesh, Mesh[]>, bend: Mesh, shape: Mesh) => changed.set(bend, [...changed.get(bend) ?? [], shape]);
-  for (const [shape, was] of before.of) if (objects.includes(shape)) {
-    const now = deformers(shape, objects);
-    for (const bend of was) if (!now.includes(bend) && objects.includes(bend)) note(lost, bend, shape);
-    for (const bend of now) if (!was.includes(bend) && before.benders.has(bend)) note(gained, bend, shape);
-  }
+  inUpdatePass(() => {
+    for (const [shape, was] of before.of) if (objects.includes(shape)) {
+      const now = deformers(shape, objects);
+      for (const bend of was) if (!now.includes(bend) && objects.includes(bend)) note(lost, bend, shape);
+      for (const bend of now) if (!was.includes(bend) && before.benders.has(bend)) note(gained, bend, shape);
+    }
+  });
   const said = (changed: Map<Mesh, Mesh[]>, how: string) => [...changed].map(([bend, shapes]) => `${names(shapes)} ${shapes.length > 1 ? 'are' : 'is'} ${how} ${bend.name}`);
   return { words: [...said(lost, 'no longer bent by'), ...said(gained, 'now bent by')].join(' · '),
     count: [...lost.values(), ...gained.values()].reduce((sum, shapes) => sum + shapes.length, 0) };
