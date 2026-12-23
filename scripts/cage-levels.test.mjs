@@ -377,7 +377,10 @@ test('a level chosen in the Inspector that cannot be made is put back, the grid 
 // which none was recorded: the level was asked for as any other and built at the level below, nothing put back (the
 // proofs verifier of 22 December, in the browser; the test above hands cageShown the Cage itself). A level set any other
 // way is asked for as any other by the copy too. Through the engine, Extra fine refused as the helper refuses it. Seen
-// failing before the change: the copy asked for the level chosen as any other, not exactly.
+// failing before the change: the copy asked for the level chosen as any other, not exactly. And on wrong cures, each
+// failing here: the choice found for the Cage, but still held to the copy once the level is refused (nothing put back);
+// the copy handed to what puts the level back, and the choice let go of for it (kept for the Cage); and every level a
+// copy asks for asked exactly (a level set otherwise asked for twice).
 test('a level chosen in the Inspector is asked for exactly by the page\'s meshing too, which looks at its copy of the Cage, and put back for the Cage itself', async () => {
   clearCageGrids();
   const WHY = 'the cage engine stopped part way, perhaps for want of memory';

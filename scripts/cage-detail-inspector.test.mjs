@@ -559,7 +559,13 @@ function wiredPage(meshes, maker) {
 //
 // Seen failing before the change: with the page's meshing looked at first, the level asked for as any other, not
 // exactly; with the Cage itself looked at first, asked for exactly twice; and with the choice let go of, never asked
-// for exactly.
+// for exactly. And on wrong cures, each failing here: the choice found for the Cage a copy stands for, but still held to
+// the object asked about once the level is refused (nothing put back for the copy, the level asked for a second time by
+// the Cage); every level a copy asks for asked exactly (a project opened at Extra fine asked twice); the page still
+// told of the refusal before the level is put back (asked for twice, in both flows: the first half of the cure alone);
+// and the page not told at all after a refusal (a choice let go of by a press never asked for again). A fifth, the
+// refusal told as a form that came, fails cage-trouble.test.mjs; a sixth, the copy handed to what puts the level back,
+// fails cage-levels.test.mjs alone (main.ts finds the Cage by the copy's id).
 const HELPER_SHORT = 'the cage engine stopped part way, perhaps for want of memory';
 /** A cage helper that cannot make Extra fine: asked for exactly it refuses; otherwise it builds at Fine and says so, as
  * the helper's own work does (cage-build.ts). Each grid comes when `answers` is called; `asks`: what was asked for. */
