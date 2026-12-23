@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { load } from './load-typescript.mjs';
+import { sphere } from './slice-kit.mjs';
+import { exportedOnPage, helperRunner } from './export-page-kit.mjs';
+
+// Export STL pressed while a Cage that goes into the file has its newest form still to come (its points just moved):
+// it waits for that form, the scene held ("Export STL · Waiting for Cage 1's form · Escape cancels"). The Scene list
+// takes clicks meanwhile, and the export read the selection afresh once the wait was over. So a row clicked while it
+// waited was written in place of what was selected at the press, under the usual line ("Exported 1 mesh object(s) to
+// esper.stl in millimetres"); and a Cage of that row's own was never waited for. Now the file is the selection made at
+// the press, or none: where the selection is no longer the same objects in the same order, the export stops, writes
+// nothing and says so, as the Slice, Make Panels and Bake SDF do. The same rows chosen again are no change.
+//
+// Seen failing before the change: each of the four cases went on and wrote a file. Ball's, where Cage 1 had been
+// selected; Cage 2 as it stood before its points moved, its newest form never waited for; and a file of two objects
+// where a row was added, or the two were chosen in the other order ("Exported 2 mesh object(s) to esper.stl in
+// millimetres"). Wrong cures, each run and failing the first test: the second look missing; only the count of rows
+// compared (Ball for Cage 1 passes it); any click stops (the same row clicked again makes a new list); the rows compared
+// in any order; the stop said, and the export carried on; the stop thrown as an Escape, which says "STL export
+// cancelled" alone; the stop said before the footer is put back to what it said before the wait, so that nothing is
+// said; the selection taken once the wait is over, not at the press. And one that the second test catches: the
+// selection looked at again after the file is written too, which says "nothing written" of a file just written.
+const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
+const { cageLab } = await import('../src/generated/cage-scripts.js');
+const { createCageBuilder } = await load('cage-build');
+const { cageForm } = await load('cage-forms');
+const { newCageMesh } = await load('cage-record');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown } = await load('cage-volumes');
+const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
+
+/** A Cage named `name`, the Rounded box, at x `at` (millimetres), Blend 0. */
+function cage(name, at) {
+  const mesh = newCageMesh(structuredClone(cageForm('box')), new THREE.MeshMatcapMaterial(), 'white');
+  mesh.userData.parentId = null; mesh.userData.sdf.blend = 0; mesh.name = name; mesh.position.x = at; mesh.updateMatrixWorld();
+  return mesh;
+}
+/** A ball named `name`, 24 mm across, at x `at`, Blend 0. */
+function ball(name, at) {
+  const mesh = sphere(at, name, 12);
+  mesh.userData.sdf.blend = 0; mesh.updateMatrixWorld();
+  return mesh;
+}
+/** Ball, Ball 2, Cage 1 and Cage 2 side by side, apart. */
+function scene() {
+  const first = ball('Ball', 0), second = ball('Ball 2', -60), one = cage('Cage 1', 80), two = cage('Cage 2', 160);
+  return { ball: first, second, one, two, objects: [first, second, one, two] };
+}
+/** `mesh`'s points on one side moved 10 mm out, as a drag leaves its record. */
+const moved = mesh => {
+  const record = mesh.userData.cage;
+  mesh.userData.cage = { ...record, verts: record.verts.map(point => point[0] > 0 ? [point[0] + .4, point[1], point[2]] : point), freeform: true };
+};
+/** The cage helper making grids, its settled ones held until `open()`. */
+function gated() {
+  let open; const gate = new Promise(resolve => { open = resolve; });
+  return { open: () => open(), maker: { build: (model, pixel = 0, ask) => pixel > 0 ? builder.build(model, pixel, ask) : gate.then(() => builder.build(model, pixel, ask)) } };
+}
+/** Export STL pressed on the page beside `objects` with `chosen` selected (scripts/export-page-kit.mjs), its jobs run by
+ * `runner`. `footer`: what the footer says meanwhile. `click(rows)`: rows clicked in the Scene list, the selection a new
+ * list, as the page makes it. `done`: its last line and the file written, by its digest (none: nothing was written);
+ * or, where it has not ended in 30 s, that it has not (awaited, a wait nothing ends would hang the suite). */
+function pressed(objects, chosen, runner = helperRunner) {
+  let rows = [...chosen], timer;
+  const footer = { textContent: '' }, exporting = exportedOnPage(objects, () => rows, { status: footer, runner });
+  const done = Promise.race([exporting, new Promise(resolve => { timer = setTimeout(() => resolve({ line: 'still exporting' }), 30_000); })]).finally(() => clearTimeout(timer));
+  return { footer, done, click(next) { rows = [...next]; } };
+}
+/** What the footer of `press` says once it says `line`, or after 2 s whatever it says then. */
+async function says(press, line) {
+  for (let i = 0; i < 400 && press.footer.textContent !== line; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  return press.footer.textContent;
+}
+const waiting = 'Export STL · Waiting for Cage 1\'s form · Escape cancels';
+const changed = 'STL export cancelled · The selection changed while it waited · nothing written';
+const exported = count => `Exported ${count} mesh object(s) to esper.stl in millimetres`;
+
+test('Export STL writes the selection made at the press or nothing: a row clicked in the Scene list while it waits for a Cage\'s form stops it', async () => {
+  try {
+    // What a file of each alone holds: Ball; Cage 1 with its points moved; Cage 2 as it stood, and with its points moved
+    // (twice: its record is its own, and so is its grid).
+    const alone = {};
+    for (const [name, chosen] of [['Ball', made => made.ball], ['Cage 1, moved', made => { moved(made.one); return made.one; }], ['Cage 2 as it stood', made => made.two],
+      ['Cage 2, moved', made => { moved(made.two); moved(made.two); return made.two; }]]) {
+      clearCageGrids(); setCageGridMaker(builder);
+      const made = scene();
+      alone[name] = await exportedOnPage(made.objects, [chosen(made)]);
+      assert.equal(alone[name].line, exported(1), name);
+    }
+    assert.equal(new Set(Object.values(alone).map(({ file }) => file)).size, 4, 'each of the four is a file of its own');
+    const holding = file => !file ? 'nothing' : Object.keys(alone).find(name => alone[name].file === file) ?? 'something else';
+    // Cage 1 and Cage 2 made and shown; then the points of both moved, their newest grids held back. Export STL pressed
+    // with `atPress` selected: it waits for Cage 1's form, and says so. `meanwhile` clicked in the Scene list. Then the
+    // grids come.
+    const run = async (atPress, meanwhile) => {
+      clearCageGrids(); setCageGridMaker(builder);
+      const made = scene();
+      await cagesSettled([made.one, made.two]); cageShown(made.one); cageShown(made.two);
+      const helper = gated(); setCageGridMaker(helper.maker);
+      moved(made.one); moved(made.two); moved(made.two);
+      const press = pressed(made.objects, atPress(made));
+      let waited, done;
+      try { waited = await says(press, waiting); press.click(meanwhile(made)); } finally { helper.open(); done = await press.done; }
+      return { waited, line: done.line, wrote: holding(done.file) };
+    };
+    const seen = {
+      // Cage 1 selected at the press. Ball's row clicked meanwhile: Ball's file was written.
+      clicked: await run(made => [made.one], made => [made.ball]),
+      // Cage 2's row clicked meanwhile: it was written with no wait for its own newest form.
+      cageOfItsOwn: await run(made => [made.one], made => [made.two]),
+      // Ball's row Shift-clicked meanwhile, so that both are selected.
+      added: await run(made => [made.one], made => [made.one, made.ball]),
+      // Cage 1 and Ball selected at the press; meanwhile the same two chosen in the other order.
+      reordered: await run(made => [made.one, made.ball], made => [made.ball, made.one]),
+      // Cage 1's own row clicked again: the same selection, a new list. The export goes on, and writes Cage 1 as moved.
+      same: await run(made => [made.one], made => [made.one]),
+    };
+    const stopped = { waited: waiting, line: changed, wrote: 'nothing' };
+    assert.deepEqual(seen, { clicked: stopped, cageOfItsOwn: stopped, added: stopped, reordered: stopped, same: { waited: waiting, line: exported(1), wrote: 'Cage 1, moved' } });
+  } finally { setCageGridMaker(undefined); clearCageGrids(); }
+});
+
+// What must not start happening. With no Cage in what is written the export waits for no form, and takes the selection
+// as it stands at the press: a row clicked while the form is meshed stops nothing, and the file is that selection's, as
+// it always was.
+test('with no Cage to wait for, a row clicked while Export STL meshes stops nothing: the file is the selection made at the press', async () => {
+  try {
+    clearCageGrids(); setCageGridMaker(builder);
+    const alone = {};
+    for (const name of ['ball', 'second']) { const made = scene(); alone[name] = await exportedOnPage(made.objects, [made[name]]); }
+    assert.notEqual(alone.ball.file, alone.second.file, 'each ball is a file of its own');
+    const made = scene();
+    // (Ball 2's row is clicked as the mesher is handed the export's first job: the selection has been read by then.)
+    let jobs = 0, press;
+    press = pressed(made.objects, [made.ball], { run(job, key) { if (!jobs++) press.click([made.second]); return helperRunner.run(job, key); }, cancel() {} });
+    const done = await press.done;
+    assert.deepEqual({ clickedWhileMeshing: jobs > 0, line: done.line, wrote: done.file === alone.ball.file ? 'Ball' : done.file === alone.second.file ? 'Ball 2' : done.file ? 'something else' : 'nothing' },
+      { clickedWhileMeshing: true, line: exported(1), wrote: 'Ball' });
+  } finally { setCageGridMaker(undefined); clearCageGrids(); }
+});

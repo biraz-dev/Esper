@@ -51,8 +51,10 @@ async function injected(name, imports) {
 
 /** Export STL of `objects` pressed on the page, `selected` selected, the scene meshed at `resolution`, its jobs run by
  * `runner` (as the helper workers run them): the footer's line, and the file written, by its digest (none where it
- * could not be). */
-export async function exportedOnPage(objects, selected = [], { resolution = 1, runner = helperRunner } = {}) {
+ * could not be). `selected` may be a function instead, the selection as it stands whenever the page asks: a row clicked
+ * in the Scene list while the export is under way makes a new list, as the page does. `status`: the footer, where a
+ * test reads it meanwhile. */
+export async function exportedOnPage(objects, selected = [], { resolution = 1, runner = helperRunner, status = { textContent: '' } } = {}) {
   applyObjectVisibility(objects);
   const downloaded = [];
   class MeshWorker {
@@ -76,9 +78,9 @@ export async function exportedOnPage(objects, selected = [], { resolution = 1, r
   };
   const sdfWorker = runner;
   const work = { volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false, conversionRepairing: false, baking: null, ioVersion: 0, cancelFileRead: undefined };
-  const status = { textContent: '' }, exportButton = {};
+  const exportButton = {};
   const dependencies = {
-    modifiers: { update() {} }, getSelected: () => selected, exportCages, exportObjects, objects, exportSDFSources, isSDF, meshWorker, stlSurfaces, MAX_VOLUME_MEMORY_MB,
+    modifiers: { update() {} }, getSelected: typeof selected === 'function' ? selected : () => selected, exportCages, exportObjects, objects, exportSDFSources, isSDF, meshWorker, stlSurfaces, MAX_VOLUME_MEMORY_MB,
     cuttingSDFs, meshExportSDFs, meshSDFAsync, sdfWorker, sourceGeometry, createModifiers, report() {}, closingAgain,
     sdf: { meshing: { resolution, decimation: 0 }, geometry: mesh => mesh.geometry }, isCage,
     isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),

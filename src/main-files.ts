@@ -298,7 +298,7 @@ export function createFiles(deps: FilesDeps) {
       // the export, and nothing is downloaded: a job stands for the wait, main-arrange.ts.)
       const cages = exportCages(getSelected(), objects), coming = cagesComing(objects, cages);
       if (coming) {
-        const job: BakeJob = { cancelled: false, panel: false };
+        const job: BakeJob = { cancelled: false, panel: false }, picked = [...getSelected()];
         work.baking ??= job;
         // (While a form is still to come, the footer says so, and that Escape stops it: it said nothing, so nobody was
         // told. Then it says what it said before, as an export with no Cage does until the file is written.)
@@ -307,6 +307,14 @@ export function createFiles(deps: FilesDeps) {
         try { left = await cagesAwaited(coming, job); } finally {
           if (work.baking === job) work.baking = null;
           if (awaited) status.textContent = before;
+        }
+        // (The file is the selection made at the press, or none. The Scene list takes clicks while the scene is held, and
+        // what is written is read once the wait is over: a row clicked meanwhile was written in place of what was
+        // selected at the press, under the usual line, and a Cage of its own was written as it then stood, its newest
+        // form never waited for. The same objects in the same order are no change, as the Slice, Make Panels and Bake
+        // SDF judge it.)
+        if (getSelected().length !== picked.length || getSelected().some((mesh, i) => mesh !== picked[i])) {
+          status.textContent = 'STL export cancelled · The selection changed while it waited · nothing written'; return;
         }
       }
       const told = slicedExport();
