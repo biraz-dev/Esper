@@ -576,8 +576,31 @@ pub(crate) fn cell_mesh(volume: &Volume) -> Mesh {
                 // convergence and saddle decisions at every model scale.
                 let f = f.map(|value| value / volume.h);
                 let corner = [x as f32, y as f32, z as f32];
+                // The cell's two sides along each axis, placed as the cells beside it place them.
+                let sides: [[f32; 2]; 3] = std::array::from_fn(|a| {
+                    [0., 1.].map(|side| volume.origin[a] + (corner[a] + side) * volume.h)
+                });
+                // A point inside the cell along an axis stays two float32 steps clear of the
+                // cell's sides once placed. The clamps keep it 1e-5 of a step inside, but
+                // float32 rounds that away: from the 257th node on (281 - 1e-5 and 281 + 1e-5
+                // both round to 281), and where the placement's coordinate is large beside
+                // the step. Vertices of neighbouring cells then met, and a vertex met one on
+                // the face between them, leaving triangles with no area. Two steps, not one,
+                // keep them apart when a caller scales the surface in float32 (Esper scales
+                // a Cage's by 25). A point already clear is placed as it was; one on a side
+                // (an edge's crossing, a face's midpoint) stays on it.
                 let world = |p: V| {
-                    std::array::from_fn(|a| volume.origin[a] + (corner[a] + p[a]) * volume.h)
+                    std::array::from_fn(|a| {
+                        let placed = volume.origin[a] + (corner[a] + p[a]) * volume.h;
+                        if p[a] > 0. && p[a] < 1. {
+                            let [low, high] = sides[a];
+                            placed
+                                .max(low.next_up().next_up())
+                                .min(high.next_down().next_down())
+                        } else {
+                            placed
+                        }
+                    })
                 };
                 let mut crossings = [[0.; 3]; 12];
                 let mut cut = [false; 12];
@@ -898,6 +921,195 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A volume `dims` nodes across, its first node at `origin` and its nodes `h` apart, every node a step outside but
+    /// `node`, a hair inside: a speck of surface about that node, the vertex of each of its eight cells pressed
+    /// against it by the clamps that keep a vertex inside its cell.
+    fn speck(dims: [usize; 3], origin: V, h: f32, node: [usize; 3]) -> Volume {
+        let mut v = volume(dims, |x, y, z| if [x, y, z] == node { -1e-7 } else { 1. });
+        for d in &mut v.dist {
+            *d *= h;
+        }
+        v.origin = origin;
+        v.h = h;
+        v
+    }
+
+    /// What keeps `mesh` from being read whole, if anything, as Esper reads a Cage's surface (rust/src/volume.rs
+    /// read_mesh): its triangles as a file carries them (quads split as the GLB writer splits them), each corner
+    /// scaled by `scale` in float32 as a caller may scale it (Esper scales a Cage's surface by 25, to millimetres),
+    /// the corners welded by their bits; every triangle must have an area, and every edge be walked once each way.
+    fn unread(mesh: &Mesh, scale: f32) -> Option<String> {
+        let place = |i: u32| mesh.positions[i as usize].map(|v| v * scale);
+        let mut ids = HashMap::new();
+        let mut edges = HashMap::new();
+        for triangle in mesh.glb_triangles() {
+            let [a, b, c] = triangle.map(|i| place(i).map(f64::from));
+            let u: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
+            let w: [f64; 3] = std::array::from_fn(|k| c[k] - a[k]);
+            let n = [
+                u[1] * w[2] - u[2] * w[1],
+                u[2] * w[0] - u[0] * w[2],
+                u[0] * w[1] - u[1] * w[0],
+            ];
+            // (As read_mesh asks: greater than nothing, and a number.)
+            let area = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+            if area.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater) {
+                return Some(format!("a triangle with no area at {a:?}"));
+            }
+            let welded = triangle.map(|i| {
+                let bits = place(i).map(|v| if v == 0. { 0 } else { v.to_bits() });
+                let next = ids.len();
+                *ids.entry(bits).or_insert(next)
+            });
+            for j in 0..3 {
+                let (from, to) = (welded[j], welded[(j + 1) % 3]);
+                let run = edges.entry((from.min(to), from.max(to))).or_insert((0, 0));
+                run.0 += 1;
+                run.1 += if from < to { 1 } else { -1 };
+            }
+        }
+        let open = edges.values().filter(|&&run| run != (2, 0)).count();
+        (open > 0).then(|| format!("{open} edges not walked once each way"))
+    }
+
+    #[test]
+    fn a_speck_past_256_nodes_keeps_its_corners_apart() {
+        // From the 257th node on, float32 holds whole numbers 3e-5 apart or more, coarser than the 1e-5 of a step that
+        // the clamps keep a vertex inside its cell: 281 - 1e-5 and 281 + 1e-5 both rounded to 281, the vertices of
+        // the cells either side of a node met, their triangles lost their area, and Esper could not read the Cage's
+        // surface (census pose 49 at Extra fine, 301 nodes along x: 5 triangles with no area, all at x = 281 steps).
+        // Placed at the origin with a step of 1, and as an Extra fine Cage is placed (the Curled tentacle's grid).
+        // (A wider margin of 1e-4 of a step fails here too, at node 4097.)
+        let tentacle = [0xbfe8_74c6, 0xbfa7_b0a4, 0xbf07_c28e].map(f32::from_bits);
+        for (origin, h) in [([0.; 3], 1.), (tentacle, f32::from_bits(0x3c48_8f93))] {
+            for (axis, at) in [
+                (0, 256),
+                (0, 257),
+                (0, 281),
+                (1, 281),
+                (2, 281),
+                (0, 300),
+                (0, 511),
+                (0, 512),
+                (0, 513),
+                (0, 1024),
+                (1, 1025),
+                (0, 2048),
+                (2, 4097),
+            ] {
+                let mut dims = [3; 3];
+                dims[axis] = at + 2;
+                let mut node = [1; 3];
+                node[axis] = at;
+                let mesh = extract(&speck(dims, origin, h, node));
+                assert_eq!(mesh.positions.len(), 8, "node {at} along axis {axis}");
+                assert_manifold(&mesh);
+                for scale in [1., 25.] {
+                    assert_eq!(
+                        unread(&mesh, scale),
+                        None,
+                        "node {at} along axis {axis}, step {h}, scaled by {scale}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_speck_where_the_placement_rounds_keeps_its_corners_apart() {
+        // Below 256 nodes the clamps' 1e-5 of a step holds in steps from the grid's first node, but a vertex is then
+        // placed at origin + steps * h in float32: where the coordinate is large beside the step, the vertices of the
+        // two cells either side of a node can still meet there, or once a caller scales them (Esper's 25). Each node
+        // here is one where they met, on the grids census poses are made on (axis, origin, step and node): the
+        // Concave inset with a far spike at Balanced (213 x 57 x 127 nodes), and the Pinched curl as saved at Extra
+        // fine (393 x 324 x 109). A margin counted in steps alone (one unit in the last place of the cell's far corner
+        // where that passes 2e-5, else 1e-5) leaves these as they were: it fails here, at node 72.
+        let inset = (0xc0f3_8851, 0x3d2a_92b0);
+        let curl = (0xbfe2_d15e, 0x3c13_e1c0);
+        for (axis, (origin, h), at) in [(0, inset, 72), (0, curl, 68), (0, curl, 13)] {
+            let (origin, h) = (f32::from_bits(origin), f32::from_bits(h));
+            let mut dims = [3; 3];
+            dims[axis] = at + 2;
+            let mut node = [1; 3];
+            node[axis] = at;
+            let mut corner = [0.; 3];
+            corner[axis] = origin;
+            let mesh = extract(&speck(dims, corner, h, node));
+            assert_eq!(mesh.positions.len(), 8, "node {at}");
+            for scale in [1., 25.] {
+                assert_eq!(
+                    unread(&mesh, scale),
+                    None,
+                    "node {at}, origin {origin}, step {h}, scaled by {scale}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_speck_beside_a_saddle_keeps_its_corners_off_the_face() {
+        // Node `at` a hair inside and the node across a face from it well inside, the face's other two corners
+        // outside: a saddle on that face, whose segment about the speck gets a vertex on the face itself, pressed
+        // against the node as the cell's own vertex is beside it. Placed, the cell's vertex must keep clear of the
+        // face's: by two float32 steps, so that scaled by 25 (as Esper scales a Cage's surface) they still differ.
+        // Kept one step clear, they met once scaled by 25; with a margin counted in steps alone (one unit in the last
+        // place of the cell's far corner), they met as an Extra fine Cage is placed, unscaled (node 700).
+        let tentacle = [0xbfe8_74c6, 0xbfa7_b0a4, 0xbf07_c28e].map(f32::from_bits);
+        for (origin, h) in [([0.; 3], 1.), (tentacle, f32::from_bits(0x3c48_8f93))] {
+            for at in [257, 300, 400, 700, 1000, 3000] {
+                let mut v = volume([at + 2, 4, 4], |x, y, z| match [x, y, z] {
+                    [x, 1, 1] if x == at => -1e-7,
+                    [x, 2, 2] if x == at => -1.,
+                    _ => 1.,
+                });
+                for d in &mut v.dist {
+                    *d *= h;
+                }
+                v.origin = origin;
+                v.h = h;
+                let mesh = extract(&v);
+                assert!(!mesh.triangles.is_empty(), "node {at}: no saddle");
+                assert_manifold(&mesh);
+                for scale in [1., 25.] {
+                    assert_eq!(
+                        unread(&mesh, scale),
+                        None,
+                        "node {at}, step {h}, scaled by {scale}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn vertices_well_inside_their_cells_are_placed_as_before() {
+        // Where the clamps' 1e-5 of a step keeps a vertex clear of its cell's sides once placed, it is placed exactly
+        // as before the mend: the eight vertices of a speck about node 10, at origin + (corner + p) * h in float32,
+        // p held 1e-5 inside each side (there 1e-5 of a step is ten float32 steps or more). A wider margin everywhere
+        // (1e-4 of a step) moves them.
+        let (origin, h) = ([0.25, -2., 3.5], 0.5);
+        let mesh = extract(&speck([12, 3, 3], origin, h, [10, 1, 1]));
+        let placed = |a: usize, corner: f32, p: f32| origin[a] + (corner + p) * h;
+        let sides = |a: usize, node: f32| {
+            [
+                placed(a, node - 1., 1. - 1e-5).to_bits(),
+                placed(a, node, 1e-5).to_bits(),
+            ]
+        };
+        let mut expected: Vec<[u32; 3]> = Vec::new();
+        for x in sides(0, 10.) {
+            for y in sides(1, 1.) {
+                for z in sides(2, 1.) {
+                    expected.push([x, y, z]);
+                }
+            }
+        }
+        let mut found: Vec<[u32; 3]> = mesh.positions.iter().map(|p| p.map(f32::to_bits)).collect();
+        expected.sort_unstable();
+        found.sort_unstable();
+        assert_eq!(found, expected);
     }
 
     #[test]

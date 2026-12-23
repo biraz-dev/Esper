@@ -160,3 +160,49 @@ test('Matrix\'s line in the frame the form comes back: its words stand until the
   assert.deepEqual(d.asked, ['rough']);
   d.preview.dispose();
 });
+
+// A Cage on show whose form is still being made is not hidden (cage-volumes.ts): Matrix said "the shapes that make the
+// form are hidden (show them)" of it, as of one hidden by its eye. Now it says that the form is still being made, by
+// name, and as plainly when the cage helper falls into trouble meanwhile, though the form's signature is unchanged; one
+// whose form could not be made is said so, never to be still being made (object-visibility.ts formlessSaid, sdf.ts
+// sdfFormOutOfView). Once the form comes, the check begins. (Wrong cures this catches: the words changed in sdf.ts alone,
+// the line still saying hidden; every Cage with no grid said to be still being made; the line left as it was when only
+// the words change.)
+test('Matrix\'s line where the form is a Cage with no form yet: still being made, or could not be made, never hidden', async () => {
+  const { readFileSync } = await import('node:fs');
+  const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
+  const { cageLab } = await import('../src/generated/cage-scripts.js');
+  const { createCageBuilder } = await load('cage-build');
+  const { setCageGridMaker, clearCageGrids, cagesSettled, cageHelperTrouble } = await load('cage-volumes');
+  const { newCageMesh } = await load('cage-record');
+  const { cageForm } = await load('cage-forms');
+  const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
+  const cage = () => Object.assign(newCageMesh(cageForm('box'), new THREE.MeshMatcapMaterial(), 'white'), { name: 'Cage 1' });
+  const nothing = 'Matrix · nothing to check: ';
+  // Still being made: the cage helper never answers.
+  clearCageGrids(); setCageGridMaker({ build: () => new Promise(() => {}) });
+  const coming = { objects: [cage()] }, a = matrixOn(coming);
+  a.preview.setEnabled(true); a.preview.observe(); await sleep(5);
+  assert.equal(a.line.textContent, `${nothing}Cage 1's form is still being made`);
+  // The cage helper falls into trouble: the line says so at the next frame.
+  clearCageGrids(); setCageGridMaker({ build: () => { throw cageHelperTrouble('The cage helper stopped.'); } });
+  await cagesSettled(coming.objects);
+  a.preview.observe(); await sleep(5);
+  assert.equal(a.line.textContent, `${nothing}the cage helper could not make Cage 1's form just now`);
+  // Its form comes: the check begins.
+  clearCageGrids(); setCageGridMaker(builder);
+  await cagesSettled(coming.objects);
+  const made = await frames(a, () => {});
+  assert.equal(made.before, `${nothing}the cage helper could not make Cage 1's form just now`);
+  assert.equal(made.after, 'Matrix · working out the pieces…');
+  a.preview.dispose();
+  // Its form refused: said so, never still being made.
+  clearCageGrids(); setCageGridMaker({ build: () => { throw new Error('This cell would fold over.'); } });
+  const refused = { objects: [cage()] };
+  await cagesSettled(refused.objects);
+  const b = matrixOn(refused);
+  b.preview.setEnabled(true); b.preview.observe(); await sleep(5);
+  assert.equal(b.line.textContent, `${nothing}Cage 1's form could not be made, and a shape with no form takes no part`);
+  b.preview.dispose();
+  setCageGridMaker(undefined); clearCageGrids();
+});

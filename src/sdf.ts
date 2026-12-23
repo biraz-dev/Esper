@@ -11,8 +11,9 @@ import type { Softened } from './thin-shape';
 import { sourceGeometry } from './modifiers';
 import { isCage, isGridShape } from './grid-shape';
 import { cageBounds } from './cage-volumes';
+import { cageSurfaceFailure, cagesSent } from './cage-surface';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
-import { isObjectHidden, isObjectVisible } from './object-visibility';
+import { cageFormless, formlessSaid, isObjectHidden, isObjectVisible } from './object-visibility';
 import { parentOf } from './hierarchy';
 import { isCurve } from './modifier-objects';
 import type { CurveData } from './curve-geometry';
@@ -512,12 +513,19 @@ function trueBall(entry: Shape): { centre: THREE.Vector3; radius: number } | nul
  * overlaps the solid, or reaches it with the solid alone in its form; else 'may'. One that keeps only what is inside it
  * (Intersect) takes away all of a solid its box is apart from: 'yes'; else 'may'. 'yes' only where no other cutter that
  * stays may have taken that part away already. A bent shape is judged by its box grown as far as it can be moved; a
- * mirror or array that copies a shape elsewhere is the caller's to judge (by scope alone).
+ * mirror or array that copies a shape elsewhere is the caller's to judge: it copies the finished mesh, cut where its
+ * original stands (modifiers.ts), and Bake SDF and the Hollower judge such a pair by this reach, anything but 'no' taken
+ * as 'may' (main-bake.ts cutJudge).
  */
-export function sdfCutReach(models: THREE.Mesh[], hierarchy: THREE.Mesh[], stays: (cutter: THREE.Mesh) => boolean = () => true): (cutter: THREE.Mesh, target: THREE.Mesh) => 'no' | 'may' | 'yes' {
+export function sdfCutReach(models: THREE.Mesh[], hierarchy: THREE.Mesh[], stays: (cutter: THREE.Mesh) => boolean = () => true,
+  boxes?: (mesh: THREE.Mesh) => THREE.Box3 | undefined): (cutter: THREE.Mesh, target: THREE.Mesh) => 'no' | 'may' | 'yes' {
   const shapes = shapesOf(models, hierarchy), byMesh = new Map(shapes.map(entry => [entry.mesh, entry] as const));
-  // (Bent shapes join their forms by their bounds grown as far as their deformers can move them, as sdfGroups' bentApart.)
+  // (Bent shapes join their forms by their bounds grown as far as their deformers can move them, as sdfGroups' bentApart.
+  // `boxes`: a box in a shape's own frame that it is judged by in place of the one it shows, for a Cage whose newest grid
+  // is still to come, main-bake.ts.)
   for (const entry of shapes) {
+    const own = boxes?.(entry.mesh);
+    if (own) { entry.localBounds = own; entry.bounds = own.clone().applyMatrix4(entry.frame); }
     const reach = (deformationDescriptor(entry.mesh, hierarchy) ?? []).reduce((sum, deformation) => sum + deformationReach(deformation), 0);
     if (reach > 0) { entry.reach = reach; entry.bounds = entry.bounds.clone().expandByScalar(reach); }
   }
@@ -1012,7 +1020,10 @@ export async function meshSDFAsync(objects: THREE.Mesh[], settings: Partial<SDFM
     // Export STL only (SDFJob.finer, SDFJob.outgoing).
     ...(finer && quality === 'export' ? { finer: models.filter(mesh => mesh.userData.volume?.finer === true).map(mesh => mesh.uuid), outgoing: true as const } : {}),
     cut: cut ? { cutter: descriptor(cut.cutter, context, undefined, whole), inside: cut.inside } : undefined };
-  const buffers = await runner.run(job, key), result = new Map<THREE.Mesh, THREE.BufferGeometry>();
+  // (Where the volume kernel could not read a Cage's surface, the Cage is named, with a way out: cage-surface.ts. Its
+  // grid's level is the one it shows now, as the job is made.)
+  const cages = cagesSent(cut ? [...models, cut.cutter] : models, job);
+  const buffers = await runner.run(job, key).catch(error => { throw cageSurfaceFailure(error, cages); }), result = new Map<THREE.Mesh, THREE.BufferGeometry>();
   const identities = new Map(models.map(mesh => [mesh.uuid, mesh]));
   try {
     if (!Array.isArray(buffers)) throw new Error('The worker returned invalid SDF results.');
@@ -1091,13 +1102,23 @@ export function sdfAddingParts<T extends THREE.Mesh>(parts: T[], hierarchy: THRE
   return held.size ? models.filter(mesh => !held.has(mesh)) : models;
 }
 
+/** Why Matrix has nothing to check, for its line (matrix-preview.ts): see sdfFormOutOfView. */
+export type FormOutOfView = '' | 'hidden' | 'isolated' | { said: string };
+
 /** Matrix with nothing to check (no shape that adds to the form on view): why, for its line. 'hidden': each shape
  * that would add to it is hidden; 'isolated': one at least is only isolated out of view; '' where there are none,
- * or where one is on view after all (as the moment a hidden shape is shown again, before Matrix has looked). */
-export function sdfFormOutOfView(objects: THREE.Mesh[]): '' | 'hidden' | 'isolated' {
+ * or where one is on view after all (as the moment a hidden shape is shown again, before Matrix has looked). Where
+ * Cages on show with no form are among them (a Cage still being made is hidden to isObjectHidden until its grid has
+ * come), what to say of those (`said`: "Cage 1's form is still being made", object-visibility.ts formlessSaid), never
+ * that they are hidden: one still being made in view first, as the form comes with it; else, where the rest are
+ * hidden, one whose form could not be made. Then, where any of the others is hidden by its eye, in view or not, that they
+ * are hidden, as 'hidden' says it (matrix-preview.ts). */
+export function sdfFormOutOfView(objects: THREE.Mesh[]): FormOutOfView {
   const adding = sdfAddingParts(objects.filter(isSDF), objects);
   if (!adding.length || adding.some(mesh => isObjectVisible(mesh, objects))) return '';
-  if (adding.every(mesh => isObjectHidden(mesh, objects))) return 'hidden';
+  const inView = adding.filter(mesh => mesh.userData.isolatedOut !== true), hidden = 'the other shapes that make the form are hidden (show them)';
+  if (inView.some(mesh => cageFormless(mesh, objects) === 'coming')) return { said: formlessSaid(inView, objects, '', hidden, adding) };
+  if (adding.every(mesh => isObjectHidden(mesh, objects))) { const said = formlessSaid(inView, objects, '', hidden, adding); return said ? { said } : 'hidden'; }
   return adding.some(mesh => mesh.userData.isolatedOut === true && !isObjectHidden(mesh, objects)) ? 'isolated' : '';
 }
 

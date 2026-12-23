@@ -6,10 +6,10 @@
 // millimetres (rust/src/volume/samples.rs), with the surface the lab exports as
 // its triangles, which give its distances beyond the grid's band.
 
-import { loadCageModule, type CageModel, type CageScripts } from './cage-module';
+import { loadCageModule, type CageLayout, type CageModel, type CageModule, type CageScripts } from './cage-module';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
-import { createVolumeKernel } from './volume-kernel';
-import { instantiateVolumeKernel } from './volume-wasi';
+import { CAGE_DETAIL_LEVELS, cageDetailOfFactor, cageGridPast, type CageGridSize } from './volume-quality';
+import { createVolumeKernel, type VolumeKernel } from './volume-kernel';
 
 /** A Cage's grid as the helper sends it to the page (its two arrays transferred, not copied). */
 export interface CageBuilt {
@@ -40,10 +40,29 @@ export interface CageBuilt {
   simd: boolean;
   preview: boolean;
   /**
-   * How long its parts took, in milliseconds: the engine's build, the true pass, the grid, the surface, and the
-   * control points' places.
+   * The factor of the Detail it was built at (volume-quality.ts CAGE_DETAIL_LEVELS); and, where that is below the
+   * level asked for, why, in words that follow "Built at Fine: " (the level asked for past the limits after a drag,
+   * or failing).
    */
-  ms: { build: number; pass: number; grid: number; surface: number; points: number };
+  factor: number;
+  short?: string;
+  /** Settled: its grid's size at each level for its pose, as the engine works them out (CAGE_DETAIL_LEVELS' order). */
+  sizes?: CageGridSize[];
+  /** Settled: how many places its own branches meet (cage-module.ts contacts); the deepest value its grid keeps inside
+   * at a corner of a cell its surface crosses, in millimetres (cage-module.ts kept); and how many values beside its
+   * surface the true pass took from its own reading (cage-module.ts replaced): from them the Shell wall that holds
+   * where its own branches meet (volume-quality.ts cageMeetingWall). */
+  contacts?: number;
+  kept?: number;
+  replaced?: number;
+  /** The bytes the helper's two heaps held once it was made, `memory`'s two together (cage-requests.ts: a helper grown
+   * too large is replaced). */
+  heap?: number;
+  /**
+   * How long its parts took, in milliseconds: the engine's build, the true pass, the grid, the surface, the
+   * control points' places, and the sizes at each level.
+   */
+  ms: { build: number; pass: number; grid: number; surface: number; points: number; sizes?: number };
 }
 
 /** A built grid's arrays, which the helper moves to the page rather than copying them. */
@@ -60,7 +79,8 @@ export type CageReply = { id: number } & ({ type: 'built'; built: CageBuilt } | 
  * fetched, say) is no fault of the cage's: the answer says so (`helper`), and the page puts this helper away and
  * starts another (cage-requests.ts).
  */
-export async function cageAnswer(engine: Promise<CageBuilder> | undefined, request: { id: number; model: CageModel; pixel?: number }): Promise<CageReply> {
+export async function cageAnswer(engine: Promise<CageBuilder> | undefined,
+  request: { id: number; model: CageModel; pixel?: number; factor?: number; exact?: boolean }): Promise<CageReply> {
   const said = (error: unknown) => error instanceof Error ? error.message : String(error);
   let builder: CageBuilder;
   try {
@@ -70,7 +90,7 @@ export async function cageAnswer(engine: Promise<CageBuilder> | undefined, reque
     return { id: request.id, type: 'error', error: said(error), helper: true };
   }
   try {
-    return { id: request.id, type: 'built', built: builder.build(request.model, request.pixel) };
+    return { id: request.id, type: 'built', built: builder.build(request.model, request.pixel, { factor: request.factor ?? 1, ...(request.exact ? { exact: true } : {}) }) };
   } catch (error) {
     return { id: request.id, type: 'error', error: said(error) };
   }
@@ -80,9 +100,28 @@ export interface CageBuilder {
   readonly simd: boolean;
   /**
    * Build `model`'s grid: settled, or while a point is dragged (`pixel`, the size of a pixel at the form
-   * in the lab's units: cage-module.ts, preview). Throws as the lab does on a cage it refuses.
+   * in the lab's units: cage-module.ts, preview), at the Detail of factor `ask.factor` (1, Balanced, unless
+   * given). Throws as the lab does on a cage it refuses. A settle whose grid would be past the limits at that
+   * level (cageGridPast) is built at the finest level below that fits, and one that fails there at the level
+   * below, saying why (`short`); with `ask.exact` (a level chosen in the Inspector) it is built at that level or
+   * not at all, and the error says why.
    */
-  build(model: CageModel, pixel?: number): CageBuilt;
+  build(model: CageModel, pixel?: number, ask?: { factor: number; exact?: boolean }): CageBuilt;
+}
+
+/** A grid's size in millimetres, from the engine's layout. */
+const sizeOf = (layout: CageLayout): CageGridSize => ({ dims: layout.dims, step: layout.spacing * CAGE_MM_PER_UNIT });
+/** A level's name, from its factor. */
+const labelOf = (factor: number) => cageDetailOfFactor(factor)?.label ?? `a Detail ${factor.toFixed(2)} times Balanced's`;
+/** An engine that stopped part way (its build ran out of memory, say): it cannot be trusted after. */
+const trapped = (error: unknown) => error instanceof WebAssembly.RuntimeError;
+/** Why a build failed, in plain words: an engine that stopped part way is said so, not by its trap's name. */
+const failed = (error: unknown) => trapped(error) ? 'the cage engine stopped part way, perhaps for want of memory'
+  : error instanceof Error ? error.message : String(error);
+/** Esper's geometry module stopped part way as it made a Cage's grid in a converted mesh's form (made): its own trap,
+ * not the cage engine's. */
+class GeometryStopped extends Error {
+  constructor() { super('Esper\'s geometry module stopped part way, perhaps for want of memory'); }
 }
 
 /**
@@ -107,40 +146,96 @@ function places(surface: ([number, number, number] | null)[], field: (x: number,
 
 /**
  * Start the helper's work: the cage engine from its builds (the SIMD one where this WebAssembly takes it),
- * with a fresh set of the lab's scripts, and Esper's geometry module from its bytes.
+ * with a fresh set of the lab's scripts, and Esper's geometry module from its bytes. Either stopping part way (a
+ * trap, as when it runs out of memory) is replaced by a fresh copy of itself, and only that one: the other goes on.
  */
 export async function createCageBuilder(builds: { simd?: BufferSource; plain?: BufferSource }, geometry: Uint8Array | ArrayBuffer,
-  scripts: CageScripts): Promise<CageBuilder> {
-  const cage = await loadCageModule(builds, scripts);
-  // (`kernel`: the module itself, whose memory Stats is told of with each grid.)
-  const kernel = await instantiateVolumeKernel(geometry), nano = createVolumeKernel(kernel);
-  return {
-    simd: cage.simd,
-    build(model, pixel = 0) {
-      const start = performance.now();
-      const preview = pixel > 0 ? cage.preview(model, pixel) === 'preview' : (cage.settle(model), false);
-      const built = performance.now();
-      const sampled = cage.trueGrid();
-      const passed = performance.now();
-      const origin = [0, 1, 2].map(axis => sampled.frame[axis] + sampled.origin[axis]) as [number, number, number];
-      const grid = nano.gridFromSamples(sampled.values, sampled.dims, origin, sampled.spacing, CAGE_MM_PER_UNIT);
-      const gridded = performance.now();
-      const triangles = cage.surface();
-      const bounds: CageBuilt['bounds'] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-      for (let i = 0; i < triangles.length; i++) {
-        // (Its box from the corners as kept, in single precision.)
-        triangles[i] *= CAGE_MM_PER_UNIT;
-        const value = triangles[i], axis = i % 3;
-        if (value < bounds[axis]) bounds[axis] = value;
-        if (value > bounds[axis + 3]) bounds[axis + 3] = value;
+  scripts: CageScripts, load: (builds: { simd?: BufferSource; plain?: BufferSource }, scripts: CageScripts) => Promise<CageModule> = loadCageModule,
+): Promise<CageBuilder> {
+  let cage = await load(builds, scripts);
+  // (Compiled once, so that a fresh copy is made at once where one stops part way, as the page's other helpers make
+  // theirs after a trap: chunk-worker.ts, sdf-worker.ts.)
+  const geometryModule = await WebAssembly.instantiate(geometry instanceof Uint8Array ? geometry.slice().buffer : geometry, {});
+  let kernel = geometryModule.instance.exports as unknown as VolumeKernel, nano = createVolumeKernel(kernel);
+  /** Runs `step`. Where the engine, or Esper's geometry module, stops part way it cannot be trusted after: a fresh one
+   * takes its place before anything else is built, and the error says which stopped, in plain words. */
+  function guarded<T>(step: () => T): T {
+    try { return step(); } catch (error) {
+      if (error instanceof GeometryStopped) {
+        kernel = new WebAssembly.Instance(geometryModule.module, {}).exports as unknown as VolumeKernel;
+        nano = createVolumeKernel(kernel);
+        throw new Error(error.message);
       }
-      const surfaced = performance.now();
-      // (After the grid and its surface, which they leave as they were.)
-      const { points, normals } = places(cage.surfacePoints(), cage.field, sampled.spacing);
-      const band = new DataView(grid.buffer, grid.byteOffset, grid.byteLength).getFloat32(24, true);
-      return { grid, triangles, points, normals, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, dims: sampled.dims, bounds, simd: cage.simd, preview,
-        memory: { engine: cage.memoryBytes, geometry: kernel.memory.buffer.byteLength },
-        ms: { build: built - start, pass: passed - built, grid: gridded - passed, surface: surfaced - gridded, points: performance.now() - surfaced } };
+      if (!trapped(error)) throw error;
+      cage = cage.restart();
+      throw new Error(failed(error));
+    }
+  }
+  /** The grid the engine has just been asked for (`make`: a settle or a preview, which says which it made, and at
+   * what factor), its true pass, its grid in a converted mesh's form, its surface and its points' places; settled, its
+   * sizes at every level. */
+  function made(make: () => { preview: boolean; factor: number }, settled: boolean): CageBuilt {
+    const start = performance.now();
+    const { preview, factor } = make();
+    const built = performance.now();
+    const sampled = cage.trueGrid();
+    const passed = performance.now();
+    const origin = [0, 1, 2].map(axis => sampled.frame[axis] + sampled.origin[axis]) as [number, number, number];
+    let grid: Uint8Array;
+    try { grid = nano.gridFromSamples(sampled.values, sampled.dims, origin, sampled.spacing, CAGE_MM_PER_UNIT); } catch (error) {
+      throw trapped(error) ? new GeometryStopped() : error;
+    }
+    const gridded = performance.now();
+    const triangles = cage.surface();
+    const bounds: CageBuilt['bounds'] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < triangles.length; i++) {
+      // (Its box from the corners as kept, in single precision.)
+      triangles[i] *= CAGE_MM_PER_UNIT;
+      const value = triangles[i], axis = i % 3;
+      if (value < bounds[axis]) bounds[axis] = value;
+      if (value > bounds[axis + 3]) bounds[axis + 3] = value;
+    }
+    const surfaced = performance.now();
+    // (After the grid and its surface, which they leave as they were.)
+    const { points, normals } = places(cage.surfacePoints(), cage.field, sampled.spacing);
+    const band = new DataView(grid.buffer, grid.byteOffset, grid.byteLength).getFloat32(24, true);
+    const placed = performance.now();
+    // (Settled, its sizes at every level for this pose, for the Inspector's refusals and export note.)
+    const sizes = settled ? CAGE_DETAIL_LEVELS.map(level => sizeOf(cage.layout(level.factor))) : undefined;
+    // (What the helper's two memories hold now, the engine's and Esper's geometry module's: Stats says it, and a helper
+    // grown too large is replaced, cage-requests.ts.)
+    const memory = { engine: cage.heap, geometry: kernel.memory.buffer.byteLength };
+    return { grid, triangles, points, normals, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, dims: sampled.dims, bounds, simd: cage.simd, preview,
+      factor, ...(sizes ? { sizes, contacts: cage.contacts ?? 0, kept: (cage.kept ?? 0) * CAGE_MM_PER_UNIT, replaced: cage.replaced ?? 0 } : {}),
+      memory, heap: memory.engine + memory.geometry,
+      ms: { build: built - start, pass: passed - built, grid: gridded - passed, surface: surfaced - gridded, points: placed - surfaced,
+        ...(sizes ? { sizes: performance.now() - placed } : {}) } };
+  }
+  return {
+    get simd() { return cage.simd; },
+    build(model, pixel = 0, ask = { factor: 1 }) {
+      if (pixel > 0) return guarded(() => made(() => ({ preview: cage.preview(model, pixel, ask.factor) === 'preview', factor: ask.factor }), false));
+      // A settle: at the level asked for, or below it where its grid would be past the limits there (worked out once
+      // the cage is sampled, before anything is built), and, not where `exact`, at the level below one that fails.
+      const asked = ask.factor;
+      let trying = asked, short: string | undefined;
+      const choose = (layout: (factor: number) => CageLayout) => {
+        const past = cageGridPast(sizeOf(layout(asked)));
+        if (!past) return asked;
+        if (ask.exact) throw new Error(`its grid would ${past}`);
+        short = `at ${labelOf(asked)} this pose would ${past}`;
+        const fits = [...CAGE_DETAIL_LEVELS].reverse().find(level => level.factor < asked && !cageGridPast(sizeOf(layout(level.factor))));
+        return trying = fits?.factor ?? CAGE_DETAIL_LEVELS[0].factor;
+      };
+      try {
+        const built = guarded(() => made(() => ({ preview: false, factor: cage.settle(model, asked, choose) }), true));
+        return short ? { ...built, short } : built;
+      } catch (error) {
+        const below = [...CAGE_DETAIL_LEVELS].reverse().find(level => level.factor < trying);
+        if (ask.exact || !below) throw error;
+        const built = guarded(() => made(() => ({ preview: false, factor: cage.settle(model, below.factor) }), true));
+        return { ...built, short: [short, `${labelOf(trying)} could not be made (${error instanceof Error ? error.message : String(error)})`].filter(Boolean).join('; ') };
+      }
     },
   };
 }

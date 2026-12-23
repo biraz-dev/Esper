@@ -204,20 +204,15 @@ export function createStats(deps: StatsDeps) {
 }
 
 /**
- * The Detail a Cage is made at, as Stats names it: today's fineness, the lab's. The owner decided on 20 December that a
- * Cage has Balanced, Fine and Extra fine, with new Cages at Balanced, today's fineness. The one place to change it;
- * once a Cage has a Detail setting of its own, Stats says that instead.
- */
-const CAGE_DETAIL = 'Balanced';
-
-/**
  * Stats' Cages line (Performance), while the scene holds a Cage, and nothing otherwise: of the Cage selected (the last
  * chosen of several), or else the one dragged last, or else the first, its name (with how many Cages there are), its
- * Detail, its settled grid's samples and the cage helper's own time to make that grid, how many new forms a second its
- * last drag drew (or the one under way) while the form on screen was behind the hand, and the helper's time a pose, and
- * the memory the cage helper holds (cage-volumes.ts cageReport). So that a screenshot of Stats while a Cage is dragged
- * says what a Cage costs there. A hidden shape is not counted: while any Cage is shown, hidden ones are neither spoken
- * of nor counted; with every Cage hidden, the line speaks of one and says it is hidden (the helper's memory is real).
+ * Detail (the level its settled grid was made at, with the level chosen beside it where the two differ: a grid made
+ * coarser for its limits, or the grid of a level just chosen still to come), its settled grid's samples and the cage
+ * helper's own time to make that grid, how many new forms a second its last drag drew (or the one under way) while the
+ * form on screen was behind the hand, and the helper's time a pose, and the memory the cage helper holds
+ * (cage-volumes.ts cageReport). So that a screenshot of Stats while a Cage is dragged says what a Cage costs there. A
+ * hidden shape is not counted: while any Cage is shown, hidden ones are neither spoken of nor counted; with every Cage
+ * hidden, the line speaks of one and says it is hidden (the helper's memory is real).
  */
 export function cagesReadout(objects: THREE.Mesh[], selected: readonly THREE.Mesh[]): string {
   const cages = objects.filter(isCage);
@@ -225,8 +220,9 @@ export function cagesReadout(objects: THREE.Mesh[], selected: readonly THREE.Mes
   const shown = cages.filter(mesh => !eyeClosed(mesh, objects)), among = shown.length ? shown : cages;
   const report = cageReport(), chosen = selected.filter(mesh => among.includes(mesh));
   const cage = chosen[chosen.length - 1] ?? among.find(mesh => mesh.uuid === report.draggedLast) ?? among[0];
-  const { samples, ms, drag, dragging, failure } = report.of(cage), name = `${cage.name || 'Cage'}${shown.length ? '' : ' (hidden)'}`;
-  const parts = [among.length > 1 ? `${name}, one of ${among.length}` : name, `Detail ${CAGE_DETAIL}`];
+  const { samples, ms, level, chosen: chosenLevel, drag, dragging, failure } = report.of(cage), name = `${cage.name || 'Cage'}${shown.length ? '' : ' (hidden)'}`;
+  const detail = level.id === chosenLevel.id ? chosenLevel.label : `${level.label} (${chosenLevel.label} chosen)`;
+  const parts = [among.length > 1 ? `${name}, one of ${among.length}` : name, `Detail ${detail}`];
   if (samples !== undefined) {
     parts.push(samples < 100_000 ? `${Math.round(samples / 1000)} thousand samples` : `${(samples / 1e6).toFixed(1)} million samples`,
       // (The helper's own time, said as the helper's: the textures the display then makes take longer, and are left out.)

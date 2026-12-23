@@ -263,6 +263,6 @@ test('Mesh Master tells a count of one in the singular', () => {
   assert.deepEqual(exportedLines('Cube', new Float32Array(9)), ['Cube · 1 triangle as exported', 'Cleaning and decimating 1 triangle…']);
   assert.deepEqual(exportedLines('Cube', new Float32Array(9 * 1200)), ['Cube · 1,200 triangles as exported', 'Cleaning and decimating 1,200 triangles…']);
   // Cages left out of what was collected are said after it (main-bake.ts collectExport).
-  assert.equal(exportedLines('Cube', new Float32Array(9), 'A Cage was left out: its form could not be made (This cell would fold over.)')[0],
-    'Cube · 1 triangle as exported. A Cage was left out: its form could not be made (This cell would fold over.)');
+  assert.equal(exportedLines('Cube', new Float32Array(9), 'Cage 1 was left out: its form could not be made (This cell would fold over.)')[0],
+    'Cube · 1 triangle as exported. Cage 1 was left out: its form could not be made (This cell would fold over.)');
 });

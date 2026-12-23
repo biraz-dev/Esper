@@ -24,10 +24,10 @@ const { sdfAssemblies } = await load('sdf-scope');
 const { executeSDFJob } = await load('sdf-job-executor');
 const THREE = await import('three');
 const { isObjectHidden, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited } = await load('object-visibility');
-const { setCageGridMaker, clearCageGrids } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, holdCageGrids } = await load('cage-volumes');
 const { newCageMesh } = await load('cage-record');
 const { cageForm } = await load('cage-forms');
-const { exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, finerExportNote, closingAgain } = await load('export-selection');
+const { exportCages, exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, finerExportNote, closingAgain } = await load('export-selection');
 const solidsApart = await load('solids-apart');
 const joinCorners = await load('join-corners').catch(() => ({}));
 const { executeMeshTask } = await load('mesh-job');
@@ -162,11 +162,11 @@ async function exportingPage(objects, resolution, { holding = [] } = {}) {
   const work = { volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false, conversionRepairing: false, baking: null, ioVersion: 0, cancelFileRead: undefined };
   const status = { textContent: '' }, exportButton = {};
   const dependencies = {
-    modifiers: { update() {} }, getSelected: () => [], exportObjects, objects, exportSDFSources, isSDF, meshWorker, stlSurfaces, MAX_VOLUME_MEMORY_MB,
+    modifiers: { update() {} }, getSelected: () => [], exportCages, exportObjects, objects, exportSDFSources, isSDF, meshWorker, stlSurfaces, MAX_VOLUME_MEMORY_MB,
     cuttingSDFs: () => new Set(cutters), meshExportSDFs, meshSDFAsync, sdfWorker, sourceGeometry, createModifiers, report() {}, closingAgain,
     sdf: { meshing: { resolution, decimation: 0 }, geometry: mesh => mesh.geometry },
     isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),
-    isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton,
+    isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, holdCageGrids,
   };
   const { selectionSTL } = new Function(...Object.keys(dependencies), `${exportJS}\nreturn { selectionSTL };`)(...Object.values(dependencies));
   return { selectionSTL, exportButton, tasks, downloaded, status, work, meshWorker, sdfWorker, answer: () => held.splice(0).forEach(reply => reply()) };
@@ -232,7 +232,7 @@ test('Escape while Export STL waits for a Cage\'s form stops it there: no file i
     const writingSaid = writing.status.textContent;
     writing.answer(); await written;
     assert.deepEqual([waitingSaid, writingSaid, writing.downloaded.length], ['Export STL · Waiting for Cage 1\'s form · Escape cancels', 'Line cut · Ball cut', 1]);
-    assert.ok(writing.status.textContent.startsWith('Exported ') && writing.status.textContent.includes(' · A Cage was left out: its form could not be made (This cell would fold over.)'),
+    assert.ok(writing.status.textContent.startsWith('Exported ') && writing.status.textContent.includes(' · Cage 1 was left out: its form could not be made (This cell would fold over.)'),
       writing.status.textContent);
   } finally { setCageGridMaker(undefined); clearCageGrids(); }
 });

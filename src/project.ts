@@ -17,6 +17,7 @@ import type { ImagesExtras } from './image-boards';
 import type { CeramicSettings } from './ceramic';
 import type { GridShapeKind } from './grid-shape';
 import type { CageFile, CageRecord } from './cage-record';
+import type { CageDetailId } from './volume-quality';
 
 export type ProjectKind = 'sphere' | 'cube' | 'cylinder' | 'suzanne' | 'null' | 'stl' | 'lattice' | 'symmetry'
   | 'curve' | 'circle' | 'radial' | 'field' | 'scatter' | 'instance' | 'sdf-sphere' | 'sdf-cube' | 'sdf-cone' | 'sdf-cylinder' | 'sdf-torus' | 'sdf-polygon' | GridShapeKind;
@@ -44,6 +45,8 @@ export type ProjectObjectSnapshot = {
   scatter?: ScatterData;
   /** A Cage's model, the cage lab's, kept whole (a Cage's only; cage-record.ts). */
   cage?: CageRecord;
+  /** A Cage's Detail, beside its record (volume-quality.ts CAGE_DETAIL_LEVELS): none for Balanced. */
+  cageDetail?: CageDetailId;
   repair?: { originalGeometry: THREE.BufferGeometry; report: MeshRepairReport };
 };
 export type ProjectScene = {

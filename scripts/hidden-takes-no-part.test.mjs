@@ -132,9 +132,10 @@ test('Slice (main-create.ts cutSDF) asks sliceRefusal before it prepares anythin
   const before = main.slice(start, end);
   assert.match(before, /const refusal = sliceRefusal\(getSelected\(\), objects\);\s*if \(refusal\) \{ report\(`Slice: \$\{refusal\}`\); return; \}/);
   assert.ok(before.indexOf('sliceRefusal(') < before.indexOf('workplane.cancel()'), 'refused before the workplane or a drawing is touched');
-  // The selected hidden targets left out are named in the line that says the Slice is done, read before the selection moves to the pieces.
+  // The selected hidden targets left out are named in the line that says the Slice is done, read before the selection moves to the pieces
+  // (with the Cages it waited for, sliced as drawn: `left`).
   const body = main.slice(start, main.indexOf('\n  }\n', start));
-  assert.match(body, /const leftOut = sliceLeftOut\(getSelected\(\), objects\);/);
+  assert.match(body, /const leftOut = sliceLeftOut\(getSelected\(\), objects, left\);/);
   assert.ok(body.indexOf('sliceLeftOut(') < body.indexOf('selection.select('), 'read before the selection changes');
   assert.match(body, /report\(`Slice · Two independent mesh objects created\$\{leftOut \? ` · \$\{leftOut\}` : ''\} · Undo restores the editable SDF sources`\)/);
 });

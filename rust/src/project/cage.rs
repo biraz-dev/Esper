@@ -779,6 +779,45 @@ mod tests {
     }
 
     #[test]
+    fn a_project_keeps_a_cages_detail_beside_its_record() {
+        // Each of the three levels as written, after the record; none for a
+        // Cage saved without one, which is Balanced.
+        for level in ["balanced", "fine", "extra-fine"] {
+            let meta =
+                project("sdf-cage", &format!(r#"{},"cageDetail":"{level}""#, bar())).unwrap();
+            assert!(
+                meta.contains(&format!(
+                    r#""welds":[[[0.0,1.0]]]}}}},"cageDetail":"{level}"}}]"#
+                )),
+                "{meta}"
+            );
+        }
+        assert!(!project("sdf-cage", &bar()).unwrap().contains("cageDetail"));
+        assert!(
+            !project("sdf-cage", &format!(r#"{},"cageDetail":null"#, bar()))
+                .unwrap()
+                .contains("cageDetail")
+        );
+        // A level Esper does not have is refused; on any other object none is
+        // kept, and the record is the lab's as before.
+        for wrong in [r#""finest""#, "2", r#""Fine""#] {
+            assert_eq!(
+                project("sdf-cage", &format!(r#"{},"cageDetail":{wrong}"#, bar()))
+                    .err()
+                    .as_deref(),
+                Some("Invalid Esper project: cage detail."),
+                "{wrong}"
+            );
+        }
+        assert_eq!(
+            project("sdf-cube", &format!(r#"{},"cageDetail":"fine""#, bar())).unwrap(),
+            project("sdf-cube", "").unwrap()
+        );
+        let fine = project("sdf-cage", &format!(r#"{},"cageDetail":"fine""#, bar())).unwrap();
+        let plain = project("sdf-cage", &bar()).unwrap();
+        assert_eq!(fine.replace(r#","cageDetail":"fine""#, ""), plain);
+    }
+    #[test]
     fn a_project_keeps_a_cages_record_and_no_other_objects() {
         let meta = project("sdf-cage", &bar()).unwrap();
         assert!(

@@ -66,12 +66,16 @@ export interface CageEngine {
   prepare(triangles: number, pairs: number, blend: number): void;
   prepare_for_view(triangles: number, pairs: number, blend: number, pixel: number): void;
   prepare_exact_edit(triangles: number, pairs: number, blend: number): void;
+  set_detail(factor: number): void;
+  grid_layout(triangles: number, pairs: number, factor: number): number;
   field(x: number, y: number, z: number): number;
   grid_size(axis: number): number;
   grid_spacing(): number;
   grid_origin(axis: number): number;
   orbit_distances(): number;
   true_distances(): number;
+  true_distance_kept(): number;
+  true_distance_replaced(): number;
   export_glb(fine: boolean): number;
   export_buffer_ptr(): number;
   release_obj(): void;
@@ -101,32 +105,72 @@ export interface CageGrid {
   values: Float32Array;
 }
 
+/**
+ * Where the settled grid of a cage's samples lies at a Detail factor, as the engine works it out
+ * without building it (grid_layout: the very code that builds), in the lab's units.
+ */
+export interface CageLayout {
+  /** Nodes along x, y and z. */
+  dims: [number, number, number];
+  /** The distance between neighbouring nodes. */
+  spacing: number;
+  /** Where the first node sits, from the frame. */
+  origin: [number, number, number];
+  /** The box of the surface's samples, from the frame: least x, y and z, then greatest. */
+  bounds: [number, number, number, number, number, number];
+}
+
 export interface CageModule {
   /** Whether the engine running is the SIMD build. */
   readonly simd: boolean;
-  /** How many bytes the engine's memory holds: it grows to fit the largest grid built, and never shrinks (Stats). */
-  readonly memoryBytes: number;
+  /** The bytes the engine's memory holds: it grows to fit the largest grid built, and never shrinks (Stats; a fresh
+   * engine starts small again, restart). */
+  readonly heap: number;
+  /** How many places the latest build's own branches meet (touch or pass through each other: the contacts the lab
+   * blends with its Junction blend); 0 before any build. */
+  readonly contacts: number;
+  /** After trueGrid, the deepest value its grid keeps inside at a corner of a cell the surface crosses (the engine's
+   * own, as it places the surface), in the lab's units; 0 before any. No corner lies further from the surface than a
+   * cell's diagonal where the engine's values beside it are right, but beside a place where its own branches meet some
+   * read deeper, and a Shell wall much thinner than this opens there (cage/true_distance.rs). */
+  readonly kept: number;
+  /** After trueGrid, how many values within 4 grid steps of the surface the pass took from its own reading, the
+   * engine's own lying more than half a step from it: as beside a place where its own branches meet, a buried skin or
+   * a sheet; none where the engine's values there are right (cage/true_distance.rs); 0 before any. */
+  readonly replaced: number;
   /**
    * Build the settled grid, as the lab does when a drag ends. Throws as the lab's scripts do on a
-   * cage they refuse (a fold, for one, in a cage that is not freeform).
+   * cage they refuse (a fold, for one, in a cage that is not freeform). `detail`: how many times
+   * finer than the lab's own rule its grid is made (the Cage's Detail); 1, the lab's own, unless
+   * given. `choose`, where given, picks the factor once the cage is sampled, from the grid each
+   * factor would give (`layout`, as the method of that name), before anything is built. Returns
+   * the factor built at.
    */
-  settle(model: CageModel): void;
+  settle(model: CageModel, detail?: number, choose?: (layout: (detail: number) => CageLayout) => number): number;
   /**
    * Build the grid while a point is dragged, as the lab does: the engine's quicker preview, on a
    * slightly coarser grid, where no branches touch and no crease is above 0.6; otherwise its exact
    * build, which reuses the drag's earlier work. Returns which it made. `pixel` is the size of a
    * pixel of the view at the form, in the lab's units (the lab passes the view's height over at
-   * most 340 rows: cage/editor.js, paint).
+   * most 340 rows: cage/editor.js, paint). `detail` as for settle.
    */
-  preview(model: CageModel, pixel: number): 'preview' | 'exact';
+  preview(model: CageModel, pixel: number, detail?: number): 'preview' | 'exact';
+  /**
+   * The grid a settle of the latest build's samples makes at Detail `detail`, worked out by the
+   * engine without building it: the same nodes and spacing as that settle's grid, by construction.
+   */
+  layout(detail: number): CageLayout;
   /**
    * The latest build's grid, with the engine's own values: true near the surface, and too large
    * beyond a few grid steps.
    */
   grid(): CageGrid;
   /**
-   * The latest build's grid with true distances: the engine's values within 4 grid steps of the
-   * surface, to the bit, and beyond them the distance to the nearest surface point carried out.
+   * The latest build's grid with true distances (cage/true_distance.rs): the engine's sign
+   * everywhere and its values at every corner of a cell the surface crosses, to the bit, so the
+   * surface is the engine's; within 4 grid steps its values where they lie within half a step of
+   * the distance to the nearest surface point; and elsewhere that distance, carried out from the
+   * places where the grid's sign changes.
    */
   trueGrid(): CageGrid;
   /**
@@ -136,6 +180,12 @@ export interface CageModule {
    * cage has collapsed so that none has a place, the lab offers the control points themselves.
    */
   surfacePoints(): ([number, number, number] | null)[];
+  /**
+   * A fresh engine of the same build in place of this one, which is not used again: the lab's
+   * scripts are given to it. (An engine whose run stopped part way, out of memory, say, cannot be
+   * trusted after; and an engine's memory never shrinks.)
+   */
+  restart(): CageModule;
   /** The latest build's field at a point in the lab's units, the frame included: below zero inside. */
   field(x: number, y: number, z: number): number;
   /**
@@ -178,26 +228,47 @@ export async function loadCageModule(
     throw new Error(builds.simd ? 'This browser cannot run the cage engine with SIMD, and no plain build was given.'
       : 'No build of the cage engine was given.');
   }
-  const engine = (await WebAssembly.instantiate(source, {})).instance.exports as unknown as CageEngine;
+  const { module, instance } = await WebAssembly.instantiate(source, {});
+  return startCageModule(module, simd, scripts, instance);
+}
+
+/** The cage engine of the build `compiled` (`instance`: one started already), with the lab's scripts. */
+function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: CageScripts,
+  instance = new WebAssembly.Instance(compiled, {})): CageModule {
+  const engine = instance.exports as unknown as CageEngine;
   scripts.Cage.setKernel(engine);
   scripts.Subdivision.setKernel(engine);
-  let latest: { model: CageModel; top: unknown; sampled: CageSamples } | undefined;
+  let latest: { model: CageModel; top: unknown; sampled: CageSamples; pairs: number } | undefined;
+  /** The samples, as the engine takes them, in its input. */
+  function input(sampled: CageSamples) {
+    const at = engine.input_ptr(sampled.data.length);
+    new Float32Array(engine.memory.buffer, at, sampled.data.length).set(sampled.data);
+  }
 
-  // cage/editor.js, prepareField: a pixel above zero asks for the grid while dragging.
-  function build(model: CageModel, pixel: number) {
+  /** The grid a settle of the samples in the engine's input (`triangles` of them, `pairs` contacts) makes at `detail`. */
+  function layoutOf(triangles: number, pairs: number, detail: number): CageLayout {
+    const at = engine.grid_layout(triangles, pairs, detail);
+    const [nx, ny, nz, spacing, ...rest] = new Float32Array(engine.memory.buffer, at, 13);
+    return { dims: [nx, ny, nz], spacing, origin: [rest[0], rest[1], rest[2]], bounds: [rest[3], rest[4], rest[5], rest[6], rest[7], rest[8]] };
+  }
+
+  // cage/editor.js, prepareField: a pixel above zero asks for the grid while dragging. The Detail
+  // factor is set before every build, so each is made at its own.
+  function build(model: CageModel, pixel: number, detail = 1, choose?: (layout: (detail: number) => CageLayout) => number) {
     const top = scripts.Cage.topology(model);
     const packed = scripts.Cage.pack(model, top);
     const sampled = scripts.Subdivision.samples(packed);
-    const input = engine.input_ptr(sampled.data.length);
-    new Float32Array(engine.memory.buffer, input, sampled.data.length).set(sampled.data);
+    input(sampled);
     const pairs = packed.contacts.length;
     const quick = pixel > 0 && !pairs && !Object.values(packed.creases).some(weight => weight > .6);
+    if (choose) detail = choose(factor => layoutOf(sampled.triangles, pairs, factor));
     scripts.JunctionBlend.configure(engine, scripts.JunctionBlend.resolved(model, sampled.origin));
+    engine.set_detail(detail);
     if (quick) engine.prepare_for_view(sampled.triangles, pairs, model.blend, pixel);
     else if (pixel > 0) engine.prepare_exact_edit(sampled.triangles, pairs, model.blend);
     else engine.prepare(sampled.triangles, pairs, model.blend);
-    latest = { model, top, sampled };
-    return quick;
+    latest = { model, top, sampled, pairs };
+    return { quick, detail };
   }
   function built() {
     if (!latest) throw new Error('The cage has not been built yet.');
@@ -218,12 +289,22 @@ export async function loadCageModule(
   }
   return {
     simd,
-    get memoryBytes() { return engine.memory.buffer.byteLength; },
-    settle: model => { build(model, 0); },
-    preview: (model, pixel) => {
+    get heap() { return engine.memory.buffer.byteLength; },
+    get contacts() { return latest?.pairs ?? 0; },
+    get kept() { return latest ? engine.true_distance_kept() : 0; },
+    get replaced() { return latest ? engine.true_distance_replaced() : 0; },
+    settle: (model, detail, choose) => build(model, 0, detail, choose).detail,
+    preview: (model, pixel, detail) => {
       if (!(pixel > 0)) throw new Error('A preview needs the size of a pixel at the form.');
-      return build(model, pixel) ? 'preview' : 'exact';
+      return build(model, pixel, detail).quick ? 'preview' : 'exact';
     },
+    // (Its samples put back in the engine's input first, whatever has used it since.)
+    layout: detail => {
+      const { sampled, pairs } = built();
+      input(sampled);
+      return layoutOf(sampled.triangles, pairs, detail);
+    },
+    restart: () => startCageModule(compiled, simd, scripts),
     grid: () => read(() => engine.orbit_distances()),
     trueGrid: () => read(() => engine.true_distances()),
     // cage/editor.js, buildSurfaceCage: the engine places each corner of the surface's charts.

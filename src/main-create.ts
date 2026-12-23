@@ -19,12 +19,13 @@ import { isInstanceSource, isInstance } from './instances';
 import { modifierFit } from './object-extent';
 import { setWireDisplay, type WireDisplay } from './wire-display';
 import { type SDFShape, sdfSeed, NEW_SDF, isSDF, normalizeSDF } from './sdf';
-import { sliceRefusal, sliceTargets, sliceLeftOut, sliceSDFAsync } from './sdf-slice';
+import { sliceCages, sliceRefusal, sliceTargets, sliceLeftOut, sliceSDFAsync } from './sdf-slice';
 import { disposeSDFGuide } from './sdf-guide';
 import { CAGE_FORMS, type CageFormName } from './cage-forms';
-import { cageTroubled } from './cage-volumes';
+import { cageTroubled, holdCageGrids, type CageLeftOut } from './cage-volumes';
+import { cagesAwaited, cagesComing, formsAwaited } from './object-visibility';
 import { type ModelMesh, type Shading } from './scene-state';
-import type { Stage, Edits, Chosen, Busy, Registry, Work, Primitive, DrawShape } from './main-context';
+import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work, Primitive, DrawShape } from './main-context';
 import type { createSDFWorker } from './sdf-worker-client';
 import type { CeramicSettings } from './ceramic';
 import type { createSurfaceDraw } from './surface-draw';
@@ -99,18 +100,42 @@ export function createCreate(deps: CreateDeps) {
   }
   async function cutSDF() {
     if (isInteracting() || !getSelected().length || !getSelected().every(isSDF)) return;
-    // (A hidden cutter cuts nothing; hidden targets take no part: said, and nothing touched.)
-    const refusal = sliceRefusal(getSelected(), objects); if (refusal) { report(`Slice: ${refusal}`); return; }
+    // (A hidden cutter cuts nothing; hidden targets take no part: said, and nothing touched. A Cage whose form is still
+    // to come is waited for first, below.)
+    const early = sliceRefusal(getSelected(), objects, true); if (early) { report(`Slice: ${early}`); return; }
     workplane.cancel(); finishDrawing();
-    const cutter = getSelected()[getSelected().length - 1];
-    const targets = sliceTargets(getSelected(), objects);
-    // (Selected hidden targets beside shown ones take no part, and the line says so.)
-    const leftOut = sliceLeftOut(getSelected(), objects);
-    const cutting = cuttingSDFs();
-    const constraints = objects.filter(mesh => cutting.has(mesh) && mesh !== cutter && !targets.includes(mesh));
+    const chosen = [...getSelected()];
     work.slicing = true; setSceneBusy(true);
-    report('Slice · Preparing both pieces on the CPU · Escape cancels');
+    let release = () => {};
     try {
+      // The Cages it takes in (sdf-slice.ts sliceCages) are waited for, as Export STL waits for its own, the scene held:
+      // a Cage just moved, or at a Detail just chosen, is sliced from its newest grid, not from the one it still showed
+      // (the final review of 22 December: a drag's coarse preview made into both pieces, unsaid). Escape stops the wait
+      // as it stops the Slice: a job stands for it (main-arrange.ts).
+      const cages = sliceCages(chosen, objects), coming = cagesComing(objects, cages);
+      let left: CageLeftOut[] = [];
+      if (coming) {
+        const job: BakeJob = { cancelled: false, panel: false };
+        work.baking ??= job;
+        const awaited = formsAwaited(objects, cages);
+        if (awaited) report(`Slice · Waiting for ${awaited} · Escape cancels`);
+        try { left = await cagesAwaited(coming, job); } finally { if (work.baking === job) work.baking = null; }
+      }
+      // (The Scene list takes clicks while the scene is held: a selection changed meanwhile is not sliced.)
+      if (getSelected().length !== chosen.length || getSelected().some((mesh, i) => mesh !== chosen[i])) {
+        report('Slice cancelled · The selection changed while it waited · Original objects preserved'); return;
+      }
+      // (Asked again: a Cage the cage helper could not make just now, with nothing to draw, is said so.)
+      const refusal = sliceRefusal(getSelected(), objects); if (refusal) { report(`Slice: ${refusal}`); return; }
+      const cutter = getSelected()[getSelected().length - 1];
+      const targets = sliceTargets(getSelected(), objects);
+      // (Selected hidden targets beside shown ones take no part, and the line says so; so is a Cage sliced as drawn.)
+      const leftOut = sliceLeftOut(getSelected(), objects, left);
+      const cutting = cuttingSDFs();
+      const constraints = objects.filter(mesh => cutting.has(mesh) && mesh !== cutter && !targets.includes(mesh));
+      // (Both pieces from one grid of each Cage, though another comes between their jobs: cage-volumes.ts holdCageGrids.)
+      release = holdCageGrids(cages);
+      report('Slice · Preparing both pieces on the CPU · Escape cancels');
       // Validate and prepare both pieces before changing the live scene.
       const geometry = await sliceSDFAsync([...targets, ...constraints], cutter, objects, sdf.meshing, sdfWorker, 'slice');
       const materialSource = targets.find(mesh => !cutting.has(mesh)) ?? targets[0];
@@ -140,7 +165,7 @@ export function createCreate(deps: CreateDeps) {
       report(`Slice · Two independent mesh objects created${leftOut ? ` · ${leftOut}` : ''} · Undo restores the editable SDF sources`);
     } catch (error) { report((error as Error)?.name === 'AbortError' ? 'Slice cancelled · Original objects preserved'
       : `Slice: ${error instanceof Error ? error.message : String(error)}`); }
-    finally { work.slicing = false; setSceneBusy(false); }
+    finally { release(); work.slicing = false; setSceneBusy(false); }
   }
   function addModifier(kind: 'lattice' | 'symmetry' | 'radial' | 'field' | 'scatter') {
     if (isInteracting() || (kind === 'lattice' && !getSelected().length)) return;

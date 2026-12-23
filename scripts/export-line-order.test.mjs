@@ -23,6 +23,7 @@ import { load } from './load-typescript.mjs';
 const { slicedExport, slicedExportNote, finerExportNote } = await load('export-selection');
 const { softenedNote } = await load('thin-shape');
 const { cagesComing, cagesAwaited, cagesLeftOut, formsAwaited } = await load('object-visibility');
+const { isCage, CAGE_KIND } = await load('grid-shape');
 
 const source = readFileSync(new URL('../src/main-files.ts', import.meta.url), 'utf8');
 const start = source.indexOf('  exportButton.onclick = async () => {'), end = source.indexOf('  return { selectionSTL, slicedSolids };', start);
@@ -31,18 +32,18 @@ const buttonJS = ts.transpileModule(source.slice(start, end), { compilerOptions:
 
 const pieces = () => [{ name: 'Ball', userData: {} }, { name: 'Ball · other side', userData: {} }];
 /** What the footer says after Export STL, the page's own button, its file written by a stand-in that tells what `said`
- * holds (as the writer and the parting tell an export's record); `cagesFailed`, why each Cage left out could not be made;
- * `failing`, why the file could not be written, if it could not. */
+ * holds (as the writer and the parting tell an export's record); `cagesFailed`, each Cage left out, by name, and why its
+ * form could not be made; `failing`, why the file could not be written, if it could not. */
 async function exportLine(said, meshes = pieces(), names = new Map(), cagesFailed = null, failing = null) {
   const status = { textContent: '' }, exportButton = {};
-  const dependencies = { isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work: { exporting: false }, setSceneBusy() {}, slicedExport,
+  const dependencies = { isCage, isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work: { exporting: false }, setSceneBusy() {}, slicedExport,
     selectionSTL: async (chosen, meshing, spared, told) => {
       if (failing) throw new Error(failing);
       Object.assign(told, said); return new DataView(new ArrayBuffer(84));
     }, downloadSTL() {},
-    getSelected: () => [], sdf: { meshing: {} }, exportObjects: () => meshes, objects: meshes, isLocator: () => false, isModifier: () => false,
+    getSelected: () => [], sdf: { meshing: {} }, exportObjects: () => meshes, exportCages: () => [], objects: meshes, isLocator: () => false, isModifier: () => false,
     softenedNote, nameOf: id => names.get(id), sceneLength: value => `${value} mm`, finerExportNote, slicedExportNote,
-    // (`cagesFailed`: why the Cages among them could not be made, as cagesComing tells it once they have settled.)
+    // (No Cage among the stand-ins' meshes: `cagesFailed` is what cagesComing tells of the Cages once they have settled.)
     cagesComing: cagesFailed ? () => Promise.resolve(cagesFailed) : cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton };
   new Function(...Object.keys(dependencies), buttonJS)(...Object.values(dependencies));
   await exportButton.onclick();
@@ -72,6 +73,23 @@ test('the sliced pieces that would not close come before what was meshed coarser
   // With nothing sliced, what was meshed coarser follows what was exported, as before.
   assert.equal(await exportLine({ refined }, coarse.slice(0, 1)), 'Exported 1 mesh object(s) to esper.stl in millimetres'
     + ' · Volumes sampled 2.0× coarser to fit the RAM allowance; raise it in the Inspector for full detail' + finer);
+});
+
+// A Cage's RAM allowance follows its Detail, and it has no box of its own in the Inspector: where only Cages were
+// meshed coarser to fit it, the footer says so without telling the owner to raise it there; where a converted mesh
+// was too, the advice stays, as before.
+// Seen failing: before the Cage's words differed (the advice told of a box a Cage does not have); and on the advice
+// left out wherever a Cage was among the coarser ones, a converted mesh beside it.
+test('a Cage meshed coarser to fit its RAM allowance is told so without advice it cannot follow', async () => {
+  const metrics = { volumeMetrics: { quality: 'export', coarsened: 1.5 } };
+  const cageMesh = { name: 'Cage 1', userData: { kind: CAGE_KIND, ...metrics } }, converted = { name: 'Vase', userData: { kind: 'sdf-volume', ...metrics } };
+  assert.equal(await exportLine({ refined }, [cageMesh]), 'Exported 1 mesh object(s) to esper.stl in millimetres'
+    + ' · Volumes sampled 1.5× coarser to fit the RAM allowance' + finer);
+  assert.equal(await exportLine({ refined }, [cageMesh, converted]), 'Exported 2 mesh object(s) to esper.stl in millimetres'
+    + ' · Volumes sampled 1.5× coarser to fit the RAM allowance; raise it in the Inspector for full detail' + finer);
+  // (A Cage meshed as asked, beside a converted mesh meshed coarser: the advice, for the converted mesh.)
+  assert.equal(await exportLine({ refined }, [{ ...cageMesh, userData: { kind: CAGE_KIND } }, converted]), 'Exported 2 mesh object(s) to esper.stl in millimetres'
+    + ' · Volumes sampled 1.5× coarser to fit the RAM allowance; raise it in the Inspector for full detail' + finer);
 });
 
 test('a sliced piece that fails the print check comes before what may come out softened, and what was written after both', async () => {
@@ -141,18 +159,18 @@ test('among the sliced pieces\' notes, the warnings come first, then what was wr
 // the sliced pieces' warnings (the failing piece pushed out of the footer's view); the note after what was meshed
 // coarser and what may come out softened.
 test('a Cage left out of the file is said among the warnings: after the sliced pieces\' warnings, before what was meshed coarser and the rest', async () => {
-  const reason = 'The cage\'s surface could not be made.', cage = ` · A Cage was left out: its form could not be made (${reason})`;
+  const reason = 'The cage\'s surface could not be made.', cage = ` · Cage 1 was left out: its form could not be made (${reason})`, failed = [{ name: 'Cage 1', reason }];
   const softened = { ids: ['k'], beside: 'v', thin: 2.4 };
   const vase = [{ name: 'Vase', userData: { volumeMetrics: { quality: 'export', coarsened: 2, softened } } }, { name: 'Vase · other side', userData: {} }];
   const line = await exportLine({ solids: 2, order: [1, 2], names: new Map([[1, 'Vase'], [2, 'Vase · other side']]), lost: [2], refined }, vase,
-    new Map([['k', 'Handle'], ['v', 'Vase']]), [reason]);
+    new Map([['k', 'Handle'], ['v', 'Vase']]), failed);
   const warning = ' · Vase · other side fails Mesh Master\'s print check in this file, though it passes before being set apart at the cut';
   assert.ok(line.startsWith(`Exported 2 mesh object(s) to esper.stl in millimetres${warning}${cage} · Volumes sampled 2.0× coarser`), line);
-  assert.ok(line.endsWith(finer) && line.split('A Cage was left out').length === 2, line);
+  assert.ok(line.endsWith(finer) && line.split('was left out').length === 2, line);
   assert.ok(line.indexOf('fails Mesh Master\'s print check') + 'fails Mesh Master\'s print check'.length < 190, 'in the footer\'s view');
   // With nothing sliced: straight after what was exported, before what was meshed coarser.
   const coarse = [{ name: 'Ball', userData: { volumeMetrics: { quality: 'export', coarsened: 2 } } }];
-  assert.equal(await exportLine({ refined }, coarse, new Map(), [reason]), `Exported 1 mesh object(s) to esper.stl in millimetres${cage}`
+  assert.equal(await exportLine({ refined }, coarse, new Map(), failed), `Exported 1 mesh object(s) to esper.stl in millimetres${cage}`
     + ' · Volumes sampled 2.0× coarser to fit the RAM allowance; raise it in the Inspector for full detail' + finer);
 });
 
@@ -161,7 +179,7 @@ test('a Cage left out of the file is said among the warnings: after the sliced p
 // Cage's form not made explains. With no Cage, as before.
 test('an export that fails still says the Cages it left out', async () => {
   const empty = 'The selection contains no mesh surfaces to export.';
-  assert.equal(await exportLine({}, pieces(), new Map(), ['This cell would fold over.'], empty),
-    `Unable to export: ${empty} · A Cage was left out: its form could not be made (This cell would fold over.)`);
+  assert.equal(await exportLine({}, pieces(), new Map(), [{ name: 'Cage 1', reason: 'This cell would fold over.' }], empty),
+    `Unable to export: ${empty} · Cage 1 was left out: its form could not be made (This cell would fold over.)`);
   assert.equal(await exportLine({}, pieces(), new Map(), null, empty), `Unable to export: ${empty}`);
 });

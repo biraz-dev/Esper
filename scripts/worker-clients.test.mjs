@@ -454,8 +454,9 @@ for (const p of panels) {
   // once the form had come and 88,360 triangles had been meshed). Now the wait is a job of the panel's, which the
   // page's Escape leaves to the panel (main-arrange.ts) and the panel's close stops (its host's cancelBake): the scene
   // is let go at once, and nothing is meshed. Run as the page runs it: the panel's host is main-bake.ts's own
-  // (bake-kit.mjs), opened on Ball with a Cage beside it whose form never comes, and an Escape from the view goes to
-  // the page's own listener first (main.ts makes main-arrange.ts's before the panels), then to the panel's.
+  // (bake-kit.mjs), opened on Ball and a Cage beside it, both selected, whose form never comes (since stage 1c a panel
+  // waits only for the Cages that go into what it meshes), and an Escape from the view goes to the page's own listener
+  // first (main.ts makes main-arrange.ts's before the panels), then to the panel's.
   // Wrong cures this catches: Mesh Master's close stopping nothing (its host with no cancelBake); a job the page's
   // Escape takes (the wait stopped, but the panel stays open, its Escape taken, and holds the scene); the wait stopped,
   // but the selection meshed all the same.
@@ -468,7 +469,7 @@ for (const p of panels) {
       const cage = newCageMesh(cageForm('box'), new THREE.MeshMatcapMaterial(), 'white');
       cage.userData.parentId = null; cage.name = 'Cage 1'; cage.position.x = 150; cage.updateMatrixWorld();
       objects.push(cage); applyObjectVisibility(objects);
-      const bakes = bakery(objects), host = bakes.panels([ball])[p.name === 'hollower-panel' ? 'hollower' : 'meshMaster'];
+      const bakes = bakery(objects), host = bakes.panels([ball, cage])[p.name === 'hollower-panel' ? 'hollower' : 'meshMaster'];
       let meshed = 0;
       // (The page's Escape that stops the work under way, made before the panel's.)
       globalThis.window.addEventListener('keydown', event => bakes.escape(event));
@@ -485,3 +486,37 @@ for (const p of panels) {
     } finally { setCageGridMaker(undefined); clearCageGrids(); page.restore(); }
   });
 }
+
+// The Hollower also waits, once it has meshed its form, for a Cage still being made that a cutter its bakes would hide
+// may cut (main-bake.ts collectForm: the review of item E, 20 December). That wait is the panel's job too: Escape
+// closes the panel and stops it, and the scene is let go at once, with nothing more done. Run as the test above runs
+// it: Ball selected; Dent, a ball 24 mm across set to Subtract at the scene's root, biting Ball's side (at x 52); Cage 1,
+// the Rounded box, at x 72 across Dent, whose form never comes. (Wrong cure this catches: the wait not a job of the
+// panel's, as `await cagesSettled(...)` alone would be: the panel closed, but the wait went on and held the scene.)
+test('hollower-panel: Escape while it waits for a Cage that a cutter it would hide may cut closes it and stops the wait: the scene is let go at once', async () => {
+  const p = panels.find(panel => panel.name === 'hollower-panel'), page = installPanelPage();
+  clearCageGrids(); setCageGridMaker({ build: () => new Promise(() => {}) });
+  try {
+    const ball = sphere(0, 'Ball', 1.25), dent = sphere(1.3, 'Dent', .3), objects = [ball, dent];
+    enlarged(objects, 40);
+    ball.userData.sdf.blend = 0; dent.userData.sdf = { ...dent.userData.sdf, blend: 0, operation: 'subtract' };
+    const cage = newCageMesh(cageForm('box'), new THREE.MeshMatcapMaterial(), 'white');
+    cage.userData.parentId = null; cage.name = 'Cage 1'; cage.position.x = 72; cage.updateMatrixWorld();
+    objects.push(cage); applyObjectVisibility(objects);
+    const bakes = bakery(objects), host = bakes.panels([ball]).hollower;
+    let collected = 0;
+    // (The page's Escape that stops the work under way, made before the panel's.)
+    globalThis.window.addEventListener('keydown', event => bakes.escape(event));
+    const { module: client } = await loadClient(p.client.name, p.client.worker);
+    const code = await moduleWithImports(p.name, { THREE, [p.client.create]: client[p.client.create], describePrintReport, trianglesSTL, panelRefused, boxHoldsPage: () => !!page.holding, ...await p.imports() });
+    const panel = code[p.create]({ ...host, collect: () => host.collect().then(done => { collected++; return done; }) });
+    const dialog = page.dialogs.at(-1), opening = panel.open();
+    // (Ball is meshed first, then the wait begins: up to five seconds for it.)
+    for (let ms = 0; !bakes.work.baking && ms < 5000; ms += 20) await new Promise(resolve => setTimeout(resolve, 20));
+    const waiting = `${panel.active ? 'open' : 'closed'}, ${bakes.work.baking ? 'a job' : 'no job'}, held ${bakes.busy.join(' ')}`;
+    page.key('Escape', page.element('canvas'));
+    const ended = await Promise.race([opening.then(() => 'ended'), new Promise(resolve => setTimeout(() => resolve('still waiting'), 1000))]);
+    assert.equal(`${waiting} · then ${ended}, ${panel.active ? 'open' : 'closed'}, ${dialog.open ? 'shown' : 'not shown'}, held ${bakes.busy.join(' ')}, ${collected} collected, ${
+      bakes.work.baking ? 'a job' : 'no job'}`, 'open, a job, held true · then ended, closed, not shown, held true false, 0 collected, no job');
+  } finally { setCageGridMaker(undefined); clearCageGrids(); page.restore(); }
+});

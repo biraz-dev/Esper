@@ -53,7 +53,7 @@ import { createAlignmentControls } from './alignment-controls';
 import { createScreenCut } from './screen-cut';
 import { createSurfaceDraw } from './surface-draw';
 import { leaveIsolationBehind, relinkCopies } from './object-copies';
-import { applyObjectVisibility, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects } from './object-visibility';
+import { applyObjectVisibility, cagesBeforeCommand, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects } from './object-visibility';
 import { createChannels } from './channels';
 import { createPanels } from './panels';
 import { createOptions } from './options';
@@ -85,10 +85,11 @@ import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, set
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
-import { createCageClient } from './cage-client';
-import { cageBounds, cageDrawn, isCagePreviewKey, setCageGridMaker } from './cage-volumes';
+import { cageBounds, cageDrawn, cagesChanged, cagesOnline, cageTroubled, cageWaiting, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
+import { cageCodeFailed, cageTeller } from './cage-fetch';
+import { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } from './volume-quality';
 import { openedCage } from './cage-file';
-import { newCageMesh, type CageRecord } from './cage-record';
+import { cageDetailOf, newCageMesh, setCageDetail, type CageRecord } from './cage-record';
 import type { createCageHandles } from './cage-handles';
 import { cageForm, type CageFormName } from './cage-forms';
 import { createGeometryResources } from './geometry-resources';
@@ -570,12 +571,51 @@ async function main() {
   // Cages' grids come from the cage helper (cage-client.ts), started when the
   // first Cage asks for its grid: as each comes, the scene is meshed and drawn
   // again with it; one that could not be made is said, and so is trouble in the
-  // helper, after which the Cage tries again (cage-volumes.ts).
-  setCageGridMaker(createCageClient(bytes), (failure, again) => {
-    if (failure) report(again ? `Cage · The cage helper could not make its form just now, so it takes no part until it tries again: ${failure}`
-      : `Cage · Its form could not be made, so it takes no part: ${failure}`);
+  // helper, after which the Cage tries again by itself at the end of each wait
+  // (the page's timer: one redraw each), and at once when the network comes
+  // back (the window's 'online') (cage-volumes.ts). The Cage's code
+  // (the helper, and where its engine's builds are) is fetched then too, not as
+  // the page opens (docs/cage-in-esper.md, stage 1c): a scene with no
+  // Cage never fetches it. Until it has come the Cage is still being made, and
+  // waited for alike; could it not be fetched, that is the helper's trouble,
+  // said (online, as an update that asks for a reload: cage-fetch.ts), and
+  // taken back if the form comes after all, once no Cage is in that trouble.
+  // A level chosen in the Inspector whose grid could not be made is put back (cage-volumes.ts): taken back as if never
+  // chosen where the choice is still the last step, otherwise as an edit of its own (or within one under way); and said
+  // under Detail. A helper grown too large is replaced while no Cage is at Extra fine, and let go with none in its place
+  // where no Cage is left (cage-requests.ts; asked again as the scene's objects change: updateObjectCount).
+  const putCageDetailBack: CageDetailPutBack = ({ mesh, from, to, why, token }) => {
+    const live = objects.find(object => object.uuid === mesh.uuid);
+    if (!live || !isCage(live) || cageDetailOf(live).id !== to || !history) return;
+    if (!(typeof token === 'number' && !history.editing && history.mark() === token + 1 && history.rollback(token))) {
+      const open = history.editing;
+      if (!open) history.begin();
+      setCageDetail(live, from);
+      if (!open) commitEdit();
+    }
+    syncActions(); modifiers.update(); invalidate();
+    objectOptions?.sayCageDetail([mesh.uuid], cageDetailPutBackSaid(to, from, why));
+  };
+  window.addEventListener('online', () => cagesOnline());
+  const finest = CAGE_DETAIL_LEVELS[CAGE_DETAIL_LEVELS.length - 1].id;
+  // (The helper's trouble is said of a Cage still drawn from a grid it showed before as staying so: it takes part as
+  // drawn. Only where every Cage in that trouble is: one with nothing to draw takes no part, and is said so.)
+  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '', () => objects.some(object => isCage(object) && cageTroubled(object)),
+    () => { const troubled = objects.filter(object => isCage(object) && cageTroubled(object)); return troubled.length > 0 && !troubled.some(cageWaiting); });
+  // (Where the Cage's code could not be fetched while online, this page is read afresh from the server, to tell an
+  // update of Esper from a fetch that failed just now: cage-fetch.ts cageCodeFailed.)
+  const thisPage = () => { const url = new URL(location.href); url.hash = ''; return url.href; };
+  const runningScripts = () => Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]'), script => script.getAttribute('src') ?? '');
+  setCageGridMaker(lazyCageGridMaker(() => import('./cage-client').then(client => client.createCageClient(bytes, undefined,
+    () => !objects.some(object => isCage(object) && cageDetailOf(object).id === finest), () => objects.some(object => isCage(object)))),
+    () => cageCodeFailed(navigator.onLine, runningScripts(), thisPage())), (failure, again, preview, nothingCame) => {
+    cageTold(failure, again, preview, nothingCame);
     modifiers.update(); invalidate();
-  });
+    // (And the Options panel: a Cage's Detail list waits for its grid (cage-detail.ts), which may come with nothing else
+    // there changing. Not while a gesture is under way, when what comes is a drag's preview: the list waits on for the
+    // settle after it.)
+    if (!hasActiveGesture()) objectOptions?.sync();
+  }, putCageDetailBack, (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); });
   // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)
   const sizedTo = (made: THREE.BufferGeometry, across: number) => {
     made.computeBoundingBox(); const size = made.boundingBox!.getSize(new THREE.Vector3()), scale = across / Math.max(size.x, size.y, size.z);
@@ -874,12 +914,17 @@ async function main() {
     const controller = new AbortController(); geometryCommand = controller;
     const selectionBefore = [...selected], planeBefore = JSON.stringify([workplane.position, workplane.orientation]);
     setSceneBusy(true); const busyOwner = busyRevision; report(`${label} · Waiting for current geometry · Escape cancels`);
+    const targets = required ?? (selectionBefore.length ? withDescendants(selectionBefore, objects) : objects.filter(mesh => mesh.visible));
     try {
+      // (A Cage among them whose newest form is still to come is waited for first; one the cage helper could not make
+      // just now is taken as drawn, and said after what the command says: object-visibility.ts cagesBeforeCommand.)
+      const drawn = await cagesBeforeCommand(targets, objects, controller.signal, awaited => report(`${label} · Waiting for ${awaited} · Escape cancels`));
       await sdf.withCurrent(() => {
         if (selectionBefore.length !== selected.length || selectionBefore.some((mesh, i) => mesh !== selected[i]) ||
           planeBefore !== JSON.stringify([workplane.position, workplane.orientation])) throw new DOMException('Command context changed', 'AbortError');
         meshModifiers.update(); report(`${label} · Current geometry ready`); action();
-      }, controller.signal, required ?? (selectionBefore.length ? withDescendants(selectionBefore, objects) : objects.filter(mesh => mesh.visible)));
+        if (drawn) report(`${document.querySelector('#status')!.textContent} · ${drawn}`);
+      }, controller.signal, targets);
     } catch (error) { report(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
     finally { if (geometryCommand === controller) { geometryCommand = null; if (busyRevision === busyOwner) setSceneBusy(false); } }
   }
@@ -1036,6 +1081,8 @@ async function main() {
     geometryResources.sync(objects); projectSession?.scheduleRecovery(); invalidate();
   }
   function updateObjectCount() {
+    // (Every change of the scene's objects comes here: a Cage deleted, or made anew by Undo, Redo or an opened project.)
+    cagesChanged();
     outliner.sync(selected);
     document.querySelector<HTMLOutputElement>('#object-count')!.value = `${objects.length} object${objects.length === 1 ? '' : 's'}`;
     // (The board is one of the objects: deleted, its pictures go with it.)
@@ -2125,7 +2172,9 @@ async function main() {
 
 // The footer's line is cut short where it is too long for the window: the whole of it reads on hover.
 titledByText(document.querySelector<HTMLElement>('#status')!);
+// (Started or not, the page's own script is told, which hears files that fail only while the page starts:
+// src/index.html.in.)
 main().catch((error: unknown) => {
   console.error(error);
   document.querySelector('#status')!.textContent = `Unable to start: ${error instanceof Error ? error.message : String(error)}`;
-});
+}).finally(() => window.dispatchEvent(new Event('esper-started')));

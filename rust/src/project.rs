@@ -1178,6 +1178,8 @@ const KINDS: [&str; 22] = [
     "sdf-volume",
     "sdf-cage",
 ];
+/// A Cage's Detail levels (src/volume-quality.ts CAGE_DETAIL_LEVELS).
+const CAGE_DETAILS: [&str; 3] = ["balanced", "fine", "extra-fine"];
 const SHADING: [&str; 8] = [
     "white",
     "chrome",
@@ -1994,7 +1996,10 @@ impl<'j> Reader<'_, 'j> {
         }
 
         // cage: a Cage's model, the cage lab's (project/cage.rs), on a Cage
-        // alone; any other object has none to keep.
+        // alone; any other object has none to keep. cageDetail: its Detail,
+        // kept beside the model, not in it (src/volume-quality.ts
+        // CAGE_DETAIL_LEVELS), one of three; none is Balanced, the Detail of
+        // every Cage saved before Cages had one.
         let mut has_cage = false;
         if kind == "sdf-cage" {
             let model = row.get("cage", doc);
@@ -2002,6 +2007,12 @@ impl<'j> Reader<'_, 'j> {
                 out.key(&mut first, "cage");
                 cage::record(doc, model, out).or_else(|part| fail(&format!("cage {part}")))?;
                 has_cage = true;
+            }
+            let detail = row.get("cageDetail", doc);
+            if !detail.nullish() {
+                let detail = self.choice(detail, &CAGE_DETAILS, "cage detail")?;
+                out.key(&mut first, "cageDetail");
+                let _ = write!(out.0, "\"{detail}\"");
             }
         }
 

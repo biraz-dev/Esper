@@ -29,9 +29,10 @@ const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { loadCageModule } = await load('cage-module');
 const { cageForm } = await load('cage-forms');
-const { newCageMesh } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cageShown, startCageDrag, endCageDrag, cageDrawn } = await load('cage-volumes');
+const { newCageMesh, setCageDetail } = await load('cage-record');
+const { setCageGridMaker, clearCageGrids, cageShown, startCageDrag, endCageDrag, cageDrawn, cageDetailChanged } = await load('cage-volumes');
 const { cagesReadout } = await load('main-stats');
+const { createCageRequests } = await load('cage-requests');
 const { isCage } = await load('grid-shape');
 
 const material = new THREE.MeshMatcapMaterial();
@@ -373,6 +374,49 @@ test('the helper\'s memory is what its last grid said, and nothing once the help
   });
 });
 
+// A fresh helper put in the place of one grown past 256 MiB (cage-requests.ts CAGE_HELPER_FRESH_AFTER) holds none of
+// what the old one held: nothing is said of the helper's memory until the fresh one has made a grid, as after the
+// helper's trouble (the review of the joined branch, 21 December: Stats said "cage helper 320 MB" of the fresh helper
+// until its first grid came). Nor once a helper with nothing to make stops, and is put away. Seen failing before the
+// change: 320 MB said of the fresh helper, and 35 MB of the one that stopped. And on wrong cures, each failing here:
+// the figure forgotten as the helper grows past 256 MiB, before it is replaced (nothing said of the 320 MB it holds);
+// Stats told only as a fresh helper takes the old one's place, not as one is put away for its trouble (35 MB said of
+// the one that stopped). (A fresh helper said to hold 0 MB reads the same in Stats, which says nothing of a helper
+// holding nothing.)
+test('nothing is said of the helper\'s memory once it is put away, for a fresh one or with nothing to make, until another has made a grid', async () => {
+  clearCageGrids();
+  const started = [], waits = [];
+  const start = () => {
+    const helper = { sent: [], stopped: false, postMessage(message) { this.sent.push(message); }, terminate() { this.stopped = true; } };
+    started.push(helper); return helper;
+  };
+  // (A helper answers the grid it was given last, its two heaps then holding `memory` megabytes; the page's timer for
+  // the quiet moment runs when the test says.)
+  const answer = (helper, memory) => {
+    const request = helper.sent.at(-1);
+    helper.onmessage({ data: { id: request.id, type: 'built', built: { ...stubBuilt({ memory }), heap: (memory[0] + memory[1]) * MB } } });
+  };
+  const later = run => { const wait = { run, off: false }; waits.push(wait); return () => { wait.off = true; }; };
+  setCageGridMaker(createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' }, () => true, later));
+  const box = cage('box', 'Rounded box'), objects = [box];
+  const helper = () => cagesReadout(objects, [box]).split(' · ').find(part => part.startsWith('cage helper')) ?? 'nothing';
+  const wrong = [], expect = (step, wanted) => { if (helper() !== wanted) wrong.push(`${step}: ${helper()}`); };
+  try {
+    cageShown(box); answer(started[0], [300, 20]); await settled(); cageShown(box);
+    expect('its grid made', 'cage helper 320 MB');
+    // The quiet moment after the settle: the helper put away, and a fresh one started.
+    for (const wait of waits.splice(0)) if (!wait.off) wait.run();
+    assert.deepEqual([started.length, started[0].stopped], [2, true]);
+    expect('put away for a fresh one', 'nothing');
+    setCageDetail(box, 'fine'); cageShown(box); answer(started[1], [15, 20]); await settled(); cageShown(box);
+    expect('the fresh one\'s first grid made', 'cage helper 35 MB');
+    // The fresh helper stops with nothing to make: put away, and its memory with it.
+    started[1].onerror({ preventDefault() {}, message: 'The cage helper stopped.' });
+    expect('stopped with nothing to make', 'nothing');
+  } finally { setCageGridMaker(undefined); }
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
 test('a Cage made afresh by Undo keeps its figures; one whose form is still being made, or could not be made, says so', async () => {
   await withClock(async clock => {
     clearCageGrids();
@@ -403,14 +447,16 @@ test('a Cage made afresh by Undo keeps its figures; one whose form is still bein
 });
 
 // The figures a Cage keeps by its id are of the settled grid it showed last: said only while it still shows that grid
-// (its record's new one coming). Wrong cures caught: the kept figures said whenever the record's own grid has not come
-// (a Cage refused, or made afresh in a pose not yet made, takes no part, and the line looked healthy), or said
-// whenever the Cage's mesh showed that grid once (refused since); and never said (while the Cage shows it).
+// (its record's new one coming, or, made afresh, that grid standing in for its own). Wrong cures caught: the kept
+// figures said whenever the record's own grid has not come (a Cage refused, or made afresh in a pose not yet made with
+// nothing of its id's kept to stand in, takes no part, and the line looked healthy), or said whenever the Cage's mesh
+// showed that grid once (refused since); and never said (while the Cage shows it).
 test('a Cage whose new form could not be made says so, and one made afresh in a pose not yet made that it is being made', async () => {
   clearCageGrids();
-  let refusing = false, answering = true;
+  let refusing = false, answering = true, bytes = 64;
   setCageGridMaker({ build: () => !answering ? new Promise(() => {})
-    : refusing ? Promise.reject(new Error('The cage has reached its limit of 512 local contact widths.')) : stubBuilt() });
+    : refusing ? Promise.reject(new Error('The cage has reached its limit of 512 local contact widths.'))
+    : { ...stubBuilt(), grid: { byteLength: bytes } } });
   const box = cage('box', 'Rounded box');
   await shown(box);
   const shows = 'Rounded box · Detail Balanced · 1.2 million samples · the helper settled it in 120 ms · cage helper 96 MB';
@@ -423,12 +469,66 @@ test('a Cage whose new form could not be made says so, and one made afresh in a 
   refusing = false; answering = false; moved(box); await shown(box);
   assert.ok(cageShown(box), 'the Cage shows the grid it had');
   assert.equal(cagesReadout([box], []), shows, 'the figures of the grid it shows');
-  // Made afresh under the same id in that pose (a project opened again, say): it takes no part until its grid comes.
+  // Made afresh under the same id in that pose (a project opened again, say): until its grid comes it shows the grid a
+  // Cage of its id showed last, which is still kept, and the line that grid's figures. (So since Detail on a Cage,
+  // cage-volumes.ts standIn: before, it took no part, as below.)
   const again = newCageMesh(box.userData.cage, material, 'white');
   again.uuid = box.uuid; again.name = box.name;
   cageShown(again); await settled();
-  assert.equal(cageShown(again), undefined, 'the Cage made afresh takes part before its grid has come');
-  assert.equal(cagesReadout([again], []), 'Rounded box · Detail Balanced · its form is still being made · cage helper 96 MB');
+  assert.ok(cageShown(again), 'the Cage made afresh shows nothing, though the grid its id showed last is kept');
+  assert.equal(cagesReadout([again], []), shows, 'the figures of the grid standing in');
+  // That grid made way for (no Cage shows it, each showing its drag's preview, and another Cage's grid filling the 256
+  // MiB kept of those no Cage shows): one made afresh now takes no part until its own grid comes, and the line says so.
+  answering = true;
+  for (const mesh of [box, again]) { startCageDrag(mesh, .01); moved(mesh); cageShown(mesh); }
+  await settled();
+  bytes = 300 * MB; await shown(cage('curl', 'Curled tentacle'));
+  answering = false;
+  const afresh = newCageMesh(box.userData.cage, material, 'white');
+  afresh.uuid = box.uuid; afresh.name = box.name;
+  cageShown(afresh); await settled();
+  assert.equal(cageShown(afresh), undefined, 'the Cage made afresh takes part before its grid has come');
+  assert.equal(cagesReadout([afresh], []), 'Rounded box · Detail Balanced · its form is still being made · cage helper 96 MB');
+  for (const mesh of [box, again]) endCageDrag(mesh);
+});
+
+// The line's Detail is the level of the settled grid its figures are of: the level the Cage has, or, where that grid
+// was made at another, that one, with the level the Cage has beside it (a Cage built coarser for its limits, or one
+// whose level was just chosen, its new grid still coming). Seen failing before (every Cage said to be at Balanced).
+// Wrong cures caught: the level the Cage has named, whatever its grid's; the grid's level named alone; the figures kept
+// of the grid it shows named at the level the Cage has now, not at their own.
+test('the line names the Detail of the grid its figures are of, and the level chosen beside it where that differs', async () => {
+  clearCageGrids();
+  // A helper that builds at the level asked, or where that is past `finest`, at the finest under it (cage-build.ts);
+  // while `holding`, its grids come when the test lets them. Each level's grid is told apart by its samples and time.
+  let finest = 2, holding = false;
+  const waiting = [], sizes = new Map([[1, {}], [4 / 3, { dims: [133, 133, 160], ms: 300 }], [2, { dims: [200, 200, 240], ms: 960 }]]);
+  setCageGridMaker({ build: (model, pixel = 0, ask = { factor: 1 }) => {
+    const factor = Math.min(ask.factor, finest), made = { ...stubBuilt(sizes.get(factor)), factor };
+    return holding ? new Promise(resolve => waiting.push(() => resolve(made))) : Promise.resolve(made);
+  } });
+  const line = mesh => cagesReadout([mesh], []);
+  // At Fine, its grid made at Fine.
+  const box = cage('box', 'Rounded box');
+  setCageDetail(box, 'fine'); await shown(box);
+  assert.equal(line(box), 'Rounded box · Detail Fine · 2.8 million samples · the helper settled it in 300 ms · cage helper 96 MB');
+  // At Extra fine, past the limits: made at Fine.
+  finest = 4 / 3;
+  const curl = cage('curl', 'Curled tentacle');
+  setCageDetail(curl, 'extra-fine'); await shown(curl);
+  assert.equal(line(curl), 'Curled tentacle · Detail Fine (Extra fine chosen) · 2.8 million samples · the helper settled it in 300 ms · cage helper 96 MB');
+  // Extra fine chosen in the Inspector for the box: while its grid comes, the box shows its grid at Fine, and the line
+  // that grid's figures; then Extra fine's.
+  finest = 2; holding = true;
+  setCageDetail(box, 'extra-fine'); cageDetailChanged(box, 'fine'); await shown(box);
+  assert.equal(line(box), 'Rounded box · Detail Fine (Extra fine chosen) · 2.8 million samples · the helper settled it in 300 ms · cage helper 96 MB');
+  holding = false; waiting.shift()(); await shown(box);
+  assert.equal(line(box), 'Rounded box · Detail Extra fine · 9.6 million samples · the helper settled it in 960 ms · cage helper 96 MB');
+  // Its form still being made: the level it has.
+  holding = true;
+  const horns = cage('horns', 'Twin horns');
+  setCageDetail(horns, 'extra-fine'); await shown(horns);
+  assert.equal(line(horns), 'Twin horns · Detail Extra fine · its form is still being made · cage helper 96 MB');
 });
 
 // The frame loop's word to cage-volumes (src/main.ts, after the GPU display has drawn a frame), cut out and run: what

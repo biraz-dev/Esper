@@ -21,7 +21,6 @@ const ALLOWED = [
   ['src/main-files.ts', "mesh.userData.kind = 'sdf-volume';", 'To SDF turns a mesh into a converted mesh'],
   ['src/volume-conversion.ts', "candidate.userData.kind = 'sdf-volume';", 'To SDF turns a mesh into a converted mesh'],
   ['src/main-bake.ts', "mesh.userData.kind = 'sdf-volume';", 'Bake SDF makes a converted mesh of the form'],
-  ['src/main-bake.ts', "for (const mesh of sources) if (mesh.userData.kind === 'sdf-volume')", "a bake keeps the finest Detail of the converted meshes in it, a setting of a converted mesh's own"],
   ['src/main-bake.ts', "listed(subject.sources.filter(mesh => mesh.userData.kind === 'sdf-volume'))", 'names the converted meshes whose Detail could be lowered'],
   ['src/main-bake.ts', "lone.userData.kind === 'sdf-volume'", 'a lone converted mesh needs no bake, its Wall and Detail being live; a lone Cage still bakes into one'],
   ['src/main-bake.ts', "standIn.userData = { kind: 'sdf-volume'", 'a stand-in for the converted mesh Bake SDF makes, to judge where its Slice mark keeps it apart'],
