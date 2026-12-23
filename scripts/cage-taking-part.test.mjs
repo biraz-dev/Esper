@@ -35,6 +35,7 @@ const { sdfAddingSolids } = await load('sdf-scope');
 const { withDescendants } = await load('hierarchy');
 const { isLocator } = await load('locator');
 const { isModifier } = await load('modifier-objects');
+const { bendsOf, keepingBends, changedBendsLine } = await load('sdf-deformation');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 
 /** The cage helper: never answering (each Cage's form still being made), or making them. */
@@ -628,7 +629,9 @@ function shelled(objects, selected = []) {
   const scope = { isInteracting: () => false, getSelected: () => selected, objects, shellForm: exportSelection.shellForm, isModifier, isLocator, withDescendants,
     sdfAddingSolids, isSDF, normalizeSDF, isObjectHidden: visibility.isObjectHidden, formlessSaid: visibility.formlessSaid, beginEdit() {},
     groupUnder: roots => { grouped = roots; return { userData: {} }; }, normalizeShellSDF: () => ({ operation: 'shell', wall: 2 }), defaultShellWall: () => 2,
-    shellShapeBounds: () => null, modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {} };
+    shellShapeBounds: () => null, modifiers: { update() {} }, selection: { select() {} }, updateObjectCount() {}, commitEdit() {},
+    // (What Shell keeps of a Field or Lattice beside what it hollows: sdf-deformation.ts keepingBends.)
+    bendsOf, keepingBends, changedBendsLine, keysFor: () => [] };
   const done = new Function(...Object.keys(scope), `${shellJS}\nreturn shellSelection;`)(...Object.values(scope))();
   return done.group ? grouped.map(object => object.name).join(', ') : done.refused;
 }

@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { scenePage, shape, holder, field, holderOf, sceneList, deformers, parentOf, formAt, spread, differing } from './group-kit.mjs';
+
+// Shell, and Create's Lattice, Symmetry, Radial and Scatter over a selection, put it under something new (a Shell
+// hollows, a Symmetry mirrors), and Bake SDF stows what it stands in for in a hidden group. A Field or Lattice beside
+// the selection goes in with it only when all it bends goes in, so that nothing not selected is hollowed or mirrored;
+// otherwise it stays, and the footer names the shape that lost its bend. A Field or Lattice made over shapes in
+// different groups would bend none of them: it is refused, and the footer says why.
+const ball = (parent = null) => shape('Ball', { position: [-.5, 0, 0], parent });
+const cube = (parent = null) => shape('Cube', { kind: 'cube', position: [.8, 0, 0], parent, sdf: { width: .8, height: .8, depth: .8 } });
+const lost = 'Ball is no longer bent by Field 1 · Ctrl+Z puts it back';
+
+for (const [command, run, under] of [['Shell', page => page.shell(), 'Shell'], ['Symmetry', page => page.add('symmetry'), 'Symmetry 1']]) {
+  test(`${command} over a shape: a Field beside it that bends it alone goes in with it; one that bends another shape too stays, and the footer says so`, () => {
+    let b = ball(), c = cube(), bend = field('Field 1', [b]), objects = [b, c, bend], page = scenePage(objects);
+    page.select([b]); run(page);
+    assert.deepEqual([b, bend, c].map(object => holderOf(object, objects)), [under, under, 'the scene']);
+    assert.deepEqual(deformers(b, objects).map(object => object.name), ['Field 1']);
+    assert.doesNotMatch(page.reports.at(-1), /no longer bent/);
+    b = ball(); c = cube(); bend = field('Field 1', [b, c]); objects = [b, c, bend]; page = scenePage(objects);
+    page.select([b]); run(page);
+    assert.deepEqual([b, bend, c].map(object => holderOf(object, objects)), [under, 'the scene', 'the scene'], 'nothing not selected goes under it');
+    assert.ok(page.reports.at(-1).startsWith(`${command} · ${lost} · `), page.reports.at(-1));
+  });
+}
+
+test('A Lattice over two shapes: a Field beside them that bends them both goes into the Lattice group with them', () => {
+  const b = ball(), c = cube(), bend = field('Field 1', [b, c]), objects = [b, c, bend], page = scenePage(objects);
+  page.select([b, c]); page.add('lattice');
+  assert.deepEqual([b, c, bend].map(object => holderOf(object, objects)), ['Lattice group', 'Lattice group', 'Lattice group']);
+  assert.deepEqual(deformers(b, objects).map(object => object.name), ['Field 1', 'Lattice 1']);
+});
+
+test('A Field or Lattice over shapes in different groups is refused: it would bend none of them', () => {
+  for (const kind of ['field', 'lattice']) {
+    const set = holder('Set'), b = ball(set), c = cube(), objects = [set, b, c], page = scenePage(objects);
+    page.select([b, c]); page.add(kind);
+    assert.equal(page.reports.at(-1), `A ${kind === 'field' ? 'Field' : 'Lattice'} bends shapes side by side: select shapes in one group, or group them first`);
+    assert.equal(objects.length, 3, `${kind}: nothing made`);
+  }
+});
+
+test('Bake SDF hides what it stands in for in a group of its own: a Field beside it that bends nothing else goes in too; one that bends what stays, stays, and says so', () => {
+  let b = ball(), c = cube(), bend = field('Field 1', [b]), objects = [b, c, bend], page = scenePage(objects);
+  page.stow([b], 'Ball');
+  assert.deepEqual([b, bend, c].map(object => holderOf(object, objects)), ['Ball · originals', 'Ball · originals', 'the scene']);
+  assert.deepEqual(deformers(b, objects).map(object => object.name), ['Field 1'], 'shown again, it is bent as it was');
+  assert.equal(page.stowSaid(), '');
+  b = ball(); c = cube(); bend = field('Field 1', [b, c]); objects = [b, c, bend]; page = scenePage(objects);
+  page.stow([b], 'Ball');
+  assert.deepEqual([b, bend, c].map(object => holderOf(object, objects)), ['Ball · originals', 'the scene', 'the scene']);
+  assert.equal(page.stowSaid(), lost);
+});
+
+// What stands beneath a Field or Lattice goes wherever that one goes. So one that bends the selection alone, and holds
+// a shape that was not selected, took that shape with it: into the Shell (hollowed), under the Symmetry or Radial
+// (repeated), among the Scatter's own, into the Lattice group (bent by the Lattice), into Bake SDF's hidden group (gone
+// from view), or with G across groups out of its own group (and out of that group's Shell). Now such a Field or Lattice
+// stays where it is, with what it holds, and the footer names the shape that lost its bend. Where all it holds was
+// selected too, it comes as before; and G where the selection stands, whose plain new group changes nothing for what
+// it holds, takes it along as before.
+// Wrong cures these catch, each tried: one that holds anything at all stays, selected or not (a bend is lost that
+// could be kept); only a shape straight beneath it counts (one in a group beneath it is taken); it stays for G where
+// the selection stands too (a bend lost for nothing).
+const above = (object, objects) => { const chain = []; for (let at = parentOf(object, objects); at; at = parentOf(at, objects)) chain.push(at.name); return [...chain, 'the scene'].join(' < '); };
+const samples = spread(3000);
+const dome = (parent = null) => shape('Dome', { position: [-.5, .9, 0], parent, sdf: { radius: .4 } });
+const wraps = [
+  ['Shell', page => page.shell(), 'Shell'],
+  ['Symmetry', page => page.add('symmetry'), 'Symmetry 1'],
+  ['Radial', page => page.add('radial'), 'Radial 1'],
+  ['Scatter', page => page.add('scatter'), 'Scatter 1'],
+  ['A Lattice over two shapes', page => page.add('lattice'), 'Lattice group'],
+  ['Bake SDF', (page, chosen) => page.stow(chosen, 'Form'), 'Form · originals'],
+  ['G across groups', page => page.group(), 'Group'],
+];
+for (const [command, run, wrapper] of wraps) for (const inGroup of [false, true]) {
+  test(`${command}: a Field that bends the selection alone and holds a shape that was not selected${inGroup ? ', in a group of its own,' : ''} stays where it is, and the footer names the lost bend`, () => {
+    // (G across groups: the ball, its Field and what that holds stand in a Shell group, the dome at the top.)
+    const pot = command === 'G across groups' ? holder('Pot', { sdf: { blend: 0, operation: 'shell', wall: .1 } }) : null;
+    const b = ball(pot), d = dome(), bend = field('Field 1', pot ? [b] : [b, d], { parent: pot }), inner = inGroup ? holder('Inner', { parent: bend }) : null, c = cube(inner ?? bend);
+    const objects = [...pot ? [pot] : [], b, d, bend, ...inner ? [inner] : [], c], page = scenePage(objects);
+    const alone = () => formAt(objects, samples, { leftOut: objects.filter(object => object !== c) }), was = above(c, objects), before = alone();
+    page.select([b, d]); run(page, [b, d]);
+    assert.deepEqual([b, d].map(object => holderOf(object, objects)), [wrapper, wrapper], 'the selection goes as asked');
+    assert.equal(above(c, objects), was, 'the cube, not selected, stands where it stood');
+    assert.equal(differing(before, alone()), 0, 'samples of the cube alone that changed');
+    const said = command === 'Bake SDF' ? page.stowSaid() : page.reports.at(-1);
+    assert.ok(said.includes(`${pot ? 'Ball is' : 'Ball and Dome are'} no longer bent by Field 1 · Ctrl+Z puts ${pot ? 'it' : 'them'} back`), said);
+  });
+}
+
+test('Shell and Symmetry: a Field that bends the selection alone comes in where all it holds was selected too, and nothing loses its bend', () => {
+  for (const [command, run, wrapper] of wraps.slice(0, 2)) {
+    const b = ball(), bend = field('Field 1', [b]), c = cube(bend), objects = [b, bend, c], page = scenePage(objects);
+    page.select([b, c]); run(page);
+    assert.deepEqual([holderOf(b, objects), holderOf(bend, objects), above(c, objects).split(' < ').at(-2)], [wrapper, wrapper, wrapper], command);
+    assert.deepEqual(deformers(b, objects).map(object => object.name), ['Field 1'], command);
+    assert.doesNotMatch(page.reports.at(-1), /no longer bent/, command);
+  }
+});
+
+test('G where the selection stands: a Field that bends it and holds a shape that was not selected comes into the plain new group with what it holds, and the form is the same', () => {
+  const b = ball(), bend = field('Field 1', [b]), c = cube(bend), objects = [b, bend, c], before = formAt(objects, samples), page = scenePage(objects);
+  page.select([b]); page.group();
+  assert.deepEqual([holderOf(b, objects), holderOf(bend, objects), above(c, objects)], ['Group', 'Group', 'Field 1 < Group < the scene']);
+  assert.equal(differing(before, formAt(objects, samples)), 0, 'samples of the form that changed');
+  assert.equal(page.reports.at(-1), 'Group · Group holds the selection · Also in it, so that nothing loses its bend: Field 1 · Alt+G ungroups it');
+});
+
+// The status bar is one line, cut short where the window ends: about 200 letters show in a window 1,280 px wide and 215
+// in one 1,366 px wide (measured in the page). The words for a bend lost or gained stood after each command's standing
+// words, 176 letters of them after Create > Lattice, and so were the words that were cut: "… · Escape returns to the
+// lattice · SDF Sphere 1 is no lo". Now they stand right after the command's name, before its standing words, as Bake
+// SDF's line says them first.
+// Wrong cures these catch, each tried: the words put first after Create > Lattice alone, where it was seen (the other
+// four fail); the words put after the first of a line's standing parts (all five fail).
+test('Shell and Create say a bend lost or gained right after their name, before their standing words: within the first 100 letters, where no window cuts them', () => {
+  for (const [command, run] of wraps.slice(0, 5)) {
+    // The line with nothing to say of a bend, then the same command with a Field beside the selection that bends another shape too.
+    const said = withField => {
+      const b = ball(), d = dome(), c = cube(), objects = [b, d, c, ...withField ? [field('Field 1', [b, c])] : []], page = scenePage(objects);
+      page.select([b, d]); run(page);
+      return page.reports.at(-1);
+    };
+    const plain = said(false), name = plain.slice(0, plain.indexOf(' · ')), line = said(true);
+    assert.doesNotMatch(plain, /bent by/, command);
+    assert.equal(line, `${name} · ${lost} · ${plain.slice(name.length + ' · '.length)}`, command);
+    assert.ok(line.indexOf(lost) + lost.length <= 100, `${command}: the words end at letter ${line.indexOf(lost) + lost.length}`);
+  }
+});

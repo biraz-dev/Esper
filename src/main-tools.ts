@@ -34,7 +34,7 @@ import { createPivotEditor } from './pivot-editor';
 import { upgradeNumberInputs } from './number-input';
 import { normalizeScatter } from './scatter';
 import { patchField } from './field';
-import { bendTargets } from './sdf-deformation';
+import { bendTargets, keepingBends, names } from './sdf-deformation';
 import { defaultShellWall } from './export-selection';
 import { isSDF, type SDFWasm, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF } from './sdf';
 import { normalizeVolumeSettings, volumeAllowanceMB } from './volume-types';
@@ -323,46 +323,26 @@ export function createMainTools(deps: ToolsDeps) {
       // it is that would bring in what works on all about it, so that in the
       // new group it would work on less: a cutter (a shape or a group set to
       // Subtract or Intersect), a Scatter or a curve working on what holds
-      // it, an instance with no source picked (or one that another brought
-      // in with it would bring in). What it bends here loses that bend, and
-      // the footer says so.
+      // it, an instance with no source picked, the shape such an instance
+      // copies from beside it, a piece of a Scatter (or one that another
+      // brought in with it would bring in). So does one that would bring in
+      // a piece of an earlier Slice without its other side: the new group holds
+      // the cutter, so there the piece would blend with its other side (sdf-scope.ts).
+      // What it bends here loses that bend, and the footer says so.
+      // (sdf-deformation.ts keepingBends: G does the same.)
       const above = (mesh: THREE.Mesh) => { const chain: THREE.Mesh[] = []; for (let at = parentOf(mesh, objects); at && !chain.includes(at); at = parentOf(at, objects)) chain.push(at); return chain; };
       const level = roots.length > 1 ? above(roots[0]).find(at => roots.every(mesh => above(mesh).includes(at))) ?? null : null;
       const whole = (mesh: ModelMesh) => { let at = mesh; for (let up = parentOf(at, objects); up && up !== level; up = parentOf(at, objects)) at = up; return at; };
-      const members = roots.length > 1 ? [...new Set(roots.map(whole))] : roots;
-      const tied = (mesh: THREE.Mesh) => ['subtract', 'intersect'].includes(mesh.userData.sdf?.operation) || ['curve', 'circle'].includes(mesh.userData.kind)
-        || mesh.userData.kind === 'scatter' && typeof mesh.userData.scatter?.targetId !== 'string'
-        || mesh.userData.kind === 'instance' && typeof mesh.userData.instanceSourceId !== 'string';
-      const benders = roots.length > 1 ? objects.filter(bend => parentOf(bend, objects) === level && ['field', 'lattice'].includes(bend.userData.kind as string)
-        && !(level && bendTargets(bend, objects).includes(level))) : [];
-      // What comes with one: what it bends that is not in yet, every other
-      // one that bends that (so that nothing it brings in loses a bend), what
-      // that one bends, and so on.
-      const along = (bend: ModelMesh) => {
-        const coming = [bend];
-        for (let index = 0; index < coming.length; index++) {
-          const at = coming[index], more = benders.includes(at) ? bendTargets(at, objects) as ModelMesh[] : benders.filter(other => bendTargets(other, objects).includes(at));
-          coming.push(...more.filter(object => !members.includes(object) && !coming.includes(object)));
-        }
-        return coming;
-      };
-      for (let grew = benders.length > 0; grew;) {
-        grew = false;
-        for (const bend of benders) {
-          if (members.includes(bend) || !bendTargets(bend, objects).some(target => members.includes(target as ModelMesh))) continue;
-          const coming = along(bend);
-          if (coming.some(tied)) continue;
-          members.push(...coming); grew = true;
-        }
-      }
+      const kept = roots.length > 1 ? keepingBends([...new Set(roots.map(whole))], objects, true, true) : null;
+      const members = kept?.moving ?? roots;
       const shared = members.every(mesh => parentOf(mesh, objects) === parentOf(members[0], objects)) ? parentOf(members[0], objects) : null;
       const reuse = roots.length > 1 && !!shared && isLocator(shared)
         && withDescendants([shared], objects).every(mesh => !lineCutModels().includes(mesh) || affected.includes(mesh) || !reached(mesh));
       // (Where the cutter goes into the group they share, nothing moves.)
-      const unbent = reuse ? [] : benders.filter(bend => !members.includes(bend))
-        .map(bend => ({ bend, lost: bendTargets(bend, objects).filter(target => members.includes(target as ModelMesh)) })).filter(({ lost }) => lost.length);
-      const bendsLost = unbent.length ? ` · ${unbent.map(({ bend, lost }) => `${lost.map(mesh => mesh.name).join(', ')} ${lost.length > 1 ? 'are' : 'is'} no longer bent by ${bend.name}`).join(' · ')}`
-        + ` · ${keysFor('undo')[0] ?? 'Undo'} puts ${unbent.length > 1 || unbent[0].lost.length > 1 ? 'them' : 'it'} back` : '';
+      const unbent = reuse || !kept ? [] : kept.left;
+      // (Said right after the tool's name, before its standing words: the status bar cuts a long line short.)
+      const bendsLost = unbent.length ? `${unbent.map(({ bend, lost }) => `${names(lost)} ${lost.length > 1 ? 'are' : 'is'} no longer bent by ${bend.name}`).join(' · ')}`
+        + ` · ${keysFor('undo')[0] ?? 'Undo'} puts ${unbent.length > 1 || unbent[0].lost.length > 1 ? 'them' : 'it'} back · ` : '';
       // A cut the selection limits must not cut a shape not selected that
       // comes in with a group taken whole (`seen`). Nor may any cut reach a
       // shape that is not on show (hidden, or isolated out of view) where its
@@ -529,12 +509,12 @@ export function createMainTools(deps: ToolsDeps) {
         piece.name = named(`${parent.name} · ${cut.shape === 'line' ? 'other side' : 'inside'}`); twin.name = named(`${mesh.name} · keeps`);
         selection.select(piece); updateObjectCount();
         modifiers.update(); commitEdit();
-        report(`Slice · ${parent.name} is two pieces now: ${piece.name} is selected, W moves it away · Each keeps its own cutter (Scene list) · Undo joins them again${bendsLost}`);
+        report(`Slice · ${bendsLost}${parent.name} is two pieces now: ${piece.name} is selected, W moves it away · Each keeps its own cutter (Scene list) · Undo joins them again`);
         again(); return;
       }
       selection.select(keepSelected.length ? keepSelected : target); updateObjectCount();
       modifiers.update(); commitEdit();
-      report(`${name} · Cutter added ${roots.length === 1 ? `beneath ${parent.name}` : reuse ? `to ${parent.name}, with the cut solids` : `to ${parent.name}, a new group holding the cut solids`} · It cuts only there · Select it in the Scene list to move it; its eye turns the cut off${bendsLost}`);
+      report(`${name} · ${bendsLost}Cutter added ${roots.length === 1 ? `beneath ${parent.name}` : reuse ? `to ${parent.name}, with the cut solids` : `to ${parent.name}, a new group holding the cut solids`} · It cuts only there · Select it in the Scene list to move it; its eye turns the cut off`);
       again();
     },
   }));

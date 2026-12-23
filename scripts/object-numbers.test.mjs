@@ -10,7 +10,7 @@ import { objectNumbers } from './object-numbers.mjs';
 // second such copy looked for a free name for ever (scripts/cage-release-rules.test.mjs shows it through the slice kit).
 // Wrong cure this catches: a Cage added by hand to one test page's own list, the others left without it.
 const { GRID_SHAPE_KINDS } = await load('grid-shape');
-const PAGES = ['slice-kit.mjs', 'bake-kit.mjs', 'copy-order.test.mjs', 'copy-deformer-order.test.mjs'];
+const PAGES = ['slice-kit.mjs', 'bake-kit.mjs', 'copy-order.test.mjs', 'copy-deformer-order.test.mjs', 'group-kit.mjs'];
 
 test('the count the test pages use is the page\'s own: every kind it numbers, a Cage among them, each at nought', () => {
   const counted = objectNumbers(), kinds = Object.keys(counted);

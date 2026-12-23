@@ -75,7 +75,8 @@ import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
 import { watchShaderErrors } from './shader-errors';
 import { createGPUTimer } from './gpu-timer';
-import { deformers } from './sdf-deformation';
+import { bendsOf, changedBendsLine, deformers, reaimAtRemoved } from './sdf-deformation';
+import { keysFor } from './hotkeys';
 import { createSDFWorker } from './sdf-worker-client';
 import { defaultVolumeSettings } from './volume-types';
 import { softenedSaid, thinShapeSaid } from './thin-shape';
@@ -987,32 +988,38 @@ async function main() {
     commitEdit();
   }, renderer.domElement, changeParent, () => isInteracting() || placementActive(), (object, target, before) => {
     if (isInteracting()) return;
+    // (A move that takes a shape away from a Field or Lattice, or to one, says so.)
+    const bent = bendsOf(objects);
     history?.begin();
     const moved = reorderObject(object, target, before, objects);
     commitEdit();
     outliner.sync(selected);
     // A drop where the row already is moves nothing (the Scene list offers no
     // drop into a row's own branch: outliner.ts updateDrop).
-    document.querySelector('#status')!.textContent = !moved
+    const bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
+    document.querySelector('#status')!.textContent = (!moved
       ? `Nothing moved: ${object.name} is already ${target ? `just ${before ? 'before' : 'after'} ${target.name}` : 'last at the scene root'}`
       : target
         ? `Moved ${object.name} ${before ? 'before' : 'after'} ${target.name}`
-        : `Moved ${object.name} to scene root`;
+        : `Moved ${object.name} to scene root`) + (bends ? ` · ${bends}` : '');
   }, { onToggleVisibility: mesh => changeVisibility(() => mesh.visible ? setObjectsHidden([mesh], true) : showObjects([mesh], objects)),
     isVisible: mesh => mesh.visible });
   rowsEdited = () => outliner.refresh();
 
   function changeParent(children: THREE.Mesh[], parent: THREE.Mesh | null) {
     if (isInteracting()) return;
+    // (A move that takes a shape away from a Field or Lattice, or to one, says so.)
+    const bent = bendsOf(objects);
     history?.begin();
     const changed = reparent(children, parent, objects);
     modifiers.update();
     commitEdit();
     if (changed) {
       outliner.sync(selected);
-      document.querySelector('#status')!.textContent = parent
+      const bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
+      document.querySelector('#status')!.textContent = (parent
         ? `Parent: ${parent.name} · ${children.length} object(s) parented`
-        : 'Selection moved to scene root';
+        : 'Selection moved to scene root') + (bends ? ` · ${bends}` : '');
     } else {
       // reparent() refuses a loop, and changes nothing for objects already
       // where they would go: say which.
@@ -1237,6 +1244,8 @@ async function main() {
     return copies;
   }
   function removeObjects(removed: ModelMesh[]) {
+    // What bent a group that goes now bends what it held (Ungroup, Delete).
+    reaimAtRemoved(removed, objects);
     for (const mesh of objects) if (!removed.includes(mesh)) {
       let parent = parentOf(mesh, objects);
       while (parent && removed.includes(parent)) parent = parentOf(parent, objects);
