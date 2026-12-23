@@ -17,16 +17,34 @@ import { helperRunner } from './export-page-kit.mjs';
 // the display is meshing (the progressive display's own wait: it meshes the grid the Cage shows, which is the older
 // one); refusing while a Cage's newest form is to come (the helper's trouble then refuses a Cage drawn plainly on the
 // screen, where the export takes it as drawn: the lead's pick 6).
+//
+// And where a target is a linked copy of such a Cage (an instance: it shows the Cage's form), the Cage is waited for
+// too: the copy was put down by the form the Cage showed before, and stood 9.2 mm below the workplane once the grid came,
+// with nothing said (the fifth round's check, 22 December). So are a copy of that copy, and a copy whose Cage is hidden:
+// the copy shows it all the same. What must not start happening is held too: a moved Cage that the command does not
+// read brings no wait (one that is no target, with a copy of it on show; a hidden one; the one a hidden copy shows), and
+// the wait asks for no grid of a hidden one. Escape during the wait says "Drop to Floor cancelled · nothing changed", as
+// Bake SDF says its own (it said "Drop to Floor: Stopped while the Cages' forms were being made", of one Cage too).
+//
+// Seen failing before that change: each of the three copies moved at once, with no wait, and stood off the workplane
+// once the grid had come; the two cases of what must not happen passed before it and pass after. Wrong cures, each run
+// and failing here: every Cage on show waited for, whatever the command reads; hidden rows waited for (all of them, the
+// Cages alone, or the copies alone); every copy in the scene followed, or every copy on show, not those among the
+// targets; a copy's Cage waited for only while the Cage itself is on show; a copy of a copy not followed; a stopped wait
+// not told from one that ended (the command goes on to the display's own stop, and says that); the stop said, and the
+// command carried on.
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
+const { isCage } = await load('grid-shape');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, cageOwnGrid } = await load('cage-volumes');
-const { cagesBeforeCommand, isObjectVisible } = await load('object-visibility');
+const { cagesBeforeCommand, isObjectVisible, applyObjectVisibility } = await load('object-visibility');
 const { createProgressiveSDF } = await load('progressive-sdf');
 const { createModifiers } = await load('modifiers');
 const { dropToFloor, notDropped } = await load('floor');
+const { alignObjects } = await load('alignment');
 const { parentOf, withDescendants } = await load('hierarchy');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(resolve => setImmediate(resolve)); };
@@ -36,10 +54,16 @@ const adapterJS = js(mainSource.slice(mainSource.indexOf('  async function withC
 const arrangeSource = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
 const floorJS = js(arrangeSource.slice(arrangeSource.indexOf('  floorButton.onclick ='), arrangeSource.indexOf('\n  return {', arrangeSource.indexOf('  floorButton.onclick ='))));
 
-/** Cage 1, the Rounded box, at the middle, Blend 0. */
-function cage() {
+/** A Cage named `name`, the Rounded box, at x `at` (millimetres), Blend 0. */
+function cage(name = 'Cage 1', at = 0) {
   const mesh = newCageMesh(structuredClone(cageForm('box')), new THREE.MeshMatcapMaterial(), 'white');
-  mesh.userData.parentId = null; mesh.userData.sdf.blend = 0; mesh.name = 'Cage 1'; mesh.updateMatrixWorld();
+  mesh.userData.parentId = null; mesh.userData.sdf.blend = 0; mesh.name = name; mesh.position.x = at; mesh.updateMatrixWorld();
+  return mesh;
+}
+/** A linked copy of `source` (an instance, its source picked) named `name`, at x `at`. */
+function copyOf(source, name, at) {
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshMatcapMaterial());
+  mesh.name = name; mesh.userData = { kind: 'instance', parentId: null, instanceSourceId: source.uuid }; mesh.position.x = at; mesh.updateMatrixWorld();
   return mesh;
 }
 /** `mesh`'s lower points moved 10 mm down, as a drag leaves its record. */
@@ -48,62 +72,98 @@ const lowered = mesh => {
   mesh.userData.cage = { ...record, verts: record.verts.map(point => point[1] < 0 ? [point[0], point[1] - .4, point[2]] : point), freeform: true };
 };
 /** The cage helper making grids, its settled ones held until `open()`; in `trouble`, failing every grid as the helper's
- * trouble. */
+ * trouble. `asked`: how many grids it was asked for. */
 function gated() {
   let open; const gate = new Promise(resolve => { open = resolve; });
-  const helper = { trouble: false, open: () => open() };
-  helper.maker = { build: (model, pixel = 0, ask) => helper.trouble ? Promise.reject(cageHelperTrouble('The cage helper stopped.'))
-    : pixel > 0 ? builder.build(model, pixel, ask) : gate.then(() => builder.build(model, pixel, ask)) };
+  const helper = { trouble: false, asked: 0, open: () => open() };
+  helper.maker = { build: (model, pixel = 0, ask) => {
+    helper.asked++;
+    return helper.trouble ? Promise.reject(cageHelperTrouble('The cage helper stopped.'))
+      : pixel > 0 ? builder.build(model, pixel, ask) : gate.then(() => builder.build(model, pixel, ask));
+  } };
   return helper;
 }
 /** The lowest point of `mesh`'s own grid's surface, in the world, in millimetres. */
 const lowest = mesh => cageOwnGrid(mesh).bounds[1] + mesh.position.y;
+/** Whether `work` ends within `ms`: 'ended', or 'still waiting', so that a wait nothing stops fails with words (awaited,
+ * it would hang the suite). */
+const ends = (work, ms = 20_000) => {
+  let timer;
+  return Promise.race([work.then(() => 'ended'), new Promise(resolve => { timer = setTimeout(() => resolve('still waiting'), ms); })]).finally(() => clearTimeout(timer));
+};
 
-/** Cage 1 at the middle, its grid made, shown and meshed by the display; then Drop to Floor pressed with it selected, as
- * the page runs it, the cage helper `helper`'s from the press: what it said (`lines`), Escape (`escape`), its end. */
-async function dropped(helper, before = () => {}) {
+/** The page beside `objects`: their Cages' grids made and shown, the scene meshed by the display, then the cage helper
+ * `helper`'s and `before()` run (a move, as a drag leaves it). Then a command, as the page runs it: Drop to Floor pressed
+ * with `selected`; or, with `align` given, Align of those targets through main.ts withCurrentGeometry as main-tools.ts
+ * runs it (its targets are the selection as it stands, hidden rows too). What it said (`lines`, `status`), Escape
+ * (`escape`), its end (`done`), `shows(mesh)`: the lowest point of what `mesh` shows once every grid has come and the
+ * display has meshed anew, in millimetres above the workplane; and `close()`, the display put away. */
+async function pressed(helper, objects, selected, before = () => {}, align) {
   clearCageGrids(); setCageGridMaker(builder);
-  const one = cage(), objects = [one];
-  await cagesSettled(objects); cageShown(one);
+  const cages = objects.filter(isCage);
+  applyObjectVisibility(objects);
+  await cagesSettled(cages); cages.forEach(cageShown);
   const display = createProgressiveSDF({}, objects, () => {}, helperRunner, () => {}), meshes = createModifiers(objects, () => {}, display.geometry, display.sharedEvaluation);
   display.update(false); await display.whenIdle(); meshes.update();
   setCageGridMaker(helper.maker);
-  await before(one);
-  const lines = [], status = { textContent: '' }, selected = [one], floorButton = {};
+  try { await before(); } catch (error) { display.dispose(); throw error; }
+  const lines = [], status = { textContent: '' }, floorButton = {};
   const report = line => { status.textContent = line; lines.push(line); };
   const workplane = { position: new THREE.Vector3(), orientation: new THREE.Quaternion() };
   const page = new Function('sdf', 'selected', 'workplane', 'meshModifiers', 'report', 'setSceneBusy', 'objects', 'withDescendants', 'cagesBeforeCommand', 'document',
     `let geometryCommand = null, sceneBusy = false, busyRevision = 0; ${adapterJS}; return { withCurrentGeometry, stop: () => geometryCommand?.abort() };`)(
     display, selected, workplane, meshes, report, () => {}, objects, withDescendants, cagesBeforeCommand, { querySelector: () => status });
   let pending;
-  const dependencies = { floorButton, withCurrentGeometry: (...asked) => pending = page.withCurrentGeometry(...asked), isInteracting: () => false, objects,
-    getSelected: () => selected, parentOf, beginEdit() {}, dropToFloor, notDropped, workplane, commitEdit() {}, tools: { sync() {} }, syncPalette() {},
-    selection: { invalidateSurfaceHover() {} }, alignWorkplaneGrid() {}, setGrid() {}, status, withDescendants, isObjectVisible,
-    getPolygonEditor: () => null, getCurveEditor: () => null, getLatticeHandles: () => null, getPivotEditor: () => null };
-  new Function(...Object.keys(dependencies), floorJS)(...Object.values(dependencies));
-  floorButton.onclick();
-  return { one, lines, status, escape: page.stop, done: pending.finally(() => display.dispose()) };
+  if (align) {
+    // (alignment-controls.ts's own action, and main-tools.ts's call.)
+    pending = page.withCurrentGeometry('Align', () => {
+      const moved = alignObjects(selected, objects, 'y', 'min');
+      report(moved ? 'Aligned Y minimum bounds.' : 'The selection is already aligned.');
+    }, selected);
+  } else {
+    const dependencies = { floorButton, withCurrentGeometry: (...asked) => pending = page.withCurrentGeometry(...asked), isInteracting: () => false, objects,
+      getSelected: () => selected, parentOf, beginEdit() {}, dropToFloor, notDropped, workplane, commitEdit() {}, tools: { sync() {} }, syncPalette() {},
+      selection: { invalidateSurfaceHover() {} }, alignWorkplaneGrid() {}, setGrid() {}, status, withDescendants, isObjectVisible,
+      getPolygonEditor: () => null, getCurveEditor: () => null, getLatticeHandles: () => null, getPivotEditor: () => null };
+    new Function(...Object.keys(dependencies), floorJS)(...Object.values(dependencies));
+    floorButton.onclick();
+  }
+  const shows = async mesh => {
+    await cagesSettled(cages); cages.forEach(cageShown);
+    display.update(false); await display.whenIdle(); meshes.update();
+    const at = mesh.geometry.getAttribute('position'), point = new THREE.Vector3();
+    mesh.updateMatrixWorld(true);
+    let low = Infinity;
+    for (let i = 0; i < (at?.count ?? 0); i++) low = Math.min(low, point.fromBufferAttribute(at, i).applyMatrix4(mesh.matrixWorld).y);
+    return low;
+  };
+  return { lines, status, escape: page.stop, done: pending, shows, close: () => display.dispose() };
 }
+/** Cage 1 at the middle, selected, and Drop to Floor pressed (`pressed`). */
+const dropped = (helper, before = () => {}) => { const one = cage(); return pressed(helper, [one], [one], () => before(one)).then(press => ({ ...press, one })); };
+const waiting = 'Drop to Floor · Waiting for Cage 1\'s form · Escape cancels', put = 'Dropped 1 object branch onto the workplane';
 
 test('Drop to Floor on a Cage whose lowest points were just moved down waits for its newest grid, and puts that on the workplane; Escape stops the wait', async () => {
   {
     const helper = gated(), press = await dropped(helper, lowered);
     try {
       await flush();
-      assert.equal(press.lines.at(-1), 'Drop to Floor · Waiting for Cage 1\'s form · Escape cancels');
+      assert.equal(press.lines.at(-1), waiting);
       assert.equal(press.one.position.y, 0, 'not moved while it waits');
-    } finally { helper.open(); await press.done; }
-    assert.equal(press.status.textContent, 'Dropped 1 object branch onto the workplane');
+    } finally { helper.open(); await press.done; press.close(); }
+    assert.equal(press.status.textContent, put);
     assert.ok(Math.abs(lowest(press.one)) < .05, `its newest lowest point on the workplane (${lowest(press.one).toFixed(2)} mm)`);
   }
+  // Escape while it waits: said as the other commands say it, and nothing moves. (Bounded: an Escape that stopped
+  // nothing would leave the wait to the test's end.)
   {
     const helper = gated(), press = await dropped(helper, lowered);
     try {
       await flush();
       press.escape();
-      await press.done;
-    } finally { helper.open(); await press.done; }
-    assert.equal(press.status.textContent, 'Drop to Floor: Stopped while the Cages\' forms were being made');
+      assert.equal(await ends(press.done), 'ended', 'Escape ends the wait');
+    } finally { helper.open(); await press.done; press.close(); }
+    assert.equal(press.status.textContent, 'Drop to Floor cancelled · nothing changed');
     assert.equal(press.one.position.y, 0, 'not moved');
   }
 });
@@ -115,16 +175,81 @@ test('Drop to Floor on a Cage the cage helper could not make anew just now puts 
     lowered(one);
     assert.deepEqual((await cagesSettled([one])).map(left => left.drawn), [true]);
   });
-  await press.done;
-  assert.equal(press.status.textContent, 'Dropped 1 object branch onto the workplane · Cage 1 is taken as drawn: its newest form could not be made just now (The cage helper stopped.)');
+  await press.done; press.close();
+  assert.equal(press.status.textContent, `${put} · Cage 1 is taken as drawn: its newest form could not be made just now (The cage helper stopped.)`);
   // (As drawn: its grid before, 15.1 mm below its middle, on the workplane.)
   assert.ok(Math.abs(cageShown(press.one).built.bounds[1] + press.one.position.y) < .05, `as drawn, on the workplane (${press.one.position.y.toFixed(2)} mm up)`);
 });
 
 test('Drop to Floor of a Cage whose grid has come waits for nothing, and says nothing more', async () => {
   const helper = gated(), press = await dropped(helper);
-  await press.done;
+  await press.done; press.close();
   assert.ok(!press.lines.some(line => line.includes('Waiting for Cage 1')), press.lines.join('\n'));
-  assert.equal(press.status.textContent, 'Dropped 1 object branch onto the workplane');
+  assert.equal(press.status.textContent, put);
   assert.ok(Math.abs(lowest(press.one)) < .05);
+});
+
+test('Drop to Floor on a linked copy of a Cage whose lowest points were just moved down waits for the Cage\'s newest grid, and puts what the copy then shows on the workplane', async () => {
+  // What each press said while the gate was shut, and after; where the copy's lowest point stood once every grid had come.
+  const seen = {};
+  const press = async (name, scene) => {
+    const helper = gated(), { objects, one, selected } = scene(), pressing = await pressed(helper, objects, selected, () => lowered(one));
+    try {
+      await flush();
+      seen[name] = { waited: pressing.lines.at(-1), moved: selected[0].position.y !== 0 };
+    } finally { helper.open(); await pressing.done; }
+    try { seen[name].said = pressing.status.textContent; seen[name].onFloor = Math.abs(await pressing.shows(selected[0])) < .05; } finally { pressing.close(); }
+  };
+  // Copy, a linked copy of Cage 1 beside it, selected alone.
+  await press('copy', () => { const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 60); return { objects: [one, copy], one, selected: [copy] }; });
+  // A copy of that copy: it shows the Cage's form through it.
+  await press('copyOfCopy', () => {
+    const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 0), second = copyOf(copy, 'Copy 2', 60);
+    return { objects: [one, copy, second], one, selected: [second] };
+  });
+  // The Cage hidden, its copy on show: the copy shows the Cage's form all the same.
+  await press('hiddenCage', () => {
+    const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 60);
+    one.userData.hidden = true;
+    return { objects: [one, copy], one, selected: [copy] };
+  });
+  const waitedFor = { waited: waiting, moved: false, said: put, onFloor: true };
+  assert.deepEqual(seen, { copy: waitedFor, copyOfCopy: waitedFor, hiddenCage: waitedFor });
+});
+
+test('a moved Cage that the command does not read brings no wait: one that is no target, and a hidden one, whose grid is not asked for', async () => {
+  const { sphere } = await import('./slice-kit.mjs');
+  const ball = (name, at) => { const mesh = sphere(at, name, 12); mesh.userData.sdf.blend = 0; mesh.updateMatrixWorld(); return mesh; };
+  // Drop to Floor of Ball, Cage 2 beside it just moved (drawn since, so its newest grid is asked for already), and a
+  // linked copy of Cage 2 beside that, neither selected: the command ends while that grid is still to come, and asks
+  // for no other.
+  {
+    const helper = gated(), one = ball('Ball', 0), two = cage('Cage 2', 80);
+    const press = await pressed(helper, [one, two, copyOf(two, 'Copy', 160)], [one], () => { lowered(two); cageShown(two); });
+    try {
+      const ended = await ends(press.done);
+      assert.deepEqual({ ended, waits: press.lines.filter(line => line.includes('Cage')), said: press.status.textContent, asked: helper.asked },
+        { ended: 'ended', waits: [], said: put, asked: 1 });
+    } finally { helper.open(); await press.done; press.close(); }
+  }
+  // Align of Ball and Ball 2 with two hidden rows selected beside them: Cage 3, hidden, just moved; and a hidden copy of
+  // Cage 4, hidden and just moved too. Hidden shapes take no part: neither Cage is waited for, and the wait asks for no
+  // grid. (Asked of the wait itself: the display meshes a hidden row that is a command's target, as it always has, and
+  // asks for its Cage's grid then.)
+  {
+    const helper = gated(), one = ball('Ball', 0), other = ball('Ball 2', 40), three = cage('Cage 3', 80), four = cage('Cage 4', 120), copy = copyOf(four, 'Copy', 160);
+    other.position.y = 5; other.updateMatrixWorld();
+    for (const mesh of [three, four, copy]) mesh.userData.hidden = true;
+    const objects = [one, other, three, four, copy], selected = [one, other, three, copy], told = [];
+    const press = await pressed(helper, objects, selected, async () => {
+      lowered(three); lowered(four);
+      const drawn = [], wait = cagesBeforeCommand(selected, objects, new AbortController().signal, awaited => told.push(awaited)).then(said => drawn.push(said));
+      assert.deepEqual({ ended: await ends(wait, 5000), drawn, told, asked: helper.asked }, { ended: 'ended', drawn: [''], told: [], asked: 0 });
+    }, true);
+    try {
+      const ended = await ends(press.done);
+      assert.deepEqual({ ended, waits: press.lines.filter(line => line.includes('Cage')), said: press.status.textContent },
+        { ended: 'ended', waits: [], said: 'Aligned Y minimum bounds.' });
+    } finally { helper.open(); await press.done; press.close(); }
+  }
 });

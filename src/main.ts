@@ -920,6 +920,8 @@ async function main() {
       // (A Cage among them whose newest form is still to come is waited for first; one the cage helper could not make
       // just now is taken as drawn, and said after what the command says: object-visibility.ts cagesBeforeCommand.)
       const drawn = await cagesBeforeCommand(targets, objects, controller.signal, awaited => report(`${label} · Waiting for ${awaited} · Escape cancels`));
+      // (Null: Escape stopped the wait for a Cage's form. Said as Bake SDF says it.)
+      if (drawn === null) { report(`${label} cancelled · nothing changed`); return; }
       await sdf.withCurrent(() => {
         if (selectionBefore.length !== selected.length || selectionBefore.some((mesh, i) => mesh !== selected[i]) ||
           planeBefore !== JSON.stringify([workplane.position, workplane.orientation])) throw new DOMException('Command context changed', 'AbortError');
