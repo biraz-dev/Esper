@@ -81,7 +81,7 @@ test('Delete of a Symmetry: a Field beside it that named it keeps the name of a 
 });
 
 // A Field or Lattice alone in a group bends that group and all it holds: nothing. Ungrouped inside another group, it
-// came to stand in that one and bent all that it holds, so a shape nobody chose was bent (on the live site too). Aimed
+// came to stand in that one and bent all that it holds, so a shape nobody chose was bent (on main too). Aimed
 // at what its group held, it is aimed at nothing, and bends nothing still. At the top there is nothing it could come
 // to bend: there it is left as it was, and bends a group again once it is put into one.
 // Wrong cures these catch, each tried: aimed at nothing at the top too (put into a group, it bends nothing for good);
@@ -124,5 +124,58 @@ test('Ungroup at the top of a group that held nothing but a Field leaves the Fie
   assert.equal(bend.userData.fieldTargets, null, 'it names nothing, as before');
   page.parent([bend], set);
   assert.deepEqual(deformers(ball, objects).map(object => object.name), ['Field 1']);
+});
+
+// What Ungroup and Delete change for a shape that stays, said (they said nothing of it, on main too). A Field
+// that comes out of its group stands beside a shape whose name it kept, and bends it. A shape parented beneath a Field
+// inside the group was bent with the group; the Field that bent the group is aimed at what the group held, shapes and
+// groups, and does not reach beneath another Field there: that shape loses the bend. Both are named in the footer now,
+// from the comparison of before and after that the other commands use, with the key that puts it back. Delete, which
+// says nothing of its own, says only this, and nothing where no bend changed.
+// Wrong cures these catch, each tried: the words in Ungroup's line and not in Delete's; Delete given a line whether or
+// not a bend changed; the bends read only after the groups have gone (nothing is ever seen to change).
+const cubeAt = parent => shape('Cube', { kind: 'cube', position: [.7, 0, 0], parent, sdf: { width: .8, height: .8, depth: .8 } });
+const bentBy = (objects, name) => deformers(named(objects, name), objects).map(object => object.name).join(', ') || 'nothing';
+
+test('Ungroup: a Field that comes out of its group to stand beside a shape whose name it kept bends that shape, and the footer says so', () => {
+  const set = holder('Set'), ball = shape('Ball', { position: [-.6, 0, 0], parent: set }), cube = cubeAt(null), bend = field('Field 1', [ball, cube], { parent: set });
+  const objects = [set, ball, cube, bend], page = scenePage(objects);
+  assert.equal(bentBy(objects, 'Cube'), 'nothing');
+  page.select([set]); page.ungroup();
+  assert.equal(bentBy(objects, 'Cube'), 'Field 1');
+  assert.equal(page.reports.at(-1), 'Ungroup · Set removed · 2 object(s) kept where they were · Cube is now bent by Field 1 · Ctrl+Z puts it back');
+  page.undo();
+  assert.deepEqual([bentBy(objects, 'Ball'), bentBy(objects, 'Cube')], ['Field 1', 'nothing'], 'one Undo');
+  // The other way round: the Field stands beside the group, and keeps the name of a shape inside it.
+  {
+    const set = holder('Set'), ball = shape('Ball', { position: [-.6, 0, 0], parent: set }), cube = cubeAt(null), bend = field('Field 1', [cube, ball]);
+    const objects = [set, ball, cube, bend], page = scenePage(objects);
+    assert.deepEqual([bentBy(objects, 'Ball'), bentBy(objects, 'Cube')], ['nothing', 'Field 1']);
+    page.select([set]); page.ungroup();
+    assert.deepEqual([bentBy(objects, 'Ball'), bentBy(objects, 'Cube')], ['Field 1', 'Field 1']);
+    assert.equal(page.reports.at(-1), 'Ungroup · Set removed · 1 object(s) kept where they were · Ball is now bent by Field 1 · Ctrl+Z puts it back');
+  }
+});
+
+test('Ungroup: a shape beneath a Field inside the group loses the bend of the Field that bent the group, and the footer says so', () => {
+  const set = holder('Set'), ball = shape('Ball', { position: [-.6, 0, 0], parent: set }), inner = field('Field in', [ball], { parent: set }), cube = cubeAt(inner);
+  const outer = field('Field out', [set], { at: [0, .2, 0], translation: [.2, 0, 0] }), objects = [set, ball, inner, cube, outer], page = scenePage(objects);
+  assert.deepEqual([bentBy(objects, 'Ball'), bentBy(objects, 'Cube')], ['Field in, Field out', 'Field out']);
+  page.select([set]); page.ungroup();
+  assert.deepEqual([bentBy(objects, 'Ball'), bentBy(objects, 'Cube')], ['Field in, Field out', 'nothing']);
+  assert.equal(page.reports.at(-1), 'Ungroup · Set removed · 2 object(s) kept where they were · Cube is no longer bent by Field out · Ctrl+Z puts it back');
+});
+
+test('Delete says what it changes for a shape that stays, and nothing where no bend changed', () => {
+  // Delete of a Field keeps what stands beneath it: the cube comes to stand beside the Field that kept its name.
+  const ball = shape('Ball', { position: [-.6, 0, 0] }), holding = field('Field 2', null, { at: [.7, 0, 0] }), cube = cubeAt(holding), bend = field('Field 1', [ball, cube]);
+  const objects = [ball, holding, cube, bend], page = scenePage(objects);
+  assert.equal(bentBy(objects, 'Cube'), 'nothing');
+  page.select([holding]); page.remove();
+  assert.deepEqual([sceneList(objects), bentBy(objects, 'Cube')], ['Ball\nCube\nField 1', 'Field 1']);
+  assert.deepEqual(page.reports, ['Delete · Cube is now bent by Field 1 · Ctrl+Z puts it back']);
+  // A shape deleted, with the Field that bent it left: nothing that stays changed, and nothing is said.
+  page.select([ball]); page.remove();
+  assert.deepEqual([sceneList(objects), page.reports.length], ['Cube\nField 1', 1]);
 });
 

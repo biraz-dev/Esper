@@ -244,11 +244,15 @@ export function createArrange(deps: ArrangeDeps) {
     if (isInteracting() || !groups.length) { if (!groups.length) report('Ungroup: select a group (a null) first'); return; }
     beginEdit();
     const freed = objects.filter(mesh => !groups.includes(mesh) && groups.some(group => mesh.userData.parentId === group.uuid));
+    // (What a Field or Lattice bent it mostly still bends, main.ts removeObjects. A shape that stays and loses a bend
+    // all the same, or gains one because a Field comes to stand beside it, is named, as after the other commands.)
+    const bent = bendsOf(objects);
     selection.select(null);
     removeObjects(groups);
     selection.select(freed.filter(mesh => objects.includes(mesh)));
     commitEdit();
-    report(`Ungroup · ${groups.length === 1 ? groups[0].name : `${groups.length} groups`} removed · ${freed.length} object(s) kept where they were`);
+    const bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
+    report(`Ungroup · ${groups.length === 1 ? groups[0].name : `${groups.length} groups`} removed · ${freed.length} object(s) kept where they were${bends ? ` · ${bends}` : ''}`);
   }
   function deleteSelection() {
     // A source pick still waiting ends here: the deselection below would
@@ -257,9 +261,13 @@ export function createArrange(deps: ArrangeDeps) {
     setPickingInstance(null);
     beginEdit();
     const removed = [...new Set(getSelected().flatMap(mesh => isModifier(mesh) ? [mesh] : withDescendants([mesh], objects)))];
+    const bent = bendsOf(objects);
     selection.select(null);
     removeObjects(removed);
     commitEdit();
+    // (Delete says nothing of its own. A shape that stays and loses or gains a bend by it is named, as after Ungroup.)
+    const bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
+    if (bends) report(`Delete · ${bends}`);
   }
   window.addEventListener('keydown', event => {
     // Escape stops the work under way, but not while a box that holds the page is open (a modal dialog: the rename
