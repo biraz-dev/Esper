@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scenePage, shape, holder, field, lattice, symmetry, formAt, spread, differing, sceneList, bendTargets, deformers } from './group-kit.mjs';
+import { scenePage, shape, holder, field, lattice, symmetry, formAt, spread, differing, sceneList, bendTargets, deformers, named } from './group-kit.mjs';
 
 // Ungroup (Alt+G) and Delete, and the Fields and Lattices that bend what they take away. A Field or a Lattice bends its
 // parent with all beneath it, or the shapes beside it that it names (src/sdf-deformation.ts bendTargets): one that bent
@@ -48,3 +48,35 @@ test('Delete of a shape a Field names, all it holds with it, leaves the Field as
   assert.equal(sceneList(objects), 'B\nField 1');
   assert.deepEqual([bend.userData.fieldTargets, deformers(b, objects).map(object => object.name)], [named, ['Field 1']]);
 });
+
+// The names a Field or Lattice keeps. One that names a shape goes on naming it when the shape is moved away, and bends
+// it again once it is moved back (the move's footer says "Ctrl+Z puts it back", and so does moving it back). Aimed
+// anew at what a removed group held, it was given those names alone, and forgot every name it kept for a shape
+// standing elsewhere: moved back, that shape was bent no longer. Now it keeps them, in their places in its list.
+// Wrong cures these catch, each tried: the names kept for a Field and not for a Lattice; the names kept, and those of
+// what stays beside it dropped; every name kept, the removed group's too, with what it held added.
+const namesOf = (bend, objects) => (bend.userData.kind === 'lattice' ? bend.userData.lattice.targets : bend.userData.fieldTargets).map(id => objects.find(object => object.uuid === id)?.name ?? 'one that is gone').join(', ');
+for (const [kind, make] of [['Field', field], ['Lattice', lattice]]) {
+  test(`Ungroup: a ${kind} aimed anew at what its group held keeps the name of a shape that stands elsewhere: moved back, that shape is bent again`, () => {
+    const set = holder('Set'), other = holder('Other'), ball = shape('Ball', { position: [-.6, 0, 0], parent: set }), loose = shape('Loose', { position: [0, 1.4, 0] });
+    const cube = shape('Cube', { kind: 'cube', position: [.7, 0, 0], parent: other, sdf: { width: .8, height: .8, depth: .8 } });
+    const bend = make(`${kind} 1`, [set, cube, loose]), objects = [set, other, ball, cube, loose, bend], page = scenePage(objects);
+    assert.equal(namesOf(bend, objects), 'Set, Cube, Loose');
+    page.select([set]); page.ungroup();
+    assert.equal(namesOf(bend, objects), 'Ball, Cube, Loose', 'what the group held in the group\'s place, the others as they were');
+    assert.deepEqual(['Ball', 'Cube', 'Loose'].map(name => deformers(named(objects, name), objects).length), [1, 0, 1], 'the cube stands elsewhere still');
+    page.parent([cube], null);
+    assert.deepEqual(deformers(cube, objects).map(object => object.name), [`${kind} 1`], 'moved back beside it, the cube is bent again');
+  });
+}
+
+test('Delete of a Symmetry: a Field beside it that named it keeps the name of a shape that stands elsewhere', () => {
+  const mirror = symmetry('Symmetry 1'), other = holder('Other'), ball = shape('Ball', { position: [.6, 0, 0], parent: mirror });
+  const cube = shape('Cube', { kind: 'cube', position: [.7, 1, 0], parent: other, sdf: { width: .8, height: .8, depth: .8 } });
+  const bend = field('Field 1', [cube, mirror]), objects = [mirror, other, ball, cube, bend], page = scenePage(objects);
+  page.select([mirror]); page.remove();
+  assert.equal(namesOf(bend, objects), 'Cube, Ball');
+  page.parent([cube], null);
+  assert.deepEqual(deformers(cube, objects).map(object => object.name), ['Field 1']);
+});
+
