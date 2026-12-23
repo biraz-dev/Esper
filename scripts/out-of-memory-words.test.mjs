@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { load } from './load-typescript.mjs';
 import { ball, bytesWithCeiling, meshHelperOnThisThread, mesherOnThisThread, moduleWithCeiling, workerOnThisThread } from './memory-kit.mjs';
 import { coarse, converted, sphere } from './slice-kit.mjs';
@@ -471,4 +472,94 @@ test('the mesh helper still tells a lack of memory after its module was renewed 
       'stopped, not for want of memory': 'unreachable [memory: undefined]',
     });
   } finally { globalThis.self = previous; setGeometryCore(kept); }
+});
+
+// To SDF is not one of the three: out of memory it reads as it did, the failure's own words after "Unable to convert: ",
+// which is why the two workers go on answering in their own words and say beside them that memory ran out. The page's
+// own To SDF runs here with the real mesher's worker, the volume kernel given less room, and the real mesh helper.
+// (Measured with these ceilings: at 16 MiB a ball of 9,024 triangles is converted and one of 101,760 stops the kernel's
+// module; at 12 MiB the kernel refuses one of 408,320 in words of its own.)
+const { prepareVolumeConversion } = await load('volume-conversion');
+const convertJS = js(filesPart('function repairSummary(', 'export type FilesDeps')
+  + filesPart('  document.querySelector<HTMLButtonElement>(\'#convert-volume\')!.onclick = async () => {', '  // What Export STL writes for the selection'));
+/** To SDF pressed with `mesh` selected, the page's own code: the footer's line, and what the mesh then is. */
+async function convertedOnPage(mesh, sdfWorker, meshWorker = refusing(new Error('not asked'))) {
+  const said = [], button = {}, before = mesh.geometry;
+  const scope = { document: { querySelector: () => button }, isInteracting: () => false, getSelected: () => [mesh], workplane: { cancel() {} }, finishDrawing() {},
+    work: { ioVersion: 0, volumeConversionKey: null, conversionRepairing: false }, setSceneBusy() {}, report: line => said.push(line), sourceShadedSmooth: () => false, sdfDisplayOn: () => false,
+    volumeTextures: { prepare() {} }, volumeSourcePositions: () => new Float32Array(), prepareVolumeConversion, objects: [mesh], sdf: { meshing: { resolution: 1, decimation: 0 } }, sdfWorker,
+    sourceGeometry, meshWorker, dataFromGeometry, geometryFromMeshData, markRepairedGeometry, beginEdit() {}, setWireDisplay() {}, setupSDFGuide() {}, renderer: { domElement: {} },
+    modifiers: { update() {} }, commitEdit() {}, sourceSmoothPieces: () => 1 };
+  new Function(...Object.keys(scope), convertJS)(...Object.values(scope));
+  await button.onclick();
+  return `${said.at(-1)} [${mesh.userData.kind}, ${mesh.geometry === before ? 'as it was' : 'changed'}]`;
+}
+/** A closed mesh of a ball 40 mm in radius, its seam welded as an import's is: `around` × (`high` − 1) × 2 triangles. */
+function closedBall(around, high) {
+  const ball = new THREE.SphereGeometry(40, around, high), source = new THREE.BufferGeometry().setAttribute('position', ball.getAttribute('position')).setIndex(ball.index);
+  const mesh = new THREE.Mesh(mergeVertices(source, 1e-6), new THREE.MeshBasicMaterial());
+  mesh.userData = { kind: 'stl', shading: 'white', parentId: null }; mesh.name = 'Ball'; mesh.updateMatrixWorld(); return mesh;
+}
+
+test('To SDF out of memory reads as it did, the failure\'s own words after "Unable to convert: "; with fewer triangles the mesh is then converted', async () => {
+  const kept = getGeometryCore(), seen = {};
+  try {
+    let mesher = mesherWith(16);
+    seen['the kernel\'s module stopped'] = [await convertedOnPage(closedBall(320, 160), mesher.runner), mesher.answers()];
+    seen['then fewer triangles'] = await convertedOnPage(closedBall(96, 48), mesher.runner);
+    mesher.runner.dispose();
+    mesher = mesherWith(12);
+    seen['the kernel refused in its own words'] = [await convertedOnPage(closedBall(640, 320), mesher.runner), mesher.answers()];
+    mesher.runner.dispose();
+    // An open mesh is repaired first, by the mesh helper: its module, with 16 MiB, stops at 74,419 triangles.
+    mesher = mesherWith();
+    const helper = await helperClient(moduleWithCeiling(16));
+    seen['the helper stopped, repairing first'] = await convertedOnPage(imported3D(open(60)), mesher.runner, helper);
+    seen['then fewer triangles, repaired first'] = await convertedOnPage(imported3D(open(20)), mesher.runner, helper);
+    helper.dispose(); mesher.runner.dispose();
+    const done = 'Volume · Converted · Undo restores the mesh · Detail is in Options [sdf-volume, as it was]';
+    assert.deepEqual(seen, {
+      'the kernel\'s module stopped': ['Unable to convert: unreachable · Original mesh preserved [stl, as it was]', ['unreachable [memory: true]']], 'then fewer triangles': done,
+      'the kernel refused in its own words': [`Unable to convert: ${VOLUME_HELPERS} · Original mesh preserved [stl, as it was]`, [`${VOLUME_HELPERS} [memory: true]`]],
+      'the helper stopped, repairing first': 'Unable to convert: unreachable · Original mesh preserved [stl, as it was]',
+      'then fewer triangles, repaired first': 'Volume · Converted · Repaired first: Filled 1 holes · Undo restores the mesh · Detail is in Options [sdf-volume, changed]',
+    });
+  } finally { setGeometryCore(kept); }
+});
+
+// The mesher's worker counts what the volume kernel's module was refused from where the kernel stood as the job began,
+// and from nothing for a kernel started for the job (after any failed job the next one starts another). A job dropped
+// because it was asked to has not failed, and its answer says nothing of memory, whatever was refused meanwhile. The
+// worker's own code runs here, with the page's rule; the kernel is a stand-in whose count each job sets, and the job's
+// work a stand-in that ends as is said of it.
+test('the mesher\'s worker tells the volume kernel out of memory by what it was refused during the job, and says nothing of memory for a job dropped because it was asked to', async () => {
+  const { needsVolumeCPU } = await load('sdf-job'), { createSourceKeeper } = await load('kept-sources'), core = await load('geometry-core');
+  const answers = [], scope = { onmessage: null, postMessage: message => answers.push(message) }, previous = globalThis.self, seen = {};
+  let work = () => [], kernels = 0;
+  globalThis.self = scope;
+  try {
+    await injected('sdf-worker', { createSourceKeeper, needsVolumeCPU, allocationsRefused: core.allocationsRefused, ranOutOfMemory: stops.ranOutOfMemory, setGeometryCore() {},
+      instantiateVolumeKernel: async () => ({}), createVolumeKernel: () => ({ refused: 0, made: ++kernels }), executeSDFJob: () => [],
+      executeVolumeJob: (_wasm, kernel) => work(kernel), executeVolumeJobAsync: async (_wasm, kernel) => work(kernel), createChunkHelpers: () => null, clearVolumeCaches() {} });
+    await scope.onmessage({ data: { type: 'init', bytes: bytesWithCeiling().buffer } });
+    const stop = () => { throw new WebAssembly.RuntimeError('unreachable'); }, dropped = () => { throw Object.assign(new Error('Superseded SDF rebuild'), { name: 'AbortError' }); };
+    let id = 0;
+    for (const [name, ends] of [
+      ['refused once, and the job done all the same', kernel => { kernel.refused = 1; return []; }],
+      ['then a failure with nothing more refused', () => { throw new Error('Lower SDF detail'); }],
+      ['a kernel started for the job, refused once, stopped', kernel => { kernel.refused = 1; stop(); }],
+      ['a kernel started for the job, refused nothing, stopped', stop],
+      ['refused, and the job dropped because it was asked to', kernel => { kernel.refused = 2; dropped(); }],
+      ['the same kernel, refused once more', kernel => { kernel.refused = 3; throw new Error(VOLUME_HELPERS); }],
+    ]) {
+      work = ends;
+      await scope.onmessage({ data: { type: 'mesh', id: ++id, job: { objects: [{ id: 'model', volume: {} }], settings: {}, indexed: false } } });
+      seen[name] = `${told(answers.at(-1))}, kernel ${kernels}`;
+    }
+    assert.deepEqual(seen, {
+      'refused once, and the job done all the same': 'buffers, kernel 1', 'then a failure with nothing more refused': 'Lower SDF detail [memory: undefined], kernel 1',
+      'a kernel started for the job, refused once, stopped': 'unreachable [memory: true], kernel 2', 'a kernel started for the job, refused nothing, stopped': 'unreachable [memory: undefined], kernel 3',
+      'refused, and the job dropped because it was asked to': 'Superseded SDF rebuild [memory: undefined], kernel 4', 'the same kernel, refused once more': `${VOLUME_HELPERS} [memory: true], kernel 4`,
+    });
+  } finally { globalThis.self = previous; }
 });
