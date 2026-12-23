@@ -20,20 +20,21 @@ import { helperRunner } from './export-page-kit.mjs';
 //
 // And where a target is a linked copy of such a Cage (an instance: it shows the Cage's form), the Cage is waited for
 // too: the copy was put down by the form the Cage showed before, and stood 9.2 mm below the workplane once the grid came,
-// with nothing said (the fifth round's check, 22 December). So are a copy of that copy, and a copy whose Cage is hidden:
-// the copy shows it all the same; and both kinds of copy the page makes, one with its source picked (Alt+Shift+drag) and
-// one beneath its source in the Scene list (the Instance button). What must not start happening is held too: a moved Cage that the command does not
-// read brings no wait (one that is no target, with a copy of it on show; a hidden one; the one a hidden copy shows), and
-// the wait asks for no grid of a hidden one. Escape during the wait says "Drop to Floor cancelled · nothing changed", as
-// Bake SDF says its own (it said "Drop to Floor: Stopped while the Cages' forms were being made", of one Cage too).
+// with nothing said (the fifth round's check, 22 December). So are a copy of that copy, a copy of a group that holds the
+// Cage, and a copy whose Cage is hidden: the copy shows it all the same; and both kinds of copy the page makes, one with
+// its source picked (Alt+Shift+drag) and one beneath its source in the Scene list (the Instance button). What must not
+// start happening is held too: a moved Cage that the command does not read brings no wait (one that is no target, with
+// a copy of it on show; a hidden one; the one a hidden copy shows), and the wait asks for no grid of a hidden one.
+// Escape during the wait says "Drop to Floor cancelled · nothing changed", as Bake SDF says its own (it said "Drop to
+// Floor: Stopped while the Cages' forms were being made", of one Cage too).
 //
 // Seen failing before that change: each of the copies moved at once, with no wait, and stood off the workplane
 // once the grid had come; the two cases of what must not happen passed before it and pass after. Wrong cures, each run
 // and failing here: every Cage on show waited for, whatever the command reads; hidden rows waited for (all of them, the
 // Cages alone, or the copies alone); every copy in the scene followed, or every copy on show, not those among the
-// targets; a copy's Cage waited for only while the Cage itself is on show; a copy of a copy not followed; a stopped wait
-// not told from one that ended (the command goes on to the display's own stop, and says that); the stop said, and the
-// command carried on.
+// targets; a copy's Cage waited for only while the Cage itself is on show; a copy of a copy not followed; a copy followed
+// to its source alone, not to the shapes of a group it copies; a stopped wait not told from one that ended (the command
+// goes on to the display's own stop, and says that); the stop said, and the command carried on.
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
@@ -169,7 +170,7 @@ test('Drop to Floor on a Cage whose lowest points were just moved down waits for
   }
 });
 
-test('Drop to Floor on a Cage the cage helper could not make anew just now puts it down as drawn, and says so', async () => {
+test('Drop to Floor on a Cage the cage helper could not make anew just now puts it down as drawn, and says so; a linked copy of such a Cage too', async () => {
   const helper = gated();
   helper.trouble = true;
   const press = await dropped(helper, async one => {
@@ -180,6 +181,18 @@ test('Drop to Floor on a Cage the cage helper could not make anew just now puts 
   assert.equal(press.status.textContent, `${put} · Cage 1 is taken as drawn: its newest form could not be made just now (The cage helper stopped.)`);
   // (As drawn: its grid before, 15.1 mm below its middle, on the workplane.)
   assert.ok(Math.abs(cageShown(press.one).built.bounds[1] + press.one.position.y) < .05, `as drawn, on the workplane (${press.one.position.y.toFixed(2)} mm up)`);
+  // A linked copy of such a Cage, selected alone: put down as its Cage is drawn, and the Cage named. (Before the wait
+  // took in the Cage a copy shows, the copy was put down so with nothing said.)
+  const again = gated();
+  again.trouble = true;
+  const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 60);
+  const pressing = await pressed(again, [one, copy], [copy], async () => {
+    lowered(one);
+    assert.deepEqual((await cagesSettled([one])).map(left => left.drawn), [true]);
+  });
+  await pressing.done; pressing.close();
+  assert.equal(pressing.status.textContent, `${put} · Cage 1 is taken as drawn: its newest form could not be made just now (The cage helper stopped.)`);
+  assert.ok(Math.abs(cageShown(one).built.bounds[1] + copy.position.y) < .05, `the copy as its Cage is drawn, on the workplane (${copy.position.y.toFixed(2)} mm up)`);
 });
 
 test('Drop to Floor of a Cage whose grid has come waits for nothing, and says nothing more', async () => {
@@ -193,6 +206,7 @@ test('Drop to Floor of a Cage whose grid has come waits for nothing, and says no
 test('Drop to Floor on a linked copy of a Cage whose lowest points were just moved down waits for the Cage\'s newest grid, and puts what the copy then shows on the workplane', async () => {
   // What each press said while the gate was shut, and after; where the copy's lowest point stood once every grid had come
   // (`lows`, in millimetres above the workplane: said if a copy is not on it).
+  const { group } = await import('./slice-kit.mjs');
   const seen = {}, lows = {};
   const press = async (name, scene) => {
     const helper = gated(), { objects, one, selected } = scene(), pressing = await pressed(helper, objects, selected, () => lowered(one));
@@ -218,6 +232,11 @@ test('Drop to Floor on a linked copy of a Cage whose lowest points were just mov
     const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 0), second = copyOf(copy, 'Copy 2', 60);
     return { objects: [one, copy, second], one, selected: [second] };
   });
+  // A copy of a group that holds the Cage: it shows the group's shapes.
+  await press('copyOfGroup', () => {
+    const one = cage('Cage 1', -60), pot = group('Pot', [one]), copy = copyOf(pot, 'Copy', 60);
+    return { objects: [pot, one, copy], one, selected: [copy] };
+  });
   // The Cage hidden, its copy on show: the copy shows the Cage's form all the same.
   await press('hiddenCage', () => {
     const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 60);
@@ -225,7 +244,7 @@ test('Drop to Floor on a linked copy of a Cage whose lowest points were just mov
     return { objects: [one, copy], one, selected: [copy] };
   });
   const waitedFor = { waited: waiting, moved: false, said: put, onFloor: true };
-  assert.deepEqual(seen, { copy: waitedFor, copyBeneath: waitedFor, copyOfCopy: waitedFor, hiddenCage: waitedFor }, `each copy's lowest point once every grid had come, in millimetres: ${JSON.stringify(lows)}`);
+  assert.deepEqual(seen, { copy: waitedFor, copyBeneath: waitedFor, copyOfCopy: waitedFor, copyOfGroup: waitedFor, hiddenCage: waitedFor }, `each copy's lowest point once every grid had come, in millimetres: ${JSON.stringify(lows)}`);
 });
 
 test('a moved Cage that the command does not read brings no wait: one that is no target, and a hidden one, whose grid is not asked for', async () => {
