@@ -104,7 +104,9 @@ function bendsKept<T extends Mesh>(roots: readonly T[], objects: T[], gather: bo
   const stay = (bend: T, why: string) => { stays.push({ bend, why }); moving.splice(moving.indexOf(bend), 1); };
   for (const root of roots) {
     const parent = parentOf(root, objects);
-    if (bender(root) && parent && bendTargets(root, objects).includes(parent)) stay(root, `it bends all ${parent.name} holds`);
+    // (Beneath a shape it bends that shape, the usual place of a Lattice made over one; in a group, all the group holds.)
+    if (bender(root) && parent && bendTargets(root, objects).includes(parent)) stay(root, isModifier(parent) || parent.userData.kind === 'null' ? `it bends all ${parent.name} holds`
+      : `it bends ${parent.name}${objects.some(object => parentOf(object, objects) === parent && !bender(object)) ? ' and all it holds' : ''}`);
   }
   // Those that bend what stands beside them, not their own group, each with what it bends.
   const sideways = new Map<T, T[]>();
@@ -139,8 +141,9 @@ function bendsKept<T extends Mesh>(roots: readonly T[], objects: T[], gather: bo
       const why = tied && (tiedToItsPlace(tied) ?? barred.get(tied));
       open.delete(bend);
       if (gather ? tied : coming.length) {
-        if (asked) stay(bend, !gather || !tied ? `it bends ${names(coming)} too` : bent.includes(tied) ? `it bends ${tied.name} too, which ${why}`
-          : `it would bring ${tied.name} along, which ${why}`);
+        // ("too" only where it bends something else as well: something that goes, or more than the one tied to its place.)
+        if (asked) stay(bend, !gather || !tied ? `it bends ${names(coming)}${bent.some(target => !coming.includes(target)) ? ' too' : ''}`
+          : bent.includes(tied) ? `it bends ${tied.name}${bent.length > 1 ? ' too' : ''}, which ${why}` : `it would bring ${tied.name} along, which ${why}`);
         continue;
       }
       // (One asked for that comes along with it is known to go now.)

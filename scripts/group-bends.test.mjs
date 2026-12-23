@@ -215,3 +215,48 @@ test('G across groups: a Field beside a shape in its group goes with it where it
   assert.deepEqual(deformers(other, objects2).map(object => object.name), ['Field 1'], 'the shape left in its group keeps its bend');
   assert.equal(page2.reports.at(-1), 'Group · Group holds the selection · Ball is no longer bent by Field 1 · Ctrl+Z puts it back · Alt+G ungroups it');
 });
+
+// Why a chosen Field or Lattice stays, in words that name the right thing. The usual Lattice, made over one shape,
+// stands beneath that shape and bends it: G on it said "it bends all Ball holds", of a ball that holds nothing but the
+// Lattice. And a Field whose one aim is a cutter was said to bend the cutter "too". Now: "it bends Ball" where it
+// stands beneath a shape ("Ball and all it holds" where the shape holds another; "all Set holds" where it stands in a
+// group, as before), and "too" only where it bends something else as well.
+// Wrong cures these two catch, each tried: "it bends X" of a group as well; "too" never said; "too" said whenever the
+// Field names more than one thing, bent or not.
+const saidByG = (objects, select) => { const page = scenePage(objects); page.select(select); page.group(); return page.reports.at(-1); };
+const smallBall = () => shape('Ball', { position: [-.7, 0, 0], sdf: { radius: .5 } });
+
+test('G on a Field or Lattice that bends what it stands beneath says what that is: the shape, the shape and all it holds, or all its group holds', () => {
+  for (const [kind, make] of kinds) {
+    // The usual Lattice beneath one shape; a Field beneath a shape likewise.
+    const b = smallBall(), bend = make(`${kind} 1`, null, { parent: b });
+    assert.equal(saidByG([b, bend], [bend]), `Group: nothing to group · ${kind} 1 stays where it is: it bends Ball`);
+    // A shape that holds another shape as well: both are bent, and both are said.
+    const top = smallBall(), beneath = shape('Knob', { position: [-.7, .6, 0], parent: top, sdf: { radius: .2 } }), over = make(`${kind} 1`, null, { parent: top });
+    assert.equal(saidByG([top, beneath, over], [over]), `Group: nothing to group · ${kind} 1 stays where it is: it bends Ball and all it holds`);
+    // In a group it bends all the group holds, as before.
+    const set = holder('Set'), inSet = smallBall(), whole = make(`${kind} 1`, null, { parent: set });
+    inSet.userData.parentId = set.uuid;
+    assert.equal(saidByG([set, inSet, whole], [whole]), `Group: nothing to group · ${kind} 1 stays where it is: it bends all Set holds`);
+  }
+});
+
+test('G on a Field that stays says "too" only where the Field bends something else as well', () => {
+  const cutter = () => shape('Cutter 1', { position: [0, -1.05, 0], sdf: { radius: .35, operation: 'subtract', blend: 0 } });
+  // A cutter is all the Field bends: no "too". With a ball as well: "too", as before.
+  let b = smallBall(), k = cutter(), bend = field('Field 1', [k]);
+  assert.equal(saidByG([b, k, bend], [bend]), 'Group: nothing to group · Field 1 stays where it is: it bends Cutter 1, which cuts all that stands beside it');
+  b = smallBall(); k = cutter(); bend = field('Field 1', [b, k]);
+  assert.equal(saidByG([b, k, bend], [bend]), 'Group: nothing to group · Field 1 stays where it is: it bends Cutter 1 too, which cuts all that stands beside it');
+  // A name it keeps for a shape that stands elsewhere is not something it bends: no "too" for it.
+  const set = holder('Set'), away = shape('Away', { position: [.9, 0, 0], parent: set });
+  b = smallBall(); k = cutter(); bend = field('Field 1', [k, away]);
+  assert.equal(saidByG([b, k, set, away, bend], [bend]), 'Group: nothing to group · Field 1 stays where it is: it bends Cutter 1, which cuts all that stands beside it');
+  // Across groups: a chosen Field that bends only what stays, and one that bends a chosen shape as well.
+  for (const both of [false, true]) {
+    const group = holder('Set'), d = shape('Dome', { position: [.9, .9, 0], parent: group, sdf: { radius: .4 } }), c = shape('Cube', { kind: 'cube', position: [.8, 0, 0], sdf: { width: .8, height: .8, depth: .8 } });
+    const a = smallBall(), over = field('Field 1', both ? [a, c] : [c]), objects = [group, d, c, a, over];
+    assert.equal(saidByG(objects, both ? [over, d, a] : [over, d]), `Group · Group holds the selection · Field 1 stays where it is: it bends Cube${both ? ' too' : ''}`
+      + `${both ? ' · Ball is no longer bent by Field 1 · Ctrl+Z puts it back' : ''} · Alt+G ungroups it`);
+  }
+});
