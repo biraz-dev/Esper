@@ -7,6 +7,8 @@ import { load } from './load-typescript.mjs';
 const { compatibleSDFRunner } = await load('sdf-compatible-runner');
 const { needsVolumeCPU } = await load('sdf-job');
 const { createSourceKeeper } = await load('kept-sources');
+// (How the worker tells that memory ran out, the real rule: src/worker-stop.ts.)
+const { allocationsRefused } = await load('geometry-core'), { ranOutOfMemory } = await load('worker-stop');
 const minimalWasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
 let moduleSerial = 0;
 
@@ -75,7 +77,7 @@ test('worker initializes the distance kernel from its own module bytes and trans
   const outputs = [0, 1].map(id => ({ id: String(id), vertices, index: null, limited: false, volume: { source: { key: 'same', grid } } }));
   try {
     await moduleWithImports('sdf-worker', {
-      createSourceKeeper,
+      createSourceKeeper, allocationsRefused, ranOutOfMemory,
       needsVolumeCPU,
       executeSDFJob: () => { analyticCalls++; return []; },
       instantiateVolumeKernel: async bytes => { nanoInitializations++; kernelBytes = bytes; return {}; },
@@ -106,7 +108,7 @@ test('a job naming sources the page sent before finds the same arrays, and a gri
   const received = [];
   try {
     await moduleWithImports('sdf-worker', {
-      createSourceKeeper,
+      createSourceKeeper, allocationsRefused, ranOutOfMemory,
       needsVolumeCPU,
       executeSDFJob: () => [], instantiateVolumeKernel: async () => ({}), createVolumeKernel: x => x, setGeometryCore: () => {},
       executeVolumeJob: (wasm, kernel, data) => {
@@ -144,7 +146,7 @@ test('a trapped job leaves the worker on fresh module instances with empty cache
   let nanoInitializations = 0, cleared = 0, failure = null;
   try {
     await moduleWithImports('sdf-worker', {
-      createSourceKeeper,
+      createSourceKeeper, allocationsRefused, ranOutOfMemory,
       needsVolumeCPU,
       executeSDFJob: wasm => { seen.push(wasm); if (failure) { const error = failure; failure = null; throw error; } return []; },
       instantiateVolumeKernel: async () => { nanoInitializations++; return {}; },
@@ -247,7 +249,7 @@ test('compatible runner releases settled identities and rejects late cancelled f
 
 test('worker request decoding failure reports a fatal transport error instead of hanging', async () => {
   const replies = [], scope = { postMessage: value => replies.push(value) };
-  await moduleWithImports('sdf-worker', { self: scope, createSourceKeeper });
+  await moduleWithImports('sdf-worker', { self: scope, createSourceKeeper, allocationsRefused, ranOutOfMemory });
   scope.onmessageerror?.();
   assert.deepEqual(replies, [{ type: 'error', id: null, error: 'Unable to decode SDF worker request' }]);
 });
@@ -321,7 +323,7 @@ test('a mesh job asking for another helper count replaces the helpers before it 
   const started = [], closed = [], used = [];
   try {
     await moduleWithImports('sdf-worker', {
-      createSourceKeeper,
+      createSourceKeeper, allocationsRefused, ranOutOfMemory,
       needsVolumeCPU, executeSDFJob: () => [], instantiateVolumeKernel: async () => ({}), createVolumeKernel: x => x,
       setGeometryCore: () => {}, executeVolumeJob: () => [], executeVolumeJobAsync: async () => [], clearVolumeCaches: () => {},
       createChunkHelpers: (module, nano, allowance, choice) => {

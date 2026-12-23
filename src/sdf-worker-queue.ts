@@ -1,8 +1,10 @@
 import type { SDFBuffer } from './sdf-buffers';
 import type { SDFJob, SDFRunner } from './sdf-job';
 import { createSourceSender } from './kept-sources';
+import { workerFailure } from './worker-stop';
 
-type Response = { type: 'ready' } | { type: 'result'; id: number; buffers: SDFBuffer[] } | { type: 'error'; id: number | null; error: string }
+// (`memory`: the worker's word that memory ran out, beside its own words for the failure: worker-stop.ts.)
+type Response = { type: 'ready' } | { type: 'result'; id: number; buffers: SDFBuffer[] } | { type: 'error'; id: number | null; error: string; memory?: boolean }
   | { type: 'progress'; id: number; done: number; total: number };
 type WorkerLike = Pick<Worker, 'postMessage' | 'terminate' | 'onmessage' | 'onerror' | 'onmessageerror'>;
 type Pending = { id: number; key: string; job: SDFJob; resolve: (result: SDFBuffer[]) => void; reject: (error: Error) => void; progress?: (done: number, total: number) => void };
@@ -73,7 +75,7 @@ export function createSDFWorkerQueue(bytes: Uint8Array, factory: () => WorkerLik
         // them, so the drag that follows need not send them again.
         if (response.type === 'error' && !(response.id === abandoned && response.error === SUPERSEDED)) sources.reset();
         if (!active || response.id !== active.id) return;
-        if (response.type === 'error') active.reject(new Error(response.error)); else active.resolve(response.buffers);
+        if (response.type === 'error') active.reject(workerFailure(response)); else active.resolve(response.buffers);
         active = null; pump(); onComplete();
       };
       worker.onmessageerror = () => {

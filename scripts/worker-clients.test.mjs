@@ -757,6 +757,11 @@ for (const p of panels) {
         ['no room in the browser', [ball, cage], fileTooLarge],
         ['out of memory on the page', [ball, cage], () => { throw new Error(SAID); }],
         ['no room for the mesh helper\'s module', [ball, cage], () => { throw new Error(`Uncaught RangeError: ${NO_ROOM_FOR_A_MODULE}`); }],
+        // (Export STL's helpers, the page's mesh helper and the mesher's worker, out of memory in their modules: they
+        // answer in their own words, as To SDF and Bake SDF show them, and say beside them that memory ran out. It was
+        // "Mesh Master stopped: unreachable · Cage 1 was left out: …". The same words without that are a stop as before.)
+        ['a helper out of memory, in its own words', [ball, cage], () => { throw stops.workerFailure({ error: 'unreachable', memory: true }); }],
+        ['a helper stopped, not for want of memory', [ball, cage], () => { throw stops.workerFailure({ error: 'unreachable' }); }],
         ['nothing to mesh', [cage]],
       ];
       for (const [name, chosen, meshed] of openings) {
@@ -769,8 +774,10 @@ for (const p of panels) {
         seen[name] = look().line;
         panel.close();
       }
+      const leftOut = 'Cage 1 was left out: its form could not be made (This cell would fold over.)';
       assert.deepEqual(seen, { 'no room in the browser': `fail: ${SAID}`, 'out of memory on the page': `fail: ${SAID}`, 'no room for the mesh helper\'s module': `fail: ${SAID}`,
-        'nothing to mesh': `fail: ${said}: There are no objects to export. · Cage 1 was left out: its form could not be made (This cell would fold over.)` });
+        'a helper out of memory, in its own words': `fail: ${SAID}`, 'a helper stopped, not for want of memory': `fail: ${said}: unreachable · ${leftOut}`,
+        'nothing to mesh': `fail: ${said}: There are no objects to export. · ${leftOut}` });
     } finally { setCageGridMaker(undefined); clearCageGrids(); page.restore(); }
   });
 }
@@ -797,6 +804,25 @@ test('hollower-panel: after a stop of its worker\'s module, Bake SDF still bakes
     } finally { console.warn = warn; page.restore(); }
   }
   assert.deepEqual(seen, ['warm', 'finish'].map(at => ({ at, line: `fail: ${SAID}`, controls: false, bake: false, bakeSDF: true, export: false, baked: [{ triangles: 2, wall: 1.5 }] })));
+});
+
+// The Hollower's Bake SDF button is not among what says the page's sentence (the owner's word of 23 December: Export
+// STL and a panel as it opens; Import and Repair in words of their own): it says "No SDF: " and the failure's words,
+// as it did, also where the mesher's worker says beside its words that memory ran out.
+test('hollower-panel: Bake SDF that fails for want of memory in the mesher\'s worker says what it said, "No SDF: " and the worker\'s own words', async () => {
+  const p = panels[0], page = installPanelPage(), seen = [];
+  try {
+    for (const failure of [stops.workerFailure({ error: 'unreachable', memory: true }), stops.workerFailure({ error: 'unreachable' }), new Error(SAID)]) {
+      const { panel, look, button } = await panelOn(p, page, {}, { bakeSDF: async () => { throw failure; } });
+      void panel.open();
+      await idle();
+      await button('bakeSDF').onclick();
+      await idle();
+      seen.push(look().line);
+      panel.close();
+    }
+    assert.deepEqual(seen, ['fail: No SDF: unreachable', 'fail: No SDF: unreachable', `fail: No SDF: ${SAID}`]);
+  } finally { page.restore(); }
 });
 
 // Mesh Master stopped while the count shown has passed its check (its buttons on): the count asked for again, whose
@@ -1019,29 +1045,37 @@ for (const p of panels) {
     const page = installPanelPage(), { getGeometryCore, setGeometryCore } = await load('geometry-core'), kept = getGeometryCore(), seen = {};
     try {
       const { executeMeshTask } = await load('mesh-job');
-      const { createMeshWorker } = await moduleWithImports('mesh-worker-client', { MeshWorker: onThisThread('mesh-worker'), executeMeshTask });
+      const { createMeshWorker } = await moduleWithImports('mesh-worker-client', { MeshWorker: onThisThread('mesh-worker'), executeMeshTask, workerFailure: stops.workerFailure });
       const module = moduleWithCeiling(64), triangle = () => ({ positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), index: null, matrix: new THREE.Matrix4().toArray(), generated: false });
       // A panel's form as the page makes it: its file written by the mesh helper, started for it, then read.
-      const formWith = given => async () => {
+      const formWith = (given, surface = triangle()) => async () => {
         const helper = createMeshWorker(() => {}, given);
-        try { await helper.stl([triangle()], 256); } finally { helper.dispose(); }
+        try { await helper.stl([surface], 256); } finally { helper.dispose(); }
         return { positions: ball(10, 25), label: 'Ball' };
       };
+      // (The helper's own module out of memory as it writes the form's file: an SDF's surface of 74,420 triangles, which
+      // the writer cleans in its module, given 16 MiB. The module stops, the helper answers "unreachable" and says that
+      // memory ran out: it was "Mesh Master stopped: unreachable". With fewer triangles the form is made as before.)
+      const solid = detail => ({ ...triangle(), positions: ball(detail, 25), generated: true }), little = moduleWithCeiling(16);
       for (const [when, failure, collect = formWith(module)] of [['no room for its module', () => new RangeError(NO_ROOM_FOR_A_MODULE)], ['not a module', null, formWith({})],
         ['a RangeError that is not for want of memory', () => new RangeError(TOO_DEEP)], ['another kind of failure that speaks of memory', () => new Error(VOLUME_HELPERS)],
         ['an answer of its own that speaks of memory', null, async () => { throw new Error(VOLUME_HELPERS); }],
         // (The browser's line as one that does not put "Uncaught" before it would give it: none was tried.)
-        ['no room for its module, the line without "Uncaught"', null, async () => { throw new Error(`RangeError: ${NO_ROOM_FOR_A_MODULE}`); }]]) {
+        ['no room for its module, the line without "Uncaught"', null, async () => { throw new Error(`RangeError: ${NO_ROOM_FOR_A_MODULE}`); }],
+        ['its own module out of memory, writing the form', null, formWith(little, solid(60))], ['fewer triangles then', null, formWith(little, solid(20))]]) {
         const { panel, look } = await panelOn(p, page, {}, { collect });
         setGeometryCore(undefined);
         stopped.failure = failure;
         seen[when] = await openedOnce(panel, look);
         stopped.failure = null;
       }
+      // (With fewer triangles the form is made and the panel prepares it: its count, or its wall, is there to move.)
+      seen['fewer triangles then'] = { prepared: seen['fewer triangles then'].controls };
       assert.deepEqual(seen, { 'no room for its module': ended(SAID), 'not a module': ended(`${said}: ${notOne}`),
         'a RangeError that is not for want of memory': ended(`${said}: Uncaught RangeError: ${TOO_DEEP}`),
         'another kind of failure that speaks of memory': ended(`${said}: Uncaught Error: ${VOLUME_HELPERS}`), 'an answer of its own that speaks of memory': ended(`${said}: ${VOLUME_HELPERS}`),
-        'no room for its module, the line without "Uncaught"': ended(SAID) });
+        'no room for its module, the line without "Uncaught"': ended(SAID),
+        'its own module out of memory, writing the form': ended(SAID), 'fewer triangles then': { prepared: true } });
     } finally { setGeometryCore(kept); page.restore(); }
   }));
 }

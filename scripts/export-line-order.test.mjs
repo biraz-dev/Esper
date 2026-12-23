@@ -24,6 +24,8 @@ const { slicedExport, slicedExportNote, finerExportNote } = await load('export-s
 const { softenedNote } = await load('thin-shape');
 const { cagesComing, cagesAwaited, cagesLeftOut, formsAwaited } = await load('object-visibility');
 const { isCage, CAGE_KIND } = await load('grid-shape');
+// (How the page tells that memory ran out, and what it says then: src/worker-stop.ts.)
+const { outOfMemory, OUT_OF_MEMORY } = await load('worker-stop');
 
 const source = readFileSync(new URL('../src/main-files.ts', import.meta.url), 'utf8');
 const start = source.indexOf('  exportButton.onclick = async () => {'), end = source.indexOf('  return { selectionSTL, slicedSolids };', start);
@@ -44,7 +46,7 @@ async function exportLine(said, meshes = pieces(), names = new Map(), cagesFaile
     getSelected: () => [], sdf: { meshing: {} }, exportObjects: () => meshes, exportCages: () => [], objects: meshes, isLocator: () => false, isModifier: () => false,
     softenedNote, nameOf: id => names.get(id), sceneLength: value => `${value} mm`, finerExportNote, slicedExportNote,
     // (No Cage among the stand-ins' meshes: `cagesFailed` is what cagesComing tells of the Cages once they have settled.)
-    cagesComing: cagesFailed ? () => Promise.resolve(cagesFailed) : cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton };
+    cagesComing: cagesFailed ? () => Promise.resolve(cagesFailed) : cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, outOfMemory, OUT_OF_MEMORY };
   new Function(...Object.keys(dependencies), buttonJS)(...Object.values(dependencies));
   await exportButton.onclick();
   return status.textContent;

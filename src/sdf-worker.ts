@@ -6,7 +6,8 @@ import { instantiateVolumeKernel } from './volume-wasi';
 import { createVolumeKernel, type VolumeCPU } from './volume-kernel';
 import { clearVolumeCaches, executeFieldJob, executeVolumeJob, executeVolumeJobAsync, type VolumeMesherWasm } from './volume';
 import { createChunkHelpers, type ChunkHelpers } from './chunk-helpers';
-import { setGeometryCore } from './geometry-core';
+import { allocationsRefused, setGeometryCore } from './geometry-core';
+import { ranOutOfMemory } from './worker-stop';
 import { createSourceKeeper } from './kept-sources';
 import { contentDigest, createGridStore, distrustGrids, keepGrids, storedGrids, type GridLookup, type GridStore } from './grid-store';
 import { executeMatrixJob, MATRIX_RESULT, type MatrixRequest } from './matrix-job';
@@ -40,6 +41,9 @@ scope.onmessage = async event => {
   const request = event.data;
   if (request.type === 'abandon') { abandoned.add(request.id); return; }
   let lookup: GridLookup | undefined;
+  // What its modules had been refused as the request began (worker-stop.ts): its own, and the volume kernel's, a copy
+  // of its own (`held`: the one there was then; a job may start another).
+  const refused = allocationsRefused(), held = kernel, heldRefused = held?.refused ?? 0;
   try {
     if (request.type === 'init') {
       moduleBytes = request.bytes;
@@ -120,6 +124,13 @@ scope.onmessage = async event => {
     }
     scope.postMessage({ type: 'result', id: request.id, buffers: sent }, [...transfer]);
   } catch (error) {
+    // Whether memory ran out (worker-stop.ts), asked of the modules that answered, before a fresh one takes a stopped
+    // one's place: the mesher's own, or the volume kernel's, refused an allocation since the request began (a kernel
+    // started for this job, since it was made). The worker answers in the failure's own words, as Bake SDF, To SDF,
+    // Slice and the display show them, and says so beside them: Export STL and the panels then say it in theirs.
+    // (Not of a job dropped because it was asked to.)
+    const memory = !(error instanceof Error && error.name === 'AbortError')
+      && (ranOutOfMemory(error, refused) || (!!kernel && kernel.refused > (kernel === held ? heldRefused : 0)));
     // A job that failed on a grid read from the store: that record is not read again.
     if (lookup && grids && !(error instanceof Error && error.name === 'AbortError')) distrustGrids(lookup, grids);
     // A trapped CPU operation may leave native temporary allocations alive.
@@ -133,6 +144,6 @@ scope.onmessage = async event => {
       wasm = new WebAssembly.Instance(compiled).exports as unknown as SDFWasm; setGeometryCore(wasm); nano = undefined;
     }
     scope.postMessage({ type: 'error', id: request.type === 'mesh' ? request.id : null,
-      error: error instanceof Error ? error.message : String(error) });
+      error: error instanceof Error ? error.message : String(error), ...(memory ? { memory } : {}) });
   } finally { if (request.type === 'mesh') abandoned.delete(request.id); }
 };

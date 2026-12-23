@@ -25,6 +25,8 @@ const { createModifiers, sourceGeometry } = await load('modifiers');
 const { MAX_VOLUME_MEMORY_MB } = await load('volume-types');
 const { isCage } = await load('grid-shape');
 const { holdCageGrids } = await load('cage-volumes');
+// How the page tells that memory ran out, and what it says then (src/worker-stop.ts).
+const { workerFailure, outOfMemory, OUT_OF_MEMORY } = await load('worker-stop');
 
 const kernel = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
 /** The mesher's helper workers, as they run a job: a Cage's and a converted mesh's in the volume kernel. */
@@ -41,7 +43,7 @@ const exportJS = js(filesPart('  async function selectionSTL(', '  // How many s
   + filesPart('  exportButton.onclick = async () => {', '  return { selectionSTL, slicedSolids };'));
 let serial = 0;
 /** A module of src with its imports given (`imports`), as scripts/mesh-worker.test.mjs loads the client. */
-async function injected(name, imports) {
+export async function injected(name, imports) {
   const key = `esper-export-page-${++serial}`; globalThis[key] = imports;
   const source = readFileSync(new URL(`../src/${name}.ts`, import.meta.url), 'utf8');
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/^import .*?;\n/gm, '');
@@ -51,8 +53,9 @@ async function injected(name, imports) {
 
 /** Export STL of `objects` pressed on the page, `selected` selected, the scene meshed at `resolution`, its jobs run by
  * `runner` (as the helper workers run them): the footer's line, and the file written, by its digest (none where it
- * could not be). */
-export async function exportedOnPage(objects, selected = [], { resolution = 1, runner = helperRunner } = {}) {
+ * could not be). `helper`: the mesh helper's Worker in place of the stand-in (the real one on this thread,
+ * scripts/memory-kit.mjs), started with `module` where one is given. */
+export async function exportedOnPage(objects, selected = [], { resolution = 1, runner = helperRunner, helper, module } = {}) {
   applyObjectVisibility(objects);
   const downloaded = [];
   class MeshWorker {
@@ -68,8 +71,9 @@ export async function exportedOnPage(objects, selected = [], { resolution = 1, r
     }
     terminate() {}
   }
-  const { createMeshWorker } = await injected('mesh-worker-client', { MeshWorker, executeMeshTask });
-  const meshWorker = createMeshWorker(() => {});
+  // (The stand-in answers a failure in the failure's words alone: what the helper says of memory is the real one's to say.)
+  const { createMeshWorker } = await injected('mesh-worker-client', { MeshWorker: helper ?? MeshWorker, executeMeshTask, workerFailure });
+  const meshWorker = createMeshWorker(() => {}, module);
   const cuttingSDFs = () => {
     const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
     return new Set(models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || held.has(mesh)) && !isObjectHidden(mesh, objects)));
@@ -83,7 +87,7 @@ export async function exportedOnPage(objects, selected = [], { resolution = 1, r
     sdf: { meshing: { resolution, decimation: 0 }, geometry: mesh => mesh.geometry }, isCage,
     isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),
     isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote,
-    cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, holdCageGrids,
+    cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, holdCageGrids, outOfMemory, OUT_OF_MEMORY,
   };
   new Function(...Object.keys(dependencies), `${exportJS}\nreturn { selectionSTL };`)(...Object.values(dependencies));
   await exportButton.onclick();
