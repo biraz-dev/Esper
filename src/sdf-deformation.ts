@@ -200,7 +200,8 @@ export function changedBendsLine(before: Bends, objects: Mesh[], undo: string): 
 /**
  * Before `removed` leave the scene, what they hold moving up into their places (Ungroup, Delete): each Field or Lattice
  * that bends one of them, as its parent or by name, is set to bend by name what that one held, which comes to stand
- * beside it; so it bends just what it bent before. Nothing moves. One whose aims leave nothing behind is left as it is.
+ * beside it; so it bends just what it bent before. Nothing moves. One whose aims leave nothing behind is left as it is,
+ * but for one that bent the group it stood in and comes to stand in another: that one is set to bend nothing.
  * A name it keeps for a shape that stands elsewhere stays in its list, where it stood: moved back beside it, that
  * shape is bent again, as before.
  */
@@ -214,12 +215,21 @@ export function reaimAtRemoved(removed: readonly Mesh[], objects: Mesh[]): void 
       const beneath = new Set(withDescendants([aim], objects));
       return objects.filter(object => beneath.has(object) && object !== bend && !gone.has(object) && !bender(object) && standing(object) === place);
     };
-    // (A shape that goes with all it holds leaves its name behind, as it always has.)
-    if (!aims.some(aim => gone.has(aim) && held(aim).length)) continue;
+    const aimAt = (targets: string[]) => {
+      if (bend.userData.kind === 'lattice') bend.userData.lattice = { ...bend.userData.lattice, targets };
+      else bend.userData.fieldTargets = targets;
+    };
+    if (!aims.some(aim => gone.has(aim) && held(aim).length)) {
+      // One that bent the group it stood in, which held nothing for it to name: where another group stands above, it
+      // would come to bend that one and all it holds, which nobody chose. It is aimed at nothing, and bends nothing,
+      // as before. (At the top there is nothing it could come to bend: there it is left as it was, and bends a group
+      // again once it is put into one. A shape that goes with all it holds leaves its name behind, as it always has.)
+      if (named === null && parent && gone.has(parent) && place) aimAt([]);
+      continue;
+    }
     const live = new Map(aims.map(aim => [aim.uuid, aim]));
     const targets = [...new Set((named ?? [...live.keys()]).flatMap(id => { const aim = live.get(id); return aim && gone.has(aim) ? held(aim).map(object => object.uuid) : [id]; }))];
-    if (bend.userData.kind === 'lattice') bend.userData.lattice = { ...bend.userData.lattice, targets };
-    else bend.userData.fieldTargets = targets;
+    aimAt(targets);
   }
 }
 

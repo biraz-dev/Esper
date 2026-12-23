@@ -80,3 +80,49 @@ test('Delete of a Symmetry: a Field beside it that named it keeps the name of a 
   assert.deepEqual(deformers(cube, objects).map(object => object.name), ['Field 1']);
 });
 
+// A Field or Lattice alone in a group bends that group and all it holds: nothing. Ungrouped inside another group, it
+// came to stand in that one and bent all that it holds, so a shape nobody chose was bent (on the live site too). Aimed
+// at what its group held, it is aimed at nothing, and bends nothing still. At the top there is nothing it could come
+// to bend: there it is left as it was, and bends a group again once it is put into one.
+// Wrong cures these catch, each tried: aimed at nothing at the top too (put into a group, it bends nothing for good);
+// aimed at nothing whenever its group goes, whatever the group held (what the group held springs back); a Field so
+// aimed and a Lattice left as it was.
+for (const [kind, make] of [['Field', field], ['Lattice', lattice]]) {
+  test(`Ungroup of a group that held nothing but a ${kind}, inside another group: the ${kind} bends nothing still, and the form is the same`, () => {
+    const outer = holder('Outer'), ball = shape('Ball', { position: [-.6, 0, 0], parent: outer }), inner = holder('Inner', { parent: outer });
+    const bend = make(`${kind} 1`, null, { parent: inner }), objects = [outer, ball, inner, bend], before = formAt(objects, points), page = scenePage(objects);
+    page.select([inner]); page.ungroup();
+    assert.equal(sceneList(objects), `Outer\n  Ball\n  ${kind} 1`);
+    assert.deepEqual(deformers(ball, objects).map(object => object.name), [], 'the ball, which nobody chose');
+    assert.equal(differing(formAt(objects, points), before), 0, 'samples where the form is not what it was');
+    assert.equal(page.reports.at(-1), 'Ungroup · Inner removed · 1 object(s) kept where they were');
+    page.undo();
+    assert.deepEqual(bendTargets(named(objects, `${kind} 1`), objects).map(object => object.name), ['Inner'], 'one Undo: it bends its group again');
+  });
+}
+
+test('Delete of a Symmetry that held nothing but a Field, inside a group: the Field bends nothing still', () => {
+  const outer = holder('Outer'), ball = shape('Ball', { position: [-.6, 0, 0], parent: outer }), mirror = symmetry('Symmetry 1', { parent: outer });
+  const bend = field('Field 1', null, { parent: mirror }), objects = [outer, ball, mirror, bend], page = scenePage(objects);
+  page.select([mirror]); page.remove();
+  assert.deepEqual([sceneList(objects), deformers(ball, objects).length], ['Outer\n  Ball\n  Field 1', 0]);
+});
+
+test('Ungroup inside another group of a group that held a ball and a Field: the Field bends the ball still, by name, and nothing else there', () => {
+  const outer = holder('Outer'), other = shape('Other', { position: [.8, 0, 0], parent: outer }), inner = holder('Inner', { parent: outer });
+  const ball = shape('Ball', { position: [-.6, 0, 0], parent: inner }), bend = field('Field 1', null, { parent: inner });
+  const objects = [outer, other, inner, ball, bend], before = formAt(objects, points), page = scenePage(objects);
+  page.select([inner]); page.ungroup();
+  assert.deepEqual([ball, other].map(mesh => deformers(mesh, objects).map(object => object.name).join()), ['Field 1', '']);
+  assert.equal(differing(formAt(objects, points), before), 0, 'samples where the form is not what it was');
+});
+
+test('Ungroup at the top of a group that held nothing but a Field leaves the Field as it was: put into a group, it bends that group', () => {
+  const inner = holder('Inner'), bend = field('Field 1', null, { parent: inner }), set = holder('Set'), ball = shape('Ball', { position: [-.6, 0, 0], parent: set });
+  const objects = [inner, bend, set, ball], page = scenePage(objects);
+  page.select([inner]); page.ungroup();
+  assert.equal(bend.userData.fieldTargets, null, 'it names nothing, as before');
+  page.parent([bend], set);
+  assert.deepEqual(deformers(ball, objects).map(object => object.name), ['Field 1']);
+});
+
