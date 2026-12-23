@@ -157,3 +157,101 @@ test('the mesher\'s worker out of memory answers in its own words and says besid
     });
   } finally { setGeometryCore(kept); }
 });
+
+// Export STL (src/main-files.ts): out of memory, the page's sentence, alone, wherever in its work the memory ran out.
+// It was "Unable to export: " and whatever the failure said: "unreachable", the mesher's limit words, the browser's
+// line of a helper that could not start ("Uncaught RangeError: WebAssembly.Instance(): Out of memory: Cannot allocate
+// Wasm memory for new instance"), or the sentence itself after "Unable to export: "; and after it any Cage left out.
+// Now the sentence alone, as the panels say it (with a Cage left out too: the Cage is said beside what is written,
+// once the scene fits). Any other failure reads as it did, word for word.
+// The page's own Export STL is run (scripts/export-page-kit.mjs), with the real workers on this thread and the page's
+// module given less room. (Measured with the helper given 16 MiB and the mesher as built: the ball's file is written at
+// Detail 1, 45,076 triangles; at Detail 2 the helper's module stops as it cleans the file; at Detail 4 a buffer cannot
+// be made in it.)
+const { setCageGridMaker, clearCageGrids, cagesSettled } = await load('cage-volumes');
+const { newCageMesh } = await load('cage-record');
+const { cageForm } = await load('cage-forms');
+const { applyObjectVisibility } = await load('object-visibility');
+const EXPORTED = 'Exported 1 mesh object(s) to esper.stl in millimetres', LEFT_OUT = 'Cage 1 was left out: its form could not be made (This cell would fold over.)';
+const NO_ROOM_FOR_A_MODULE = 'WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance';
+const VOLUME_HELPERS = 'Volume memory allocation failed. Lower detail or use a smaller mesh.';
+/** A mesher whose every job fails with `failure`. */
+const failing = failure => ({ async run() { throw failure; }, cancel() {} });
+/** The line and whether a file was written. */
+const exportLine = async (objects, how) => { const { line, file } = await exportedOnPage(objects, [], how); return file ? `${line} [file]` : line; };
+/** The ball, and beside it Cage 1, whose form could not be made (`run` is given both). */
+async function withCageLeftOut(run) {
+  clearCageGrids(); setCageGridMaker({ build: () => Promise.reject(new Error('This cell would fold over.')) });
+  try {
+    const objects = plainBall(), cage = newCageMesh(cageForm('box'), new THREE.MeshMatcapMaterial(), 'white');
+    cage.userData.parentId = null; cage.name = 'Cage 1'; cage.position.x = 150; cage.updateMatrixWorld();
+    objects.push(cage); applyObjectVisibility(objects);
+    await cagesSettled([cage]);
+    return await run(objects);
+  } finally { setCageGridMaker(undefined); clearCageGrids(); }
+}
+/** While `run` runs, the browser has no room for a new module's memory (what it throws then) while `stopped.now`. */
+async function withNoRoomForModules(run) {
+  const Instance = WebAssembly.Instance, stopped = { now: false };
+  WebAssembly.Instance = function (...given) { if (stopped.now) throw new RangeError(NO_ROOM_FOR_A_MODULE); return new Instance(...given); };
+  try { return await run(stopped); } finally { WebAssembly.Instance = Instance; }
+}
+
+test('Export STL out of memory says the page\'s sentence, alone, wherever its work ran out; with less output detail the file is then written', async () => {
+  const kept = getGeometryCore(), seen = {};
+  try {
+    // The mesher's worker: its own module, and the volume kernel's.
+    let mesher = mesherWith(16);
+    seen['the mesher, Detail 2'] = await exportLine(plainBall(), { resolution: 2, runner: mesher.runner });
+    seen['the mesher, then Detail 1'] = await exportLine(plainBall(), { resolution: 1, runner: mesher.runner });
+    await withCageLeftOut(async objects => {
+      seen['the mesher, a Cage left out'] = await exportLine(objects, { resolution: 2, runner: mesher.runner });
+      seen['the mesher, a Cage left out, then Detail 1'] = await exportLine(objects, { resolution: 1, runner: mesher.runner });
+    });
+    mesher.runner.dispose();
+    mesher = mesherWith(64);
+    seen['the volume kernel'] = await exportLine(convertedBall(), { runner: mesher.runner });
+    mesher.runner.dispose();
+    // The mesh helper, as it writes the file: its module stopped, and a buffer it could not make.
+    const helper = meshHelperOnThisThread(), little = moduleWithCeiling(16);
+    for (const resolution of [2, 4, 1]) { setGeometryCore(kept); seen[`the helper, Detail ${resolution}`] = await exportLine(plainBall(), { resolution, helper, module: little }); }
+    // The browser without room for the helper's module as it starts, and with room again.
+    await withNoRoomForModules(async stopped => {
+      for (const now of [true, false]) {
+        setGeometryCore(kept); stopped.now = now;
+        seen[now ? 'no room for the helper\'s module' : 'with room again'] = await exportLine(plainBall(), { helper, module: moduleWithCeiling(64) });
+      }
+    });
+    assert.deepEqual(seen, {
+      'the mesher, Detail 2': SAID, 'the mesher, then Detail 1': `${EXPORTED} [file]`,
+      'the mesher, a Cage left out': SAID, 'the mesher, a Cage left out, then Detail 1': `${EXPORTED} · ${LEFT_OUT} [file]`,
+      'the volume kernel': SAID,
+      'the helper, Detail 2': SAID, 'the helper, Detail 4': SAID, 'the helper, Detail 1': `${EXPORTED} [file]`,
+      'no room for the helper\'s module': SAID, 'with room again': `${EXPORTED} [file]`,
+    });
+  } finally { setGeometryCore(kept); }
+});
+
+test('Export STL\'s other failures read as they did, word for word: a stop not for want of memory, a limit, words that only speak of memory, and a cancel', async () => {
+  const kept = getGeometryCore(), seen = {};
+  try {
+    const mesher = mesherWith();
+    seen['a mesh the kernel cannot read'] = await exportLine(enlarged([converted('Volume')], 40), { runner: mesher.runner });
+    mesher.runner.dispose();
+    for (const [name, failure] of [['a helper stopped, not for want of memory', stops.workerFailure({ error: 'unreachable' })],
+      ['the mesher\'s own limit', stops.workerFailure({ error: MESHER_LIMIT })], ['words that speak of memory', new Error(VOLUME_HELPERS)],
+      ['the browser\'s words in another kind of failure', new Error('Array buffer allocation failed')], ['a RangeError not for want of memory', new RangeError('Maximum call stack size exceeded')],
+      ['a cancel', Object.assign(new Error('Superseded SDF rebuild'), { name: 'AbortError' })]]) seen[name] = await exportLine(plainBall(), { runner: failing(failure) });
+    await withCageLeftOut(async objects => {
+      seen['a stop with a Cage left out'] = await exportLine(objects, { runner: failing(stops.workerFailure({ error: 'unreachable' })) });
+      seen['a cancel with a Cage left out'] = await exportLine(objects, { runner: failing(Object.assign(new Error('Stopped'), { name: 'AbortError', outOfMemory: true })) });
+    });
+    assert.deepEqual(seen, {
+      'a mesh the kernel cannot read': `Unable to export: ${NOT_CLOSED}`,
+      'a helper stopped, not for want of memory': 'Unable to export: unreachable', 'the mesher\'s own limit': `Unable to export: ${MESHER_LIMIT}`,
+      'words that speak of memory': `Unable to export: ${VOLUME_HELPERS}`, 'the browser\'s words in another kind of failure': 'Unable to export: Array buffer allocation failed',
+      'a RangeError not for want of memory': 'Unable to export: Maximum call stack size exceeded', 'a cancel': 'STL export cancelled',
+      'a stop with a Cage left out': `Unable to export: unreachable · ${LEFT_OUT}`, 'a cancel with a Cage left out': 'STL export cancelled',
+    });
+  } finally { setGeometryCore(kept); }
+});
