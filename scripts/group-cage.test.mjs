@@ -155,6 +155,6 @@ test('Shell over a Cage, and Bake SDF hiding one: a Field beside it that bends i
     assert.deepEqual([shared.c, shared.bend, shared.ball].map(object => holderOf(object, shared.objects)), [group, 'the scene', 'the scene'], wrap);
     assert.deepEqual(deformers(shared.ball, shared.objects).map(object => object.name), ['Field 1'], `${wrap}: the ball, not asked for, keeps its bend`);
     const said = wrap === 'shell' ? second.reports.at(-1) : second.stowSaid();
-    assert.ok(said.endsWith('Cage 1 is no longer bent by Field 1 · Ctrl+Z puts it back'), `${wrap}: ${said}`);
+    assert.ok(wrap === 'shell' ? said.startsWith('Shell · Cage 1 is no longer bent by Field 1 · Ctrl+Z puts it back · ') : said === 'Cage 1 is no longer bent by Field 1 · Ctrl+Z puts it back', `${wrap}: ${said}`);
   }
 });

@@ -214,7 +214,8 @@ export function createArrange(deps: ArrangeDeps) {
   function shellCommand() {
     const done = shellSelection();
     if ('refused' in done) { report(`Shell · ${done.refused}`); return; }
-    report(`Shell · ${done.group.name} hollows its SDFs to a ${formatLength(done.group.userData.sdf.wall)} wall · the Inspector sets it; a shape set to Subtract opens it${done.bends ? ` · ${done.bends}` : ''}`);
+    // (A bend lost or gained is said first: the status bar cuts a long line short.)
+    report(`Shell · ${done.bends ? `${done.bends} · ` : ''}${done.group.name} hollows its SDFs to a ${formatLength(done.group.userData.sdf.wall)} wall · the Inspector sets it; a shape set to Subtract opens it`);
   }
   // A Panel cut (a null set to Panel, sdf-scope.ts) through the middle of
   // the selected SDFs (or the scene's), level with the workplane, its square

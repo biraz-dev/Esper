@@ -227,13 +227,15 @@ export function createCreate(deps: CreateDeps) {
       modifiers.update();
       selection.select(mesh);
       commitEdit();
-      const bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
-      document.querySelector('#status')!.textContent = (kind === 'lattice'
-        ? `Lattice${roots.length > 1 ? ' · Grouped with the selection under Lattice group: it bends its siblings' : ''} · Click or Shift-click points · W/E/R transforms selected points · Escape returns to the lattice`
-        : kind === 'field' ? 'Field · Assign a transform in Options, then move/rotate/scale its influence sphere'
-        : kind === 'radial' ? 'Radial · Children repeat around local Y · Count and radius are in Options'
-        : kind === 'scatter' ? 'Scatter · Its children are the pieces · Pick the surface to cover in Options (or parent the Scatter to it)'
-        : 'Symmetry · Children use local +X mirrored across YZ · Delete keeps the children') + (bends ? ` · ${bends}` : '');
+      // (A bend lost or gained is said right after the name, before the standing words: the status bar cuts a long
+      // line short, and after 176 letters of a Lattice's line these were the words it cut.)
+      const bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo'), said = (name: string, standing: string) => `${name} · ${bends ? `${bends} · ` : ''}${standing}`;
+      document.querySelector('#status')!.textContent = kind === 'lattice'
+        ? said('Lattice', `${roots.length > 1 ? 'Grouped with the selection under Lattice group: it bends its siblings · ' : ''}Click or Shift-click points · W/E/R transforms selected points · Escape returns to the lattice`)
+        : kind === 'field' ? said('Field', 'Assign a transform in Options, then move/rotate/scale its influence sphere')
+        : kind === 'radial' ? said('Radial', 'Children repeat around local Y · Count and radius are in Options')
+        : kind === 'scatter' ? said('Scatter', 'Its children are the pieces · Pick the surface to cover in Options (or parent the Scatter to it)')
+        : said('Symmetry', 'Children use local +X mirrored across YZ · Delete keeps the children');
     });
   }
   function addCurve(data: CurveData, kind: 'curve' | 'circle' = 'curve') {

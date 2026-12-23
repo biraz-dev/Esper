@@ -9,7 +9,7 @@ import { scenePage, shape, holder, field, holderOf, sceneList, deformers, parent
 // different groups would bend none of them: it is refused, and the footer says why.
 const ball = (parent = null) => shape('Ball', { position: [-.5, 0, 0], parent });
 const cube = (parent = null) => shape('Cube', { kind: 'cube', position: [.8, 0, 0], parent, sdf: { width: .8, height: .8, depth: .8 } });
-const lost = ' · Ball is no longer bent by Field 1 · Ctrl+Z puts it back';
+const lost = 'Ball is no longer bent by Field 1 · Ctrl+Z puts it back';
 
 for (const [command, run, under] of [['Shell', page => page.shell(), 'Shell'], ['Symmetry', page => page.add('symmetry'), 'Symmetry 1']]) {
   test(`${command} over a shape: a Field beside it that bends it alone goes in with it; one that bends another shape too stays, and the footer says so`, () => {
@@ -21,7 +21,7 @@ for (const [command, run, under] of [['Shell', page => page.shell(), 'Shell'], [
     b = ball(); c = cube(); bend = field('Field 1', [b, c]); objects = [b, c, bend]; page = scenePage(objects);
     page.select([b]); run(page);
     assert.deepEqual([b, bend, c].map(object => holderOf(object, objects)), [under, 'the scene', 'the scene'], 'nothing not selected goes under it');
-    assert.ok(page.reports.at(-1).endsWith(lost), page.reports.at(-1));
+    assert.ok(page.reports.at(-1).startsWith(`${command} · ${lost} · `), page.reports.at(-1));
   });
 }
 
@@ -50,7 +50,7 @@ test('Bake SDF hides what it stands in for in a group of its own: a Field beside
   b = ball(); c = cube(); bend = field('Field 1', [b, c]); objects = [b, c, bend]; page = scenePage(objects);
   page.stow([b], 'Ball');
   assert.deepEqual([b, bend, c].map(object => holderOf(object, objects)), ['Ball · originals', 'the scene', 'the scene']);
-  assert.equal(page.stowSaid(), lost.slice(' · '.length));
+  assert.equal(page.stowSaid(), lost);
 });
 
 // What stands beneath a Field or Lattice goes wherever that one goes. So one that bends the selection alone, and holds
@@ -107,4 +107,26 @@ test('G where the selection stands: a Field that bends it and holds a shape that
   assert.deepEqual([holderOf(b, objects), holderOf(bend, objects), above(c, objects)], ['Group', 'Group', 'Field 1 < Group < the scene']);
   assert.equal(differing(before, formAt(objects, samples)), 0, 'samples of the form that changed');
   assert.equal(page.reports.at(-1), 'Group · Group holds the selection · Also in it, so that nothing loses its bend: Field 1 · Alt+G ungroups it');
+});
+
+// The status bar is one line, cut short where the window ends: about 200 letters show in a window 1,280 px wide and 215
+// in one 1,366 px wide (measured in the page). The words for a bend lost or gained stood after each command's standing
+// words, 176 letters of them after Create > Lattice, and so were the words that were cut: "… · Escape returns to the
+// lattice · SDF Sphere 1 is no lo". Now they stand right after the command's name, before its standing words, as Bake
+// SDF's line says them first.
+// Wrong cures these catch, each tried: the words put first after Create > Lattice alone, where it was seen (the other
+// four fail); the words put after the first of a line's standing parts (all five fail).
+test('Shell and Create say a bend lost or gained right after their name, before their standing words: within the first 100 letters, where no window cuts them', () => {
+  for (const [command, run] of wraps.slice(0, 5)) {
+    // The line with nothing to say of a bend, then the same command with a Field beside the selection that bends another shape too.
+    const said = withField => {
+      const b = ball(), d = dome(), c = cube(), objects = [b, d, c, ...withField ? [field('Field 1', [b, c])] : []], page = scenePage(objects);
+      page.select([b, d]); run(page);
+      return page.reports.at(-1);
+    };
+    const plain = said(false), name = plain.slice(0, plain.indexOf(' · ')), line = said(true);
+    assert.doesNotMatch(plain, /bent by/, command);
+    assert.equal(line, `${name} · ${lost} · ${plain.slice(name.length + ' · '.length)}`, command);
+    assert.ok(line.indexOf(lost) + lost.length <= 100, `${command}: the words end at letter ${line.indexOf(lost) + lost.length}`);
+  }
 });
