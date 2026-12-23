@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { scenePage, pageCode, shape, holder, field, lattice, formAt, spread, differing, sceneList, sceneRows, isSDF, parentOf, deformers, bendTargets } from './group-kit.mjs';
+import { load } from './load-typescript.mjs';
 
 // The Group command (G) over random scenes, through the page's own code (group-kit.mjs), with nothing allowed for noise.
 // A scene: up to two groups (plain, a Shell, a cutting group, one inside another or not), two to five shapes, now and
@@ -24,7 +25,20 @@ import { scenePage, pageCode, shape, holder, field, lattice, formAt, spread, dif
 // stays where it is). Where a bend was lost and said so, how many changed the form, and at how many samples; and for
 // each scene judged "kept", G as it was: how many lost a bend then, and how many changed the form.
 //
-// The test runs a few scenes; GROUP_SEARCH=from-to runs those instead, and prints the counts.
+//
+// With the pieces of a Slice (the second test): the same scenes, two shapes that add, side by side, marked as the two
+// pieces of one Slice, as Slice marks them (main-tools.ts). Marked pieces join with no blend while they stand in the same
+// group; a plain group does not count, one with a cutter of its own does (sdf-scope.ts).
+//
+//   apart      two pieces kept apart before G, neither asked for, are kept apart after it; and where the selection
+//              stands at one level and no cutter went into the new group, every two pieces are (a plain group parts
+//              nothing).
+//
+// The other rules hold as they are, "kept" bit for bit among them. (Until it was mended, G on a shape and a cutter took
+// in, with a Field beside them, one piece of a Slice without its other side: the two then blended along their cut.)
+//
+// The test runs a few scenes; GROUP_SEARCH=from-to runs those instead, and prints the counts; GROUP_SEARCH_PIECES=from-to
+// the scenes with pieces.
 
 /** G as it was before Fields and Lattices came along (main-arrange.ts, 14 December). */
 const BEFORE = `
@@ -37,6 +51,8 @@ const BEFORE = `
     report(\`Group · \${group.name} holds the selection\${ungroup ? \` · \${ungroup} ungroups it\` : ''}\`);
   }
 `;
+
+const { sdfScopeGroups, sdfPiecesApart } = await load('sdf-scope');
 
 function rng(seed) {
   let state = seed >>> 0;
@@ -53,8 +69,9 @@ const cuts = object => CUTTING.has(object.userData.sdf?.operation);
 const bends = object => ['field', 'lattice'].includes(object.userData.kind);
 
 /** Scene number `seed` (made anew each call, the same each time, ids and all): `objects`, `chosen` (what G
- * is given), `made` (in words). `plain`: no Field or Lattice. */
-function makeScene(seed, { plain = false } = {}) {
+ * is given), `made` (in words). `plain`: no Field or Lattice. `pieces`: two shapes that add, side by side, are the two
+ * pieces of a Slice (drawn from a sequence of their own: the scene is otherwise the one made without them). */
+function makeScene(seed, { plain = false, pieces = false } = {}) {
   const random = rng(seed), pick = list => list[Math.floor(random() * list.length)], between = (low, high) => low + random() * (high - low);
   // (Its ids from a sequence of their own: shapes fold in the order of their ids, so a scene made again gives the same
   // form only with the same ones.)
@@ -74,6 +91,16 @@ function makeScene(seed, { plain = false } = {}) {
     const mesh = id(shape(named(cutter ? 'Cutter' : cube ? 'Cube' : 'Ball'), { kind: cube ? 'cube' : 'sphere', parent, sdf,
       position: [between(-1, 1), between(-.7, .7), between(-.5, .5)] }));
     objects.push(mesh); made.push(`${mesh.name} in ${at(parent)}`);
+  }
+  if (pieces) {
+    // (Not in a cutting group: its shapes cut together, and a mark there means nothing.)
+    const marks = rng(seed * 104729 + 7), adding = level => objects.filter(object => isSDF(object) && !cuts(object) && parentOf(object, objects) === level);
+    const places = levels.filter(level => !(level && cuts(level)) && adding(level).length > 1);
+    if (places.length) {
+      const some = adding(places[Math.floor(marks() * places.length)]), first = some.splice(Math.floor(marks() * some.length), 1)[0], second = some[Math.floor(marks() * some.length)];
+      first.userData.sliceId = second.userData.sliceId = first.uuid; first.userData.sliceFirst = true;
+      made.push(`${first.name} and ${second.name} the pieces of a Slice`);
+    }
   }
   if (!plain) for (let i = 1 + Math.floor(random() * 3); i > 0; i--) {
     const level = pick(levels), beside = objects.filter(object => parentOf(object, objects) === level && !bends(object));
@@ -106,14 +133,21 @@ const shapesOf = objects => objects.filter(isSDF);
 /** Which Fields and Lattices bend each shape, in order, by name. */
 const bendings = objects => shapesOf(objects).map(mesh => `${mesh.name}: ${deformers(mesh, objects).map(bend => bend.name).join(' ')}`).join('; ');
 
+/** Each two shapes that are pieces of a Slice kept apart, as the form is worked out (sdf-scope.ts). */
+function apartPairs(objects) {
+  const paths = sdfScopeGroups(shapesOf(objects), objects), solids = shapesOf(objects).filter(mesh => !cuts(mesh)), pairs = [];
+  for (let i = 0; i < solids.length; i++) for (let j = i + 1; j < solids.length; j++) if (sdfPiecesApart(paths.get(solids[i]), paths.get(solids[j]))) pairs.push([solids[i], solids[j]]);
+  return pairs;
+}
+
 /** Scene `seed` grouped by G as it is now, judged; and by G as it was, for the count of bends lost before the change. */
-function judge(seed, tally) {
-  const scene = makeScene(seed), { objects, chosen } = scene;
+function judge(seed, tally, { pieces = false } = {}) {
+  const scene = makeScene(seed, { pieces }), { objects, chosen } = scene;
   const roots = chosen.filter(mesh => !chosen.some(other => other !== mesh && withinOf(other, mesh, objects)));
   const oneLevel = roots.every(mesh => parentOf(mesh, objects) === parentOf(roots[0], objects));
   const within = new Set(objects.filter(object => roots.some(root => root === object || withinOf(root, object, objects))));
   const was = new Map(shapesOf(objects).map(mesh => [mesh, deformers(mesh, objects)])), wasParent = new Map(objects.map(object => [object, parentOf(object, objects)]));
-  const before = formAt(objects, points, { resolution: 1 }), count = objects.length;
+  const before = formAt(objects, points, { resolution: 1 }), count = objects.length, keptApart = apartPairs(objects);
   const page = scenePage(objects);
   page.select(chosen); page.group();
   const footer = page.reports.at(-1) ?? '', made = objects.length > count ? objects.at(-1) : null;
@@ -121,6 +155,13 @@ function judge(seed, tally) {
   if (!oneLevel) tally.across++;
   if (!made) tally.nothing++;
   const fault = words => tally.faults.push(`scene ${seed} (${scene.made.join('; ')}): ${words} (footer: ${footer})`);
+  // The pieces of a Slice: never parted for what was not asked for, and by a plain group never.
+  if (keptApart.length) {
+    const now = sdfScopeGroups(shapesOf(objects), objects), plainGroup = oneLevel && !(made && objects.some(object => parentOf(object, objects) === made && cuts(object)));
+    tally.pieces++;
+    for (const [a, b] of keptApart) if ((plainGroup || !within.has(a) && !within.has(b)) && !sdfPiecesApart(now.get(a), now.get(b)))
+      fault(`${a.name} and ${b.name}, pieces of a Slice${plainGroup ? '' : ' not asked for'}, are no longer kept apart`);
+  }
   // Never changed for what was not asked for: its bends, and, where it is tied to its place, where it stands.
   let lost = 0;
   for (const [mesh, bends] of was) {
@@ -146,7 +187,7 @@ function judge(seed, tally) {
   const changed = differing(before, formAt(objects, points, { resolution: 1 }));
   if (changed) fault(`${changed} samples of the form changed`);
   // G as it was, on the same scene made again: did it lose a bend, and change the form?
-  const old = makeScene(seed), oldPage = scenePage(old.objects, { code: pageCode({ group: BEFORE }) }), oldWas = bendings(old.objects);
+  const old = makeScene(seed, { pieces }), oldPage = scenePage(old.objects, { code: pageCode({ group: BEFORE }) }), oldWas = bendings(old.objects);
   oldPage.select(old.chosen); oldPage.group();
   if (bendings(old.objects) !== oldWas) tally.lostBefore++;
   const oldChanged = differing(before, formAt(old.objects, points, { resolution: 1 }));
@@ -165,10 +206,10 @@ function judgePlain(seed, tally) {
   if (!same) tally.faults.push(`plain scene ${seed} (${scene.made.join('; ')}): not as before`);
 }
 
-function search(from, to) {
+function search(from, to, { pieces = false } = {}) {
   const tally = { scenes: 0, samples: 0, kept: 0, broughtIn: 0, across: 0, acrossKept: 0, nothing: 0, lostSaid: 0, lostSaidChanged: 0, lostSaidSamples: 0,
-    cutterChosen: 0, lostBefore: 0, changedBefore: 0, changedBeforeSamples: 0, plain: 0, plainSamples: 0, faults: [] };
-  for (let seed = from; seed <= to; seed++) { judge(seed, tally); judgePlain(seed, tally); }
+    cutterChosen: 0, lostBefore: 0, changedBefore: 0, changedBeforeSamples: 0, plain: 0, plainSamples: 0, ...pieces ? { pieces: 0 } : {}, faults: [] };
+  for (let seed = from; seed <= to; seed++) { judge(seed, tally, { pieces }); if (!pieces) judgePlain(seed, tally); }
   return tally;
 }
 
@@ -178,4 +219,13 @@ test(`G over random scenes ${from} to ${to}: every bend kept where the selection
   if (process.env.GROUP_SEARCH) console.log(JSON.stringify({ ...tally, faults: tally.faults.length }), '\n' + tally.faults.slice(0, 20).join('\n'));
   assert.equal(tally.faults.length, 0, tally.faults.slice(0, 3).join('\n'));
   assert.equal(tally.scenes + tally.plain, 2 * (to - from + 1));
+});
+
+const [first, last] = (process.env.GROUP_SEARCH_PIECES ?? '1-6').split('-').map(Number);
+test(`G over random scenes ${first} to ${last} with the pieces of a Slice in them: no two pieces parted that were not asked for, and none by a plain group`, () => {
+  const tally = search(first, last, { pieces: true });
+  if (process.env.GROUP_SEARCH_PIECES) console.log(JSON.stringify({ ...tally, faults: tally.faults.length }), '\n' + tally.faults.slice(0, 20).join('\n'));
+  assert.equal(tally.faults.length, 0, tally.faults.slice(0, 3).join('\n'));
+  assert.equal(tally.scenes, last - first + 1);
+  if (!process.env.GROUP_SEARCH_PIECES) assert.ok(tally.pieces > 0, 'some of these scenes hold pieces kept apart');
 });

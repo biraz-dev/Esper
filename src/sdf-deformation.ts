@@ -3,6 +3,7 @@ import { normalizeField } from './field';
 import { parentOf, withDescendants } from './hierarchy';
 import { isCurve, isModifier, latticeData, latticeDivisions } from './modifier-objects';
 import type { SDFDeformation } from './sdf-job';
+import { sdfSlicedSets } from './sdf-scope';
 import { passMemo, passMemo2 } from './update-pass';
 
 /** What a lattice or a Field is set to bend, each with all beneath it: its parent, or those it names among its
@@ -16,6 +17,7 @@ export function bendTargets(modifier: Mesh, objects: Mesh[]): Mesh[] {
 }
 
 const bender = (object: Mesh) => object.userData.kind === 'field' || object.userData.kind === 'lattice';
+const cuts = (object: Mesh) => ['subtract', 'intersect'].includes(object.userData.sdf?.operation);
 
 /** Why `object` would change more than itself in a group of its own, where it was not asked to go, in words for the
  * footer, or null: a cutter (a shape or a group set to Subtract or Intersect) cuts all that stands in its group; a
@@ -23,7 +25,7 @@ const bender = (object: Mesh) => object.userData.kind === 'field' || object.user
  * what holds it or stands beside it. */
 export function tiedToItsPlace(object: Mesh): string | null {
   const kind = object.userData.kind as string;
-  if (['subtract', 'intersect'].includes(object.userData.sdf?.operation)) return 'cuts all that stands beside it';
+  if (cuts(object)) return 'cuts all that stands beside it';
   if (kind === 'scatter' && typeof object.userData.scatter?.targetId !== 'string') return 'covers what holds it';
   if (kind === 'curve' || kind === 'circle') return 'bends what holds it';
   if (kind === 'instance' && typeof object.userData.instanceSourceId !== 'string') return 'copies what holds it or stands beside it';
@@ -43,12 +45,38 @@ export function tiedToItsPlace(object: Mesh): string | null {
  * for keeps every bend it had. One that bends the group it stands in stays too (where the new group stands in that
  * group, it bends that too).
  *
+ * Nor is a piece of a Slice brought into a new group that holds a cutter (one of the roots, hidden or not, or with
+ * `cutter` the cut tools' own) unless every piece it is kept apart from goes there too. Marked pieces join with no
+ * blend only while they stand in the same group, and a group with a cutter of its own counts as one (sdf-scope.ts):
+ * there the piece would blend with its other side, neither of them asked for. So a set of sliced pieces comes whole or
+ * not at all: the Field or Lattice that would bring one piece alone stays where it is, as one that would bring a
+ * cutter does, while two that bring a piece each bring the set between them. A plain new group parts nothing, and a
+ * piece comes into it as any shape does.
+ *
  * `moving`: the roots that go, then what comes with them, in the order it came. `stays`: Fields and Lattices among the
  * roots that stay where they are, each with why: one that bends its group, or would take its bend from what does not
- * move, or bring in what is tied to its place. `left`: those beside that stay where they are, each with what it bends
- * that moves, and so loses its bend.
+ * move, or bring in what is tied to its place or a sliced piece without its other side. `left`: those beside that stay
+ * where they are, each with what it bends that moves, and so loses its bend.
  */
-export function keepingBends<T extends Mesh>(roots: readonly T[], objects: T[], gather: boolean) {
+export function keepingBends<T extends Mesh>(roots: readonly T[], objects: T[], gather: boolean, cutter = false) {
+  // Found by trying: first all that the bends ask for; then, while a set of sliced pieces would come in part, again
+  // without what came unasked and holds a piece of it (`barred`, each with why in the footer's words). Nothing is ever
+  // barred where the first try parts no set, so there the answer is the first try's.
+  const sets = gather && (cutter || roots.some(cuts)) ? sdfSlicedSets(objects) : [], barred = new Map<T, string>();
+  for (;;) {
+    const kept = bendsKept(roots, objects, gather, barred), known = barred.size;
+    const all = new Set(withDescendants(kept.moving, objects));
+    const parted = sets.filter(pieces => pieces.some(piece => all.has(piece)) && !pieces.every(piece => all.has(piece)));
+    if (parted.length) for (const object of kept.moving) if (!roots.includes(object)) {
+      const held = new Set(withDescendants([object], objects)), set = parted.find(pieces => pieces.some(piece => held.has(piece)));
+      if (set) barred.set(object, `${set.includes(object) ? '' : 'holds a sliced piece that '}would no longer be kept apart from its other side`);
+    }
+    if (barred.size === known) return kept;
+  }
+}
+
+/** keepingBends, with `barred` (what may not come, each with why) counted as tied to its place. */
+function bendsKept<T extends Mesh>(roots: readonly T[], objects: T[], gather: boolean, barred: ReadonlyMap<T, string>) {
   const moving = [...roots], stays: { bend: T; why: string }[] = [];
   const stay = (bend: T, why: string) => { stays.push({ bend, why }); moving.splice(moving.indexOf(bend), 1); };
   for (const root of roots) {
@@ -81,11 +109,12 @@ export function keepingBends<T extends Mesh>(roots: readonly T[], objects: T[], 
     for (const [bend, bent] of sideways) {
       const asked = open.has(bend);
       if (stays.some(entry => entry.bend === bend) || !asked && (moving.includes(bend) || !bent.some(target => moving.includes(target)))) continue;
-      const coming = along(bend), tied = coming.find(object => tiedToItsPlace(object));
+      const coming = along(bend), tied = coming.find(object => tiedToItsPlace(object)) ?? coming.find(object => barred.has(object));
+      const why = tied && (tiedToItsPlace(tied) ?? barred.get(tied));
       open.delete(bend);
       if (gather ? tied : coming.length) {
-        if (asked) stay(bend, !gather || !tied ? `it bends ${names(coming)} too` : bent.includes(tied) ? `it bends ${tied.name} too, which ${tiedToItsPlace(tied)}`
-          : `it would bring ${tied.name} along, which ${tiedToItsPlace(tied)}`);
+        if (asked) stay(bend, !gather || !tied ? `it bends ${names(coming)} too` : bent.includes(tied) ? `it bends ${tied.name} too, which ${why}`
+          : `it would bring ${tied.name} along, which ${why}`);
         continue;
       }
       // (One asked for that comes along with it is known to go now.)

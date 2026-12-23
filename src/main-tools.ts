@@ -324,12 +324,15 @@ export function createMainTools(deps: ToolsDeps) {
       // new group it would work on less: a cutter (a shape or a group set to
       // Subtract or Intersect), a Scatter or a curve working on what holds
       // it, an instance with no source picked (or one that another brought
-      // in with it would bring in). What it bends here loses that bend, and
-      // the footer says so. (sdf-deformation.ts keepingBends: G does the same.)
+      // in with it would bring in). So does one that would bring in a piece
+      // of an earlier Slice without its other side: the new group holds the
+      // cutter, so there the piece would blend with its other side (sdf-scope.ts).
+      // What it bends here loses that bend, and the footer says so.
+      // (sdf-deformation.ts keepingBends: G does the same.)
       const above = (mesh: THREE.Mesh) => { const chain: THREE.Mesh[] = []; for (let at = parentOf(mesh, objects); at && !chain.includes(at); at = parentOf(at, objects)) chain.push(at); return chain; };
       const level = roots.length > 1 ? above(roots[0]).find(at => roots.every(mesh => above(mesh).includes(at))) ?? null : null;
       const whole = (mesh: ModelMesh) => { let at = mesh; for (let up = parentOf(at, objects); up && up !== level; up = parentOf(at, objects)) at = up; return at; };
-      const kept = roots.length > 1 ? keepingBends([...new Set(roots.map(whole))], objects, true) : null;
+      const kept = roots.length > 1 ? keepingBends([...new Set(roots.map(whole))], objects, true, true) : null;
       const members = kept?.moving ?? roots;
       const shared = members.every(mesh => parentOf(mesh, objects) === parentOf(members[0], objects)) ? parentOf(members[0], objects) : null;
       const reuse = roots.length > 1 && !!shared && isLocator(shared)
