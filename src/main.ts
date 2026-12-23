@@ -86,7 +86,7 @@ import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, set
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
-import { cageBounds, cageDrawn, cagesChanged, cagesOnline, cageTroubled, cageWaiting, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
+import { cageAwaited, cageBounds, cageDrawn, cagesChanged, cagesOnline, cageTroubled, cageWaiting, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
 import { cageCodeFailed, cageTeller } from './cage-fetch';
 import { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } from './volume-quality';
 import { openedCage } from './cage-file';
@@ -601,22 +601,27 @@ async function main() {
   const finest = CAGE_DETAIL_LEVELS[CAGE_DETAIL_LEVELS.length - 1].id;
   // (The helper's trouble is said of a Cage still drawn from a grid it showed before as staying so: it takes part as
   // drawn. Only where every Cage in that trouble is: one with nothing to draw takes no part, and is said so.)
-  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '', () => objects.some(object => isCage(object) && cageTroubled(object)),
-    () => { const troubled = objects.filter(object => isCage(object) && cageTroubled(object)); return troubled.length > 0 && !troubled.some(cageWaiting); });
+  // (And its words follow the Cages they speak of, by their ids: taken back only when one of them, still in the scene,
+  // has its form, and gone once they are true of no Cage of the scene, cage-fetch.ts cageTeller.)
+  const troubledCages = () => objects.filter(object => isCage(object) && cageTroubled(object));
+  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '', () => troubledCages().length > 0,
+    () => { const troubled = troubledCages(); return troubled.length > 0 && !troubled.some(cageWaiting); },
+    { troubled: () => troubledCages().map(object => object.uuid), has: id => objects.some(object => object.uuid === id),
+      awaited: id => objects.some(object => object.uuid === id && isCage(object) && cageAwaited(object)) });
   // (Where the Cage's code could not be fetched while online, this page is read afresh from the server, to tell an
   // update of Esper from a fetch that failed just now: cage-fetch.ts cageCodeFailed.)
   const thisPage = () => { const url = new URL(location.href); url.hash = ''; return url.href; };
   const runningScripts = () => Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]'), script => script.getAttribute('src') ?? '');
   setCageGridMaker(lazyCageGridMaker(() => import('./cage-client').then(client => client.createCageClient(bytes, undefined,
     () => !objects.some(object => isCage(object) && cageDetailOf(object).id === finest), () => objects.some(object => isCage(object)))),
-    () => cageCodeFailed(navigator.onLine, runningScripts(), thisPage())), (failure, again, preview, nothingCame) => {
-    cageTold(failure, again, preview, nothingCame);
+    () => cageCodeFailed(navigator.onLine, runningScripts(), thisPage())), (failure, again, preview, nothingCame, owner) => {
+    cageTold(failure, again, preview, nothingCame, owner);
     modifiers.update(); invalidate();
     // (And the Options panel: a Cage's Detail list waits for its grid (cage-detail.ts), which may come with nothing else
     // there changing. Not while a gesture is under way, when what comes is a drag's preview: the list waits on for the
     // settle after it.)
     if (!hasActiveGesture()) objectOptions?.sync();
-  }, putCageDetailBack, (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); });
+  }, putCageDetailBack, (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); }, cageTold.changed);
   // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)
   const sizedTo = (made: THREE.BufferGeometry, across: number) => {
     made.computeBoundingBox(); const size = made.boundingBox!.getSize(new THREE.Vector3()), scale = across / Math.max(size.x, size.y, size.z);

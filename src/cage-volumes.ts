@@ -78,8 +78,10 @@ export type CageDetailPutBack = (back: { mesh: Mesh; from: CageDetailId; to: Cag
  * box's 18.2 MiB grids were kept, and ten are now. */
 const LIMIT = 256 * 1024 * 1024;
 const entries = new Map<string, Entry>(), keys = new WeakMap<object, string>(), last = new WeakMap<Mesh, CageShown>();
-let clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean) => void = () => {};
+let clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean, owner?: string) => void = () => {};
 let putBack: CageDetailPutBack = () => {};
+/** What is told as the scene's objects change (setCageGridMaker's `changed`). */
+let sceneChanged: () => void = () => {};
 /** How many Cages' grids have come, or been refused for good, this session (cageGridsCame). */
 let came = 0;
 /** How many Cages' grids have come, or been refused for good, this session. A Cage's grid comes from the cage helper with
@@ -104,14 +106,16 @@ const figures = new Map<string, { samples?: number; ms?: number; factor?: number
 let draggedLast: string | undefined, helperMemory: CageBuilt['memory'] | undefined;
 
 /** Where Cages' grids are made from now on (none: nowhere), and what is told when one comes, or could not be made:
- * why, and whether it is to be asked for again (`again`: the helper was in trouble, not the cage). `preview`: what came
- * is a drag's preview, shown while the points are dragged, not a grid made for good. `nothingCame`: nothing came, the
- * page is only to be drawn again (lookAgain). And what puts back a level chosen in the Inspector that could not be made
+ * why, and whether it is to be asked for again (`again`: the helper was in trouble, not the cage; `owner`, then: the id
+ * of the Cage that asked, where one did, cageShown). `preview`: what came is a drag's preview, shown while the points
+ * are dragged, not a grid made for good. `nothingCame`: nothing came, the page is only to be drawn again (lookAgain).
+ * And what puts back a level chosen in the Inspector that could not be made
  * (`back`), and the page's timer (`later`), which wakes a Cage in the helper's trouble at the end of its wait (none
- * given, as in the Node tests: none woken). */
-export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean) => void = () => {},
-  back: CageDetailPutBack = () => {}, later?: (run: () => void, ms: number) => () => void) {
-  maker = next; told = onChange; putBack = back; helperMemory = undefined; wake = later; calmAll();
+ * given, as in the Node tests: none woken). And what is told as the scene's objects change (`changed`, cagesChanged):
+ * the page's footer, whose words on the helper's trouble go with the Cages they speak of (cage-fetch.ts cageTeller). */
+export function setCageGridMaker(next: CageGridMaker | undefined, onChange: (failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean, owner?: string) => void = () => {},
+  back: CageDetailPutBack = () => {}, later?: (run: () => void, ms: number) => () => void, changed: () => void = () => {}) {
+  maker = next; told = onChange; putBack = back; helperMemory = undefined; wake = later; sceneChanged = changed; calmAll();
 }
 /** Forgets every grid made, and what Stats is told of them (for tests). */
 export function clearCageGrids() {
@@ -154,11 +158,13 @@ export function lazyCageGridMaker(load: () => Promise<CageGridMaker>, words: (er
     tidy: () => { made?.then(maker => maker.tidy?.(), () => {}); },
   };
 }
-/** The page's Cages have changed: a Detail chosen (cageDetailChanged), a Cage deleted, or the scene's objects made anew
- * by Undo, Redo, an opened project or a new scene (main.ts). The cage helper, grown too large, is let go at the next
- * quiet moment where no Cage is at Extra fine (none started in its place where no Cage is left): such a change may ask
- * it for nothing, the grids wanted being kept, so no settle would come to begin that moment (cage-requests.ts). */
-export function cagesChanged() { maker?.tidy?.(); }
+/** The scene's objects have changed: a Cage deleted, or the scene's objects made anew by Undo, Redo, an opened project
+ * or a new scene (main.ts updateObjectCount). The cage helper, grown too large, is let go at the next quiet moment
+ * where no Cage is at Extra fine (none started in its place where no Cage is left): such a change may ask it for
+ * nothing, the grids wanted being kept, so no settle would come to begin that moment (cage-requests.ts; a Detail chosen
+ * does the same, cageDetailChanged). And the page is told (setCageGridMaker's `changed`): what its footer says of the
+ * helper's trouble goes with the last Cage it speaks of. */
+export function cagesChanged() { maker?.tidy?.(); sceneChanged(); }
 /** The first wait before a Cage whose helper was in trouble asks again, and the longest, in milliseconds. */
 const FIRST_WAIT = 1000, LONGEST_WAIT = 60_000;
 /** For each key whose grid did not come for the helper's trouble: when it may be asked for again, and the wait. */
@@ -312,7 +318,7 @@ function requested(record: CageRecord, level: CageDetailLevel, ask: Omit<CageAsk
       const wait = Math.min(LONGEST_WAIT, 2 * (troubled.get(key)?.wait ?? FIRST_WAIT / 2));
       troubled.set(key, { after: performance.now() + wait, wait });
       helperMemory = undefined;
-      entries.delete(key); told(reason(error), true);
+      entries.delete(key); told(reason(error), true, false, false, ask.owner);
       // (Woken at the wait's end to try again, where the words said promise it.)
       if (cageTriesAgain(reason(error))) wakeAt(key, wait);
     } else if (ask.exact) {
@@ -338,7 +344,10 @@ const changing = new WeakMap<Mesh, { from: CageDetailId; to: CageDetailId; token
 export function cageDetailChanged(mesh: Mesh, from: CageDetailId, token?: unknown) {
   const to = levelOf(mesh).id;
   if (to === from) changing.delete(mesh); else changing.set(mesh, { from, to, token });
-  cagesChanged();
+  // (The helper, grown too large, let go at the next quiet moment, as when the scene's objects change: cagesChanged. A
+  // Detail chosen is no change of the scene's objects, and what the footer says of the helper's trouble stays while the
+  // new level's grid is on its way.)
+  maker?.tidy?.();
 }
 
 /** A drag of a Cage's points under way: the size of a pixel at its form (the lab's units) its previews are made

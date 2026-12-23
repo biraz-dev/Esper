@@ -178,7 +178,7 @@ test('a Cage shown finer than it exports is told so under Detail, before it is e
 // the last step, otherwise an edit of its own; said under Detail. `update`: the page's update, run after it (none given:
 // nothing).
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const { lazyCageGridMaker, cageTroubled, cageWaiting } = await load('cage-volumes');
+const { lazyCageGridMaker, cageTroubled, cageWaiting, cageAwaited } = await load('cage-volumes');
 const { cageFetchFailed, cageTeller } = await load('cage-fetch');
 function putBackOf(state, said, update = () => {}) {
   const from = '  const putCageDetailBack: CageDetailPutBack = (', to = '  const finest = ';
@@ -441,7 +441,7 @@ function toldOf(state, gesture, objectOptions, wired = {}) {
     .replace(/\bimport\(/g, 'importModule(');
   let told;
   wired.clients = [];
-  const scope = { CAGE_DETAIL_LEVELS, objects: state.objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageFetchFailed, cageTeller, cageTroubled, cageWaiting,
+  const scope = { CAGE_DETAIL_LEVELS, objects: state.objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageFetchFailed, cageTeller, cageTroubled, cageWaiting, cageAwaited,
     importModule: async specifier => ({ createCageClient: (...given) => { wired.clients.push({ specifier, given }); return { build: async (model, pixel, ask) => built({ factor: ask?.factor ?? 1 }) }; } }),
     setCageGridMaker: (maker, onChange, back) => { told = onChange; Object.assign(wired, { maker, back }); }, putCageDetailBack() {}, report() {},
     modifiers: { update: () => wired.update?.() },

@@ -36,7 +36,7 @@ const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, lazyCageGridMaker, cageTroubled, cageWaiting } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, lazyCageGridMaker, cageTroubled, cageWaiting, cageAwaited } = await load('cage-volumes');
 const visibility = await load('object-visibility');
 const { isObjectHidden, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, applyObjectVisibility } = visibility;
 const { exportCages, exportObjects, slicedExport, slicedExportNote, finerExportNote } = await load('export-selection');
@@ -237,7 +237,7 @@ function footer(objects, lines) {
   const code = js(mainSource.slice(start, end)).replace(/\bimport\(/g, 'importModule(');
   let told;
   const page = { line: '' };
-  const scope = { CAGE_DETAIL_LEVELS, objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageFetchFailed, cageTeller, cageTroubled, cageWaiting,
+  const scope = { CAGE_DETAIL_LEVELS, objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageFetchFailed, cageTeller, cageTroubled, cageWaiting, cageAwaited,
     importModule: async () => ({ createCageClient: () => builder }), setCageGridMaker: (maker, onChange) => { told = onChange; },
     putCageDetailBack() {}, report: line => { page.line = line; lines.push(line); }, modifiers: { update() {} }, invalidate() {}, hasActiveGesture: () => false,
     objectOptions: { sync() {} }, inspector: { sync() {} }, document: { querySelector: () => ({ textContent: page.line }), querySelectorAll: () => [] } };
