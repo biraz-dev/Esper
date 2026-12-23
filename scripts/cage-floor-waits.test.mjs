@@ -28,6 +28,12 @@ import { helperRunner } from './export-page-kit.mjs';
 // Escape during the wait says "Drop to Floor cancelled · nothing changed", as Bake SDF says its own (it said "Drop to
 // Floor: Stopped while the Cages' forms were being made", of one Cage too).
 //
+// And Align, which is given the selected rows and measures each with all it holds (alignment.ts), waits for the Cages
+// in all that those rows hold. A group whose Cage had just moved was aligned by the form the Cage showed before, with
+// no wait, and stood 9.2 mm off once the grid had come (seen failing so before the change). A hidden Cage in such a
+// group is not waited for, nor is a moved Cage outside the selection. Wrong cures, each run and failing here: Align
+// giving its rows alone, as before; the wait not taking what Align reads; Align waiting for every Cage in the scene.
+//
 // Seen failing before that change: each of the copies moved at once, with no wait, and stood off the workplane
 // once the grid had come; the two cases of what must not happen passed before it and pass after. Wrong cures, each run
 // and failing here: every Cage on show waited for, whatever the command reads; hidden rows waited for (all of them, the
@@ -53,6 +59,9 @@ const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(r
 const js = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 const adapterJS = js(mainSource.slice(mainSource.indexOf('  async function withCurrentGeometry('), mainSource.indexOf('  function setSceneBusy(')));
+// (Align's own call of that wait, main-tools.ts: which rows it gives, and which it says it reads.)
+const alignCall = /withGeometry: (action => \{ void withCurrentGeometry\('Align',[^\n]*?\); \})/.exec(readFileSync(new URL('../src/main-tools.ts', import.meta.url), 'utf8'))?.[1];
+assert.ok(alignCall, 'main-tools.ts still gives Align its wait in one line');
 const arrangeSource = readFileSync(new URL('../src/main-arrange.ts', import.meta.url), 'utf8');
 const floorJS = js(arrangeSource.slice(arrangeSource.indexOf('  floorButton.onclick ='), arrangeSource.indexOf('\n  return {', arrangeSource.indexOf('  floorButton.onclick ='))));
 
@@ -96,8 +105,8 @@ const ends = (work, ms = 20_000) => {
 
 /** The page beside `objects`: their Cages' grids made and shown, the scene meshed by the display, then the cage helper
  * `helper`'s and `before()` run (a move, as a drag leaves it). Then a command, as the page runs it: Drop to Floor pressed
- * with `selected`; or, with `align` given, Align of those targets through main.ts withCurrentGeometry as main-tools.ts
- * runs it (its targets are the selection as it stands, hidden rows too). What it said (`lines`, `status`), Escape
+ * with `selected`; or, with `align` given, Align of those targets through main.ts withCurrentGeometry by main-tools.ts's
+ * own call (its targets are the selection as it stands, hidden rows too). What it said (`lines`, `status`), Escape
  * (`escape`), its end (`done`), `shows(mesh)`: the lowest point of what `mesh` shows once every grid has come and the
  * display has meshed anew, in millimetres above the workplane; and `close()`, the display put away. */
 async function pressed(helper, objects, selected, before = () => {}, align) {
@@ -117,11 +126,13 @@ async function pressed(helper, objects, selected, before = () => {}, align) {
     display, selected, workplane, meshes, report, () => {}, objects, withDescendants, cagesBeforeCommand, { querySelector: () => status });
   let pending;
   if (align) {
-    // (alignment-controls.ts's own action, and main-tools.ts's call.)
-    pending = page.withCurrentGeometry('Align', () => {
+    // (main-tools.ts's own call, and alignment-controls.ts's own action.)
+    const withGeometry = new Function('withCurrentGeometry', 'getSelected', 'withDescendants', 'objects', `return ${alignCall};`)(
+      (...asked) => pending = page.withCurrentGeometry(...asked), () => selected, withDescendants, objects);
+    withGeometry(() => {
       const moved = alignObjects(selected, objects, 'y', 'min');
       report(moved ? 'Aligned Y minimum bounds.' : 'The selection is already aligned.');
-    }, selected);
+    });
   } else {
     const dependencies = { floorButton, withCurrentGeometry: (...asked) => pending = page.withCurrentGeometry(...asked), isInteracting: () => false, objects,
       getSelected: () => selected, parentOf, beginEdit() {}, dropToFloor, notDropped, workplane, commitEdit() {}, tools: { sync() {} }, syncPalette() {},
@@ -247,6 +258,21 @@ test('Drop to Floor on a linked copy of a Cage whose lowest points were just mov
   assert.deepEqual(seen, { copy: waitedFor, copyBeneath: waitedFor, copyOfCopy: waitedFor, copyOfGroup: waitedFor, hiddenCage: waitedFor }, `each copy's lowest point once every grid had come, in millimetres: ${JSON.stringify(lows)}`);
 });
 
+test('Align of a group that holds a Cage whose lowest points were just moved down waits for the Cage\'s newest grid, and aligns what the group then shows', async () => {
+  // Pot, a group holding Cage 1, and Ball beside it, both selected.
+  const { sphere, group } = await import('./slice-kit.mjs');
+  const helper = gated(), one = cage('Cage 1', -60), pot = group('Pot', [one]), ball = sphere(40, 'Ball', 12);
+  ball.userData.sdf.blend = 0; ball.updateMatrixWorld();
+  const press = await pressed(helper, [pot, one, ball], [pot, ball], () => lowered(one), true);
+  let waited, moved, apart;
+  try { await flush(); waited = press.lines.at(-1); moved = one.position.y !== 0 || ball.position.y !== 0; } finally { helper.open(); await press.done; }
+  // (`apart`: the lowest point of what Cage 1 shows above Ball's, once every grid has come, in millimetres.)
+  try { apart = await press.shows(one) - await press.shows(ball); } finally { press.close(); }
+  assert.deepEqual({ waited, moved, said: press.status.textContent, level: Math.abs(apart) < .05 },
+    { waited: 'Align · Waiting for Cage 1\'s form · Escape cancels', moved: false, said: 'Aligned Y minimum bounds.', level: true },
+    `Cage 1's lowest point stands ${apart.toFixed(2)} mm above Ball's`);
+});
+
 test('a moved Cage that the command does not read brings no wait: one that is no target, and a hidden one, whose grid is not asked for', async () => {
   const { sphere } = await import('./slice-kit.mjs');
   const ball = (name, at) => { const mesh = sphere(at, name, 12); mesh.userData.sdf.blend = 0; mesh.updateMatrixWorld(); return mesh; };
@@ -273,8 +299,30 @@ test('a moved Cage that the command does not read brings no wait: one that is no
     const objects = [one, other, three, four, copy], selected = [one, other, three, copy], told = [];
     const press = await pressed(helper, objects, selected, async () => {
       lowered(three); lowered(four);
-      const drawn = [], wait = cagesBeforeCommand(selected, objects, new AbortController().signal, awaited => told.push(awaited)).then(said => drawn.push(said));
+      const drawn = [], wait = cagesBeforeCommand(withDescendants(selected, objects), objects, new AbortController().signal, awaited => told.push(awaited)).then(said => drawn.push(said));
       assert.deepEqual({ ended: await ends(wait, 5000), drawn, told, asked: helper.asked }, { ended: 'ended', drawn: [''], told: [], asked: 0 });
+    }, true);
+    try {
+      const ended = await ends(press.done);
+      assert.deepEqual({ ended, waits: press.lines.filter(line => line.includes('Cage')), said: press.status.textContent },
+        { ended: 'ended', waits: [], said: 'Aligned Y minimum bounds.' });
+    } finally { helper.open(); await press.done; press.close(); }
+  }
+  // Align of Pot and Ball. Pot, a group, holds Ball 2 and Cage 5, which is hidden and just moved; Cage 6 beside them is
+  // on show, just moved (and drawn since, so its newest grid is asked for already), and no part of the selection. The
+  // hidden Cage in the group is not waited for, nor its grid asked for by the wait (its record is its own: moved
+  // twice); nor is Cage 6 waited for: the command ends while that grid is still to come. (Asked of the wait itself, as
+  // above: the display asks for the grid of a hidden Cage in a group that is a command's target, as it always has.)
+  {
+    const { group } = await import('./slice-kit.mjs');
+    const helper = gated(), one = ball('Ball', 0), other = ball('Ball 2', 40), five = cage('Cage 5', 80), six = cage('Cage 6', 160), pot = group('Pot', [other, five]);
+    other.position.y = 5; other.updateMatrixWorld();
+    five.userData.hidden = true;
+    const objects = [one, pot, other, five, six], selected = [pot, one], told = [];
+    const press = await pressed(helper, objects, selected, async () => {
+      lowered(five); lowered(five); lowered(six); cageShown(six);
+      const drawn = [], wait = cagesBeforeCommand(withDescendants(selected, objects), objects, new AbortController().signal, awaited => told.push(awaited)).then(said => drawn.push(said));
+      assert.deepEqual({ ended: await ends(wait, 5000), drawn, told, asked: helper.asked }, { ended: 'ended', drawn: [''], told: [], asked: 1 });
     }, true);
     try {
       const ended = await ends(press.done);

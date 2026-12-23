@@ -910,7 +910,7 @@ async function main() {
   let rowsEdited: () => void = () => {};
   function commitEdit() { history?.commit(); rowsEdited(); projectSession?.scheduleRecovery(); syncActions(); invalidate(); }
   let geometryCommand: AbortController | null = null;
-  async function withCurrentGeometry(label: string, action: () => void, required?: THREE.Mesh[]) {
+  async function withCurrentGeometry(label: string, action: () => void, required?: THREE.Mesh[], reads?: THREE.Mesh[]) {
     if (geometryCommand || sceneBusy) return;
     const controller = new AbortController(); geometryCommand = controller;
     const selectionBefore = [...selected], planeBefore = JSON.stringify([workplane.position, workplane.orientation]);
@@ -918,8 +918,11 @@ async function main() {
     const targets = required ?? (selectionBefore.length ? withDescendants(selectionBefore, objects) : objects.filter(mesh => mesh.visible));
     try {
       // (A Cage among them whose newest form is still to come is waited for first; one the cage helper could not make
-      // just now is taken as drawn, and said after what the command says: object-visibility.ts cagesBeforeCommand.)
-      const drawn = await cagesBeforeCommand(targets, objects, controller.signal, awaited => report(`${label} · Waiting for ${awaited} · Escape cancels`));
+      // just now is taken as drawn, and said after what the command says: object-visibility.ts cagesBeforeCommand.
+      // `reads`: the rows whose surfaces the command reads, where they are more than its targets. Align is given the
+      // selected rows and measures each with all it holds: a group whose Cage had just moved was aligned by the form
+      // that Cage showed before, and stood 9.2 mm off once its grid came.)
+      const drawn = await cagesBeforeCommand(reads ?? targets, objects, controller.signal, awaited => report(`${label} · Waiting for ${awaited} · Escape cancels`));
       // (Null: Escape stopped the wait for a Cage's form. Said as Bake SDF says it.)
       if (drawn === null) { report(`${label} cancelled · nothing changed`); return; }
       await sdf.withCurrent(() => {

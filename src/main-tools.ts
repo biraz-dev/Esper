@@ -98,7 +98,7 @@ export type ToolsDeps =
   getSpawnScale(): number;
   getAlignmentControls(): ReturnType<typeof createAlignmentControls> | null;
   setAlignmentControls(value: ReturnType<typeof createAlignmentControls> | null): void;
-  withCurrentGeometry: (label: string, action: () => void, required?: THREE.Mesh[]) => Promise<void>;
+  withCurrentGeometry: (label: string, action: () => void, required?: THREE.Mesh[], reads?: THREE.Mesh[]) => Promise<void>;
   addPanelCut: () => void;
   getMatrixPreview(): ReturnType<typeof createMatrixPreview>;
   makeBlocks: () => Promise<void>;
@@ -618,7 +618,8 @@ export function createMainTools(deps: ToolsDeps) {
   setAlignmentControls(createAlignmentControls({ getSelected: () => getSelected(), getObjects: () => objects,
     isBusy: () => isInteracting() || placementActive() || !!componentTargets().length,
     onStart: () => beginEdit(), onChange: () => { modifiers.update(); tools.sync(); syncPalette(); outliner.sync(getSelected()); }, onEnd: commitEdit, report,
-    withGeometry: action => { void withCurrentGeometry('Align', action, getSelected()); } }));
+    // (Align measures each selected row with all it holds, alignment.ts: the Cages among those are waited for too.)
+    withGeometry: action => { void withCurrentGeometry('Align', action, getSelected(), withDescendants(getSelected(), objects)); } }));
   document.querySelector<HTMLButtonElement>('#add-curve')!.onclick = () => { if (!isInteracting()) { workplane.cancel(); getSurfaceDraw()?.cancel(); getPolygonEditor()?.finishDrawing(); getCurveEditor()!.beginDrawing(); } };
   document.querySelector<HTMLButtonElement>('#add-panel-cut')!.onclick = addPanelCut;
   document.querySelector<HTMLButtonElement>('#add-circle')!.onclick = () => {
