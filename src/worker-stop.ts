@@ -18,6 +18,8 @@ import { allocationsRefused, OUT_OF_MEMORY, renewGeometryCore } from './geometry
 // on with the failure (workerFailure), and the page's rule knows it (outOfMemory). So Export STL and a panel as it
 // opens say the page's sentence, and Import and Repair words of their own (main-files.ts), wherever in their work the
 // memory ran out.
+// (The mesher's worker answers its start too: where the browser had no room for its module, it says so, and its queue
+// fails the jobs that wait as out of memory and starts another worker for the next one, sdf-worker-queue.ts.)
 
 export { OUT_OF_MEMORY };
 
