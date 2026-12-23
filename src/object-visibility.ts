@@ -137,11 +137,15 @@ export function formsComingWhen(cages: readonly Mesh[]): string {
 }
 
 /** cagesComing's wait, which Escape stops (main-arrange.ts, by main-bake.ts cancelBake): `job` stands for it while it
- * lasts. Stopped, it fails as a stopped export or bake fails (an AbortError), and what waited does nothing more. */
+ * lasts. Stopped, it fails as a stopped export or bake fails (an AbortError), and what waited does nothing more. Each
+ * command says the stop in its own line ("Slice cancelled · Original objects preserved", "Bake SDF cancelled · nothing
+ * changed", "Drop to Floor cancelled · nothing changed"), and a panel closes, so the reason given here is shown
+ * nowhere. It is worded to be true of one Cage as of several all the same: it read "the Cages' forms" of one Cage too,
+ * and the surface commands showed it. */
 export async function cagesAwaited(coming: Promise<CageLeftOut[]>, job: { stop?: () => void }): Promise<CageLeftOut[]> {
   try {
     return await Promise.race([coming, new Promise<never>((_resolve, reject) => {
-      job.stop = () => reject(Object.assign(new Error('Stopped while the Cages\' forms were being made'), { name: 'AbortError' }));
+      job.stop = () => reject(Object.assign(new Error('Stopped while waiting for a Cage\'s form'), { name: 'AbortError' }));
     })]);
   } finally { job.stop = undefined; }
 }

@@ -21,12 +21,13 @@ import { helperRunner } from './export-page-kit.mjs';
 // And where a target is a linked copy of such a Cage (an instance: it shows the Cage's form), the Cage is waited for
 // too: the copy was put down by the form the Cage showed before, and stood 9.2 mm below the workplane once the grid came,
 // with nothing said (the fifth round's check, 22 December). So are a copy of that copy, and a copy whose Cage is hidden:
-// the copy shows it all the same. What must not start happening is held too: a moved Cage that the command does not
+// the copy shows it all the same; and both kinds of copy the page makes, one with its source picked (Alt+Shift+drag) and
+// one beneath its source in the Scene list (the Instance button). What must not start happening is held too: a moved Cage that the command does not
 // read brings no wait (one that is no target, with a copy of it on show; a hidden one; the one a hidden copy shows), and
 // the wait asks for no grid of a hidden one. Escape during the wait says "Drop to Floor cancelled · nothing changed", as
 // Bake SDF says its own (it said "Drop to Floor: Stopped while the Cages' forms were being made", of one Cage too).
 //
-// Seen failing before that change: each of the three copies moved at once, with no wait, and stood off the workplane
+// Seen failing before that change: each of the copies moved at once, with no wait, and stood off the workplane
 // once the grid had come; the two cases of what must not happen passed before it and pass after. Wrong cures, each run
 // and failing here: every Cage on show waited for, whatever the command reads; hidden rows waited for (all of them, the
 // Cages alone, or the copies alone); every copy in the scene followed, or every copy on show, not those among the
@@ -40,7 +41,7 @@ const { cageForm } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
 const { isCage } = await load('grid-shape');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, cageOwnGrid } = await load('cage-volumes');
-const { cagesBeforeCommand, isObjectVisible, applyObjectVisibility } = await load('object-visibility');
+const { cagesAwaited, cagesBeforeCommand, isObjectVisible, applyObjectVisibility } = await load('object-visibility');
 const { createProgressiveSDF } = await load('progressive-sdf');
 const { createModifiers } = await load('modifiers');
 const { dropToFloor, notDropped } = await load('floor');
@@ -190,18 +191,28 @@ test('Drop to Floor of a Cage whose grid has come waits for nothing, and says no
 });
 
 test('Drop to Floor on a linked copy of a Cage whose lowest points were just moved down waits for the Cage\'s newest grid, and puts what the copy then shows on the workplane', async () => {
-  // What each press said while the gate was shut, and after; where the copy's lowest point stood once every grid had come.
-  const seen = {};
+  // What each press said while the gate was shut, and after; where the copy's lowest point stood once every grid had come
+  // (`lows`, in millimetres above the workplane: said if a copy is not on it).
+  const seen = {}, lows = {};
   const press = async (name, scene) => {
     const helper = gated(), { objects, one, selected } = scene(), pressing = await pressed(helper, objects, selected, () => lowered(one));
     try {
       await flush();
       seen[name] = { waited: pressing.lines.at(-1), moved: selected[0].position.y !== 0 };
     } finally { helper.open(); await pressing.done; }
-    try { seen[name].said = pressing.status.textContent; seen[name].onFloor = Math.abs(await pressing.shows(selected[0])) < .05; } finally { pressing.close(); }
+    try {
+      lows[name] = (await pressing.shows(selected[0])).toFixed(2);
+      seen[name].said = pressing.status.textContent; seen[name].onFloor = Math.abs(lows[name]) < .05;
+    } finally { pressing.close(); }
   };
   // Copy, a linked copy of Cage 1 beside it, selected alone.
   await press('copy', () => { const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 60); return { objects: [one, copy], one, selected: [copy] }; });
+  // A copy made by the Instance button: it stands beneath the Cage in the Scene list, and shows its parent's form.
+  await press('copyBeneath', () => {
+    const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 60);
+    copy.userData = { kind: 'instance', parentId: one.uuid };
+    return { objects: [one, copy], one, selected: [copy] };
+  });
   // A copy of that copy: it shows the Cage's form through it.
   await press('copyOfCopy', () => {
     const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 0), second = copyOf(copy, 'Copy 2', 60);
@@ -214,7 +225,7 @@ test('Drop to Floor on a linked copy of a Cage whose lowest points were just mov
     return { objects: [one, copy], one, selected: [copy] };
   });
   const waitedFor = { waited: waiting, moved: false, said: put, onFloor: true };
-  assert.deepEqual(seen, { copy: waitedFor, copyOfCopy: waitedFor, hiddenCage: waitedFor });
+  assert.deepEqual(seen, { copy: waitedFor, copyBeneath: waitedFor, copyOfCopy: waitedFor, hiddenCage: waitedFor }, `each copy's lowest point once every grid had come, in millimetres: ${JSON.stringify(lows)}`);
 });
 
 test('a moved Cage that the command does not read brings no wait: one that is no target, and a hidden one, whose grid is not asked for', async () => {
@@ -252,4 +263,18 @@ test('a moved Cage that the command does not read brings no wait: one that is no
         { ended: 'ended', waits: [], said: 'Aligned Y minimum bounds.' });
     } finally { helper.open(); await press.done; press.close(); }
   }
+});
+
+// Escape during any command's wait for a Cage's form stops it with this reason (object-visibility.ts cagesAwaited). Each
+// command says the stop in its own line, held where the command is tested: "Slice cancelled · Original objects
+// preserved" (cage-slice-waits), "Make Panels cancelled · the form is as it was" (cage-panels-waits), "Bake SDF cancelled
+// · nothing changed" (cage-release-rules), "STL export cancelled" (slice-export-page), "Drop to Floor cancelled · nothing
+// changed" (above); Mesh Master and the Hollower close. So the reason is shown nowhere now. It read "Stopped while the
+// Cages' forms were being made" of one Cage too, and the surface commands showed it; it is worded to be true of one
+// Cage as of several, should a command ever show it again.
+test('the reason a stopped wait fails with is true of one Cage as of several', async () => {
+  const job = {}, wait = cagesAwaited(new Promise(() => {}), job);
+  job.stop();
+  await assert.rejects(wait, { name: 'AbortError', message: 'Stopped while waiting for a Cage\'s form' });
+  assert.equal(job.stop, undefined, 'the wait is over');
 });
