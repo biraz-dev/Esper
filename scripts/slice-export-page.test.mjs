@@ -31,6 +31,8 @@ const { exportCages, exportObjects, exportSDFSources, meshExportSDFs, slicedExpo
 const solidsApart = await load('solids-apart');
 const joinCorners = await load('join-corners').catch(() => ({}));
 const { executeMeshTask } = await load('mesh-job');
+// (How the page tells that memory ran out, and what it says then: src/worker-stop.ts.)
+const { workerFailure, outOfMemory, OUT_OF_MEMORY } = await load('worker-stop');
 const { stlSurfaces } = await load('stl');
 const { createModifiers, sourceGeometry } = await load('modifiers');
 const { MAX_VOLUME_MEMORY_MB } = await load('volume-types');
@@ -154,7 +156,7 @@ async function exportingPage(objects, resolution, { holding = [] } = {}) {
     }
     terminate() { this.terminated = true; }
   }
-  const { createMeshWorker } = await injected('mesh-worker-client', { MeshWorker, executeMeshTask });
+  const { createMeshWorker } = await injected('mesh-worker-client', { MeshWorker, executeMeshTask, workerFailure });
   const meshWorker = createMeshWorker(() => {});
   const models = objects.filter(isSDF), assembled = sdfAssemblies(models, objects);
   const cutters = models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || assembled.has(mesh)) && !isObjectHidden(mesh, objects));
@@ -167,6 +169,7 @@ async function exportingPage(objects, resolution, { holding = [] } = {}) {
     sdf: { meshing: { resolution, decimation: 0 }, geometry: mesh => mesh.geometry },
     isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),
     isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, holdCageGrids,
+    outOfMemory, OUT_OF_MEMORY,
   };
   const { selectionSTL } = new Function(...Object.keys(dependencies), `${exportJS}\nreturn { selectionSTL };`)(...Object.values(dependencies));
   return { selectionSTL, exportButton, tasks, downloaded, status, work, meshWorker, sdfWorker, answer: () => held.splice(0).forEach(reply => reply()) };

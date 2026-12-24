@@ -59,21 +59,28 @@ export type GeometryCore = {
   esper_alloc_refused?(): number;
 };
 let core: GeometryCore | undefined, renewal: (() => unknown) | undefined;
+// What the copies that renewGeometryCore has put away were refused, since the module was registered.
+let refusedBefore = 0;
 /** The module the wrappers here call, and (`renew`) how to make a fresh copy of it, where the caller can: a worker
  * holding the compiled module (mesh-worker.ts). */
-export function setGeometryCore(wasm: unknown, renew?: () => unknown) { core = wasm as GeometryCore; renewal = renew; }
+export function setGeometryCore(wasm: unknown, renew?: () => unknown) { core = wasm as GeometryCore; renewal = renew; refusedBefore = 0; }
 /** After a trap (WebAssembly's stop, as when the module runs out of memory) the module is left as the stop found it,
  * and its memory never shrinks: a caller that catches one and goes on (master-verdict.ts) goes on with a fresh copy,
  * where one can be made. Whether one was. */
 export function renewGeometryCore(): boolean {
   if (!renewal) return false;
+  // (Read before the fresh copy is made: without room for one, the stopped copy stays, and its count with it.)
+  const refused = allocationsRefused();
   core = renewal() as GeometryCore;
+  refusedBefore = refused;
   return true;
 }
-/** How many allocations the registered module has been refused since it was made: one refused before a trap tells that
- * the trap was the module out of memory (worker-stop.ts). 0 with none registered. */
+/** How many allocations the registered module has been refused since it was registered: one refused before a trap
+ * tells that the trap was the module out of memory (worker-stop.ts). A fresh copy has been refused nothing, so the
+ * count goes on across a copy renewed in the middle of a request (renewGeometryCore, as the writer's verdict renews
+ * it): what was refused as the request began still compares with what is refused at its end. 0 with none registered. */
 export function allocationsRefused(): number {
-  return core?.esper_alloc_refused?.() ?? 0;
+  return refusedBefore + (core?.esper_alloc_refused?.() ?? 0);
 }
 function loaded() {
   if (!core) throw new Error('The Rust geometry module is not loaded.');

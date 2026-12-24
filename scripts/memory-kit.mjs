@@ -10,15 +10,20 @@
 // working is filled: every block its own allocator can still give taken, up to its ceiling.
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { moduleURL } from './load-typescript.mjs';
+import ts from 'typescript';
+import { load, moduleURL } from './load-typescript.mjs';
 
 const built = readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url));
 const PAGE = 65536;
 
 /** The module with its memory's ceiling set to `mebibytes` (written in the bytes the 2 GiB took, so nothing else in
  * the module moves). */
-export function moduleWithCeiling(mebibytes) {
+export const moduleWithCeiling = mebibytes => new WebAssembly.Module(bytesWithCeiling(mebibytes));
+/** The same as bytes, for a worker that makes its modules from them (the mesher's, src/sdf-worker.ts); none given: the
+ * module as built. */
+export function bytesWithCeiling(mebibytes) {
   const bytes = Uint8Array.from(built), pages = mebibytes * 1048576 / PAGE;
+  if (mebibytes === undefined) return bytes;
   const leb = at => { let value = 0, shift = 0, byte; do { byte = bytes[at++]; value += (byte & 0x7f) * 2 ** shift; shift += 7; } while (byte & 0x80); return [value, at]; };
   for (let at = 8; at < bytes.length;) {
     const [size, start] = leb(at + 1);
@@ -29,7 +34,7 @@ export function moduleWithCeiling(mebibytes) {
       const [ceiling, end] = leb(p), length = end - p;
       if (!(pages < ceiling) || pages >= 2 ** (7 * length)) throw new Error(`A ceiling of ${pages} pages cannot stand for ${ceiling} in ${length} bytes.`);
       for (let k = 0; k < length; k++) bytes[p + k] = (pages >> 7 * k & 0x7f) | (k < length - 1 ? 0x80 : 0);
-      return new WebAssembly.Module(bytes);
+      return bytes;
     }
     at = start + size;
   }
@@ -60,4 +65,51 @@ export async function workerOnThisThread(name, post) {
   try { await import(`data:text/javascript;base64,${Buffer.from(`${code}\n// copy ${++copies}`).toString('base64')}`); }
   finally { globalThis.self = previous; }
   return scope;
+}
+
+/** A Worker, as a client starts one, whose scope `scopeOf(post)` makes on this thread: what the client posts reaches the
+ * scope's `onmessage` a moment later, and what the scope posts reaches the client's. A failure that comes out of the
+ * scope uncaught reaches the client as the browser sends it: an error on the worker, its message the failure's kind
+ * and words after "Uncaught ". `posted`: told every message the scope posts, for a test that reads the answers. */
+export const workerClass = (scopeOf, posted = () => {}) => class {
+  constructor() {
+    this.terminated = false;
+    this.scope = scopeOf(data => { posted(data); setTimeout(() => { if (!this.terminated) this.onmessage({ data }); }); });
+  }
+  postMessage(data) {
+    const failed = error => this.onerror?.({ message: `Uncaught ${error.name}: ${error.message}`, preventDefault() {} });
+    void this.scope.then(scope => setTimeout(() => {
+      if (this.terminated) return;
+      // (The mesher's worker answers in its own time: a failure out of it then is not the browser's "error" on the
+      // worker, and is left as the browser leaves it, unanswered.)
+      try { void Promise.resolve(scope.onmessage({ data })).catch(() => {}); } catch (error) { failed(error); }
+    }));
+  }
+  terminate() { this.terminated = true; }
+};
+/** The page's mesh helper (src/mesh-worker.ts), the real one, on this thread. */
+export const meshHelperOnThisThread = posted => workerClass(post => workerOnThisThread('mesh-worker', post), posted);
+
+/** The mesher's worker (src/sdf-worker.ts), the real one, on this thread: its own code with the modules it imports
+ * given as they are, except that it has no helper workers of its own (Node starts none), so it meshes alone. Vite's
+ * ?worker import inside its helpers' file needs the bundler, so its imports are handed to it rather than loaded. */
+let meshers = 0;
+export function mesherOnThisThread(posted) {
+  const imports = (async () => ({
+    ...await load('sdf-job'), ...await load('sdf-job-executor'), ...await load('volume-wasi'), ...await load('volume-kernel'), ...await load('volume'),
+    ...await load('kept-sources'), ...await load('grid-store'), ...await load('matrix-job'), ...await load('geometry-core'), ...await load('worker-stop'),
+    createChunkHelpers: () => null,
+  }))();
+  return workerClass(async post => {
+    const given = await imports, key = `esper-mesher-on-this-thread-${++meshers}`;
+    const source = readFileSync(new URL('../src/sdf-worker.ts', import.meta.url), 'utf8');
+    const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/^import .*?;\n/gm, '');
+    // (Only the names it imports, so that nothing else of those modules can stand in its way.)
+    const names = [...source.matchAll(/^import \{([^}]*)\} from /gm)].flatMap(([, list]) => list.split(',').map(name => name.trim()).filter(name => name && !name.startsWith('type ')));
+    const scope = { onmessage: null, onmessageerror: null, postMessage: message => post(message) }, previous = globalThis.self;
+    globalThis[key] = given; globalThis.self = scope;
+    try { await import(`data:text/javascript;base64,${Buffer.from(`const {${names.join(',')}} = globalThis[${JSON.stringify(key)}];\n${code}\n// ${key}`).toString('base64')}`); }
+    finally { globalThis.self = previous; delete globalThis[key]; }
+    return scope;
+  }, posted);
 }

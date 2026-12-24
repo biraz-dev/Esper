@@ -204,13 +204,15 @@ test('Mesh Master and the Hollower say the Cages left out where nothing could be
 // (as scripts/export-line-order.test.mjs runs it): the Cages left out are said, as before; not those taken as drawn.
 test('an export that fails says the Cages it left out, and nothing of those taken as drawn', async () => {
   const buttonJS = js(filesPart('  exportButton.onclick = async () => {', '  return { selectionSTL, slicedSolids };'));
-  const status = { textContent: '' }, exportButton = {};
+  const status = { textContent: '' }, exportButton = {}, { outOfMemory, OUT_OF_MEMORY } = await load('worker-stop');
   const left = [{ name: 'Cage 2', reason: stopped }, { name: 'Cage 1', reason: stopped, drawn: true }];
   const dependencies = { isCage, isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work: { exporting: false }, setSceneBusy() {}, slicedExport,
     selectionSTL: async () => { throw new Error('The selection contains no mesh surfaces to export.'); }, downloadSTL() {},
     getSelected: () => [], sdf: { meshing: {} }, exportObjects: () => [], exportCages: () => [], objects: [], isLocator: () => false, isModifier: () => false,
     softenedNote: () => '', nameOf: () => undefined, sceneLength: String, finerExportNote, slicedExportNote,
-    cagesComing: () => Promise.resolve(left), cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton };
+    cagesComing: () => Promise.resolve(left), cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton,
+    // (How the page tells that memory ran out, and what it says then: src/worker-stop.ts.)
+    outOfMemory, OUT_OF_MEMORY };
   new Function(...Object.keys(dependencies), buttonJS)(...Object.values(dependencies));
   await exportButton.onclick();
   assert.equal(status.textContent, `Unable to export: The selection contains no mesh surfaces to export. · ${leftSaid('Cage 2')}`);

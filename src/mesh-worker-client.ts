@@ -6,8 +6,10 @@ import type { SolidsWritten, STLSurface } from './stl';
 import type { ShapeCorners } from './solids-apart';
 import type { Joined, JoinPart } from './join-corners';
 import type { MeshFormat } from './mesh-import';
+import { workerFailure } from './worker-stop';
 
-type Reply = { type: 'ready' } | ({ type: 'result'; id: number } & MeshResult) | { type: 'error'; id: number; error: string };
+// (`memory`: the helper's word that memory ran out, beside its own words for the failure: worker-stop.ts.)
+type Reply = { type: 'ready' } | ({ type: 'result'; id: number } & MeshResult) | { type: 'error'; id: number; error: string; memory?: boolean };
 type Pending = { id: number; task: MeshTask; resolve: (result: MeshResult) => void; reject: (error: Error) => void };
 const cancelled = () => Object.assign(new Error('Mesh processing cancelled'), { name: 'AbortError' });
 
@@ -54,7 +56,7 @@ export function createMeshWorker(report: (message: string) => void = message => 
         if (reply.type === 'ready') { if (module) worker!.postMessage({ type: 'init', module }); ready = true; dispatch(); return; }
         if (reply.id !== active.id) return;
         const pending = active; active = null;
-        if (reply.type === 'error') pending.reject(new Error(reply.error)); else pending.resolve(reply);
+        if (reply.type === 'error') pending.reject(workerFailure(reply)); else pending.resolve(reply);
       };
       worker.onerror = event => {
         if (current !== epoch) return;

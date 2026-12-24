@@ -8,6 +8,10 @@ import { binarySTL, boxTriangles } from './volume-experiment-fixtures.mjs';
 
 const { dataFromGeometry, geometryFromMeshData } = await load('mesh-data');
 const { executeMeshTask } = await load('mesh-job');
+// (How the client makes a failure of the worker's answer: src/worker-stop.ts.)
+const { workerFailure, ranOutOfMemory } = await load('worker-stop');
+// (And what the worker asks, to tell whether memory ran out.)
+const { allocationsRefused } = await load('geometry-core');
 let serial = 0;
 async function injected(name, imports) {
   const key = `esper-mesh-worker-test-${++serial}`; globalThis[key] = imports;
@@ -26,7 +30,7 @@ async function harness(options = {}) {
     terminate() { this.terminated = true; }
     emit(message) { this.onmessage({ data: message }); }
   }
-  const module = await injected('mesh-worker-client', { MeshWorker: Worker, executeMeshTask: task => { calls.push(task); return { data: data(), ...(task.kind === 'repair' ? { report: { closed: true } } : {}) }; } });
+  const module = await injected('mesh-worker-client', { MeshWorker: Worker, workerFailure, executeMeshTask: task => { calls.push(task); return { data: data(), ...(task.kind === 'repair' ? { report: { closed: true } } : {}) }; } });
   return { runner: module.createMeshWorker(message => warnings.push(message)), workers, warnings, calls };
 }
 
@@ -196,7 +200,7 @@ test('mesh worker sends repair reports and owned geometry buffers without runtim
   const previous = globalThis.self, messages = [], result = { data: data(), report: { closed: true } };
   const scope = { onmessage: null, postMessage: (message, transfer) => messages.push({ message, transfer }) }; globalThis.self = scope;
   try {
-    await injected('mesh-worker', { executeMeshTask: () => result });
+    await injected('mesh-worker', { executeMeshTask: () => result, allocationsRefused, ranOutOfMemory });
     assert.equal(messages[0].message.type, 'ready');
     scope.onmessage({ data: { id: 7, task: { kind: 'repair', data: { positions: new Float32Array(9) } } } });
     assert.equal(messages[1].message.type, 'result'); assert.equal(messages[1].message.id, 7);

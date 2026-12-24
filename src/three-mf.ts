@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import { unzipSync } from 'three/addons/libs/fflate.module.js';
 import { importedGeometry, textChunks } from './mesh-import-shared';
 import { tooManyTriangles, VOLUME_TRIANGLE_LIMIT } from './volume-types';
+import { noRoom } from './worker-stop';
 
 /** A 3MF is packed (a ZIP), and may carry pictures besides its model: it is
  * allowed twice an STL's size. */
@@ -162,6 +163,9 @@ export function import3MF(bytes: ArrayBuffer): { geometry: THREE.BufferGeometry;
       return true;
     } });
   } catch (error) {
+    // (The browser without room for the unpacked model is not a damaged file: that failure goes on as it is, and
+    // Import says that memory ran out, in its own words: worker-stop.ts.)
+    if (noRoom(error)) throw error;
     if ((error as { code?: number }).code === 13) throw new Error(notPackage);
     throw new Error(`This 3MF cannot be unpacked (${error instanceof Error ? error.message : String(error)}). ${DAMAGED}`);
   }

@@ -14,7 +14,9 @@ import { boxTriangles } from './volume-experiment-fixtures.mjs';
 // rest of the export runs on: the worker hands the geometry module the way to make one (setGeometryCore's `renew`).
 // (Wrong cures this fails: a renewal the worker does not hand over; a verdict that renews only on an error that is not a
 // trap, or that lets the trap through, which loses the whole export.)
-const { setGeometryCore, getGeometryCore } = await load('geometry-core');
+const { setGeometryCore, getGeometryCore, allocationsRefused } = await load('geometry-core');
+// (What the mesh worker asks, to tell whether memory ran out: src/worker-stop.ts.)
+const { ranOutOfMemory } = await load('worker-stop');
 const { meshMasterPasses } = await load('master-verdict');
 const module = new WebAssembly.Module(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)));
 const fresh = () => new WebAssembly.Instance(module).exports;
@@ -47,7 +49,7 @@ test('the mesh worker hands the geometry module the way to start afresh', async 
   const set = [], posted = [], scope = { postMessage: message => posted.push(message) };
   globalThis.self = scope;
   try {
-    await injected('mesh-worker', { executeMeshTask: () => { throw new Error('not asked'); }, setGeometryCore: (exports, renew) => set.push({ exports, renew }) });
+    await injected('mesh-worker', { executeMeshTask: () => { throw new Error('not asked'); }, setGeometryCore: (exports, renew) => set.push({ exports, renew }), allocationsRefused, ranOutOfMemory });
     scope.onmessage({ data: { type: 'init', module } });
     assert.equal(set.length, 1, 'the module is set on init');
     assert.equal(typeof set[0].renew, 'function', 'with the way to make a fresh one');

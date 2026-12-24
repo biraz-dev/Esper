@@ -23,6 +23,7 @@ import { isCage } from './grid-shape';
 import { cageFileRefusal, importedCage } from './cage-file';
 import { cagesAwaited, cagesComing, cagesLeftOut, formsAwaited } from './object-visibility';
 import { holdCageGrids, type CageLeftOut } from './cage-volumes';
+import { importOutOfMemory, OUT_OF_MEMORY, outOfMemory, repairOutOfMemory } from './worker-stop';
 import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
 import type { createMeshWorker } from './mesh-worker-client';
 import type { createVolumeTextures } from './volume-textures';
@@ -77,14 +78,14 @@ export function createFiles(deps: FilesDeps) {
     const version = ++work.ioVersion;
     work.meshOperation = 'import'; setSceneBusy(true);
     status.textContent = `Importing ${file.name} · Escape cancels`;
+    // A cage the cage lab saved (.esper): a Cage, checked whole before it is
+    // made, as an imported mesh arrives (cage-file.ts). An Esper project is
+    // Open project's.
+    const cage = /\.esper$/i.test(file.name);
     try {
       const cancelled = new Promise<never>((_resolve, reject) => {
         work.cancelFileRead = () => reject(Object.assign(new Error('Import cancelled'), { name: 'AbortError' }));
       });
-      // A cage the cage lab saved (.esper): a Cage, checked whole before it is
-      // made, as an imported mesh arrives (cage-file.ts). An Esper project is
-      // Open project's.
-      const cage = /\.esper$/i.test(file.name);
       // Too large a file or too many triangles is told from its size and
       // header, before a hundred megabytes of it are read (and an Esper
       // project from its first bytes). An STL, an OBJ and a 3MF all become
@@ -116,7 +117,9 @@ export function createFiles(deps: FilesDeps) {
       // (A mesh is likely to be converted next: To SDF's helper is made ready. A Cage needs none.)
       if (!cage) warmConversion();
     } catch (error) {
+      // (Out of memory, on the page or in the mesh helper, words of Import's own: worker-stop.ts.)
       status.textContent = (error as Error)?.name === 'AbortError' ? 'Import cancelled'
+        : outOfMemory(error) ? importOutOfMemory(error, cage)
         : `Unable to import: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
       fileInput.value = ''; // Allow choosing the same file again.
@@ -153,7 +156,9 @@ export function createFiles(deps: FilesDeps) {
       modifiers.update(); tools.sync(); selection.invalidateSurfaceHover(); commitEdit();
       report(repairSummary(repair));
     } catch (error) {
+      // (Out of memory, on the page or in the mesh helper, words of Repair's own: worker-stop.ts.)
       report((error as Error)?.name === 'AbortError' ? 'Mesh repair cancelled · Original mesh preserved'
+        : outOfMemory(error) ? `${repairOutOfMemory(error)} · Original mesh preserved`
         : `Unable to repair: ${error instanceof Error ? error.message : String(error)} · Original mesh preserved`);
     } finally { work.meshOperation = null; setSceneBusy(false); }
   };
@@ -335,8 +340,12 @@ export function createFiles(deps: FilesDeps) {
         softenedNote(softened, nameOf, sceneLength)}${slicedExportNote(told, 'advice')}${slicedExportNote(told, 'written')}${finerNote}`;
     } catch (error) {
       // (Nothing written: the Cages left out are said, not those that would have been written as drawn.)
+      // Out of memory, wherever in the export's work (on the page, in the mesher's worker, in the mesh helper as it
+      // writes the file, or the browser without room for one of them: worker-stop.ts), the page's sentence, alone, as
+      // Mesh Master and the Hollower say it: a Cage left out is said beside what is written, once the scene fits.
       const leftOut = cagesLeftOut(left);
       status.textContent = (error as Error)?.name === 'AbortError' ? 'STL export cancelled'
+        : outOfMemory(error) ? OUT_OF_MEMORY
         : `Unable to export: ${error instanceof Error ? error.message : String(error)}${leftOut ? ` · ${leftOut}` : ''}`;
     } finally { work.exporting = false; setSceneBusy(false); }
   };

@@ -1,8 +1,10 @@
 import type { SDFBuffer } from './sdf-buffers';
 import type { SDFJob, SDFRunner } from './sdf-job';
 import { createSourceSender } from './kept-sources';
+import { noRoom, workerFailure } from './worker-stop';
 
-type Response = { type: 'ready' } | { type: 'result'; id: number; buffers: SDFBuffer[] } | { type: 'error'; id: number | null; error: string }
+// (`memory`: the worker's word that memory ran out, beside its own words for the failure: worker-stop.ts.)
+type Response = { type: 'ready' } | { type: 'result'; id: number; buffers: SDFBuffer[] } | { type: 'error'; id: number | null; error: string; memory?: boolean }
   | { type: 'progress'; id: number; done: number; total: number };
 type WorkerLike = Pick<Worker, 'postMessage' | 'terminate' | 'onmessage' | 'onerror' | 'onmessageerror'>;
 type Pending = { id: number; key: string; job: SDFJob; resolve: (result: SDFBuffer[]) => void; reject: (error: Error) => void; progress?: (done: number, total: number) => void };
@@ -24,8 +26,10 @@ export function createSDFWorkerQueue(bytes: Uint8Array, factory: () => WorkerLik
   // name them (kept-sources.ts). A new worker holds none.
   const sources = createSourceSender();
   function stop() { epoch++; worker?.terminate(); worker = null; ready = false; sources.reset(); }
-  function failed(error: Error) {
-    if (!ready) Object.assign(error, { workerUnavailable: true });
+  // (`unavailable`: a worker that could not start stands for a browser without workers, where the page does the work
+  // itself from then on: sdf-compatible-runner.ts.)
+  function failed(error: Error, unavailable = !ready) {
+    if (unavailable) Object.assign(error, { workerUnavailable: true });
     active?.reject(error); active = null;
     for (const pending of queue.values()) pending.reject(error);
     queue.clear(); stop(); onComplete();
@@ -45,8 +49,14 @@ export function createSDFWorkerQueue(bytes: Uint8Array, factory: () => WorkerLik
   function begin() {
     if (disposed || worker) return;
     {
+      // The copy of the module that the worker is sent, made before the worker: without room for it in the browser no
+      // worker is started, the jobs that wait fail as out of memory (the browser's own failure: worker-stop.ts), and
+      // the next job tries again. That is no browser without workers either. (Made after the worker and outside any
+      // try, its failure left a worker never started, and every later job waiting behind it.)
+      let source: ArrayBuffer;
+      try { source = bytes.slice().buffer; } catch (error) { failed(error instanceof Error ? error : new Error(String(error)), !noRoom(error)); return; }
       try { worker = factory(); } catch (error) { failed(error instanceof Error ? error : new Error(String(error))); return; }
-      const current = epoch, source = bytes.slice().buffer;
+      const current = epoch;
       worker.onmessage = event => {
         if (current !== epoch) return;
         const response = event.data as Response | null;
@@ -65,7 +75,10 @@ export function createSDFWorkerQueue(bytes: Uint8Array, factory: () => WorkerLik
         // (How far the active job has gone: told to whoever asked, and nothing else changes.)
         if (response.type === 'progress') { if (active && response.id === active.id) active.progress?.(response.done, response.total); return; }
         if (response.type === 'error' && response.id === null) {
-          failed(new Error(response.error)); return;
+          // A worker for whose module the browser had no room has said so (worker-stop.ts). That is no browser without
+          // workers: the page would have no room for its own copy of the module either, and kept that failure for
+          // every later job. Its jobs fail as out of memory, and the next job starts another worker.
+          failed(workerFailure(response), !ready && response.memory !== true); return;
         }
         // After a failed job the next sends every source again, whatever the
         // worker still holds. A job it dropped because it was asked to has not
@@ -73,7 +86,7 @@ export function createSDFWorkerQueue(bytes: Uint8Array, factory: () => WorkerLik
         // them, so the drag that follows need not send them again.
         if (response.type === 'error' && !(response.id === abandoned && response.error === SUPERSEDED)) sources.reset();
         if (!active || response.id !== active.id) return;
-        if (response.type === 'error') active.reject(new Error(response.error)); else active.resolve(response.buffers);
+        if (response.type === 'error') active.reject(workerFailure(response)); else active.resolve(response.buffers);
         active = null; pump(); onComplete();
       };
       worker.onmessageerror = () => {
