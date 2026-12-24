@@ -4,6 +4,8 @@ use super::{add, dot, FAR, V};
 
 #[path = "adaptive_resolution.rs"]
 mod adaptive_resolution;
+#[path = "bent.rs"]
+pub(crate) mod bent;
 
 #[derive(Default)]
 pub(super) struct Refinement {
@@ -71,7 +73,7 @@ fn turn_parts(l: [f32; 2], r: [f32; 2], p: [f32; 2]) -> [f64; 6] {
     parts
 }
 #[derive(Clone, Copy)]
-struct Triangle {
+pub(crate) struct Triangle {
     p: [V; 3],
     edge: [V; 3],
     inv_len: [f32; 3],
@@ -1218,6 +1220,18 @@ fn preserve_slits(
     // inside their facet's two-voxel seeding bounds.
     let [lo, hi] = vol.region(ext, 2. * vol.h);
     let strides = [1, nx, nx * ny];
+    // Neighbours are of one owner nearly everywhere, which their guides tell
+    // without a look at the facets.
+    let owners: Vec<_> = std::iter::once(usize::MAX)
+        .chain(tris.iter().map(|t| t.owner))
+        .collect();
+    // The probes below read the flat skins, and so does this: beside a facet
+    // that is bent, the distance held may be a little over a step or under.
+    let near = |i: usize, p: V| match vol.guide[i] as usize {
+        0 => false,
+        id if guides[id - 1].flat => vol.dist[i].abs() < vol.h,
+        id => tris[id - 1].distance2(p) < vol.h * vol.h,
+    };
     let mut slits = Vec::new();
     let mut bridges = Vec::new();
     let mut segments_to_bridge = std::collections::BTreeSet::new();
@@ -1231,29 +1245,35 @@ fn preserve_slits(
             if start >= end {
                 continue;
             }
-            let runs = vol.dist[row + start..row + end].chunks(8).enumerate();
+            let runs = vol.guide[row + start..row + end].chunks(8).enumerate();
             for x in runs
-                .filter(|(_, run)| run.iter().any(|d| d.abs() < vol.h))
+                .filter(|(_, run)| run.iter().any(|&id| id != 0))
                 .flat_map(|(i, run)| {
                     let first = start + i * 8;
                     first..first + run.len()
                 })
             {
                 let i = row + x;
-                if vol.dist[i].abs() >= vol.h || vol.guide[i] == 0 {
+                let id = vol.guide[i] as usize;
+                if id == 0 {
                     continue;
                 }
-                let a = &tris[vol.guide[i] as usize - 1];
                 for (axis, stride) in strides.iter().enumerate() {
                     let j = i + stride;
-                    if a.n[axis] <= 0.15 || vol.dist[j].abs() >= vol.h || vol.guide[j] == 0 {
+                    let other = vol.guide[j] as usize;
+                    if other == 0 || owners[id] == owners[other] {
                         continue;
                     }
-                    let b = &tris[vol.guide[j] as usize - 1];
-                    if a.owner == b.owner || b.n[axis] >= -0.15 || dot(a.n, b.n) > -0.65 {
+                    let (a, b) = (&tris[id - 1], &tris[other - 1]);
+                    if a.n[axis] <= 0.15 || b.n[axis] >= -0.15 || dot(a.n, b.n) > -0.65 {
                         continue;
                     }
                     let p = vol.world(x, y, z);
+                    let mut next = p;
+                    next[axis] += vol.h;
+                    if !near(i, p) || !near(j, next) {
+                        continue;
+                    }
                     let exit = dot(a.n, sub(a.p[0], p)) / a.n[axis];
                     let enter = dot(b.n, sub(b.p[0], p)) / b.n[axis];
                     let mid = (exit + enter) * 0.5;
@@ -1770,6 +1790,7 @@ pub fn build(
             .is_some();
         patch.merge(&mut vol, shared, &mut scratch_nodes);
     }
+    bent::bend(&mut vol, &mut events, &tris, guides, &mut bins);
     vol.extend();
     let inverted = sign_distances(&mut vol.dist, &events);
     detail.resolve(&mut vol, &tris, &mut bins);

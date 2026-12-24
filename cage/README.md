@@ -102,6 +102,8 @@ Open [Needle](examples/needle.esper) and choose **File → Mesh Preview**. This 
 
 The Rust kernel checks local thickness across opposing surface triangles, probes narrow regions at subcell spacing and verifies the interior by winding. It can reduce the common grid spacing by up to a factor of 1.35 per axis and correct vulnerable samples near the guide. A shared, regular distance lattice feeds viewport rendering, picking, NRRD and both mesh formats. Ordinary broad shapes retain the original grid. Contact regions keep a consistent grid pitch through the blend range. Fine doubles mesh sampling along each axis on the settled field.
 
+The lattice follows the smooth surface, not the flat triangles that sample it: each triangle is bent by the surface's normals at its corners. Creased edges stay sharp.
+
 The marks identify places worth checking. They cannot certify all gaps or creases. A strand narrower than a grid interval may gain thickness, and two extremely close, thin walls can still merge or disappear. Turning up mesh density alone cannot recover a feature absent from the field.
 
 The editable cage, rest controls and camera retain float64 world coordinates. For cages farther than 1,024 cage extents from the world origin, the field builder subtracts a nearby power-of-two-grid origin before packing float32 triangles. Rendering, picking, projection and export use the displayed boundary’s frame, including a frozen skin. For a creased box translated by 500 million units, both Wasm builds reproduced the centered reference with a near-surface distance error below 0.0000001 cage units. A file that previously rounded its control or rest coordinates to float32 retains that original precision. [Scale comparison](a working branch)
