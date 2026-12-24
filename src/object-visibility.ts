@@ -1,5 +1,5 @@
 import type { Mesh } from 'three';
-import { cageAwaited, cageFailure, cagesSettled, cageTroubled, cageWaiting, type CageLeftOut } from './cage-volumes';
+import { cageAwaited, cageFailure, cagesSettled, cagesTaken, cageTroubled, cageWaiting, type CageLeftOut } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { parentOf, withDescendants } from './hierarchy';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
@@ -163,37 +163,42 @@ export async function cagesAwaited(coming: Promise<CageLeftOut[]>, job: { stop?:
  * 22 December). And the Cages that the targets' surfaces hang on (the review of the joined branch, 24 December): the one
  * a Scatter among them covers, or a piece's Scatter, on whose surface the copies lie (120 pieces over a Cage just widened
  * were outlined 32 mm across for 38), and those that cut a target, as an export waits for them (cagesTakingPart: a ball
- * cut by a Cage just moved went down 0.5 to 0.8 mm off). No other Cage is waited for: not one that is no target, though
- * it blends with one or touches it (0.04 to 0.4 mm), nor one hidden, nor the one a hidden copy shows; their grids are
- * not asked for here.
+ * cut by a Cage just moved went down 0.5 to 0.8 mm off). What a linked copy among the targets shows is looked at for
+ * those too: a copy of a Scatter's piece, or of a group that holds the Scatter, was read by the form the Cage beneath
+ * showed before (the review of those mends, the same day). No other Cage is waited for: not one that is no target,
+ * though it blends with one or touches it (0.04 to 0.4 mm), nor one hidden, nor the one a hidden copy shows; their grids
+ * are not asked for here.
  * `signal` stops the wait (Escape): null then, and the command says that it was cancelled. Those the cage helper could
  * not make just now are taken as drawn, and those whose level could not be made at the level they went back to: what to
  * say of them after what the command says ("Cage 1 is taken as drawn: its newest form could not be made just now (why)"),
- * '' where none is. */
-export async function cagesBeforeCommand(targets: readonly Mesh[], objects: Mesh[], signal: AbortSignal, waiting: (awaited: string) => void): Promise<string | null> {
+ * '' where none is, is asked for as the command runs, and is true of that moment (cage-volumes.ts cagesTaken). */
+export async function cagesBeforeCommand(targets: readonly Mesh[], objects: Mesh[], signal: AbortSignal, waiting: (awaited: string) => void): Promise<(() => string) | null> {
   // (No Cage of the scene has a form still to come: nothing to wait for, whatever the copies show. Looked at before any
   // copy is followed: with 3,000 copies in a scene without a Cage that took 2.3 s, as long again as the display's own walk.)
-  if (!objects.some(mesh => isCage(mesh) && cageAwaited(mesh))) return '';
-  const shown = [...new Set(targets)].filter(mesh => !eyeClosed(mesh, objects));
-  // (What a Scatter covers, whatever its eye says: it is seldom a target itself.)
-  const read = shown.flatMap(mesh => {
-    const scatter = mesh.userData.kind === 'scatter' ? mesh : parentOf(mesh, objects);
+  if (!objects.some(mesh => isCage(mesh) && cageAwaited(mesh))) return () => '';
+  let links: ReturnType<typeof resolveInstanceSources> | undefined;
+  const shownBy = (mesh: Mesh) => isInstance(mesh) ? instanceModels(mesh, objects, links ??= resolveInstanceSources(objects)) : [mesh];
+  const read = new Set([...new Set(targets)].filter(mesh => !eyeClosed(mesh, objects)).flatMap(shownBy));
+  // (What a Scatter covers, whatever its eye says: it is seldom a target itself. Each Scatter once, whichever of its
+  // pieces are read.)
+  const scatters = new Set([...read].map(mesh => mesh.userData.kind === 'scatter' ? mesh : parentOf(mesh, objects)));
+  for (const scatter of scatters) {
     const surface = scatter?.userData.kind === 'scatter' ? scatterSurface(scatter, objects) : null;
-    return surface ? [mesh, surface] : [mesh];
-  });
-  const links = read.some(isInstance) ? resolveInstanceSources(objects) : undefined;
+    if (surface) for (const mesh of shownBy(surface)) read.add(mesh);
+  }
   const isShape = (mesh: Mesh) => String(mesh.userData.kind).startsWith('sdf-');
-  const shapes = [...new Set(read.flatMap(mesh => isInstance(mesh) ? instanceModels(mesh, objects, links) : [mesh]))].filter(isShape);
-  const cages = cagesTakingPart(shapes, objects, isShape).filter(cageAwaited);
-  if (!cages.length) return '';
-  waiting(formsOf(cages));
-  const job: { stop?: () => void } = {}, stop = () => job.stop?.(), coming = cagesAwaited(cagesSettled(cages), job);
-  signal.addEventListener('abort', stop);
-  if (signal.aborted) stop();
-  try { return cagesLeftOut((await coming).filter(({ drawn, back }) => drawn || back), 'taken'); } catch (error) {
-    if ((error as Error)?.name !== 'AbortError') throw error;
-    return null;
-  } finally { signal.removeEventListener('abort', stop); }
+  const taking = cagesTakingPart([...read].filter(isShape), objects, isShape), taken = cagesTaken(taking), cages = taking.filter(cageAwaited);
+  if (cages.length) {
+    waiting(formsOf(cages));
+    const job: { stop?: () => void } = {}, stop = () => job.stop?.(), coming = cagesAwaited(cagesSettled(cages), job);
+    signal.addEventListener('abort', stop);
+    if (signal.aborted) stop();
+    try { await coming; } catch (error) {
+      if ((error as Error)?.name !== 'AbortError') throw error;
+      return null;
+    } finally { signal.removeEventListener('abort', stop); }
+  }
+  return () => cagesLeftOut(taken(), 'taken');
 }
 
 /** What an export says of the Cages it left out (`left`, cagesComing's): each by its name, two at most, then how many
@@ -202,11 +207,13 @@ export async function cagesBeforeCommand(targets: readonly Mesh[], objects: Mesh
  * "baked", "meshed"), those taken as drawn, their newest forms not made just now (CageLeftOut `drawn`): "Cage 1 is
  * written as drawn: its newest form could not be made just now (why)"; and those whose level went back meanwhile (`back`):
  * "Cage 1 is written at Balanced: Extra fine could not be made (why)". Without `done` (nothing was written: a refusal, a
- * failure), those are not said. Nothing where none was. */
+ * failure), those are not said. Nothing where none was. (Two reasons that are not sentences are parted by a semicolon:
+ * "... perhaps for want of memory its grid would hold ..." was one sentence made of two.) */
 export function cagesLeftOut(left: readonly CageLeftOut[], done = ''): string {
   const out = left.filter(({ drawn, back }) => !drawn && !back), drawn = done ? left.filter(({ drawn }) => drawn) : [];
   const back = done ? left.filter(({ back }) => back) : [], levels = new Set(back.map(cage => cage.back!.now)), chosen = new Set(back.map(cage => cage.back!.chosen));
-  const why = (some: readonly CageLeftOut[]) => [...new Set(some.map(({ reason }) => reason).filter(Boolean))].join(' ');
+  const why = (some: readonly CageLeftOut[]) => [...new Set(some.map(({ reason }) => reason).filter(Boolean))].reduce((said, reason) =>
+    !said ? reason : said.endsWith('.') && /^[A-Z]/.test(reason) ? `${said} ${reason}` : `${said.replace(/\.$/, '')}; ${reason}`, '');
   const names = (some: readonly CageLeftOut[]) => namesOf(some.map(({ name }) => name));
   return [
     !out.length ? '' : out.length === 1 ? `${out[0].name} was left out: its form could not be made (${why(out)})`

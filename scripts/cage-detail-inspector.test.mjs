@@ -180,7 +180,7 @@ test('a Cage shown finer than it exports is told so under Detail, before it is e
 // the last step, otherwise an edit of its own; said under Detail, or in the footer where no Cage it speaks of is selected
 // (`state.reported`). `update`: the page's update, run after it (none given: nothing).
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const { lazyCageGridMaker, cageTroubled, cageWaiting, cageAwaited, cagesChanged } = await load('cage-volumes');
+const { lazyCageGridMaker, cageTroubled, cageWaiting, cageAwaited, cagesChanged, cagesTaken } = await load('cage-volumes');
 const { cageFetchFailed, cageTeller } = await load('cage-fetch');
 function putBackOf(state, said, update = () => {}) {
   const from = '  const putCageDetailBack: CageDetailPutBack = (', to = '  const finest = ';
@@ -287,7 +287,57 @@ test('a level that cannot be made, chosen for several Cages, is said of every Ca
       expect('one of two put back by itself', [at.levels(), at.said], [['balanced', 'extra-fine', 'balanced'],
         [[at.ids().slice(0, 1), `Extra fine could not be made: ${why}. The Cage stays at Balanced.`]]]);
     });
+    // And why, for a command or an export at work that says it of each Cage it reads (cage-volumes.ts cagesTaken): the
+    // first's own form was made, the second's was not, and both went back. (The put back answers with every Cage it took
+    // a level back for. Wrong versions, each run and failing here: it answers with nothing, or with the one refused.)
+    await inScene(model => model.verts.length === cageForm('handle').verts.length, async at => {
+      at.choose(at.now().slice(0, 2), 'extra-fine');
+      const taken = cagesTaken(at.now()), back = { chosen: 'Extra fine', now: 'Balanced' };
+      await at.look();
+      expect('what is said of each', taken(), [{ name: 'Cage 1', reason: `${why}.`, back }, { name: 'Cage 2', reason: `${why}.`, back }]);
+    });
     assert.equal(wrong.length, 0, wrong.join('\n'));
+  } finally { page.restore(); }
+});
+
+// A Cage and its duplicate are of one form and share its grids, so a level chosen for the one, and then for the other
+// while it is still coming, is asked of the helper once. Where it could not be made it went back for the one that had
+// asked alone, and was asked for again, exactly, for the other: at Extra fine many seconds of the helper's work, to be
+// refused again. Meanwhile a command that had waited for both went on and said nothing of the other, and an export said
+// of it "could not be made ()" (found on 24 December by the reviewer's random scenes, each step a turn of its own). Now
+// it goes back for every Cage it was chosen for, the last chosen first, so that no step is left in the history; but not
+// for one whose choice a press on it has let go of, which is made as any other (cage-volumes.ts choices). Seen failing
+// before the change, both ways. Wrong cures, each run and failing here: gone back for the last chosen alone; the first
+// chosen first (two steps left to undo); and gone back for the one pressed on too.
+test('a level that cannot be made, chosen for a Cage and then for its duplicate, is asked for once and goes back for both', async () => {
+  const page = standInPage();
+  try {
+    const why = 'This cell would fold over.', seen = {}, back = { chosen: 'Extra fine', now: 'Balanced' };
+    for (const pressed of [false, true]) {
+      clearCageGrids();
+      const said = [], asks = [], waiting = [];
+      let state;
+      const look = () => { for (const mesh of state?.objects ?? []) cageShown(mesh); };
+      setCageGridMaker({ build: (model, pixel, ask) => ask?.factor !== 2 ? built({ factor: 1 }) : new Promise((resolve, reject) => {
+        asks.push(ask.exact ? 'exactly' : 'as any other');
+        waiting.push(() => ask.exact ? reject(new Error(why)) : resolve(built({ factor: 4 / 3 })));
+      }) }, look, put => putBackOf(state, said, look)(put));
+      state = scene([cage('Cage 1'), cage('Cage 2')]);
+      const [one, two] = state.objects, list = page.element('#cage-detail');
+      look(); await settled(); look();
+      for (const mesh of [one, two]) { state.selected = [mesh]; state.panel.sync(); list.value = 'extra-fine'; list.onchange(); look(); }
+      if (pressed) { startCageDrag(two, .01); endCageDrag(two); look(); }
+      let left; const taken = cagesTaken([one, two]), wait = cagesSettled([one, two]).then(answer => { left = answer; });
+      await settled();
+      for (let i = 0; i < 4 && waiting.length; i++) { waiting.shift()(); await settled(); await settled(); }
+      await wait;
+      seen[pressed ? 'the second pressed on' : 'both'] = { asks, left, taken: taken(), levels: [one, two].map(mesh => cageDetailOf(mesh).id), undo: state.history.canUndo, said: said.map(([ids]) => ids.map(id => state.objects.find(mesh => mesh.uuid === id).name).join()) };
+    }
+    const first = { name: 'Cage 1', reason: why, back }, second = { name: 'Cage 2', reason: why, back };
+    assert.deepEqual(seen, {
+      both: { asks: ['exactly'], left: [first, second], taken: [first, second], levels: ['balanced', 'balanced'], undo: false, said: ['Cage 2', 'Cage 1'] },
+      'the second pressed on': { asks: ['exactly', 'as any other'], left: [first], taken: [first], levels: ['balanced', 'extra-fine'], undo: true, said: ['Cage 1'] },
+    });
   } finally { page.restore(); }
 });
 

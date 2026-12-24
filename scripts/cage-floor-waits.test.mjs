@@ -63,7 +63,7 @@ const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
 const { isCage } = await load('grid-shape');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, cageOwnGrid, cageDetailChanged } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageAwaited, cageHelperTrouble, cageOwnGrid, cageDetailChanged, startCageDrag, endCageDrag, isCagePreviewKey } = await load('cage-volumes');
 const { cagesAwaited, cagesBeforeCommand, isObjectVisible, applyObjectVisibility, formlessSaid } = await load('object-visibility');
 const { isSDFOperator } = await load('sdf-scope');
 const { copiedModels, DEFAULT_SCATTER } = await load('scatter');
@@ -78,7 +78,7 @@ const { reliefGeometry, DEFAULT_RELIEF } = await load('relief');
 const { primitiveBounds } = await load('sdf-primitives');
 const { isModifier } = await load('modifier-objects');
 const { isLocator } = await load('locator');
-const { isInstance } = await load('instances');
+const { instanceModels, isInstance } = await load('instances');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(resolve => setImmediate(resolve)); };
 const js = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -147,7 +147,8 @@ const ends = (work, ms = 20_000) => {
  * mesher's helper workers, if a test holds them; `helper.gpu`: the usual display, every SDF shape drawn on the GPU and
  * none meshed until a command needs it, but those that a linked copy shows or a Scatter covers (main.ts
  * meshlessModels); `helper.back`: how the page puts back a level that could not be made. As a grid comes, or is
- * refused, the display meshes the scene anew, as the page does. `before` is given the display. */
+ * refused, the display meshes the scene anew, as the page does; while `helper.dragging`, as it does as something moves:
+ * in the usual display, whose GPU shows what moves, nothing. `before` is given the display, and that look. */
 async function pressed(helper, objects, selected, before = () => {}, align) {
   clearCageGrids(); setCageGridMaker(builder);
   const cages = objects.filter(isCage);
@@ -156,8 +157,9 @@ async function pressed(helper, objects, selected, before = () => {}, align) {
   const display = createProgressiveSDF({}, objects, () => {}, helper.runner ?? helperRunner, () => {}), meshes = createModifiers(objects, () => {}, display.geometry, display.sharedEvaluation);
   if (helper.gpu) display.setDrawn(() => { const copied = copiedModels(objects); return new Set(objects.filter(mesh => isSDF(mesh) && !copied.has(mesh))); });
   display.update(false); await display.whenIdle(); meshes.update();
-  setCageGridMaker(helper.maker, () => { display.update(false); meshes.update(); }, helper.back);
-  try { await before(display); } catch (error) { display.dispose(); throw error; }
+  const look = () => { display.update(!!helper.dragging, !!helper.dragging && !!helper.gpu); meshes.update(); };
+  setCageGridMaker(helper.maker, look, helper.back);
+  try { await before(display, look); } catch (error) { display.dispose(); throw error; }
   const lines = [], status = { textContent: '' }, floorButton = {};
   const report = line => { status.textContent = line; lines.push(line); };
   const workplane = { position: new THREE.Vector3(), orientation: new THREE.Quaternion() };
@@ -267,6 +269,36 @@ test('Drop to Floor on a Cage the cage helper could not make anew just now puts 
   assert.ok(Math.abs(cageShown(one).built.bounds[1] + copy.position.y) < .05, `the copy as its Cage is drawn, on the workplane (${copy.position.y.toFixed(2)} mm up)`);
 });
 
+// "Taken as drawn" was not so in the usual display after a drag. It meshes nothing while points are dragged, so its copy
+// of the Cage (cage-volumes.ts cageCopied) had seen none of the drag's previews, and in the helper's trouble it went on
+// showing the form from before the drag: Drop to Floor left the Cage 9 mm below the workplane, and Contour outlined the
+// older form, each saying "taken as drawn" (found on 24 December, by driving the drag as the page does; so on main too,
+// since a Cage in the helper's trouble was first taken so). Now, in that trouble, the copy shows what the Cage goes on
+// showing. Seen failing before the change: the usual display's four. Wrong cures, each run and failing here: the copy
+// shown it, but the display not looking again as the trouble comes (with a linked copy on show, for which the Cage is
+// meshed already); and the copy shown it only where it shows nothing of its own.
+test('in the cage helper\'s trouble a command takes a Cage just dragged as it is drawn: the pose let go, not the form from before the drag', async () => {
+  const seen = {}, wanted = {}, said = 'Cage 1 is taken as drawn: its newest form could not be made just now (The cage helper stopped.)';
+  for (const gpu of [true, false]) for (const copied of [false, true]) for (const method of ['floor', 'contour']) {
+    const one = cage(), objects = [one, ...copied ? [copyOf(one, 'Copy', 120)] : []], helper = Object.assign(gated(), { gpu });
+    const drag = async (_, look) => {
+      helper.dragging = true; startCageDrag(one, .01);
+      (method === 'floor' ? lowered : widened)(one);
+      // (The usual display looks at what it draws in each frame; the other through its copies.)
+      for (let i = 0; i < 400 && !isCagePreviewKey(cageShown(one).key); i++) { look(); await flush(); }
+      helper.trouble = true; helper.dragging = false; endCageDrag(one); look(); await flush();
+    };
+    const press = method === 'floor' ? await pressed(helper, objects, [one], drag) : await outlined(helper, method, objects, [one], drag);
+    await press.done;
+    const { key, built } = cageShown(one), name = `${gpu ? 'usual' : 'meshes'}, ${copied ? 'a linked copy, ' : ''}${method}`;
+    // (`off`: how far off what is on screen the command was, in millimetres: the lowest point from the workplane, or the outline's width.)
+    const off = method === 'floor' ? built.bounds[1] + one.position.y : widths(press.made)[0] - (built.bounds[3] - built.bounds[0]);
+    seen[name] = { preview: isCagePreviewKey(key), said: press.status.textContent, off: Math.abs(off) < 1.5 ? 'as drawn' : off.toFixed(1) }; press.close();
+    wanted[name] = { preview: true, said: `${method === 'floor' ? put : 'Contour · Outline of 1 object on the workplane'} · ${said}`, off: 'as drawn' };
+  }
+  assert.deepEqual(seen, wanted);
+});
+
 test('Drop to Floor of a Cage whose grid has come waits for nothing, and says nothing more', async () => {
   const helper = gated(), press = await dropped(helper);
   await press.done; press.close();
@@ -290,6 +322,50 @@ test('Drop to Floor of a Cage with no form says why nothing went down, not that 
   }
   assert.deepEqual(seen, { refused: 'Nothing to put down: Cage 1\'s form could not be made, and a shape with no form takes no part', 'refused, hidden': 'Nothing to put down: the selection is hidden',
     trouble: 'Nothing to put down: the cage helper could not make Cage 1\'s form just now', 'trouble, hidden': 'Nothing to put down: the selection is hidden' });
+});
+
+test('with a linked copy of a Cage with no form on show, a command on another shape goes ahead; and one on the copy alone says why nothing came of it', async () => {
+  // Cage 1, just added, its form refused, or not made for the helper's trouble, or still on its way; Copy, a linked copy
+  // of it; and Ball. The Cage takes no part, and is in no group of the display's: taken for the hidden source of a copy,
+  // it was meshed in a job of its own, which failed, and every command on Ball with it ("Drop to Floor: SDF: The volume
+  // source has no finite surface."; the review of the joined branch's mends, 24 December: so it was on the live site
+  // too, in both displays, seen failing before the change). Wrong cures, each run and failing here: only one of the
+  // mesher's two looks at a copy's sources mended, whichever; a Cage passed over only once its form was refused.
+  const { sphere } = await import('./slice-kit.mjs');
+  const builds = { refused: () => { throw new Error('The points fold over.'); }, trouble: () => Promise.reject(cageHelperTrouble('The cage helper stopped.')), coming: () => new Promise(() => {}) };
+  const seen = {}, wanted = {}, whys = { refused: 'Cage 1\'s form could not be made, and a shape with no form takes no part', trouble: 'the cage helper could not make Cage 1\'s form just now' };
+  for (const [why, build] of Object.entries(builds)) for (const gpu of [true, false]) {
+    const scene = () => {
+      const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 0), ball = born(sphere, 'Ball', 60), objects = [ball];
+      copy.userData.shading = 'white'; // (As the page's next frame leaves a copy: shaded as its source is.)
+      return { ball, one, copy, objects, add() { objects.push(one, copy); applyObjectVisibility(objects); } };
+    };
+    const name = `${why}, ${gpu ? 'usual' : 'meshes'}`, first = scene(), press = await pressed({ gpu, maker: { build } }, first.objects, [first.ball], first.add);
+    seen[name] = { ended: await ends(press.done), said: press.status.textContent, y: first.ball.position.y.toFixed(1) }; press.close();
+    wanted[name] = { ended: 'ended', said: put, y: '12.0' };
+    if (why === 'coming') continue;
+    // The Cage hidden by its eye, and its copy selected with Ball: the command asks for what the copy shows itself.
+    const hid = scene(); hid.one.userData.hidden = true;
+    const both = await pressed({ gpu, maker: { build } }, hid.objects, [hid.copy, hid.ball], hid.add);
+    await both.done; both.close();
+    seen[name].hidden = [both.status.textContent, hid.ball.position.y.toFixed(1)]; wanted[name].hidden = [put, '12.0'];
+    // The copy hidden by its own eye: said to be hidden, and no more of the Cage it would show.
+    const shut = scene(); shut.copy.userData.hidden = true;
+    const closed = await pressed({ gpu, maker: { build } }, shut.objects, [shut.copy], shut.add);
+    await closed.done; closed.close();
+    seen[name].shut = closed.status.textContent; wanted[name].shut = 'Nothing to put down: the selection is hidden';
+    // The copy alone selected: why nothing came of it, as of the Cage itself. (Drop to Floor said that the selection
+    // shows no surface, and Contour and Emboss that a shape wholly inside another has none.)
+    const second = scene(), floor = await pressed({ gpu, maker: { build } }, second.objects, [second.copy], second.add);
+    await floor.done; floor.close();
+    seen[name].copy = [floor.status.textContent]; wanted[name].copy = [`Nothing to put down: ${whys[why]}`];
+    for (const [method, label] of Object.entries(methods)) {
+      const third = scene(), outline = await outlined({ gpu, maker: { build } }, method, third.objects, [third.copy], third.add);
+      await outline.done; outline.close();
+      seen[name].copy.push(outline.status.textContent); wanted[name].copy.push(`${label}: ${whys[why]}`);
+    }
+  }
+  assert.deepEqual(seen, wanted);
 });
 
 test('Drop to Floor on a linked copy of a Cage whose lowest points were just moved down waits for the Cage\'s newest grid, and puts what the copy then shows on the workplane', async () => {
@@ -357,7 +433,7 @@ test('Align of a group that holds a Cage whose lowest points were just moved dow
 async function outlined(helper, method, objects, selected, before) {
   const made = [], workplane = { position: new THREE.Vector3(), orientation: new THREE.Quaternion() };
   const press = await pressed(helper, objects, selected, before, (withCurrentGeometry, report) => {
-    const dependencies = { THREE, withDescendants, getSelected: () => selected, objects, isModifier, isLocator, isSDF, isInstance, formlessSaid, isSDFOperator, report, withCurrentGeometry, workplane,
+    const dependencies = { THREE, withDescendants, getSelected: () => selected, objects, isModifier, isLocator, isSDF, isInstance, instanceModels, formlessSaid, isSDFOperator, report, withCurrentGeometry, workplane,
       contourGeometry, contourPolygons, reliefGeometry, normalizeSDF, modelMaterial: () => new THREE.MeshMatcapMaterial(), getActiveShading: () => 'white', beginEdit() {}, commitEdit() {},
       registerObject(mesh, _frame, name) { mesh.name = name; made.push(mesh); }, selection: { select() {} }, modifiers: { update() {} },
       addPolygon(contour, frame) {
@@ -542,7 +618,7 @@ test('Contour and Emboss take a linked copy selected alone, its Cage just moved,
 });
 
 test('a command waits for the Cages that its targets\' surfaces hang on: the one a Scatter covers, and one that cuts a target', async () => {
-  const { sphere } = await import('./slice-kit.mjs');
+  const { sphere, group } = await import('./slice-kit.mjs');
   const scenes = {
     // A Scatter of 120 copies of Piece over Cage 1, selected alone; and Piece itself, a row beneath it.
     scatter() {
@@ -552,6 +628,21 @@ test('a command waits for the Cages that its targets\' surfaces hang on: the one
       return { one, objects: [one, scatter, piece], selected: [scatter] };
     },
     piece() { const made = scenes.scatter(); return { ...made, selected: [made.objects[2]] }; },
+    // A linked copy of the Scatter, of Piece, and of Pot, a group that holds the Scatter: each selected alone, it shows
+    // the pieces as they lie on Cage 1. (No wait was begun for these: the review of the mends above, 24 December, seen
+    // failing before that change. Wrong cures, each run and failing here: the Scatters looked for among the targets
+    // alone, or among those of a copy's source alone, not through a group.)
+    copyOfScatter() { const made = scenes.scatter(), copy = copyOf(made.objects[1], 'Copy', -200); return { ...made, objects: [...made.objects, copy], selected: [copy] }; },
+    copyOfPiece() { const made = scenes.scatter(), copy = copyOf(made.objects[2], 'Copy', -200); return { ...made, objects: [...made.objects, copy], selected: [copy] }; },
+    copyOfPot() {
+      const made = scenes.scatter(), pot = group('Pot', [made.objects[1]]), copy = copyOf(pot, 'Copy', -200);
+      return { ...made, objects: [pot, ...made.objects, copy], selected: [copy] };
+    },
+    // The Scatter's surface itself a linked copy, of Cage 1.
+    overCopy() {
+      const made = scenes.scatter(), copy = copyOf(made.one, 'Copy', 200); made.objects[1].userData.scatter.targetId = copy.uuid;
+      return { ...made, objects: [made.one, copy, ...made.objects.slice(1)] };
+    },
     // Ball, 40 mm across, cut from its side by Cage 1, set to Subtract.
     cut() {
       const one = cage('Cage 1'), ball = sphere(0, 'Ball', 20); ball.userData.sdf.blend = 0;
@@ -576,7 +667,7 @@ test('a command waits for the Cages that its targets\' surfaces hang on: the one
  * main.ts putCageDetailBack puts it: the level alone, on the Cage as it stands. */
 function refusing() {
   let refuse; const told = new Promise(resolve => { refuse = resolve; });
-  return { gpu: true, refuse: () => refuse(), back: ({ mesh, from }) => setCageDetail(mesh, from),
+  return { gpu: true, refuse: () => refuse(), back: ({ mesh, from }) => { setCageDetail(mesh, from); return [mesh]; },
     maker: { build: (model, pixel, ask) => ask?.factor === 2 ? told.then(() => { throw new Error('its grid would hold 18.0 million samples'); }) : builder.build(model, pixel, ask) } };
 }
 const extraFine = (...cages) => () => { for (const one of cages) setCageDetail(one, 'extra-fine'); for (const one of cages) { cageDetailChanged(one, 'balanced', 1); cageShown(one); } };
@@ -603,13 +694,69 @@ test('a level of Detail that goes back while a command on another shape waits fo
     { meanwhile: 'Drop to Floor · Waiting for current geometry · Escape cancels', back: 'balanced', over: false, ended: 'ended', said: put, y: '12.0' });
 });
 
+// The wait for the Cages' forms over, the display still has the command's shapes to mesh (43 s of it seen), and what is
+// said of a Cage must be true of what the command then reads (the review of the joined branch's mends, 24 December):
+//   - Fine chosen for Cage 1 and Cage 2 in one step, a command on Cage 1 pressed, Cage 1's own form come, or there
+//     before the press: Cage 2's refused while the display meshes takes both back, and Cage 1 was read at Balanced with
+//     nothing said;
+//   - a Cage that the helper could not make for the wait, and made while the display meshed: put down by its newest
+//     form, and said to be taken as drawn, that form not made.
+// Each seen failing before the change. Wrong cures, each run and failing here: what is said settled as the wait ends, or
+// asked for only where there was a wait; the level said to be taken though the Cage's form at that level was still to
+// come, and the one at the level chosen was read. And both at once: the helper in trouble over the Cage's newest form,
+// and its level gone back then. It was read by its older form, and nothing said (the random scenes with duplicates of a
+// Cage, one in 6,000), for the helper had not been asked for that form at that level.
+test('what a command says of a Cage is true of the form it read, though a level goes back, or the helper makes a form after all, while the display meshes', async () => {
+  const why = 'its grid would hold 18.0 million samples', seen = {}, wanted = {};
+  for (const how of ['Cage 1\'s own came to the wait', 'Cage 1\'s own there before', 'Cage 1 blended since, its form at Balanced still to come', 'Cage 1 blended since, the helper in trouble over it']) {
+    const one = cage('Cage 1'), two = cage('Cage 2', 90), both = [one, two]; widened(two);
+    let refuse, mesh = () => {}, held = Promise.resolve(), open; const told = new Promise(resolve => { refuse = resolve; }), gate = new Promise(resolve => { open = resolve; });
+    const widest = model => Math.max(...model.verts.map(([x]) => x)), isTwo = model => widest(model) === widest(two.userData.cage);
+    const helper = { gpu: true, back: ({ from }) => { for (const cage of both) setCageDetail(cage, from); return both; },
+      runner: { run: (job, key) => held.then(() => helperRunner.run(job, key)), cancel() {} },
+      maker: { build: (model, pixel, ask) => ask?.factor === 1 ? model.blend === .3 ? gate.then(() => builder.build(model, pixel, ask)) : builder.build(model, pixel, ask)
+        : isTwo(model) ? told.then(() => { throw new Error(why); }) : how.endsWith('in trouble over it') && model.blend === .3 ? Promise.reject(cageHelperTrouble('The cage helper stopped.'))
+        : builder.build(model, pixel, ask) } };
+    const press = await pressed(helper, both, [one], async () => {
+      for (const cage of both) setCageDetail(cage, 'fine');
+      for (const cage of both) { cageDetailChanged(cage, 'balanced', 1); cageShown(cage); }
+      if (how !== 'Cage 1\'s own came to the wait') await cagesSettled([one]);
+      if (how.startsWith('Cage 1 blended')) { cageShown(one); one.userData.cage = { ...one.userData.cage, blend: .3 }; await cagesSettled([one]); cageShown(one); }
+      held = new Promise(resolve => { mesh = resolve; });
+    });
+    const at = {}, over = () => press.lines.at(-1).includes('current geometry') && (!cageAwaited(one) || press.lines.some(line => line.includes('Cage 1\'s form')));
+    try {
+      for (let i = 0; i < 400 && !over(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      at.meshing = press.lines.at(-1); at.level = cageDetailOf(one).id;
+      refuse(); await flush(); at.back = cageDetailOf(one).id;
+    } finally { refuse(); mesh(); }
+    at.ended = await ends(press.done); press.close(); open();
+    seen[how] = { ...at, said: press.status.textContent };
+    wanted[how] = { meshing: 'Drop to Floor · Waiting for current geometry · Escape cancels', level: 'fine', back: 'balanced', ended: 'ended',
+      said: how.endsWith('still to come') ? put : `${put} · Cage 1 is taken ${how.endsWith('in trouble over it') ? 'as drawn: its newest form could not be made just now (The cage helper stopped.)' : `at Balanced: Fine could not be made (${why})`}` };
+  }
+  assert.deepEqual(seen, wanted);
+  // Cage 1's lowest points moved down as the helper is in trouble; well again while the display meshes it as it was drawn.
+  const helper = gated(); helper.gpu = true; helper.trouble = true; helper.open();
+  let mesh = () => {}, held = Promise.resolve(); helper.runner = { run: (job, key) => held.then(() => helperRunner.run(job, key)), cancel() {} };
+  const press = await dropped(helper, one => { lowered(one); held = new Promise(resolve => { mesh = resolve; }); });
+  let troubled;
+  try {
+    await flush(); troubled = cageAwaited(press.one) && press.lines.at(-1);
+    helper.trouble = false; await cagesSettled([press.one]);
+  } finally { mesh(); }
+  const ended = await ends(press.done); press.close();
+  assert.deepEqual({ troubled, ended, said: press.status.textContent, onFloor: Math.abs(lowest(press.one)) < .05 || lowest(press.one) },
+    { troubled: 'Drop to Floor · Waiting for current geometry · Escape cancels', ended: 'ended', said: put, onFloor: true });
+});
+
 test('with no Cage\'s form still to come, the wait before a command follows no linked copy; with one to come, it does', async () => {
   clearCageGrids(); setCageGridMaker(builder);
   const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 60);
   // (Each look at which row the copy shows is counted.)
   let followed = 0;
   Object.defineProperty(copy.userData, 'instanceSourceId', { enumerable: true, get() { followed++; return one.uuid; } });
-  const wait = () => { followed = 0; return cagesBeforeCommand([copy], [one, copy], new AbortController().signal, () => {}); };
+  const wait = () => { followed = 0; return cagesBeforeCommand([copy], [one, copy], new AbortController().signal, () => {}).then(taken => taken()); };
   await cagesSettled([one]); cageShown(one);
   const come = { said: await wait(), followed: followed > 0 };
   lowered(one);
@@ -643,7 +790,7 @@ test('a moved Cage that the command does not read brings no wait: one that is no
     const objects = [one, other, three, four, copy], selected = [one, other, three, copy], told = [];
     const press = await pressed(helper, objects, selected, async () => {
       lowered(three); lowered(four);
-      const drawn = [], wait = cagesBeforeCommand(withDescendants(selected, objects), objects, new AbortController().signal, awaited => told.push(awaited)).then(said => drawn.push(said));
+      const drawn = [], wait = cagesBeforeCommand(withDescendants(selected, objects), objects, new AbortController().signal, awaited => told.push(awaited)).then(taken => drawn.push(taken()));
       assert.deepEqual({ ended: await ends(wait, 5000), drawn, told, asked: helper.asked }, { ended: 'ended', drawn: [''], told: [], asked: 0 });
     }, true);
     try {
@@ -665,7 +812,7 @@ test('a moved Cage that the command does not read brings no wait: one that is no
     const objects = [one, pot, other, five, six], selected = [pot, one], told = [];
     const press = await pressed(helper, objects, selected, async () => {
       lowered(five); lowered(five); lowered(six); cageShown(six);
-      const drawn = [], wait = cagesBeforeCommand(withDescendants(selected, objects), objects, new AbortController().signal, awaited => told.push(awaited)).then(said => drawn.push(said));
+      const drawn = [], wait = cagesBeforeCommand(withDescendants(selected, objects), objects, new AbortController().signal, awaited => told.push(awaited)).then(taken => drawn.push(taken()));
       assert.deepEqual({ ended: await ends(wait, 5000), drawn, told, asked: helper.asked }, { ended: 'ended', drawn: [''], told: [], asked: 1 });
     }, true);
     try {
@@ -684,7 +831,7 @@ test('a moved Cage that the command does not read brings no wait: one that is no
     const objects = [one, pot, other, seven, eight];
     clearCageGrids(); setCageGridMaker(builder); await cagesSettled([seven, eight]); cageShown(seven); cageShown(eight);
     setCageGridMaker(helper.maker); lowered(seven); lowered(eight); cageShown(seven); cageShown(eight);
-    const wait = targets => cagesBeforeCommand(targets, objects, new AbortController().signal, awaited => told.push(awaited)).then(said => drawn.push(said));
+    const wait = targets => cagesBeforeCommand(targets, objects, new AbortController().signal, awaited => told.push(awaited)).then(taken => drawn.push(taken()));
     try {
       assert.deepEqual({ ended: await ends(wait([one]), 5000), drawn, told }, { ended: 'ended', drawn: [''], told: [] });
       // (Ball 2, which Cage 7 does cut, waits for it.)

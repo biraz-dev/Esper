@@ -108,6 +108,11 @@ test('an export names the Cages it left out, each by its name, and why', async (
   const three = [['Cage 1', 'A.'], ['Cage 2', 'B.'], ['Cage 3', 'A.']].map(([name, reason]) => ({ name, reason }));
   assert.equal(cagesLeftOut(three), 'Cage 1 and 2 more were left out: their forms could not be made (A. B.)');
   assert.equal(cagesLeftOut(three.slice(0, 1)), 'Cage 1 was left out: its form could not be made (A.)');
+  // Two reasons that are not both sentences are parted by a semicolon, a full stop between them left out. (They ran
+  // together: "(a, perhaps for want of memory its grid would hold 18.0 million samples)", the review of the joined
+  // branch's mends, 24 December. Seen failing before the change.)
+  const two = (...reasons) => cagesLeftOut(reasons.map((reason, i) => ({ name: `Cage ${i + 1}`, reason }))).replace(/^.*\((.*)\)$/, '$1');
+  assert.deepEqual([two('a', 'its b'), two('A.', 'its b'), two('a', 'B.'), two('A.', 'its b', 'C.', 'D.')], ['a; its b', 'A; its b', 'a; B.', 'A; its b; C. D.']);
   assert.equal(cagesLeftOut([]), '');
 });
 

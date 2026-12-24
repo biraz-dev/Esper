@@ -10,7 +10,7 @@ import { volumeDescriptor, retainVolumeResult, volumeSourcePositions } from './v
 import type { Softened } from './thin-shape';
 import { sourceGeometry } from './modifiers';
 import { isCage, isGridShape } from './grid-shape';
-import { cageBounds } from './cage-volumes';
+import { cageBounds, cageWaiting } from './cage-volumes';
 import { cageSurfaceFailure, cagesSent } from './cage-surface';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { cageFormless, formlessSaid, isObjectHidden, isObjectVisible } from './object-visibility';
@@ -1349,12 +1349,16 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
       // Hidden additive operands must not leave holes in the surviving
       // owners of a shared Boolean surface.
       const displayed = models.filter(mesh => visible.has(mesh) || operators.includes(mesh));
-      const linkedSources = new Set<THREE.Mesh>(requiredSources.filter(mesh => models.includes(mesh) && !visible.has(mesh) && !operators.includes(mesh)));
+      // (A Cage with no form to give, still being made or refused, is not shown either, but it is no hidden source: it is
+      // in no group, and a job of its own fails, "The volume source has no finite surface". With a linked copy of such a
+      // Cage on show, that stopped every command, on any other shape: the review of the joined branch's mends, 24 December.)
+      const unseen = (mesh: THREE.Mesh) => !visible.has(mesh) && !operators.includes(mesh) && !cageWaiting(mesh);
+      const linkedSources = new Set<THREE.Mesh>(requiredSources.filter(mesh => models.includes(mesh) && unseen(mesh)));
       const needsSources = models.some(mesh => !visible.has(mesh) && !operators.includes(mesh));
       const instances = needsSources ? objects.filter(mesh => isInstance(mesh) && isObjectVisible(mesh, objects)) : [];
       const links = instances.length ? resolveInstanceSources(objects) : new Map<THREE.Mesh, THREE.Mesh | null>();
       for (const instance of instances) for (const model of instanceModels(instance, objects, links)) {
-        if (isSDF(model) && !visible.has(model) && !operators.includes(model)) linkedSources.add(model);
+        if (isSDF(model) && unseen(model)) linkedSources.add(model);
       }
       const sources = [...linkedSources].sort((a, b) => collator.compare(a.uuid, b.uuid));
       const unmeshed = models.filter(mesh => skipped.has(mesh));

@@ -174,7 +174,7 @@ test('a level of Detail that goes back while Export STL waits is said in the lin
     let open; const gate = new Promise(resolve => { open = resolve; }), widest = Math.max(...two.userData.cage.verts.map(([x]) => x));
     setCageGridMaker({ build: (model, pixel, ask) => ask?.factor !== 2 ? builder.build(model, pixel, ask)
       : gate.then(() => { if (Math.max(...model.verts.map(([x]) => x)) === widest) throw new Error(why); return builder.build(model, pixel, ask); }) },
-      undefined, ({ from }) => { for (const mesh of cages) setCageDetail(mesh, from); });
+      undefined, ({ from }) => { for (const mesh of cages) setCageDetail(mesh, from); return cages; });
     for (const mesh of cages) setCageDetail(mesh, 'extra-fine');
     for (const mesh of cages) { cageDetailChanged(mesh, 'balanced', 1); cageShown(mesh); }
     const press = pressed(objects, cages), wait = 'Export STL · Waiting for the forms of Cage 1 and Cage 2 · Escape cancels';
