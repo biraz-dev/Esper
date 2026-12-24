@@ -57,11 +57,11 @@ impl Facet {
     }
 }
 
-// An edge that turns by less than 30 degrees is part of a smooth surface, one
-// that turns by more than 40 is sharp. The tightest curls of a smooth cage turn
-// by some 22 at an edge, and by 43 in a few places.
-const SMOOTH_TURN: f32 = 0.866_025_4;
-const SHARP_TURN: f32 = 0.766_044_4;
+// An edge that turns by less than 40 degrees may be part of a smooth surface,
+// one that turns by more than 50 is sharp. The tightest curls of a smooth cage
+// turn by some 22 at an edge, and by 43 in a few places.
+const SMOOTH_TURN: f32 = 0.766_044_4;
+const SHARP_TURN: f32 = 0.642_787_6;
 
 // A settled field releases the triangle and fan workspaces. Retain just a
 // compiled material layout and its exact corner identities for the first drag.
@@ -151,10 +151,10 @@ impl GuideFans {
         let facet = |c: usize| &self.facets[c / 3];
         let gather = |n: V, c: usize| add(n, facet(c).normal, facet(c).angles[c % 3]);
         let axis = norm(corners.iter().fold([0.; 3], |n, &c| gather(n, c)));
-        // All within 15 degrees of the middle: no two can turn by 30.
+        // All within 20 degrees of the middle: no two can turn by 40.
         let level = |c: usize| {
             let n = facet(c).normal;
-            n == [0.; 3] || dot(n, axis) > 0.966
+            n == [0.; 3] || dot(n, axis) > 0.94
         };
         if corners.iter().all(|&c| level(c)) {
             for &c in corners {

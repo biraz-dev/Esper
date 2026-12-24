@@ -71,17 +71,6 @@ impl Foot {
 /// The distance from `p` to the smooth surface that `triangle` stands for, by
 /// the normals of its corners (`guide`).
 pub(crate) fn bent(p: V, triangle: &Triangle, guide: &GuideTriangle) -> Bent {
-    let lab;
-    let guide = if option_env!("BENT_NORMALS").is_some() {
-        lab = GuideTriangle {
-            bend: guide.normals,
-            crisp: guide.sharp,
-            ..guide.clone()
-        };
-        &lab
-    } else {
-        guide
-    };
     let foot = Foot::new(p, triangle);
     let point = sub(p, foot.offset);
     let (lift, normal) = swell(point, foot.shares, triangle, guide);
@@ -135,7 +124,7 @@ fn swell(q: V, shares: V, t: &Triangle, guide: &GuideTriangle) -> (V, V) {
 
 const PUSH: f32 = match option_env!("BENT_PUSH") {
     Some(text) => (text.as_bytes()[0] - b'0') as f32,
-    None => 0.,
+    None => 1.,
 };
 
 /// Turns the squared flat distances of the seeds into bent ones, before they
@@ -173,17 +162,17 @@ pub(super) fn bend(
                     let (triangle, guide) = (&tris[id - 1], &guides[id - 1]);
                     let to = bent(p, triangle, guide);
                     let foot = Foot::new(p, triangle);
-                    let flat = dot(foot.offset, to.normal);
+                    let side = dot(foot.offset, to.normal);
                     vol.dist[i] = to.distance * to.distance;
                     let lift = sub(sub(p, foot.offset), to.point);
-                    if flat.abs() < 1e-4 * vol.h {
+                    if side.abs() < 1e-4 * vol.h {
                         if lift != [0.; 3] {
                             let bins = bins.get_or_insert_with(|| ScanBins::new(vol, tris));
                             winding[i] = bins.winding(vol, tris, add(p, lift, 1.)) as i16;
                         }
-                    } else if flat > 0. && to.distance <= 0. {
+                    } else if side > 0. && to.distance <= 0. {
                         winding[i] += 1;
-                    } else if flat < 0. && to.distance > 0. && winding[i] > 0 {
+                    } else if side < 0. && to.distance > 0. && winding[i] > 0 {
                         winding[i] -= 1;
                     }
                 }
