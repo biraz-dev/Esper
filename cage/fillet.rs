@@ -454,8 +454,8 @@ struct Sheet {
     /// Which of the triangles have parts that do not belong.
     torn: Vec<bool>,
     along: Vec<V>,
-    blocks: Vec<[V; 2]>,
-    groups: Vec<[V; 2]>,
+    /// The boxes of the triangles, of each eight of them, and of each eight of those.
+    boxes: [Vec<Eight>; 3],
     seen_only: bool,
 }
 /// How a node stands to one sheet.
@@ -478,9 +478,45 @@ fn box_of(boxes: impl Iterator<Item = [V; 2]>) -> [V; 2] {
         ]
     })
 }
-fn outside_box(p: V, [lo, hi]: [V; 2]) -> f32 {
-    let away: V = std::array::from_fn(|a| (lo[a] - p[a]).max(p[a] - hi[a]).max(0.));
-    sq(away)
+/// Eight boxes side by side, so that a place is measured against all of them at once.
+struct Eight {
+    lo: [[f32; 8]; 3],
+    hi: [[f32; 8]; 3],
+}
+impl Eight {
+    /// Boxes taken eight at a time, and those eights' own boxes.
+    fn of(boxes: &[[V; 2]]) -> (Vec<Self>, Vec<[V; 2]>) {
+        let eight = |run: &[[V; 2]]| {
+            // (Where fewer than eight are left, the others are nowhere.)
+            let side = |s: usize, a: usize, none: f32| {
+                std::array::from_fn(|k| run.get(k).map_or(none, |b| b[s][a]))
+            };
+            Self {
+                lo: std::array::from_fn(|a| side(0, a, FAR)),
+                hi: std::array::from_fn(|a| side(1, a, -FAR)),
+            }
+        };
+        (
+            boxes.chunks(8).map(eight).collect(),
+            boxes
+                .chunks(8)
+                .map(|run| box_of(run.iter().copied()))
+                .collect(),
+        )
+    }
+    /// How far `p` lies from each, squared, and a hair less, so that no rounding hides a place
+    /// that is as near as the best.
+    fn away(&self, p: V) -> [f32; 8] {
+        let more = |a: f32, b: f32| if a > b { a } else { b };
+        let mut sum = [0.; 8];
+        for ((lo, hi), p) in self.lo.iter().zip(&self.hi).zip(p) {
+            for k in 0..8 {
+                let d = more(more(lo[k] - p, p - hi[k]), 0.);
+                sum[k] += d * d;
+            }
+        }
+        sum.map(|d| d * 0.99999)
+    }
 }
 fn from_segment(p: V, [a, b]: [V; 2]) -> (f32, f32) {
     let (edge, d) = (sub(b, a), sub(p, a));
@@ -578,20 +614,18 @@ impl Sheet {
         level == 0 || level > 0 && !self.seen_only
     }
     fn new(skin: &Skin, ids: Vec<u32>, along: Vec<V>, seen_only: bool) -> Self {
-        let blocks: Vec<_> = ids
-            .chunks(8)
-            .map(|run| box_of(run.iter().map(|&t| skin.tris[t as usize].extent())))
+        let all: Vec<_> = ids
+            .iter()
+            .map(|&t| skin.tris[t as usize].extent())
             .collect();
-        let groups = blocks
-            .chunks(8)
-            .map(|run| box_of(run.iter().copied()))
-            .collect();
+        let (each, blocks) = Eight::of(&all);
+        let (blocks, groups) = Eight::of(&blocks);
+        let (groups, _) = Eight::of(&groups);
         let mut sheet = Self {
             torn: Vec::new(),
             ids,
             along,
-            blocks,
-            groups,
+            boxes: [each, blocks, groups],
             seen_only,
         };
         sheet.torn = sheet
@@ -625,18 +659,24 @@ impl Sheet {
         } else {
             (usize::MAX, f32::MAX)
         };
-        for (g, &group) in self.groups.iter().enumerate() {
-            if outside_box(p, group) > best {
-                continue;
-            }
-            for b in 8 * g..(8 * g + 8).min(self.blocks.len()) {
-                if outside_box(p, self.blocks[b]) > best {
+        let [each, blocks, groups] = &self.boxes;
+        for (i, group) in groups.iter().enumerate() {
+            for (i, away) in (8 * i..blocks.len()).zip(group.away(p)) {
+                if away > best {
                     continue;
                 }
-                for k in 8 * b..(8 * b + 8).min(self.ids.len()) {
-                    let d = reach(k);
-                    if d < best || (d == best && k < index) {
-                        (best, index) = (d, k);
+                for (i, away) in (8 * i..each.len()).zip(blocks[i].away(p)) {
+                    if away > best {
+                        continue;
+                    }
+                    for (k, away) in (8 * i..self.ids.len()).zip(each[i].away(p)) {
+                        if away > best {
+                            continue;
+                        }
+                        let d = reach(k);
+                        if d < best || (d == best && k < index) {
+                            (best, index) = (d, k);
+                        }
                     }
                 }
             }
@@ -684,6 +724,7 @@ struct Curve {
     ends: Vec<[V; 2]>,
     outs: Vec<V>,
     widths: Vec<[f32; 2]>,
+    boxes: Vec<Eight>,
     even: bool,
     /// How the angle of the hollow narrows the fillet, along the curve: places on it, how much of
     /// it each stands for, and the share of the width there.
@@ -700,10 +741,16 @@ impl Curve {
             return self.blend;
         }
         let mut best = (f32::MAX, 0.);
-        for (&ends, widths) in self.ends.iter().zip(&self.widths) {
-            let (d, t) = from_segment(p, ends);
-            if d < best.0 {
-                best = (d, widths[0] + t * (widths[1] - widths[0]));
+        for (i, eight) in self.boxes.iter().enumerate() {
+            for (i, away) in (8 * i..self.ends.len()).zip(eight.away(p)) {
+                if away > best.0 * best.0 {
+                    continue;
+                }
+                let (d, t) = from_segment(p, self.ends[i]);
+                if d < best.0 {
+                    let [a, b] = self.widths[i];
+                    best = (d, a + t * (b - a));
+                }
             }
         }
         best.1
@@ -997,10 +1044,15 @@ impl Curve {
             .iter()
             .map(|&(i, _)| creases[i as usize].out)
             .collect();
+        let extents: Vec<_> = ends
+            .iter()
+            .map(|e: &[V; 2]| box_of(e.iter().map(|&p| [p; 2])))
+            .collect();
         Some(Self {
             ends,
             outs,
             widths,
+            boxes: Eight::of(&extents).0,
             even,
             angles,
             blend,
