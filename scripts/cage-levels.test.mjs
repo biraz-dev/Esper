@@ -541,7 +541,7 @@ test('a Cage changed after a level was chosen for it, the level going back durin
 });
 
 // A Cage and its duplicate share a grid still coming, though the level was chosen in the Inspector for the one alone, as
-// where Ctrl+D is pressed just after the choice. Refused, the level goes back for that one; the other's grid is asked for
+// where it is copied and pasted just after the choice. Refused, the level goes back for that one; the other's grid is asked for
 // again, as any other, and built at the level below. The wait took the refusal for the other's answer as well: an export
 // left the duplicate out of the file, and said so, though it came on show a moment later; and where the form of both had
 // just been changed (a blend typed with both selected), a command read the other's as it was before (24 December, from

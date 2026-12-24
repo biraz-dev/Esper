@@ -315,8 +315,8 @@ export function createCreate(deps: CreateDeps) {
   // (Why nothing of the selection had a surface once the wait was over: a Cage whose form could not be made, a cutter, or
   // a shape wholly inside another. That last was said of all three. Of a linked copy, what it shows is looked at.)
   const nothingRead = (what: string) => {
-    const read = readRows().flatMap(row => isInstance(row) ? instanceModels(row, objects) : [row]);
-    return formlessSaid(read, objects) || (read.length && read.every(isSDFOperator) ? 'a cutter has no surface of its own'
+    const rows = readRows(), read = rows.flatMap(row => isInstance(row) ? instanceModels(row, objects) : [row]);
+    return formlessSaid(rows, objects) || (read.length && read.every(isSDFOperator) ? 'a cutter has no surface of its own'
       : `the selection has no surface to ${what} (a shape wholly inside another has none)`);
   };
   function createContour(settings: ContourOptions) {

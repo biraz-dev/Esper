@@ -308,12 +308,16 @@ test('a level that cannot be made, chosen for several Cages, is said of every Ca
 // it goes back for every Cage it was chosen for, the last chosen first, so that no step is left in the history; but not
 // for one whose choice a press on it has let go of, which is made as any other (cage-volumes.ts choices). Seen failing
 // before the change, both ways. Wrong cures, each run and failing here: gone back for the last chosen alone; the first
-// chosen first (two steps left to undo); and gone back for the one pressed on too.
+// chosen first (two steps left to undo); and gone back for the one pressed on too. And chosen again for the first, back
+// at Balanced meanwhile (its eye closed, or its list would wait; a linked copy of it on show asks for its form), it is
+// the last choice made: kept in its first place it was taken back after the other's, by edits of their own that left two
+// steps more to undo (the last look at pull request #14, 24 December; seen failing before its change; and with it, a
+// choice counted as made anew at every look of the page fails here).
 test('a level that cannot be made, chosen for a Cage and then for its duplicate, is asked for once and goes back for both', async () => {
   const page = standInPage();
   try {
     const why = 'This cell would fold over.', seen = {}, back = { chosen: 'Extra fine', now: 'Balanced' };
-    for (const pressed of [false, true]) {
+    for (const [name, pressed, again] of [['both'], ['the second pressed on', true], ['the first chosen again', false, true]]) {
       clearCageGrids();
       const said = [], asks = [], waiting = [];
       let state;
@@ -325,18 +329,23 @@ test('a level that cannot be made, chosen for a Cage and then for its duplicate,
       state = scene([cage('Cage 1'), cage('Cage 2')]);
       const [one, two] = state.objects, list = page.element('#cage-detail');
       look(); await settled(); look();
-      for (const mesh of [one, two]) { state.selected = [mesh]; state.panel.sync(); list.value = 'extra-fine'; list.onchange(); look(); }
+      if (again) one.userData.hidden = true;
+      for (const [mesh, level] of [[one, 'extra-fine'], [two, 'extra-fine'], ...again ? [[one, 'balanced'], [one, 'extra-fine']] : []]) {
+        state.selected = [mesh]; state.panel.sync(); list.value = level; list.onchange(); look();
+      }
       if (pressed) { startCageDrag(two, .01); endCageDrag(two); look(); }
       let left; const taken = cagesTaken([one, two]), wait = cagesSettled([one, two]).then(answer => { left = answer; });
       await settled();
       for (let i = 0; i < 4 && waiting.length; i++) { waiting.shift()(); await settled(); await settled(); }
       await wait;
-      seen[pressed ? 'the second pressed on' : 'both'] = { asks, left, taken: taken(), levels: [one, two].map(mesh => cageDetailOf(mesh).id), undo: state.history.canUndo, said: said.map(([ids]) => ids.map(id => state.objects.find(mesh => mesh.uuid === id).name).join()) };
+      seen[name] = { asks, left, taken: taken(), levels: [one, two].map(mesh => cageDetailOf(mesh).id), undo: state.history.mark(), said: said.map(([ids]) => ids.map(id => state.objects.find(mesh => mesh.uuid === id).name).join()) };
     }
     const first = { name: 'Cage 1', reason: why, back }, second = { name: 'Cage 2', reason: why, back };
     assert.deepEqual(seen, {
-      both: { asks: ['exactly'], left: [first, second], taken: [first, second], levels: ['balanced', 'balanced'], undo: false, said: ['Cage 2', 'Cage 1'] },
-      'the second pressed on': { asks: ['exactly', 'as any other'], left: [first], taken: [first], levels: ['balanced', 'extra-fine'], undo: true, said: ['Cage 1'] },
+      both: { asks: ['exactly'], left: [first, second], taken: [first, second], levels: ['balanced', 'balanced'], undo: 0, said: ['Cage 2', 'Cage 1'] },
+      'the second pressed on': { asks: ['exactly', 'as any other'], left: [first], taken: [first], levels: ['balanced', 'extra-fine'], undo: 3, said: ['Cage 1'] },
+      // (Four: the first's choice, the second's, the first's to Balanced, and the second's put back, its choice no longer the last step.)
+      'the first chosen again': { asks: ['exactly'], left: [first, second], taken: [first, second], levels: ['balanced', 'balanced'], undo: 4, said: ['Cage 1', 'Cage 2'] },
     });
   } finally { page.restore(); }
 });

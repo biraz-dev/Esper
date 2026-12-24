@@ -35,7 +35,8 @@ const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageDetailChanged } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageDetailChanged, cageHelperTrouble, holdCageGrids } = await load('cage-volumes');
+const { exportObjects } = await load('export-selection'), { formlessSaid } = await load('object-visibility');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 
 /** A Cage named `name`, the Rounded box, at x `at` (millimetres), Blend 0. */
@@ -188,6 +189,79 @@ test('a level of Detail that goes back while Export STL waits is said in the lin
 // While the file is made the footer says so, of every export, whether or not it waited for a form first. It went on
 // saying what it had said before the press: after a stop, "STL export cancelled · … · nothing written", standing while
 // the next file was made (the review of the joined branch, 24 December; seen failing before the change).
+test('a linked copy of a Cage with no form is left out of the file as the Cage is, and the rest is written', async () => {
+  // Cage 1, whose form was refused, or not made for the helper's trouble; Copy, a linked copy of it; Pair, a group of
+  // Cage 2, which has no form either, and Ball 2; Copy of Pair, a linked copy of that; Ball. What a linked copy shows is
+  // meshed for the file though it is hidden, and a Cage with no form, taken for such a source, failed the whole export:
+  // "Unable to export: The volume source has no finite surface. · Cage 1 was left out: its form could not be made (why)"
+  // (the browser walk and the last look of 24 December; seen failing before the change, each case but Ball's; so it was
+  // on the live site too). Now the file holds what has a form, the line counts that, and names the Cages. Wrong cures,
+  // each run and failing here: a linked copy that shows nothing else still counted; every linked copy that shows such a
+  // Cage left out, whatever else it shows; the Cages left out of what the export waits for too; the surface meshed of
+  // them before still written; only those refused for good left out; and none left out that its own eye hides.
+  const group = (name, members) => { const made = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshMatcapMaterial()); made.name = name; made.userData = { kind: 'null', parentId: null }; for (const mesh of members) mesh.userData.parentId = made.uuid; return made; };
+  const linked = (source, name, at) => { const made = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshMatcapMaterial()); made.name = name; made.userData = { kind: 'instance', parentId: null, instanceSourceId: source.uuid }; made.position.x = at; made.updateMatrixWorld(); return made; };
+  const refused = () => { throw new Error('The points fold over.'); }, trouble = () => Promise.reject(cageHelperTrouble('The cage helper stopped.'));
+  /** The scene, its Cages with a surface that was meshed of them before, as a drag's end leaves it (`stale`). */
+  const made = (stale = true) => {
+    const one = cage('Cage 1', 80), two = cage('Cage 2', 160), first = ball('Ball', 0), second = ball('Ball 2', 200);
+    if (stale) for (const mesh of [one, two]) mesh.geometry = new THREE.IcosahedronGeometry(15, 3);
+    const pair = group('Pair', [two, second]), copy = linked(one, 'Copy', -80), both = linked(pair, 'Copy of Pair', 400);
+    return { one, two, ball: first, second, pair, copy, both, objects: [one, first, pair, two, second, copy, both] };
+  };
+  try {
+    // What the files should hold: Ball; and Ball, Ball 2 and the copy of a group of Ball 2 alone.
+    clearCageGrids(); setCageGridMaker(builder);
+    const plain = made(false), without = plain.objects.filter(mesh => mesh !== plain.one && mesh !== plain.two && mesh !== plain.copy);
+    const wanted = { ball: await exportedOnPage(without, [plain.ball]), both: await exportedOnPage(without, [plain.both]), all: await exportedOnPage(without, []) };
+    assert.deepEqual([wanted.ball.line, wanted.both.line, wanted.all.line], [exported(1), exported(1), exported(4)]);
+    // (The group's own row is counted, as ever.)
+    for (const [why, build, said] of [['refused', refused, 'The points fold over.'], ['trouble', trouble, 'The cage helper stopped.']]) for (const hidden of [false, true]) {
+      const left = name => `${name} was left out: its form could not be made (${said})`;
+      const run = async choose => {
+        clearCageGrids(); setCageGridMaker({ build });
+        const scene = made(); if (hidden) scene.one.userData.hidden = scene.two.userData.hidden = true; // (Their eyes closed: the copies show them all the same.)
+        const done = await pressed(scene.objects, choose(scene)).done;
+        return { line: done.line, file: done.file };
+      };
+      const name = `${why}${hidden ? ', hidden' : ''}`;
+      assert.deepEqual(await run(scene => [scene.ball]), { line: exported(1), file: wanted.ball.file }, `${name}: Ball`);
+      assert.deepEqual(await run(scene => [scene.copy]), { line: `Unable to export: There are no objects to export. · ${left('Cage 1')}`, file: undefined }, `${name}: Copy`);
+      assert.deepEqual(await run(scene => [scene.copy, scene.ball]), { line: `${exported(1)} · ${left('Cage 1')}`, file: wanted.ball.file }, `${name}: Copy and Ball`);
+      assert.deepEqual(await run(scene => [scene.both]), { line: `${exported(1)} · ${left('Cage 2')}`, file: wanted.both.file }, `${name}: Copy of Pair`);
+      assert.deepEqual(await run(() => []), { line: `${exported(4)} · Cage 1 and Cage 2 were left out: their forms could not be made (${said})`, file: wanted.all.file }, `${name}: everything`);
+    }
+  } finally { setCageGridMaker(undefined); clearCageGrids(); }
+});
+
+test('the choosing of an export follows linked copies only where some Cage may have no form, and tells a copy of one shape from a copy of its group', async () => {
+  // Following every linked copy takes long in a scene of thousands (3,000 of them: 785 ms before each export or bake, and
+  // as long for the words), so none is followed where every Cage has its form; and of the copies that show the same, one.
+  // Wrong cures, each run and failing here: followed wherever the scene has a Cage; copies of one source taken as showing
+  // the same, whether they picked it, with all beneath it, or stand beneath it and show it alone; and a Cage held for a
+  // job (holdCageGrids) from before its form came counted as having it, though it shows none until it is let go of.
+  const linked = (name, at, picked, parent = null) => { const made = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshMatcapMaterial()); made.name = name; made.userData = { kind: 'instance', parentId: parent?.uuid ?? null, ...picked ? { instanceSourceId: picked.uuid } : {} }; made.position.x = at; made.updateMatrixWorld(); return made; };
+  const chosen = objects => exportObjects([], objects).map(mesh => mesh.name), seen = {};
+  try {
+    clearCageGrids(); setCageGridMaker(builder);
+    const one = cage('Cage 1', 0), copy = linked('Copy', 80, one), first = ball('Ball', 160);
+    let followed = 0; Object.defineProperty(copy.userData, 'instanceSourceId', { enumerable: true, get() { followed++; return one.uuid; } });
+    await cagesSettled([one]); cageShown(one);
+    seen.formed = { chosen: chosen([one, copy, first]), said: formlessSaid([one, copy, first], [one, copy, first]), followed };
+    // Cage 1 refused, Ball beneath it: Under, beneath it too, shows Cage 1 alone; Picked shows Ball with it.
+    clearCageGrids(); setCageGridMaker({ build: () => { throw new Error('The points fold over.'); } });
+    const two = cage('Cage 1', 0), beneath = ball('Ball', 40), under = linked('Under', 80, null, two), picked = linked('Picked', 160, two);
+    beneath.userData.parentId = two.uuid; await cagesSettled([two]);
+    seen.refused = [[two, beneath, under, picked], [picked, two, beneath, under]].map(chosen);
+    // Held while its form was to come.
+    clearCageGrids(); const helper = gated(); setCageGridMaker(helper.maker);
+    const three = cage('Cage 1', 0), other = linked('Copy', 80, three), beside = ball('Ball', 160), objects = [three, other, beside], release = holdCageGrids([three]);
+    helper.open(); await cagesSettled([three]);
+    seen.held = chosen(objects); release(); cageShown(three); seen.letGo = chosen(objects);
+  } finally { setCageGridMaker(undefined); clearCageGrids(); }
+  assert.deepEqual(seen, { formed: { chosen: ['Cage 1', 'Copy', 'Ball'], said: '', followed: 0 }, refused: [['Ball', 'Picked'], ['Picked', 'Ball']], held: ['Ball'], letGo: ['Cage 1', 'Copy', 'Ball'] });
+});
+
 test('while Export STL makes a file the footer says that it is meshing, not what stood there before the press', async () => {
   try {
     clearCageGrids(); setCageGridMaker(builder);

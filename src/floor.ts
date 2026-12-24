@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { instanceModels, isInstance } from './instances';
-import { eyeClosed, formlessSaid, isObjectVisible } from './object-visibility';
+import { formlessSaid, isObjectVisible } from './object-visibility';
 
 const helpers = new Set(['null', 'lattice', 'symmetry', 'radial', 'field', 'curve', 'circle']);
 type Workplane = { position: THREE.Vector3; orientation: THREE.Quaternion };
@@ -89,7 +88,7 @@ export function notDropped(branches: THREE.Mesh[][], workplane: Workplane, objec
   }
   if (measured) return 'Already on the workplane';
   const rows = branches.flat(), shown = rows.filter(mesh => mesh.visible && isObjectVisible(mesh, objects));
-  const formless = formlessSaid(rows.flatMap(mesh => !isInstance(mesh) ? [mesh] : eyeClosed(mesh, objects) ? [] : instanceModels(mesh, objects)), objects);
+  const formless = formlessSaid(rows, objects);
   return `Nothing to put down: ${formless || (!shown.length ? selection ? 'the selection is hidden' : 'everything is hidden'
     : shown.every(cuts) ? 'a cutter has no surface of its own'
     : shown.every(mesh => paths.has(mesh.userData.kind)) ? 'a path has no surface of its own'

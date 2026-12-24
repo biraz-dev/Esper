@@ -83,9 +83,11 @@ let clock = 0, maker: CageGridMaker | undefined, told: (failure?: string, again?
 let putBack: CageDetailPutBack = () => {};
 /** What is told as the page's Cages change (setCageGridMaker's `changed`, cagesChanged). */
 let pageCagesChanged: () => void = () => {};
-/** How many Cages' grids have come, been refused for good, or failed for the helper's trouble (cageGridsCame). */
+/** How many Cages' grids have come, been refused for good, or failed for the helper's trouble, and how often the page
+ * was told to look again (cageGridsCame). */
 let came = 0;
-/** How many Cages' grids have come, been refused for good, or failed for the helper's trouble, this session. A Cage's
+/** How many Cages' grids have come, been refused for good, or failed for the helper's trouble, this session, and how
+ * often the page was told to look again (lookAgain). A Cage's
  * grid comes from the cage helper with nothing in the Cage's settings changing (after it is added, its Detail changed, or
  * its pose let go), so what is meshed from Cages looks again as this changes (progressive-sdf.ts): without it, an added
  * Cage was not meshed, with meshes drawn, until Undo then Redo made the scene's objects anew (track P's fault (b), 21
@@ -184,8 +186,10 @@ function calmAll() { for (const off of wakes.values()) off(); wakes.clear(); }
  * refused and put back (cageShown). No
  * form came, so nothing said of the helper's trouble is taken back (cage-fetch.ts cageTeller): told as a form that
  * came, with no Cage left in that trouble (the one in it deleted, say), the page said the helper had made its form after
- * all (the helper verifier of 22 December). */
-function lookAgain() { told(undefined, false, false, true); }
+ * all (the helper verifier of 22 December). Counted, so that the meshing looks again too (cageGridsCame): a Cage that
+ * nothing else looks at, hidden with a linked copy of it on show, or drawn as a mesh and not selected, never tried again
+ * by itself, though its words promised it (the last look at pull request #14, 24 December). */
+function lookAgain() { came++; told(undefined, false, false, true); }
 /** At the end of `key`'s wait, in `ms`, one redraw (lookAgain), in which a Cage still in the helper's trouble, looked
  * at, asks for its grid again: so a Cage tries again by itself, though nothing else on the page changes (the final
  * review of 22 December, walk finding 2). One timer for each wait, none while nothing is in trouble. A timer run a
@@ -570,10 +574,19 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
   // no choice was found, and the level was asked for as any other, built at the level below and never put back.)
   const chosenFor = original ?? mesh;
   const entry = keptAgain(mesh, key), change = changing.get(chosenFor);
+  // (What the Cage wants now: of the meshing's copy, which can have been taken before the Cage changed.)
+  const wants = original && recordOf(original) ? cageGridKey(recordOf(original)!, levelOf(original)) : key;
   if (entry?.built) {
     entry.used = ++clock;
     if (change?.to === level.id) changing.delete(chosenFor);
     if (before?.key === key && before.built === entry.built) return before;
+    // (What the meshing's copy shows is on screen, and its Cage shows it too. A Cage hidden, a linked copy of it on show,
+    // is looked at by nothing else; and one changed again while the meshing was at work, its newest form still to come,
+    // had not seen this one. Each went on showing what it had shown last, and its copies went back to that, in the
+    // helper's trouble or as the meshing made them anew. Not where it no longer showed what its copy did: it is ahead of
+    // the copy then, dragged on since the copy was taken.)
+    if (original && wants === key) cageShown(original);
+    else if (original && last.get(original)?.key === before?.key) show(original, { key, built: entry.built });
     const kept = figuresOf(mesh);
     kept.samples = samplesOf(entry.built); kept.ms = msOf(entry.built); kept.factor = entry.built.factor;
     return show(mesh, { key, built: entry.built });
@@ -585,10 +598,13 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
   // (The meshing's copy of a Cage that has changed since it was taken, its work on the scene before still under way: the
   // grid of what the Cage was is wanted by nobody any more, and is not asked for. A level just put back was asked for so
   // once more, as any settle, and built at the level below under the key of the level refused.)
-  const passed = original && recordOf(original) ? cageGridKey(recordOf(original)!, levelOf(original)) !== key : false;
+  const passed = wants !== key;
   const exact = change?.to === level.id;
-  // (Coming already, chosen for another Cage of this form: refused, it goes back for this one too.)
-  if (exact && !passed && entry?.coming) choices.get(entry.coming)?.set(chosenFor, change);
+  // (Coming already, chosen for another Cage of this form: refused, it goes back for this one too. Chosen again for a
+  // Cage among them, it is the last choice now: kept in its first place, it was taken back too late, by an edit of its
+  // own that left a step more in the undo history.)
+  const chosen = exact && !passed && entry?.coming ? choices.get(entry.coming) : undefined;
+  if (chosen && chosen.get(chosenFor) !== change) { chosen.delete(chosenFor); chosen.set(chosenFor, change!); }
   if (!entry && maker && !passed && answered(mesh) && !(performance.now() < (troubled.get(key)?.after ?? 0))) {
     asked.set(mesh, key);
     const coming = requested(record, level, { ...(exact ? { exact } : {}), owner: mesh.uuid }), refused = entries.get(key);
@@ -618,7 +634,10 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
   // while points are dragged, so its copy had seen none of the drag's previews and showed the form from before the drag,
   // which a command then read, saying that the Cage was "taken as drawn".)
   if (original && !passed && troubled.has(key)) { const now = cageShown(original); return now && show(mesh, now); }
-  return before ?? standIn(mesh, key);
+  // (The meshing makes its copies anew as the scene's list changes. One that has shown nothing yet shows what its Cage
+  // shows: a Cage just let go of was shown by a linked copy, or as a mesh, in its form from before the drag again.)
+  const beside = !before && original && last.get(original);
+  return before ?? (beside ? show(mesh, beside) : standIn(mesh, key));
 }
 
 /** The grid a Cage shows (cageShown), if any. */
@@ -626,6 +645,10 @@ export const cageBuilt = (mesh: Mesh): CageBuilt | undefined => cageShown(mesh)?
 
 /** Whether `mesh` is a Cage with no grid to show: it takes no part yet (or, its grid not made, at all). */
 export const cageWaiting = (mesh: Mesh): boolean => isCage(mesh) && !cageShown(mesh);
+/** Whether `mesh` is a Cage that may have no grid to show (cageWaiting): its own has not come, or an operation holds it
+ * (holdCageGrids), perhaps from before it came. Its grid is not asked for: looked at before any linked copy is followed
+ * to the Cages that have none, which takes long in a scene of thousands of copies. */
+export const cageMayWait = (mesh: Mesh): boolean => isCage(mesh) && (holds.has(mesh) || !cageOwnGrid(mesh));
 
 /** The key and the kept entry of `mesh`'s own grid: its record's, at its level. */
 function own(mesh: Mesh): { key: string; entry?: Entry } | undefined {

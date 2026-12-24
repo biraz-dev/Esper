@@ -1285,6 +1285,7 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
   let geometries = new Map<THREE.Mesh, THREE.BufferGeometry>();
   const memberships = new Map<THREE.Mesh, THREE.Mesh[]>();
   let displayGroups: { members: THREE.Mesh[]; dependencies: THREE.Mesh[]; ready: boolean }[] = [];
+  let formless: ReadonlySet<THREE.Mesh> = new Set();
   let meshing = { ...DEFAULT_SDF_MESHING };
   let triangles = 0, limited = false;
   let limitReason: string | undefined;
@@ -1323,6 +1324,8 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
      * shows is meshed regardless. */
     skip(models: ReadonlySet<THREE.Mesh>) { skipped = models; },
     get displayGroups() { return displayGroups; },
+    /** The Cages with no form to give at the latest update, on show or shown by a linked copy: they have no surface. */
+    get formless() { return formless; },
     get meshing() { return { ...meshing }; },
     get triangles() { return triangles; },
     get timing() { return { ...timing }; },
@@ -1349,17 +1352,19 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
       // Hidden additive operands must not leave holes in the surviving
       // owners of a shared Boolean surface.
       const displayed = models.filter(mesh => visible.has(mesh) || operators.includes(mesh));
-      // (A Cage with no form to give, still being made or refused, is not shown either, but it is no hidden source: it is
-      // in no group, and a job of its own fails, "The volume source has no finite surface". With a linked copy of such a
-      // Cage on show, that stopped every command, on any other shape: the review of the joined branch's mends, 24 December.)
-      const unseen = (mesh: THREE.Mesh) => !visible.has(mesh) && !operators.includes(mesh) && !cageWaiting(mesh);
-      const linkedSources = new Set<THREE.Mesh>(requiredSources.filter(mesh => models.includes(mesh) && unseen(mesh)));
+      const unseen = (mesh: THREE.Mesh) => !visible.has(mesh) && !operators.includes(mesh);
+      const copied = new Set<THREE.Mesh>(requiredSources.filter(mesh => models.includes(mesh) && unseen(mesh)));
       const needsSources = models.some(mesh => !visible.has(mesh) && !operators.includes(mesh));
       const instances = needsSources ? objects.filter(mesh => isInstance(mesh) && isObjectVisible(mesh, objects)) : [];
       const links = instances.length ? resolveInstanceSources(objects) : new Map<THREE.Mesh, THREE.Mesh | null>();
       for (const instance of instances) for (const model of instanceModels(instance, objects, links)) {
-        if (isSDF(model) && unseen(model)) linkedSources.add(model);
+        if (isSDF(model) && unseen(model)) copied.add(model);
       }
+      // (A Cage with no form to give, still being made or refused, is not shown either, but it is no hidden source: it is
+      // in no group, and a job of its own fails, "The volume source has no finite surface". With a linked copy of such a
+      // Cage on show, that stopped every command, on any other shape: the review of the joined branch's mends, 24 December.)
+      formless = new Set(models.filter(mesh => isCage(mesh) && unseen(mesh) && (copied.has(mesh) ? cageWaiting(mesh) : !!cageFormless(mesh, objects))));
+      const linkedSources = new Set([...copied].filter(mesh => !formless.has(mesh)));
       const sources = [...linkedSources].sort((a, b) => collator.compare(a.uuid, b.uuid));
       const unmeshed = models.filter(mesh => skipped.has(mesh));
       const key = JSON.stringify([signature(models), meshing, interacting, displayed.map(mesh => mesh.uuid), sources.map(mesh => mesh.uuid), unmeshed.map(mesh => mesh.uuid)]);
@@ -1508,8 +1513,10 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
       for (const mesh of models) if (!output.has(mesh)) {
         // Keep a hidden object's last completed surface for a quick reveal.
         // A visible instance source above is refreshed even while hidden.
+        // (A Cage with no form is not hidden: it takes no part, and has no
+        // surface. It kept the one of its form before, and stayed on screen.)
         const previous = geometries.get(mesh);
-        if (!visible.has(mesh) && !operators.includes(mesh) && previous) {
+        if (unseen(mesh) && !formless.has(mesh) && previous) {
           output.set(mesh, previous); continue;
         }
         let seed = empty.get(mesh); if (!seed || !owned.has(seed)) { seed = sdfSeed(); empty.set(mesh, seed); owned.add(seed); }
@@ -1572,7 +1579,7 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
     retry() { for (const state of groups.values()) { state.requested = undefined; state.failed = undefined; } previous = ''; },
     dispose() {
       disposed = true; for (const [id, state] of groups) { state.version++; runner?.cancel?.(`live:${id}`); }
-      displayGroups = []; memberships.clear(); groups.clear(); geometries.clear(); for (const geometry of owned) retireGeometry(geometry); owned.clear(); runner?.dispose?.();
+      displayGroups = []; formless = new Set(); memberships.clear(); groups.clear(); geometries.clear(); for (const geometry of owned) retireGeometry(geometry); owned.clear(); runner?.dispose?.();
     },
   };
   return api;

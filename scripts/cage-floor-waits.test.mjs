@@ -117,14 +117,23 @@ const widened = mesh => {
   mesh.userData.cage = { ...record, verts: record.verts.map(point => point[0] > 0 ? [point[0] + .4, point[1], point[2]] : point), freeform: true };
 };
 /** The cage helper making grids, its settled ones held until `open()`; in `trouble`, failing every grid as the helper's
- * trouble. `asked`: how many grids it was asked for. */
+ * trouble. `asked`: how many grids it was asked for. After a `shut()` those asked for since are held until the next
+ * `open()`, and what it gives lets the ones before go, and ends once they are made. */
 function gated() {
-  let open; const gate = new Promise(resolve => { open = resolve; });
-  const helper = { trouble: false, asked: 0, open: () => open() };
+  let open, gate, making;
+  const shut = () => {
+    const first = open, made = making;
+    making = []; gate = new Promise(resolve => { open = resolve; });
+    return async () => { first(); await Promise.all(made); await flush(); };
+  };
+  shut();
+  const helper = { trouble: false, asked: 0, open: () => open(), shut };
   helper.maker = { build: (model, pixel = 0, ask) => {
     helper.asked++;
-    return helper.trouble ? Promise.reject(cageHelperTrouble('The cage helper stopped.'))
-      : pixel > 0 ? builder.build(model, pixel, ask) : gate.then(() => builder.build(model, pixel, ask));
+    if (helper.trouble) return Promise.reject(cageHelperTrouble('The cage helper stopped.'));
+    if (pixel > 0) return builder.build(model, pixel, ask);
+    const made = gate.then(() => builder.build(model, pixel, ask));
+    making.push(made); return made;
   } };
   return helper;
 }
@@ -299,6 +308,89 @@ test('in the cage helper\'s trouble a command takes a Cage just dragged as it is
   assert.deepEqual(seen, wanted);
 });
 
+// Nor does a linked copy on screen ever go back to an older form than it has shown (the last look at pull request #14, 24
+// December; in both displays):
+//   - Cage 1 hidden by its eye, Copy, a linked copy of it, on show. Nothing looks at a hidden Cage but the display's copy
+//     of it, so what Cage 1 "goes on showing" in the helper's trouble was the form from before it was hidden: changed
+//     twice (its Detail or Junction blend, which can be set while it is hidden), the helper in trouble the second time,
+//     what Copy showed went back to before both. Now a form that the display's copy shows is shown to the Cage too; so
+//     it is there for a copy that the display makes anew, while the second change's form is on its way and a shape is
+//     added.
+//   - Cage 1 hidden or on show, the second change made before the first's form has come, the display still at work (on
+//     Ball, which another copy shows): the first's form is then shown by the display's copy, while Cage 1 has moved on.
+//     Cage 1 is shown it too, and so it stays, in that trouble as where the second's form is on its way and a shape is
+//     added (found by the random scenes, and by the second and third looks at the pull request).
+//   - But Cage 1 changed and then dragged, all while the display is at work: the first's form comes to the display's copy
+//     after the drag is let go. Cage 1 is ahead of it, and stays as it was dragged (`and Cage 1`).
+//   - Cage 1 on show, dragged and let go in the helper's trouble; then a Junction blend typed, its form on its way. What
+//     the display's copy was shown in the trouble it keeps as the last it showed. Hidden just as it was let go of, Cage 1
+//     is shown by Copy so too, though the display's copy of it is a new one then.
+//   - Cage 1 on show, dragged and let go, no trouble, and before its settled form comes a shape added: the display makes
+//     its copies of the scene anew, and a new one, which had shown nothing, showed the form from before the drag again
+//     (so on the live site too). It shows what Cage 1 shows. (In the usual display Copy is not meshed during a drag.)
+// Seen failing before the change: Cage 1 changed twice, the helper in trouble the second time, hidden or on show, at once
+// or not; and a shape added after a drag. The other cases hold against the wrong cures.
+// Wrong cures, each run and failing here: the Cage not shown what its copy shows; shown it only while it still wants that
+// form; shown it also where it is ahead of its copy; a new copy shown the last settled form; and what a copy was shown in
+// the trouble not kept as the last it showed.
+test('a linked copy on screen never goes back to an older form than it has shown, though the cage helper is in trouble over the newest', async () => {
+  const { sphere } = await import('./slice-kit.mjs');
+  const seen = {}, wanted = {}, said = 'Cage 1 is taken as drawn: its newest form could not be made just now (The cage helper stopped.)';
+  for (const gpu of [true, false]) for (const how of ['hidden', 'hidden, then a shape added', 'hidden, changed twice at once', 'hidden, changed twice at once, then a shape added',
+    'on show, changed twice at once', 'on show, changed twice at once, then a shape added', 'changed, and dragged at once', 'dragged', 'dragged, and hidden as it is let go', 'dragged, then a shape added']) {
+    const one = cage(), copy = copyOf(one, 'Copy', 120), ball = born(sphere, 'Ball', 240), second = copyOf(ball, 'Copy of Ball', 360), hidden = how.startsWith('hidden');
+    const objects = [one, copy, ball, second], helper = Object.assign(gated(), { gpu }), lows = [];
+    let mesh = () => {}, held = Promise.resolve(); helper.runner = { run: (job, key) => held.then(() => helperRunner.run(job, key)), cancel() {} };
+    if (hidden) one.userData.hidden = true;
+    const adds = how.endsWith('then a shape added'), twice = how.includes('changed twice at once'), on = how === 'changed, and dragged at once', hides = how.endsWith('hidden as it is let go');
+    if (hidden && !twice) helper.open();
+    const press = await pressed(helper, objects, [copy], async (display, meshed) => {
+      // (The usual display looks at a Cage on show each time it draws; the other through its copies alone.)
+      const look = () => { meshed(); if (gpu && one.visible) cageShown(one); };
+      /** The lowest point of what Copy shows, once the display is still, to the millimetre. */
+      const low = async () => {
+        for (let i = 0; i < 3; i++) { await flush(); await display.whenIdle(); look(); }
+        lows.push(Math.round(new THREE.Box3().setFromBufferAttribute(copy.geometry.getAttribute('position')).min.y));
+      };
+      const blended = blend => { one.userData.cage = { ...one.userData.cage, blend }; look(); };
+      const added = () => { objects.push(born(sphere, 'Ball 2', 480)); applyObjectVisibility(objects); look(); };
+      await low();
+      if (hidden && !twice) {
+        lowered(one); look(); await cagesSettled([one]); await low();
+        helper.trouble = !adds; helper.shut(); blended(.1); await flush(); if (adds) added();
+        await low();
+      } else if (twice || on) {
+        held = new Promise(resolve => { mesh = resolve; });
+        ball.userData.sdf = { ...ball.userData.sdf, radius: 9 }; (on ? widened : lowered)(one); look(); await flush();
+        const first = helper.shut();
+        if (on) {
+          helper.dragging = true; startCageDrag(one, .01); lowered(one);
+          for (let i = 0; i < 400 && !isCagePreviewKey(cageShown(one).key); i++) { look(); await flush(); }
+          helper.dragging = false; endCageDrag(one); look(); await flush();
+        } else { helper.trouble = !adds; blended(.1); await flush(); }
+        await first(); mesh(); await low(); if (adds) { added(); await low(); }
+        // (And Cage 1 itself, on show.)
+        if (!hidden) lows.push(`and Cage 1 ${Math.round(cageShown(one).built.bounds[1])}`);
+      } else {
+        helper.dragging = true; startCageDrag(one, .01); lowered(one);
+        for (let i = 0; i < 400 && !isCagePreviewKey(cageShown(one).key); i++) { look(); await flush(); }
+        helper.trouble = !adds; helper.dragging = false; endCageDrag(one);
+        if (hides) { one.userData.hidden = true; applyObjectVisibility(objects); }
+        look(); await low();
+        if (adds) added(); else if (!hides) { helper.trouble = false; blended(.1); }
+        await low();
+      }
+      if (hidden || hides) { one.userData.hidden = false; applyObjectVisibility(objects); look(); await low(); }
+    });
+    helper.open(); await press.done;
+    const name = `${gpu ? 'usual' : 'meshes'}, ${how}`;
+    seen[name] = { lows, said: press.status.textContent, onFloor: Math.abs(await press.shows(copy)) < .05 }; press.close();
+    wanted[name] = { lows: on ? [-15, -15, 'and Cage 1 -24'] : twice ? [-15, -24, ...adds ? [-24] : [], hidden ? -24 : 'and Cage 1 -24'] : hidden || hides ? [-15, -24, -24, -24] : [-15, gpu && adds ? -15 : -24, -24],
+      said: !adds && (twice || hides || hidden) ? `${put} · ${said}` : put, onFloor: true };
+  }
+  assert.deepEqual(seen, wanted);
+});
+
 test('Drop to Floor of a Cage whose grid has come waits for nothing, and says nothing more', async () => {
   const helper = gated(), press = await dropped(helper);
   await press.done; press.close();
@@ -363,6 +455,58 @@ test('with a linked copy of a Cage with no form on show, a command on another sh
       const third = scene(), outline = await outlined({ gpu, maker: { build } }, method, third.objects, [third.copy], third.add);
       await outline.done; outline.close();
       seen[name].copy.push(outline.status.textContent); wanted[name].copy.push(`${label}: ${whys[why]}`);
+    }
+  }
+  assert.deepEqual(seen, wanted);
+});
+
+test('a Cage that had a form and whose newest pose is refused is drawn no longer, nor is a linked copy of it, and a command on the copy says why', async () => {
+  // Cage 1 and Copy, a linked copy of it, meshed and on show; then a pose of Cage 1's that the engine refuses. It takes
+  // no part from then on, but it kept its last surface wherever it had been meshed: in the usual display for a linked
+  // copy, drawn as meshes always. Both stayed on screen as they had been, and a command on Copy took that surface
+  // ("Contour · Outline of 1 object on the workplane"), while the footer said that Cage 1 takes no part (the browser walk
+  // of 24 December; so it was on the live site too). Seen failing before the change, in both displays. Its pose taken
+  // back, as an Undo leaves its record, both are drawn again. Wrong cures, each run and failing here: its surface no
+  // longer kept, but not given out, or the other way about; a hidden Cage that the copy shows left out of the cure; and
+  // the words asked of the Cage by its own eye, though the copy shows it.
+  const { sphere } = await import('./slice-kit.mjs');
+  const corners = mesh => mesh.geometry.getAttribute('position')?.count ?? 0, why = 'Cage 1\'s form could not be made, and a shape with no form takes no part';
+  const seen = {}, wanted = {};
+  for (const gpu of [true, false]) for (const hidden of [false, true]) {
+    const scene = () => {
+      const one = cage('Cage 1', -60), copy = copyOf(one, 'Copy', 0), ball = born(sphere, 'Ball', 60), group = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshMatcapMaterial());
+      group.name = 'Pair'; group.userData = { kind: 'null', parentId: null }; one.userData.parentId = group.uuid; ball.userData.parentId = group.uuid;
+      const pair = copyOf(group, 'Copy of Pair', 200); for (const made of [copy, pair]) made.userData.shading = 'white';
+      if (hidden) one.userData.hidden = true; // (Its eye closed: Copy shows it all the same.)
+      return { ball, one, copy, pair, objects: [group, one, ball, copy, pair] };
+    };
+    const refusing = () => { const helper = { gpu, refuse: false }; helper.maker = { build: (...asked) => { if (helper.refuse) throw new Error('The points fold over.'); return builder.build(...asked); } }; return helper; };
+    /** Cage 1's points moved to a pose that is refused, and the display's looks until it is still. */
+    const refused = (helper, one) => async (display, look) => {
+      helper.refuse = true; const before = one.userData.cage; lowered(one); look();
+      for (let i = 0; i < 3; i++) { await flush(); await display.whenIdle(); look(); }
+      return before;
+    };
+    const name = `${gpu ? 'usual' : 'meshes'}${hidden ? ', Cage 1 hidden' : ''}`, first = scene(), helper = refusing(), drawn = {};
+    const { ball, one, copy, pair } = first;
+    const press = await pressed(helper, first.objects, [ball], async (display, look) => {
+      drawn.before = [one, copy, pair].map(mesh => corners(mesh) > 0);
+      const all = corners(pair), pose = await refused(helper, one)(display, look);
+      // (The copy of the two shows the ball alone.)
+      drawn.refused = [corners(one) > 0, corners(copy) > 0, corners(pair) > 0 && corners(pair) < all];
+      helper.refuse = false; one.userData.cage = pose; look(); await flush(); await display.whenIdle(); look();
+      drawn.back = [corners(one) > 0, corners(copy) > 0, corners(pair) === all];
+    });
+    await press.done; press.close();
+    // (Hidden, Cage 1 keeps a surface where the copies had it meshed; nobody sees it, and what the copies show is theirs.)
+    seen[name] = drawn; wanted[name] = { before: [true, true, true], refused: [false, false, true], back: [true, true, true] };
+    const second = scene(), again = refusing(), floor = await pressed(again, second.objects, [second.copy], refused(again, second.one));
+    await floor.done; floor.close();
+    seen[name].said = [floor.status.textContent]; wanted[name].said = [`Nothing to put down: ${why}`];
+    for (const [method, label] of Object.entries(methods)) {
+      const third = scene(), helper = refusing(), outline = await outlined(helper, method, third.objects, [third.copy], refused(helper, third.one));
+      await outline.done; outline.close();
+      seen[name].said.push(outline.status.textContent); wanted[name].said.push(`${label}: ${why}`);
     }
   }
   assert.deepEqual(seen, wanted);

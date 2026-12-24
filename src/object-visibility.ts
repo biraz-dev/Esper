@@ -1,8 +1,8 @@
 import type { Mesh } from 'three';
-import { cageAwaited, cageFailure, cagesSettled, cagesTaken, cageTroubled, cageWaiting, type CageLeftOut } from './cage-volumes';
+import { cageAwaited, cageFailure, cageMayWait, cagesSettled, cagesTaken, cageTroubled, cageWaiting, type CageLeftOut } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { parentOf, withDescendants } from './hierarchy';
-import { instanceModels, isInstance, resolveInstanceSources } from './instances';
+import { instanceModels, instanceShows, isInstance, resolveInstanceSources } from './instances';
 import { scatterSurface } from './scatter';
 import { isSDFOperator, sdfAssemblies, sdfAssemblyReaches, sdfScopeGroups, sdfScopeReaches } from './sdf-scope';
 
@@ -75,8 +75,26 @@ export function cagesTakingPart(written: readonly Mesh[], objects: Mesh[], isSDF
  * Cage with an eye closed over it, which is hidden as any shape is. Such a Cage takes no part, but it is not hidden: it
  * is never said to be, nor is anyone told to show it. (Its eye is looked at first: a hidden Cage's grid is not asked for.) */
 export function cageFormless(object: Mesh, objects: Mesh[]): '' | 'coming' | 'failed' {
-  if (!isCage(object) || eyeClosed(object, objects) || !cageWaiting(object)) return '';
-  return cageFailure(object) === undefined ? 'coming' : 'failed';
+  return isCage(object) && !eyeClosed(object, objects) ? wantingForm(object) : '';
+}
+/** cageFormless, whatever the Cage's eye says: of one that a linked copy on show shows. */
+function wantingForm(object: Mesh): '' | 'coming' | 'failed' {
+  return !cageWaiting(object) ? '' : cageFailure(object) === undefined ? 'coming' : 'failed';
+}
+/** The Cages with no form to show among `shapes`, each with which (cageFormless), and those among what the linked copies
+ * on show among them show (instances.ts instanceModels), whatever the eyes of those say: a copy shows them all the same.
+ * No copy is followed where every Cage of the scene has its form, and those that show the same but once. */
+export function cagesFormless(shapes: readonly Mesh[], objects: Mesh[]): Map<Mesh, 'coming' | 'failed'> {
+  const found = new Map<Mesh, 'coming' | 'failed'>(), followed = new Set<string>();
+  const note = (cage: Mesh, why: '' | 'coming' | 'failed') => { if (why) found.set(cage, why); };
+  for (const shape of shapes) note(shape, cageFormless(shape, objects));
+  const copies = objects.some(cageMayWait) ? shapes.filter(shape => isInstance(shape) && !eyeClosed(shape, objects)) : [], links = copies.length ? resolveInstanceSources(objects) : undefined;
+  for (const copy of copies) {
+    const shows = instanceShows(copy, links!);
+    if (followed.has(shows)) continue;
+    followed.add(shows); for (const model of instanceModels(copy, objects, links)) note(model, wantingForm(model));
+  }
+  return found;
 }
 
 /** A Cage with no grid made for it yet, nor refused, whatever its eye says (cage-volumes.ts): it has no box, so what a cut
@@ -122,10 +140,12 @@ export function formsAwaited(objects: Mesh[], cages: readonly Mesh[] = objects.f
  * `among` (by default `shapes`) is hidden by its eye, `hidden`, what the caller says of those ("...; the other SDF
  * shapes are hidden (show them, or select them)"): with the Cage's words alone, a hidden Ball went unsaid, and the Shell
  * made once the Cage came held the Cage alone, unexplained (the review of item E, 20 December). '' where there is no
- * such Cage. */
+ * such Cage. Of a linked copy among `shapes` what it shows is looked at, though that be hidden (cagesFormless): Drop to
+ * Floor said of the copy of a hidden Cage that "the selection shows no surface", and Contour that "a shape wholly inside
+ * another has none" (the last look at pull request #14, 24 December). */
 export function formlessSaid(shapes: readonly Mesh[], objects: Mesh[], again = '', hidden = '', among: readonly Mesh[] = shapes): string {
-  const coming = shapes.filter(shape => cageFormless(shape, objects) === 'coming');
-  const failed = coming.length ? [] : shapes.filter(shape => cageFormless(shape, objects) === 'failed');
+  const formless = [...cagesFormless(shapes, objects)], without = (which: string) => formless.filter(([, why]) => why === which).map(([cage]) => cage);
+  const coming = without('coming'), failed = coming.length ? [] : without('failed');
   const said = coming.length ? `${formsComingSaid(coming)}${again ? ` (${again} ${formsComingWhen(coming)})` : ''}`
     : failed.length ? `${formsOf(failed)} could not be made, and a shape with no form takes no part` : '';
   return said && hidden && among.some(shape => eyeClosed(shape, objects)) ? `${said}; ${hidden}` : said;

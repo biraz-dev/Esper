@@ -3,9 +3,10 @@ import { parentOf, withDescendants } from './hierarchy';
 import { defaultWall, UNSIZED_WALL } from './hollower';
 import { isSDF, normalizeSDF, sdfGroups } from './sdf';
 import { isCuttingNull, sdfAssemblies, sdfPiecePaths, sdfPiecesApart } from './sdf-scope';
-import { instanceModels, isInstance, resolveInstanceSources } from './instances';
+import { instanceModels, instanceShows, isInstance, resolveInstanceSources } from './instances';
 import { isLocator } from './locator';
 import { isModifier } from './modifier-objects';
+import { cageMayWait, cageWaiting } from './cage-volumes';
 import { cagesTakingPart, eyeClosed, isObjectHidden } from './object-visibility';
 import { panelRefusal } from './panel-refusal';
 import { deformers, scopedModifiers } from './sdf-deformation';
@@ -26,11 +27,21 @@ const onThePage: OffPage = { apart: async pieces => piecesApart(pieces), join: a
  * ancestor's) are left out: hidden is out of the scene, for export as for
  * the view (one isolated out of view is still exported: isolation is only a
  * way of looking). A hidden SDF a shown instance copies is still read for
- * that instance (exportSDFSources). `hidden`: what counts as hidden (an
- * export's wait counts a Cage still being made as shown: exportCages).
+ * that instance (exportSDFSources). A Cage with no form is left out too, and
+ * so is an instance that shows such Cages and nothing else: it shows nothing.
+ * `waits`: as an export's wait asks (exportCages), a Cage with no form yet,
+ * and an instance of it, counted as shown.
  */
-export function exportObjects<T extends THREE.Mesh>(selected: readonly T[], objects: T[], hidden: (mesh: T, objects: T[]) => boolean = isObjectHidden): T[] {
-  const shown = (mesh: T) => !hidden(mesh, objects);
+export function exportObjects<T extends THREE.Mesh>(selected: readonly T[], objects: T[], waits = false): T[] {
+  // (No instance is followed where every Cage has its form, and those that show the same but once.)
+  const links = !waits && objects.some(cageMayWait) && objects.some(isInstance) ? resolveInstanceSources(objects) : undefined, known = new Map<string, boolean>();
+  const bare = (mesh: T) => {
+    const shows = links && isInstance(mesh) ? instanceShows(mesh, links) : '';
+    if (!shows) return false;
+    if (!known.has(shows)) { const models = instanceModels(mesh, objects, links); known.set(shows, models.length > 0 && models.every(cageWaiting)); }
+    return known.get(shows)!;
+  };
+  const shown = (mesh: T) => !(waits ? eyeClosed(mesh, objects) : isObjectHidden(mesh, objects) || bare(mesh));
   if (!selected.length) return objects.filter(shown);
   return [...new Set(selected.flatMap(mesh => isModifier(mesh) || isLocator(mesh) ? withDescendants([mesh], objects) : [mesh]))].filter(shown);
 }
@@ -38,11 +49,15 @@ export function exportObjects<T extends THREE.Mesh>(selected: readonly T[], obje
 /**
  * The SDF models those objects show, each once (instanceModels: an instance's
  * through its source, a picked group's every member, hidden ones included),
- * which export remeshes at its own detail.
+ * which export remeshes at its own detail. Not a Cage with no form, which an
+ * instance among them shows: a job that held it failed, "The volume source
+ * has no finite surface.", and with it the whole export, or bake, of a scene
+ * where a linked copy of such a Cage stood (the last look at pull request
+ * #14, 24 December). `waits`: with them, as an export's wait asks.
  */
-export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], objects: T[], isSDF: (mesh: THREE.Mesh) => boolean): T[] {
+export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], objects: T[], isSDF: (mesh: THREE.Mesh) => boolean, waits = false): T[] {
   const links = resolveInstanceSources(objects);
-  return [...new Set(meshes.flatMap(mesh => instanceModels(mesh, objects, links).filter(isSDF)))];
+  return [...new Set(meshes.flatMap(mesh => instanceModels(mesh, objects, links).filter(model => isSDF(model) && (waits || !cageWaiting(model)))))];
 }
 
 /**
@@ -54,7 +69,7 @@ export function exportSDFSources<T extends THREE.Mesh>(meshes: readonly T[], obj
  * they look at the scene, and name those whose forms could not be made.
  */
 export function exportCages<T extends THREE.Mesh>(selected: readonly T[], objects: T[]): T[] {
-  return cagesTakingPart(exportSDFSources(exportObjects(selected, objects, eyeClosed), objects, isSDF), objects, isSDF) as T[];
+  return cagesTakingPart(exportSDFSources(exportObjects(selected, objects, true), objects, isSDF, true), objects, isSDF) as T[];
 }
 
 /** What an export says of sliced pieces written together: `solids`, how many

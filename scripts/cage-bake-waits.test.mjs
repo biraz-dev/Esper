@@ -287,3 +287,62 @@ test('the Hollower and Mesh Master take the selection they were opened on, or st
     hollowerAnew: 'opened', meshMasterAnew: 'opened',
   });
 });
+
+// A linked copy of a Cage with no form, refused or not made for the helper's trouble, shows nothing, and is no part of a
+// bake. Taken for a hidden shape that the copy shows, such a Cage went to the mesher, and stopped every bake of a scene
+// where one stood: Bake SDF, Mesh Master and the Hollower said that "The volume source has no finite surface.", where
+// without the copy they went ahead (the browser walk and the last look at pull request #14, 24 December; so on the live
+// site too). And a copy of a group that holds such a Cage beside Ball 2 bakes Ball 2, the Cage named as left out; but
+// where the cage helper could not make it just now nothing is baked, as for a Cage beneath what the bake hides
+// (scripts/cage-release-rules.test.mjs): the copy would be hidden with its originals, and the baked form lack the Cage
+// once it came. Seen failing before the change, all but the scene without a copy. Wrong cures, each run and failing
+// here: only the Cages refused for good left out; none left out that its own eye hides; the rule for the helper's
+// trouble not asked of what a linked copy shows; and asked of a Cage refused for good too.
+test('a linked copy of a Cage with no form stops no bake: Bake SDF, Mesh Master and the Hollower go ahead as without it', async () => {
+  const seen = {}, wanted = {}, whys = { refused: 'The points fold over.', trouble: 'The cage helper stopped.' };
+  const linked = (source, name, at) => {
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshMatcapMaterial());
+    mesh.name = name; mesh.userData = { kind: 'instance', parentId: null, instanceSourceId: source.uuid }; mesh.position.x = at; mesh.updateMatrixWorld();
+    return mesh;
+  };
+  const span = positions => { const box = new THREE.Box3().setFromArray(positions); return `x ${Math.round(box.min.x)} to ${Math.round(box.max.x)}`; };
+  /** What each of the three makes of `chosen(rows)`: the bake's line up to its wall, the rows it hid, and how far along x what the panels take reaches, in millimetres, with their note. */
+  const all = async (scene, chosen) => {
+    const { objects, rows } = scene(), line = await bakery(objects).command(chosen(rows)), group = objects.find(mesh => mesh.name.endsWith('· originals'));
+    const made = { line: line.replace(/ · solid.*$/, ''), hid: objects.filter(mesh => group && mesh.userData.parentId === group.uuid).map(mesh => mesh.name) };
+    for (const hollowing of [false, true]) {
+      const { objects, rows } = scene(), opened = await bakery(objects).collect(chosen(rows), hollowing).catch(error => ({ refused: `${error.message} ${error.detail ?? ''}`.trim() }));
+      made[hollowing ? 'the Hollower' : 'Mesh Master'] = opened.refused ?? `${span(opened.positions)} · ${opened.note}`;
+    }
+    return made;
+  };
+  for (const [how, why] of Object.entries(whys)) for (const hidden of [false, true]) {
+    const scene = copied => () => {
+      clearCageGrids(); setCageGridMaker({ build: () => { if (how === 'refused') throw new Error(why); return Promise.reject(cageHelperTrouble(why)); } });
+      const round = (name, at) => { const mesh = sphere(at, name, 10); mesh.userData.sdf.blend = 0; return mesh; };
+      const ball = round('Ball', 0), one = cage('Cage 1', [100, 0, 0]), rows = { ball, one };
+      if (copied === 'its group') {
+        rows.pair = Object.assign(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshMatcapMaterial()), { name: 'Pair' }); rows.pair.userData = { kind: 'null', parentId: null };
+        rows.second = round('Ball 2', 160); for (const mesh of [one, rows.second]) mesh.userData.parentId = rows.pair.uuid;
+        rows.copy = linked(rows.pair, 'Copy of Pair', 300);
+      } else if (copied) rows.copy = linked(one, 'Copy', 300);
+      if (hidden) one.userData.hidden = true; // (Its eye closed: the copy shows it all the same.)
+      const objects = Object.values(rows);
+      applyObjectVisibility(objects);
+      return { objects, rows };
+    };
+    const name = `${how}${hidden ? ', Cage 1 hidden' : ''}`, left = `Cage 1 was left out: its form could not be made (${why})`;
+    // (Everything, nothing selected: a hidden Cage with no copy of it on show is no part of it, and goes unsaid.)
+    seen[`${name}: no copy`] = await all(scene(false), () => []); seen[`${name}: its copy`] = await all(scene('it'), () => []);
+    const said = note => ({ line: `${note ? `${note} · ` : ''}Bake SDF · The scene · baked · originals hidden in "The scene · originals" (Undo restores)`, hid: ['Ball'],
+      'Mesh Master': `x -10 to 10 · ${note}`, 'the Hollower': `x -10 to 10 · ${note}` });
+    wanted[`${name}: no copy`] = said(hidden ? undefined : left); wanted[`${name}: its copy`] = said(left);
+    seen[`${name}: a copy of its group`] = await all(scene('its group'), rows => [rows.copy]);
+    const stop = 'he cage helper could not make Cage 1\'s form just now, and';
+    wanted[`${name}: a copy of its group`] = how === 'refused'
+      ? { line: `${left} · Bake SDF · Copy of Pair · baked · originals hidden in "Copy of Pair · originals" (Undo restores)`, hid: ['Copy of Pair'], 'Mesh Master': `x 450 to 470 · ${left}`, 'the Hollower': `x 450 to 470 · ${left}` }
+      : { line: `Bake SDF · Nothing changed: t${stop} the bake would hide it unbaked · Bake again later, or leave Copy of Pair out of it`, hid: [], 'Mesh Master': `x 450 to 470 · ${left}`,
+        'the Hollower': `T${stop} the Hollower's bakes would hide it unbaked. Open the Hollower again later, or leave Copy of Pair out of it.` };
+  }
+  assert.deepEqual(seen, wanted);
+});
