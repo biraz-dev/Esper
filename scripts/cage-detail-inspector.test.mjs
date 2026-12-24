@@ -501,7 +501,10 @@ test('a hidden Cage selected with one on show whose form could not be made is na
 // it is shown · Grid step 0.40 mm · Shell walls from about 1.0 mm hold'. The Inspector still asks for nothing for a
 // hidden Cage.
 //
-// Seen failing before the change: the step alone once the grid was made, and beside a Cage on show.
+// Seen failing before the change: the step alone once the grid was made, and beside a Cage on show. And on wrong
+// cures, each failing here: the hidden words only until a grid is made (as before); in place of the step, not before
+// it; after the step; only where every Cage selected is hidden; the hidden Cages' grids left out of the step; and
+// the hidden ones named once the step follows, though every one selected is hidden.
 test('a hidden Cage\'s hint stays while it is hidden, with the grid\'s step beside it once a grid is made', async () => {
   const page = standInPage();
   try {
@@ -544,7 +547,9 @@ test('a hidden Cage\'s hint stays while it is hidden, with the grid\'s step besi
 // hidden: they take no part until they are shown'. Before, every one was named ('Cage A, Cage C and Cage D are
 // hidden'), and no test had more than two hidden, so that a join that only ever said 'and' passed every test.
 //
-// Seen failing before the change: every one named, with three hidden and with four.
+// Seen failing before the change: every one named, with three hidden and with four. And on wrong cures, each failing
+// here: a join that only ever says 'and' ('Cage A and Cage C and Cage D'); 'and 3 more' of three, the one named counted
+// too; and two named before how many more ('Cage A, Cage C and 1 more').
 test('three or more hidden Cages selected beside others are named two at most, then how many more', async () => {
   const page = standInPage();
   try {
