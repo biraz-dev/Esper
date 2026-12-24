@@ -370,6 +370,62 @@ test('a level chosen in the Inspector that cannot be made is put back, the grid 
   assert.equal(cageFailure(box), 'its grid would hold 18.0 million samples, and a Cage takes 16.8 million');
 });
 
+// The page's meshing (progressive-sdf.ts) looks at its copies of the scene's Cages before anything looks at the Cages
+// themselves (main.ts modifiers.update), so on the page a level chosen in the Inspector is mostly asked for by a copy
+// first. A copy asks as the Cage it stands for would: exactly, where that Cage's level was just chosen, and what cannot
+// be made is put back for the Cage itself. Before, the choice was looked up for the object asked about, the copy, for
+// which none was recorded: the level was asked for as any other and built at the level below, nothing put back (the
+// proofs verifier of 22 December, in the browser; the test above hands cageShown the Cage itself). A level set any other
+// way is asked for as any other by the copy too. Through the engine, Extra fine refused as the helper refuses it. Seen
+// failing before the change: the copy asked for the level chosen as any other, not exactly. And on wrong cures, each
+// failing here: the choice found for the Cage, but still held to the copy once the level is refused (nothing put back);
+// the copy handed to what puts the level back, and the choice let go of for it (kept for the Cage); and every level a
+// copy asks for asked exactly (a level set otherwise asked for twice).
+test('a level chosen in the Inspector is asked for exactly by the page\'s meshing too, which looks at its copy of the Cage, and put back for the Cage itself', async () => {
+  clearCageGrids();
+  const WHY = 'the cage engine stopped part way, perhaps for want of memory';
+  const asked = [], back = [];
+  setCageGridMaker({ build: (model, pixel, ask) => {
+    const factor = ask?.factor ?? 1;
+    asked.push(`${factor === 2 ? 'Extra fine' : factor === 1 ? 'Balanced' : 'Fine'}${ask?.exact ? ', exactly' : ''}`);
+    if (factor < 2) return builder.build(model, pixel, ask);
+    if (ask.exact) throw new Error(WHY);
+    return { ...builder.build(model, pixel, { factor: 4 / 3 }), short: `Extra fine could not be made (${WHY})` };
+  } }, undefined, put => { back.push(put); setCageDetail(put.mesh, put.from); });
+  const box = cage();
+  box.updateMatrixWorld();
+  const objects = [box];
+  await cagesSettled(objects);
+  const balanced = cageShown(box);
+  // The meshing helper's stand-in: each job answered with a triangle for each object, when `answer` is called.
+  const requests = [], runner = { run: job => new Promise((resolve, reject) => requests.push({ job, resolve, reject })), cancel() {} };
+  const answer = async () => {
+    for (const { job, resolve } of requests.splice(0)) resolve(job.objects.map(object => ({ id: object.id, limited: false, index: new Uint16Array([0, 1, 2]),
+      vertices: new Float32Array([0, 0, 0, 0, 0, 1, .1, 0, 0, 0, 0, 1, 0, .1, 0, 0, 0, 1]) })));
+    await settled();
+  };
+  const meshing = createProgressiveSDF({}, objects, () => {}, runner, () => {});
+  try {
+    meshing.update(false); await answer(); meshing.update(false); await answer();
+    // Extra fine chosen in the Inspector (main-tools.ts): the page's meshing looks first, at its copy, then the Cage.
+    setCageDetail(box, 'extra-fine'); cageDetailChanged(box, 'balanced', 7);
+    meshing.update(false);
+    assert.equal(asked.slice(1).join('; '), 'Extra fine, exactly', 'how the meshing\'s copy asked for the level chosen');
+    cageShown(box); await settled();
+    assert.deepEqual(back.map(({ mesh, ...put }) => ({ mesh: mesh === box, ...put })), [{ mesh: true, from: 'balanced', to: 'extra-fine', why: WHY, token: 7 }]);
+    assert.equal(cageDetailOf(box).id, 'balanced');
+    meshing.update(false); await answer();
+    assert.deepEqual([cageShown(box)?.built === balanced.built, cageFailure(box), asked.slice(1).join('; ')], [true, undefined, 'Extra fine, exactly']);
+    // The level set any other way (an Undo, an opened project): asked for as any other, by the copy too, built at the
+    // level below and said; nothing is put back.
+    setCageDetail(box, 'extra-fine');
+    meshing.update(false); cageShown(box); await settled();
+    const shown = cageShown(box);
+    assert.deepEqual([asked.slice(2).join('; '), back.length, cageDetailOf(box).id, shown?.built.factor, shown?.built.short],
+      ['Extra fine', 1, 'extra-fine', 4 / 3, `Extra fine could not be made (${WHY})`]);
+  } finally { meshing.dispose(); }
+});
+
 // An export (and Bake SDF, Mesh Master, the Hollower: cagesSettled) waiting while a level chosen in the Inspector is
 // still coming takes the Cage at that level once its grid comes; and where that grid cannot be made, at the level put
 // back, whose grid the Cage had shown all along and which goes into the file: not named as left out (the review of the

@@ -99,6 +99,16 @@ export async function cageHelperEngine<T>(init: { simd: string; plain: string; e
 /** Said where a Cage's form came after the helper's trouble was said, in place of those words if they still show. */
 export const CAGE_CAME = 'Cage · The cage helper made its form after all, and it takes part.';
 
+/** What the footer's teller reads of the scene (main.ts), so that its words follow the Cages they speak of: the ids of
+ * the scene's Cages in the helper's trouble now (cage-volumes.ts cageTroubled); whether the scene holds an object of a
+ * given id (a Cage made anew by an Undo has the id it had); and whether the scene's Cage of that id still waits for its
+ * own form, its record's at its level, neither made nor refused (cage-volumes.ts cageAwaited). */
+export type CageSceneRead = { troubled(): readonly string[]; has(id: string): boolean; awaited(id: string): boolean };
+/** The footer's teller (cageTeller): told as a Cage's form comes or does not (`owner`: the id of the Cage that asked for
+ * a form the helper's trouble kept back, where it is known), and, by `changed`, as the page's Cages change (a Cage
+ * deleted, or made anew by Undo, Redo or an opened project, or a Detail chosen: cage-volumes.ts cagesChanged). */
+export type CageTeller = ((failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean, owner?: string) => void) & { changed(): void };
+
 /** What the page says as Cages' forms come or do not (cage-volumes.ts setCageGridMaker's `onChange`): `say` puts a line
  * on the page, `showing` reads the line there, `troubled` tells whether a Cage of the scene is still in the helper's
  * trouble (cage-volumes.ts cageTroubled), and `drawn` whether every such Cage is still drawn from a grid it showed before
@@ -109,16 +119,57 @@ export const CAGE_CAME = 'Cage · The cage helper made its form after all, and i
  * page only drawn again, so that its Cages look again, cage-volumes.ts lookAgain), which are no form made: the words
  * spoke of a Cage with no form (the review of track P, 21 December: another Cage's form, or a preview, took them back;
  * the helper verifier of 22 December: the wait's end of a Cage in that trouble, deleted, did). A refusal is for good,
- * and another line said meanwhile is the page's own: neither is touched. */
+ * and another line said meanwhile is the page's own: neither is touched.
+ *
+ * With `scene`, the words follow the Cages they speak of: those of the scene in that trouble while its line stands, and
+ * the Cage that asked, kept by their ids.
+ * - They are taken back only when a Cage they speak of, still in the scene, has its form. A Cage deleted while its retry
+ *   was on its way was said to have come as that form arrived, and one deleted while it waited as soon as any other
+ *   Cage's form was made (the helper's second verifier, 22 December). And while one of them still waits for its own form
+ *   (dragged on, or its Detail changed, in that trouble), another Cage's form does not take them back early.
+ * - The trouble of a Cage that asked and is no longer in the scene (deleted before the helper answered) is said of no
+ *   Cage, and so is not said, unless a Cage of the scene is in that trouble too.
+ * - As the page's Cages change (`changed`), the line goes once it is true of no Cage of the scene, if it still shows:
+ *   none in that trouble, and none it speaks of still waiting for its form (a Detail chosen in that trouble, its new
+ *   level's grid on its way, keeps it). It went on saying that a deleted Cage "takes no part until it tries again" until
+ *   the page's next message. It comes back with a Cage brought back still in that trouble (an Undo of its deletion), if
+ *   the footer is still as its going left it, and is then taken back as any other once that Cage's form comes. A line
+ *   of the page's own is never touched: what a Delete says of its own comes after, and stays. */
 export function cageTeller(say: (line: string) => void, showing: () => string, troubled: () => boolean = () => false,
-  drawn: () => boolean = () => false): (failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean) => void {
-  let trouble = '';
-  return (failure, again, preview, nothingCame) => {
-    if (failure) { const line = cageTroubleSaid(failure, !!again, !!again && drawn()); trouble = again ? line : ''; say(line); return; }
-    if (preview || nothingCame || !trouble || troubled()) return;
-    if (showing() === trouble) say(CAGE_CAME);
-    trouble = '';
+  drawn: () => boolean = () => false, scene?: CageSceneRead): CageTeller {
+  // (The helper's trouble as last said, while it may still be taken back; whether that line has gone with the Cages it
+  // spoke of; and those Cages, by their ids.)
+  let trouble = '', gone = false;
+  const spoken = new Set<string>();
+  const forget = () => { trouble = ''; gone = false; spoken.clear(); };
+  // (Whether a Cage of the scene is in that trouble now: each one is among those the line speaks of, also one that came
+  // into it with nothing said, a copy pasted of a Cage in it.)
+  const inTrouble = () => { for (const id of scene?.troubled() ?? []) spoken.add(id); return troubled(); };
+  // (The Cages the line speaks of that are still in the scene, and whether one of them still waits for its own form.)
+  const left = () => scene ? [...spoken].filter(id => scene.has(id)) : [];
+  const awaited = () => !!scene && left().some(id => scene.awaited(id));
+  const tell = (failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean, owner?: string) => {
+    if (failure) {
+      if (!again) { forget(); say(cageTroubleSaid(failure, false)); return; }
+      const here = !scene || owner === undefined || scene.has(owner);
+      if (!here && !scene!.troubled().length) return;
+      const line = cageTroubleSaid(failure, true, drawn());
+      trouble = line; gone = false;
+      if (scene && owner !== undefined && here) spoken.add(owner);
+      inTrouble();
+      say(line); return;
+    }
+    if (preview || nothingCame || !trouble || inTrouble() || awaited()) return;
+    if (showing() === trouble && (!scene || left().length > 0)) say(CAGE_CAME);
+    forget();
   };
+  const changed = () => {
+    if (!trouble) return;
+    const still = inTrouble();
+    if (!gone && !still && !awaited()) { if (showing() === trouble) { say(''); gone = true; } else forget(); }
+    else if (gone && still) { if (showing() === '') { say(trouble); gone = false; } else forget(); }
+  };
+  return Object.assign(tell, { changed });
 }
 
 /** Whether a Cage whose form did not come for `failure`, the helper's trouble, is promised a try again (cageTroubleSaid),

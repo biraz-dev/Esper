@@ -304,16 +304,17 @@ async function mainFooter(objects) {
   const { isCage } = await load('grid-shape');
   const { cageDetailOf } = await load('cage-record');
   const { cageTeller } = await load('cage-fetch');
-  const { lazyCageGridMaker, cageTroubled, cageWaiting } = await load('cage-volumes');
+  const { lazyCageGridMaker, cageTroubled, cageWaiting, cageAwaited } = await load('cage-volumes');
   const from = '  const finest = ', to = '  // (Esper is millimetres:';
   const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
   assert.ok(start >= 0 && end > start);
   const code = ts.transpileModule(mainSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
     .replace(/\bimport\(/g, 'importModule(');
   const page = { line: '', lines: [], frames: 0, asked: false };
-  let onChange;
-  const scope = { CAGE_DETAIL_LEVELS, objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageTeller, cageTroubled, cageWaiting,
-    importModule: () => { throw new Error('The Cage\'s code was asked for.'); }, setCageGridMaker: (maker, told) => { onChange = told; },
+  // (`changed`: what main.ts hands setCageGridMaker fifth, told as the scene's Cages change; none before it handed one.)
+  let onChange, changed;
+  const scope = { CAGE_DETAIL_LEVELS, objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageTeller, cageTroubled, cageWaiting, cageAwaited,
+    importModule: () => { throw new Error('The Cage\'s code was asked for.'); }, setCageGridMaker: (maker, told, back, later, left) => { onChange = told; changed = left; },
     putCageDetailBack() {}, report: line => { page.line = line; page.lines.push(line); }, modifiers: { update() {} },
     invalidate: () => { page.asked = true; }, hasActiveGesture: () => false, objectOptions: { sync() {} },
     document: { querySelector: () => ({ textContent: page.line }), querySelectorAll: () => [] } };
@@ -325,7 +326,7 @@ async function mainFooter(objects) {
     for (const mesh of objects) cageShown(mesh);
     await settled();
   };
-  return { onChange, frame, page };
+  return { onChange, changed, frame, page };
 }
 
 // A Cage in the helper's trouble that is deleted, or whose addition is undone, leaves its wait behind it, and at the
@@ -417,6 +418,319 @@ test('the helper\'s trouble said is taken back only by a form that comes: not by
       assert.deepEqual([asks() - before, page.line], [1, said], 'Cage 3 tried again by itself, Cage 4 deleted beside it');
     } finally { setCageGridMaker(undefined); clearCageGrids(); }
   });
+});
+
+/** A scene of Cages under the footer as main.ts wires it (mainFooter), the page's clock and timer in the test's hands.
+ * `add` and `remove` change the scene's objects, and `undone` puts others in their place at once (as an Undo makes them
+ * anew), each told as main.ts's updateObjectCount tells it (cagesChanged); `ring` runs the page's next timer and draws
+ * the frame it asked for. The maker: `fails(owner)`, whether the Cage's code is not fetched just now for the Cage that
+ * asks; while `holding`, grids are held back for the test to answer (`held`); `owners`, the Cages that asked, in turn.
+ * `hooked`: whether what main.ts hands setCageGridMaker for a change of the scene's Cages is handed on to it (the
+ * footer's line then follows the Cages it speaks of). */
+async function footerScene(clock, hooked) {
+  const { cagesChanged } = await load('cage-volumes');
+  const { setCageDetail } = await load('cage-record');
+  const { CAGE_CODE_UNREACHED } = await load('cage-fetch');
+  clearCageGrids();
+  const objects = [], { onChange, changed, frame, page } = await mainFooter(objects);
+  const timers = [];
+  const later = (run, ms) => { const timer = { run, at: clock.now + ms, off: false, rung: false }; timers.push(timer); return () => { timer.off = true; }; };
+  const ring = async () => {
+    const [next] = timers.filter(timer => !timer.off && !timer.rung).sort((a, b) => a.at - b.at);
+    if (!next) return;
+    next.rung = true; clock.now = Math.max(clock.now, next.at); next.run(); await settled(); await frame();
+  };
+  const maker = { fails: () => false, holding: false, held: [], owners: [], build(model, pixel, ask) {
+    maker.owners.push(ask?.owner);
+    if (maker.holding) return new Promise((resolve, reject) => maker.held.push({ resolve, reject }));
+    return maker.fails(ask?.owner) ? Promise.reject(trouble(CAGE_CODE_UNREACHED)) : built();
+  } };
+  setCageGridMaker(maker, onChange, ({ mesh, from }) => setCageDetail(mesh, from), later, hooked ? changed : undefined);
+  const add = async mesh => { objects.push(mesh); cagesChanged(); cageShown(mesh); await settled(); await frame(); };
+  const remove = mesh => { objects.splice(objects.indexOf(mesh), 1); cagesChanged(); };
+  const undone = meshes => { objects.splice(0, objects.length, ...meshes); cagesChanged(); };
+  return { objects, page, frame, ring, maker, add, remove, undone, end: () => { setCageGridMaker(undefined); clearCageGrids(); } };
+}
+/** Runs `body` in a scene of its own (footerScene). */
+const inScene = (hooked, body) => withClock(async clock => { const at = await footerScene(clock, hooked); try { await body(at); } finally { at.end(); } });
+/** `mesh` as an Undo makes it anew: another object under the same id, with the same record, at `level` (its own, if
+ * none is given). */
+const { setCageDetail: setLevel, cageDetailOf: levelOf } = await load('cage-record');
+const anew = (mesh, level = levelOf(mesh).id) => {
+  const made = Object.assign(newCageMesh(structuredClone(mesh.userData.cage), material, 'white'), { name: mesh.name, uuid: mesh.uuid });
+  setLevel(made, level);
+  return made;
+};
+
+// "The cage helper made its form after all, and it takes part." is said only when a Cage the helper's trouble was said
+// of, and that is still in the scene, has its form. Before, any form made took the words back once no Cage of the
+// scene was in that trouble: so a Cage in trouble deleted while its retry was on its way was said to have come as that
+// form arrived, with no such Cage in the scene (the helper's second verifier, 22 December: the request of a deleted Cage
+// is not called off); so was one deleted while it waited, as soon as any other Cage's form was made; and a Cage whose
+// Detail was changed in that trouble was said to have come by another Cage's form, before its own. Now the footer
+// keeps the Cages its trouble line speaks of, by their ids (cage-fetch.ts cageTeller, told by main.ts which of the
+// scene's Cages are in that trouble, and which still wait for their own forms), and takes the words back only once one
+// of them is still there and none of them still waits.
+// Here with what main.ts hands on for a change of the scene's Cages left out, so that the rule stands by itself (with
+// it, the line has gone with the Cage before the form arrives: the test after this one).
+//
+// Seen failing before the change: said in each of the first three cases, and early in the last. And on wrong cures,
+// each failing here: nothing taken back only while no Cage at all is left in the scene, in place of the Cages kept
+// (the verifier's own cure: still said beside a Cage that takes part, by another Cage's form, and early); the Cages
+// spoken of counted afresh at each trouble said (a Cage dragged to a new pose while another came into that trouble is
+// never said to have come); the words taken back while a Cage they speak of still waits for its own form (said early);
+// and the trouble forgotten there, not kept (its own form then comes with nothing said).
+test('a Cage in the helper\'s trouble is said to have come only once it has its form and is still in the scene: not one deleted, with its retry on its way, beside another Cage or by another Cage\'s form, nor one whose own form is still to come', async () => {
+  const { startCageDrag, endCageDrag, cageDetailChanged } = await load('cage-volumes');
+  const { setCageDetail } = await load('cage-record');
+  const { CAGE_CODE_UNREACHED, CAGE_CAME, cageTroubleSaid } = await load('cage-fetch');
+  const said = cageTroubleSaid(CAGE_CODE_UNREACHED, true), came = at => at.page.lines.filter(line => line === CAGE_CAME).length;
+  // (Every case is run, and those that went wrong are listed together.)
+  const wrong = [], expect = (what, got, wanted) => { if (JSON.stringify(got) !== JSON.stringify(wanted)) wrong.push(`${what}: ${JSON.stringify(got)}`); };
+  // Deleted while its retry is on its way, alone in the scene or beside a Cage that takes part: the form that comes
+  // is no Cage's of the scene.
+  for (const beside of [false, true]) await inScene(false, async at => {
+    if (beside) await at.add(cage('handle', 'Cage 0'));
+    const one = cage('box', 'Cage 1');
+    at.maker.fails = () => true; await at.add(one);
+    assert.equal(at.page.line, said);
+    at.maker.fails = () => false; at.maker.holding = true;
+    await at.ring();
+    assert.equal(at.maker.held.length, 1, 'its retry on its way');
+    at.remove(one);
+    at.maker.held.shift().resolve(built()); await settled(); await at.frame();
+    expect(`deleted with its retry on its way${beside ? ', beside a Cage that takes part' : ', no other Cage in the scene'}`, [came(at), at.page.line], [0, said]);
+  });
+  // Deleted while it waits; then another Cage, never in that trouble, has a new form made (Fine chosen for it).
+  await inScene(false, async at => {
+    const zero = cage('handle', 'Cage 0'), one = cage('box', 'Cage 1');
+    await at.add(zero);
+    at.maker.fails = () => true; await at.add(one);
+    at.remove(one);
+    at.maker.fails = () => false;
+    setCageDetail(zero, 'fine'); cageShown(zero); await settled(); await at.frame();
+    assert.equal(at.maker.owners.at(-1), zero.uuid, 'the other Cage\'s new form made');
+    expect('deleted while it waited, then another Cage\'s new form made', [came(at), at.page.line], [0, said]);
+  });
+  // The words are still taken back for a Cage that stays. Two in that trouble, one deleted: the other's form comes at
+  // the end of its wait, and is said, once.
+  await inScene(false, async at => {
+    const two = cage('curl', 'Cage 2'), three = cage('horns', 'Cage 3');
+    at.maker.fails = () => true; await at.add(two); await at.add(three);
+    at.remove(three);
+    at.maker.fails = () => false;
+    await at.ring();
+    expect('two in that trouble, one deleted, the other\'s form come', [!!cageShown(two), came(at), at.page.line], [true, 1, CAGE_CAME]);
+  });
+  // And they speak of every Cage that was in that trouble since they were first said. Cage 4 in trouble, then its
+  // points dragged to a new pose, so that its own grid is no longer the one that failed, while Cage 5 comes into that
+  // trouble and is deleted: Cage 4 let go, its form comes, and is said.
+  await inScene(false, async at => {
+    const four = cage('box', 'Cage 4'), five = cage('curl', 'Cage 5');
+    at.maker.fails = () => true; await at.add(four);
+    at.maker.fails = owner => owner === five.uuid;
+    startCageDrag(four, .01);
+    four.userData.cage = { ...four.userData.cage, verts: four.userData.cage.verts.map((point, i) => i ? point : [point[0] + .05, point[1], point[2]]) };
+    cageShown(four); await settled();
+    await at.add(five);
+    assert.equal(at.page.line, said);
+    at.remove(five);
+    endCageDrag(four); await settled(); await at.frame();
+    expect('a Cage in that trouble dragged to a new pose, another in it deleted, the first let go and made', [came(at), at.page.line], [1, CAGE_CAME]);
+  });
+  // Nor are they taken back early. Cage 6 in that trouble, then Fine chosen for it, its new grid on its way; Cage 7,
+  // never in that trouble, has a new form made first: nothing is said yet. Cage 6's form comes: said, once.
+  await inScene(false, async at => {
+    const six = cage('box', 'Cage 6'), seven = cage('handle', 'Cage 7');
+    await at.add(seven);
+    at.maker.fails = () => true; await at.add(six);
+    at.maker.fails = () => false; at.maker.holding = true;
+    setCageDetail(six, 'fine'); cageDetailChanged(six, 'balanced'); cageShown(six); await settled();
+    setCageDetail(seven, 'fine'); cageDetailChanged(seven, 'balanced'); cageShown(seven); await settled();
+    assert.deepEqual(at.maker.owners.slice(-2), [six.uuid, seven.uuid], 'both on their way');
+    at.maker.held.pop().resolve(built()); await settled(); await at.frame();
+    expect('another Cage\'s form made while the Cage that was in that trouble still waits for its own', [came(at), at.page.line], [0, said]);
+    at.maker.held.pop().resolve(built()); await settled(); await at.frame();
+    expect('then its own form made', [came(at), at.page.line], [1, CAGE_CAME]);
+  });
+  assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+// The helper's trouble line goes with the Cages it speaks of (the lead's pick). Before, after a Cage in trouble was
+// deleted the footer went on saying that it "takes no part until it tries again", until the page's next message, with
+// no such Cage in the scene (the helper's second verifier, 22 December; and likewise once the first of two in trouble
+// had come and the second was deleted, or a level chosen in that trouble was undone, or changed back, to one whose
+// grid is kept). Now each change of the page's Cages is told to the footer (cage-volumes.ts cagesChanged: the scene's
+// objects changed, or a Detail chosen; main.ts hands setCageGridMaker what the footer's teller does then): once the
+// line is true of no Cage of the scene, it goes, if it still shows; a line of the page's own is never touched, so what
+// the delete itself says, which comes after, stays. A Cage brought back by Undo, still in that trouble, has its line
+// again, if nothing else was said meanwhile, and its form is said to have come if it then comes. The trouble of a Cage
+// deleted before the helper answered is said of no Cage, so it is not said (that of a Cage dragged on before the helper
+// answered still is: it is in the scene). While another Cage is still in that trouble the line stays, also a copy
+// pasted of the Cage deleted, whose form is then said to have come; and it stays while a Cage it speaks of still waits
+// for its own form (a Detail chosen in that trouble, its new level's grid on its way), whatever else changes.
+//
+// Seen failing before the change: the line stayed in each case, and the trouble of a deleted Cage was said. And on
+// wrong cures, each failing here: the line taken away at any change while it stands (another Cage still in that
+// trouble); taken away whatever the footer shows (a line of the page's own lost); forgotten as it goes (a Cage brought
+// back says nothing); brought back with no Cage in that trouble; said again over a line of the page's own; gone while a
+// Cage it speaks of still waits for its own form; a Detail chosen not told (the level it had chosen again leaves the
+// line); only the Cage that asked spoken of (a copy's form comes with nothing said); the trouble of a Cage no longer
+// in the scene said all the same; a trouble not said whenever no Cage of the scene is in it (a Cage dragged on before
+// the helper answered is told nothing); and the Cage that asked not counted among those the line speaks of, or its id
+// not handed on with its trouble (its form comes with nothing said).
+test('the helper\'s trouble line goes with the last Cage it speaks of, comes back with it, and leaves the page\'s own lines alone', async () => {
+  const { cageDetailChanged, startCageDrag, endCageDrag } = await load('cage-volumes');
+  const { setCageDetail } = await load('cage-record');
+  const { CAGE_CODE_UNREACHED, CAGE_CAME, cageTroubleSaid } = await load('cage-fetch');
+  const said = cageTroubleSaid(CAGE_CODE_UNREACHED, true), came = at => at.page.lines.filter(line => line === CAGE_CAME).length;
+  const OWN = 'Delete · A line of the page\'s own';
+  // (Every case is run, and those that went wrong are listed together.)
+  const wrong = [], expect = (what, got, wanted) => { if (JSON.stringify(got) !== JSON.stringify(wanted)) wrong.push(`${what}: ${JSON.stringify(got)}`); };
+  // Deleted: its line goes. Brought back by Undo while it still waits: its line again, nothing asked; and at the end
+  // of its wait its form comes, and is said.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1');
+    at.maker.fails = () => true; await at.add(one);
+    assert.equal(at.page.line, said);
+    at.remove(one);
+    expect('a Cage in that trouble deleted', at.page.line, '');
+    const asks = at.maker.owners.length;
+    await at.add(anew(one));
+    expect('brought back by Undo, still waiting', [at.page.line, at.maker.owners.length - asks], [said, 0]);
+    at.maker.fails = () => false;
+    await at.ring();
+    expect('brought back, its form come at the end of its wait', [came(at), at.page.line], [1, CAGE_CAME]);
+  });
+  // Deleted, and then a Cage added that takes part: the line, gone, does not come back with no Cage in that trouble.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1');
+    at.maker.fails = () => true; await at.add(one);
+    at.remove(one);
+    at.maker.fails = () => false;
+    const two = cage('handle', 'Cage 2');
+    await at.add(two);
+    expect('a Cage that takes part added after the line had gone', [!!cageShown(two), at.page.line], [true, '']);
+  });
+  // Deleted, and the page has said a line of its own since: brought back, its line is not said over that one.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1');
+    at.maker.fails = () => true; await at.add(one);
+    at.remove(one);
+    at.page.line = OWN;
+    await at.add(anew(one));
+    expect('brought back after the page said a line of its own', at.page.line, OWN);
+  });
+  // Deleted while its retry is on its way; what the delete says of its own comes after (main-arrange.ts), and stays
+  // as that form arrives.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1');
+    at.maker.fails = () => true; await at.add(one);
+    at.maker.fails = () => false; at.maker.holding = true;
+    await at.ring();
+    assert.equal(at.maker.held.length, 1, 'its retry on its way');
+    at.remove(one);
+    expect('deleted with its retry on its way', at.page.line, '');
+    at.page.line = OWN;
+    at.maker.held.shift().resolve(built()); await settled(); await at.frame();
+    expect('what the delete said, as the deleted Cage\'s form arrives', [came(at), at.page.line], [0, OWN]);
+  });
+  // The page has said a line of its own since the trouble: a deletion leaves it.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1');
+    at.maker.fails = () => true; await at.add(one);
+    at.page.line = OWN;
+    at.remove(one);
+    expect('deleted after the page said a line of its own', at.page.line, OWN);
+  });
+  // Two in that trouble: the first comes at the end of its wait, the second, in trouble again, is deleted.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1'), two = cage('curl', 'Cage 2');
+    at.maker.fails = () => true; await at.add(one); await at.add(two);
+    at.maker.fails = owner => owner === two.uuid;
+    await at.ring();
+    assert.deepEqual([!!cageShown(one), at.page.line], [true, said], 'the first come, the second still in that trouble');
+    at.remove(two);
+    expect('the first of two come, the second deleted', at.page.line, '');
+  });
+  // Fine chosen while the helper is in trouble, the Cage still drawn at Balanced; then undone, the Cage made anew at
+  // Balanced, whose grid is kept: nothing is in that trouble any more.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1');
+    await at.add(one);
+    at.maker.fails = () => true;
+    setCageDetail(one, 'fine'); cageDetailChanged(one, 'balanced'); cageShown(one); await settled(); await at.frame();
+    assert.equal(at.page.line, cageTroubleSaid(CAGE_CODE_UNREACHED, true, true));
+    at.undone([anew(one, 'balanced')]);
+    expect('a level chosen in that trouble, undone to one whose grid is kept', at.page.line, '');
+  });
+  // The same, the level it had chosen again by hand: a Detail chosen is told too.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1');
+    await at.add(one);
+    at.maker.fails = () => true;
+    setCageDetail(one, 'fine'); cageDetailChanged(one, 'balanced'); cageShown(one); await settled(); await at.frame();
+    assert.equal(at.page.line, cageTroubleSaid(CAGE_CODE_UNREACHED, true, true));
+    const asks = at.maker.owners.length;
+    setCageDetail(one, 'balanced'); cageDetailChanged(one, 'fine');
+    expect('a level chosen in that trouble, then the level it had chosen again', [at.page.line, at.maker.owners.length - asks], ['', 0]);
+  });
+  // Deleted before the helper has answered: its trouble, when it comes, is said of no Cage.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1');
+    at.maker.holding = true; await at.add(one);
+    at.remove(one);
+    at.maker.held.shift().reject(trouble(CAGE_CODE_UNREACHED)); await settled(); await at.frame();
+    expect('the trouble of a Cage deleted before the helper answered', [at.page.lines.length, at.page.line], [0, '']);
+  });
+  // Two in that trouble, one deleted: the line, true of the other, stays. And a Detail chosen for that one: the line
+  // stays while its new level's grid is on its way.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1'), two = cage('curl', 'Cage 2');
+    at.maker.fails = () => true; await at.add(one); await at.add(two);
+    at.remove(one);
+    expect('one of two in that trouble deleted', at.page.line, said);
+    at.maker.holding = true;
+    setCageDetail(two, 'fine'); cageDetailChanged(two, 'balanced'); cageShown(two); await settled();
+    expect('a Detail chosen for a Cage in that trouble, its grid on its way', [at.page.line, at.maker.held.length], [said, 1]);
+    // And while it is on its way, another Cage added: the line, which speaks of a Cage still waiting, stays; that
+    // Cage's form made, it is taken back.
+    await at.add(cage('handle', 'Cage 3'));
+    expect('a Cage added while a Cage the line speaks of waits for its new level\'s grid', at.page.line, said);
+    at.maker.held.shift().resolve(built()); await settled(); await at.frame();
+    expect('that grid made', [came(at), at.page.line], [1, CAGE_CAME]);
+  });
+  // A copy pasted of a Cage in that trouble (its record's grid is the same one, so it is in that trouble with nothing
+  // asked and nothing said), and the Cage itself deleted: the line stays, true of the copy, and the copy's form, come
+  // at the end of the wait, is said.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1'), copy = Object.assign(newCageMesh(structuredClone(one.userData.cage), material, 'white'), { name: 'Cage 2' });
+    at.maker.fails = () => true; await at.add(one);
+    const asks = at.maker.owners.length;
+    await at.add(copy);
+    assert.equal(at.maker.owners.length, asks, 'the copy asks for nothing while the wait lasts');
+    at.remove(one);
+    expect('a copy pasted of a Cage in that trouble, the Cage deleted', at.page.line, said);
+    at.maker.fails = () => false;
+    await at.ring();
+    expect('the copy\'s form come', [!!cageShown(copy), came(at), at.page.line], [true, 1, CAGE_CAME]);
+  });
+  // Dragged on before the helper has answered: its trouble, when it comes, is that of a Cage of the scene, though the
+  // grid that failed is no longer its own. It is said; and the Cage let go, its form made, it is taken back.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1');
+    at.maker.holding = true; await at.add(one);
+    const first = at.maker.held.shift();
+    at.maker.holding = false;
+    startCageDrag(one, .01);
+    one.userData.cage = { ...one.userData.cage, verts: one.userData.cage.verts.map((point, i) => i ? point : [point[0] + .05, point[1], point[2]]) };
+    cageShown(one); await settled();
+    first.reject(trouble(CAGE_CODE_UNREACHED)); await settled(); await at.frame();
+    expect('the trouble of a Cage dragged on before the helper answered', at.page.line, said);
+    endCageDrag(one); await settled(); await at.frame();
+    expect('let go, its form made', [came(at), at.page.line], [1, CAGE_CAME]);
+  });
+  assert.equal(wrong.length, 0, wrong.join('\n'));
 });
 
 test('the Cages\' grids kept on the page that no Cage shows come to 256 MiB at most, those used longest ago making way', async () => {

@@ -32,6 +32,7 @@ const { junctionBlendOf } = await load('cage-record');
 const { captureSceneObjects, restoreSceneObject, sceneHistoryKey } = await load('scene-state');
 const { createHistory } = await load('history');
 const { bakeVoxelSize } = await load('hollower');
+const { createProgressiveSDF } = await load('progressive-sdf');
 
 const material = () => new THREE.MeshMatcapMaterial();
 const cage = (name, form = 'box') => { const mesh = newCageMesh(cageForm(form), material(), 'white'); mesh.name = name; return mesh; };
@@ -63,9 +64,10 @@ function standInPage() {
 }
 
 // The Inspector's changes (main-tools.ts objectOptions.onChange and the rest it hands createOptions), run on their own,
-// as cage-record.test.mjs runs them, on `objects`, an edit a step of `history`.
+// as cage-record.test.mjs runs them, on `objects`, an edit a step of `history`. `update`: the page's update, which a
+// change runs (main.ts modifiers.update; nothing where none is given).
 const toolsSource = readFileSync(new URL('../src/main-tools.ts', import.meta.url), 'utf8');
-function inspector(objects, history) {
+function inspector(objects, history, update = () => {}) {
   const from = '  setObjectOptions(createOptions({', to = '  setPivotEditor(createPivotEditor(';
   const start = toolsSource.indexOf(from), end = toolsSource.indexOf(to, start);
   assert.ok(start >= 0 && end > start);
@@ -76,25 +78,27 @@ function inspector(objects, history) {
   let options = null;
   const scope = { objects, selected: [], history, objectOptions: null, createOptions: given => { options = given; return {}; }, isSDF, isCage, junctionBlendOf, normalizeSDF,
     SDF_OPERATIONS, THREE, CAGE_DETAIL_LEVELS, cageDetailOf, setCageDetail, cageDetailChanged, cageDetailShown, cageDetailRefusalOf, cageDetailKeys,
-    isLocator: () => false, updateSDFGuide() {}, colorSDFGuide() {}, outliner: { sync() {} }, modifiers: { update() {} }, syncPalette() {}, commitEdit: () => history?.commit(),
+    isLocator: () => false, updateSDFGuide() {}, colorSDFGuide() {}, outliner: { sync() {} }, modifiers: { update }, syncPalette() {}, commitEdit: () => history?.commit(),
     cutSDF() {}, makePanelsReady: () => false, updateModifierDisplay() {} };
   new Function(...Object.keys(scope), js)(...Object.values(scope));
   return options;
 }
 
-/** A scene of `meshes` with its history, as main.ts keeps them (an Undo puts new objects in the same list, and selects
- * again those of them that were selected, by their ids: restoreScene), and the Inspector on a stand-in page with
- * `selected`. */
-function scene(meshes) {
+/** A scene of `meshes` with its history, as main.ts keeps them (an Undo first lets the selection go, the scene still the
+ * one before it, which runs the page's update; then it puts new objects in the same list, and selects again those of
+ * them that were selected, by their ids: restoreScene), and the Inspector on a stand-in page with `selected`. `update`:
+ * the page's update, which the Inspector's changes run too (inspector). */
+function scene(meshes, update) {
   const state = { objects: [...meshes], selected: [] };
   const defaults = { activeShading: 'white', defaultWireframe: false, spawnScale: 1 };
   state.history = createHistory(() => ({ objects: captureSceneObjects(state.objects), defaults, selected: state.selected.map(mesh => mesh.uuid), points: null,
     curvePoints: null, polygonPoints: null, editingPivot: null }), saved => {
+    state.selected = []; update?.();
     state.objects.splice(0, state.objects.length, ...saved.objects.map(row => restoreSceneObject(row, material())));
     state.selected = saved.selected.map(id => state.objects.find(mesh => mesh.uuid === id)).filter(Boolean);
   }, sceneHistoryKey);
   // (main-tools.ts's own edits and Detail, the rest of what it hands the panel left out, as cage-record.test.mjs makes it.)
-  const { onStart, onChange, onEnd, cageDetail } = inspector(state.objects, state.history);
+  const { onStart, onChange, onEnd, cageDetail } = inspector(state.objects, state.history, update);
   state.panel = createOptions({ getSelected: () => state.selected, isBusy: () => false, onStart, onChange, onEnd, cageDetail });
   return state;
 }
@@ -108,7 +112,7 @@ test('the Inspector\'s Detail list waits for a Cage\'s form, then shows its leve
     const [one, two] = [cage('Cage 1'), cage('Cage 2')], at = scene([one, two]), list = page.element('#cage-detail'), hint = page.element('#cage-detail-hint');
     at.selected = [one, two];
     cageShown(one); cageShown(two); at.panel.sync();
-    assert.deepEqual([list.disabled, hint.textContent], [true, 'Waits for the Cage\'s form'], 'free while the forms are coming');
+    assert.deepEqual([list.disabled, hint.textContent], [true, 'Waits for the Cages\' forms'], 'free while the forms are coming');
     waiting.shift()(); await settled();
     cageShown(one); cageShown(two); at.panel.sync();
     assert.deepEqual([list.disabled, list.value, hint.textContent], [false, 'balanced', 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold']);
@@ -173,17 +177,18 @@ test('a Cage shown finer than it exports is told so under Detail, before it is e
 });
 
 // main.ts's put back of a level that could not be made, run on its own: taken back as if never chosen while the choice is
-// the last step, otherwise an edit of its own; said under Detail.
+// the last step, otherwise an edit of its own; said under Detail. `update`: the page's update, run after it (none given:
+// nothing).
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const { lazyCageGridMaker, cageTroubled, cageWaiting } = await load('cage-volumes');
+const { lazyCageGridMaker, cageTroubled, cageWaiting, cageAwaited } = await load('cage-volumes');
 const { cageFetchFailed, cageTeller } = await load('cage-fetch');
-function putBackOf(state, said) {
+function putBackOf(state, said, update = () => {}) {
   const from = '  const putCageDetailBack: CageDetailPutBack = (', to = '  const finest = ';
   const start = mainSource.indexOf(from), end = mainSource.indexOf(to, start);
   assert.ok(start >= 0 && end > start);
   const js = ts.transpileModule(`${mainSource.slice(start, end)}\nreturn putCageDetailBack;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const scope = { objects: state.objects, isCage, cageDetailOf, setCageDetail, cageDetailPutBackSaid, history: state.history,
-    commitEdit: () => state.history.commit(), syncActions() {}, modifiers: { update() {} }, invalidate() {},
+    commitEdit: () => state.history.commit(), syncActions() {}, modifiers: { update }, invalidate() {},
     objectOptions: { sayCageDetail: (ids, words) => said.push([ids, words]) } };
   return new Function(...Object.keys(scope), js)(...Object.values(scope));
 }
@@ -215,6 +220,98 @@ test('a level chosen in the Inspector that could not be made is put back as if n
     state.history.undo();
     assert.equal(cageDetailOf(state.objects[0]).id, 'extra-fine', 'the put back no step of its own');
   } finally { page.restore(); }
+});
+
+// The put back's words speak of every Cage the level was taken back for. A choice made for several Cages is one step,
+// and while it is the last step it is taken back whole as soon as one of them cannot be made: every Cage it was chosen
+// for goes back to the level it had. Before, the words spoke of one ("The Cage stays at Balanced." with two chosen,
+// the fifth round's verifier), and were kept for that one alone, so they went when it was no longer selected though the
+// other still was. Now they say "The Cages stay at Balanced.", or "The Cages stay at the levels they had." where those
+// differ, and are kept for all of them. One Cage put back by itself (the choice no longer the last step, the others'
+// level made) is still "The Cage".
+//
+// Seen failing before the change: "The Cage stays at Balanced." said of the first alone, in both cases with several.
+// And on wrong cures, each failing here: every Cage of the scene spoken of, or every one that was at the level chosen,
+// put back or not (one put back by itself said in the plural, of both); every Cage said to stay at the level of the
+// one that could not be made; the words in the plural kept for the first Cage alone; the plural for a list of one;
+// and the levels not all looked at (three at two levels, the first two alike, said to stay at one).
+test('a level that cannot be made, chosen for several Cages, is said of every Cage it was taken back for: "The Cages stay at …"', async () => {
+  const page = standInPage();
+  try {
+    const why = 'This cell would fold over', wrong = [], expect = (what, got, wanted) => { if (JSON.stringify(got) !== JSON.stringify(wanted)) wrong.push(`${what}: ${JSON.stringify(got)}`); };
+    // (The words as their function gives them, for one Cage, for several at one level, and at several.)
+    expect('one', cageDetailPutBackSaid('extra-fine', 'fine', `${why}.`), `Extra fine could not be made: ${why}. The Cage stays at Fine.`);
+    expect('one, in a list', cageDetailPutBackSaid('extra-fine', ['balanced'], why), `Extra fine could not be made: ${why}. The Cage stays at Balanced.`);
+    expect('two at one level', cageDetailPutBackSaid('extra-fine', ['fine', 'fine'], why), `Extra fine could not be made: ${why}. The Cages stay at Fine.`);
+    for (const levels of [['balanced', 'balanced', 'fine'], ['fine', 'balanced', 'balanced']]) {
+      expect(`three at two levels (${levels.join(', ')})`, cageDetailPutBackSaid('extra-fine', levels, why), `Extra fine could not be made: ${why}. The Cages stay at the levels they had.`);
+    }
+    // Three Cages of three forms in the scene; `refused(model)`: whether Extra fine cannot be made for that one.
+    const inScene = async (refused, body) => {
+      clearCageGrids();
+      const said = [];
+      let state;
+      setCageGridMaker({ build: (model, pixel, ask) => { if (ask?.factor === 2 && refused(model)) throw new Error(`${why}.`); return built({ factor: ask?.factor ?? 1 }); } },
+        undefined, put => putBackOf(state, said)(put));
+      state = scene([cage('Cage 1', 'box'), cage('Cage 2', 'handle'), cage('Cage 3', 'curl')]);
+      const list = page.element('#cage-detail');
+      const now = () => state.objects, look = async () => { for (const mesh of now()) cageShown(mesh); await settled(); for (const mesh of now()) cageShown(mesh); await settled(); state.panel.sync(); };
+      const choose = (cages, level) => { state.selected = cages; state.panel.sync(); list.value = level; list.onchange(); };
+      await cagesSettled(now()); await look();
+      await body({ state, said, now, look, choose, ids: () => now().map(mesh => mesh.uuid), levels: () => now().map(mesh => cageDetailOf(mesh).id) });
+    };
+    // Extra fine chosen for the first two, at Balanced both, and it cannot be made: the step is taken back, and the
+    // words speak of both, not of the third, which was not chosen.
+    await inScene(() => true, async at => {
+      at.choose(at.now().slice(0, 2), 'extra-fine');
+      assert.deepEqual(at.levels(), ['extra-fine', 'extra-fine', 'balanced']);
+      await at.look();
+      expect('two chosen at Balanced', [at.levels(), at.said], [['balanced', 'balanced', 'balanced'],
+        [[at.ids().slice(0, 2), `Extra fine could not be made: ${why}. The Cages stay at Balanced.`]]]);
+      expect('no step left', [at.state.history.canUndo, at.state.history.canRedo], [false, false]);
+    });
+    // The second at Fine first: each goes back to its own level, and the words say so.
+    await inScene(() => true, async at => {
+      at.choose([at.now()[1]], 'fine'); await at.look();
+      at.choose(at.now().slice(0, 2), 'extra-fine');
+      await at.look();
+      expect('two chosen, at Balanced and at Fine', [at.levels(), at.said], [['balanced', 'fine', 'balanced'],
+        [[at.ids().slice(0, 2), `Extra fine could not be made: ${why}. The Cages stay at the levels they had.`]]]);
+    });
+    // Extra fine can be made for the second, and another edit is made before the first's refusal comes: the first is
+    // put back by itself, an edit of its own, and the words speak of it alone.
+    await inScene(model => model.verts.length === cageForm('box').verts.length, async at => {
+      at.choose(at.now().slice(0, 2), 'extra-fine');
+      at.state.history.begin(); at.now()[2].position.x = 5; at.state.history.commit();
+      await at.look();
+      expect('one of two put back by itself', [at.levels(), at.said], [['balanced', 'extra-fine', 'balanced'],
+        [[at.ids().slice(0, 1), `Extra fine could not be made: ${why}. The Cage stays at Balanced.`]]]);
+    });
+    assert.equal(wrong.length, 0, wrong.join('\n'));
+  } finally { page.restore(); }
+});
+
+// The hint under a Detail list that waits says whose forms it waits for by how many of the Cages selected still wait:
+// "Waits for the Cage's form" for one, "Waits for the Cages' forms" for more. Before, it spoke of one Cage's form
+// however many waited (the same fault as the put back's words with several chosen).
+//
+// Seen failing before the change: the singular with two and with three waiting. And on wrong cures: the plural by the
+// Cages selected, not by those that wait (failing here: one of two waiting); and those that wait counted with the
+// hidden ones and those whose forms could not be made (failing in the tests of those: their lists wait).
+test('a waiting Detail list says whether it waits for one Cage\'s form or for several Cages\' forms', async () => {
+  clearCageGrids();
+  const waiting = [];
+  setCageGridMaker({ build: (model, pixel, ask) => new Promise(resolve => waiting.push(() => resolve(built({ factor: ask?.factor ?? 1 })))) });
+  const [one, two, three] = [cage('Cage 1', 'box'), cage('Cage 2', 'handle'), cage('Cage 3', 'curl')], all = [one, two, three];
+  const hint = cages => { for (const mesh of all) cageShown(mesh); const shown = cageDetailShown(cages, all); return shown.waits ? shown.hint : 'no wait'; };
+  const ONE = 'Waits for the Cage\'s form', SEVERAL = 'Waits for the Cages\' forms';
+  assert.deepEqual([hint([one]), hint([one, two]), hint(all)], [ONE, SEVERAL, SEVERAL]);
+  // The first one's form made: of the first two selected one waits; of all three, two.
+  waiting.shift()(); await settled();
+  assert.deepEqual([hint([one]), hint([one, two]), hint(all)], ['no wait', ONE, SEVERAL]);
+  waiting.shift()(); await settled();
+  assert.deepEqual([hint([one, two]), hint(all)], ['no wait', ONE]);
+  setCageGridMaker(undefined); clearCageGrids();
 });
 
 // Words said under Detail (a level refused, or one put back) speak of the Cages as they were then: they stay while one
@@ -398,6 +495,86 @@ test('a hidden Cage selected with one on show whose form could not be made is na
   } finally { page.restore(); }
 });
 
+// A hidden Cage's hint stays for as long as it is hidden (the lead's pick), the step of the grids made beside it. The
+// scene's own form has a hidden Cage's grid made at once (sdf.ts describes every shape), and before, the hidden words
+// showed only until then, 0.1 to 0.3 s in the page; then the hint was the grid's step alone, as for a Cage on show. And
+// a hidden Cage selected beside one on show whose grid was made was never said to be hidden. Now the hidden words come
+// first whenever a Cage selected is hidden, and the step follows where a grid is made: 'Hidden: it takes no part until
+// it is shown · Grid step 0.40 mm · Shell walls from about 1.0 mm hold'. The Inspector still asks for nothing for a
+// hidden Cage.
+//
+// Seen failing before the change: the step alone once the grid was made, and beside a Cage on show. And on wrong
+// cures, each failing here: the hidden words only until a grid is made (as before); in place of the step, not before
+// it; after the step; only where every Cage selected is hidden; the hidden Cages' grids left out of the step; and
+// the hidden ones named once the step follows, though every one selected is hidden.
+test('a hidden Cage\'s hint stays while it is hidden, with the grid\'s step beside it once a grid is made', async () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    let asked = 0;
+    setCageGridMaker({ build: (model, pixel, ask) => { asked++; return built({ factor: ask?.factor ?? 1 }); } });
+    const [a, b, c] = [cage('Cage A', 'box'), cage('Cage B', 'handle'), cage('Cage C', 'curl')];
+    a.userData.hidden = true; c.userData.hidden = true;
+    const at = scene([a, b, c]), hint = page.element('#cage-detail-hint');
+    const read = selected => { at.selected = selected; at.panel.sync(); return hint.textContent; };
+    const STEP = 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold', ONE = 'Hidden: it takes no part until it is shown', wrong = [];
+    const expect = (what, got, wanted) => { if (JSON.stringify(got) !== JSON.stringify(wanted)) wrong.push(`${what}: ${JSON.stringify(got)}`); };
+    expect('hidden, no grid made', [read([a]), asked], [ONE, 0]);
+    // Cage B, on show, has its grid made: Cage A beside it is still said to be hidden.
+    cageShown(b); await settled();
+    expect('hidden beside a Cage on show whose grid is made', read([a, b]), `Cage A is hidden: it takes no part until it is shown · ${STEP}`);
+    // The scene's form has the hidden Cages' grids made (as the display asks for them, cageShown): the words stay, the
+    // step beside them, and the Inspector has asked for nothing.
+    cageShown(a); cageShown(c); await settled();
+    const made = asked;
+    expect('hidden, its grid made', read([a]), `${ONE} · ${STEP}`);
+    expect('two hidden, their grids made', read([a, c]), `Hidden: they take no part until they are shown · ${STEP}`);
+    expect('hidden beside a Cage on show, all grids made', read([a, b]), `Cage A is hidden: it takes no part until it is shown · ${STEP}`);
+    expect('two hidden beside a Cage on show', read([a, b, c]), `Cage A and Cage C are hidden: they take no part until they are shown · ${STEP}`);
+    // Scaled twice as large, the hidden one's step is spoken of with the others'.
+    a.scale.setScalar(2); a.updateMatrixWorld();
+    expect('a hidden Cage\'s step among the steps', read([a, b]), 'Cage A is hidden: it takes no part until it is shown · Grid steps 0.40 to 0.80 mm · Shell walls from about 1.9 mm hold on all of them');
+    a.scale.setScalar(1); a.updateMatrixWorld();
+    expect('nothing asked for by the Inspector', asked - made, 0);
+    // Shown again: the hidden words go.
+    delete a.userData.hidden;
+    expect('shown again', read([a]), STEP);
+    expect('shown again, beside one still hidden', read([a, c]), `Cage C is hidden: it takes no part until it is shown · ${STEP}`);
+    assert.equal(wrong.length, 0, wrong.join('\n'));
+  } finally { page.restore(); }
+});
+
+// Several hidden Cages selected beside others are named as the page names several elsewhere (object-visibility.ts
+// namesOf: two at most, then how many more), so that the hint stays short under the list: 'Cage A and 2 more are
+// hidden: they take no part until they are shown'. Before, every one was named ('Cage A, Cage C and Cage D are
+// hidden'), and no test had more than two hidden, so that a join that only ever said 'and' passed every test.
+//
+// Seen failing before the change: every one named, with three hidden and with four. And on wrong cures, each failing
+// here: a join that only ever says 'and' ('Cage A and Cage C and Cage D'); 'and 3 more' of three, the one named counted
+// too; and two named before how many more ('Cage A, Cage C and 1 more').
+test('three or more hidden Cages selected beside others are named two at most, then how many more', async () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    // (Cage B's Junction blend leaves its form unmade, so that no grid is spoken of.)
+    setCageGridMaker({ build: (model, pixel, ask) => { if (model.blend === .3) throw new Error('This cell would fold over.'); return built({ factor: ask?.factor ?? 1 }); } });
+    const [a, b, c, d, e] = ['Cage A', 'Cage B', 'Cage C', 'Cage D', 'Cage E'].map(name => cage(name));
+    for (const mesh of [a, c, d, e]) mesh.userData.hidden = true;
+    b.userData.cage = { ...b.userData.cage, blend: .3 };
+    const at = scene([a, b, c, d, e]), hint = page.element('#cage-detail-hint');
+    cageShown(b); await settled(); await settled();
+    const read = selected => { at.selected = selected; at.panel.sync(); return hint.textContent; };
+    const THEY = 'they take no part until they are shown';
+    assert.deepEqual([read([a, b]), read([a, b, c]), read([a, b, c, d]), read([e, d, c, b, a])], ['Cage A is hidden: it takes no part until it is shown',
+      `Cage A and Cage C are hidden: ${THEY}`, `Cage A and 2 more are hidden: ${THEY}`, `Cage E and 3 more are hidden: ${THEY}`]);
+    // Every one selected hidden: none is named, however many.
+    assert.equal(read([a, c, d, e]), `Hidden: ${THEY}`);
+    // One with no name among three: named as before, the first of them with a capital.
+    a.name = '';
+    assert.deepEqual([read([a, b, c]), read([a, b, c, d]), read([c, b, a])], [`A Cage and Cage C are hidden: ${THEY}`, `A Cage and 2 more are hidden: ${THEY}`, `Cage C and a Cage are hidden: ${THEY}`]);
+  } finally { page.restore(); }
+});
+
 test('a Cage whose form could not be made keeps its Detail list free, says why, and a lower level chosen is made', async () => {
   const page = standInPage();
   try {
@@ -425,7 +602,8 @@ test('a Cage whose form could not be made keeps its Detail list free, says why, 
 // pressed); but not while a gesture is under way, when what comes is a drag's preview, for which the list waits on.
 // `wired`, if given, is told what else main.ts hands setCageGridMaker (the grid maker, and what puts a level back) and
 // what the cage helper's client is made with: the Cage's code is imported when the first grid is asked for (the lazy
-// grid maker, cage-volumes.ts), here a stand-in for its module that records the arguments of each client it makes.
+// grid maker, cage-volumes.ts), here a stand-in for its module that records the arguments of each client it makes. Its
+// `update`, if it has one, is the page's update, run as main.ts's answer runs it (none: nothing).
 //
 // Seen failing before the change (the list still waiting once the form came). And on wrong cures: the panel synced
 // for every grid, a drag's previews too; and the Inspector synced instead of the Options panel.
@@ -437,9 +615,10 @@ function toldOf(state, gesture, objectOptions, wired = {}) {
     .replace(/\bimport\(/g, 'importModule(');
   let told;
   wired.clients = [];
-  const scope = { CAGE_DETAIL_LEVELS, objects: state.objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageFetchFailed, cageTeller, cageTroubled, cageWaiting,
+  const scope = { CAGE_DETAIL_LEVELS, objects: state.objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageFetchFailed, cageTeller, cageTroubled, cageWaiting, cageAwaited,
     importModule: async specifier => ({ createCageClient: (...given) => { wired.clients.push({ specifier, given }); return { build: async (model, pixel, ask) => built({ factor: ask?.factor ?? 1 }) }; } }),
-    setCageGridMaker: (maker, onChange, back) => { told = onChange; Object.assign(wired, { maker, back }); }, putCageDetailBack() {}, report() {}, modifiers: { update() {} },
+    setCageGridMaker: (maker, onChange, back) => { told = onChange; Object.assign(wired, { maker, back }); }, putCageDetailBack() {}, report() {},
+    modifiers: { update: () => wired.update?.() },
     invalidate() {}, hasActiveGesture: gesture, objectOptions, inspector: { sync() {} } };
   wired.putBack = scope.putCageDetailBack;
   new Function(...Object.keys(scope), js)(...Object.values(scope));
@@ -510,6 +689,168 @@ test('the cage helper\'s client, made as the Cage\'s code comes, is told whether
   const all = state.objects.splice(0);
   assert.equal(wanted(), false, 'a Cage left, with none in the scene');
   state.objects.push(...all);
+});
+
+/** The page a Detail choice runs through, each part as it stands: the Inspector's list on a stand-in page and the scene
+ * with its history (scene); the page's own meshing on its copies of the scene's objects (progressive-sdf.ts), its helper
+ * a stand-in whose jobs `drawn` answers with a triangle each; and, cut out of main.ts, its answer as a grid comes
+ * (toldOf) and its put back (putBackOf). The page's update (main.ts modifiers.update) is here what reads Cages in it:
+ * the meshing's update, and after it the frames of the scene's shapes, of which one that has no mesh of its own yet, or
+ * that cuts, shows its frame, read from the Cage itself (sdf-guide.ts updateSDFGuide, sourceKey). So a change in the
+ * Inspector has the meshing look at its copies before anything looks at the Cages themselves, as on the page, unless the
+ * meshing is still busy; and a step taken back has the page look once more at the scene as it still stands (scene).
+ * Grids are made by `maker`; `said`: what the put back said. */
+function wiredPage(meshes, maker) {
+  const said = [], requests = [], page = { update() {} };
+  const state = scene(meshes, () => page.update());
+  const runner = { run: job => new Promise((resolve, reject) => requests.push({ job, resolve, reject })), cancel() {} };
+  const meshing = createProgressiveSDF({}, state.objects, () => {}, runner, () => {});
+  const framed = mesh => isCage(mesh) && (!meshing.geometry(mesh)?.getAttribute('position')?.count || normalizeSDF(mesh.userData.sdf).operation !== 'union');
+  page.update = () => { meshing.update(false); for (const mesh of state.objects) if (framed(mesh)) cageShown(mesh); };
+  const objectOptions = { sync: () => state.panel.sync(), sayCageDetail: (ids, words) => { said.push(words); state.panel.sayCageDetail(ids, words); } };
+  const putBack = putBackOf(state, { push: ([ids, words]) => objectOptions.sayCageDetail(ids, words) }, page.update);
+  setCageGridMaker(maker, toldOf(state, () => false, objectOptions, { update: page.update }), putBack);
+  /** The meshing helper answers what it was sent, until the meshing is at rest. */
+  const drawn = async () => {
+    for (let round = 0; round < 20 && (requests.length || meshing.busy); round++) {
+      for (const { job, resolve } of requests.splice(0)) resolve(job.objects.map(object => ({ id: object.id, limited: false, index: new Uint16Array([0, 1, 2]),
+        vertices: new Float32Array([0, 0, 0, 0, 0, 1, .1, 0, 0, 0, 0, 1, 0, .1, 0, 0, 0, 1]) })));
+      await settled();
+    }
+  };
+  return { state, said, update: page.update, drawn, dispose: () => meshing.dispose() };
+}
+
+// A level chosen in the Inspector is made exactly, or put back and said (cage-volumes.ts cageDetailChanged, main.ts
+// putCageDetailBack). On the page that came only in some flows. A change in the Inspector runs the page's update, whose
+// meshing looks at its copies of the scene's Cages before anything looks at the Cages themselves, and the change was
+// looked up for the object asked about: the copy, for which none was recorded. So the level was asked for as any other,
+// built at the level below with its note, the list left at the level chosen and nothing put back (the proofs verifier
+// of 22 December, in the browser: the helper's request went with no `exact`, first asked for from the meshing's update;
+// no test here handed cageShown another object than the Cage). Only where the Cage itself was looked at first (the
+// meshing still busy with an earlier form, its update waiting) was the level put back, and there the page, told of the
+// refusal before the level was put back, looked while the change still stood and asked for the level that cannot be
+// made a second time. Now a copy asks as the Cage it stands for would (cage-volumes.ts cageShown), and the page looks
+// again only once the level is put back. A level set any other way (a project opened at it, here) is still asked for
+// as any other, built at the level below and said; and so is one whose choice was let go of by a press on the Cage
+// before its grid came (startCageDrag), once the refusal comes.
+//
+// Seen failing before the change: with the page's meshing looked at first, the level asked for as any other, not
+// exactly; with the Cage itself looked at first, asked for exactly twice; and with the choice let go of, never asked
+// for exactly. And on wrong cures, each failing here: the choice found for the Cage a copy stands for, but still held to
+// the object asked about once the level is refused (nothing put back for the copy, the level asked for a second time by
+// the Cage); every level a copy asks for asked exactly (a project opened at Extra fine asked twice); the page still
+// told of the refusal before the level is put back (asked for twice, in both flows: the first half of the cure alone);
+// and the page not told at all after a refusal (a choice let go of by a press never asked for again). A fifth, the
+// refusal told as a form that came, fails cage-trouble.test.mjs; a sixth, the copy handed to what puts the level back,
+// fails cage-levels.test.mjs alone (main.ts finds the Cage by the copy's id).
+//
+// And one more ask was left, found by the browser's check (scripts/browser/cage-detail.spec.mjs: "Extra fine, exactly"
+// and then "Extra fine" once more, chosen as soon as the list allowed, with meshes drawn). Taking the choice back, the
+// page first lets its selection go, the scene still the one before, and looks at it; a Cage whose frame shows (its
+// first mesh still being made, or the Cage a cutter) is read itself there, at the level refused, its choice forgotten
+// and the refused grid let go of. So it asked for the level once more, as any settle: built at the level below for a
+// Cage no longer there, and kept, where a later choice of the level would have found it. Now the refused grid stays as
+// one still coming until the level is put back (cage-volumes.ts requested, cageShown). The kit runs the page's update
+// as a step is taken back, and reads the frames in it (scene, wiredPage).
+//
+// Seen failing before that change: "Extra fine, exactly; Extra fine" asked for, in the second and third orders below.
+// And on wrong cures, each failing here: the refused grid let go of at once, as before, with the level put back before
+// its choice is forgotten (asked for exactly twice); let go of at once, and only the object that asked kept from
+// asking meanwhile (the third order alone: the meshing's copy asked, the Cage's frame looks); let go of in the same
+// place, but before the level is put back; never let go of, or kept as a grid that could not be made for good (chosen
+// again, the level is never asked for again); let go of only where the level was put back, or only after the page has
+// looked again (a choice let go of by a press is never asked for as any other settle: the test after these).
+const HELPER_SHORT = 'the cage engine stopped part way, perhaps for want of memory';
+/** A cage helper that cannot make Extra fine: asked for exactly it refuses; otherwise it builds at Fine and says so, as
+ * the helper's own work does (cage-build.ts). Each grid comes when `answers` is called; `asks`: what was asked for. */
+function helperWithoutExtraFine() {
+  const asks = [], waiting = [];
+  const made = given => ({ ...built(given), grid: new Uint8Array(64), triangles: new Float32Array(0) });
+  const maker = { build: (model, pixel, ask) => new Promise((resolve, reject) => {
+    const factor = ask?.factor ?? 1, level = CAGE_DETAIL_LEVELS.find(known => known.factor === factor)?.label ?? String(factor);
+    asks.push(`${level}${ask?.exact ? ', exactly' : ''}`);
+    waiting.push(() => {
+      if (factor < 2) resolve(made({ factor }));
+      else if (ask.exact) reject(new Error(HELPER_SHORT));
+      else resolve(made({ factor: 4 / 3, short: `Extra fine could not be made (${HELPER_SHORT})` }));
+    });
+  }) };
+  /** The helper answers what it was asked, and what it is asked meanwhile (ten grids at most: a level asked for again
+   * and again stops there). */
+  const answers = async () => { for (let i = 0; i < 10 && waiting.length; i++) { waiting.shift()(); await settled(); await settled(); } };
+  return { maker, asks, waiting, answers };
+}
+
+// (`busy`: the meshing still at work on the Cage's first form as the level is chosen, so that its update waits and the
+// Cage's frame, read from the Cage itself, asks first. `cutter`: the Cage cuts another, so that its frame shows though
+// the meshing is at rest and has looked first.)
+for (const [first, busy, cutter] of [['the page\'s meshing', false, false], ['the Cage itself', true, false], ['the page\'s meshing, the frame of a Cage that cuts read after it', false, true]]) {
+  test(`a level chosen in the Inspector that cannot be made is put back and said, asked for once: ${first} looked at first`, async () => {
+    const page = standInPage();
+    clearCageGrids();
+    const helper = helperWithoutExtraFine(), box = cage('Cage 1'), others = cutter ? [cage('Cage 2', 'handle')] : [];
+    if (cutter) box.userData.sdf = { ...box.userData.sdf, operation: 'subtract' };
+    for (const mesh of [...others, box]) mesh.updateMatrixWorld();
+    const wired = wiredPage([...others, box], helper.maker), { state } = wired, list = page.element('#cage-detail'), note = page.element('#cage-detail-note');
+    const asked = () => helper.asks.slice(others.length + 1).join('; '), now = () => state.objects.find(mesh => mesh.uuid === box.uuid);
+    try {
+      state.selected = [box];
+      wired.update(); await helper.answers();
+      if (!busy) await wired.drawn();
+      state.panel.sync();
+      assert.deepEqual([list.disabled, list.value, helper.asks.join('; ')], [false, 'balanced', ['Balanced', ...others.map(() => 'Balanced')].join('; ')]);
+      list.value = 'extra-fine'; list.onchange();
+      assert.equal(asked(), 'Extra fine, exactly', 'how the level chosen was asked for');
+      await helper.answers(); await wired.drawn(); await helper.answers();
+      assert.equal(asked(), 'Extra fine, exactly', 'what was asked for in all');
+      assert.deepEqual([cageDetailOf(now()).id, list.value, list.disabled, cageShown(now())?.built.factor], ['balanced', 'balanced', false, 1], 'not put back');
+      const words = `Extra fine could not be made: ${HELPER_SHORT}. The Cage stays at Balanced.`;
+      assert.deepEqual([wired.said.length, wired.said[0], note.hidden, note.textContent], [1, words, false, words]);
+      assert.deepEqual([state.history.canUndo, state.history.canRedo, helper.waiting.length], [false, false, 0], 'left as an Undo step, or a Redo, or more asked for');
+      // Chosen again, it is asked for again, once and exactly, and put back again.
+      state.selected = [now()]; state.panel.sync();
+      list.value = 'extra-fine'; list.onchange();
+      await helper.answers(); await wired.drawn(); await helper.answers();
+      assert.equal(asked(), 'Extra fine, exactly; Extra fine, exactly', 'chosen again: what was asked for in all');
+      assert.deepEqual([cageDetailOf(now()).id, list.value, wired.said.length, helper.waiting.length], ['balanced', 'balanced', 2, 0], 'chosen again');
+    } finally { wired.dispose(); page.restore(); }
+  });
+}
+
+test('a level that cannot be made, set otherwise than by a choice in the Inspector, or its choice let go of, is built at the level below and said, the page\'s meshing looking first', async () => {
+  const page = standInPage();
+  try {
+    const below = `Built at Fine: Extra fine could not be made (${HELPER_SHORT}).`;
+    // A project opened with its Cage at Extra fine: no choice in the Inspector.
+    clearCageGrids();
+    let helper = helperWithoutExtraFine(), box = cage('Cage 1');
+    box.updateMatrixWorld(); setCageDetail(box, 'extra-fine');
+    let wired = wiredPage([box], helper.maker), list = page.element('#cage-detail'), note = page.element('#cage-detail-note');
+    try {
+      wired.state.selected = [box];
+      wired.update(); await helper.answers(); await wired.drawn(); await helper.answers();
+      wired.state.panel.sync();
+      assert.deepEqual([helper.asks.join('; '), cageDetailOf(wired.state.objects[0]).id, list.value, wired.said.length], ['Extra fine', 'extra-fine', 'extra-fine', 0], 'a project opened at Extra fine');
+      assert.deepEqual([note.hidden, note.textContent, cageShown(wired.state.objects[0])?.built.factor], [false, below, 4 / 3], 'a project opened at Extra fine');
+    } finally { wired.dispose(); }
+
+    // Extra fine chosen, and before its grid comes the Cage is pressed and let go without a move, which lets go of the
+    // choice (startCageDrag): the refusal puts nothing back, and the page looks again, the level asked for as any other.
+    clearCageGrids();
+    helper = helperWithoutExtraFine(); box = cage('Cage 1'); box.updateMatrixWorld();
+    wired = wiredPage([box], helper.maker);
+    try {
+      wired.state.selected = [box];
+      wired.update(); await helper.answers(); await wired.drawn(); wired.state.panel.sync();
+      list.value = 'extra-fine'; list.onchange();
+      startCageDrag(box, .01); endCageDrag(box);
+      await helper.answers(); await wired.drawn(); await helper.answers();
+      assert.deepEqual([helper.asks.join('; '), cageDetailOf(wired.state.objects[0]).id, list.value, wired.said.length],
+        ['Balanced; Extra fine, exactly; Extra fine', 'extra-fine', 'extra-fine', 0], 'a choice let go of by a press');
+      assert.deepEqual([note.hidden, note.textContent, cageShown(wired.state.objects[0])?.built.factor, helper.waiting.length], [false, below, 4 / 3, 0], 'a choice let go of by a press');
+    } finally { wired.dispose(); }
+  } finally { page.restore(); }
 });
 
 test('Bake SDF holds a Cage\'s grid step at its scale, and lowers the bake for it by name where the form is too large', async () => {
