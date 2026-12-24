@@ -373,6 +373,46 @@ test('a worker for whose module the browser had no room is not taken for a brows
   });
 });
 
+// Each new worker is sent a copy of the module's bytes (begin, in src/sdf-worker-queue.ts). The copy was made after the
+// worker, outside any try: where the browser had no room for it, the first job failed in the browser's words, and the
+// worker stayed, never started and never ready, with every later job waiting behind it for ever. (Older than the change
+// above, which leans on it more: while memory is short the queue now starts a worker for every job, where it had gone
+// to the page's own thread after the first.) Now the copy is made first, and without room for it no worker is started:
+// the jobs that wait fail as out of memory, and the next job starts a worker. That is no browser without workers
+// either. A copy that fails otherwise is a start that failed, like any other: the page does the work itself.
+// (The module's bytes are a stand-in whose copy fails once, with what is said of each case.)
+// (Wrong cures run against this in a scratch copy, each failing it: the copy's failure taken for a browser without
+// workers whatever it was, which fails the copy without room; never taken for one, which fails the two other copies;
+// and told by its words, not by the rule, which fails the browser's words in another kind of failure.)
+test('without room for the copy of the module that a new worker is sent, the job fails as out of memory and the next job starts a worker: no job waits for ever', async () => {
+  const { createSDFWorkerQueue } = await load('sdf-worker-queue'), { outOfMemory } = await load('worker-stop'), seen = {};
+  for (const [name, refusal] of [['no room for the copy', () => new RangeError('Array buffer allocation failed')],
+    ['the browser\'s words in another kind of failure', () => new Error('Array buffer allocation failed')],
+    ['a copy that fails otherwise', () => new TypeError('Cannot perform %TypedArray%.prototype.slice on a detached ArrayBuffer')]]) {
+    let created = 0, alive = 0, built = 0, refuse = 1;
+    class Worker {
+      constructor() { created++; alive++; }
+      postMessage(message) { queueMicrotask(() => { if (!this.gone) this.onmessage({ data: message.type === 'init' ? { type: 'ready' } : { type: 'result', id: message.id, buffers: [] } }); }); }
+      terminate() { if (!this.gone) alive--; this.gone = true; }
+    }
+    const bytes = Uint8Array.from(minimalWasm);
+    bytes.slice = function (...given) { if (refuse-- > 0) throw refusal(); return Uint8Array.prototype.slice.apply(this, given); };
+    const { runner, warnings } = await clientHarness(false, { createSDFWorkerQueue: (_bytes, _factory, done) => createSDFWorkerQueue(bytes, () => new Worker(), done), executeSDFJob: () => { built++; return []; } });
+    // (A job with no answer in a quarter of a second waits for ever.)
+    const answer = promise => Promise.race([promise.then(() => 'done', failure => `${failure.message} [out of memory: ${outOfMemory(failure)}]`), new Promise(resolve => setTimeout(() => resolve('no answer'), 250))]);
+    try {
+      // (Each under a key of its own: a job that waited behind the first would not be answered by being asked again.)
+      const first = await answer(runner.run(job(false), 'first')), second = await answer(runner.run(job(false), 'second')), third = await answer(runner.run(job(false), 'third'));
+      seen[name] = { first, second, third, 'workers started': created, 'left alive': alive, 'jobs done on the page': built, 'said to be without workers': warnings.length };
+    } finally { runner.dispose(); }
+  }
+  const onThePage = { first: 'done', second: 'done', third: 'done', 'workers started': 0, 'left alive': 0, 'jobs done on the page': 3, 'said to be without workers': 1 };
+  assert.deepEqual(seen, {
+    'no room for the copy': { first: 'Array buffer allocation failed [out of memory: true]', second: 'done', third: 'done', 'workers started': 1, 'left alive': 1, 'jobs done on the page': 0, 'said to be without workers': 0 },
+    'the browser\'s words in another kind of failure': onThePage, 'a copy that fails otherwise': onThePage,
+  });
+});
+
 test('a mesh job asking for another helper count replaces the helpers before it runs; the same count keeps them', async () => {
   const original = globalThis.self, messages = [];
   const scope = { onmessage: null, postMessage: message => messages.push(message) };

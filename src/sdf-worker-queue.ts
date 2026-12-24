@@ -1,7 +1,7 @@
 import type { SDFBuffer } from './sdf-buffers';
 import type { SDFJob, SDFRunner } from './sdf-job';
 import { createSourceSender } from './kept-sources';
-import { workerFailure } from './worker-stop';
+import { noRoom, workerFailure } from './worker-stop';
 
 // (`memory`: the worker's word that memory ran out, beside its own words for the failure: worker-stop.ts.)
 type Response = { type: 'ready' } | { type: 'result'; id: number; buffers: SDFBuffer[] } | { type: 'error'; id: number | null; error: string; memory?: boolean }
@@ -49,8 +49,14 @@ export function createSDFWorkerQueue(bytes: Uint8Array, factory: () => WorkerLik
   function begin() {
     if (disposed || worker) return;
     {
+      // The copy of the module that the worker is sent, made before the worker: without room for it in the browser no
+      // worker is started, the jobs that wait fail as out of memory (the browser's own failure: worker-stop.ts), and
+      // the next job tries again. That is no browser without workers either. (Made after the worker and outside any
+      // try, its failure left a worker never started, and every later job waiting behind it.)
+      let source: ArrayBuffer;
+      try { source = bytes.slice().buffer; } catch (error) { failed(error instanceof Error ? error : new Error(String(error)), !noRoom(error)); return; }
       try { worker = factory(); } catch (error) { failed(error instanceof Error ? error : new Error(String(error))); return; }
-      const current = epoch, source = bytes.slice().buffer;
+      const current = epoch;
       worker.onmessage = event => {
         if (current !== epoch) return;
         const response = event.data as Response | null;
