@@ -469,6 +469,37 @@ test('without room for the copy of the module that a new worker is sent, the job
   });
 });
 
+// In a browser without workers the page does the mesher's work itself, and makes its own copy of the module with the
+// first job (src/sdf-worker-client.ts). Where the browser had no room for that copy, the failure was kept in the
+// copy's place, and every later job failed with it until the page was loaded again, though room had come back. Now
+// the page forgets a copy it could not make, as it does the volume kernel's, and the next job tries again. A copy it
+// made is kept as before, also across a job that fails in its own words.
+// (Reached where the mesher's worker cannot start, for a reason other than memory or with nothing said of memory,
+// while the browser has no room for the page's copy either.)
+// (Wrong cures run against this in a scratch copy, each failing it: a fresh copy made for every job, and the copy
+// forgotten after any failed job, which fail the count of copies asked for; and the failure swallowed where the copy
+// is forgotten, which fails the jobs without room.)
+test('the page forgets a copy of the module that it could not make, and the next job tries again; a copy it made is kept', async () => {
+  const { outOfMemory } = await load('worker-stop'), NO_ROOM = 'WebAssembly.instantiate(): Out of memory: Cannot allocate Wasm memory for new instance';
+  const instantiate = WebAssembly.instantiate, room = { none: false };
+  let asked = 0, fails = null;
+  WebAssembly.instantiate = function (...given) { asked++; return room.none ? Promise.reject(new RangeError(NO_ROOM)) : instantiate.apply(this, given); };
+  // (No worker can be started: every job is the page's own.)
+  const { runner, warnings } = await clientHarness(true, { executeSDFJob: () => { if (fails) { const failure = fails; fails = null; throw failure; } return []; } });
+  const answer = promise => promise.then(() => 'done', failure => `${failure.message} [out of memory: ${outOfMemory(failure)}]`);
+  try {
+    room.none = true;
+    const first = await answer(runner.run(job(false), 'shape')), still = await answer(runner.run(job(false), 'shape'));
+    room.none = false;
+    const second = await answer(runner.run(job(false), 'shape'));
+    fails = new Error('Lower SDF detail');
+    const third = await answer(runner.run(job(false), 'shape')), fourth = await answer(runner.run(job(false), 'shape'));
+    assert.deepEqual({ 'no room': first, 'still none': still, 'with room again': second, 'a job that fails in its own words': third, 'the job after it': fourth, 'copies asked for': asked, 'said to be without workers': warnings.length },
+      { 'no room': `${NO_ROOM} [out of memory: true]`, 'still none': `${NO_ROOM} [out of memory: true]`, 'with room again': 'done', 'a job that fails in its own words': 'Lower SDF detail [out of memory: false]', 'the job after it': 'done',
+        'copies asked for': 3, 'said to be without workers': 1 });
+  } finally { WebAssembly.instantiate = instantiate; runner.dispose(); }
+});
+
 test('a mesh job asking for another helper count replaces the helpers before it runs; the same count keeps them', async () => {
   const original = globalThis.self, messages = [];
   const scope = { onmessage: null, postMessage: message => messages.push(message) };
