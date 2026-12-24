@@ -229,9 +229,11 @@ test('offline, a Cage says so and tries again, and when the network comes back i
 
 // A Cage in the helper's trouble deleted, or its addition undone, leaves its wait behind it: at the wait's end, or as the
 // network comes back, the page is drawn once, and the footer said "The cage helper made its form after all, and it takes
-// part." with no Cage on the page (the helper verifier of 22 December). Its words now stay, as they did before the Cage
-// tried again by itself (held in Node by scripts/cage-trouble.test.mjs).
-test('a Cage in the helper\'s trouble deleted, or its addition undone, is never said to have come', async ({ page }) => {
+// part." with no Cage on the page (the helper verifier of 22 December). It is never said to have come; and its trouble
+// line, which stayed in the footer until the page's next message, now goes with it, and comes back with it where an
+// Undo brings it back still in that trouble (held in Node by scripts/cage-trouble.test.mjs). (This test held the line
+// staying after the deletion, three times: those now hold the empty footer.)
+test('a Cage in the helper\'s trouble deleted, or its addition undone, is never said to have come, and its trouble line goes with it', async ({ page }) => {
   test.setTimeout(120_000);
   let asked = 0;
   await page.route('**/assets/cage-client-*.js', route => { asked++; return route.abort('connectionrefused'); });
@@ -243,10 +245,11 @@ test('a Cage in the helper\'s trouble deleted, or its addition undone, is never 
   await expect(page.locator('#status')).toHaveText(trouble);
   await key(page, 'Delete');
   await expect(cages(page)).toHaveCount(0);
+  await expect(page.locator('#status'), 'its trouble line gone with it').toHaveText('');
   // Past the end of the wait under way as it was deleted (a second, or two once it had tried again). (Any word said later
   // is still read below, with every other line said.)
   await page.waitForTimeout(Math.max(0, added + 4_500 - Date.now()));
-  await expect(page.locator('#status')).toHaveText(trouble);
+  await expect(page.locator('#status')).toHaveText('');
   // Brought back by Undo, it tries again at once, and is in trouble again; its addition then undone, the network comes
   // back during its next wait.
   const before = { asked, lines: (await said()).length };
@@ -256,8 +259,45 @@ test('a Cage in the helper\'s trouble deleted, or its addition undone, is never 
   await expect(cages(page)).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.waitForTimeout(1_000);
-  await expect(page.locator('#status')).toHaveText(trouble);
+  await expect(page.locator('#status')).toHaveText('');
   expect((await said()).filter(line => /made its form after all/.test(line)), 'said to have come').toEqual([]);
+});
+
+// The same Cage deleted while its retry is on its way: the Cage's code, refused once, is asked for again at the end of
+// the first wait and held back here until the Cage has been deleted. The request of a deleted Cage is not called off, so
+// its form is made all the same once the code comes, and the footer said "The cage helper made its form after all, and
+// it takes part." with no such Cage in the scene (the helper's second verifier, 22 December). Now nothing is said: the
+// trouble line has gone with the Cage, and the form that comes is no Cage's of the scene. (Each grid the cage helper
+// sends the page is counted, so that the test knows when that form has come.)
+test('a Cage in the helper\'s trouble deleted while its retry is on its way is not said to have come as that form arrives', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(() => {
+    const Made = window.Worker;
+    window.esperCageGrids = 0;
+    window.Worker = class extends Made {
+      constructor(url, options) {
+        super(url, options);
+        this.addEventListener('message', ({ data }) => { if (data?.type === 'built' && data.built?.grid) window.esperCageGrids++; });
+      }
+    };
+  });
+  let asked = 0, release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/assets/cage-client-*.js', async route => { if (asked++ === 0) return route.abort('connectionrefused'); await held; return route.continue(); });
+  await start(page);
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  const said = await lines(page), trouble = 'Cage · The Cage\'s code could not be fetched just now, so it takes no part until it tries again.';
+  await clickControl(page, '[data-add-cage="box"]');
+  await expect(page.locator('#status')).toHaveText(trouble);
+  await expect.poll(() => asked, { timeout: 15_000, message: 'its retry on its way' }).toBe(2);
+  await key(page, 'Delete');
+  await expect(cages(page)).toHaveCount(0);
+  await expect.soft(page.locator('#status'), 'its trouble line gone with it').toHaveText('');
+  release();
+  await expect.poll(() => page.evaluate(() => window.esperCageGrids), { timeout: 120_000, message: 'the deleted Cage\'s form made' }).toBe(1);
+  await idle(page);
+  expect((await said()).filter(line => /made its form after all/.test(line)), 'said to have come').toEqual([]);
+  await expect(page.locator('#status')).toHaveText('');
 });
 
 test('Esper as one file carries Cages, with the SIMD build of the engine alone, and fetches nothing for them', async ({ page }) => {
