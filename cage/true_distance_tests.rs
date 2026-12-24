@@ -803,19 +803,43 @@ fn the_pass_is_true_beyond_the_band_on_the_lab_files_and_random_poses() {
 
 // The deepest value the pass keeps inside at a corner of a cell the surface
 // crosses, as a Shell wall must be thicker than it to hold there: at most a
-// cell's diagonal on a smooth block, over it where two bars cross; and the
-// deepest inside among the nodes with a node of the other sign among their 26
-// neighbours (as `keeps_the_surface` reckons the corners kept).
+// cell's diagonal on a smooth block, and where two bars cross, since the join
+// reads its fillet from both their skins; and the deepest inside among the
+// nodes with a node of the other sign among their 26 neighbours (as
+// `keeps_the_surface` reckons the corners kept). The engine's first join read
+// deeper than the diagonal beside a crossing: with that fault put back by
+// hand, half as deep again about the crossing, the pass must still say so.
 #[test]
 fn the_pass_reports_the_deepest_value_it_keeps_beside_the_surface() {
-    for (case, crossing) in [
+    for (case, too_deep) in [
         (plain("Block".into(), &block(2), 0.).unwrap(), false),
         (
             plain("Crossing bars".into(), &crossing_bars(), 0.24).unwrap(),
+            false,
+        ),
+        (
+            plain("Crossing bars, too deep".into(), &crossing_bars(), 0.24).unwrap(),
             true,
         ),
     ] {
-        let grid = case.surface.grid();
+        let right = case.surface.grid();
+        let deeper: Vec<f32> = (right.distances.iter().enumerate())
+            .map(|(i, &d)| {
+                let [nx, ny, _] = right.dimensions;
+                let at = [i % nx, i / nx % ny, i / (nx * ny)];
+                let near =
+                    (0..3).all(|a| (right.origin[a] + at[a] as f32 * right.spacing).abs() < 0.6);
+                if too_deep && near && d < 0. {
+                    1.5 * d
+                } else {
+                    d
+                }
+            })
+            .collect();
+        let grid = SdfGrid {
+            distances: &deeper,
+            ..case.surface.grid()
+        };
         let [nx, ny, nz] = grid.dimensions;
         let mut deepest = 0f32;
         for z in 0..nz {
@@ -843,7 +867,7 @@ fn the_pass_reports_the_deepest_value_it_keeps_beside_the_surface() {
         assert_eq!(pass.kept, deepest, "{}", case.name);
         assert_eq!(
             pass.kept > diagonal,
-            crossing,
+            too_deep,
             "{}: {} against {diagonal}",
             case.name,
             pass.kept
@@ -887,26 +911,43 @@ fn the_pass_counts_the_values_in_the_band_it_reads_itself() {
     }
 }
 
-// Two bars crossing like a plus sign, at the lab's blend: beside the crossing,
-// inside, the engine reads up to about two steps too deep, so a Shell wall
-// came out a third thinner there. Of the 1,679 nodes 2.5 to 3.5 steps deep
-// that it reads over half a step too deep (by 1.11 steps at the median), the
-// pass reads 0.07 step off at the median and 0.96 at the worst, 1,358 of them
-// within 0.15 step. Seen failing on stage 1's pass, which kept the engine's
-// values within 4 steps and started from them (0.53 at the median, 1.45 at
-// the worst, 298 within 0.15 step), and on two wrong cures: a second round of
-// its sweeps (the same, 0.53 and 1.45), and the pass keeping the engine's
-// values one ring of nodes further out than the corners of the crossed cells
-// (1.75 at the worst). The count within 0.15 step is held as well as the
-// worst, which has little to spare: keeping the engine's values wherever they
-// lie within a whole step of the pass's reading, not half a step, still reads
-// 0.12 step off at the median, and fails on both, 1.33 at the worst and only
-// 935 within 0.15 step; within three quarters of a step, 0.09 at the median,
-// 1.24 at the worst and 1,140 within 0.15 step.
+// Two bars crossing like a plus sign, at the lab's blend. The engine's first join read the
+// clay beside such a crossing up to about two steps too deep, so a Shell wall came out a third
+// thinner there. The join is made another way now and reads those nodes right, so that fault is
+// put back by hand here, for the pass must not lean on the engine for its depths. Of the 3,825
+// nodes 2.5 to 3.5 steps deep that then read over half a step too deep (by 1.09 steps at the
+// median), the pass reads 0.02 step off at the median and 0.97 at the worst, 3,565 of them within
+// 0.15 step. Seen failing, on the worst and on the count within 0.15 step alike, on three wrong
+// passes: one that keeps the engine's values wherever they lie within a whole step of the pass's
+// own reading, not half a step (1.23 at the worst, 2,442 within 0.15 step), within three quarters
+// of a step (1.19 and 2,951), and one that keeps every value within 4 steps (1.33 and 2,316).
 #[test]
 fn beside_a_crossing_of_the_cages_own_parts_the_pass_reads_the_true_depth() {
     let case = plain("Crossing bars".into(), &crossing_bars(), 0.24).unwrap();
-    let grid = case.surface.grid();
+    let right = case.surface.grid();
+    // The old join's fault: from two steps deep, 0.6 to 2 steps too deep, by turns.
+    let deeper: Vec<f32> = (right.distances.iter().enumerate())
+        .map(|(i, &d)| {
+            let [nx, ny, _] = right.dimensions;
+            let at = [i % nx, i / nx % ny, i / (nx * ny)].map(|v| v as f32);
+            let near = (0..3).all(|a| {
+                let p = right.origin[a] + at[a] * right.spacing;
+                p.abs() < 0.6
+            });
+            let depth = -d / right.spacing;
+            let turns = at.map(|v| (0.7 * v).sin()).iter().sum::<f32>() / 3.;
+            let fault = (depth - 2.).clamp(0., 1.) * (1.3 + 0.7 * turns);
+            if near {
+                d - fault * right.spacing
+            } else {
+                d
+            }
+        })
+        .collect();
+    let grid = SdfGrid {
+        distances: &deeper,
+        ..case.surface.grid()
+    };
     let truer = grid.true_distances();
     // The engine's own surface: its mesh, whose corners lie on it.
     let mesh = case.surface.mesh();
@@ -969,7 +1010,7 @@ fn beside_a_crossing_of_the_cages_own_parts_the_pass_reads_the_true_depth() {
         median(&pass)
     );
     assert!(median(&pass).abs() <= 0.15, "{summary}");
-    assert!(within >= 1_200, "{summary}");
+    assert!(within >= 3_300, "{summary}");
     assert!(worst <= 1., "{summary}");
 }
 

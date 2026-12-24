@@ -92,6 +92,7 @@ impl Sheet {
             ends: [lo, hi].map(|p| p.map(|v| v as f32)),
             facing: dot(na, nb) as f32,
             inward: inward.map(|v| v as f32),
+            triangles: [0; 2],
         })
     }
 }
@@ -176,10 +177,13 @@ pub(crate) struct Seam {
     pub ends: [V; 2],
     pub inward: V,
     pub facing: f32,
+    /// The two triangles that cross here, by their rows in the samples, the lower first.
+    pub triangles: [u32; 2],
 }
 pub(crate) type Seams = BTreeMap<(usize, usize), Vec<Seam>>;
 struct Owner {
     triangles: Vec<Sheet>,
+    rows: Vec<u32>,
     bounds: [V; 2],
     blocks: Vec<([V; 2], usize)>,
 }
@@ -194,17 +198,19 @@ fn extend(a: &mut [V; 2], b: [V; 2]) {
 }
 const BLOCK: usize = 8;
 type Owners = BTreeMap<usize, Owner>;
-fn build_owners<'a>(rows: impl Iterator<Item = &'a [f32; 10]>) -> Owners {
+fn build_owners<'a>(rows: impl Iterator<Item = (usize, &'a [f32; 10])>) -> Owners {
     let mut owners = Owners::new();
-    for row in rows {
+    for (index, row) in rows {
         let s = Sheet::new(row);
         let group = owners.entry(row[0] as usize).or_insert_with(|| Owner {
             triangles: Vec::new(),
+            rows: Vec::new(),
             bounds: s.bounds,
             blocks: Vec::new(),
         });
         extend(&mut group.bounds, s.bounds);
         group.triangles.push(s);
+        group.rows.push(index as u32);
     }
     // Packed dyadic charts keep nearby triangles together. Blocks also
     // work for arbitrary native triangle order with the same exact result.
@@ -240,9 +246,26 @@ impl Crossings {
                 if !meets(lb, rb) {
                     continue;
                 }
-                for p in &left.triangles[i..(i + BLOCK).min(left.triangles.len())] {
-                    for q in &right.triangles[j..(j + BLOCK).min(right.triangles.len())] {
-                        if let Some(segment) = p.crossing(q) {
+                let run = |owner: &'_ Owner, start: usize| {
+                    start..(start + BLOCK).min(owner.triangles.len())
+                };
+                for (p, &row) in left.triangles[run(left, i)]
+                    .iter()
+                    .zip(&left.rows[run(left, i)])
+                {
+                    for (q, &other) in right.triangles[run(right, j)]
+                        .iter()
+                        .zip(&right.rows[run(right, j)])
+                    {
+                        // Always asked of the lower row, so that the crossing is the same to the
+                        // bit whatever the owners are called.
+                        let found = if row < other {
+                            p.crossing(q)
+                        } else {
+                            q.crossing(p)
+                        };
+                        if let Some(mut segment) = found {
+                            segment.triangles = [row.min(other), row.max(other)];
                             let mut shared = p.p.iter().filter(|v| q.p.contains(v));
                             if let (Some(u), Some(v)) = (shared.next(), shared.next()) {
                                 let mut edge = [*u, *v].map(|p| {
@@ -284,13 +307,15 @@ impl EditContacts {
                 // A moved sheet can start or end an intersection with any other
                 // owner. Retain only pair tests whose two inputs are unchanged.
                 self.owners.extend(build_owners(
-                    rows.iter().filter(|r| dirty.contains(&(r[0] as usize))),
+                    rows.iter()
+                        .enumerate()
+                        .filter(|(_, r)| dirty.contains(&(r[0] as usize))),
                 ));
                 self.crossings
                     .retain(|(a, b), _| !dirty.contains(a) && !dirty.contains(b));
             }
         } else {
-            self.owners = build_owners(rows.iter());
+            self.owners = build_owners(rows.iter().enumerate());
             self.crossings.clear();
         }
         self.samples.clear();
@@ -303,7 +328,7 @@ impl EditContacts {
 
 pub(crate) fn find(data: &[f32], pairs: Option<&[f32]>) -> Seams {
     find_owners(
-        &build_owners(data.as_chunks::<10>().0.iter()),
+        &build_owners(data.as_chunks::<10>().0.iter().enumerate()),
         pairs,
         &mut BTreeMap::new(),
     )

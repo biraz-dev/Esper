@@ -145,39 +145,10 @@ impl Curves {
             })
             .collect()
     }
-    pub fn widths(&self, bindings: &[Binding], default: f32) -> BTreeMap<Pair, PairWidth> {
-        let mut result: BTreeMap<Pair, Vec<([V; 2], f32)>> = BTreeMap::new();
-        for s in &self.segments {
-            let w = self.rules[s.group].map_or(default, |r| bindings[r].width);
-            result.entry(s.pair).or_default().push((s.ends, w));
-        }
-        result
-            .into_iter()
-            .map(|(pair, arcs)| {
-                let max = arcs.iter().fold(0f32, |a, r| a.max(r.1));
-                let mixed = arcs.iter().any(|r| r.1 != max);
-                (
-                    pair,
-                    PairWidth {
-                        max,
-                        arcs: if mixed { arcs } else { Vec::new() },
-                    },
-                )
-            })
-            .collect()
-    }
-}
-pub(crate) struct PairWidth {
-    pub max: f32,
-    arcs: Vec<([V; 2], f32)>,
-}
-impl PairWidth {
-    pub fn at(&self, p: V) -> f32 {
-        self.arcs
-            .iter()
-            .map(|&(e, w)| (distance2(p, e), w))
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map_or(self.max, |p| p.1)
+    /// The width of each crossing, in the order the seams list them.
+    pub fn each(&self, bindings: &[Binding], default: f32) -> Vec<f32> {
+        let of = |s: &Segment| self.rules[s.group].map_or(default, |r| bindings[r].width);
+        self.segments.iter().map(of).collect()
     }
 }
 
@@ -257,6 +228,7 @@ mod tests {
             ends: [[x, y, 0.], [x + 1., y, 0.]],
             inward: [0., 0., 1.],
             facing: 0.,
+            triangles: [0; 2],
         }
     }
     fn binding(pair: [usize; 2], p: V) -> Binding {
@@ -277,11 +249,10 @@ mod tests {
         ]);
         let bind = [binding([1, 0], [0.4, 0., 0.])];
         let curves = Curves::new(&seams, &bind);
-        let widths = curves.widths(&bind, 0.2);
         assert_eq!(curves.rules.len(), 2);
-        assert_eq!(widths[&(0, 1)].at([0.6, 0.2, 0.]), 0.6);
-        assert_eq!(widths[&(1, 3)].at([1.5, 0.2, 0.]), 0.6);
-        assert_eq!(widths[&(0, 1)].at([0.6, 3.8, 0.]), 0.2);
+        // In the seams' order: the curve through (0, 1) and (1, 3), and between them the second
+        // seam of (0, 1), which is another curve.
+        assert_eq!(curves.each(&bind, 0.2), [0.6, 0.2, 0.6]);
     }
     #[test]
     fn a_departed_strand_cannot_donate_its_width_to_an_unrelated_contact() {

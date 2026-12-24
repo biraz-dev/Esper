@@ -168,40 +168,6 @@ impl Triangle {
             dot(sub(p, self.p[0]), self.n).powi(2)
         }
     }
-    // A sample beyond a sharp edge has a unique nearest point, although two
-    // incident triangle planes can tie. Its distance gradient follows the
-    // displacement from that point and varies continuously around the edge.
-    fn distance_and_normal(&self, p: V, outside: bool) -> (f32, V) {
-        let height = dot(sub(p, self.p[0]), self.n);
-        let mut offset = self.n.map(|n| n * height);
-        let mut best = f32::MAX;
-        for k in 0..3 {
-            let d = sub(p, self.p[k]);
-            if dot(d, self.inward[k]) < 0. {
-                let u = (dot(d, self.edge[k]) * self.inv_len[k]).clamp(0., 1.);
-                let candidate = add(d, self.edge[k], -u);
-                let d2 = sq(candidate);
-                if d2 < best {
-                    best = d2;
-                    offset = candidate;
-                }
-            }
-        }
-        let distance = if best == f32::MAX {
-            height.abs()
-        } else {
-            best.sqrt()
-        };
-        if distance * distance * self.inv_len[0] <= f32::EPSILON * f32::EPSILON {
-            return (distance, self.n);
-        }
-        let sign = if !outside && dot(offset, self.n) < 0. {
-            -1.
-        } else {
-            1.
-        };
-        (distance, offset.map(|u| u * (sign / distance)))
-    }
     fn extent(&self) -> [V; 2] {
         [
             std::array::from_fn(|i| self.p[0][i].min(self.p[1][i]).min(self.p[2][i])),
@@ -286,46 +252,6 @@ pub struct Volume {
     pub(super) guide: Vec<u32>,
 }
 impl Volume {
-    // The field-normal stencil can straddle an unrelated sheet just before
-    // it joins two caps. Their two signed depths alone cannot describe it.
-    fn signed_pair_weight(
-        &self,
-        pos: [usize; 3],
-        point: V,
-        component: usize,
-        pair_distance: f32,
-        tris: &[Triangle],
-        guides: &[super::GuideTriangle],
-    ) -> f32 {
-        let i = self.idx(pos[0], pos[1], pos[2]);
-        let radius = 2. * self.h;
-        let limit = (pair_distance + radius).powi(2);
-        let mut nearest = limit;
-        let mut inspect = |j: usize| {
-            let guide = (self.guide[j] & 0x00ff_ffff) as usize;
-            if guide != 0 && guides[guide - 1].component != component {
-                nearest = nearest.min(tris[guide - 1].distance2(point));
-            }
-        };
-        inspect(i);
-        for (axis, stride) in [1, self.dims[0], self.dims[0] * self.dims[1]]
-            .into_iter()
-            .enumerate()
-        {
-            if pos[axis] > 0 {
-                inspect(i - stride);
-            }
-            if pos[axis] + 1 < self.dims[axis] {
-                inspect(i + stride);
-            }
-        }
-        if nearest == limit {
-            return 1.;
-        }
-        let t = ((nearest.sqrt() - pair_distance) / radius).clamp(0., 1.);
-        t * t * (3. - 2. * t)
-    }
-
     fn new(origin: V, h: f32, dims: [usize; 3]) -> Self {
         Self {
             origin,
@@ -964,12 +890,8 @@ thread_local! {
     static EDIT_SEEDS: std::cell::RefCell<SeedCache> = Default::default();
 }
 
-#[path = "contact_patch.rs"]
-mod contact_patch;
-#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-#[path = "contact_row.rs"]
-mod contact_row;
-use contact_patch::{ContactPatch, CONTACT_PATCHES};
+#[path = "fillet.rs"]
+mod fillet;
 fn bounds(tris: impl Iterator<Item = Triangle>) -> [V; 2] {
     let mut ext = [[FAR; 3], [-FAR; 3]];
     for t in tris {
@@ -981,118 +903,6 @@ fn bounds(tris: impl Iterator<Item = Triangle>) -> [V; 2] {
     }
     ext
 }
-// Subdivision children are adjacent in the input. Group them into dyadic
-// bounds so exact nearest-facet ties can be resolved in a stable order.
-struct FacetBlock {
-    bounds: [V; 2],
-    start: usize,
-    end: usize,
-}
-struct OwnerFacets {
-    ids: Vec<usize>,
-    blocks: Vec<FacetBlock>,
-    groups: Vec<[V; 2]>,
-}
-impl OwnerFacets {
-    fn new(tris: &[Triangle], owner: usize) -> Self {
-        let ids: Vec<_> = tris
-            .iter()
-            .enumerate()
-            .filter_map(|(i, t)| (t.owner == owner).then_some(i))
-            .collect();
-        let blocks: Vec<_> = ids
-            .chunks(8)
-            .enumerate()
-            .map(|(j, ids)| FacetBlock {
-                bounds: bounds(ids.iter().map(|&i| tris[i])),
-                start: 8 * j,
-                end: 8 * j + ids.len(),
-            })
-            .collect();
-        // A group encloses its existing facet blocks. Reject it only when
-        // all those blocks would also fail their original distance bound.
-        let groups = blocks
-            .chunks(8)
-            .map(|group| {
-                let mut bounds = group[0].bounds;
-                for block in &group[1..] {
-                    #[allow(clippy::needless_range_loop)]
-                    for a in 0..3 {
-                        bounds[0][a] = bounds[0][a].min(block.bounds[0][a]);
-                        bounds[1][a] = bounds[1][a].max(block.bounds[1][a]);
-                    }
-                }
-                bounds
-            })
-            .collect();
-        Self {
-            ids,
-            blocks,
-            groups,
-        }
-    }
-    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
-    fn closest(&self, tris: &[Triangle], p: V, limit: f32) -> usize {
-        let mut best = limit * limit;
-        let mut index = usize::MAX;
-        let bound = |[lo, hi]: [V; 2]| {
-            let delta: V = std::array::from_fn(|a| (lo[a] - p[a]).max(p[a] - hi[a]).max(0.));
-            sq(delta)
-        };
-        for (&group, blocks) in self.groups.iter().zip(self.blocks.chunks(8)) {
-            if bound(group) > best {
-                continue;
-            }
-            for block in blocks {
-                if bound(block.bounds) > best {
-                    continue;
-                }
-                for &i in &self.ids[block.start..block.end] {
-                    let distance = tris[i].distance2(p);
-                    if distance < best || (distance == best && i < index) {
-                        best = distance;
-                        index = i;
-                    }
-                }
-            }
-        }
-        index
-    }
-}
-
-// A fillet can round the reentrant corner of two skins while their common
-// exterior roof stays level. Keep the planar supporting halfspaces that
-// enclose all vertices of both participating patches.
-fn support_planes(
-    a: &OwnerFacets,
-    b: &OwnerFacets,
-    tris: &[Triangle],
-    guides: &[crate::GuideTriangle],
-    h: f32,
-) -> Vec<(V, V)> {
-    let mut planes = Vec::<(V, V)>::new();
-    let tolerance = 0.002 * h;
-    for &i in a.ids.iter().chain(&b.ids) {
-        if !guides[i].planar {
-            continue;
-        }
-        let t = &tris[i];
-        if !planes
-            .iter()
-            .any(|&(q, n)| dot(n, t.n) > 0.99999 && dot(n, sub(t.p[0], q)).abs() < tolerance)
-        {
-            planes.push((t.p[0], t.n));
-        }
-    }
-    planes.retain(|&(q, n)| {
-        a.ids
-            .iter()
-            .chain(&b.ids)
-            .all(|&i| tris[i].p.iter().all(|&p| dot(n, sub(p, q)) <= tolerance))
-    });
-    planes
-}
-
 // Keep exact winding probes local in XY. The same half-open ray rule is
 // used by voxel scan conversion and by the sub-voxel junction certificate.
 // Several slit probes often lie on one vertical ray. Retain its exact
@@ -1161,29 +971,6 @@ impl ScanBins {
             self.rays.insert(key, ray);
         }
         level
-    }
-    fn depth(&mut self, vol: &Volume, tris: &[Triangle], p: V, inward: V) -> f32 {
-        let mut d = vol.h * 0.5;
-        for _ in 0..12 {
-            let inside = add(p, inward, d);
-            let w = self.winding(vol, tris, inside);
-            if w >= 2 && w - self.winding(vol, tris, add(p, inward, -d)) >= 2 {
-                // Distance to the nearest boundary controls the shoulder
-                // continuously as a penetration becomes thinner than a voxel.
-                let [lo, hi] = vol.region([inside, inside], d);
-                let mut dist = d * d;
-                for y in lo[1] / 8..=hi[1] / 8 {
-                    for x in lo[0] / 8..=hi[0] / 8 {
-                        for &id in &self.bins[y * self.nx + x] {
-                            dist = dist.min(tris[id].distance2(inside));
-                        }
-                    }
-                }
-                return dist.sqrt();
-            }
-            d *= 0.5;
-        }
-        0.
     }
 }
 struct Slit {
@@ -1632,13 +1419,6 @@ pub fn build(
     guides: &[crate::GuideTriangle],
     bindings: &[crate::junction::Binding],
 ) -> (Volume, Vec<i16>, Refinement) {
-    let mut previous = CONTACT_PATCHES.take();
-    if !pass.editing() {
-        previous.clear();
-    }
-    // Limit cached patch grids to 32 MiB across participating owners. Each
-    // voxel stores a seed, guide ID, extended distance and nearest facet ID.
-    let mut patch_budget = if pass.editing() { 2 * 1024 * 1024 } else { 0 };
     let (samples, pairs) = data.split_at(count * 10);
     let tris: Vec<_> = samples
         .as_chunks::<10>()
@@ -1706,489 +1486,37 @@ pub fn build(
         }
     }
     let mut bins = (!seams.is_empty()).then(|| ScanBins::new(&vol, &tris));
-    let mut patches = std::collections::BTreeMap::new();
-    let mut active_pairs = Vec::new();
-    let widths = if bindings.is_empty() {
-        Default::default()
-    } else {
-        crate::junction::Curves::new(seams, bindings).widths(bindings, blend)
-    };
-    let mut owner_widths = std::collections::BTreeMap::<usize, f32>::new();
-    for (&pair, profile) in &widths {
-        for id in [pair.0, pair.1] {
-            let w = owner_widths.entry(id).or_default();
-            *w = w.max(profile.max);
-        }
-    }
-    for (&(a, b), segments) in seams {
-        let profile = widths.get(&(a, b));
-        let width = profile.map_or(blend, |p| p.max);
-        if width == 0. {
-            continue;
-        }
-        let mut certified = Vec::new();
-        for seg in segments {
-            let edge = sub(seg.ends[1], seg.ends[0]);
-            let count = (sq(edge).sqrt() / h).ceil().max(1.) as usize;
-            for j in 0..count {
-                let point = add(seg.ends[0], edge, (j as f32 + 0.5) / count as f32);
-                let depth = bins.as_mut().unwrap().depth(&vol, &tris, point, seg.inward);
-                if depth > 0. {
-                    certified.push((point, depth));
-                }
-            }
-        }
-        if certified.is_empty() {
-            continue;
-        }
-        active_pairs.push((a, b, certified, profile, width));
-        for owner in [a, b] {
-            patches.entry(owner).or_insert_with(|| {
-                let facets = OwnerFacets::new(&tris, owner);
-                let region = vol.region(
-                    bounds(facets.ids.iter().map(|&i| tris[i])),
-                    owner_widths.get(&owner).copied().unwrap_or(blend) + 3. * h,
-                );
-                ContactPatch::prepare(
-                    &vol,
-                    &tris,
-                    samples.as_chunks::<10>().0,
-                    facets,
-                    region,
-                    previous.remove(&owner),
-                    &mut patch_budget,
-                )
-            });
-        }
-    }
-    drop(previous);
     if cache_seeds {
         EDIT_SEEDS.with_borrow_mut(|cache| {
-            cache.update(&mut vol, &tris, samples.as_chunks::<10>().0, |i| {
-                !patches.contains_key(&tris[i].owner)
-            })
+            cache.update(&mut vol, &tris, samples.as_chunks::<10>().0, |_| true)
         });
     } else {
         for (i, t) in tris.iter().enumerate() {
-            let triangle_id = i as u32 + 1;
-            if !patches.contains_key(&t.owner) {
-                vol.seed(t, triangle_id);
-            }
+            vol.seed(t, i as u32 + 1);
         }
-    }
-    // The globally aligned contact tiles already contain squared distances to
-    // their owner's skin. Merge the seeds before either distance extension.
-    // A patch outside the persistent cache may still participate in several
-    // contacts during this build. Keep up to 16 MiB of its existing guide
-    // buffers as temporary nearest-facet tables until all pairs are evaluated.
-    let mut scratch_nodes = 4 * 1024 * 1024;
-    for (owner, patch) in &mut patches {
-        let shared = active_pairs
-            .iter()
-            .filter(|(a, b, ..)| a == owner || b == owner)
-            .nth(1)
-            .is_some();
-        patch.merge(&mut vol, shared, &mut scratch_nodes);
     }
     bent::bend(&mut vol, &mut events, &tris, guides, &mut bins);
     vol.extend();
     let inverted = sign_distances(&mut vol.dist, &events);
+    // The fillets' widths: a binding's own along its curve, the blend everywhere else.
+    let widths = if bindings.is_empty() {
+        Vec::new()
+    } else {
+        crate::junction::Curves::new(seams, bindings).each(bindings, blend)
+    };
+    let skins = match &mut bins {
+        Some(bins) if blend > 0. || widths.iter().any(|&w| w > 0.) => {
+            let width = |i: usize| widths.get(i).copied().unwrap_or(blend);
+            fillet::Skins::new(&vol, &tris, guides, seams, width, bins)
+        }
+        _ => fillet::Skins::default(),
+    };
     detail.resolve(&mut vol, &tris, &mut bins);
     let refinement = detail.into_report(h);
     preserve_slits(&mut vol, &tris, seams, guides, ext, bins, &refinement);
-    let finish = |volume, winding: Vec<i16>| {
-        let folded = if inverted { winding } else { Vec::new() };
-        (volume, folded, refinement)
-    };
-    if active_pairs.is_empty() {
-        return finish(vol, events);
-    }
-    // For a contact pair, measure distance only to each owner's exterior patches.
-    // This excludes internal cage caps and prevents collars at ordinary rings.
-    let signed = vol.dist.clone();
-    let multiple_sheets = guides.iter().any(|g| g.component != guides[0].component);
-    // Keep the nearest-facet IDs available to every spatial stencil.
-    // Apply the optional shading substitutions after the last spatial query.
-    struct GuideChoice {
-        voxel: usize,
-        facet: u32,
-        depth: f32,
-        field: f32,
-    }
-    let mut deferred_guides = Vec::new();
-    // Limit guide arbitration to the neighborhood of a certified contact
-    // between separate sheets. A distant island must not change another join.
-    let mut choices = Vec::new();
-    let blocks = vol.dims.map(|n| n.div_ceil(4));
-    let mut mixed_contact = Vec::new();
-    let component = |owner: &usize| guides[patches[owner].facets.ids[0]].component;
-    if multiple_sheets
-        && active_pairs.len() > 1
-        && active_pairs
-            .iter()
-            .any(|(a, b, ..)| component(a) != component(b))
-    {
-        mixed_contact.resize(blocks.iter().product(), 0u32);
-        let mut boxes = std::collections::HashSet::new();
-        for (pair, (a, b, certified, _, width)) in active_pairs.iter().enumerate() {
-            boxes.clear();
-            // The low bits mark an independent sheet and a second distinct pair.
-            // The upper bits identify repeat samples from this same seam.
-            let stamp = ((pair + 1) as u32) << 2;
-            let separate = u32::from(component(a) != component(b));
-            for &(point, _) in certified {
-                // Pair reach extends up to two blend widths from its seeds.
-                let [lo, hi] = vol.region([point, point], 2. * width + 3. * h);
-                let lo = lo.map(|n| n / 4);
-                let hi = hi.map(|n| n / 4);
-                if !boxes.insert([lo, hi]) {
-                    continue;
-                }
-                for z in lo[2]..=hi[2] {
-                    for y in lo[1]..=hi[1] {
-                        let row = (z * blocks[1] + y) * blocks[0];
-                        for block in &mut mixed_contact[row + lo[0]..=row + hi[0]] {
-                            if *block & !3 != stamp {
-                                let overlaps = u32::from(*block != 0) << 1;
-                                *block = stamp | (*block & 3) | separate | overlaps;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // Stay within the accurate part of the sampled exterior distance band.
-    let mut fillet_sites = std::collections::HashMap::new();
-    for (first, second, certified, profile, blend) in active_pairs {
-        let (first_patch, second_patch) = (&patches[&first], &patches[&second]);
-        let (al, ah, a) = (&first_patch.lo, &first_patch.hi, &first_patch.field);
-        let (bl, bh, b) = (&second_patch.lo, &second_patch.hi, &second_patch.field);
-        let (first_facets, second_facets) = (&first_patch.facets, &second_patch.facets);
-        let envelope = support_planes(first_facets, second_facets, &tris, guides, h);
-        // Two joins may share a long owner. Its cached tile must cover both
-        // widths, but the reach solve for each join keeps its own domain.
-        let span = |owner, facets: &OwnerFacets, low, high| {
-            if owner_widths.get(&owner).is_some_and(|&w| w > blend) {
-                vol.region(bounds(facets.ids.iter().map(|&i| tris[i])), blend + 3. * h)
-            } else {
-                [low, high]
-            }
-        };
-        let [amin, amax] = span(first, first_facets, *al, *ah);
-        let [bmin, bmax] = span(second, second_facets, *bl, *bh);
-        let lo: [usize; 3] = std::array::from_fn(|i| amin[i].max(bmin[i]));
-        let hi: [usize; 3] = std::array::from_fn(|i| amax[i].min(bmax[i]));
-        if (0..3).any(|i| hi[i] < lo[i]) {
-            continue;
-        }
-        let size: [usize; 3] = std::array::from_fn(|i| hi[i] - lo[i] + 1);
-        let local = |x: usize, y: usize, z: usize| {
-            ((z - lo[2]) * size[1] + y - lo[1]) * size[0] + x - lo[0]
-        };
-
-        // Only seed around this pair's actual seam. An overlapping third
-        // sheet elsewhere cannot activate a collar at an ordinary cage joint.
-        let mut reach = vec![0_f32; size.iter().product()];
-        let mut visited = vec![false; reach.len()];
-        let mut pending = Vec::new();
-        for (point, depth) in certified {
-            let [start, end] = vol.region([point, point], 3. * h);
-            for z in start[2].max(lo[2])..=end[2].min(hi[2]) {
-                for y in start[1].max(lo[1])..=end[1].min(hi[1]) {
-                    for x in start[0].max(lo[0])..=end[0].min(hi[0]) {
-                        let delta = sq(sub(vol.world(x, y, z), point)).sqrt();
-                        if delta > 3. * h {
-                            continue;
-                        }
-                        let j = local(x, y, z);
-                        // Sample the small physical shoulder at surrounding
-                        // nodes even if their centers miss both interior layers.
-                        let width = (4. * depth).min(blend) * (1. - delta / (2. * h)).max(0.);
-                        reach[j] = reach[j].min(-2. * width);
-                        if events[vol.idx(x, y, z)] >= 2 && !visited[j] {
-                            visited[j] = true;
-                            pending.push([x, y, z]);
-                        }
-                    }
-                }
-            }
-        }
-        // Follow the double interior connected to this certified contact.
-        // This preserves wide shoulders while excluding another overlap in
-        // the same owner bounds, including contacts between other branches.
-        let mut overlap_depth = 0.0_f32;
-        while let Some(pos) = pending.pop() {
-            let [x, y, z] = pos;
-            let i = vol.idx(x, y, z);
-            let da = a.dist[a.idx(x - al[0], y - al[1], z - al[2])];
-            let db = b.dist[b.idx(x - bl[0], y - bl[1], z - bl[2])];
-            if da.max(db) > blend + 2. * h || da.min(db) > signed[i].abs() + 2. * h {
-                continue;
-            }
-            let j = local(x, y, z);
-            // Local clearance restoration can deepen the union field before
-            // either cap has crossed a grid cell. Only their measured
-            // penetration may activate a shoulder of this contact.
-            let depth = signed[i].abs().min(da).min(db);
-            overlap_depth = overlap_depth.max(depth);
-            reach[j] = reach[j].min(-2. * blend.min(4. * depth));
-            for axis in 0..3 {
-                for offset in [-1_isize, 1] {
-                    let mut next = pos;
-                    next[axis] = pos[axis].wrapping_add_signed(offset);
-                    if next[axis] < lo[axis] || next[axis] > hi[axis] {
-                        continue;
-                    }
-                    let [u, v, w] = next;
-                    let k = local(u, v, w);
-                    if !visited[k] && events[vol.idx(u, v, w)] >= 2 {
-                        visited[k] = true;
-                        pending.push(next);
-                    }
-                }
-            }
-        }
-        Volume::sweep_distances(&mut reach, size, h);
-        let fillet_radius = (0.27 * blend / h).min(2.5);
-        let fillet = crate::contact_fillet::influence(overlap_depth / h, fillet_radius);
-        for z in lo[2]..=hi[2] {
-            for y in lo[1]..=hi[1] {
-                for x in lo[0]..=hi[0] {
-                    let reach_width = -reach[local(x, y, z)];
-                    if reach_width <= 0. {
-                        continue;
-                    }
-                    let local_width = profile.map_or(blend, |p| p.at(vol.world(x, y, z)));
-                    let width = local_width.min(reach_width);
-                    if width <= 0. {
-                        continue;
-                    }
-                    let i = vol.idx(x, y, z);
-                    let da = a.dist[a.idx(x - al[0], y - al[1], z - al[2])];
-                    let db = b.dist[b.idx(x - bl[0], y - bl[1], z - bl[2])];
-                    let margin = width - (da - db).abs();
-                    if margin <= 0. {
-                        continue;
-                    }
-                    let p = vol.world(x, y, z);
-                    let ai = first_patch.closest(&tris, &vol, [x, y, z]);
-                    let bi = second_patch.closest(&tris, &vol, [x, y, z]);
-                    if ai == usize::MAX || bi == usize::MAX {
-                        continue;
-                    }
-                    let ta = &tris[ai];
-                    let tb = &tris[bi];
-                    // Joined curved charts use their outward facet normals for
-                    // continuity across the cage. Distinct shells and flat contact
-                    // features use their exact closest-point gradients.
-                    let feature_blend = guides[ai].component != guides[bi].component
-                        || (guides[ai].planar && guides[bi].planar);
-                    let (da, na) = if feature_blend {
-                        ta.distance_and_normal(p, events[i] == 0)
-                    } else {
-                        (da, ta.n)
-                    };
-                    let (db, nb) = if feature_blend {
-                        tb.distance_and_normal(p, events[i] == 0)
-                    } else {
-                        (db, tb.n)
-                    };
-                    let competing = !mixed_contact.is_empty()
-                        && mixed_contact[(z / 4 * blocks[1] + y / 4) * blocks[0] + x / 4] & 3 == 3;
-                    let pair_width = width;
-                    let mut replacement = None;
-                    let mut width = width;
-                    // Coplanar, equally oriented skins already meet smoothly.
-                    // A full smooth-min width there grows a cuff of blend/4.
-                    let t = (1. - dot(na, nb)).clamp(0., 1.);
-                    let weight = t * t * (3. - 2. * t);
-                    width *= weight;
-                    if weight < 0.5 && events[i] > 0 {
-                        // Under two nearly parallel skins, use the outer skin's
-                        // normal even if the node is nearer the buried one.
-                        let inside_a = dot(sub(p, ta.p[0]), ta.n) < 0.;
-                        let inside_b = dot(sub(p, tb.p[0]), tb.n) < 0.;
-                        if inside_a && (!inside_b || da > db) && da >= -signed[i] {
-                            replacement = Some((ai as u32 + 1, da));
-                        } else if inside_b
-                            && db >= -signed[i]
-                            && !(competing && inside_a && da == db)
-                        {
-                            replacement = Some((bi as u32 + 1, db));
-                        }
-                    }
-                    // Clearance reconstruction can explicitly open air at an
-                    // interior-winding node. Signed cap depth is unreliable
-                    // there, especially with a third sheet approaching the pair.
-                    let restored_air = events[i] > 0 && signed[i] > 0.;
-                    let signed_weight = if feature_blend || restored_air {
-                        0.
-                    } else if multiple_sheets {
-                        vol.signed_pair_weight(
-                            [x, y, z],
-                            p,
-                            guides[ai].component,
-                            da.min(db),
-                            &tris,
-                            guides,
-                        )
-                    } else {
-                        1.
-                    };
-                    let unsigned_shift = || {
-                        let k = (width - (da - db).abs()).max(0.);
-                        if k > 0. {
-                            (k * k / (4. * width) - (da.min(db) - signed[i].abs()).max(0.)).max(0.)
-                        } else {
-                            0.
-                        }
-                    };
-                    let (correction, normal_mix) = if signed_weight == 0. {
-                        (unsigned_shift(), 0.)
-                    } else {
-                        // The nearest triangle of the union can be a buried cap.
-                        // Combine the two signed patches to recover exterior depth.
-                        // A patch ends at its owner boundary, so its unsigned
-                        // distance to a rim is not a valid interior depth.
-                        let local_distance = |d: f32, tri: &Triangle| {
-                            let plane = dot(sub(p, tri.p[0]), tri.n);
-                            if events[i] >= 2 || (events[i] != 0 && plane < 0.) {
-                                plane.min(0.).max(-d)
-                            } else {
-                                d
-                            }
-                        };
-                        let sa = local_distance(da, ta);
-                        let sb = local_distance(db, tb);
-                        let separation = (sa - sb).abs();
-                        let k = (width - separation).max(0.);
-                        let rounding = if k > 0. { k * k / (4. * width) } else { 0. };
-                        let shift = (signed[i] - (sa.min(sb) - rounding)).clamp(0., reach_width);
-                        // Around the crossing, either buried chart can win the
-                        // nearest-guide test. Use the resolved field normal over
-                        // the support of its central-difference stencil.
-                        let u = (1. - separation / (0.5 * width + 2. * h)).clamp(0., 1.);
-                        let mix = u * u * (3. - 2. * u) * (reach_width / h).min(1.);
-                        // The finite pair tile ends where the unsigned-distance
-                        // margin vanishes. Fade the signed repair through its last
-                        // voxel so a drifting cap cannot pop across that boundary.
-                        let v = (margin / pair_width.min(h)).min(1.);
-                        let taper = v * v * (3. - 2. * v);
-                        let mut shift = shift * taper;
-                        if signed_weight < 1. {
-                            let base = unsigned_shift();
-                            shift = base + signed_weight * (shift - base);
-                        }
-                        (shift, mix * taper * signed_weight)
-                    };
-                    let outside = envelope
-                        .iter()
-                        .map(|&(q, n)| dot(n, sub(p, q)))
-                        .fold(-FAR, f32::max);
-                    let proposed = (signed[i] - correction).max(outside.min(signed[i]));
-                    let previous = vol.dist[i];
-                    let accepted =
-                        proposed < previous || (proposed == previous && correction == 0.);
-                    if accepted {
-                        vol.dist[i] = proposed;
-                        let (fillet, fillet_radius) = if local_width == blend {
-                            (fillet, fillet_radius)
-                        } else {
-                            let r = (0.27 * local_width / h).min(2.5);
-                            (crate::contact_fillet::influence(overlap_depth / h, r), r)
-                        };
-                        if !feature_blend
-                            && fillet > 0.
-                            && correction > 0.
-                            && signed[i].abs() < 2. * h
-                        {
-                            fillet_sites.insert(
-                                i,
-                                (
-                                    fillet * (correction / (0.15 * h)).min(1.),
-                                    outside.min(signed[i]),
-                                    fillet_radius,
-                                ),
-                            );
-                        } else if !fillet_sites.is_empty() {
-                            fillet_sites.remove(&i);
-                        }
-                    }
-                    // Several contacts can produce the same minimum. Give each
-                    // winning contact its say in shading, including a positive
-                    // correction that ties a previous contact's rounded field.
-                    if accepted || (competing && proposed == previous && proposed < signed[i]) {
-                        let altered =
-                            ((correction * (4. / h)).max(normal_mix).min(1.) * 255.) as u32;
-                        let mut guide = vol.guide[i] & 0x00ff_ffff;
-                        let altered = if competing && proposed == previous {
-                            altered.max(vol.guide[i] >> 24)
-                        } else {
-                            altered
-                        };
-                        if let Some((id, depth)) = replacement {
-                            if competing {
-                                choices.push(GuideChoice {
-                                    voxel: i,
-                                    facet: id,
-                                    depth,
-                                    field: proposed,
-                                });
-                            } else if multiple_sheets {
-                                deferred_guides.push((i, id));
-                            } else {
-                                guide = id;
-                            }
-                        }
-                        vol.guide[i] = guide | (altered << 24);
-                    }
-                }
-            }
-        }
-    }
-    // A sole pair writes each voxel at most once. At a multi-contact node,
-    // choose the outermost guide among contacts owning the final field value.
-    // If two distinct facets are exactly as far out, keep the original guide.
-    for (i, id) in deferred_guides {
-        vol.guide[i] = id | (vol.guide[i] & 0xff00_0000);
-    }
-    choices.sort_unstable_by_key(|choice| choice.voxel);
-    for group in choices.chunk_by(|a, b| a.voxel == b.voxel) {
-        let i = group[0].voxel;
-        let mut depth = -1.;
-        let mut facet = 0;
-        for choice in group {
-            if choice.field != vol.dist[i] {
-                continue;
-            }
-            if choice.depth > depth {
-                depth = choice.depth;
-                facet = choice.facet;
-            } else if choice.depth == depth && facet != choice.facet {
-                facet = 0;
-            }
-        }
-        if facet != 0 {
-            vol.guide[i] = facet | (vol.guide[i] & 0xff00_0000);
-        }
-    }
-    let mut by_radius =
-        std::collections::BTreeMap::<u32, std::collections::HashMap<usize, (f32, f32)>>::new();
-    for (index, (strength, floor, radius)) in fillet_sites {
-        by_radius
-            .entry(radius.to_bits())
-            .or_default()
-            .insert(index, (strength, floor));
-    }
-    for (bits, sites) in by_radius {
-        crate::contact_fillet::apply(&mut vol, &signed, sites, f32::from_bits(bits));
-    }
-    if pass.editing() {
-        patches.retain(|_, p| p.persistent());
-        CONTACT_PATCHES.set(patches);
-    }
-    finish(vol, events)
+    fillet::lay(&mut vol, &tris, guides, &events, &skins);
+    let folded = if inverted { events } else { Vec::new() };
+    (vol, folded, refinement)
 }
 
 #[cfg(test)]
