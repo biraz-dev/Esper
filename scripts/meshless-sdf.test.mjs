@@ -168,6 +168,20 @@ test('a command that reads a drawn shape while another is being meshed has its s
   }
 });
 
+test('a shape that the GPU stops drawing while another is being meshed is meshed after it, though no command asks', async () => {
+  // (Stats opened, which reads the surface of every shape, while the display meshes one that a linked copy shows. Passed
+  // before; a wrong cure of the fault above, run and failing here: what waited begun only where a command needs a shape
+  // that the one just made left out. The shape then had no mesh for as long as nothing in the scene changed.)
+  const a = shape(), b = shape(10), s = setup([a, b]);
+  s.draw([a]); s.sdf.update(false);
+  assert.deepEqual(s.requests.map(s.meshed), [ids(b)], 'b is being meshed');
+  s.draw([]); s.sdf.update(false);
+  s.finish(s.requests[0]); await tick();
+  assert.deepEqual(s.requests.slice(1).map(s.meshed), [ids(a)], 'then a');
+  s.finish(s.requests[1]); await s.sdf.whenIdle(); s.sdf.update(false);
+  assert.equal(triangles(s.sdf.geometry(a)), 3); s.dispose();
+});
+
 test('a scene changed and changed back while it is meshed is meshed once', async () => {
   // (The other half of the rule above: what waited is let go of where it is the scene just meshed and needs nothing
   // more. Begun all the same, it made an evaluation and a redraw for nothing: that version was run, and fails here.)

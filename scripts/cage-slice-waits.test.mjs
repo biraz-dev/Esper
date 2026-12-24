@@ -271,7 +271,7 @@ test('both pieces of a Slice come from one grid of each Cage, though a newer one
 test('a Slice pressed while a level of Detail is on its way that cannot be made slices the Cage at the level it goes back to, and says so', async () => {
   const helper = gated(), { one, objects } = await shown(helper), at = cageShown(one).key, why = 'its grid would hold 18.0 million samples';
   let refuse; const told = new Promise(resolve => { refuse = resolve; });
-  setCageGridMaker({ build: () => told.then(() => { throw new Error(why); }) }, () => {}, ({ mesh, from }) => setCageDetail(mesh, from));
+  setCageGridMaker({ build: () => told.then(() => { throw new Error(why); }) }, () => {}, ({ mesh, from }) => { setCageDetail(mesh, from); return [mesh]; });
   setCageDetail(one, 'extra-fine'); cageDetailChanged(one, 'balanced', 1); cageShown(one);
   const pressed = slice(objects, [...objects]);
   let waited; try { await flush(); waited = pressed.lines.at(-1); } finally { refuse(); }

@@ -87,6 +87,14 @@ export function instanceModels<T extends Mesh>(mesh: T, objects: T[], links: Map
   return models;
 }
 
+/** What `instance` shows, told from what another shows: of two for which this is the same, instanceModels finds the same
+ * models. Its source, and whether it picked that (the whole of a group then) or follows the outliner to it alone. ''
+ * where it shows nothing. */
+export function instanceShows(instance: Mesh, links: Map<Mesh, Mesh | null>): string {
+  const source = links.get(instance);
+  return !source ? '' : instance.userData.instanceSourceId === source.uuid ? source.uuid : `${source.uuid} alone`;
+}
+
 /** Whether `instance` shows a whole picked hierarchy rather than one object. */
 export function isHierarchySource(instance: Mesh, source: Mesh, objects: Mesh[]): boolean {
   return instance.userData.instanceSourceId === source.uuid && withDescendants([source], objects).length > 1;

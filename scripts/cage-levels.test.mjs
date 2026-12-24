@@ -28,8 +28,8 @@ const { loadCageModule } = await load('cage-module');
 const { createCageRequests, CAGE_HELPER_FRESH_AFTER, CAGE_HELPER_QUIET_MS } = await load('cage-requests');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageKey, cageGridKey, cageFailure, cageDetailChanged, startCageDrag, endCageDrag, CAGE_OVERTAKEN }
-  = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageAwaited, cageKey, cageGridKey, cageFailure, cageDetailChanged, startCageDrag, endCageDrag,
+  cageHelperTrouble: trouble, CAGE_OVERTAKEN } = await load('cage-volumes');
 const { captureSceneObjects, restoreSceneObject, sceneHistoryKey } = await load('scene-state');
 const { createHistory } = await load('history');
 const { NEW_SDF, sdfSeed } = await load('sdf');
@@ -472,27 +472,105 @@ test('an export waiting for a level chosen in the Inspector takes the Cage at th
 
 // A level chosen for several Cages is one step, taken back whole where one of them cannot be made at it (main.ts
 // putCageDetailBack): the others go back too, though their own grids came, and are taken at the level they went back to.
-// So each is answered for, with the reason of the one refused; and with none where that one was not waited for (an
-// export of the other alone). Seen failing before the change of 24 December: neither named. Wrong cures, each run and
-// failing here: the refused Cage alone named; the others named without the reason, though it is known.
+// So each is answered for, with the reason of the one refused, whether that one was waited for or not (an export of the
+// other alone). Seen failing before the changes of 24 December: neither named; then the other alone named with no
+// reason. Wrong cures, each run and failing here: the refused Cage alone named; the others named without the reason; the
+// reason taken from any Cage of the wait whose form could not be made (Cage 3's, in the helper's trouble).
 test('a level chosen for two Cages that goes back for both, the second refused: a wait answers for each it waited for, taken at the level it went back to', async () => {
   const PAST = 'its grid would hold 18.0 million samples, and a Cage takes 16.8 million', back = { chosen: 'Extra fine', now: 'Balanced' }, seen = {};
-  for (const both of [true, false]) {
+  for (const waited of ['both', 'the first alone', 'a third in the helper\'s trouble, and the first']) {
     clearCageGrids();
-    const one = cage(), two = cage(), answers = {}; one.name = 'Cage 1'; two.name = 'Cage 2'; moved(two, .2);
-    setCageGridMaker({ build: (model, pixel, ask) => (ask?.factor ?? 1) === 1 ? Promise.resolve(built(1)) : new Promise((resolve, reject) => {
-      if (model.verts[0][0] === two.userData.cage.verts[0][0]) answers.two = () => reject(new Error(PAST)); else answers.one = () => resolve(built(2));
-    }) }, undefined, ({ from }) => { for (const mesh of [one, two]) setCageDetail(mesh, from); });
-    cageShown(one); cageShown(two); await settled(); cageShown(one); cageShown(two);
+    const one = cage(), two = cage(), three = cage(), answers = {}; one.name = 'Cage 1'; two.name = 'Cage 2'; three.name = 'Cage 3'; moved(two, .2);
+    const at = mesh => mesh.userData.cage.verts[0][0];
+    // (Put back as main.ts putCageDetailBack puts it back, and answers: the step whole, and each Cage it went back for.)
+    setCageGridMaker({ build: (model, pixel, ask) => model.verts[0][0] === at(three) && at(three) !== at(one) ? Promise.reject(trouble('The cage helper stopped.'))
+      : (ask?.factor ?? 1) === 1 ? Promise.resolve(built(1)) : new Promise((resolve, reject) => {
+        if (model.verts[0][0] === at(two)) answers.two = () => reject(new Error(PAST)); else answers.one = () => resolve(built(2));
+      }) }, undefined, ({ from }) => { for (const mesh of [one, two]) setCageDetail(mesh, from); return [one, two]; });
+    for (const mesh of [one, two, three]) cageShown(mesh);
+    await settled();
+    for (const mesh of [one, two, three]) cageShown(mesh);
     for (const mesh of [one, two]) setCageDetail(mesh, 'extra-fine');
     for (const mesh of [one, two]) { cageDetailChanged(mesh, 'balanced', 1); cageShown(mesh); }
-    const wait = cagesSettled(both ? [one, two] : [one]);
+    // (Cage 3's points moved, and the helper in trouble over them.)
+    if (waited.startsWith('a third')) moved(three, .4);
+    const wait = cagesSettled(waited === 'both' ? [one, two] : waited === 'the first alone' ? [one] : [three, one]);
     answers.two(); await settled(); answers.one();
-    seen[both ? 'both' : 'the first alone'] = { left: await wait, levels: [one, two].map(mesh => cageDetailOf(mesh).id) };
+    seen[waited] = { left: await wait, levels: [one, two].map(mesh => cageDetailOf(mesh).id) };
   }
-  const levels = ['balanced', 'balanced'];
-  assert.deepEqual(seen, { both: { left: [{ name: 'Cage 1', reason: PAST, back }, { name: 'Cage 2', reason: PAST, back }], levels },
-    'the first alone': { left: [{ name: 'Cage 1', reason: '', back }], levels } });
+  const levels = ['balanced', 'balanced'], first = { name: 'Cage 1', reason: PAST, back };
+  assert.deepEqual(seen, { both: { left: [first, { name: 'Cage 2', reason: PAST, back }], levels }, 'the first alone': { left: [first], levels },
+    'a third in the helper\'s trouble, and the first': { left: [{ name: 'Cage 3', reason: 'The cage helper stopped.', drawn: true }, first], levels } });
+});
+
+// The Cage changed since a level was chosen for it: a blend typed, say. That level then goes back during a wait, for the
+// grid asked for as it was chosen cannot be made, or another Cage's, chosen in the same step; and the Cage's grid at the
+// level it goes back to, as the Cage is now, has never been asked for. The wait ended with that one still to come, and
+// answered "Cage 1 is written at Balanced" of the form it had before the blend (the review of the joined branch's mends,
+// 24 December; seen failing before the change, both ways). Wrong cures, each run and failing here: that grid asked for,
+// but not waited for; and waited for only where the level chosen for the Cage itself was still on its way at the press.
+test('a Cage changed after a level was chosen for it, the level going back during a wait, is waited for as it is now at the level it goes back to', async () => {
+  const PAST = 'its grid would hold 18.0 million samples, and a Cage takes 16.8 million', seen = {};
+  for (const refused of ['Cage 1', 'Cage 2']) {
+    clearCageGrids();
+    const one = cage(), two = cage(), both = [one, two], asked = [], steps = []; one.name = 'Cage 1'; two.name = 'Cage 2'; moved(two, .2);
+    setCageGridMaker({ build: (model, pixel, ask) => new Promise((resolve, reject) => {
+      const name = model.verts[0][0] === two.userData.cage.verts[0][0] ? 'Cage 2' : 'Cage 1';
+      // (Asked for as it was chosen, exactly, a level past the limits is refused; as any other grid, built at the level below.)
+      asked.push({ what: `${name}${model.blend === .3 ? ', blended' : ''}, at ${{ 1: 'Balanced', 2: 'Extra fine' }[ask.factor]}`,
+        answer: () => ask.exact && name === refused ? reject(new Error(PAST)) : resolve(built(ask.exact ? ask.factor : Math.min(ask.factor, 4 / 3))) });
+    }) }, undefined, ({ from }) => { for (const mesh of both) setCageDetail(mesh, from); return both; });
+    const answer = async what => { const at = asked.findIndex(entry => entry.what === what); assert.ok(at >= 0, `${what}: not asked for`); asked.splice(at, 1)[0].answer(); await settled(); };
+    for (const mesh of both) { cageShown(mesh); await answer(`${mesh.name}, at Balanced`); cageShown(mesh); }
+    for (const mesh of both) setCageDetail(mesh, 'extra-fine');
+    for (const mesh of both) { cageDetailChanged(mesh, 'balanced', 1); cageShown(mesh); }
+    // (Where Cage 2's is the one refused, Cage 1's own has come before the blend is typed and the export pressed.)
+    if (refused === 'Cage 2') { await answer('Cage 1, at Extra fine'); assert.equal(cageShown(one).built.factor, 2); }
+    one.userData.cage = { ...one.userData.cage, blend: .3 };
+    let left; const wait = cagesSettled([one]).then(answered => { left = answered; }), step = async what => { await answer(what); steps.push(`${what}: ${left ? 'over' : 'waiting'}`); };
+    await settled();
+    if (refused === 'Cage 1') await step('Cage 1, at Extra fine');
+    await step('Cage 2, at Extra fine'); await step('Cage 1, blended, at Extra fine');
+    if (!left) await step('Cage 1, blended, at Balanced');
+    await wait;
+    seen[refused] = { steps, left, still: cageAwaited(one), newest: cageShown(one).key === cageKey(one.userData.cage) };
+  }
+  const steps = ['Cage 2, at Extra fine: waiting', 'Cage 1, blended, at Extra fine: waiting', 'Cage 1, blended, at Balanced: over'];
+  const wanted = { left: [{ name: 'Cage 1', reason: PAST, back: { chosen: 'Extra fine', now: 'Balanced' } }], still: false, newest: true };
+  assert.deepEqual(seen, { 'Cage 1': { steps: ['Cage 1, at Extra fine: waiting', ...steps], ...wanted }, 'Cage 2': { steps, ...wanted } });
+});
+
+// A Cage and its duplicate share a grid still coming, though the level was chosen in the Inspector for the one alone, as
+// where it is copied and pasted just after the choice. Refused, the level goes back for that one; the other's grid is asked for
+// again, as any other, and built at the level below. The wait took the refusal for the other's answer as well: an export
+// left the duplicate out of the file, and said so, though it came on show a moment later; and where the form of both had
+// just been changed (a blend typed with both selected), a command read the other's as it was before (24 December, from
+// the reviewer's random scenes). Seen failing before the change, both ways. Wrong cures, each run and failing here: asked
+// for again, but not waited for; and only where the other had nothing to show.
+test('a wait for a Cage that shares a level\'s grid with the Cage it was chosen for goes on, that level refused, to the grid made for it alone', async () => {
+  const PAST = 'its grid would hold 18.0 million samples, and a Cage takes 16.8 million', seen = {};
+  for (const shown of [false, true]) {
+    clearCageGrids();
+    const one = cage(), two = cage(), asked = []; one.name = 'Cage 1'; two.name = 'Cage 2';
+    setCageGridMaker({ build: (model, pixel, ask) => (ask?.factor ?? 1) === 1 ? built(1) : new Promise((resolve, reject) => {
+      asked.push({ exact: !!ask.exact, answer: () => ask.exact ? reject(new Error(PAST)) : resolve(built(4 / 3)) });
+    }) }, undefined, ({ mesh, from }) => { setCageDetail(mesh, from); return [mesh]; });
+    for (const mesh of shown ? [one, two] : [one]) cageShown(mesh);
+    await settled();
+    for (const mesh of shown ? [one, two] : [one]) cageShown(mesh);
+    // (Both blended: of one form still, not the one shown.)
+    if (shown) for (const mesh of [one, two]) mesh.userData.cage = { ...mesh.userData.cage, blend: .3 };
+    setCageDetail(two, 'extra-fine');
+    setCageDetail(one, 'extra-fine'); cageDetailChanged(one, 'balanced', 1);
+    cageShown(one); cageShown(two);
+    let left; const wait = cagesSettled([one, two]).then(answer => { left = answer; }), asks = [], over = [];
+    await settled();
+    for (let i = 0; i < 4 && asked.length; i++) { const { exact, answer } = asked.shift(); asks.push(exact ? 'exactly' : 'as any other'); answer(); await settled(); over.push(!!left); }
+    await wait;
+    seen[shown ? 'shown before' : 'just made'] = { asks, over, left, shows: cageShown(two)?.built.factor, newest: cageShown(two)?.key.startsWith(cageKey(two.userData.cage)) };
+  }
+  const wanted = { asks: ['exactly', 'as any other'], over: [false, true], left: [{ name: 'Cage 1', reason: PAST, back: { chosen: 'Extra fine', now: 'Balanced' } }], shows: 4 / 3, newest: true };
+  assert.deepEqual(seen, { 'just made': wanted, 'shown before': wanted });
 });
 
 // An export waiting for a Cage's settle that a newer pose of that Cage drops before it is begun (cage-requests.ts

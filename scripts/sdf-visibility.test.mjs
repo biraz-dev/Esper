@@ -49,7 +49,8 @@ test('hiding an additive SDF rebuilds a closed visible operand without changing 
   const single = statistics(new Map([[a, system.geometry(a)]])); closed(single);
   assert(single.dimensions.every(dimension => Math.abs(dimension - 2) < .01));
   assert(all.signedVolume > single.signedVolume * 1.4);
-  assert.equal(system.geometry(b), firstB, 'A hidden surface remains cached for a quick reveal.');
+  // (Compared here: on a failure assert.equal writes out both surfaces, and took 5 GB in five seconds over it.)
+  assert(system.geometry(b) === firstB, 'A hidden surface remains cached for a quick reveal.');
   assert.equal(b.visible, false);
   const exported = meshSDF(wasm, objects);
   try {

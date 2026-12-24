@@ -108,6 +108,11 @@ test('an export names the Cages it left out, each by its name, and why', async (
   const three = [['Cage 1', 'A.'], ['Cage 2', 'B.'], ['Cage 3', 'A.']].map(([name, reason]) => ({ name, reason }));
   assert.equal(cagesLeftOut(three), 'Cage 1 and 2 more were left out: their forms could not be made (A. B.)');
   assert.equal(cagesLeftOut(three.slice(0, 1)), 'Cage 1 was left out: its form could not be made (A.)');
+  // Two reasons that are not both sentences are parted by a semicolon, a full stop between them left out. (They ran
+  // together: "(a, perhaps for want of memory its grid would hold 18.0 million samples)", the review of the joined
+  // branch's mends, 24 December. Seen failing before the change.)
+  const two = (...reasons) => cagesLeftOut(reasons.map((reason, i) => ({ name: `Cage ${i + 1}`, reason }))).replace(/^.*\((.*)\)$/, '$1');
+  assert.deepEqual([two('a', 'its b'), two('A.', 'its b'), two('a', 'B.'), two('A.', 'its b', 'C.', 'D.')], ['a; its b', 'A; its b', 'a; B.', 'A; its b; C. D.']);
   assert.equal(cagesLeftOut([]), '');
 });
 
@@ -220,6 +225,52 @@ test('a helper that could not be started is the helper\'s trouble: what it owed 
       assert.ok(cageShown(one), 'the first Cage made after the wait');
     } finally { setCageGridMaker(undefined); }
   });
+});
+
+// That redraw asked nothing of a Cage which only the page's meshing looks at (progressive-sdf.ts, by its copies of the
+// scene's shapes): the meshing had made what it was asked for, and looked no more. So a Cage hidden by its eye with a
+// linked copy of it on show, and with meshes drawn any Cage not selected, never tried again: not one ask in ten minutes,
+// nor as the network came back, though its words promised it (the last look at pull request #14, 24 December; so it was
+// on the live site too). The page here looks as main.ts does: the meshing's update, and in the usual display, which draws
+// a Cage on show from its own grid, that Cage. Seen failing before the change: every case but the usual display's Cage
+// on show. Wrong cures, each run and failing here: counted only at the end of a wait, or only as the network comes back.
+test('a Cage in the helper\'s trouble that only the page\'s meshing looks at tries again by itself all the same', async () => {
+  const { cagesOnline, cageTroubled } = await load('cage-volumes'), { applyObjectVisibility, isObjectVisible } = await load('object-visibility');
+  const { createProgressiveSDF } = await load('progressive-sdf'), { createModifiers } = await load('modifiers'), { copiedModels } = await load('scatter');
+  const seen = {}, wanted = {};
+  await withClock(async clock => {
+    for (const gpu of [true, false]) for (const hidden of [true, false]) for (const how of ['the wait over', 'the network back']) {
+      clearCageGrids();
+      const one = cage(), copy = new THREE.Mesh(new THREE.BufferGeometry(), material), objects = [one, ...hidden ? [copy] : []];
+      copy.userData = { kind: 'instance', parentId: null, instanceSourceId: one.uuid, shading: 'white' }; copy.name = 'Copy'; if (hidden) one.userData.hidden = true;
+      let failing = false, asked = 0, jobs = 0, timers = [];
+      const triangle = object => ({ id: object.id, limited: false, index: new Uint16Array([0, 1, 2]), vertices: new Float32Array([0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1]) });
+      const display = createProgressiveSDF({}, objects, () => {}, { run: async job => { jobs++; return job.objects.map(triangle); }, cancel() {} }, () => {});
+      const meshes = createModifiers(objects, () => {}, display.geometry, display.sharedEvaluation);
+      if (gpu) display.setDrawn(() => { const copied = copiedModels(objects); return new Set(objects.filter(mesh => mesh === one && !copied.has(mesh))); });
+      const look = () => { applyObjectVisibility(objects); display.update(false, false); meshes.update(); if (gpu && isObjectVisible(one, objects)) cageShown(one); };
+      const still = async () => { for (let i = 0; i < 4; i++) { await settled(); await display.whenIdle(); look(); } };
+      setCageGridMaker({ build: async () => { asked++; if (failing) throw trouble('The cage helper stopped.'); return built(); } }, look, undefined,
+        (run, ms) => { const timer = { run, at: clock.now + ms }; timers.push(timer); return () => { timers = timers.filter(other => other !== timer); }; });
+      try {
+        look(); await still();
+        failing = true; one.userData.cage = { ...one.userData.cage, blend: .3 }; look(); await still();
+        const name = `${gpu ? 'usual' : 'meshes'}, ${hidden ? 'hidden, a linked copy on show' : 'on show'}, ${how}`, before = { asked, troubled: cageTroubled(one), jobs };
+        // (In trouble still at its first try again, and well by the second.)
+        for (const well of [false, true]) {
+          failing = !well;
+          if (how === 'the network back') { clock.now += 1; cagesOnline(); }
+          else { const [timer] = timers.splice(0); clock.now = timer.at; timer.run(); }
+          await still(); before[well ? 'then' : 'again'] = { asked, troubled: cageTroubled(one) };
+        }
+        // (Nothing meshed anew for a try: at first, and as the newest form came, where anything is meshed, each in two passes.)
+        seen[name] = { ...before, meshed: jobs };
+        const passes = gpu && !hidden ? 0 : 2;
+        wanted[name] = { asked: 2, troubled: true, jobs: passes, again: { asked: 3, troubled: true }, then: { asked: 4, troubled: false }, meshed: 2 * passes };
+      } finally { display.dispose(); setCageGridMaker(undefined); clearCageGrids(); }
+    }
+  });
+  assert.deepEqual(seen, wanted);
 });
 
 // A Cage in the helper's trouble tries again by itself at the end of each wait: as it is put in trouble one timer is set,

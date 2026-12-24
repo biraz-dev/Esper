@@ -36,13 +36,13 @@ const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, lazyCageGridMaker, cageTroubled, cageWaiting, cageAwaited } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, lazyCageGridMaker, cageTroubled, cageWaiting, cageAwaited, cageDetailChanged } = await load('cage-volumes');
 const visibility = await load('object-visibility');
 const { isObjectHidden, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, applyObjectVisibility } = visibility;
 const { exportCages, exportObjects, slicedExport, slicedExportNote, finerExportNote } = await load('export-selection');
 const { isCage } = await load('grid-shape');
 const { CAGE_DETAIL_LEVELS } = await load('volume-quality');
-const { cageDetailOf } = await load('cage-record');
+const { cageDetailOf, setCageDetail } = await load('cage-record');
 const { cageFetchFailed, cageTeller, cageTroubleSaid, CAGE_ENGINE_UNREACHED } = await load('cage-fetch');
 const { panelRefused } = await load('panel-refusal');
 
@@ -168,6 +168,27 @@ test('Bake SDF, Mesh Master and the Hollower say a Cage still drawn from an olde
     expect('Bake SDF refused', await bakery(objects).command([one]), 'Bake SDF · Cage 1 only cuts: select the shapes it cuts too');
   }
   assert.equal(wrong.length, 0, wrong.join('\n'));
+});
+
+// And a Cage whose level went back while they waited is baked or meshed at that level, and said so, as Export STL says it
+// (scripts/cage-export-waits.test.mjs), and a Slice and Make Panels (cage-slice-waits, cage-panels-waits). Passed before;
+// wrong versions, each run and failing here: the Cages at a level put back not said by Bake SDF, or by Mesh Master and
+// the Hollower.
+test('Bake SDF, Mesh Master and the Hollower say a Cage baked or meshed at the level it went back to', async () => {
+  const why = 'its grid would hold 18.0 million samples', said = done => `Cage 1 is ${done} at Balanced: Extra fine could not be made (${why})`, seen = {};
+  const run = { 'Mesh Master': objects => bakery(objects).collect([]).then(({ note }) => note), 'the Hollower': objects => bakery(objects).collect([], true).then(({ note }) => note),
+    'Bake SDF': objects => bakery(objects).command([]).then(line => line.slice(0, said('baked').length + 3)) };
+  for (const [name, press] of Object.entries(run)) {
+    clearCageGrids(); setCageGridMaker(builder);
+    const ball = sphere(0, 'Ball', 1.25), objects = [ball], one = cage('Cage 1', [70, 0, 0]);
+    enlarged(objects, 40); ball.userData.sdf.blend = 0; objects.push(one);
+    await cagesSettled([one]); cageShown(one); applyObjectVisibility(objects);
+    setCageGridMaker({ build: (model, pixel, ask) => ask?.factor !== 2 ? builder.build(model, pixel, ask) : new Promise((_resolve, reject) => setTimeout(() => reject(new Error(why)), 20)) },
+      undefined, ({ mesh, from }) => { setCageDetail(mesh, from); return [mesh]; });
+    setCageDetail(one, 'extra-fine'); cageDetailChanged(one, 'balanced', 1); cageShown(one);
+    seen[name] = [await press(objects), cageDetailOf(one).id];
+  }
+  assert.deepEqual(seen, { 'Mesh Master': [said('meshed'), 'balanced'], 'the Hollower': [said('meshed'), 'balanced'], 'Bake SDF': [`${said('baked')} · `, 'balanced'] });
 });
 
 // Where nothing could be meshed, Mesh Master and the Hollower stop (their host's collectExport) with what stopped them,

@@ -26,9 +26,9 @@ const generated = name => readFileSync(new URL(`../src/generated/${name}`, impor
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
-const { newCageMesh } = await load('cage-record');
+const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
 const cageVolumes = await load('cage-volumes');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble } = cageVolumes;
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, cageDetailChanged } = cageVolumes;
 const visibility = await load('object-visibility');
 const { applyObjectVisibility, isObjectHidden } = visibility;
 const panelCuts = await load('panel-cuts');
@@ -183,6 +183,20 @@ test('Make Panels waits for a new Cage\'s first grid, and cuts it: it was left o
   } finally { helper.open(); await press.done; }
   assert.equal(press.lines.at(-1), panelled);
   assert.equal(press.made.length, 2);
+});
+
+// (24 December: as an export says it. Passed before; a wrong version, run and failing here: the level not said.)
+test('Make Panels pressed while a level of Detail is on its way that cannot be made cuts the Cage at the level it goes back to, and says so', async () => {
+  const { one, objects, before } = await scene(gated()), why = 'its grid would hold 18.0 million samples';
+  let refuse; const told = new Promise(resolve => { refuse = resolve; });
+  setCageGridMaker({ build: () => told.then(() => { throw new Error(why); }) }, undefined, ({ mesh, from }) => { setCageDetail(mesh, from); return [mesh]; });
+  setCageDetail(one, 'extra-fine'); cageDetailChanged(one, 'balanced', 1); cageShown(one);
+  const press = pressed(objects);
+  let waited; try { await flush(); waited = press.lines.at(-1); } finally { refuse(); }
+  assert.equal(await ends(press.done, 20_000), 'ended');
+  assert.deepEqual({ waited, line: press.lines.at(-1), level: cageDetailOf(one).id, grids: [...new Set(press.grids.flat())] },
+    { waited: 'Make Panels · Waiting for Cage 1\'s form · Escape cancels', level: 'balanced', grids: [before],
+      line: panelled.replace(' · the form', ` · Cage 1 is cut into panels at Balanced: Extra fine could not be made (${why}) · the form`) });
 });
 
 test('the search for the pieces and every piece take one grid of each Cage, though a newer one comes meanwhile; a Cage still drawn is cut as drawn, and said', async () => {

@@ -11,7 +11,7 @@ import { sourceGeometry, createModifiers } from './modifiers';
 import { isModifier } from './modifier-objects';
 import { closingAgain, exportCages, exportObjects, exportSDFSources, finerExportNote, meshExportSDFs, slicedExport, slicedExportNote, slicedSolidCount, type SlicedExport } from './export-selection';
 import { setWireDisplay } from './wire-display';
-import { type SDFMeshing, isSDF, meshSDFAsync } from './sdf';
+import { type SDFMeshing, isSDF, meshSDFAsync, sdfSeed } from './sdf';
 import { MAX_VOLUME_MEMORY_MB, type VolumeMetrics } from './volume-types';
 import { softenedNote } from './thin-shape';
 import { prepareVolumeConversion } from './volume-conversion';
@@ -22,7 +22,7 @@ import { newCageMesh } from './cage-record';
 import { isCage } from './grid-shape';
 import { cageFileRefusal, importedCage } from './cage-file';
 import { cagesAwaited, cagesComing, cagesLeftOut, formsAwaited } from './object-visibility';
-import { holdCageGrids, type CageLeftOut } from './cage-volumes';
+import { cageWaiting, holdCageGrids, type CageLeftOut } from './cage-volumes';
 import { importOutOfMemory, OUT_OF_MEMORY, outOfMemory, repairOutOfMemory } from './worker-stop';
 import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work } from './main-context';
 import type { createMeshWorker } from './mesh-worker-client';
@@ -237,10 +237,11 @@ export function createFiles(deps: FilesDeps) {
     const meshes = exportObjects(chosen, objects);
     // Remesh a selected SDF subset on its own, so it exports a complete union
     // rather than open ownership fragments from its unselected neighbors.
-    const sdfSelection = exportSDFSources(meshes, objects, isSDF);
+    // (Without the Cages with no form that an instance among them shows, in a group beside shapes that have one.)
+    const sources = exportSDFSources(meshes, objects, isSDF, true), sdfSelection = sources.filter(mesh => !cageWaiting(mesh)), formless = sources.filter(cageWaiting);
     // The file is written in the mesh worker: a large one would hold up the
     // page for a second or more (STLExporter, then the clean-up of SDF surfaces).
-    if (!sdfSelection.length) return meshWorker.stl(stlSurfaces(meshes, MAX_VOLUME_MEMORY_MB), MAX_VOLUME_MEMORY_MB);
+    if (!sdfSelection.length && !formless.length) return meshWorker.stl(stlSurfaces(meshes, MAX_VOLUME_MEMORY_MB), MAX_VOLUME_MEMORY_MB);
     // Include operator constraints even when only an additive target is
     // selected. They define that target's current solid, not extra exports.
     const cutting = cuttingSDFs(), constraints = objects.filter(mesh => cutting.has(mesh) && !sdfSelection.includes(mesh) && !spared?.has(mesh));
@@ -250,8 +251,10 @@ export function createFiles(deps: FilesDeps) {
     const release = holdCageGrids(exportCages(chosen, objects));
     try {
       // (A sliced form's parts are joined, and whether the pieces of one written whole lie apart judged, in the mesh worker.)
-      const surfaces = await meshExportSDFs(meshes, sdfSelection, constraints, objects.filter(mesh => cutting.has(mesh) && !spared?.has(mesh)), objects,
+      const surfaces = !sdfSelection.length ? new Map<THREE.Mesh, THREE.BufferGeometry>() : await meshExportSDFs(meshes, sdfSelection, constraints, objects.filter(mesh => cutting.has(mesh) && !spared?.has(mesh)), objects,
         models => meshSDFAsync(models, meshing, undefined, sdfWorker, false, 'export', 'export', objects, 0, true), told, meshWorker);
+      // (They have no surface, whatever the display meshed of them last.)
+      for (const cage of formless) surfaces.set(cage, sdfSeed());
       const proxies = objects.map(object => {
         const proxy = object.clone(false); proxy.uuid = object.uuid;
         proxy.geometry = sourceGeometry(object); proxy.material = object.material.clone();

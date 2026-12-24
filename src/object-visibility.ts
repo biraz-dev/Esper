@@ -1,8 +1,8 @@
 import type { Mesh } from 'three';
-import { cageAwaited, cageFailure, cagesSettled, cageTroubled, cageWaiting, type CageLeftOut } from './cage-volumes';
+import { cageAwaited, cageFailure, cageMayWait, cagesSettled, cagesTaken, cageTroubled, cageWaiting, type CageLeftOut } from './cage-volumes';
 import { isCage } from './grid-shape';
 import { parentOf, withDescendants } from './hierarchy';
-import { instanceModels, isInstance, resolveInstanceSources } from './instances';
+import { instanceModels, instanceShows, isInstance, resolveInstanceSources } from './instances';
 import { scatterSurface } from './scatter';
 import { isSDFOperator, sdfAssemblies, sdfAssemblyReaches, sdfScopeGroups, sdfScopeReaches } from './sdf-scope';
 
@@ -75,8 +75,26 @@ export function cagesTakingPart(written: readonly Mesh[], objects: Mesh[], isSDF
  * Cage with an eye closed over it, which is hidden as any shape is. Such a Cage takes no part, but it is not hidden: it
  * is never said to be, nor is anyone told to show it. (Its eye is looked at first: a hidden Cage's grid is not asked for.) */
 export function cageFormless(object: Mesh, objects: Mesh[]): '' | 'coming' | 'failed' {
-  if (!isCage(object) || eyeClosed(object, objects) || !cageWaiting(object)) return '';
-  return cageFailure(object) === undefined ? 'coming' : 'failed';
+  return isCage(object) && !eyeClosed(object, objects) ? wantingForm(object) : '';
+}
+/** cageFormless, whatever the Cage's eye says: of one that a linked copy on show shows. */
+function wantingForm(object: Mesh): '' | 'coming' | 'failed' {
+  return !cageWaiting(object) ? '' : cageFailure(object) === undefined ? 'coming' : 'failed';
+}
+/** The Cages with no form to show among `shapes`, each with which (cageFormless), and those among what the linked copies
+ * on show among them show (instances.ts instanceModels), whatever the eyes of those say: a copy shows them all the same.
+ * No copy is followed where every Cage of the scene has its form, and those that show the same but once. */
+export function cagesFormless(shapes: readonly Mesh[], objects: Mesh[]): Map<Mesh, 'coming' | 'failed'> {
+  const found = new Map<Mesh, 'coming' | 'failed'>(), followed = new Set<string>();
+  const note = (cage: Mesh, why: '' | 'coming' | 'failed') => { if (why) found.set(cage, why); };
+  for (const shape of shapes) note(shape, cageFormless(shape, objects));
+  const copies = objects.some(cageMayWait) ? shapes.filter(shape => isInstance(shape) && !eyeClosed(shape, objects)) : [], links = copies.length ? resolveInstanceSources(objects) : undefined;
+  for (const copy of copies) {
+    const shows = instanceShows(copy, links!);
+    if (followed.has(shows)) continue;
+    followed.add(shows); for (const model of instanceModels(copy, objects, links)) note(model, wantingForm(model));
+  }
+  return found;
 }
 
 /** A Cage with no grid made for it yet, nor refused, whatever its eye says (cage-volumes.ts): it has no box, so what a cut
@@ -122,10 +140,12 @@ export function formsAwaited(objects: Mesh[], cages: readonly Mesh[] = objects.f
  * `among` (by default `shapes`) is hidden by its eye, `hidden`, what the caller says of those ("...; the other SDF
  * shapes are hidden (show them, or select them)"): with the Cage's words alone, a hidden Ball went unsaid, and the Shell
  * made once the Cage came held the Cage alone, unexplained (the review of item E, 20 December). '' where there is no
- * such Cage. */
+ * such Cage. Of a linked copy among `shapes` what it shows is looked at, though that be hidden (cagesFormless): Drop to
+ * Floor said of the copy of a hidden Cage that "the selection shows no surface", and Contour that "a shape wholly inside
+ * another has none" (the last look at pull request #14, 24 December). */
 export function formlessSaid(shapes: readonly Mesh[], objects: Mesh[], again = '', hidden = '', among: readonly Mesh[] = shapes): string {
-  const coming = shapes.filter(shape => cageFormless(shape, objects) === 'coming');
-  const failed = coming.length ? [] : shapes.filter(shape => cageFormless(shape, objects) === 'failed');
+  const formless = [...cagesFormless(shapes, objects)], without = (which: string) => formless.filter(([, why]) => why === which).map(([cage]) => cage);
+  const coming = without('coming'), failed = coming.length ? [] : without('failed');
   const said = coming.length ? `${formsComingSaid(coming)}${again ? ` (${again} ${formsComingWhen(coming)})` : ''}`
     : failed.length ? `${formsOf(failed)} could not be made, and a shape with no form takes no part` : '';
   return said && hidden && among.some(shape => eyeClosed(shape, objects)) ? `${said}; ${hidden}` : said;
@@ -163,37 +183,42 @@ export async function cagesAwaited(coming: Promise<CageLeftOut[]>, job: { stop?:
  * 22 December). And the Cages that the targets' surfaces hang on (the review of the joined branch, 24 December): the one
  * a Scatter among them covers, or a piece's Scatter, on whose surface the copies lie (120 pieces over a Cage just widened
  * were outlined 32 mm across for 38), and those that cut a target, as an export waits for them (cagesTakingPart: a ball
- * cut by a Cage just moved went down 0.5 to 0.8 mm off). No other Cage is waited for: not one that is no target, though
- * it blends with one or touches it (0.04 to 0.4 mm), nor one hidden, nor the one a hidden copy shows; their grids are
- * not asked for here.
+ * cut by a Cage just moved went down 0.5 to 0.8 mm off). What a linked copy among the targets shows is looked at for
+ * those too: a copy of a Scatter's piece, or of a group that holds the Scatter, was read by the form the Cage beneath
+ * showed before (the review of those mends, the same day). No other Cage is waited for: not one that is no target,
+ * though it blends with one or touches it (0.04 to 0.4 mm), nor one hidden, nor the one a hidden copy shows; their grids
+ * are not asked for here.
  * `signal` stops the wait (Escape): null then, and the command says that it was cancelled. Those the cage helper could
  * not make just now are taken as drawn, and those whose level could not be made at the level they went back to: what to
  * say of them after what the command says ("Cage 1 is taken as drawn: its newest form could not be made just now (why)"),
- * '' where none is. */
-export async function cagesBeforeCommand(targets: readonly Mesh[], objects: Mesh[], signal: AbortSignal, waiting: (awaited: string) => void): Promise<string | null> {
+ * '' where none is, is asked for as the command runs, and is true of that moment (cage-volumes.ts cagesTaken). */
+export async function cagesBeforeCommand(targets: readonly Mesh[], objects: Mesh[], signal: AbortSignal, waiting: (awaited: string) => void): Promise<(() => string) | null> {
   // (No Cage of the scene has a form still to come: nothing to wait for, whatever the copies show. Looked at before any
   // copy is followed: with 3,000 copies in a scene without a Cage that took 2.3 s, as long again as the display's own walk.)
-  if (!objects.some(mesh => isCage(mesh) && cageAwaited(mesh))) return '';
-  const shown = [...new Set(targets)].filter(mesh => !eyeClosed(mesh, objects));
-  // (What a Scatter covers, whatever its eye says: it is seldom a target itself.)
-  const read = shown.flatMap(mesh => {
-    const scatter = mesh.userData.kind === 'scatter' ? mesh : parentOf(mesh, objects);
+  if (!objects.some(mesh => isCage(mesh) && cageAwaited(mesh))) return () => '';
+  let links: ReturnType<typeof resolveInstanceSources> | undefined;
+  const shownBy = (mesh: Mesh) => isInstance(mesh) ? instanceModels(mesh, objects, links ??= resolveInstanceSources(objects)) : [mesh];
+  const read = new Set([...new Set(targets)].filter(mesh => !eyeClosed(mesh, objects)).flatMap(shownBy));
+  // (What a Scatter covers, whatever its eye says: it is seldom a target itself. Each Scatter once, whichever of its
+  // pieces are read.)
+  const scatters = new Set([...read].map(mesh => mesh.userData.kind === 'scatter' ? mesh : parentOf(mesh, objects)));
+  for (const scatter of scatters) {
     const surface = scatter?.userData.kind === 'scatter' ? scatterSurface(scatter, objects) : null;
-    return surface ? [mesh, surface] : [mesh];
-  });
-  const links = read.some(isInstance) ? resolveInstanceSources(objects) : undefined;
+    if (surface) for (const mesh of shownBy(surface)) read.add(mesh);
+  }
   const isShape = (mesh: Mesh) => String(mesh.userData.kind).startsWith('sdf-');
-  const shapes = [...new Set(read.flatMap(mesh => isInstance(mesh) ? instanceModels(mesh, objects, links) : [mesh]))].filter(isShape);
-  const cages = cagesTakingPart(shapes, objects, isShape).filter(cageAwaited);
-  if (!cages.length) return '';
-  waiting(formsOf(cages));
-  const job: { stop?: () => void } = {}, stop = () => job.stop?.(), coming = cagesAwaited(cagesSettled(cages), job);
-  signal.addEventListener('abort', stop);
-  if (signal.aborted) stop();
-  try { return cagesLeftOut((await coming).filter(({ drawn, back }) => drawn || back), 'taken'); } catch (error) {
-    if ((error as Error)?.name !== 'AbortError') throw error;
-    return null;
-  } finally { signal.removeEventListener('abort', stop); }
+  const taking = cagesTakingPart([...read].filter(isShape), objects, isShape), taken = cagesTaken(taking), cages = taking.filter(cageAwaited);
+  if (cages.length) {
+    waiting(formsOf(cages));
+    const job: { stop?: () => void } = {}, stop = () => job.stop?.(), coming = cagesAwaited(cagesSettled(cages), job);
+    signal.addEventListener('abort', stop);
+    if (signal.aborted) stop();
+    try { await coming; } catch (error) {
+      if ((error as Error)?.name !== 'AbortError') throw error;
+      return null;
+    } finally { signal.removeEventListener('abort', stop); }
+  }
+  return () => cagesLeftOut(taken(), 'taken');
 }
 
 /** What an export says of the Cages it left out (`left`, cagesComing's): each by its name, two at most, then how many
@@ -202,11 +227,13 @@ export async function cagesBeforeCommand(targets: readonly Mesh[], objects: Mesh
  * "baked", "meshed"), those taken as drawn, their newest forms not made just now (CageLeftOut `drawn`): "Cage 1 is
  * written as drawn: its newest form could not be made just now (why)"; and those whose level went back meanwhile (`back`):
  * "Cage 1 is written at Balanced: Extra fine could not be made (why)". Without `done` (nothing was written: a refusal, a
- * failure), those are not said. Nothing where none was. */
+ * failure), those are not said. Nothing where none was. (Two reasons that are not sentences are parted by a semicolon:
+ * "... perhaps for want of memory its grid would hold ..." was one sentence made of two.) */
 export function cagesLeftOut(left: readonly CageLeftOut[], done = ''): string {
   const out = left.filter(({ drawn, back }) => !drawn && !back), drawn = done ? left.filter(({ drawn }) => drawn) : [];
   const back = done ? left.filter(({ back }) => back) : [], levels = new Set(back.map(cage => cage.back!.now)), chosen = new Set(back.map(cage => cage.back!.chosen));
-  const why = (some: readonly CageLeftOut[]) => [...new Set(some.map(({ reason }) => reason).filter(Boolean))].join(' ');
+  const why = (some: readonly CageLeftOut[]) => [...new Set(some.map(({ reason }) => reason).filter(Boolean))].reduce((said, reason) =>
+    !said ? reason : said.endsWith('.') && /^[A-Z]/.test(reason) ? `${said} ${reason}` : `${said.replace(/\.$/, '')}; ${reason}`, '');
   const names = (some: readonly CageLeftOut[]) => namesOf(some.map(({ name }) => name));
   return [
     !out.length ? '' : out.length === 1 ? `${out[0].name} was left out: its form could not be made (${why(out)})`

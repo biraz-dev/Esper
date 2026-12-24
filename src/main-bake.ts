@@ -12,7 +12,7 @@ import { geometryFromMeshData, weldPositions } from './mesh-data';
 import { isLocator } from './locator';
 import { sourceGeometry } from './modifiers';
 import { isModifier } from './modifier-objects';
-import { cageFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, formsAwaited, formsComingSaid, formsComingWhen, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
+import { cageFormless, cagesFormless, cageRefused, cageUnmade, cagesAwaited, cagesComing, cagesLeftOut, formsAwaited, formsComingSaid, formsComingWhen, isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility } from './object-visibility';
 import { cageAwaited, cageBounds, cageBuilt, cageGuessBounds, cagesSettled, cageTroubled, type CageLeftOut } from './cage-volumes';
 import { isCage, isGridShape } from './grid-shape';
 import { resolveInstanceSources, instanceModels } from './instances';
@@ -367,14 +367,22 @@ export function createBake(deps: BakeDeps) {
   // leave it out and hide it with its originals, so that once it came the baked form lacked it, or kept a cut it makes
   // (the review of 20 December: 382 samples of 89,603 lost with it set to Add, 355 more with it set to Subtract). Such a
   // bake does nothing, and says so (bakeRefusal; the Hollower as it opens), as one that would close a cut does. Not one
-  // whose form could not be made, for good: it takes no part before or after, and waiting would not make it.
-  const unbakedOf = (form: readonly ModelMesh[]) => withDescendants([...form], objects).filter(mesh => cageFormless(mesh, objects) === 'coming');
+  // whose form could not be made, for good: it takes no part before or after, and waiting would not make it. Nor would
+  // the baked form ever have one that a linked copy in the form shows, in a copied group beside shapes that have a form
+  // (cagesFormless): such a bake does nothing either.
+  const unbakedOf = (form: readonly ModelMesh[]) => [...cagesFormless(withDescendants([...form], objects), objects)].filter(([, why]) => why === 'coming').map(([cage]) => cage);
   // What such a bake says, `where` it hides them ("the bake", "the Hollower's bakes"): why plainly, then (unbakedFix)
   // when to try again, and where the cage helper could not make one just now, the way out that works at once: each taken
-  // out of what it is beneath.
+  // out of what it is beneath, or the linked copy that shows it left out.
   const unbakedSaid = (unbaked: readonly THREE.Mesh[], where: string) => `${formsComingSaid(unbaked)}, and ${where} would hide ${unbaked.length === 1 ? 'it' : 'them'} unbaked`;
-  const unbakedFix = (unbaked: readonly THREE.Mesh[], form: readonly ModelMesh[], again: string) => `${again} ${formsComingWhen(unbaked)}${!unbaked.some(cageTroubled) ? ''
-    : `, or take ${unbaked.length === 1 ? 'it' : 'them'} out of ${listed(form.filter(root => withDescendants([root], objects).some(mesh => unbaked.includes(mesh))))}`}`;
+  const unbakedFix = (unbaked: readonly THREE.Mesh[], form: readonly ModelMesh[], again: string) => {
+    const under = new Set<THREE.Mesh>(withDescendants([...form], objects)), beneath = unbaked.filter(mesh => under.has(mesh)), copied = unbaked.filter(mesh => !under.has(mesh));
+    const holding = (cages: readonly THREE.Mesh[], held: (root: ModelMesh) => Iterable<THREE.Mesh>) => listed(form.filter(root => [...held(root)].some(mesh => cages.includes(mesh))));
+    const out = !unbaked.some(cageTroubled) ? [] : [
+      beneath.length ? `take ${beneath.length === 1 ? 'it' : 'them'} out of ${holding(beneath, root => withDescendants([root], objects))}` : '',
+      copied.length ? `leave ${holding(copied, root => cagesFormless(withDescendants([root], objects), objects).keys())} out of it` : ''].filter(Boolean);
+    return `${again} ${formsComingWhen(unbaked)}${out.length ? `, or ${out.join(' and ')}` : ''}`;
+  };
   // Cages whose grids have not been made (object-visibility.ts cageUnmade), hidden by their eye (a project just opened,
   // say) or on show (still being made: a bake waits first only for the Cages that go into what it writes, exportCages),
   // among those a bake's cutters may cut (cutsTaken, by scope: any cut there "may") or whose fillets with it may grow

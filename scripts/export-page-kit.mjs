@@ -12,7 +12,7 @@ import { wasm, isSDF, normalizeSDF } from './slice-kit.mjs';
 
 const { isObjectHidden, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, applyObjectVisibility } = await load('object-visibility');
 const { exportCages, exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, finerExportNote, closingAgain } = await load('export-selection');
-const { meshSDFAsync } = await load('sdf');
+const { meshSDFAsync, sdfSeed } = await load('sdf');
 const { sdfAssemblies } = await load('sdf-scope');
 const { needsVolumeCPU } = await load('sdf-job');
 const { executeSDFJob } = await load('sdf-job-executor');
@@ -24,7 +24,7 @@ const { stlSurfaces } = await load('stl');
 const { createModifiers, sourceGeometry } = await load('modifiers');
 const { MAX_VOLUME_MEMORY_MB } = await load('volume-types');
 const { isCage } = await load('grid-shape');
-const { holdCageGrids } = await load('cage-volumes');
+const { cageWaiting, holdCageGrids } = await load('cage-volumes');
 // How the page tells that memory ran out, and what it says then (src/worker-stop.ts).
 const { workerFailure, outOfMemory, OUT_OF_MEMORY } = await load('worker-stop');
 
@@ -96,11 +96,11 @@ export async function exportedOnPage(objects, selected = [], { resolution = 1, d
   const exportButton = {};
   const dependencies = {
     modifiers: { update() {} }, getSelected: typeof selected === 'function' ? selected : () => selected, exportCages, exportObjects, objects, exportSDFSources, isSDF, meshWorker, stlSurfaces, MAX_VOLUME_MEMORY_MB,
-    cuttingSDFs, meshExportSDFs, meshSDFAsync, sdfWorker, sourceGeometry, createModifiers, report() {}, closingAgain,
+    cuttingSDFs, meshExportSDFs, meshSDFAsync, sdfSeed, sdfWorker, sourceGeometry, createModifiers, report() {}, closingAgain,
     sdf: { meshing: { resolution, decimation }, geometry: mesh => mesh.geometry }, isCage,
     isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),
     isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote,
-    cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, holdCageGrids, outOfMemory, OUT_OF_MEMORY,
+    cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, cageWaiting, holdCageGrids, outOfMemory, OUT_OF_MEMORY,
   };
   new Function(...Object.keys(dependencies), `${exportJS}\nreturn { selectionSTL };`)(...Object.values(dependencies));
   await exportButton.onclick();

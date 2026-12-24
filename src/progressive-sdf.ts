@@ -96,7 +96,9 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
       if (disposed || generation !== epoch || input.revision <= published || input.superseded) return;
       const nextShared = new Map<THREE.Mesh, Evaluation>();
       const next = new Map<THREE.Mesh, CapturedSurface>(), raw = new Map<THREE.Mesh, THREE.BufferGeometry>();
-      const links = resolveInstanceSources(capturedClones), owners = new Set(evaluator.displayGroups.flatMap(group => group.members));
+      // (A Cage with no form is in no group, but its surface, none, is given out too, and so what a linked copy of it
+      // shows: both stayed on screen in the form the Cage had before, though it takes no part.)
+      const links = resolveInstanceSources(capturedClones), owners = new Set([...evaluator.displayGroups.flatMap(group => group.members), ...evaluator.formless]);
       const included = (mesh: THREE.Mesh, visited = new Set<THREE.Mesh>()): boolean => {
         if (owners.has(mesh)) return true;
         if (!isInstance(mesh) || visited.has(mesh)) return false;
