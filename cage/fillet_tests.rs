@@ -54,7 +54,7 @@ impl Form {
 fn at(surface: &CageSurface, p: V) -> f32 {
     let grid = surface.grid();
     let [nx, ny, _] = grid.dimensions;
-    let q: V = std::array::from_fn(|a| (p[a] - grid.origin[a] as f32) / grid.spacing);
+    let q: V = std::array::from_fn(|a| (p[a] - grid.origin[a]) / grid.spacing);
     let low = q.map(|v| v.floor() as usize);
     let part: V = std::array::from_fn(|a| q[a] - low[a] as f32);
     (0..8)
