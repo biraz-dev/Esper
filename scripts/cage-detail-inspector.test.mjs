@@ -744,6 +744,23 @@ function wiredPage(meshes, maker) {
 // and the page not told at all after a refusal (a choice let go of by a press never asked for again). A fifth, the
 // refusal told as a form that came, fails cage-trouble.test.mjs; a sixth, the copy handed to what puts the level back,
 // fails cage-levels.test.mjs alone (main.ts finds the Cage by the copy's id).
+//
+// And one more ask was left, found by the browser's check (scripts/browser/cage-detail.spec.mjs: "Extra fine, exactly"
+// and then "Extra fine" once more, chosen as soon as the list allowed, with meshes drawn). Taking the choice back, the
+// page first lets its selection go, the scene still the one before, and looks at it; a Cage whose frame shows (its
+// first mesh still being made, or the Cage a cutter) is read itself there, at the level refused, its choice forgotten
+// and the refused grid let go of. So it asked for the level once more, as any settle: built at the level below for a
+// Cage no longer there, and kept, where a later choice of the level would have found it. Now the refused grid stays as
+// one still coming until the level is put back (cage-volumes.ts requested, cageShown). The kit runs the page's update
+// as a step is taken back, and reads the frames in it (scene, wiredPage).
+//
+// Seen failing before that change: "Extra fine, exactly; Extra fine" asked for, in the second and third orders below.
+// And on wrong cures, each failing here: the refused grid let go of at once, as before, with the level put back before
+// its choice is forgotten (asked for exactly twice); let go of at once, and only the object that asked kept from
+// asking meanwhile (the third order alone: the meshing's copy asked, the Cage's frame looks); let go of in the same
+// place, but before the level is put back; never let go of, or kept as a grid that could not be made for good (chosen
+// again, the level is never asked for again); let go of only where the level was put back, or only after the page has
+// looked again (a choice let go of by a press is never asked for as any other settle: the test after these).
 const HELPER_SHORT = 'the cage engine stopped part way, perhaps for want of memory';
 /** A cage helper that cannot make Extra fine: asked for exactly it refuses; otherwise it builds at Fine and says so, as
  * the helper's own work does (cage-build.ts). Each grid comes when `answers` is called; `asks`: what was asked for. */
