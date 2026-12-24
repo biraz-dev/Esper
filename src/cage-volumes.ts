@@ -296,8 +296,8 @@ function keep(key: string, entry: Entry, built: CageBuilt) {
 
 /** `record`'s grid at `level`: kept, coming, or asked for now (`ask`, how: CageAsk). A settle dropped for a newer pose
  * of its Cage leaves nothing kept, and is asked for again when it is wanted; so does a level chosen in the Inspector
- * that could not be made (refused as CAGE_LEVEL_REFUSED), which is put back (cageShown), and is tried again if chosen
- * again. */
+ * that could not be made (refused as CAGE_LEVEL_REFUSED), once it is put back (cageShown), and it is tried again if
+ * chosen again. */
 function requested(record: CageRecord, level: CageDetailLevel, ask: Omit<CageAsk, 'factor'> = {}): Promise<CageBuilt> {
   const key = cageGridKey(record, level), entry = entries.get(key);
   if (entry?.built) { entry.used = ++clock; return Promise.resolve(entry.built); }
@@ -322,10 +322,12 @@ function requested(record: CageRecord, level: CageDetailLevel, ask: Omit<CageAsk
       // (Woken at the wait's end to try again, where the words said promise it.)
       if (cageTriesAgain(reason(error))) wakeAt(key, wait);
     } else if (ask.exact) {
-      // (Nothing is kept, and the page is not told from here: whoever asked exactly puts the level back first and has
-      // the page look again after that, cageShown. Told from here, the page looked while the choice still stood, and
-      // asked a second time, exactly, for the level that had just been refused.)
-      entries.delete(key);
+      // (Left as it is, still coming for whoever looks, and the page is not told from here: whoever asked exactly puts
+      // the level back first, then lets this go and has the page look again, cageShown. Told from here, the page looked
+      // while the choice still stood, and asked a second time, exactly, for the level that had just been refused. And
+      // let go of here, it was asked for once more as the level was put back: the page, taking the choice back, first
+      // looks at the scene as it still stands, the Cage at that level and its choice forgotten, and a Cage whose frame
+      // shows (one that cuts, or whose first mesh is still being made) asked for it as for any settle.)
       throw Object.assign(new Error(reason(error)), { name: CAGE_LEVEL_REFUSED });
     } else { made.failure = reason(error); delete made.coming; came++; told(made.failure); }
     throw error;
@@ -559,16 +561,20 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
   if (!entry && maker && answered(mesh) && !(performance.now() < (troubled.get(key)?.after ?? 0))) {
     asked.set(mesh, key);
     const exact = change?.to === level.id;
-    requested(record, level, { ...(exact ? { exact } : {}), owner: mesh.uuid }).catch(error => {
+    const coming = requested(record, level, { ...(exact ? { exact } : {}), owner: mesh.uuid }), refused = entries.get(key);
+    coming.catch(error => {
       // (A level chosen in the Inspector that could not be made is put back, the grid it had shown all along; any
       // other failure is told, and the Cage takes no part.)
       if (!exact || overtaken(error) || inTrouble(error)) return;
-      if (changing.get(chosenFor) === change) {
-        changing.delete(chosenFor);
-        putBack({ mesh: chosenFor, from: change!.from, to: change!.to, why: reason(error), token: change!.token });
-      }
-      // (Only now is the page to look again, requested: the level is put back, or the choice was let go of meanwhile, by
-      // a drag begun, and the level is asked for as any other.)
+      // (The grid refused is let go of only once the level is put back, requested: until then nothing asks for it.)
+      try {
+        if (changing.get(chosenFor) === change) {
+          changing.delete(chosenFor);
+          putBack({ mesh: chosenFor, from: change!.from, to: change!.to, why: reason(error), token: change!.token });
+        }
+      } finally { if (refusedLevel(error) && entries.get(key) === refused) entries.delete(key); }
+      // (Only now is the page to look again: the level is put back, or the choice was let go of meanwhile, by a drag
+      // begun, and the level is asked for as any other.)
       lookAgain();
     });
   }

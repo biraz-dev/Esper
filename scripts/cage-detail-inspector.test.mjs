@@ -84,14 +84,16 @@ function inspector(objects, history, update = () => {}) {
   return options;
 }
 
-/** A scene of `meshes` with its history, as main.ts keeps them (an Undo puts new objects in the same list, and selects
- * again those of them that were selected, by their ids: restoreScene), and the Inspector on a stand-in page with
- * `selected`. `update`: the page's update, which the Inspector's changes run (inspector). */
+/** A scene of `meshes` with its history, as main.ts keeps them (an Undo first lets the selection go, the scene still the
+ * one before it, which runs the page's update; then it puts new objects in the same list, and selects again those of
+ * them that were selected, by their ids: restoreScene), and the Inspector on a stand-in page with `selected`. `update`:
+ * the page's update, which the Inspector's changes run too (inspector). */
 function scene(meshes, update) {
   const state = { objects: [...meshes], selected: [] };
   const defaults = { activeShading: 'white', defaultWireframe: false, spawnScale: 1 };
   state.history = createHistory(() => ({ objects: captureSceneObjects(state.objects), defaults, selected: state.selected.map(mesh => mesh.uuid), points: null,
     curvePoints: null, polygonPoints: null, editingPivot: null }), saved => {
+    state.selected = []; update?.();
     state.objects.splice(0, state.objects.length, ...saved.objects.map(row => restoreSceneObject(row, material())));
     state.selected = saved.selected.map(id => state.objects.find(mesh => mesh.uuid === id)).filter(Boolean);
   }, sceneHistoryKey);
@@ -692,15 +694,19 @@ test('the cage helper\'s client, made as the Cage\'s code comes, is told whether
 /** The page a Detail choice runs through, each part as it stands: the Inspector's list on a stand-in page and the scene
  * with its history (scene); the page's own meshing on its copies of the scene's objects (progressive-sdf.ts), its helper
  * a stand-in whose jobs `drawn` answers with a triangle each; and, cut out of main.ts, its answer as a grid comes
- * (toldOf) and its put back (putBackOf). The page's update (main.ts modifiers.update) is the meshing's here, which is
- * what reads Cages in it, so that a change in the Inspector has the meshing look at its copies before the Options panel
- * looks at the Cages themselves, as on the page. Grids are made by `maker`; `said`: what the put back said. */
+ * (toldOf) and its put back (putBackOf). The page's update (main.ts modifiers.update) is here what reads Cages in it:
+ * the meshing's update, and after it the frames of the scene's shapes, of which one that has no mesh of its own yet, or
+ * that cuts, shows its frame, read from the Cage itself (sdf-guide.ts updateSDFGuide, sourceKey). So a change in the
+ * Inspector has the meshing look at its copies before anything looks at the Cages themselves, as on the page, unless the
+ * meshing is still busy; and a step taken back has the page look once more at the scene as it still stands (scene).
+ * Grids are made by `maker`; `said`: what the put back said. */
 function wiredPage(meshes, maker) {
   const said = [], requests = [], page = { update() {} };
   const state = scene(meshes, () => page.update());
   const runner = { run: job => new Promise((resolve, reject) => requests.push({ job, resolve, reject })), cancel() {} };
   const meshing = createProgressiveSDF({}, state.objects, () => {}, runner, () => {});
-  page.update = () => { meshing.update(false); };
+  const framed = mesh => isCage(mesh) && (!meshing.geometry(mesh)?.getAttribute('position')?.count || normalizeSDF(mesh.userData.sdf).operation !== 'union');
+  page.update = () => { meshing.update(false); for (const mesh of state.objects) if (framed(mesh)) cageShown(mesh); };
   const objectOptions = { sync: () => state.panel.sync(), sayCageDetail: (ids, words) => { said.push(words); state.panel.sayCageDetail(ids, words); } };
   const putBack = putBackOf(state, { push: ([ids, words]) => objectOptions.sayCageDetail(ids, words) }, page.update);
   setCageGridMaker(maker, toldOf(state, () => false, objectOptions, { update: page.update }), putBack);
@@ -759,30 +765,38 @@ function helperWithoutExtraFine() {
   return { maker, asks, waiting, answers };
 }
 
-for (const first of ['the page\'s meshing', 'the Cage itself']) {
+// (`busy`: the meshing still at work on the Cage's first form as the level is chosen, so that its update waits and the
+// Cage's frame, read from the Cage itself, asks first. `cutter`: the Cage cuts another, so that its frame shows though
+// the meshing is at rest and has looked first.)
+for (const [first, busy, cutter] of [['the page\'s meshing', false, false], ['the Cage itself', true, false], ['the page\'s meshing, the frame of a Cage that cuts read after it', false, true]]) {
   test(`a level chosen in the Inspector that cannot be made is put back and said, asked for once: ${first} looked at first`, async () => {
     const page = standInPage();
     clearCageGrids();
-    const helper = helperWithoutExtraFine(), box = cage('Cage 1');
-    box.updateMatrixWorld();
-    const wired = wiredPage([box], helper.maker), { state } = wired, list = page.element('#cage-detail'), note = page.element('#cage-detail-note');
+    const helper = helperWithoutExtraFine(), box = cage('Cage 1'), others = cutter ? [cage('Cage 2', 'handle')] : [];
+    if (cutter) box.userData.sdf = { ...box.userData.sdf, operation: 'subtract' };
+    for (const mesh of [...others, box]) mesh.updateMatrixWorld();
+    const wired = wiredPage([...others, box], helper.maker), { state } = wired, list = page.element('#cage-detail'), note = page.element('#cage-detail-note');
+    const asked = () => helper.asks.slice(others.length + 1).join('; '), now = () => state.objects.find(mesh => mesh.uuid === box.uuid);
     try {
       state.selected = [box];
       wired.update(); await helper.answers();
-      // (The meshing at rest, so that its update looks at once; or still busy with the Cage's first form, so that it
-      // waits and the Options panel, looking at the Cage itself, asks first.)
-      if (first !== 'the Cage itself') await wired.drawn();
+      if (!busy) await wired.drawn();
       state.panel.sync();
-      assert.deepEqual([list.disabled, list.value, helper.asks.join('; ')], [false, 'balanced', 'Balanced']);
+      assert.deepEqual([list.disabled, list.value, helper.asks.join('; ')], [false, 'balanced', ['Balanced', ...others.map(() => 'Balanced')].join('; ')]);
       list.value = 'extra-fine'; list.onchange();
-      assert.equal(helper.asks.slice(1).join('; '), 'Extra fine, exactly', 'how the level chosen was asked for');
+      assert.equal(asked(), 'Extra fine, exactly', 'how the level chosen was asked for');
       await helper.answers(); await wired.drawn(); await helper.answers();
-      const now = state.objects[0];
-      assert.equal(helper.asks.slice(1).join('; '), 'Extra fine, exactly', 'what was asked for in all');
-      assert.deepEqual([cageDetailOf(now).id, list.value, list.disabled, cageShown(now)?.built.factor], ['balanced', 'balanced', false, 1], 'not put back');
+      assert.equal(asked(), 'Extra fine, exactly', 'what was asked for in all');
+      assert.deepEqual([cageDetailOf(now()).id, list.value, list.disabled, cageShown(now())?.built.factor], ['balanced', 'balanced', false, 1], 'not put back');
       const words = `Extra fine could not be made: ${HELPER_SHORT}. The Cage stays at Balanced.`;
       assert.deepEqual([wired.said.length, wired.said[0], note.hidden, note.textContent], [1, words, false, words]);
       assert.deepEqual([state.history.canUndo, state.history.canRedo, helper.waiting.length], [false, false, 0], 'left as an Undo step, or a Redo, or more asked for');
+      // Chosen again, it is asked for again, once and exactly, and put back again.
+      state.selected = [now()]; state.panel.sync();
+      list.value = 'extra-fine'; list.onchange();
+      await helper.answers(); await wired.drawn(); await helper.answers();
+      assert.equal(asked(), 'Extra fine, exactly; Extra fine, exactly', 'chosen again: what was asked for in all');
+      assert.deepEqual([cageDetailOf(now()).id, list.value, wired.said.length, helper.waiting.length], ['balanced', 'balanced', 2, 0], 'chosen again');
     } finally { wired.dispose(); page.restore(); }
   });
 }
