@@ -31,6 +31,15 @@ const { workerFailure, outOfMemory, OUT_OF_MEMORY } = await load('worker-stop');
 const kernel = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
 /** The mesher's helper workers, as they run a job: a Cage's and a converted mesh's in the volume kernel. */
 export const helperRunner = { async run(job) { return needsVolumeCPU(job) ? executeVolumeJob(wasm, kernel, job) : executeSDFJob(wasm, job); }, cancel() {} };
+/** `objects` made anew under their own ids, as the page makes a scene again from its undo history (main.ts restoreScene):
+ * a Detail that the engine refuses is put back so, and that can come while a command waits for a Cage's form. Each
+ * object in the list gives way to another with its id, name, place and record; the new ones of `rows` are returned. */
+export function madeAnew(objects, rows) {
+  const anew = objects.map(mesh => Object.assign(mesh.clone(), { uuid: mesh.uuid })), found = rows.map(row => anew[objects.indexOf(row)]);
+  anew.forEach(mesh => mesh.updateMatrixWorld());
+  objects.splice(0, objects.length, ...anew);
+  return found;
+}
 const filesSource = readFileSync(new URL('../src/main-files.ts', import.meta.url), 'utf8');
 /** main-files.ts from `from` up to `to`, as it is. */
 export function filesPart(from, to) {
@@ -53,10 +62,12 @@ export async function injected(name, imports) {
 
 /** Export STL of `objects` pressed on the page, `selected` selected, the scene meshed at `resolution` (and simplified by
  * `decimation`, the scene's own setting, where one is given), its jobs run by `runner` (as the helper workers run
- * them): the footer's line, and the file written, by its digest (none where it could not be). `helper`: the mesh
- * helper's Worker in place of the stand-in (the real one on this thread, scripts/memory-kit.mjs), started with `module`
- * where one is given. */
-export async function exportedOnPage(objects, selected = [], { resolution = 1, decimation = 0, runner = helperRunner, helper, module } = {}) {
+ * them): the footer's line, and the file written, by its digest (none where it could not be). `selected` may be a
+ * function instead, the selection as it stands whenever the page asks: a row clicked in the Scene list while the export
+ * is under way makes a new list, as the page does. `helper`: the mesh helper's Worker in place of the stand-in (the real
+ * one on this thread, scripts/memory-kit.mjs), started with `module` where one is given. `status`: the footer, where a
+ * test reads it meanwhile. */
+export async function exportedOnPage(objects, selected = [], { resolution = 1, decimation = 0, runner = helperRunner, helper, module, status = { textContent: '' } } = {}) {
   applyObjectVisibility(objects);
   const downloaded = [];
   class MeshWorker {
@@ -81,9 +92,9 @@ export async function exportedOnPage(objects, selected = [], { resolution = 1, d
   };
   const sdfWorker = runner;
   const work = { volumeConversionKey: null, meshOperation: null, exporting: false, slicing: false, conversionRepairing: false, baking: null, ioVersion: 0, cancelFileRead: undefined };
-  const status = { textContent: '' }, exportButton = {};
+  const exportButton = {};
   const dependencies = {
-    modifiers: { update() {} }, getSelected: () => selected, exportCages, exportObjects, objects, exportSDFSources, isSDF, meshWorker, stlSurfaces, MAX_VOLUME_MEMORY_MB,
+    modifiers: { update() {} }, getSelected: typeof selected === 'function' ? selected : () => selected, exportCages, exportObjects, objects, exportSDFSources, isSDF, meshWorker, stlSurfaces, MAX_VOLUME_MEMORY_MB,
     cuttingSDFs, meshExportSDFs, meshSDFAsync, sdfWorker, sourceGeometry, createModifiers, report() {}, closingAgain,
     sdf: { meshing: { resolution, decimation }, geometry: mesh => mesh.geometry }, isCage,
     isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),

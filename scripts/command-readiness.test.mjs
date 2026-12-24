@@ -104,13 +104,15 @@ function mainAdapter(s, selected, workplane, reports) {
     `let geometryCommand=null, sceneBusy=false, busyRevision=0; ${adapterJS}; return withCurrentGeometry;`)
     (s.sdf, selected, workplane, s.mods, text => reports.push(text), () => {}, s.objects, withDescendants, cagesBeforeCommand);
 }
+// (Said as the other commands say it: "Measure: Command context changed" told the owner nothing. Seen failing before the
+// change of 24 December.)
 for (const context of ['selection', 'workplane']) test(`main command adapter rejects changed ${context} before mutation`, async () => {
   const cube = model(), s = setup([cube]), selected = [cube], reports = [];
   const plane = { position: new THREE.Vector3(), orientation: new THREE.Quaternion() };
   const command = mainAdapter(s, selected, plane, reports); let calls = 0;
   const pending = command('Measure', () => calls++, [cube]);
   if (context === 'selection') selected.length = 0; else plane.position.y = 1;
-  await pending; assert.equal(calls, 0); assert.match(reports.at(-1), /Command context changed/); s.dispose();
+  await pending; assert.equal(calls, 0); assert.equal(reports.at(-1), `Measure cancelled · The ${context} changed while it waited · nothing changed`); s.dispose();
 });
 
 test('actual Drop to Floor handler declares selected visible branch dependencies and commits once', async () => {

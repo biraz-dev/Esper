@@ -198,9 +198,11 @@ const escapeJS = (() => {
 // it there: nothing is downloaded, and the footer says the export was cancelled. It went on waiting, and wrote the file
 // once the form came. (Seen failing before; and on the wrong cure that stops it only once the form has come, which may
 // be never: here the helper never answers.) Escape here is the page's own, and so is cancelBake, which stops the wait.
-// While it waits, the footer says so, and that Escape stops it (it said nothing), and once the wait is over it says
-// what it said before, as an export with no Cage does until the file is written. (Wrong cures this catches: nothing
-// said while it waits; the waiting words left in the footer while the file is written.)
+// While it waits, the footer says so, and that Escape stops it (it said nothing), and once the wait is over it says that
+// it is meshing. (It went back to what it said before the press, as an export with no Cage says nothing until the file
+// is written. But after an earlier stop that was "STL export cancelled · … · nothing written", standing for seconds while
+// the file was made: the review of 23 December. Seen failing before the change. Wrong cures this catches: nothing said
+// while it waits; the waiting words left in the footer while the file is written.)
 const cancelJS = (() => {
   const source = readFileSync(new URL('../src/main-bake.ts', import.meta.url), 'utf8'), start = source.indexOf('  function cancelBake() {'), end = source.indexOf('  // A bake: a form as it is shown', start);
   assert.ok(start >= 0 && end > start, 'main-bake.ts still has cancelBake');
@@ -222,11 +224,11 @@ test('Escape while Export STL waits for a Cage\'s form stops it there: no file i
     escapeKey({ key: 'Escape', repeat: false, target: {}, preventDefault() {} });
     await Promise.race([done, new Promise(resolve => setTimeout(resolve, 2000))]);
     assert.deepEqual([exporting.status.textContent, exporting.downloaded.length, exporting.work.exporting, exporting.tasks.length], ['STL export cancelled', 0, false, 0]);
-    // Its form refused a moment later: once the wait is over, the footer says what it said before while the file is
-    // written, and then what was written, the Cage left out.
+    // Its form refused a moment later: once the wait is over, the footer says that the file is being made, not what it
+    // said before the press, and then what was written, the Cage left out.
     clearCageGrids(); setCageGridMaker({ build: () => new Promise((_resolve, reject) => setTimeout(() => reject(new Error('This cell would fold over.')), 5)) });
     const writing = await exportingPage([...ball(moved(3)), cage], 1, { holding: ['stl'] });
-    writing.status.textContent = 'Line cut · Ball cut';
+    writing.status.textContent = 'STL export cancelled · The selection changed while it waited · nothing written';
     const written = writing.exportButton.onclick(), waitingSaid = writing.status.textContent;
     for (let waited = 0; !writing.tasks.includes('stl'); waited++) {
       assert.ok(waited < 20000, 'the file is handed to the writer');
@@ -234,7 +236,7 @@ test('Escape while Export STL waits for a Cage\'s form stops it there: no file i
     }
     const writingSaid = writing.status.textContent;
     writing.answer(); await written;
-    assert.deepEqual([waitingSaid, writingSaid, writing.downloaded.length], ['Export STL · Waiting for Cage 1\'s form · Escape cancels', 'Line cut · Ball cut', 1]);
+    assert.deepEqual([waitingSaid, writingSaid, writing.downloaded.length], ['Export STL · Waiting for Cage 1\'s form · Escape cancels', 'Export STL · Meshing · Escape cancels', 1]);
     assert.ok(writing.status.textContent.startsWith('Exported ') && writing.status.textContent.includes(' · Cage 1 was left out: its form could not be made (This cell would fold over.)'),
       writing.status.textContent);
   } finally { setCageGridMaker(undefined); clearCageGrids(); }

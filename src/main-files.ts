@@ -303,20 +303,31 @@ export function createFiles(deps: FilesDeps) {
       // the export, and nothing is downloaded: a job stands for the wait, main-arrange.ts.)
       const cages = exportCages(getSelected(), objects), coming = cagesComing(objects, cages);
       if (coming) {
-        const job: BakeJob = { cancelled: false, panel: false };
+        const job: BakeJob = { cancelled: false, panel: false }, picked = [...getSelected()];
         work.baking ??= job;
         // (While a form is still to come, the footer says so, and that Escape stops it: it said nothing, so nobody was
-        // told. Then it says what it said before, as an export with no Cage does until the file is written.)
-        const awaited = formsAwaited(objects, cages), before = status.textContent;
+        // told. Then it says that the file is being made. It went back to what it had said before the press, and after an
+        // earlier stop that was "STL export cancelled · … · nothing written", standing while the file was made.)
+        const awaited = formsAwaited(objects, cages);
         if (awaited) status.textContent = `Export STL · Waiting for ${awaited} · Escape cancels`;
         try { left = await cagesAwaited(coming, job); } finally {
           if (work.baking === job) work.baking = null;
-          if (awaited) status.textContent = before;
+          if (awaited) status.textContent = 'Export STL · Meshing · Escape cancels';
+        }
+        // (The file is the selection made at the press, or none. The Scene list takes clicks while the scene is held, and
+        // what is written is read once the wait is over: a row clicked meanwhile was written in place of what was
+        // selected at the press, under the usual line, and a Cage of its own was written as it then stood, its newest
+        // form never waited for. The same rows in the same order are no change, told by their ids, as Bake SDF tells
+        // them: main-bake.ts stillSelected.)
+        if (getSelected().length !== picked.length || getSelected().some((mesh, i) => mesh.uuid !== picked[i].uuid)) {
+          status.textContent = 'STL export cancelled · The selection changed while it waited · nothing written'; return;
         }
       }
-      const told = slicedExport();
-      downloadSTL(await selectionSTL(getSelected(), sdf.meshing, undefined, told));
-      const meshes = exportObjects(getSelected(), objects);
+      // (`written`: the selection the file is made of. A row clicked while it is meshed changes the selection, not the
+      // file, and the line counted the rows selected at the end.)
+      const told = slicedExport(), written = getSelected();
+      downloadSTL(await selectionSTL(written, sdf.meshing, undefined, told));
+      const meshes = exportObjects(written, objects);
       // A volume scene too large for its RAM allowance, or for the mesher, at
       // the chosen detail was exported more coarsely; say so, and how to get
       // full detail where an allowance gives it: a converted mesh's, in the
