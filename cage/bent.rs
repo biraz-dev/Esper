@@ -83,7 +83,12 @@ pub(super) fn foot(p: V, triangle: &Triangle, guide: &GuideTriangle) -> (V, V) {
 /// (Between a node and its nearest triangle lies no other, so the node's winding says whether that
 /// triangle is seen: air outside it, clay inside. A skin buried in the clay, or turned inside out,
 /// keeps its flat distances, for its sides are not the form's.)
-pub(super) fn smooth(vol: &mut Volume, tris: &[Triangle], guides: &[GuideTriangle], winding: &[i16]) {
+pub(super) fn smooth(
+    vol: &mut Volume,
+    tris: &[Triangle],
+    guides: &[GuideTriangle],
+    winding: &[i16],
+) {
     if guides.len() != tris.len() {
         return;
     }
