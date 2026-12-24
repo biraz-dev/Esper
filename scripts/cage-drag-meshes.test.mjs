@@ -46,7 +46,9 @@ import { load } from './load-typescript.mjs';
 //   - the mark while the Cage shows any preview, the newest pose's or not: the moving drag, held still (no job),
 //     the slow drag and the rests;
 //   - the mark while no preview is being made, whatever the Cage shows: the moving drag (a pass more at the first
-//     pose, which the page looks at before its preview is asked for).
+//     pose, which the page looks at before its preview is asked for);
+//   - the newest pose's preview started on at once, the job under way set aside (as a drag's first job sets a settled
+//     one aside): held still while the helper is at work (a job as the preview comes).
 // Two that are not wrong and pass every test: the mark left out of the key an evaluation carries (the meshing looks
 // again by itself as its helper answers), and the mark for the newest pose's preview alone, not also its settled
 // grid shown (during a drag the two fall together).
