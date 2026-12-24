@@ -5,7 +5,7 @@ import { pinGeometry } from './geometry-leases';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { withDescendants } from './hierarchy';
 import { isCage, isGridShapeKind } from './grid-shape';
-import { cageCopied, cageGridsCame } from './cage-volumes';
+import { cageCopied, cageGridsCame, cageShowsNewest } from './cage-volumes';
 import type { SDFRunner } from './sdf-job';
 import type { Softened } from './thin-shape';
 import type { CapturedSurface, DisplayGroup } from './display-snapshots';
@@ -43,11 +43,13 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
   let observed = 0, published = 0, output = new Map<THREE.Mesh, THREE.BufferGeometry>(), captures = new Map<THREE.Mesh, CapturedSurface>();
   let groups: DisplayGroup[] = [], releases: (() => void)[] = [];
   let stats = { triangles: 0, limited: false, limitReason: undefined as string | undefined };
-  // The last update's key and its parts (see `update`): the matrices, the rest, and the Cages' grids come.
-  const keyed = { key: '', matrices: '[]', rest: '', came: 0, values: new Float64Array(0) };
+  // The last update's key and its parts (see `update`): the matrices, the rest, and the Cages' grids come and levels.
+  const keyed = { key: '', matrices: '[]', rest: '', came: '', values: new Float64Array(0) };
   // The matrices and the rest of the key the last evaluation was asked for with (none after a reset or a retry), and how
   // many evaluations have been asked for by a change of the scene's own, not by Cages' grids alone (see `withCurrent`).
   let asked: { matrices: string; rest: string } | undefined, changes = 0;
+  // The models that the evaluation begun last left to the GPU (`attempted` is its key).
+  let leftOut: readonly THREE.Mesh[] = [];
   function clearGraph() {
     core?.dispose(); modifiers?.dispose();
     for (const clone of clones) for (const material of new Set(Array.isArray(clone.material) ? clone.material : [clone.material])) material.dispose();
@@ -61,7 +63,7 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
     asked = undefined;
   }
   function start(input: Input) {
-    const generation = epoch; attempted = input.key; activeInput = input; failure = undefined;
+    const generation = epoch; attempted = input.key; leftOut = input.skipped; activeInput = input; failure = undefined;
     if (!core) {
       clones = input.rows.map(row => {
         const clone = new THREE.Mesh(row.geometry); clone.uuid = row.model.uuid; clone.matrixAutoUpdate = false; originals.set(clone, row.model);
@@ -94,7 +96,9 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
       if (disposed || generation !== epoch || input.revision <= published || input.superseded) return;
       const nextShared = new Map<THREE.Mesh, Evaluation>();
       const next = new Map<THREE.Mesh, CapturedSurface>(), raw = new Map<THREE.Mesh, THREE.BufferGeometry>();
-      const links = resolveInstanceSources(capturedClones), owners = new Set(evaluator.displayGroups.flatMap(group => group.members));
+      // (A Cage with no form is in no group, but its surface, none, is given out too, and so what a linked copy of it
+      // shows: both stayed on screen in the form the Cage had before, though it takes no part.)
+      const links = resolveInstanceSources(capturedClones), owners = new Set([...evaluator.displayGroups.flatMap(group => group.members), ...evaluator.formless]);
       const included = (mesh: THREE.Mesh, visited = new Set<THREE.Mesh>()): boolean => {
         if (owners.has(mesh)) return true;
         if (!isInstance(mesh) || visited.has(mesh)) return false;
@@ -134,7 +138,13 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
       activeInput = undefined; active = undefined;
       invalidate();
       // Do not capture again here: pending input already owns its click-time graph.
-      if (desired) { const next = desired; desired = undefined; if (next.key !== attempted) start(next); else next.release(); }
+      // (One of the same scene is begun all the same where it needs a model that the one just made left to the GPU: a
+      // command asked for that model's mesh meanwhile. Let go of as nothing new, it left the command to read the
+      // surface the model was born with, and Drop to Floor put a 24 mm ball down as the 50 mm ball it was made as.)
+      if (desired) {
+        const next = desired, spared = new Set(next.skipped); desired = undefined;
+        if (next.key !== attempted || leftOut.some(mesh => !spared.has(mesh))) start(next); else next.release();
+      }
     });
     active = pending;
   }
@@ -238,10 +248,14 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
       // (every frame of a turning view) writes out no matrix.
       // (And, last, with a Cage in the scene, how many Cages' grids have come or been refused: a Cage's grid comes from the
       // cage helper with nothing in its settings changing, and it is meshed from that grid then, or, refused, not at all.
-      // cage-volumes.ts cageGridsCame. Kept apart from the rest: as a grid comes nobody has changed the scene, and a
-      // command waiting for the current geometry waits for what it brings, withCurrent.)
-      const rest = JSON.stringify([rows.map(row => [row.data, row.name]), quality, interacting, required.map(mesh => mesh.uuid)]);
-      const came = objects.some(isCage) ? cageGridsCame() : 0;
+      // cage-volumes.ts cageGridsCame. With it each Cage's level, which changes nothing until its grid comes. Kept apart
+      // from the rest: as a grid comes nobody has changed the scene, nor as a level that could not be made goes back
+      // (main.ts putCageDetailBack), and a command waiting for the current geometry waits for what it brings,
+      // withCurrent. Nobody can choose a level meanwhile: the Inspector's list is held with the scene.)
+      const cages = rows.filter(row => isCage(row.model));
+      const rest = JSON.stringify([rows.map(row => [row.data.cageDetail === undefined ? row.data : { ...row.data, cageDetail: undefined }, row.name]),
+        quality, interacting, required.map(mesh => mesh.uuid)]);
+      const came = cages.length ? `${cageGridsCame()} ${cages.map(row => row.data.cageDetail ?? '').join()}` : '';
       let moved = keyed.values.length !== rows.length * 16;
       if (moved) keyed.values = new Float64Array(rows.length * 16);
       for (let i = 0, at = 0; i < rows.length; i++) {
@@ -250,16 +264,26 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
       }
       if (moved) keyed.matrices = JSON.stringify(rows.map(row => row.matrix));
       if (moved || rest !== keyed.rest || came !== keyed.came) { keyed.rest = rest; keyed.came = came; keyed.key = `${keyed.matrices}${rest}${came}`; }
-      const key = keyed.key;
       // Drawn without a mesh, unless a command needs it. Only a model left
       // unmeshed that now needs one evaluates again: a guard on the current
       // geometry (currentGuard) stays good as the command lets go of it.
       drawn = drawnNow();
       const skipped = objects.filter(mesh => drawn.has(mesh) && !demanded.has(mesh)), skipping = new Set(skipped);
+      // The key, with a mark while a Cage whose points are dragged, meshed here, shows the hand's newest pose
+      // (cage-volumes.ts cageShowsNewest). A drag's preview comes from the cage helper with nothing above changing, so
+      // it was taken up only at the hand's next pose, or as the meshing's own helper answered: with the hand held
+      // still, the mesh stayed a preview or more behind the Cage until the point was let go. Now the newest pose's
+      // preview counts as it comes. One with a newer pose behind it is taken up as before, so a drag that keeps moving
+      // is meshed just as often, job for job. Where a preview comes before the next pose, its job is sent as it comes
+      // and the next pose's look then finds nothing to mesh: a pass more, no job more
+      // (scripts/cage-drag-meshes.test.mjs). No mark where the GPU draws the Cage, or shows what moves (`hold`):
+      // nothing is meshed of it there while its points are dragged.
+      const newest = interacting && !hold && objects.some(mesh => !skipping.has(mesh) && cageShowsNewest(mesh));
+      const key = newest ? `${keyed.key}+` : keyed.key;
       const needless = [...unmeshed].every(mesh => skipping.has(mesh));
       if (key === previous && needless) return completed;
-      // (Asked for by Cages' grids alone: the matrices and the rest as the last evaluation was asked for, and nothing
-      // left unmeshed that a command now needs.)
+      // (Asked for by Cages' grids alone, or by a level put back: the matrices and the rest as the last evaluation was
+      // asked for, and nothing left unmeshed that a command now needs.)
       const gridsAlone = needless && asked !== undefined && asked.matrices === keyed.matrices && asked.rest === keyed.rest;
       previous = key; asked = { matrices: keyed.matrices, rest: keyed.rest };
       if (!gridsAlone) changes++;

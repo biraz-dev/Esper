@@ -56,6 +56,8 @@ export interface VolumeKernel {
   nv_field_refined?(output: number): void;
   nv_field_clear_caches?(): void;
   esper_heap_bytes?(): number;
+  /** How many allocations the module has been refused (rust/src/lib.rs). */
+  esper_alloc_refused?(): number;
 }
 
 /** The most bytes a Cage's grid takes (gridFromSamples): the largest the cage note
@@ -258,6 +260,9 @@ export function createVolumeKernel(wasm: VolumeKernel) {
     // Heap in use where the module reports it: its linear memory never
     // shrinks, but freed field buffers are reused, not retained.
     get memoryBytes() { return wasm.esper_heap_bytes ? wasm.esper_heap_bytes() + 1024 * 1024 : wasm.memory.buffer.byteLength; },
+    /** How many allocations the kernel's module has been refused since it was made: one refused while a job ran tells
+     * that the job ran out of memory, whatever it said (worker-stop.ts). */
+    get refused() { return wasm.esper_alloc_refused?.() ?? 0; },
     get hasField() { return !!wasm.nv_field; },
     // The module's id for a grid and its closed triangles, copied in once.
     volumeId(grid: Uint8Array, triangles: Float32Array, keep: Set<number> = new Set(), external = false): number {

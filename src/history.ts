@@ -120,14 +120,15 @@ export function createHistory<T>(capture: () => T, restore: (state: T) => void, 
      * Back to the state a mark was taken at, as if the edits since were never
      * made: they leave nothing to redo. False, changing nothing, while an edit
      * is open, after an undo past the mark, or once trimming has dropped it.
+     * `back`: how the scene goes back to that state (the whole of it, as an undo does, unless given).
      */
-    rollback(mark: number): boolean {
+    rollback(mark: number, back: (state: T) => void = restore): boolean {
       const index = mark - trimmed;
       if (editing || index < 0 || index > undo.length) return false;
       if (index === undo.length) return true;
       while (undo.length > index + 1) release(undo.pop()!);
       release(current); current = undo.pop()!;
-      discard(redo); before = undefined; restore(current.state); return true;
+      discard(redo); before = undefined; back(current.state); return true;
     },
     undo() {
       if (!undo.length) return;

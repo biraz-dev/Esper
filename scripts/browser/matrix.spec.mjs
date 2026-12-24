@@ -989,15 +989,29 @@ test('Matrix is drawn at the resolution while moving as the view turns, with ray
     expect(Math.abs(frame.rows), `its rays as wide as the pixels drawn: ${JSON.stringify(frame)}`).toBeLessThanOrEqual(1);
     // (At rest after a turn below full: the frame after the last moving one, at that step still, and the full one
     // a moment later; or that one alone, where frames come too slowly for a moment's wait to be left. After a turn
-    // at full: one. Counted while the pointer was still held down.)
+    // at full: one, unless the level was lowered as it ended (saidOf). Counted while the pointer was still held down.)
     expect(heldRest, `frames drawn at rest after a turn at ${step}, the pointer held still`).toBeGreaterThanOrEqual(1);
-    expect(heldRest, `frames drawn at rest after a turn at ${step}, the pointer held still`).toBeLessThanOrEqual(step === 1 ? 1 : 2);
+    expect(heldRest, `frames drawn at rest after a turn at ${step}, the pointer held still`).toBeLessThanOrEqual(2);
     return step;
   };
-  // What Stats says of it: full, or the step and why (the words are checked whole in the test after this one).
-  const saidOf = (text, who, step) => expect(text, `Stats, after a turn that ended at ${step}`).toMatch(step === 1
-    ? new RegExp(`^100% while moving \\(${who}: (full until frames come late|lowered from full, .+)\\)$`)
-    : new RegExp(`^(100|85|70|60|50)% while moving \\(${who}: lowered from full, .+\\)$`));
+  // What Stats says of it: full, or the step and why (the words are checked whole in the test after this one). It names
+  // the resolution of the next moving frame, and the card's time for a frame comes a few frames after it (gpu-timer.ts):
+  // a turn drawn in full to its last frame can be found too slow only as it ends, and then Stats names a lower step
+  // already. That is no fault, and only the card's time can come so late: frames that come late are counted as they are
+  // drawn. (On 24 December a runner whose software graphics took 87 and 96 ms a frame did so twice in one run, and this
+  // test, which had taken the two for one, failed; with the card's times held back until the turn was over, main's page
+  // of 23 December did it here too.)
+  const saidOf = (text, who, step) => {
+    const said = `Stats, after a turn that ended at ${step}`;
+    if (step < 1) expect(text, said).toMatch(new RegExp(`^(100|85|70|60|50)% while moving \\(${who}: lowered from full, .+\\)$`));
+    else if (text.startsWith('100%')) {
+      expect(text, said).toMatch(new RegExp(`^100% while moving \\(${who}: (full until frames come late|lowered from full, .+)\\)$`));
+      expect(heldRest, 'frames drawn at rest after a turn at full, the pointer held still').toBe(1);
+    } else {
+      expect(text, said).toMatch(new RegExp(`^(85|70|60|50)% while moving \\(${who}: lowered from full, frames took too long on the graphics card: [\\d.]+ ms, more than 85% of a 16\\.7 ms frame; .+\\)$`));
+      expect(Number(text.match(/card: ([\d.]+) ms/)[1]), 'the time the card took, over the mark').toBeGreaterThan(0.85 * 1000 / 60 - 0.05);
+    }
+  };
   let step = atStep(drawn, 'Matrix');
   await rests('Matrix at rest after a turn');
   let said = await stats();

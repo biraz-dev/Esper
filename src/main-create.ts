@@ -17,7 +17,7 @@ import { createContourDialog } from './contour-dialog';
 import { type ReliefOptions, reliefGeometry } from './relief';
 import { createReliefDialog } from './relief-dialog';
 import { normalizeField, DEFAULT_FIELD } from './field';
-import { isInstanceSource, isInstance } from './instances';
+import { instanceModels, isInstance, isInstanceSource } from './instances';
 import { modifierFit } from './object-extent';
 import { setWireDisplay, type WireDisplay } from './wire-display';
 import { type SDFShape, sdfSeed, NEW_SDF, isSDF, normalizeSDF } from './sdf';
@@ -25,7 +25,8 @@ import { sliceCages, sliceRefusal, sliceTargets, sliceLeftOut, sliceSDFAsync } f
 import { disposeSDFGuide } from './sdf-guide';
 import { CAGE_FORMS, type CageFormName } from './cage-forms';
 import { cageTroubled, holdCageGrids, type CageLeftOut } from './cage-volumes';
-import { cagesAwaited, cagesComing, formsAwaited } from './object-visibility';
+import { cagesAwaited, cagesComing, formlessSaid, formsAwaited } from './object-visibility';
+import { isSDFOperator } from './sdf-scope';
 import { type ModelMesh, type Shading } from './scene-state';
 import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work, Primitive, DrawShape } from './main-context';
 import type { createSDFWorker } from './sdf-worker-client';
@@ -47,7 +48,7 @@ export type CreateDeps =
   work: Work;
   sdfWorker: ReturnType<typeof createSDFWorker>;
   arrivingWire: (shading: Shading) => WireDisplay;
-  withCurrentGeometry: (label: string, action: () => void, required?: THREE.Mesh[]) => Promise<void>;
+  withCurrentGeometry: (label: string, action: () => void, required?: THREE.Mesh[], reads?: THREE.Mesh[]) => Promise<void>;
   shadingMaterial: (shading?: Shading, ceramic?: CeramicSettings) => THREE.MeshMatcapMaterial;
   getCreatingCurve(): boolean;
   setCreatingCurve(value: boolean): void;
@@ -304,11 +305,25 @@ export function createCreate(deps: CreateDeps) {
   document.querySelector<HTMLButtonElement>('#add-scatter')!.onclick = () => addModifier('scatter');
   // Contour: the selection's outline on the workplane, extruded solid or as a
   // cookie cutter's wall. The originals stay as they are.
+  // (What Contour and Emboss read of the selection: the rows on show among it and all it holds, those that have a surface.
+  // Asked again once the wait is over. Before it (`soon`), an SDF shape with none counts too, and a linked copy, which
+  // may show one: the display meshes the shapes a command reads, and the usual one, which draws them on the GPU, no
+  // other. Asked only before the wait, both refused a Cage selected, "select the objects to outline first", and left one
+  // in a group out without a word.)
+  const readRows = () => withDescendants(getSelected(), objects).filter(mesh => mesh.visible && !isModifier(mesh) && !isLocator(mesh));
+  const surfacesRead = (soon = false) => readRows().filter(mesh => !!mesh.geometry.getAttribute('position')?.count || soon && (isSDF(mesh) || isInstance(mesh)));
+  // (Why nothing of the selection had a surface once the wait was over: a Cage whose form could not be made, a cutter, or
+  // a shape wholly inside another. That last was said of all three. Of a linked copy, what it shows is looked at.)
+  const nothingRead = (what: string) => {
+    const rows = readRows(), read = rows.flatMap(row => isInstance(row) ? instanceModels(row, objects) : [row]);
+    return formlessSaid(rows, objects) || (read.length && read.every(isSDFOperator) ? 'a cutter has no surface of its own'
+      : `the selection has no surface to ${what} (a shape wholly inside another has none)`);
+  };
   function createContour(settings: ContourOptions) {
-    const sources = withDescendants(getSelected(), objects).filter(mesh => mesh.visible && !isModifier(mesh) && !isLocator(mesh)
-      && mesh.geometry.getAttribute('position')?.count);
-    if (!sources.length) { report('Contour: select the objects to outline first'); return; }
+    if (!surfacesRead(true).length) { report('Contour: select the objects to outline first'); return; }
     void withCurrentGeometry('Contour', () => {
+      const sources = surfacesRead();
+      if (!sources.length) { report(`Contour: ${nothingRead('outline')}`); return; }
       const plane = new THREE.Matrix4().compose(workplane.position, workplane.orientation, new THREE.Vector3(1, 1, 1));
       const geometry = contourGeometry(sources, plane, settings);
       if (!geometry) { report('Contour: the selection has no outline on the workplane (seen edge-on, or too large at this detail)'); return; }
@@ -326,17 +341,18 @@ export function createCreate(deps: CreateDeps) {
       selection.select(mesh);
       commitEdit();
       report(`${mesh.name} · ${settings.mode === 'cutter' ? 'Wall' : 'Outline'} of ${sources.length} object${sources.length === 1 ? '' : 's'} on the workplane`);
-    }, getSelected());
+    }, getSelected(), withDescendants(getSelected(), objects));
   }
   // (Nor over the open marking menu, run by a key given to it in Hotkeys: the menu's own item runs once it has closed.)
   const contourDialog = createContourDialog({ onCreate: createContour, isBusy: () => isInteracting() || placementActive() || !!getMarkingMenu()?.isOpen });
   // Emboss: a relief of the selection's heights on a plate on the workplane.
   function createRelief(settings: ReliefOptions) {
-    const sources = withDescendants(getSelected(), objects).filter(mesh => mesh.visible && !isModifier(mesh) && !isLocator(mesh)
-      && mesh.geometry.getAttribute('position')?.count);
-    if (!sources.length) { report('Emboss: select the design to emboss first'); return; }
-    if (settings.method === 'squash') { squashEmboss(settings, sources); return; }
+    const chosen = surfacesRead(true);
+    if (!chosen.length) { report('Emboss: select the design to emboss first'); return; }
+    if (settings.method === 'squash') { squashEmboss(settings, chosen); return; }
     void withCurrentGeometry('Emboss', () => {
+      const sources = surfacesRead();
+      if (!sources.length) { report(`Emboss: ${nothingRead('emboss')}`); return; }
       const plane = new THREE.Matrix4().compose(workplane.position, workplane.orientation, new THREE.Vector3(1, 1, 1));
       const geometry = reliefGeometry(sources, plane, settings);
       if (!geometry) { report('Emboss: the selection has no area seen from the workplane (seen edge-on, or too large at this detail)'); return; }
@@ -353,20 +369,23 @@ export function createCreate(deps: CreateDeps) {
       selection.select(mesh);
       commitEdit();
       report(`${mesh.name} · ${sources.length} object${sources.length === 1 ? '' : 's'} on the workplane${settings.mirror ? ' · mirrored' : ''}`);
-    }, getSelected());
+    }, getSelected(), withDescendants(getSelected(), objects));
   }
   // Emboss by squashing: an SDF block of the design's outline, beside the
   // original, with a copy of the design squashed along the workplane normal
   // into it: added on top (emboss), or flipped face down and subtracted
   // (press in). Everything stays live SDF, so every part remains editable.
-  function squashEmboss(settings: ReliefOptions, sources: ModelMesh[]) {
-    const meshes = sources.filter(mesh => !isSDF(mesh) && !isInstance(mesh));
+  // (`chosen`: the design's shapes, one whose surface the display makes for the command among them: surfacesRead.)
+  function squashEmboss(settings: ReliefOptions, chosen: ModelMesh[]) {
+    const meshes = chosen.filter(mesh => !isSDF(mesh) && !isInstance(mesh));
     if (meshes.length) {
       report(`Emboss (squashed SDF) needs SDF objects: convert ${meshes.map(mesh => mesh.name).join(', ')} with Convert to SDF, or use the Height map method`);
       return;
     }
     const roots = getSelected().filter(mesh => !getSelected().some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
     void withCurrentGeometry('Emboss', () => {
+      const sources = chosen.filter(mesh => mesh.geometry.getAttribute('position')?.count);
+      if (!sources.length) { report(`Emboss: ${nothingRead('emboss')}`); return; }
       const plane = new THREE.Matrix4().compose(workplane.position, workplane.orientation, new THREE.Vector3(1, 1, 1));
       const toPlane = plane.clone().invert(), point = new THREE.Vector3(), box = new THREE.Box3();
       for (const mesh of sources) {
@@ -444,7 +463,7 @@ export function createCreate(deps: CreateDeps) {
       selection.select(blocks);
       commitEdit();
       report(`Emboss · ${settings.invert ? 'Pressed into' : 'Raised on'} a block of the outline${settings.mirror ? ' · mirrored' : ''} · All parts stay editable SDF`);
-    }, getSelected());
+    }, getSelected(), withDescendants(getSelected(), objects));
   }
   // (Nor over the open marking menu, as Contour.)
   const reliefDialog = createReliefDialog({ onCreate: createRelief, isBusy: () => isInteracting() || placementActive() || !!getMarkingMenu()?.isOpen });

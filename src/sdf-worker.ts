@@ -6,7 +6,8 @@ import { instantiateVolumeKernel } from './volume-wasi';
 import { createVolumeKernel, type VolumeCPU } from './volume-kernel';
 import { clearVolumeCaches, executeFieldJob, executeVolumeJob, executeVolumeJobAsync, type VolumeMesherWasm } from './volume';
 import { createChunkHelpers, type ChunkHelpers } from './chunk-helpers';
-import { setGeometryCore } from './geometry-core';
+import { allocationsRefused, setGeometryCore } from './geometry-core';
+import { noRoom, ranOutOfMemory } from './worker-stop';
 import { createSourceKeeper } from './kept-sources';
 import { contentDigest, createGridStore, distrustGrids, keepGrids, storedGrids, type GridLookup, type GridStore } from './grid-store';
 import { executeMatrixJob, MATRIX_RESULT, type MatrixRequest } from './matrix-job';
@@ -40,6 +41,9 @@ scope.onmessage = async event => {
   const request = event.data;
   if (request.type === 'abandon') { abandoned.add(request.id); return; }
   let lookup: GridLookup | undefined;
+  // What its modules had been refused as the request began (worker-stop.ts): its own, and the volume kernel's, a copy
+  // of its own (`held`: the one there was then; a job may start another).
+  const refused = allocationsRefused(), held = kernel, heldRefused = held?.refused ?? 0;
   try {
     if (request.type === 'init') {
       moduleBytes = request.bytes;
@@ -120,6 +124,13 @@ scope.onmessage = async event => {
     }
     scope.postMessage({ type: 'result', id: request.id, buffers: sent }, [...transfer]);
   } catch (error) {
+    // Whether memory ran out (worker-stop.ts), asked of the modules that answered, before a fresh one takes a stopped
+    // one's place: the mesher's own, or the volume kernel's, refused an allocation since the request began (a kernel
+    // started for this job, since it was made). The worker answers in the failure's own words, as Bake SDF, To SDF,
+    // Slice and the display show them, and says so beside them: Export STL and the panels then say it in theirs.
+    // (Not of a job dropped because it was asked to.)
+    let memory = !(error instanceof Error && error.name === 'AbortError')
+      && (ranOutOfMemory(error, refused) || (!!kernel && kernel.refused > (kernel === held ? heldRefused : 0)));
     // A job that failed on a grid read from the store: that record is not read again.
     if (lookup && grids && !(error instanceof Error && error.name === 'AbortError')) distrustGrids(lookup, grids);
     // A trapped CPU operation may leave native temporary allocations alive.
@@ -128,11 +139,19 @@ scope.onmessage = async event => {
     // A trap (a Rust panic or an out-of-bounds access) can leave the mesher's
     // caches half-written too: continue on a fresh instance with empty caches,
     // so one failed edit never breaks the ones after it.
+    // Without room in the browser for the fresh instance, the worker cannot go on (`gone`), and its answer still
+    // goes: with no id, as when it could not read a request, so that its queue fails the jobs that wait, puts it away
+    // and starts another worker for the next job (sdf-worker-queue.ts). That is the browser out of memory, whatever
+    // had stopped the module. (The fresh instance was made outside any try of its own, before the answer: no answer
+    // went, and the job waited for ever.)
+    let gone = false;
     if (error instanceof WebAssembly.RuntimeError && compiled) {
       try { clearVolumeCaches(); } catch { /* The old instance is discarded below. */ }
-      wasm = new WebAssembly.Instance(compiled).exports as unknown as SDFWasm; setGeometryCore(wasm); nano = undefined;
+      nano = undefined;
+      try { wasm = new WebAssembly.Instance(compiled).exports as unknown as SDFWasm; setGeometryCore(wasm); }
+      catch (failure) { gone = true; memory ||= noRoom(failure); }
     }
-    scope.postMessage({ type: 'error', id: request.type === 'mesh' ? request.id : null,
-      error: error instanceof Error ? error.message : String(error) });
+    scope.postMessage({ type: 'error', id: request.type === 'mesh' && !gone ? request.id : null,
+      error: error instanceof Error ? error.message : String(error), ...(memory ? { memory } : {}) });
   } finally { if (request.type === 'mesh') abandoned.delete(request.id); }
 };

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isObjectVisible } from './object-visibility';
+import { formlessSaid, isObjectVisible } from './object-visibility';
 
 const helpers = new Set(['null', 'lattice', 'symmetry', 'radial', 'field', 'curve', 'circle']);
 type Workplane = { position: THREE.Vector3; orientation: THREE.Quaternion };
@@ -73,8 +73,10 @@ const cuts = (mesh: THREE.Mesh) => String(mesh.userData.kind).startsWith('sdf-')
 
 // The footer's words when dropToFloor moved none of `branches`: on the
 // workplane already where anything in them could be measured, or else why
-// there is nothing to put down (nothing shown, or nothing shown with a surface:
-// a cutter, a path, a Lattice standing alone). `selection`: whether they are
+// there is nothing to put down (a Cage whose form could not be made, or a
+// linked copy of one, on show, as Contour and Emboss say it first; or nothing
+// shown, all hidden; or nothing shown with a surface: a cutter, a path, a
+// Lattice standing alone). `selection`: whether they are
 // the selection's branches, not the whole scene's (nothing selected).
 // `measured`: what dropToFloor found on that press (whether any branch could
 // be measured), where the caller has it; left out, they are measured here.
@@ -85,9 +87,10 @@ export function notDropped(branches: THREE.Mesh[][], workplane: Workplane, objec
     measured = branches.some(branch => Number.isFinite(floorHeight(branch, workplane, normal, objects)));
   }
   if (measured) return 'Already on the workplane';
-  const shown = branches.flat().filter(mesh => mesh.visible && isObjectVisible(mesh, objects));
-  return `Nothing to put down: ${!shown.length ? selection ? 'the selection is hidden' : 'everything is hidden'
+  const rows = branches.flat(), shown = rows.filter(mesh => mesh.visible && isObjectVisible(mesh, objects));
+  const formless = formlessSaid(rows, objects);
+  return `Nothing to put down: ${formless || (!shown.length ? selection ? 'the selection is hidden' : 'everything is hidden'
     : shown.every(cuts) ? 'a cutter has no surface of its own'
     : shown.every(mesh => paths.has(mesh.userData.kind)) ? 'a path has no surface of its own'
-    : selection ? 'the selection shows no surface' : 'nothing shown has a surface'}`;
+    : selection ? 'the selection shows no surface' : 'nothing shown has a surface')}`;
 }

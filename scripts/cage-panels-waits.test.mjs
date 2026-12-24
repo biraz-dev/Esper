@@ -16,13 +16,19 @@ import { load } from './load-typescript.mjs';
 // cut"); the jobs after a newer grid came carrying it. Wrong cures, each failing here: the wait alone, nothing held (the
 // pieces of two grids); the hold alone, no wait (the older grid held and cut); the Cages worked out from the form's
 // shapes on show, as its targets are (a Cage still being made is not on show, so it is not waited for).
+//
+// Added after the fifth round's check (22 December): a row clicked in the Scene list while it waits stops it ("Make
+// Panels cancelled · The selection changed while it waited · the form is as it was"). The check's wrong cure, the look
+// at the selection after the wait taken away, passed every test here, and fails this one: the whole scene's form was
+// cut where Cage 1 alone had been selected. The Escape case is bounded, so that a wait Escape does not stop fails in
+// words.
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
-const { newCageMesh } = await load('cage-record');
+const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
 const cageVolumes = await load('cage-volumes');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble } = cageVolumes;
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, cageDetailChanged } = cageVolumes;
 const visibility = await load('object-visibility');
 const { applyObjectVisibility, isObjectHidden } = visibility;
 const panelCuts = await load('panel-cuts');
@@ -40,6 +46,12 @@ const wasm = (await WebAssembly.instantiate(bytes)).instance.exports;
 const kernel = createVolumeKernel(await instantiateVolumeKernel(bytes));
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(resolve => setImmediate(resolve)); };
+/** Whether `work` ends within `ms`: 'ended', or 'still waiting', so that a wait nothing stops fails with words (awaited,
+ * it would hang the suite). */
+const ends = (work, ms = 5000) => {
+  let timer;
+  return Promise.race([work.then(() => 'ended'), new Promise(resolve => { timer = setTimeout(() => resolve('still waiting'), ms); })]).finally(() => clearTimeout(timer));
+};
 const makeSource = readFileSync(new URL('../src/main-make.ts', import.meta.url), 'utf8');
 const start = makeSource.indexOf('  // Make Panels: the form cut along every Panel cut'), end = makeSource.indexOf('  // Make blocks (docs/matrix-blocks.md', start);
 assert.ok(start >= 0 && end > start, 'main-make.ts still holds Make Panels before Make blocks');
@@ -76,12 +88,14 @@ function gated() {
 /** The Cage grids a job carries (its shapes', the field's or a piece's). */
 const gridsOf = job => job.objects.map(entry => entry.volume?.source?.key).filter(Boolean);
 
-/** Make Panels pressed on the page, `objects` the scene, nothing selected: what it said (`lines`), the grids each job
- * carried that carried any (`grids`), the panels it made (`made`), Escape (`escape`, as main-arrange.ts calls the stop
- * main-make.ts hands it), and its end (`done`). `during(job)`: asked of each job carrying a Cage before it runs. */
-function pressed(objects, during = async () => {}) {
+/** Make Panels pressed on the page, `objects` the scene, `selected` selected (by default nothing): what it said
+ * (`lines`), the grids each job carried that carried any (`grids`), the panels it made (`made`), Escape (`escape`, as
+ * main-arrange.ts calls the stop main-make.ts hands it), the selection changed meanwhile (`choose`), and its end
+ * (`done`). `during(job)`: asked of each job carrying a Cage before it runs. */
+function pressed(objects, during = async () => {}, selected = []) {
   applyObjectVisibility(objects);
   const lines = [], grids = [], made = [];
+  let chosen = [...selected];
   const sdfWorker = {
     async run(job, key) {
       const keys = gridsOf(job);
@@ -95,14 +109,14 @@ function pressed(objects, during = async () => {}) {
     const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
     return new Set(models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || held.has(mesh)) && !isObjectHidden(mesh, objects)));
   };
-  const scope = { ...cageVolumes, ...visibility, ...panelCuts, THREE, objects, report: line => lines.push(line), isInteracting: () => false, getSelected: () => [],
+  const scope = { ...cageVolumes, ...visibility, ...panelCuts, THREE, objects, report: line => lines.push(line), isInteracting: () => false, getSelected: () => chosen,
     isPanelNull, isSDF, withDescendants, parentOf, cuttingSDFs, sdfBentWhole, sdfFieldAt, wasm, normalizePanelSDF, sdfFieldAtAsync, sdfWorker,
     sdf: { meshing: { resolution: 1, decimation: 0 } }, workplane: { cancel() {} }, finishDrawing() {}, setSceneBusy() {}, sdfSolidBounds, sdfShells, meshSDFAsync,
     bakeSDFPiece, setWireDisplay() {}, arrivingWire() {}, beginEdit() {}, selection: { select() {} }, setObjectsHidden() {},
     registerObject: (mesh, _, name) => { mesh.name = name; made.push(mesh); }, updateObjectCount() {}, modifiers: { update() {} }, commitEdit() {} };
   const names = Object.keys(scope).filter(name => /^[A-Za-z_$][\w$]*$/.test(name));
   const page = new Function(...names, `${makePanelsJS}\nreturn { makePanels, getStopPanels };`)(...names.map(name => scope[name]));
-  return { lines, grids, made, done: page.makePanels(), escape: () => page.getStopPanels()?.() };
+  return { lines, grids, made, done: page.makePanels(), escape: () => page.getStopPanels()?.(), choose: next => { chosen = [...next]; } };
 }
 const panelled = 'Make Panels · 2 panels, spread a little apart · the form and its cuts are hidden; Undo brings them back · Mesh Master each panel before printing';
 
@@ -115,7 +129,7 @@ async function scene(helper) {
   return { one, objects, before: cageShown(one).key };
 }
 
-test('Make Panels pressed while a moved Cage\'s newest grid is still to come waits for it, says so, and cuts that grid; Escape stops the wait', async () => {
+test('Make Panels pressed while a moved Cage\'s newest grid is still to come waits for it, says so, and cuts that grid; Escape stops the wait, and so does a row clicked meanwhile', async () => {
   {
     const helper = gated(), { one, objects, before } = await scene(helper);
     moved(one);
@@ -137,9 +151,23 @@ test('Make Panels pressed while a moved Cage\'s newest grid is still to come wai
     try {
       await flush();
       press.escape();
-      await press.done;
+      assert.equal(await ends(press.done), 'ended', 'Escape ends the wait');
     } finally { helper.open(); await press.done; }
     assert.equal(press.lines.at(-1), 'Make Panels cancelled · the form is as it was');
+    assert.equal(press.grids.length + press.made.length, 0, 'nothing worked out, nothing made');
+  }
+  // The selection changed while it waited (the Scene list takes clicks while the scene is held): Cage 1 selected at
+  // the press, and a click on nothing meanwhile, which would have it cut the whole scene's form. Nothing is cut.
+  {
+    const helper = gated(), { one, objects } = await scene(helper);
+    moved(one);
+    const press = pressed(objects, undefined, [one]);
+    try {
+      await flush();
+      assert.equal(press.lines.at(-1), 'Make Panels · Waiting for Cage 1\'s form · Escape cancels');
+      press.choose([]);
+    } finally { helper.open(); await press.done; }
+    assert.equal(press.lines.at(-1), 'Make Panels cancelled · The selection changed while it waited · the form is as it was');
     assert.equal(press.grids.length + press.made.length, 0, 'nothing worked out, nothing made');
   }
 });
@@ -155,6 +183,20 @@ test('Make Panels waits for a new Cage\'s first grid, and cuts it: it was left o
   } finally { helper.open(); await press.done; }
   assert.equal(press.lines.at(-1), panelled);
   assert.equal(press.made.length, 2);
+});
+
+// (24 December: as an export says it. Passed before; a wrong version, run and failing here: the level not said.)
+test('Make Panels pressed while a level of Detail is on its way that cannot be made cuts the Cage at the level it goes back to, and says so', async () => {
+  const { one, objects, before } = await scene(gated()), why = 'its grid would hold 18.0 million samples';
+  let refuse; const told = new Promise(resolve => { refuse = resolve; });
+  setCageGridMaker({ build: () => told.then(() => { throw new Error(why); }) }, undefined, ({ mesh, from }) => { setCageDetail(mesh, from); return [mesh]; });
+  setCageDetail(one, 'extra-fine'); cageDetailChanged(one, 'balanced', 1); cageShown(one);
+  const press = pressed(objects);
+  let waited; try { await flush(); waited = press.lines.at(-1); } finally { refuse(); }
+  assert.equal(await ends(press.done, 20_000), 'ended');
+  assert.deepEqual({ waited, line: press.lines.at(-1), level: cageDetailOf(one).id, grids: [...new Set(press.grids.flat())] },
+    { waited: 'Make Panels · Waiting for Cage 1\'s form · Escape cancels', level: 'balanced', grids: [before],
+      line: panelled.replace(' · the form', ` · Cage 1 is cut into panels at Balanced: Extra fine could not be made (${why}) · the form`) });
 });
 
 test('the search for the pieces and every piece take one grid of each Cage, though a newer one comes meanwhile; a Cage still drawn is cut as drawn, and said', async () => {

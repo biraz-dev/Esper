@@ -18,6 +18,7 @@ const { newCageMesh, CAGE_FILE_LIMIT } = await load('cage-record');
 const { cageName, cageFileRefusal, importedCage, openedCage } = await load('cage-file');
 const { createProjectSession } = await load('project-session');
 const { meshFormat, meshFileRefusal, meshFileName } = await load('mesh-import');
+const { outOfMemory, importOutOfMemory } = await load('worker-stop');
 const { isCage } = await load('grid-shape');
 const { NEW_SDF, sdfSeed } = await load('sdf');
 
@@ -319,7 +320,9 @@ async function importing(name, data, { size = data.byteLength } = {}) {
     geometryFromMeshData: () => new THREE.BufferGeometry(), meshWorker: { import: async () => { steps.push('mesh'); return { data: null }; } },
     modelMaterial: (...given) => { steps.push(`material ${given.join()}`); return material(); }, getActiveShading: () => 'gold',
     beginEdit: () => steps.push('begin'), registerObject: (mesh, frame, called) => { registered.push({ mesh, frame, called }); }, commitEdit: () => steps.push('commit'),
-    frameDisplayed: () => steps.push('framed'), warmConversion: () => steps.push('warm') };
+    frameDisplayed: () => steps.push('framed'), warmConversion: () => steps.push('warm'),
+    // (How Import tells that memory ran out, and what it says then: src/worker-stop.ts.)
+    outOfMemory, importOutOfMemory };
   new Function(...Object.keys(scope), importJS)(...Object.values(scope));
   await fileInput.onchange();
   return { registered, steps, status: status.textContent, value: fileInput.value };

@@ -1,0 +1,94 @@
+diff --git a/scripts/copy-deformer-order.test.mjs b/scripts/copy-deformer-order.test.mjs
+index 4a4c121..4d67211 100644
+--- a/scripts/copy-deformer-order.test.mjs
++++ b/scripts/copy-deformer-order.test.mjs
+@@ -15,7 +15,7 @@ import { objectNumbers } from './object-numbers.mjs';
+ // placeCopies puts them so), with every row where the Scene list showed it. Paste, the Shift+drag duplicate, a Slice
+ // and Emboss, the actual ones, run without WebGL as copy-order.test.mjs, screen-slice.test.mjs and relief.test.mjs run
+ // them, with what they call (registerObject, clipboardEntries, placeCopies) cut out of main.ts with them.
+-const { isSDF, sdfSeed, sdfJobObjects, normalizeSDF, DEFAULT_SDF } = await load('sdf');
++const { isSDF, sdfSeed, sdfJobObjects, normalizeSDF, DEFAULT_SDF, sdfGroups } = await load('sdf');
+ const { isGridShape, isCage } = await load('grid-shape');
+ const { cageBounds } = await load('cage-volumes');
+ const { sdfAssemblies, sdfSetsParted } = await load('sdf-scope');
+@@ -215,7 +215,7 @@ function slicePage(objects) {
+   const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, .1, 100);
+   camera.position.set(0, 0, 10); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
+   const viewport = { width: 800, height: 600 }, pixel = (x, y) => new THREE.Vector2((x + 4) / 8 * viewport.width, (3 - y) / 6 * viewport.height);
+-  const dependencies = { ...placing(objects), THREE, wasm, ...sliceModule, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, cageFormless, cageUnmade, formsComingSaid, formsComingWhen, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutBoxReaches, cutSolidReaches, bendTargets, deformersAt, keepingBends, names, sdfSetsParted, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
++  const dependencies = { ...placing(objects), THREE, wasm, ...sliceModule, sdfGroups, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, cageFormless, cageUnmade, formsComingSaid, formsComingWhen, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutBoxReaches, cutSolidReaches, bendTargets, deformersAt, keepingBends, names, sdfSetsParted, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
+     report: message => reports.push(message), shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
+     document: { querySelector: button }, createScreenCut: given => { options = given; return tool; },
+     view: { camera, setNavigationEnabled() {} }, sceneBusy: false, hasActiveGesture: () => false, placementActive: () => false, isInteracting: () => false,
+diff --git a/scripts/slice-kit.mjs b/scripts/slice-kit.mjs
+index f0d5028..051a184 100644
+--- a/scripts/slice-kit.mjs
++++ b/scripts/slice-kit.mjs
+@@ -10,7 +10,7 @@ import { objectNumbers } from './object-numbers.mjs';
+ // switch), the actual code run without WebGL, as relief.test.mjs runs Emboss:
+ // with the helpers it calls (registerObject, cuttingSDFs, clipboardEntries,
+ // placeCopies, worldBounds, groupUnder) cut out of main.ts with it.
+-export const { isSDF, sdfSeed, normalizeSDF, sdfJobObjects } = await load('sdf');
++export const { isSDF, sdfSeed, normalizeSDF, sdfJobObjects, sdfGroups } = await load('sdf');
+ const { isGridShape, isCage } = await load('grid-shape');
+ const { cageAwaited, cageBounds, cageGuessBounds } = await load('cage-volumes');
+ const { sdfAssemblies, sdfSetsParted } = await load('sdf-scope');
+@@ -74,7 +74,7 @@ export function page(objects, { slice = true, eye = [0, 0, 10], history = null,
+   camera.position.set(...eye); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
+   const viewport = { width: 800, height: 600 };
+   const dependencies = { THREE, wasm, ...sliceModule, objects, isSDF, isGridShape, isCage, cageAwaited, cageBounds, cageGuessBounds, cageFormless, cageUnmade, formsComingSaid, formsComingWhen, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, applyObjectVisibility, withDescendants, parentOf, reparent,
+-    sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutBoxReaches, cutSolidReaches, configureAffineBounds, bendTargets, deformersAt, keepingBends, names, sdfSetsParted,
++    sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutBoxReaches, cutSolidReaches, configureAffineBounds, bendTargets, deformersAt, keepingBends, names, sdfSetsParted, sdfGroups,
+     keysFor: id => ({ undo: ['Ctrl+Z'], 'group-selection': ['G'] })[id] ?? [],
+     objectNumbers: objectNumbers(),
+     setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },
+diff --git a/src/main-tools.ts b/src/main-tools.ts
+index 7be4438..92e4bdc 100644
+--- a/src/main-tools.ts
++++ b/src/main-tools.ts
+@@ -36,7 +36,7 @@ import { normalizeScatter } from './scatter';
+ import { patchField } from './field';
+ import { bendTargets, deformersAt, keepingBends, names } from './sdf-deformation';
+ import { defaultShellWall } from './export-selection';
+-import { isSDF, type SDFWasm, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF } from './sdf';
++import { isSDF, type SDFWasm, sdfGroups, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF } from './sdf';
+ import { normalizeVolumeSettings, volumeAllowanceMB } from './volume-types';
+ import { sourceSmoothPieces, storedVolumeSettings, volumeSourcePositions } from './volume-source';
+ import { cutParts } from './sdf-slice';
+@@ -451,6 +451,7 @@ export function createMainTools(deps: ToolsDeps) {
+           report(`${word} · ${cut.shape === 'line' ? 'The line' : 'It'} does not cross the solids: nothing to part`); again(); return;
+         }
+       }
++      let handedOn: ModelMesh | null = null;
+       {
+         // A later cut and an earlier Slice. Marked pieces join with no blend only while they stand in the same group,
+         // and a group with a cutter of its own counts as one (sdf-scope.ts; docs/slice-pieces-apart.md, pick 9). The
+@@ -497,7 +498,16 @@ export function createMainTools(deps: ToolsDeps) {
+         const fresh = roots.length > 1 && !reuse;
+         const inside = new Set(withDescendants(within, objects).filter(mesh => fresh || mesh !== within[0]));
+         const parted = sdfSetsParted(inside, objects.filter(object => !putBy(object)));
+-        if (parted.length) {
++        if (parted.length === 1 && parted[0].within.length === 1 && (roots.length === 1 ? roots[0] : reuse ? shared! : null)?.userData.sliceId === undefined
++          && withDescendants(parted[0].within, objects).every(mesh => mesh === parted[0].within[0] || typeof mesh.userData.sliceId !== 'string')) {
++          // (C2) Judged with every shape shown, each piece by its own reach (sdf.ts sdfGroups `piecesApart`, as Export STL asks it).
++          const goes = new Set(withDescendants(within, objects)), stays = new Set(withDescendants(parted[0].beyond, objects));
++          const adds = (mesh: THREE.Mesh) => normalizeSDF(mesh.userData.sdf).operation === 'union' && !held.has(mesh);
++          const shapes = objects.filter(mesh => isSDF(mesh) && !putBy(mesh) && (adds(mesh) || mesh.userData.hidden !== true));
++          if (![...goes, ...stays].some(mesh => isSDF(mesh) && cageFormless(mesh, objects) === 'coming')
++            && !sdfGroups(shapes, objects, objects, true, true, true).some(form => form.some(({ mesh }) => adds(mesh) && goes.has(mesh as ModelMesh)) && form.some(({ mesh }) => adds(mesh) && stays.has(mesh as ModelMesh)))) handedOn = parted[0].within[0];
++        }
++        if (parted.length && !handedOn) {
+           const chosen = new Set(withDescendants(getSelected(), objects)), limited = lineCutModels().some(mesh => chosen.has(mesh));
+           // (What the cut would reach of `mesh` and all it holds, were they among what it cuts: the solids, on show or not.)
+           const near = (mesh: ModelMesh) => withDescendants([mesh], objects).filter(part => isSDF(part) && normalizeSDF(part.userData.sdf).operation === 'union' && !held.has(part) && reached(part));
+@@ -678,6 +688,10 @@ export function createMainTools(deps: ToolsDeps) {
+       const keepSelected = getSelected().filter(mesh => affected.includes(mesh));
+       beginEdit();
+       const parent = roots.length === 1 ? roots[0] : reuse ? shared! : groupUnder(members);
++      if (handedOn) {
++        parent.userData.sliceId = handedOn.userData.sliceId; delete handedOn.userData.sliceId;
++        if (handedOn.userData.sliceFirst === true) { parent.userData.sliceFirst = true; delete handedOn.userData.sliceFirst; }
++      }
+       const mesh = new THREE.Mesh(sdfSeed(), shadingMaterial());
+       // Shown, so that it cuts (a hidden cutter takes no part); a hard
+       // cutter's guide draws only while it is selected (sdf-guide.ts).

@@ -54,6 +54,11 @@ const { parentOf, withDescendants } = await load('hierarchy');
 const { isObjectVisible } = await load('object-visibility');
 const { createHistory } = await load('history');
 const { isCurve } = await load('modifier-objects');
+const { newCageMesh, cageDetailOf, setCageDetail } = await load('cage-record');
+const { cageForm } = await load('cage-forms');
+const { isCage } = await load('grid-shape');
+const { cagesChanged } = await load('cage-volumes');
+const { cageDetailPutBackSaid } = await load('volume-quality');
 
 // Looking straight down at the floor: world +X to the right, +Z down the screen.
 const camera = new THREE.PerspectiveCamera(50, 800 / 600, .1, 100);
@@ -329,12 +334,17 @@ test('the polygon pen\'s lines where a polygon is there to edit are as they were
 
 // The Bézier pen as main.ts sets it up (its options, its footer lines and its Cancel, cut out of main.ts), over a
 // small scene kept by the real history (src/history.ts): Cancel's rollback brings back what was selected before.
-function curvePen() {
+// (`cage`: in the scene and selected to begin with, its Detail kept in each step as the page keeps it; and `putBack`,
+// main.ts's putting back of a Detail that cannot be made, beside the pen as on the page, where both hold a mark.)
+function curvePen(cage) {
   const { viewport, canvas } = page();
-  const status = { textContent: '' }, objects = [], selected = [], made = [];
-  const history = createHistory(() => ({ objects: [...objects], selected: [...selected] }),
-    state => { objects.splice(0, objects.length, ...state.objects); selected.splice(0, selected.length, ...state.selected); },
-    state => JSON.stringify([state.objects.map(mesh => [mesh.uuid, mesh.userData.curve]), state.selected.map(mesh => mesh.uuid)]));
+  const status = { textContent: '' }, objects = cage ? [cage] : [], selected = [...objects], made = [];
+  const history = createHistory(() => ({ objects: objects.map(mesh => ({ id: mesh.uuid, mesh, cageDetail: mesh.userData.cageDetail })), selected: [...selected] }),
+    state => {
+      objects.splice(0, objects.length, ...state.objects.map(row => { if (isCage(row.mesh)) setCageDetail(row.mesh, row.cageDetail ?? 'balanced'); return row.mesh; }));
+      selected.splice(0, selected.length, ...state.selected);
+    },
+    state => JSON.stringify([state.objects.map(row => [row.id, row.mesh.userData.curve, row.cageDetail]), state.selected.map(mesh => mesh.uuid)]));
   const scope = {
     createCurveEditor, renderer: { domElement: canvas }, view: { camera, setNavigationEnabled: nothing }, selected, isCurve,
     workplane: { position: new THREE.Vector3(), orientation: new THREE.Quaternion(), placing: false },
@@ -350,20 +360,22 @@ function curvePen() {
     selection: { select: chosen => selected.splice(0, selected.length, ...chosen ? [chosen].flat() : []) },
     removeObjects: meshes => { for (const mesh of meshes) objects.splice(objects.indexOf(mesh), 1); },
     polygonEditor: null, screenCut: null,
+    objects, isCage, cageDetailOf, setCageDetail, cageDetailPutBackSaid, cagesChanged, syncActions: nothing, invalidate: nothing, objectOptions: null,
   };
   // (main-tools.ts's, with main.ts's setters for the pen and its mark and the getters, as main.ts hands them over.)
   const js = passage('  setCurveEditor(createCurveEditor({', '\n  }));\n', TOOLS);
+  const putting = passage('  const putCageDetailBack: CageDetailPutBack = (', '\n  };\n');
   const handed = `const setCurveEditor = value => { curveEditor = value; }, getCurvePenMark = () => curvePenMark, setCurvePenMark = value => { curvePenMark = value; },
     getSelected = () => selected, beginEdit = () => history?.begin(), getHistory = () => history, getPolygonEditor = () => polygonEditor,
     getScreenCut = () => screenCut, getSelectionModes = () => selectionModes, getProjectSession = () => projectSession, isSceneBusy = () => sceneBusy;`;
-  const editor = new Function(...Object.keys(scope), `let curveEditor = null, curvePenMark = null;\n${handed}\n${js}\nreturn curveEditor;`)(...Object.values(scope));
+  const [editor, putBack] = new Function(...Object.keys(scope), `let curveEditor = null, curvePenMark = null;\n${handed}\n${putting}\n${js}\nreturn [curveEditor, putCageDetailBack];`)(...Object.values(scope));
   const [down] = viewport.listeners.pointerdown;
-  /** A click on the floor: a knot, its handles not pulled. */
-  const click = (x, z) => {
+  /** A click on the floor: a knot, its handles not pulled (`held`, run while the press is down). */
+  const click = (x, z, held = nothing) => {
     down({ button: 0, altKey: false, isPrimary: true, pointerId: 1, target: canvas, ...screen(x, z), preventDefault() {}, stopImmediatePropagation() {} });
-    fire('pointerup', { pointerId: 1 });
+    held(); fire('pointerup', { pointerId: 1 });
   };
-  return { editor, status, objects, selected, made, history, click };
+  return { editor, status, objects, selected, made, history, click, putBack };
 }
 
 test('the Bézier pen put away with no curve to edit says it was cancelled, not how to edit one', () => {
@@ -395,6 +407,39 @@ test('the Bézier pen put away with no curve to edit says it was cancelled, not 
   pen.history.setLimit(0);
   pen.editor.beginDrawing(); pen.click(0, 0); pen.editor.cancelDrawing();
   assert.deepEqual([pen.objects.length, pen.selected.length, pen.status.textContent], [0, 0, 'Curve cancelled.']);
+});
+
+// A Cage's Detail that cannot be made goes back a moment after it was chosen (main.ts putCageDetailBack): the step of
+// its choice is taken back while it is the last, and otherwise it goes back by an edit of its own. The pen can be out by
+// then, and its Cancel went back to where history stood as it came out. With the choice's step gone that was past the
+// first knot, which stayed as a curve of one knot; with knots drawn already it was before the edit that put the Detail
+// back, so the Cage was at the refused Detail again, though the page had just said that it stays at Balanced (the reader
+// of the whole of pull request #14, 24 December; on main too). Now the pen's mark is let go of as a Detail goes back, and
+// its Cancel takes the curve away as an edit of its own. Seen failing before the change, wherever the Detail went back.
+// Wrong cures, each run and failing here: the mark let go of only where the choice's step was taken back; only where the
+// Detail went back by an edit of its own; and the mark taken afresh as the Detail goes back.
+test('the Bézier pen\'s Cancel takes its curve away and nothing else, also where a Cage\'s Detail went back while it was out', () => {
+  const after = {}, expected = {};
+  for (const when of ['before the first knot', 'after the first knot', 'as the second knot is pressed', 'after the last knot', 'never']) {
+    const cage = newCageMesh(cageForm('box'), new THREE.MeshMatcapMaterial(), 'white'), pen = curvePen(cage), token = pen.history.mark();
+    pen.history.begin(); setCageDetail(cage, 'extra-fine'); pen.history.commit();
+    const refused = () => pen.putBack({ mesh: cage, from: 'balanced', to: 'extra-fine', why: 'it would fold over', token });
+    pen.editor.beginDrawing();
+    if (when === 'before the first knot') refused();
+    pen.click(-1, 0);
+    if (when === 'after the first knot') refused();
+    pen.click(0, 0, when === 'as the second knot is pressed' ? refused : nothing); pen.click(1, 0);
+    if (when === 'after the last knot') refused();
+    assert.equal(pen.made[0].userData.curve.points.length, 3, `${when}: three knots drawn`);
+    pen.editor.cancelDrawing();
+    const now = () => [pen.objects.filter(isCurve).length, cageDetailOf(cage).id];
+    after[when] = [...now(), pen.status.textContent];
+    // (An edit of its own: Undo brings the curve back, and the Detail stays as it went back. With no Detail gone back
+    // Cancel leaves nothing to undo but the choice, as before.)
+    pen.history.undo(); after[when].push(...now());
+    expected[when] = when === 'never' ? [0, 'extra-fine', 'Curve cancelled.', 0, 'balanced'] : [0, 'balanced', 'Curve cancelled.', 1, 'balanced'];
+  }
+  assert.deepEqual(after, expected);
 });
 
 test('the Bézier pen\'s lines where a curve is there to edit are as they were', () => {

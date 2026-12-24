@@ -36,7 +36,10 @@ export function createSDFWorker(bytes: Uint8Array, onComplete: () => void, onFal
       await new Promise(resolve => setTimeout(resolve, 0));
     }
     checkCurrent(job);
-    wasm ??= WebAssembly.instantiate(bytes.slice()).then(result => { setGeometryCore(result.instance.exports); return result.instance.exports as unknown as SDFWasm; });
+    // (A copy that could not be made is forgotten, as the kernel's is below, and the next job tries again: kept in the
+    // copy's place, the failure of a browser without room failed every later job until the page was loaded again.)
+    wasm ??= WebAssembly.instantiate(bytes.slice()).then(result => { setGeometryCore(result.instance.exports); return result.instance.exports as unknown as SDFWasm; })
+      .catch(error => { wasm = undefined; throw error; });
     const rust = await wasm; checkCurrent(job);
     if (!hasVolume(job)) return job.field ? executeFieldJob(rust as unknown as VolumeMesherWasm, undefined, job) : executeSDFJob(rust, job);
     nano ??= instantiateVolumeKernel(bytes).then(createVolumeKernel).catch(error => { nano = undefined; throw error; });

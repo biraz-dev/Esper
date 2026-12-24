@@ -104,13 +104,36 @@ function mainAdapter(s, selected, workplane, reports) {
     `let geometryCommand=null, sceneBusy=false, busyRevision=0; ${adapterJS}; return withCurrentGeometry;`)
     (s.sdf, selected, workplane, s.mods, text => reports.push(text), () => {}, s.objects, withDescendants, cagesBeforeCommand);
 }
+// (Said as the other commands say it: "Measure: Command context changed" told the owner nothing. Seen failing before the
+// change of 24 December.)
 for (const context of ['selection', 'workplane']) test(`main command adapter rejects changed ${context} before mutation`, async () => {
   const cube = model(), s = setup([cube]), selected = [cube], reports = [];
   const plane = { position: new THREE.Vector3(), orientation: new THREE.Quaternion() };
   const command = mainAdapter(s, selected, plane, reports); let calls = 0;
   const pending = command('Measure', () => calls++, [cube]);
   if (context === 'selection') selected.length = 0; else plane.position.y = 1;
-  await pending; assert.equal(calls, 0); assert.match(reports.at(-1), /Command context changed/); s.dispose();
+  await pending; assert.equal(calls, 0); assert.equal(reports.at(-1), `Measure cancelled · The ${context} changed while it waited · nothing changed`); s.dispose();
+});
+
+// (The scene is held meanwhile, but a row can be renamed. "Measure: Geometry command cancelled because its scene
+// changed." was said of it: seen failing before the change of 24 December. And Stats can be opened, which has every
+// shape meshed and stops the command too: nothing of the scene has changed then, so the words say "Something".)
+test('main command adapter says so where something else changed while it waited, and does nothing', async () => {
+  const ball = model('sdf-sphere'), s = setup([ball]), reports = [];
+  const command = mainAdapter(s, [ball], { position: new THREE.Vector3(), orientation: new THREE.Quaternion() }, reports); let calls = 0, over = false;
+  const pending = command('Measure', () => calls++, [ball]).then(() => { over = true; });
+  await tick(); assert(s.requests.some(r => r.pending), 'the ball is being meshed for the command');
+  ball.name = 'Renamed';
+  for (let round = 0; round < 30 && !over; round++) { s.requests.filter(r => r.pending).forEach(s.finish); await new Promise(resolve => setImmediate(resolve)); }
+  await pending; assert.equal(calls, 0); assert.equal(reports.at(-1), 'Measure cancelled · Something changed while it waited · nothing done'); s.dispose();
+});
+
+test('main command adapter gives a failure in its own words, not as a scene that changed', async () => {
+  const ball = model('sdf-sphere'), s = setup([ball]), reports = [];
+  const command = mainAdapter(s, [ball], { position: new THREE.Vector3(), orientation: new THREE.Quaternion() }, reports); let calls = 0;
+  const pending = command('Measure', () => calls++, [ball]);
+  await tick(); s.requests.filter(r => r.pending).forEach(r => r.reject(new Error('The worker stopped.')));
+  await pending; assert.equal(calls, 0); assert.match(reports.at(-1), /^Measure: .*The worker stopped\.$/); s.dispose();
 });
 
 test('actual Drop to Floor handler declares selected visible branch dependencies and commits once', async () => {

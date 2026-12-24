@@ -86,7 +86,7 @@ import { setupSDFGuide, updateSDFGuide, disposeSDFGuide, syncSDFGuidesShown, set
 import { scaleMagnitude } from './scale-math';
 import { captureSceneObjects, restoreSceneObject, sceneHistoryKey, type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { GRID_SHAPE_KINDS, isCage, isGridShape, type GridShapeKind } from './grid-shape';
-import { cageBounds, cageDrawn, cagesChanged, cagesOnline, cageTroubled, cageWaiting, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
+import { cageAwaited, cageBounds, cageDrawn, cagesChanged, cagesOnline, cageTroubled, cageWaiting, isCagePreviewKey, lazyCageGridMaker, setCageGridMaker, type CageDetailPutBack } from './cage-volumes';
 import { cageCodeFailed, cageTeller } from './cage-fetch';
 import { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } from './volume-quality';
 import { openedCage } from './cage-file';
@@ -583,40 +583,62 @@ async function main() {
   // taken back if the form comes after all, once no Cage is in that trouble.
   // A level chosen in the Inspector whose grid could not be made is put back (cage-volumes.ts): taken back as if never
   // chosen where the choice is still the last step, otherwise as an edit of its own (or within one under way); and said
-  // under Detail. A helper grown too large is replaced while no Cage is at Extra fine, and let go with none in its place
-  // where no Cage is left (cage-requests.ts; asked again as the scene's objects change: updateObjectCount).
+  // under Detail, of every Cage it was taken back for (a choice made for several is one step, taken back whole: each
+  // of them is found by its level, another now than before), or in the footer where none of them is selected; and those
+  // Cages are answered with, so that a command at work can say it of each it reads. A helper
+  // grown too large is replaced while no Cage is at Extra fine, and let go with none in its place where no Cage is left
+  // (cage-requests.ts; asked again as a level is put back, and as the scene's objects change: updateObjectCount).
   const putCageDetailBack: CageDetailPutBack = ({ mesh, from, to, why, token }) => {
     const live = objects.find(object => object.uuid === mesh.uuid);
-    if (!live || !isCage(live) || cageDetailOf(live).id !== to || !history) return;
-    if (!(typeof token === 'number' && !history.editing && history.mark() === token + 1 && history.rollback(token))) {
-      const open = history.editing;
-      if (!open) history.begin();
-      setCageDetail(live, from);
-      if (!open) commitEdit();
-    }
+    if (!live || !isCage(live) || cageDetailOf(live).id !== to || !history) return [];
+    const before = new Map(objects.filter(object => isCage(object)).map(object => [object.uuid, cageDetailOf(object).id] as const));
+    // (The levels alone go back, on the Cages as they stand. The scene is not made anew as an Undo makes it, for nobody
+    // pressed Undo: what was selected or typed since, a rename box, and an export or a command under way are left alone.)
+    const levels = (state: HistoryState) => {
+      for (const row of state.objects) {
+        const cage = objects.find(object => object.uuid === row.id);
+        if (cage && isCage(cage)) setCageDetail(cage, row.cageDetail ?? 'balanced');
+      }
+    };
+    const taken = typeof token === 'number' && !history.editing && history.mark() === token + 1 && history.rollback(token, levels), open = history.editing;
+    if (!taken) { if (!open) history.begin(); setCageDetail(live, from); }
+    if (!open) commitEdit();
+    // (The Bézier pen out meanwhile: its Cancel no longer goes back to where history stood as it came out, which would
+    // leave its first knot, or take this back; it takes its curve away as an edit of its own.)
+    curvePenMark = null;
+    cagesChanged();
+    const back = objects.filter(object => isCage(object) && before.has(object.uuid) && cageDetailOf(object).id !== before.get(object.uuid));
     syncActions(); modifiers.update(); invalidate();
-    objectOptions?.sayCageDetail([mesh.uuid], cageDetailPutBackSaid(to, from, why));
+    const spoken = back.length ? back : [live], words = cageDetailPutBackSaid(to, spoken.map(object => cageDetailOf(object).id), why);
+    // (Under Detail where one of them is selected; otherwise in the footer, by its name.)
+    if (!objectOptions?.sayCageDetail(spoken.map(object => object.uuid), words)) report(`${live.name} · ${words}`);
+    return back;
   };
   window.addEventListener('online', () => cagesOnline());
   const finest = CAGE_DETAIL_LEVELS[CAGE_DETAIL_LEVELS.length - 1].id;
   // (The helper's trouble is said of a Cage still drawn from a grid it showed before as staying so: it takes part as
   // drawn. Only where every Cage in that trouble is: one with nothing to draw takes no part, and is said so.)
-  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '', () => objects.some(object => isCage(object) && cageTroubled(object)),
-    () => { const troubled = objects.filter(object => isCage(object) && cageTroubled(object)); return troubled.length > 0 && !troubled.some(cageWaiting); });
+  // (And its words follow the Cages they speak of, by their ids: taken back only when one of them, still in the scene,
+  // has its form, and gone once they are true of no Cage of the scene, cage-fetch.ts cageTeller.)
+  const troubledCages = () => objects.filter(object => isCage(object) && cageTroubled(object));
+  const cageTold = cageTeller(report, () => document.querySelector('#status')!.textContent ?? '', () => troubledCages().length > 0,
+    () => { const troubled = troubledCages(); return troubled.length > 0 && !troubled.some(cageWaiting); },
+    { troubled: () => troubledCages().map(object => object.uuid), has: id => objects.some(object => object.uuid === id),
+      awaited: id => objects.some(object => object.uuid === id && isCage(object) && cageAwaited(object)) });
   // (Where the Cage's code could not be fetched while online, this page is read afresh from the server, to tell an
   // update of Esper from a fetch that failed just now: cage-fetch.ts cageCodeFailed.)
   const thisPage = () => { const url = new URL(location.href); url.hash = ''; return url.href; };
   const runningScripts = () => Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]'), script => script.getAttribute('src') ?? '');
   setCageGridMaker(lazyCageGridMaker(() => import('./cage-client').then(client => client.createCageClient(bytes, undefined,
     () => !objects.some(object => isCage(object) && cageDetailOf(object).id === finest), () => objects.some(object => isCage(object)))),
-    () => cageCodeFailed(navigator.onLine, runningScripts(), thisPage())), (failure, again, preview, nothingCame) => {
-    cageTold(failure, again, preview, nothingCame);
+    () => cageCodeFailed(navigator.onLine, runningScripts(), thisPage())), (failure, again, preview, nothingCame, owner) => {
+    cageTold(failure, again, preview, nothingCame, owner);
     modifiers.update(); invalidate();
     // (And the Options panel: a Cage's Detail list waits for its grid (cage-detail.ts), which may come with nothing else
     // there changing. Not while a gesture is under way, when what comes is a drag's preview: the list waits on for the
     // settle after it.)
     if (!hasActiveGesture()) objectOptions?.sync();
-  }, putCageDetailBack, (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); });
+  }, putCageDetailBack, (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); }, cageTold.changed);
   // (Esper is millimetres: the ball 50 mm across and the box 30 mm, as a new shape is made, which shows them until it is drawn.)
   const sizedTo = (made: THREE.BufferGeometry, across: number) => {
     made.computeBoundingBox(); const size = made.boundingBox!.getSize(new THREE.Vector3()), scale = across / Math.max(size.x, size.y, size.z);
@@ -910,23 +932,45 @@ async function main() {
   let rowsEdited: () => void = () => {};
   function commitEdit() { history?.commit(); rowsEdited(); projectSession?.scheduleRecovery(); syncActions(); invalidate(); }
   let geometryCommand: AbortController | null = null;
-  async function withCurrentGeometry(label: string, action: () => void, required?: THREE.Mesh[]) {
+  async function withCurrentGeometry(label: string, action: () => void, required?: THREE.Mesh[], reads?: THREE.Mesh[]) {
     if (geometryCommand || sceneBusy) return;
     const controller = new AbortController(); geometryCommand = controller;
     const selectionBefore = [...selected], planeBefore = JSON.stringify([workplane.position, workplane.orientation]);
     setSceneBusy(true); const busyOwner = busyRevision; report(`${label} · Waiting for current geometry · Escape cancels`);
     const targets = required ?? (selectionBefore.length ? withDescendants(selectionBefore, objects) : objects.filter(mesh => mesh.visible));
+    // (What changed under the command while it waited, for the words of its stop.)
+    let changed = '';
     try {
       // (A Cage among them whose newest form is still to come is waited for first; one the cage helper could not make
-      // just now is taken as drawn, and said after what the command says: object-visibility.ts cagesBeforeCommand.)
-      const drawn = await cagesBeforeCommand(targets, objects, controller.signal, awaited => report(`${label} · Waiting for ${awaited} · Escape cancels`));
+      // just now is taken as drawn, and said after what the command says (`taken`): object-visibility.ts cagesBeforeCommand.
+      // `reads`: the rows whose surfaces the command reads, where they are more than its targets. Align, Contour and
+      // Emboss are given the selected rows and read each with all it holds: a group whose Cage had just moved was
+      // aligned, or outlined, by the form that Cage showed before.)
+      let named = false;
+      const taken = await cagesBeforeCommand(reads ?? targets, objects, controller.signal, awaited => { named = true; report(`${label} · Waiting for ${awaited} · Escape cancels`); });
+      // (Null: Escape stopped the wait for a Cage's form. Said as Bake SDF says it.)
+      if (!taken) { report(`${label} cancelled · nothing changed`); return; }
+      // (The form come, the display may still have it to mesh for the command: said, as at the start. The footer went on
+      // naming a form that had come, for 43 s and more of a linked copy at Extra fine in the test browser.)
+      if (named) report(`${label} · Waiting for current geometry · Escape cancels`);
       await sdf.withCurrent(() => {
-        if (selectionBefore.length !== selected.length || selectionBefore.some((mesh, i) => mesh !== selected[i]) ||
-          planeBefore !== JSON.stringify([workplane.position, workplane.orientation])) throw new DOMException('Command context changed', 'AbortError');
+        if (selectionBefore.length !== selected.length || selectionBefore.some((mesh, i) => mesh !== selected[i])) changed = 'The selection changed while it waited · ';
+        else if (planeBefore !== JSON.stringify([workplane.position, workplane.orientation])) changed = 'The workplane changed while it waited · ';
+        if (changed) throw new DOMException('Command context changed', 'AbortError');
+        // (Asked as the command runs, before it changes anything.)
+        const said = taken();
         meshModifiers.update(); report(`${label} · Current geometry ready`); action();
-        if (drawn) report(`${document.querySelector('#status')!.textContent} · ${drawn}`);
+        if (said) report(`${document.querySelector('#status')!.textContent} · ${said}`);
       }, controller.signal, targets);
-    } catch (error) { report(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
+    } catch (error) {
+      // (Stopped by Escape, or by what changed under it: said as Bake SDF says its own stops. "Drop to Floor: Geometry
+      // command cancelled because its scene changed." was said of an Escape, and "Command context changed" of a row clicked.
+      // The scene itself is held meanwhile, but a row can still be renamed, and Stats opened, which reads the surface of
+      // every shape and stops the command too: so no more is said than that something changed.)
+      const stopped = (error as Error)?.name === 'AbortError';
+      report(controller.signal.aborted || changed ? `${label} cancelled · ${changed}nothing changed`
+        : stopped ? `${label} cancelled · Something changed while it waited · nothing done` : `${label}: ${error instanceof Error ? error.message : String(error)}`);
+    }
     finally { if (geometryCommand === controller) { geometryCommand = null; if (busyRevision === busyOwner) setSceneBusy(false); } }
   }
   function setSceneBusy(busy: boolean) { busyRevision++; sceneBusy = busy; tools.setSuspended(gizmoSuspended()); syncPalette(); projectSession?.syncBusy(); invalidate(); }

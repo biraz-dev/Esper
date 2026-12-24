@@ -35,6 +35,8 @@ const { sdfAddingSolids } = await load('sdf-scope');
 const { withDescendants } = await load('hierarchy');
 const { isLocator } = await load('locator');
 const { isModifier } = await load('modifier-objects');
+// (How the page tells that memory ran out, and what it says then: src/worker-stop.ts.)
+const { outOfMemory, OUT_OF_MEMORY } = await load('worker-stop');
 const { bendsOf, keepingBends, changedBendsLine } = await load('sdf-deformation');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 
@@ -175,7 +177,8 @@ async function exported(objects, selected = [], patience = 400) {
     slicedExport: exportSelection.slicedExport, selectionSTL: async () => new DataView(new ArrayBuffer(84)), downloadSTL() {}, getSelected: () => selected,
     sdf: { meshing: {} }, exportObjects: exportSelection.exportObjects, exportCages: exportSelection.exportCages, objects, isLocator, isModifier,
     softenedNote: () => '', nameOf: () => undefined, sceneLength: String, finerExportNote: exportSelection.finerExportNote, slicedExportNote: exportSelection.slicedExportNote,
-    cagesComing: visibility.cagesComing, cagesAwaited: visibility.cagesAwaited, cagesLeftOut: visibility.cagesLeftOut, formsAwaited: visibility.formsAwaited, status, exportButton };
+    cagesComing: visibility.cagesComing, cagesAwaited: visibility.cagesAwaited, cagesLeftOut: visibility.cagesLeftOut, formsAwaited: visibility.formsAwaited, status, exportButton,
+    outOfMemory, OUT_OF_MEMORY };
   new Function(...Object.keys(deps), buttonJS)(...Object.values(deps));
   const done = exportButton.onclick().then(() => 'done');
   await later(20);

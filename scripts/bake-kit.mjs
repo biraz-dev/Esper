@@ -19,7 +19,7 @@ const { scopedModifiers, bendsOf, keepingBends, changedBendsLine } = await load(
 const { resolveInstanceSources, instanceModels } = await load('instances');
 const { panelRefusal, panelRefused } = await load('panel-refusal');
 const { outOfMemory } = await load('worker-stop');
-const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cageRefused, cageUnmade,
+const { isObjectHidden, isObjectVisible, setObjectsHidden, applyObjectVisibility, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cagesFormless, cageRefused, cageUnmade,
   eyeClosed, formsAwaited, formsComingSaid, formsComingWhen } = await load('object-visibility');
 const { isGridShape, isCage } = await load('grid-shape');
 const { cageAwaited, cageBounds, cageBuilt, cageGuessBounds, cagesSettled, cageTroubled } = await load('cage-volumes');
@@ -80,7 +80,8 @@ const escapeJS = (() => {
  * take it (bakeRefusal; null: it would). `collect(chosen, hollowing)`: what Mesh Master (or with `hollowing`, the
  * Hollower) is opened on. `command(chosen)`: the Bake SDF command on `chosen`, as a key runs it, and its last line (all
  * it said: `reports`; the work under way, which Escape stops: `work`; each time it held the scene or let it go: `busy`).
- * `escape(event)`: Escape pressed, as the page's own key handler takes it (main-arrange.ts). `cancelBake()`:
+ * `escape(event)`: Escape pressed, as the page's own key handler takes it (main-arrange.ts). `choose(chosen)`: the
+ * selection changed to `chosen`, as a row clicked in the Scene list changes it while a command waits. `cancelBake()`:
  * main-bake.ts's. `panels(chosen)`: the hosts main-bake.ts gives Mesh Master (`meshMaster`) and the Hollower
  * (`hollower`), opened on `chosen`. `selectionSTL`, where given, takes the place of Export STL's meshing of what is
  * chosen (a stand-in that fails as the page does out of memory, say). */
@@ -91,7 +92,7 @@ export function bakery(objects, { selectionSTL: meshed } = {}) {
   const selectionSTL = meshed ?? (async (chosen, meshing = { resolution: 2 }) => (await exportedSTL(objects, chosen, { resolution: meshing.resolution ?? 2, apart: false })).stl);
   const deps = { isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, setSceneBusy: on => busy.push(on), report: message => reports.push(message), MESHER_LIMIT,
     THREE, objects, isSDF, normalizeSDF, sdfAssemblies, sdfShells, sdfScopeGroups, sdfPiecesApart, isObjectVisible, selectionSTL, stlTriangles,
-    onePieceAtATime, slicedSolidCount, isGridShape, isCage, cageAwaited, cageBounds, cageBuilt, cageGuessBounds, cagesSettled, cageTroubled, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cageRefused, cageUnmade,
+    onePieceAtATime, slicedSolidCount, isGridShape, isCage, cageAwaited, cageBounds, cageBuilt, cageGuessBounds, cagesSettled, cageTroubled, cagesComing, cagesAwaited, cagesLeftOut, cageFormless, cagesFormless, cageRefused, cageUnmade,
     eyeClosed, formsAwaited, formsComingSaid, formsComingWhen,
     isObjectHidden, setObjectsHidden, applyObjectVisibility, exportCages, exportObjects, exportSDFSources, shellForm, isLocator, isModifier, sourceGeometry, primitiveBounds,
     configureAffineBounds, withDescendants, parentOf, reparent, normalizeVolumeSettings, MAX_VOLUME_MEMORY_MB, hollowVoxelSize, bakeTriangleRefusal, bakeVoxelSize,
@@ -124,6 +125,7 @@ export function bakery(objects, { selectionSTL: meshed } = {}) {
       escapeKey(event);
     },
     cancelBake() { scope.cancelBake(); },
+    choose(chosen = []) { scope.choose(chosen); },
     panels(chosen = []) { scope.choose(chosen); return { meshMaster: scope.panelHost, hollower: scope.hollowerHost }; },
     subject(chosen = [], hiding = true) { scope.choose(chosen); return scope.bakeSubject(hiding); },
     refusal(chosen = []) { scope.choose(chosen); return scope.bakeRefusal(scope.bakeSubject()); },

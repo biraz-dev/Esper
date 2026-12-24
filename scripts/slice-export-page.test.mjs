@@ -19,18 +19,20 @@ import { exportedSTL } from './slice-export-kit.mjs';
 // The page's own time is all of the export's but the mesher's jobs and the work it hands to the mesh worker (judging
 // and joining: stand-ins here, timed apart); it is held against the mesher's time in the same run, so that a slower or
 // busier computer slows both. What the export line is told stays what it was.
-const { meshSDFAsync } = await load('sdf');
+const { meshSDFAsync, sdfSeed } = await load('sdf');
 const { sdfAssemblies } = await load('sdf-scope');
 const { executeSDFJob } = await load('sdf-job-executor');
 const THREE = await import('three');
 const { isObjectHidden, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited } = await load('object-visibility');
-const { setCageGridMaker, clearCageGrids, holdCageGrids } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cageWaiting, holdCageGrids } = await load('cage-volumes');
 const { newCageMesh } = await load('cage-record');
 const { cageForm } = await load('cage-forms');
 const { exportCages, exportObjects, exportSDFSources, meshExportSDFs, slicedExport, slicedExportNote, finerExportNote, closingAgain } = await load('export-selection');
 const solidsApart = await load('solids-apart');
 const joinCorners = await load('join-corners').catch(() => ({}));
 const { executeMeshTask } = await load('mesh-job');
+// (How the page tells that memory ran out, and what it says then: src/worker-stop.ts.)
+const { workerFailure, outOfMemory, OUT_OF_MEMORY } = await load('worker-stop');
 const { stlSurfaces } = await load('stl');
 const { createModifiers, sourceGeometry } = await load('modifiers');
 const { MAX_VOLUME_MEMORY_MB } = await load('volume-types');
@@ -154,7 +156,7 @@ async function exportingPage(objects, resolution, { holding = [] } = {}) {
     }
     terminate() { this.terminated = true; }
   }
-  const { createMeshWorker } = await injected('mesh-worker-client', { MeshWorker, executeMeshTask });
+  const { createMeshWorker } = await injected('mesh-worker-client', { MeshWorker, executeMeshTask, workerFailure });
   const meshWorker = createMeshWorker(() => {});
   const models = objects.filter(isSDF), assembled = sdfAssemblies(models, objects);
   const cutters = models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || assembled.has(mesh)) && !isObjectHidden(mesh, objects));
@@ -163,10 +165,11 @@ async function exportingPage(objects, resolution, { holding = [] } = {}) {
   const status = { textContent: '' }, exportButton = {};
   const dependencies = {
     modifiers: { update() {} }, getSelected: () => [], exportCages, exportObjects, objects, exportSDFSources, isSDF, meshWorker, stlSurfaces, MAX_VOLUME_MEMORY_MB,
-    cuttingSDFs: () => new Set(cutters), meshExportSDFs, meshSDFAsync, sdfWorker, sourceGeometry, createModifiers, report() {}, closingAgain,
+    cuttingSDFs: () => new Set(cutters), meshExportSDFs, meshSDFAsync, sdfSeed, sdfWorker, sourceGeometry, createModifiers, report() {}, closingAgain,
     sdf: { meshing: { resolution, decimation: 0 }, geometry: mesh => mesh.geometry },
     isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),
-    isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, holdCageGrids,
+    isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, cageWaiting, holdCageGrids,
+    outOfMemory, OUT_OF_MEMORY,
   };
   const { selectionSTL } = new Function(...Object.keys(dependencies), `${exportJS}\nreturn { selectionSTL };`)(...Object.values(dependencies));
   return { selectionSTL, exportButton, tasks, downloaded, status, work, meshWorker, sdfWorker, answer: () => held.splice(0).forEach(reply => reply()) };
@@ -195,9 +198,11 @@ const escapeJS = (() => {
 // it there: nothing is downloaded, and the footer says the export was cancelled. It went on waiting, and wrote the file
 // once the form came. (Seen failing before; and on the wrong cure that stops it only once the form has come, which may
 // be never: here the helper never answers.) Escape here is the page's own, and so is cancelBake, which stops the wait.
-// While it waits, the footer says so, and that Escape stops it (it said nothing), and once the wait is over it says
-// what it said before, as an export with no Cage does until the file is written. (Wrong cures this catches: nothing
-// said while it waits; the waiting words left in the footer while the file is written.)
+// While it waits, the footer says so, and that Escape stops it (it said nothing), and once the wait is over it says that
+// it is meshing. (It went back to what it said before the press, as an export with no Cage says nothing until the file
+// is written. But after an earlier stop that was "STL export cancelled · … · nothing written", standing for seconds while
+// the file was made: the review of 23 December. Seen failing before the change. Wrong cures this catches: nothing said
+// while it waits; the waiting words left in the footer while the file is written.)
 const cancelJS = (() => {
   const source = readFileSync(new URL('../src/main-bake.ts', import.meta.url), 'utf8'), start = source.indexOf('  function cancelBake() {'), end = source.indexOf('  // A bake: a form as it is shown', start);
   assert.ok(start >= 0 && end > start, 'main-bake.ts still has cancelBake');
@@ -219,11 +224,11 @@ test('Escape while Export STL waits for a Cage\'s form stops it there: no file i
     escapeKey({ key: 'Escape', repeat: false, target: {}, preventDefault() {} });
     await Promise.race([done, new Promise(resolve => setTimeout(resolve, 2000))]);
     assert.deepEqual([exporting.status.textContent, exporting.downloaded.length, exporting.work.exporting, exporting.tasks.length], ['STL export cancelled', 0, false, 0]);
-    // Its form refused a moment later: once the wait is over, the footer says what it said before while the file is
-    // written, and then what was written, the Cage left out.
+    // Its form refused a moment later: once the wait is over, the footer says that the file is being made, not what it
+    // said before the press, and then what was written, the Cage left out.
     clearCageGrids(); setCageGridMaker({ build: () => new Promise((_resolve, reject) => setTimeout(() => reject(new Error('This cell would fold over.')), 5)) });
     const writing = await exportingPage([...ball(moved(3)), cage], 1, { holding: ['stl'] });
-    writing.status.textContent = 'Line cut · Ball cut';
+    writing.status.textContent = 'STL export cancelled · The selection changed while it waited · nothing written';
     const written = writing.exportButton.onclick(), waitingSaid = writing.status.textContent;
     for (let waited = 0; !writing.tasks.includes('stl'); waited++) {
       assert.ok(waited < 20000, 'the file is handed to the writer');
@@ -231,7 +236,7 @@ test('Escape while Export STL waits for a Cage\'s form stops it there: no file i
     }
     const writingSaid = writing.status.textContent;
     writing.answer(); await written;
-    assert.deepEqual([waitingSaid, writingSaid, writing.downloaded.length], ['Export STL · Waiting for Cage 1\'s form · Escape cancels', 'Line cut · Ball cut', 1]);
+    assert.deepEqual([waitingSaid, writingSaid, writing.downloaded.length], ['Export STL · Waiting for Cage 1\'s form · Escape cancels', 'Export STL · Meshing · Escape cancels', 1]);
     assert.ok(writing.status.textContent.startsWith('Exported ') && writing.status.textContent.includes(' · Cage 1 was left out: its form could not be made (This cell would fold over.)'),
       writing.status.textContent);
   } finally { setCageGridMaker(undefined); clearCageGrids(); }

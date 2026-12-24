@@ -24,19 +24,31 @@ import { helperRunner } from './export-page-kit.mjs';
 // grid is (the smaller cure the review offered: it refuses in trouble too, where the Cage is drawn); the targets read
 // before the wait (a Cage with no grid then is no target, and the Slice cuts nothing of it); the hold taken before the
 // wait (the older grid held through it); waiting for every Cage, hidden ones too (a hidden Cage's grid asked for).
+//
+// Added after the fifth round's check (22 December), which wrote three wrong cures that passed every test here: a Cage
+// that is the cutter, just moved, is waited for, and both pieces are cut by its newest grid (the cutter left out of the
+// Cages waited for: cut at once by the grid it showed); a hidden Cage selected beside a shown target is not waited for,
+// nor its grid asked for (the selected shapes taken whatever their eyes say); and the Escape case is bounded (a wait
+// that Escape does not stop, its job never handed to the page: it hung the suite, and now fails in words).
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
-const { newCageMesh } = await load('cage-record');
+const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
 const cageVolumes = await load('cage-volumes');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble } = cageVolumes;
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, cageDetailChanged } = cageVolumes;
 const slicing = await load('sdf-slice');
 const visibility = await load('object-visibility');
 const { isObjectHidden, applyObjectVisibility } = visibility;
 const { sdfAssemblies } = await load('sdf-scope');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(resolve => setImmediate(resolve)); };
+/** Whether `work` ends within `ms`: 'ended', or 'still waiting', so that a wait nothing stops fails with words (awaited,
+ * it would hang the suite). */
+const ends = (work, ms = 5000) => {
+  let timer;
+  return Promise.race([work.then(() => 'ended'), new Promise(resolve => { timer = setTimeout(() => resolve('still waiting'), ms); })]).finally(() => clearTimeout(timer));
+};
 const js = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const between = (file, from, to) => {
   const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'), start = source.indexOf(from), end = source.indexOf(to, start);
@@ -147,7 +159,7 @@ test('a Slice pressed while a moved Cage\'s newest grid is still to come waits f
     try {
       await flush();
       pressed.escape();
-      await pressed.done;
+      assert.equal(await ends(pressed.done), 'ended', 'Escape ends the wait');
     } finally { helper.open(); await pressed.done; }
     assert.equal(pressed.lines.at(-1), 'Slice cancelled · Original objects preserved');
     assert.equal(pressed.grids.length + pressed.pieces.length, 0, 'nothing meshed, nothing made');
@@ -167,7 +179,7 @@ test('a Slice pressed while a moved Cage\'s newest grid is still to come waits f
   }
 });
 
-test('a Slice waits for a new Cage\'s first grid, and for a Cage not selected whose cut reaches what it slices', async () => {
+test('a Slice waits for a new Cage\'s first grid, for a Cage not selected whose cut reaches what it slices, and for a Cage that is its cutter', async () => {
   // A Cage just added, its grid never made: it was refused ("Cage 1's form is still being made · Slice again in a
   // moment"); now it is waited for, and sliced.
   {
@@ -205,6 +217,29 @@ test('a Slice waits for a new Cage\'s first grid, and for a Cage not selected wh
     assert.notEqual(after, before);
     assert.ok(pressed.grids.length === 2 && pressed.grids.every(grids => grids.includes(after) && !grids.includes(before)), 'its cut from its newest grid in both pieces');
   }
+  // Cage 2 as the cutter, selected last, its points just moved: Ball is cut by its newest grid, in both pieces.
+  {
+    const helper = gated();
+    clearCageGrids(); setCageGridMaker(builder);
+    const ball = sphere(20, 'Ball', 12), two = cage('Cage 2');
+    ball.userData.sdf.blend = 0;
+    const objects = [ball, two];
+    await cagesSettled([two]); cageShown(two);
+    const before = cageShown(two).key;
+    setCageGridMaker(helper.maker);
+    moved(two);
+    const pressed = slice(objects, [ball, two]);
+    try {
+      await flush();
+      assert.equal(pressed.lines.at(-1), 'Slice · Waiting for Cage 2\'s form · Escape cancels');
+      assert.equal(pressed.grids.length, 0, 'nothing is meshed while it waits');
+    } finally { helper.open(); await pressed.done; }
+    assert.equal(pressed.lines.at(-1), done);
+    const after = cageShown(two).key;
+    assert.notEqual(after, before);
+    assert.ok(pressed.grids.length === 2 && pressed.grids.every(grids => grids.length === 1 && grids[0] === after),
+      `both pieces cut by its newest grid (${pressed.grids.map(grids => grids.map(key => key === after ? 'newest' : key === before ? 'older' : 'another').join()).join(' then ')})`);
+  }
 });
 
 test('both pieces of a Slice come from one grid of each Cage, though a newer one comes between their jobs; a Cage still drawn is sliced as drawn, and said', async () => {
@@ -232,6 +267,19 @@ test('both pieces of a Slice come from one grid of each Cage, though a newer one
   assert.equal(drawn.at(-1), newest, `the page told once the Slice let the grid go (it drew ${drawn.join(', then ')})`);
 });
 
+// (24 December: until then the pieces were cut at the level it went back to with nothing said of it, as an export's were.)
+test('a Slice pressed while a level of Detail is on its way that cannot be made slices the Cage at the level it goes back to, and says so', async () => {
+  const helper = gated(), { one, objects } = await shown(helper), at = cageShown(one).key, why = 'its grid would hold 18.0 million samples';
+  let refuse; const told = new Promise(resolve => { refuse = resolve; });
+  setCageGridMaker({ build: () => told.then(() => { throw new Error(why); }) }, () => {}, ({ mesh, from }) => { setCageDetail(mesh, from); return [mesh]; });
+  setCageDetail(one, 'extra-fine'); cageDetailChanged(one, 'balanced', 1); cageShown(one);
+  const pressed = slice(objects, [...objects]);
+  let waited; try { await flush(); waited = pressed.lines.at(-1); } finally { refuse(); }
+  assert.equal(await ends(pressed.done, 20_000), 'ended');
+  assert.deepEqual({ waited, line: pressed.lines.at(-1), level: cageDetailOf(one).id, pieces: pressed.pieces.length, grids: pressed.grids },
+    { waited: 'Slice · Waiting for Cage 1\'s form · Escape cancels', line: done.replace(' · Undo', ` · Cage 1 is sliced at Balanced: Extra fine could not be made (${why}) · Undo`), level: 'balanced', pieces: 2, grids: [[at], [at]] });
+});
+
 test('a Slice is not held up by a hidden Cage, nor asks for its grid; a Cage with nothing to draw while the helper is in trouble is refused as before', async () => {
   {
     clearCageGrids();
@@ -242,6 +290,20 @@ test('a Slice is not held up by a hidden Cage, nor asks for its grid; a Cage wit
     await pressed.done;
     assert.equal(pressed.lines.at(-1), done);
     assert.equal(helper.asked, 0, 'the hidden Cage\'s grid is not asked for');
+  }
+  // The hidden Cage selected too, beside Ball and the cutter: it is left out and named, as any hidden target is, and
+  // neither waited for nor asked for (the gate stays shut: a wait for it would not end).
+  {
+    clearCageGrids();
+    const helper = gated(); setCageGridMaker(helper.maker);
+    const hidden = cage('Cage 3', 60), ball = sphere(0, 'Ball', 12), knife = cutter();
+    hidden.userData.hidden = true; ball.userData.sdf.blend = 0;
+    const pressed = slice([ball, hidden, knife], [ball, hidden, knife]);
+    try {
+      const ended = await ends(pressed.done, 20_000);
+      assert.deepEqual({ ended, waits: pressed.lines.filter(line => line.includes('Waiting')), said: pressed.lines.at(-1), asked: helper.asked },
+        { ended: 'ended', waits: [], said: 'Slice · Two independent mesh objects created · Cage 3 is hidden and was left out · Undo restores the editable SDF sources', asked: 0 });
+    } finally { helper.open(); await pressed.done; }
   }
   {
     clearCageGrids();

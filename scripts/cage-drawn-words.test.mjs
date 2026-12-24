@@ -36,13 +36,13 @@ const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, lazyCageGridMaker, cageTroubled, cageWaiting } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, lazyCageGridMaker, cageTroubled, cageWaiting, cageAwaited, cageDetailChanged } = await load('cage-volumes');
 const visibility = await load('object-visibility');
 const { isObjectHidden, cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, applyObjectVisibility } = visibility;
 const { exportCages, exportObjects, slicedExport, slicedExportNote, finerExportNote } = await load('export-selection');
 const { isCage } = await load('grid-shape');
 const { CAGE_DETAIL_LEVELS } = await load('volume-quality');
-const { cageDetailOf } = await load('cage-record');
+const { cageDetailOf, setCageDetail } = await load('cage-record');
 const { cageFetchFailed, cageTeller, cageTroubleSaid, CAGE_ENGINE_UNREACHED } = await load('cage-fetch');
 const { panelRefused } = await load('panel-refusal');
 
@@ -170,6 +170,27 @@ test('Bake SDF, Mesh Master and the Hollower say a Cage still drawn from an olde
   assert.equal(wrong.length, 0, wrong.join('\n'));
 });
 
+// And a Cage whose level went back while they waited is baked or meshed at that level, and said so, as Export STL says it
+// (scripts/cage-export-waits.test.mjs), and a Slice and Make Panels (cage-slice-waits, cage-panels-waits). Passed before;
+// wrong versions, each run and failing here: the Cages at a level put back not said by Bake SDF, or by Mesh Master and
+// the Hollower.
+test('Bake SDF, Mesh Master and the Hollower say a Cage baked or meshed at the level it went back to', async () => {
+  const why = 'its grid would hold 18.0 million samples', said = done => `Cage 1 is ${done} at Balanced: Extra fine could not be made (${why})`, seen = {};
+  const run = { 'Mesh Master': objects => bakery(objects).collect([]).then(({ note }) => note), 'the Hollower': objects => bakery(objects).collect([], true).then(({ note }) => note),
+    'Bake SDF': objects => bakery(objects).command([]).then(line => line.slice(0, said('baked').length + 3)) };
+  for (const [name, press] of Object.entries(run)) {
+    clearCageGrids(); setCageGridMaker(builder);
+    const ball = sphere(0, 'Ball', 1.25), objects = [ball], one = cage('Cage 1', [70, 0, 0]);
+    enlarged(objects, 40); ball.userData.sdf.blend = 0; objects.push(one);
+    await cagesSettled([one]); cageShown(one); applyObjectVisibility(objects);
+    setCageGridMaker({ build: (model, pixel, ask) => ask?.factor !== 2 ? builder.build(model, pixel, ask) : new Promise((_resolve, reject) => setTimeout(() => reject(new Error(why)), 20)) },
+      undefined, ({ mesh, from }) => { setCageDetail(mesh, from); return [mesh]; });
+    setCageDetail(one, 'extra-fine'); cageDetailChanged(one, 'balanced', 1); cageShown(one);
+    seen[name] = [await press(objects), cageDetailOf(one).id];
+  }
+  assert.deepEqual(seen, { 'Mesh Master': [said('meshed'), 'balanced'], 'the Hollower': [said('meshed'), 'balanced'], 'Bake SDF': [`${said('baked')} · `, 'balanced'] });
+});
+
 // Where nothing could be meshed, Mesh Master and the Hollower stop (their host's collectExport) with what stopped them,
 // and the Cages left out are said after it, as Export STL's line says them: they were lost ("Mesh Master stopped: There
 // are no objects to export." of a Cage whose form could not be made, alone selected). A refusal worded for the panel is
@@ -204,13 +225,15 @@ test('Mesh Master and the Hollower say the Cages left out where nothing could be
 // (as scripts/export-line-order.test.mjs runs it): the Cages left out are said, as before; not those taken as drawn.
 test('an export that fails says the Cages it left out, and nothing of those taken as drawn', async () => {
   const buttonJS = js(filesPart('  exportButton.onclick = async () => {', '  return { selectionSTL, slicedSolids };'));
-  const status = { textContent: '' }, exportButton = {};
+  const status = { textContent: '' }, exportButton = {}, { outOfMemory, OUT_OF_MEMORY } = await load('worker-stop');
   const left = [{ name: 'Cage 2', reason: stopped }, { name: 'Cage 1', reason: stopped, drawn: true }];
   const dependencies = { isCage, isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work: { exporting: false }, setSceneBusy() {}, slicedExport,
     selectionSTL: async () => { throw new Error('The selection contains no mesh surfaces to export.'); }, downloadSTL() {},
     getSelected: () => [], sdf: { meshing: {} }, exportObjects: () => [], exportCages: () => [], objects: [], isLocator: () => false, isModifier: () => false,
     softenedNote: () => '', nameOf: () => undefined, sceneLength: String, finerExportNote, slicedExportNote,
-    cagesComing: () => Promise.resolve(left), cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton };
+    cagesComing: () => Promise.resolve(left), cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton,
+    // (How the page tells that memory ran out, and what it says then: src/worker-stop.ts.)
+    outOfMemory, OUT_OF_MEMORY };
   new Function(...Object.keys(dependencies), buttonJS)(...Object.values(dependencies));
   await exportButton.onclick();
   assert.equal(status.textContent, `Unable to export: The selection contains no mesh surfaces to export. · ${leftSaid('Cage 2')}`);
@@ -226,6 +249,22 @@ test('the Cages taken as drawn are named two at most, then how many more, each r
   assert.equal(cagesLeftOut(drawn(['Cage 1'])), '');
 });
 
+// And a Cage taken at the level it went back to, the one chosen for it having been refused (24 December): said by the
+// level it was taken at and the one that could not be made, and why where that is known; after those left out and those
+// taken as drawn; and, as those are, only where something was written. Wrong cures, each run and failing here: such a
+// Cage said to be left out too; said where nothing was written; the empty reason of one kept in brackets.
+test('a Cage taken at the level it went back to is said so: its level, the one that could not be made, and why where it is known', () => {
+  const why = 'the cage engine stopped part way, perhaps for want of memory';
+  const back = (names, { now = 'Balanced', chosen = 'Extra fine', reason = why } = {}) => names.map(name => ({ name, reason, back: { chosen, now } }));
+  assert.equal(cagesLeftOut(back(['Cage 1']), 'written'), `Cage 1 is written at Balanced: Extra fine could not be made (${why})`);
+  assert.equal(cagesLeftOut(back(['Cage 1', 'Cage 2', 'Cage 3']), 'baked'), `Cage 1 and 2 more are baked at Balanced: Extra fine could not be made (${why})`);
+  assert.equal(cagesLeftOut([...back(['Cage 1']), ...back(['Cage 2'], { now: 'Fine' })], 'taken'), `Cage 1 and Cage 2 are taken at the levels they had: Extra fine could not be made (${why})`);
+  assert.equal(cagesLeftOut(back(['Cage 1'], { reason: '' }), 'sliced'), 'Cage 1 is sliced at Balanced: Extra fine could not be made');
+  assert.equal(cagesLeftOut([...back(['Cage 1'], { reason: '' }), ...back(['Cage 2'])], 'written'), `Cage 1 and Cage 2 are written at Balanced: Extra fine could not be made (${why})`);
+  assert.equal(cagesLeftOut([...back(['Cage 1']), { name: 'Cage 2', reason: stopped }], 'written'), `${leftSaid('Cage 2')} · Cage 1 is written at Balanced: Extra fine could not be made (${why})`);
+  assert.equal(cagesLeftOut(back(['Cage 1'])), '');
+});
+
 // The footer as main.ts wires it: the teller over setCageGridMaker's onChange (the code from "const finest" up to the
 // sizes of new shapes, as scripts/cage-detail-inspector.test.mjs runs it), told whether the Cages in the helper's trouble
 // are drawn.
@@ -237,7 +276,7 @@ function footer(objects, lines) {
   const code = js(mainSource.slice(start, end)).replace(/\bimport\(/g, 'importModule(');
   let told;
   const page = { line: '' };
-  const scope = { CAGE_DETAIL_LEVELS, objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageFetchFailed, cageTeller, cageTroubled, cageWaiting,
+  const scope = { CAGE_DETAIL_LEVELS, objects, isCage, cageDetailOf, bytes: undefined, lazyCageGridMaker, cageFetchFailed, cageTeller, cageTroubled, cageWaiting, cageAwaited,
     importModule: async () => ({ createCageClient: () => builder }), setCageGridMaker: (maker, onChange) => { told = onChange; },
     putCageDetailBack() {}, report: line => { page.line = line; lines.push(line); }, modifiers: { update() {} }, invalidate() {}, hasActiveGesture: () => false,
     objectOptions: { sync() {} }, inspector: { sync() {} }, document: { querySelector: () => ({ textContent: page.line }), querySelectorAll: () => [] } };
