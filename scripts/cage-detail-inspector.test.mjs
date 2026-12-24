@@ -188,7 +188,7 @@ function putBackOf(state, said, update = () => {}) {
   assert.ok(start >= 0 && end > start);
   const js = ts.transpileModule(`${mainSource.slice(start, end)}\nreturn putCageDetailBack;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const scope = { objects: state.objects, isCage, cageDetailOf, setCageDetail, cageDetailPutBackSaid, cagesChanged, history: state.history,
-    commitEdit: () => state.history.commit(), syncActions() {}, modifiers: { update }, invalidate() {}, report: line => { (state.reported ??= []).push(line); },
+    commitEdit: () => state.history.commit(), curvePenMark: null, syncActions() {}, modifiers: { update }, invalidate() {}, report: line => { (state.reported ??= []).push(line); },
     objectOptions: { sayCageDetail: (ids, words) => said.push([ids, words]) } };
   return new Function(...Object.keys(scope), js)(...Object.values(scope));
 }

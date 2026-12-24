@@ -603,6 +603,9 @@ async function main() {
     const taken = typeof token === 'number' && !history.editing && history.mark() === token + 1 && history.rollback(token, levels), open = history.editing;
     if (!taken) { if (!open) history.begin(); setCageDetail(live, from); }
     if (!open) commitEdit();
+    // (The Bézier pen out meanwhile: its Cancel no longer goes back to where history stood as it came out, which would
+    // leave its first knot, or take this back; it takes its curve away as an edit of its own.)
+    curvePenMark = null;
     cagesChanged();
     const back = objects.filter(object => isCage(object) && before.has(object.uuid) && cageDetailOf(object).id !== before.get(object.uuid));
     syncActions(); modifiers.update(); invalidate();
