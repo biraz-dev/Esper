@@ -62,6 +62,14 @@ impl Facet {
 // turn by some 22 at an edge, and by 43 in a few places.
 const SMOOTH_TURN: f32 = 0.766_044_4;
 const SHARP_TURN: f32 = 0.642_787_6;
+// A facet of a smooth surface leans from the normal at its corner by less than
+// 25 degrees (by 22 at the tightest curls); one of a point, by more than 40.
+const SMOOTH_LEAN: f32 = 0.906_307_8;
+// From 0 at the cosine `smooth` to 1 at `sharp`.
+fn fade(cosine: f32, smooth: f32, sharp: f32) -> f32 {
+    let t = ((smooth - cosine) / (smooth - sharp)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
 
 // A settled field releases the triangle and fan workspaces. Retain just a
 // compiled material layout and its exact corner identities for the first drag.
@@ -180,8 +188,7 @@ impl GuideFans {
                 continue;
             }
             let turn = dot(facet(corners[a]).normal, facet(corners[b]).normal);
-            let t = ((SMOOTH_TURN - turn) / (SMOOTH_TURN - SHARP_TURN)).clamp(0., 1.);
-            crisp = crisp.max(t * t * (3. - 2. * t));
+            crisp = crisp.max(fade(turn, SMOOTH_TURN, SHARP_TURN));
             if turn > SHARP_TURN {
                 let (a, b) = (root(&mut pieces, a), root(&mut pieces, b));
                 pieces[a.max(b)] = a.min(b);
@@ -191,6 +198,15 @@ impl GuideFans {
         for (at, &c) in corners.iter().enumerate() {
             let piece = root(&mut pieces, at);
             normals[piece] = gather(normals[piece], c);
+        }
+        // A point, as a cone's, has no one normal, however little its facets
+        // turn from each to the next.
+        for (at, &c) in corners.iter().enumerate() {
+            let normal = norm(normals[root(&mut pieces, at)]);
+            if facet(c).normal != [0.; 3] {
+                let lean = dot(facet(c).normal, normal);
+                crisp = crisp.max(fade(lean, SMOOTH_LEAN, SMOOTH_TURN));
+            }
         }
         for (at, &c) in corners.iter().enumerate() {
             let guide = &mut self.guides[c / 3];

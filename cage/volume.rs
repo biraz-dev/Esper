@@ -1220,6 +1220,13 @@ fn preserve_slits(
     // inside their facet's two-voxel seeding bounds.
     let [lo, hi] = vol.region(ext, 2. * vol.h);
     let strides = [1, nx, nx * ny];
+    // The probes below read the flat skins, and so does this: beside a facet
+    // that is bent, the distance held may be a little over a step or under.
+    let near = |i: usize, p: V| match vol.guide[i] as usize {
+        0 => false,
+        id if guides[id - 1].planar => vol.dist[i].abs() < vol.h,
+        id => tris[id - 1].distance2(p) < vol.h * vol.h,
+    };
     let mut slits = Vec::new();
     let mut bridges = Vec::new();
     let mut segments_to_bridge = std::collections::BTreeSet::new();
@@ -1233,29 +1240,31 @@ fn preserve_slits(
             if start >= end {
                 continue;
             }
-            let runs = vol.dist[row + start..row + end].chunks(8).enumerate();
+            let runs = vol.guide[row + start..row + end].chunks(8).enumerate();
             for x in runs
-                .filter(|(_, run)| run.iter().any(|d| d.abs() < vol.h))
+                .filter(|(_, run)| run.iter().any(|&id| id != 0))
                 .flat_map(|(i, run)| {
                     let first = start + i * 8;
                     first..first + run.len()
                 })
             {
                 let i = row + x;
-                if vol.dist[i].abs() >= vol.h || vol.guide[i] == 0 {
+                let p = vol.world(x, y, z);
+                if !near(i, p) {
                     continue;
                 }
                 let a = &tris[vol.guide[i] as usize - 1];
                 for (axis, stride) in strides.iter().enumerate() {
                     let j = i + stride;
-                    if a.n[axis] <= 0.15 || vol.dist[j].abs() >= vol.h || vol.guide[j] == 0 {
+                    let mut next = p;
+                    next[axis] += vol.h;
+                    if a.n[axis] <= 0.15 || !near(j, next) {
                         continue;
                     }
                     let b = &tris[vol.guide[j] as usize - 1];
                     if a.owner == b.owner || b.n[axis] >= -0.15 || dot(a.n, b.n) > -0.65 {
                         continue;
                     }
-                    let p = vol.world(x, y, z);
                     let exit = dot(a.n, sub(a.p[0], p)) / a.n[axis];
                     let enter = dot(b.n, sub(b.p[0], p)) / b.n[axis];
                     let mid = (exit + enter) * 0.5;

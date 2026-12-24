@@ -31,7 +31,7 @@ pub(crate) fn bent(p: V, triangle: &Triangle, guide: &GuideTriangle) -> Bent {
         };
     }
     Bent {
-        distance: at.distance,
+        distance: at.square.sqrt().copysign(at.distance),
         normal: at.normal.first().map(|n| n / at.length),
         point: add(flat, at.lift.first(), 1.),
     }
@@ -100,15 +100,21 @@ mod four {
         pub fn any_below(self) -> bool {
             i32x4_bitmask(f32x4_lt(self.0, f32x4_splat(0.))) & 7 != 0
         }
-        /// The first three of `self`, of `b` and of `c` each multiplied by `n`'s and summed.
+        /// The sums of the first three of each.
         #[inline(always)]
-        pub fn along(self, b: Self, c: Self, n: Self) -> Self {
-            let [a, b, c] = [self, b, c].map(|v| f32x4_mul(v.0, n.0));
-            let low = i32x4_shuffle::<0, 4, 1, 5>(a, b);
-            let high = i32x4_shuffle::<2, 6, 3, 7>(a, b);
-            let x = i32x4_shuffle::<0, 1, 4, 4>(low, c);
-            let y = i32x4_shuffle::<2, 3, 5, 5>(low, c);
-            let z = i32x4_shuffle::<0, 1, 6, 6>(high, c);
+        pub fn sums(of: [Self; 4]) -> Self {
+            let [a, b, c, d] = of.map(|v| v.0);
+            let low = [
+                i32x4_shuffle::<0, 4, 1, 5>(a, b),
+                i32x4_shuffle::<0, 4, 1, 5>(c, d),
+            ];
+            let high = [
+                i32x4_shuffle::<2, 6, 3, 7>(a, b),
+                i32x4_shuffle::<2, 6, 3, 7>(c, d),
+            ];
+            let x = i32x4_shuffle::<0, 1, 4, 5>(low[0], low[1]);
+            let y = i32x4_shuffle::<2, 3, 6, 7>(low[0], low[1]);
+            let z = i32x4_shuffle::<0, 1, 4, 5>(high[0], high[1]);
             Self(f32x4_add(f32x4_add(x, y), z))
         }
     }
@@ -156,10 +162,9 @@ mod four {
         pub fn any_below(self) -> bool {
             self.0[..3].iter().any(|&v| v < 0.)
         }
-        /// The first three of `self`, of `b` and of `c` each multiplied by `n`'s and summed.
-        pub fn along(self, b: Self, c: Self, n: Self) -> Self {
-            let sum = |v: Self| v.0[0] * n.0[0] + v.0[1] * n.0[1] + v.0[2] * n.0[2];
-            Self([sum(self), sum(b), sum(c), sum(c)])
+        /// The sums of the first three of each.
+        pub fn sums(of: [Self; 4]) -> Self {
+            Self(of.map(|v| v.0[0] + v.0[1] + v.0[2]))
         }
     }
 }
@@ -213,6 +218,11 @@ struct Place {
     /// How far `p` stands from the flat facet, and from the bent one, along `normal`.
     height: f32,
     distance: f32,
+    /// How far it is to the bent facet, squared: more than `distance`'s where
+    /// the way there leads round the rim.
+    square: f32,
+    /// Whether `p` lies beside the facet, over it or its smooth edges.
+    beside: bool,
 }
 
 impl Sheet {
@@ -281,15 +291,24 @@ impl Sheet {
         let lifts = shares.times(rise).times(Four::all(1. - crisp));
         let lift = mix(&self.normals, lifts.spread());
         let rest = offset.less(lift);
-        let along = normal.along(offset, rest, normal);
-        let length = along.array()[0].sqrt();
-        let [_, height, mut distance, _] = along.over(Four::all(length)).array();
-        if crisp > 0. {
-            // Past a sharp edge the way to the surface leaves the normal, and counts whole.
-            let square = distance * distance;
-            let aside = (sq(rest.first()) - square).max(0.);
-            distance = (square + aside * crisp * crisp).sqrt().copysign(distance);
-        }
+        let sums = Four::sums([
+            normal.times(normal),
+            offset.times(normal),
+            rest.times(normal),
+            rest.times(rest),
+        ]);
+        let sums = sums.array();
+        let length = sums[0].sqrt();
+        let (height, distance) = (sums[1] / length, sums[2] / length);
+        // How far `p` lies to the side of the normal there, squared. The facet's
+        // nearest point is not quite the surface's, so that beside the facet it
+        // lies off by a part of the lift, and by up to half its distance. What is
+        // more is a way round the facet's rim, and counts; as all of it does past
+        // a sharp edge.
+        let along = distance * distance;
+        let aside = (sums[3] - along).max(0.);
+        let own = 0.5 * distance.abs() + (height - distance).abs();
+        let round = aside - own * own;
         Place {
             offset,
             lift,
@@ -297,6 +316,8 @@ impl Sheet {
             length: if length > 0.5 { length } else { 0. },
             height,
             distance,
+            square: along + round.max(aside * crisp * crisp).max(0.),
+            beside: round <= 0.,
         }
     }
 }
@@ -344,9 +365,9 @@ pub(super) fn bend(
                     if to.length == 0. {
                         continue;
                     }
-                    vol.dist[i] = to.distance * to.distance;
+                    vol.dist[i] = to.square;
                     let (side, bent) = (to.height > 0., to.distance > 0.);
-                    if (side == bent) & (to.height.abs() > tie) {
+                    if (side == bent) & (to.height.abs() > tie) | !to.beside {
                         continue;
                     }
                     if to.height.abs() <= tie {
