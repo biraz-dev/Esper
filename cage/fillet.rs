@@ -1003,8 +1003,9 @@ fn at_ends(
         .collect()
 }
 
-/// The width that the overlap of the two sheets allows at a place on their curve: four times the
-/// depth of the clay that is inside both, looked for on the way in from there.
+/// The width that the overlap of the two sheets allows at a place on their curve, by the depth of
+/// the clay that is inside both, looked for on the way in from there: three times that depth, and
+/// where it is slight, more, by its square root, so that parts which only just touch are fused.
 fn lap(skin: &Skin, sheets: &[Sheet; 2], at: V, out: V, blend: f32) -> f32 {
     let mut width = 0f32;
     let mut hints = [NONE; 2];
@@ -1019,7 +1020,8 @@ fn lap(skin: &Skin, sheets: &[Sheet; 2], at: V, out: V, blend: f32) -> f32 {
                 depth = depth.min(-stand.distance);
             }
         }
-        width = width.max((4. * depth).min(1.1 * blend) - 0.125 * step * blend);
+        let grown = (3. * depth).max(0.7 * (depth.max(0.) * blend).sqrt());
+        width = width.max(grown.min(1.1 * blend) - 0.1 * step * blend);
         if width >= blend {
             return blend;
         }
