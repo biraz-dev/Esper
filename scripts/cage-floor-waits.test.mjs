@@ -275,6 +275,23 @@ test('Drop to Floor of a Cage whose grid has come waits for nothing, and says no
   assert.ok(Math.abs(lowest(press.one)) < .05);
 });
 
+test('Drop to Floor of a Cage with no form says why nothing went down, not that it is hidden', async () => {
+  // (Seen failing before the change of 24 December: "Nothing to put down: the selection is hidden" of a Cage on show. A
+  // hidden one is still said to be hidden.)
+  const builds = { refused: () => { throw new Error('The points fold over.'); }, trouble: () => Promise.reject(cageHelperTrouble('The cage helper stopped.')) };
+  const seen = {};
+  for (const [why, build] of Object.entries(builds)) for (const hidden of [false, true]) {
+    const one = cage(), objects = [], press = await pressed({ gpu: true, maker: { build } }, objects, [one], () => {
+      if (hidden) one.userData.hidden = true;
+      objects.push(one); applyObjectVisibility(objects);
+    });
+    await press.done; press.close();
+    seen[`${why}${hidden ? ', hidden' : ''}`] = press.status.textContent;
+  }
+  assert.deepEqual(seen, { refused: 'Nothing to put down: Cage 1\'s form could not be made, and a shape with no form takes no part', 'refused, hidden': 'Nothing to put down: the selection is hidden',
+    trouble: 'Nothing to put down: the cage helper could not make Cage 1\'s form just now', 'trouble, hidden': 'Nothing to put down: the selection is hidden' });
+});
+
 test('Drop to Floor on a linked copy of a Cage whose lowest points were just moved down waits for the Cage\'s newest grid, and puts what the copy then shows on the workplane', async () => {
   // What each press said while the gate was shut, and after; where the copy's lowest point stood once every grid had come
   // (`lows`, in millimetres above the workplane: said if a copy is not on it).
