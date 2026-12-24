@@ -474,7 +474,12 @@ const anew = (mesh, level = levelOf(mesh).id) => {
 // Here with what main.ts hands on for a change of the scene's Cages left out, so that the rule stands by itself (with
 // it, the line has gone with the Cage before the form arrives: the test after this one).
 //
-// Seen failing before the change: said in each of the first three cases, and early in the last.
+// Seen failing before the change: said in each of the first three cases, and early in the last. And on wrong cures,
+// each failing here: nothing taken back only while no Cage at all is left in the scene, in place of the Cages kept
+// (the verifier's own cure: still said beside a Cage that takes part, by another Cage's form, and early); the Cages
+// spoken of counted afresh at each trouble said (a Cage dragged to a new pose while another came into that trouble is
+// never said to have come); the words taken back while a Cage they speak of still waits for its own form (said early);
+// and the trouble forgotten there, not kept (its own form then comes with nothing said).
 test('a Cage in the helper\'s trouble is said to have come only once it has its form and is still in the scene: not one deleted, with its retry on its way, beside another Cage or by another Cage\'s form, nor one whose own form is still to come', async () => {
   const { startCageDrag, endCageDrag, cageDetailChanged } = await load('cage-volumes');
   const { setCageDetail } = await load('cage-record');
@@ -565,7 +570,15 @@ test('a Cage in the helper\'s trouble is said to have come only once it has its 
 // pasted of the Cage deleted, whose form is then said to have come; and it stays while a Cage it speaks of still waits
 // for its own form (a Detail chosen in that trouble, its new level's grid on its way), whatever else changes.
 //
-// Seen failing before the change: the line stayed in each case, and the trouble of a deleted Cage was said.
+// Seen failing before the change: the line stayed in each case, and the trouble of a deleted Cage was said. And on
+// wrong cures, each failing here: the line taken away at any change while it stands (another Cage still in that
+// trouble); taken away whatever the footer shows (a line of the page's own lost); forgotten as it goes (a Cage brought
+// back says nothing); brought back with no Cage in that trouble; said again over a line of the page's own; gone while a
+// Cage it speaks of still waits for its own form; a Detail chosen not told (the level it had chosen again leaves the
+// line); only the Cage that asked spoken of (a copy's form comes with nothing said); the trouble of a Cage no longer
+// in the scene said all the same; a trouble not said whenever no Cage of the scene is in it (a Cage dragged on before
+// the helper answered is told nothing); and the Cage that asked not counted among those the line speaks of, or its id
+// not handed on with its trouble (its form comes with nothing said).
 test('the helper\'s trouble line goes with the last Cage it speaks of, comes back with it, and leaves the page\'s own lines alone', async () => {
   const { cageDetailChanged, startCageDrag, endCageDrag } = await load('cage-volumes');
   const { setCageDetail } = await load('cage-record');
@@ -588,6 +601,16 @@ test('the helper\'s trouble line goes with the last Cage it speaks of, comes bac
     at.maker.fails = () => false;
     await at.ring();
     expect('brought back, its form come at the end of its wait', [came(at), at.page.line], [1, CAGE_CAME]);
+  });
+  // Deleted, and then a Cage added that takes part: the line, gone, does not come back with no Cage in that trouble.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1');
+    at.maker.fails = () => true; await at.add(one);
+    at.remove(one);
+    at.maker.fails = () => false;
+    const two = cage('handle', 'Cage 2');
+    await at.add(two);
+    expect('a Cage that takes part added after the line had gone', [!!cageShown(two), at.page.line], [true, '']);
   });
   // Deleted, and the page has said a line of its own since: brought back, its line is not said over that one.
   await inScene(true, async at => {
