@@ -77,16 +77,20 @@ const told = answer => answer.type === 'error' ? `${answer.error} [memory: ${ans
 /** What the task fails with done on the page, where nothing stands between: the words a helper answers with. */
 const failsWith = task => { try { executeMeshTask(task); return null; } catch (error) { return error.message; } };
 
-// (Sizes measured on the helper with these ceilings: at 16 MiB an open ball of 42,319 triangles is repaired and one of
-// 74,419 stops the module; an SDF's surface of 42,320 triangles is written and one of 74,420 stops it. At 8 MiB an open
-// ball of 204,019 is too large for a buffer in the module, which says so itself.)
+// (Sizes measured on the helper with these ceilings. With 16 MiB an open ball is repaired up to 42,319 triangles and
+// stops the module from 44,179; an SDF's surface is written up to 64,980 triangles and stops it from 67,280, as far as
+// 292,820 at least. With 8 MiB an open ball is repaired up to 13,519 triangles, stops the module from 19,219 to
+// 165,619, and from 204,019 is too large for a buffer in the module, which says so itself. The sizes below stand
+// well away from those edges, so that a change to what the helper needs has room before this test fails for no fault
+// of its own: 74,419 and 8,819 triangles for Repair, 131,220 and 8,820 for the file, and for the buffer 292,819,
+// whose 10 MiB are more than the module may hold at all.)
 test('the mesh helper out of memory answers in its own words and says beside them that memory ran out; it goes on, and answers any other failure as before', async () => {
   const kept = getGeometryCore(), seen = {};
   try {
     let ask = await helperWith(moduleWithCeiling(16));
     seen['repair, its module stopped'] = told(ask({ kind: 'repair', data: { positions: open(60) } }));
     seen['then fewer triangles'] = told(ask({ kind: 'repair', data: { positions: open(20) } }));
-    seen['the file, its module stopped'] = told(ask({ kind: 'stl', surfaces: [solid(ball(60, 25))], memoryLimitMB: 1024 }));
+    seen['the file, its module stopped'] = told(ask({ kind: 'stl', surfaces: [solid(ball(80, 25))], memoryLimitMB: 1024 }));
     seen['then a smaller file'] = told(ask({ kind: 'stl', surfaces: [solid(ball(20, 25))], memoryLimitMB: 1024 }));
     // Not for want of memory: the task's own words, as they are thrown where nothing stands between, and no more.
     const incomplete = { kind: 'repair', data: { positions: new Float32Array(10) } }, damaged = () => ({ kind: 'import', bytes: new ArrayBuffer(10), format: 'stl' });
@@ -98,7 +102,7 @@ test('the mesh helper out of memory answers in its own words and says beside the
     }
     seen['the limit\'s words'] = /^Mesh repair takes up to 2,000,000 triangles within its memory budget; this mesh has 2,000,001\. Decimate it first \(Mesh Master\)\.$/.test(ask(overBudget).error);
     ask = await helperWith(moduleWithCeiling(8));
-    seen['repair, no room for a buffer in its module'] = told(ask({ kind: 'repair', data: { positions: open(100) } }));
+    seen['repair, no room for a buffer in its module'] = told(ask({ kind: 'repair', data: { positions: open(120) } }));
     seen['then fewer triangles, at 8 MiB'] = told(ask({ kind: 'repair', data: { positions: open(10) } }));
     // (That refusal left the module whole, and counted: a later failure not for want of memory is still not told as one.)
     seen['then a mesh that is not whole'] = told(ask(incomplete));
@@ -160,14 +164,16 @@ function mesherWith(mebibytes) {
 /** A plain SDF ball 50 mm in radius, and a converted mesh (To SDF) 40 mm in radius. */
 const plainBall = () => enlarged([sphere(0, 'Ball', 1.25)], 40), convertedBall = () => enlarged([coarse('Volume', false)], 40);
 
-// (Measured on the mesher's worker with these ceilings: at 16 MiB the ball is meshed for export at Detail 1 and not at
-// Detail 2, where a reservation the mesher tried was refused, which it says in the words of its own limit; as built it
-// is meshed at 4, 8 and 16. The converted mesh is exported with 128 MiB and stops the volume kernel's module, a copy
-// of its own, with 64 MiB.)
+// (Measured on the mesher's worker with ceilings: the ball's export is refused up to 14.625 MiB at Detail 1 and
+// written from 14.75, and at Detail 2 refused up to 29 MiB and written from 30. Refused: a reservation the mesher
+// tried, which it says in the words of its own limit. So its ceiling here is 20 MiB, a third away from either edge:
+// a change to what the mesher needs has room before these tests fail for no fault of its own. As built the ball is
+// meshed at Detail 4, 8 and 16. The converted mesh stops the volume kernel's module, a copy of its own, with up to
+// 88 MiB, and is exported from 96: the kernel has 64 MiB here.)
 test('the mesher\'s worker out of memory answers in its own words and says beside them that memory ran out, for its own module and for the volume kernel\'s; it goes on, and answers any other failure as before', async () => {
   const kept = getGeometryCore(), seen = {};
   try {
-    let mesher = mesherWith(16);
+    let mesher = mesherWith(20);
     seen['a ball, a reservation refused'] = [(await exportedOnPage(plainBall(), [], { resolution: 2, runner: mesher.runner })).file === undefined, mesher.answers(), mesher.failures()];
     seen['then less output detail'] = [(await exportedOnPage(plainBall(), [], { resolution: 1, runner: mesher.runner })).line, mesher.answers()];
     mesher.runner.dispose();
@@ -199,9 +205,10 @@ test('the mesher\'s worker out of memory answers in its own words and says besid
 // Now the sentence alone, as the panels say it (with a Cage left out too: the Cage is said beside what is written,
 // once the scene fits). Any other failure reads as it did, word for word.
 // The page's own Export STL is run (scripts/export-page-kit.mjs), with the real workers on this thread and the page's
-// module given less room. (Measured with the helper given 16 MiB and the mesher as built: the ball's file is written at
-// Detail 1, 45,076 triangles; at Detail 2 the helper's module stops as it cleans the file; at Detail 4 a buffer cannot
-// be made in it.)
+// module given less room. (Measured with the mesher as built and the helper given a ceiling: at Detail 1 the helper's
+// module stops up to 10 MiB as it cleans the file, and from 10.25 the ball's file is written, 45,076 triangles; at
+// Detail 2 it stops up to 18.5 MiB, and the file is written from 19. So the helper has 14 MiB here, a quarter and
+// more away from either edge. At Detail 4 a buffer cannot be made in it.)
 const { setCageGridMaker, clearCageGrids, cagesSettled } = await load('cage-volumes');
 const { newCageMesh } = await load('cage-record');
 const { cageForm } = await load('cage-forms');
@@ -235,7 +242,7 @@ test('Export STL out of memory says the page\'s sentence, alone, wherever its wo
   const kept = getGeometryCore(), seen = {};
   try {
     // The mesher's worker: its own module, and the volume kernel's.
-    let mesher = mesherWith(16);
+    let mesher = mesherWith(20);
     seen['the mesher, Detail 2'] = await exportLine(plainBall(), { resolution: 2, runner: mesher.runner });
     seen['the mesher, then Detail 1'] = await exportLine(plainBall(), { resolution: 1, runner: mesher.runner });
     await withCageLeftOut(async objects => {
@@ -247,7 +254,7 @@ test('Export STL out of memory says the page\'s sentence, alone, wherever its wo
     seen['the volume kernel'] = await exportLine(convertedBall(), { runner: mesher.runner });
     mesher.runner.dispose();
     // The mesh helper, as it writes the file: its module stopped, and a buffer it could not make.
-    const helper = meshHelperOnThisThread(), little = moduleWithCeiling(16);
+    const helper = meshHelperOnThisThread(), little = moduleWithCeiling(14);
     for (const resolution of [2, 4, 1]) { setGeometryCore(kept); seen[`the helper, Detail ${resolution}`] = await exportLine(plainBall(), { resolution, helper, module: little }); }
     // The browser without room for the helper's module as it starts, and with room again.
     await withNoRoomForModules(async stopped => {
@@ -527,7 +534,7 @@ test('Repair out of memory says so in words of its own, with what helps, and tha
     helper.dispose();
     // With 8 MiB: no room for a buffer in its module, which the module says itself, in the page's sentence.
     setGeometryCore(kept); helper = await helperClient(moduleWithCeiling(8));
-    seen['no room for a buffer in its module'] = await repaired(imported3D(open(100)), helper);
+    seen['no room for a buffer in its module'] = await repaired(imported3D(open(120)), helper);
     helper.dispose();
     // The browser without room for the helper's module as it starts, and with room again.
     await withNoRoomForModules(async stopped => {
@@ -669,8 +676,9 @@ test('the mesh helper still tells a lack of memory after its module was renewed 
 // To SDF is not one of the three: out of memory it reads as it did, the failure's own words after "Unable to convert: ",
 // which is why the two workers go on answering in their own words and say beside them that memory ran out. The page's
 // own To SDF runs here with the real mesher's worker, the volume kernel given less room, and the real mesh helper.
-// (Measured with these ceilings: at 16 MiB a ball of 9,024 triangles is converted and one of 101,760 stops the kernel's
-// module; at 12 MiB the kernel refuses one of 408,320 in words of its own.)
+// (Measured with these ceilings. With 16 MiB a ball is converted up to 25,280 triangles and stops the kernel's module
+// from 49,728 to 408,320; with 12 MiB it stops the module up to 261,120, and from 330,624 the kernel refuses it in
+// words of its own. The sizes here: 9,024 and 101,760 triangles with 16 MiB, 408,320 with 12.)
 const { prepareVolumeConversion } = await load('volume-conversion');
 const convertJS = js(filesPart('function repairSummary(', 'export type FilesDeps')
   + filesPart('  document.querySelector<HTMLButtonElement>(\'#convert-volume\')!.onclick = async () => {', '  // What Export STL writes for the selection'));
