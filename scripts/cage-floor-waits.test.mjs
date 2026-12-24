@@ -61,10 +61,12 @@ const generated = name => readFileSync(new URL(`../src/generated/${name}`, impor
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
-const { newCageMesh } = await load('cage-record');
+const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
 const { isCage } = await load('grid-shape');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, cageOwnGrid } = await load('cage-volumes');
-const { cagesAwaited, cagesBeforeCommand, isObjectVisible, applyObjectVisibility } = await load('object-visibility');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, cageOwnGrid, cageDetailChanged } = await load('cage-volumes');
+const { cagesAwaited, cagesBeforeCommand, isObjectVisible, applyObjectVisibility, formlessSaid } = await load('object-visibility');
+const { isSDFOperator } = await load('sdf-scope');
+const { copiedModels, DEFAULT_SCATTER } = await load('scatter');
 const { createProgressiveSDF } = await load('progressive-sdf');
 const { createModifiers } = await load('modifiers');
 const { dropToFloor, notDropped } = await load('floor');
@@ -143,17 +145,19 @@ const ends = (work, ms = 20_000) => {
  * (`escape`), its end (`done`), `shows(mesh)`: the lowest point of what `mesh` shows once every grid has come and the
  * display has meshed anew, in millimetres above the workplane; and `close()`, the display put away. `helper.runner`: the
  * mesher's helper workers, if a test holds them; `helper.gpu`: the usual display, every SDF shape drawn on the GPU and
- * none meshed until a command needs it. */
+ * none meshed until a command needs it, but those that a linked copy shows or a Scatter covers (main.ts
+ * meshlessModels); `helper.back`: how the page puts back a level that could not be made. As a grid comes, or is
+ * refused, the display meshes the scene anew, as the page does. `before` is given the display. */
 async function pressed(helper, objects, selected, before = () => {}, align) {
   clearCageGrids(); setCageGridMaker(builder);
   const cages = objects.filter(isCage);
   applyObjectVisibility(objects);
   await cagesSettled(cages); cages.forEach(cageShown); applyObjectVisibility(objects);
   const display = createProgressiveSDF({}, objects, () => {}, helper.runner ?? helperRunner, () => {}), meshes = createModifiers(objects, () => {}, display.geometry, display.sharedEvaluation);
-  if (helper.gpu) display.setDrawn(() => new Set(objects.filter(isSDF)));
+  if (helper.gpu) display.setDrawn(() => { const copied = copiedModels(objects); return new Set(objects.filter(mesh => isSDF(mesh) && !copied.has(mesh))); });
   display.update(false); await display.whenIdle(); meshes.update();
-  setCageGridMaker(helper.maker);
-  try { await before(); } catch (error) { display.dispose(); throw error; }
+  setCageGridMaker(helper.maker, () => { display.update(false); meshes.update(); }, helper.back);
+  try { await before(display); } catch (error) { display.dispose(); throw error; }
   const lines = [], status = { textContent: '' }, floorButton = {};
   const report = line => { status.textContent = line; lines.push(line); };
   const workplane = { position: new THREE.Vector3(), orientation: new THREE.Quaternion() };
@@ -336,7 +340,7 @@ test('Align of a group that holds a Cage whose lowest points were just moved dow
 async function outlined(helper, method, objects, selected, before) {
   const made = [], workplane = { position: new THREE.Vector3(), orientation: new THREE.Quaternion() };
   const press = await pressed(helper, objects, selected, before, (withCurrentGeometry, report) => {
-    const dependencies = { THREE, withDescendants, getSelected: () => selected, objects, isModifier, isLocator, isSDF, isInstance, report, withCurrentGeometry, workplane,
+    const dependencies = { THREE, withDescendants, getSelected: () => selected, objects, isModifier, isLocator, isSDF, isInstance, formlessSaid, isSDFOperator, report, withCurrentGeometry, workplane,
       contourGeometry, contourPolygons, reliefGeometry, normalizeSDF, modelMaterial: () => new THREE.MeshMatcapMaterial(), getActiveShading: () => 'white', beginEdit() {}, commitEdit() {},
       registerObject(mesh, _frame, name) { mesh.name = name; made.push(mesh); }, selection: { select() {} }, modifiers: { update() {} },
       addPolygon(contour, frame) {
@@ -417,11 +421,169 @@ test('a selection with nothing to outline is refused at once, and one whose shap
     const ball = sphere(0, 'Ball', 30), pip = sphere(0, 'Pip', 5); ball.userData.sdf.blend = pip.userData.sdf.blend = 0;
     const inside = await outlined(helper, method, [ball, pip], [pip]);
     await inside.done; inside.close();
-    seen[method] = { empty: empty.lines, inside: inside.lines.at(-1), made: empty.made.length + inside.made.length };
+    // Cut, a ball set to Subtract, selected alone. And Cage 1, added a moment ago, whose form the engine refuses, or the
+    // helper cannot make just now: that a shape wholly inside another has no surface was said of all three.
+    const cut = sphere(20, 'Cut', 12); cut.userData.sdf = { ...cut.userData.sdf, blend: 0, operation: 'subtract' };
+    const cutter = await outlined(helper, method, [sphere(0, 'Ball', 30), cut], [cut]);
+    await cutter.done; cutter.close();
+    // (Cut and Pip together: not a cutter's fault.)
+    const both = [ball, pip, cut], mixed = await outlined(helper, method, both, [pip, cut]);
+    await mixed.done; mixed.close();
+    const formless = {};
+    for (const [why, build] of Object.entries({ refused: () => { throw new Error('The points fold over.'); }, trouble: () => Promise.reject(cageHelperTrouble('The cage helper stopped.')) })) {
+      const failing = { gpu: true, maker: { build } }, one = cage(), objects = [sphere(90, 'Ball', 12)];
+      const press = await outlined(failing, method, objects, [one], () => { objects.push(one); });
+      await press.done; press.close();
+      formless[why] = press.lines.at(-1); assert.equal(press.made.length, 0);
+    }
+    seen[method] = { empty: empty.lines, inside: inside.lines.at(-1), cutter: cutter.lines.at(-1), mixed: mixed.lines.at(-1), ...formless,
+      made: empty.made.length + inside.made.length + cutter.made.length + mixed.made.length };
   }
-  const contour = { empty: ['Contour: select the objects to outline first'], inside: 'Contour: the selection has no surface to outline (a shape wholly inside another has none)', made: 0 };
-  const emboss = { empty: ['Emboss: select the design to emboss first'], inside: 'Emboss: the selection has no surface to emboss (a shape wholly inside another has none)', made: 0 };
+  const reasons = { cutter: 'a cutter has no surface of its own', refused: 'Cage 1\'s form could not be made, and a shape with no form takes no part', trouble: 'the cage helper could not make Cage 1\'s form just now' };
+  const wanted = (label, empty, inside) => ({ empty: [`${label}: ${empty}`], inside: `${label}: ${inside} (a shape wholly inside another has none)`,
+    mixed: `${label}: ${inside} (a shape wholly inside another has none)`,
+    ...Object.fromEntries(Object.entries(reasons).map(([name, reason]) => [name, `${label}: ${reason}`])), made: 0 });
+  const contour = wanted('Contour', 'select the objects to outline first', 'the selection has no surface to outline');
+  const emboss = wanted('Emboss', 'select the design to emboss first', 'the selection has no surface to emboss');
   assert.deepEqual(seen, { contour, heightmap: emboss, squash: emboss });
+});
+
+// What the review of the joined branch found (24 December), in the usual display unless said, each seen failing here
+// before its change:
+//   - a command pressed while the display meshed another shape for itself read its own shapes as they were made: a ball
+//     24 mm across as the 50 mm ball the page makes. The display meshes what a linked copy shows, or a Scatter covers;
+//     what the command asked for meanwhile, of the same scene, was let go of as nothing new (progressive-sdf.ts start).
+//     So it was at every wait for a Cage of which a linked copy stood in the scene;
+//   - a linked copy of a Cage just moved, or just added, selected alone, was refused by Contour and Emboss, "select the
+//     objects to outline first", though Drop to Floor took it;
+//   - a Scatter over a Cage just moved, or a shape that such a Cage cuts, was read by the form the Cage showed before;
+//   - a level of Detail put back while a command waited for its Cage was said in the footer for no time at all: the
+//     command's next line took it away, and the command's last said nothing of it;
+//   - a level put back while a command on another shape waited for the display stopped that command.
+// Wrong cures, each run and failing here or in the file named: what waited begun only where it leaves fewer shapes to
+// the GPU than the one before, or begun always (meshless-sdf); a level left out of the scene's key altogether
+// (cage-levels); every Cage on show waited for, or every one that cuts anything, wherever it cuts; the Scatter's
+// surface waited for, but not where one of its pieces is the target; the reason of a cutter given where a cutter is
+// among other shapes.
+/** A ball named `name` at x `at` and 20 mm up, 24 mm across, as the page makes one: born as its 50 mm ball. */
+const born = (sphere, name, at) => {
+  const mesh = sphere(at, name, 12);
+  mesh.userData.sdf.blend = 0; mesh.geometry = new THREE.IcosahedronGeometry(25, 4); mesh.position.y = 20; mesh.updateMatrixWorld();
+  return mesh;
+};
+/** The mesher's helper workers, each answer `ms` milliseconds after its question, as a worker's comes. */
+const slowly = ms => ({ run: (job, key) => new Promise(resolve => setTimeout(resolve, ms)).then(() => helperRunner.run(job, key)), cancel() {} });
+
+test('a command pressed while the display meshes another shape for itself reads its own shapes as they are, not as they were made', async () => {
+  const { sphere, group } = await import('./slice-kit.mjs');
+  // Ball, and Cage 1, of which a linked copy stands apart, so that the usual display meshes it anew as each grid comes.
+  const scenes = {
+    // Pot, a group that holds both, Cage 1's points just moved: the command waits for its form, and as that comes the
+    // display begins to mesh it for the copy.
+    waited() {
+      const one = cage('Cage 1'), ball = born(sphere, 'Ball', 60), pot = group('Pot', [one, ball]); one.position.y = 40; one.updateMatrixWorld();
+      return { one, ball, objects: [pot, one, ball, copyOf(one, 'Copy', -80)], selected: [pot], before: () => lowered(one) };
+    },
+    // Ball alone, pressed while the display meshes Cage 1's form, just come: nothing for the command to wait for but that.
+    pressedMeanwhile() {
+      const one = cage('Cage 1'), ball = born(sphere, 'Ball', 60);
+      return { one, ball, objects: [one, ball, copyOf(one, 'Copy', -80)], selected: [ball],
+        async before(display) { lowered(one); await cagesSettled([one]); display.update(false); assert.ok(display.busy, 'the display is at work'); } };
+    },
+  };
+  const seen = {};
+  for (const [name, make] of Object.entries(scenes)) for (const gpu of [true, false]) {
+    const helper = () => { const held = gated(); held.gpu = gpu; held.runner = slowly(40); if (name === 'pressedMeanwhile') held.open(); return held; };
+    const run = async (made, press, held) => { try { await flush(); } finally { held.open(); } const ended = await ends(press.done); press.close(); return ended; };
+    const down = make(), floor = helper(), dropping = await pressed(floor, down.objects, down.selected, down.before);
+    const ended = await run(down, dropping, floor), low = Math.min(down.ball.position.y - 12, name === 'waited' ? lowest(down.one) : Infinity);
+    const flat = make(), outline = helper(), outlining = await outlined(outline, 'contour', flat.objects, flat.selected, flat.before);
+    seen[`${name}, ${gpu ? 'usual' : 'meshes'}`] = { ended, said: dropping.status.textContent, onFloor: Math.abs(low) < .05 || low, outlined: await run(flat, outlining, outline), wide: widths(outlining.made) };
+  }
+  const right = wide => ({ ended: 'ended', said: put, onFloor: true, outlined: 'ended', wide: [wide] });
+  assert.deepEqual(seen, { 'waited, usual': right(85), 'waited, meshes': right(85), 'pressedMeanwhile, usual': right(23.6), 'pressedMeanwhile, meshes': right(23.6) });
+});
+
+test('Contour and Emboss take a linked copy selected alone, its Cage just moved, just added, or hidden and never drawn', async () => {
+  // (Each held to what is made with meshes drawn and every form come.)
+  const scenes = {
+    moved(one, copy, objects) { objects.push(one, copy); return () => widened(one); },
+    added(one, copy, objects) { return () => { objects.push(one, copy); }; },
+    hidden(one, copy, objects) { return () => { one.userData.hidden = true; objects.push(one, copy); applyObjectVisibility(objects); }; },
+  };
+  const { sphere } = await import('./slice-kit.mjs'), seen = {}, wanted = {};
+  for (const method of Object.keys(methods)) for (const [name, make] of Object.entries(scenes)) for (const gpu of [false, true]) {
+    const one = cage('Cage 1'), copy = copyOf(one, 'Copy', 80), objects = [sphere(200, 'Ball', 12)], before = make(one, copy, objects);
+    const helper = gated(); helper.gpu = gpu;
+    const press = await outlined(helper, method, objects, [copy], gpu ? before : async display => { await before(); helper.open(); await cagesSettled([one]); cageShown(one); display.update(false); await display.whenIdle(); });
+    if (gpu) { try { await flush(); } finally { helper.open(); } }
+    const ended = await ends(press.done); press.close();
+    (gpu ? seen : wanted)[`${method}, ${name}`] = { ended, said: press.status.textContent, widths: widths(press.made) };
+  }
+  assert.deepEqual(Object.values(wanted).map(({ widths }) => widths.length), Object.keys(wanted).map(() => 1), 'one made of each with meshes drawn');
+  assert.deepEqual(seen, wanted);
+});
+
+test('a command waits for the Cages that its targets\' surfaces hang on: the one a Scatter covers, and one that cuts a target', async () => {
+  const { sphere } = await import('./slice-kit.mjs');
+  const scenes = {
+    // A Scatter of 120 copies of Piece over Cage 1, selected alone; and Piece itself, a row beneath it.
+    scatter() {
+      const one = cage('Cage 1'), piece = sphere(100, 'Piece', 2), scatter = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshMatcapMaterial());
+      scatter.name = 'Scatter'; scatter.userData = { kind: 'scatter', shading: 'white', parentId: null, scatter: { ...DEFAULT_SCATTER, count: 120, targetId: one.uuid } };
+      scatter.position.x = 100; piece.userData.parentId = scatter.uuid; piece.userData.sdf.blend = 0; scatter.updateMatrixWorld();
+      return { one, objects: [one, scatter, piece], selected: [scatter] };
+    },
+    piece() { const made = scenes.scatter(); return { ...made, selected: [made.objects[2]] }; },
+    // Ball, 40 mm across, cut from its side by Cage 1, set to Subtract.
+    cut() {
+      const one = cage('Cage 1'), ball = sphere(0, 'Ball', 20); ball.userData.sdf.blend = 0;
+      one.userData.sdf.operation = 'subtract'; one.position.set(-24, 0, 0); one.updateMatrixWorld();
+      return { one, objects: [ball, one], selected: [ball] };
+    },
+  };
+  const seen = {}, wanted = {};
+  for (const [name, make] of Object.entries(scenes)) for (const at of ['come', 'to come']) {
+    const helper = gated(), { one, objects, selected } = make();
+    const press = await outlined(helper, 'contour', objects, selected, at === 'to come' ? () => widened(one)
+      : async display => { widened(one); helper.open(); await cagesSettled([one]); cageShown(one); display.update(false); await display.whenIdle(); });
+    let waited; try { await flush(); waited = press.lines.filter(line => line.includes('Cage 1')); } finally { helper.open(); }
+    const ended = await ends(press.done); press.close();
+    if (at === 'come') wanted[name] = { waited: ['Contour · Waiting for Cage 1\'s form · Escape cancels'], ended, widths: widths(press.made) };
+    else seen[name] = { waited, ended, widths: widths(press.made) };
+  }
+  assert.deepEqual(seen, wanted);
+});
+
+/** The page's cage helper with the level Extra fine refused, once `refuse()` is called, and the level put back as
+ * main.ts putCageDetailBack puts it: the level alone, on the Cage as it stands. */
+function refusing() {
+  let refuse; const told = new Promise(resolve => { refuse = resolve; });
+  return { gpu: true, refuse: () => refuse(), back: ({ mesh, from }) => setCageDetail(mesh, from),
+    maker: { build: (model, pixel, ask) => ask?.factor === 2 ? told.then(() => { throw new Error('its grid would hold 18.0 million samples'); }) : builder.build(model, pixel, ask) } };
+}
+const extraFine = (...cages) => () => { for (const one of cages) setCageDetail(one, 'extra-fine'); for (const one of cages) { cageDetailChanged(one, 'balanced', 1); cageShown(one); } };
+
+test('a level of Detail that goes back while a command waits for its Cage is said in the command\'s own line', async () => {
+  const { sphere } = await import('./slice-kit.mjs');
+  const helper = refusing(), one = cage('Cage 1'), ball = born(sphere, 'Ball', 80);
+  const press = await pressed(helper, [one, ball], [one, ball], extraFine(one));
+  let waited; try { await flush(); waited = press.lines.at(-1); } finally { helper.refuse(); }
+  const ended = await ends(press.done); press.close();
+  assert.deepEqual({ waited, ended, level: cageDetailOf(one).id, said: press.status.textContent }, { waited: waiting, ended: 'ended', level: 'balanced',
+    said: 'Dropped 2 object branches onto the workplane · Cage 1 is taken at Balanced: Extra fine could not be made (its grid would hold 18.0 million samples)' });
+});
+
+test('a level of Detail that goes back while a command on another shape waits for the display does not stop it', async () => {
+  const { sphere } = await import('./slice-kit.mjs');
+  const helper = refusing(), one = cage('Cage 1'), ball = born(sphere, 'Ball', 80);
+  helper.runner = slowly(60);
+  const press = await pressed(helper, [one, ball], [ball], extraFine(one));
+  let meanwhile; try { await flush(); meanwhile = press.lines.at(-1); } finally { helper.refuse(); }
+  await flush(); const back = cageDetailOf(one).id, over = await Promise.race([press.done.then(() => true), flush(1).then(() => false)]);
+  const ended = await ends(press.done); press.close();
+  assert.deepEqual({ meanwhile, back, over, ended, said: press.status.textContent, y: ball.position.y.toFixed(1) },
+    { meanwhile: 'Drop to Floor · Waiting for current geometry · Escape cancels', back: 'balanced', over: false, ended: 'ended', said: put, y: '12.0' });
 });
 
 test('with no Cage\'s form still to come, the wait before a command follows no linked copy; with one to come, it does', async () => {
@@ -494,6 +656,25 @@ test('a moved Cage that the command does not read brings no wait: one that is no
       assert.deepEqual({ ended, waits: press.lines.filter(line => line.includes('Cage')), said: press.status.textContent },
         { ended: 'ended', waits: [], said: 'Aligned Y minimum bounds.' });
     } finally { helper.open(); await press.done; press.close(); }
+  }
+  // Ball again. Cage 7, set to Subtract in Pot, a group, cuts Ball 2 there and nothing outside it; Cage 8 stands against
+  // Ball, one form with it. Both just moved: neither is waited for, though Cage 8's newest form may move Ball's surface
+  // a little (0.04 to 0.4 mm was measured: the lead's pick, 24 December).
+  {
+    const { group } = await import('./slice-kit.mjs');
+    const helper = gated(), one = ball('Ball', 0), other = ball('Ball 2', 60), seven = cage('Cage 7', 75), eight = cage('Cage 8', -24), pot = group('Pot', [other, seven]), told = [], drawn = [];
+    seven.userData.sdf.operation = 'subtract';
+    const objects = [one, pot, other, seven, eight];
+    clearCageGrids(); setCageGridMaker(builder); await cagesSettled([seven, eight]); cageShown(seven); cageShown(eight);
+    setCageGridMaker(helper.maker); lowered(seven); lowered(eight); cageShown(seven); cageShown(eight);
+    const wait = targets => cagesBeforeCommand(targets, objects, new AbortController().signal, awaited => told.push(awaited)).then(said => drawn.push(said));
+    try {
+      assert.deepEqual({ ended: await ends(wait([one]), 5000), drawn, told }, { ended: 'ended', drawn: [''], told: [] });
+      // (Ball 2, which Cage 7 does cut, waits for it.)
+      const cut = wait([other]); await flush();
+      assert.deepEqual(told, ['Cage 7\'s form']);
+      helper.open(); await cut;
+    } finally { helper.open(); }
   }
 });
 

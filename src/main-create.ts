@@ -25,7 +25,8 @@ import { sliceCages, sliceRefusal, sliceTargets, sliceLeftOut, sliceSDFAsync } f
 import { disposeSDFGuide } from './sdf-guide';
 import { CAGE_FORMS, type CageFormName } from './cage-forms';
 import { cageTroubled, holdCageGrids, type CageLeftOut } from './cage-volumes';
-import { cagesAwaited, cagesComing, formsAwaited } from './object-visibility';
+import { cagesAwaited, cagesComing, formlessSaid, formsAwaited } from './object-visibility';
+import { isSDFOperator } from './sdf-scope';
 import { type ModelMesh, type Shading } from './scene-state';
 import type { BakeJob, Stage, Edits, Chosen, Busy, Registry, Work, Primitive, DrawShape } from './main-context';
 import type { createSDFWorker } from './sdf-worker-client';
@@ -305,16 +306,24 @@ export function createCreate(deps: CreateDeps) {
   // Contour: the selection's outline on the workplane, extruded solid or as a
   // cookie cutter's wall. The originals stay as they are.
   // (What Contour and Emboss read of the selection: the rows on show among it and all it holds, those that have a surface.
-  // Asked again once the wait is over. Before it (`soon`), an SDF shape with none counts too: the display meshes the
-  // shapes a command reads, and the usual one, which draws them on the GPU, no other. Asked only before the wait, both
-  // refused a Cage selected, "select the objects to outline first", and left one in a group out without a word.)
-  const surfacesRead = (soon = false) => withDescendants(getSelected(), objects).filter(mesh => mesh.visible && !isModifier(mesh) && !isLocator(mesh)
-    && (!!mesh.geometry.getAttribute('position')?.count || soon && isSDF(mesh)));
+  // Asked again once the wait is over. Before it (`soon`), an SDF shape with none counts too, and a linked copy, which
+  // may show one: the display meshes the shapes a command reads, and the usual one, which draws them on the GPU, no
+  // other. Asked only before the wait, both refused a Cage selected, "select the objects to outline first", and left one
+  // in a group out without a word.)
+  const readRows = () => withDescendants(getSelected(), objects).filter(mesh => mesh.visible && !isModifier(mesh) && !isLocator(mesh));
+  const surfacesRead = (soon = false) => readRows().filter(mesh => !!mesh.geometry.getAttribute('position')?.count || soon && (isSDF(mesh) || isInstance(mesh)));
+  // (Why nothing of the selection had a surface once the wait was over: a Cage whose form could not be made, a cutter, or
+  // a shape wholly inside another. That last was said of all three.)
+  const nothingRead = (what: string) => {
+    const read = readRows();
+    return formlessSaid(read, objects) || (read.length && read.every(isSDFOperator) ? 'a cutter has no surface of its own'
+      : `the selection has no surface to ${what} (a shape wholly inside another has none)`);
+  };
   function createContour(settings: ContourOptions) {
     if (!surfacesRead(true).length) { report('Contour: select the objects to outline first'); return; }
     void withCurrentGeometry('Contour', () => {
       const sources = surfacesRead();
-      if (!sources.length) { report('Contour: the selection has no surface to outline (a shape wholly inside another has none)'); return; }
+      if (!sources.length) { report(`Contour: ${nothingRead('outline')}`); return; }
       const plane = new THREE.Matrix4().compose(workplane.position, workplane.orientation, new THREE.Vector3(1, 1, 1));
       const geometry = contourGeometry(sources, plane, settings);
       if (!geometry) { report('Contour: the selection has no outline on the workplane (seen edge-on, or too large at this detail)'); return; }
@@ -343,7 +352,7 @@ export function createCreate(deps: CreateDeps) {
     if (settings.method === 'squash') { squashEmboss(settings, chosen); return; }
     void withCurrentGeometry('Emboss', () => {
       const sources = surfacesRead();
-      if (!sources.length) { report('Emboss: the selection has no surface to emboss (a shape wholly inside another has none)'); return; }
+      if (!sources.length) { report(`Emboss: ${nothingRead('emboss')}`); return; }
       const plane = new THREE.Matrix4().compose(workplane.position, workplane.orientation, new THREE.Vector3(1, 1, 1));
       const geometry = reliefGeometry(sources, plane, settings);
       if (!geometry) { report('Emboss: the selection has no area seen from the workplane (seen edge-on, or too large at this detail)'); return; }
@@ -376,7 +385,7 @@ export function createCreate(deps: CreateDeps) {
     const roots = getSelected().filter(mesh => !getSelected().some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
     void withCurrentGeometry('Emboss', () => {
       const sources = chosen.filter(mesh => mesh.geometry.getAttribute('position')?.count);
-      if (!sources.length) { report('Emboss: the selection has no surface to emboss (a shape wholly inside another has none)'); return; }
+      if (!sources.length) { report(`Emboss: ${nothingRead('emboss')}`); return; }
       const plane = new THREE.Matrix4().compose(workplane.position, workplane.orientation, new THREE.Vector3(1, 1, 1));
       const toPlane = plane.clone().invert(), point = new THREE.Vector3(), box = new THREE.Box3();
       for (const mesh of sources) {

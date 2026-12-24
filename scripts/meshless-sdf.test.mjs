@@ -135,6 +135,51 @@ test('a command meshes the drawn shapes it reads first, and its guard stays good
   a.position.x = .2; assert(!guard(), 'until it does'); s.dispose();
 });
 
+test('a command that reads a drawn shape while another is being meshed has its shape meshed all the same', async () => {
+  // (Its input is of the same scene, key for key, as the one being meshed: it was let go of as nothing new, and the
+  // command read the surface its shape was born with. Seen failing before the change of 24 December.)
+  // `a` drawn by the GPU, `b` meshed for the display's own sake, as a shape that a linked copy shows is.
+  {
+    const a = shape(), b = shape(10), s = setup([a, b]);
+    s.draw([a]); s.sdf.update(false);
+    assert.deepEqual(s.requests.map(s.meshed), [ids(b)], 'the display meshes b');
+    let seen = -1;
+    const command = s.sdf.withCurrent(() => { seen = triangles(s.sdf.geometry(a)); }, undefined, [a]);
+    await tick(); s.finish(s.requests[0]); await tick();
+    assert.deepEqual(s.requests.slice(1).map(s.meshed), [ids(a)], 'then the command\'s shape');
+    s.finish(s.requests[1]); await command;
+    assert.equal(seen, 3, 'the command found the mesh'); s.dispose();
+  }
+  // Both drawn by the GPU; `c` being meshed for a command that was stopped with Escape, and a second command on `a`,
+  // which leaves as many shapes to the GPU, but not the same ones. (A wrong cure, run and failing here: begun only
+  // where it leaves fewer of them to the GPU than the one being made.)
+  {
+    const a = shape(), c = shape(10), s = setup([a, c]), escape = new AbortController();
+    s.draw([a, c]); s.sdf.update(false); await s.sdf.whenIdle();
+    const stopped = assert.rejects(s.sdf.withCurrent(() => {}, escape.signal, [c]));
+    await tick(); assert.deepEqual(s.requests.map(s.meshed), [ids(c)], 'c for the first command');
+    escape.abort(); await stopped;
+    let seen = -1;
+    const command = s.sdf.withCurrent(() => { seen = triangles(s.sdf.geometry(a)); }, undefined, [a]);
+    await tick(); s.finish(s.requests[0]); await tick();
+    assert.deepEqual(s.requests.slice(1).map(s.meshed), [ids(a)], 'then a for the second');
+    s.finish(s.requests[1]); await command;
+    assert.equal(seen, 3, 'the second command found the mesh'); s.dispose();
+  }
+});
+
+test('a scene changed and changed back while it is meshed is meshed once', async () => {
+  // (The other half of the rule above: what waited is let go of where it is the scene just meshed and needs nothing
+  // more. Begun all the same, it made an evaluation and a redraw for nothing: that version was run, and fails here.)
+  const a = shape(), s = setup([a]);
+  s.sdf.update(false); assert.equal(s.requests.length, 1);
+  a.position.x = 1; s.sdf.update(false); a.position.x = 0; s.sdf.update(false);
+  assert.equal(s.sdf.pendingInputs, 2, 'the scene as it was waits');
+  s.finish(s.requests[0]); await tick(); await s.sdf.whenIdle(); await tick();
+  assert.deepEqual([s.requests.length, s.sdf.pendingInputs, s.sdf.publishedRevision], [1, 0, 1], 'the first evaluation\'s result stands, and no other was made');
+  assert.equal(triangles(s.sdf.geometry(a)), 3); s.dispose();
+});
+
 test('the GPU display tells a converted mesh waiting for its textures from one it cannot draw', () => {
   const v = volume(), a = shape(.6), apart = volume(10);
   const undrawable = new Set(), waiting = new Set();

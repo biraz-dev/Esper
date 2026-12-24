@@ -957,8 +957,11 @@ async function main() {
       }, controller.signal, targets);
     } catch (error) {
       // (Stopped by Escape, or by what changed under it: said as Bake SDF says its own stops. "Drop to Floor: Geometry
-      // command cancelled because its scene changed." was said of an Escape, and "Command context changed" of a row clicked.)
-      report(controller.signal.aborted || changed ? `${label} cancelled · ${changed}nothing changed` : `${label}: ${error instanceof Error ? error.message : String(error)}`);
+      // command cancelled because its scene changed." was said of an Escape, and "Command context changed" of a row clicked.
+      // The scene itself is held meanwhile, but a row can still be renamed.)
+      const stopped = (error as Error)?.name === 'AbortError';
+      report(controller.signal.aborted || changed ? `${label} cancelled · ${changed}nothing changed`
+        : stopped ? `${label} cancelled · The scene changed while it waited · nothing done` : `${label}: ${error instanceof Error ? error.message : String(error)}`);
     }
     finally { if (geometryCommand === controller) { geometryCommand = null; if (busyRevision === busyOwner) setSceneBusy(false); } }
   }

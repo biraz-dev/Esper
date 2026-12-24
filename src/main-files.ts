@@ -305,15 +305,10 @@ export function createFiles(deps: FilesDeps) {
       if (coming) {
         const job: BakeJob = { cancelled: false, panel: false }, picked = [...getSelected()];
         work.baking ??= job;
-        // (While a form is still to come, the footer says so, and that Escape stops it: it said nothing, so nobody was
-        // told. Then it says that the file is being made. It went back to what it had said before the press, and after an
-        // earlier stop that was "STL export cancelled · … · nothing written", standing while the file was made.)
+        // (While a form is still to come, the footer says so, and that Escape stops it: it said nothing, so nobody was told.)
         const awaited = formsAwaited(objects, cages);
         if (awaited) status.textContent = `Export STL · Waiting for ${awaited} · Escape cancels`;
-        try { left = await cagesAwaited(coming, job); } finally {
-          if (work.baking === job) work.baking = null;
-          if (awaited) status.textContent = 'Export STL · Meshing · Escape cancels';
-        }
+        try { left = await cagesAwaited(coming, job); } finally { if (work.baking === job) work.baking = null; }
         // (The file is the selection made at the press, or none. The Scene list takes clicks while the scene is held, and
         // what is written is read once the wait is over: a row clicked meanwhile was written in place of what was
         // selected at the press, under the usual line, and a Cage of its own was written as it then stood, its newest
@@ -323,6 +318,9 @@ export function createFiles(deps: FilesDeps) {
           status.textContent = 'STL export cancelled · The selection changed while it waited · nothing written'; return;
         }
       }
+      // (The file is being made: said of every export. The footer went on saying what it had said before the press, and
+      // after a stop that was "STL export cancelled · … · nothing written", standing while the next file was made.)
+      status.textContent = 'Export STL · Meshing · Escape cancels';
       // (`written`: the selection the file is made of. A row clicked while it is meshed changes the selection, not the
       // file, and the line counted the rows selected at the end.)
       const told = slicedExport(), written = getSelected();

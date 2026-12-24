@@ -704,10 +704,13 @@ export function cageReport() {
   };
 }
 
-/** A Cage an export or bake left out, or took as drawn: its name, and why its form could not be made. `drawn`: its newest
- * form could not be made, but it is still drawn from a grid it showed before (an older pose, another level, or for one
- * made anew by an Undo the grid standing in for its own: cageShown), and so it takes part as drawn, and is written so. */
-export type CageLeftOut = { name: string; reason: string; drawn?: true };
+/** A Cage an export or bake left out, or took as drawn, or at another level than the one chosen for it: its name, and why
+ * its form could not be made. `drawn`: its newest form could not be made, but it is still drawn from a grid it showed
+ * before (an older pose, another level, or for one made anew by an Undo the grid standing in for its own: cageShown), and
+ * so it takes part as drawn, and is written so. `back`: the level chosen for it in the Inspector, or for it and others in
+ * one step, could not be made (`chosen`, by its label), and it takes part at the level it went back to (`now`); the
+ * reason is '' where the one that could not be made was not waited for. */
+export type CageLeftOut = { name: string; reason: string; drawn?: true; back?: { chosen: string; now: string } };
 
 /** Every Cage among `meshes` with its own grid, at its own level, as an export needs them: those coming waited for,
  * those not asked for asked for (a grid a Cage still shows taken as it is, not made again), each grid once (the copies
@@ -717,7 +720,10 @@ export type CageLeftOut = { name: string; reason: string; drawn?: true };
  * pose's just now) takes part as drawn, and is answered for so (`drawn`): it was said to be left out, though the file held
  * it as drawn (stage 1c's fourth round). A level chosen in the Inspector whose grid is still coming is waited for; where
  * that grid cannot be made, the level is put back (cageShown), and the Cage is taken at the level it goes back to, with
- * the grid it showed meanwhile: it takes part, and is not named. */
+ * the grid it showed meanwhile: it takes part, and is answered for so (`back`), as is every other whose level went back
+ * with it. It was not named: with none of them selected the footer alone said that the level went back, the command's own
+ * next line took that away at once, and nothing told that the file held the Cage at another level than the one chosen
+ * (the review of the joined branch, 24 December). */
 export async function cagesSettled(meshes: readonly Mesh[]): Promise<CageLeftOut[]> {
   const cages = [...new Set(meshes)].filter(mesh => recordOf(mesh));
   const answers = new Map<string, Promise<{ why: string; refused: boolean } | undefined>>();
@@ -735,14 +741,22 @@ export async function cagesSettled(meshes: readonly Mesh[]): Promise<CageLeftOut
   const wanted = cages.map(mesh => {
     const record = recordOf(mesh)!, level = levelOf(mesh), change = changing.get(mesh);
     keptAgain(mesh, cageGridKey(record, level));
-    return { mesh, record, answered: answer(record, level), back: change?.to === level.id ? cageDetailLevel(change.from) : undefined };
+    return { mesh, record, level, answered: answer(record, level), back: change?.to === level.id ? cageDetailLevel(change.from) : undefined };
   });
-  const left: CageLeftOut[] = [];
-  for (const { mesh, record, answered, back } of wanted) {
-    let failed = await answered;
-    if (failed?.refused && back) { keptAgain(mesh, cageGridKey(record, back)); failed = await answer(record, back); }
-    // (What it is drawn from now is what the export writes of it: volume-source.ts reads the same.)
-    if (failed) left.push(cageShown(mesh) ? { name: mesh.name, reason: failed.why, drawn: true } : { name: mesh.name, reason: failed.why });
+  // (`now`: the level it goes back to, its own refused; `why`: why the one asked for could not be made.)
+  const ended: { mesh: Mesh; level: CageDetailLevel; now?: CageDetailLevel; failed?: string; why?: string }[] = [];
+  for (const { mesh, record, level, answered, back } of wanted) {
+    let failed = await answered, now: CageDetailLevel | undefined;
+    const why = failed?.why;
+    if (failed?.refused && back) { now = back; keptAgain(mesh, cageGridKey(record, back)); failed = await answer(record, back); }
+    ended.push({ mesh, level, now, failed: failed?.why, why });
   }
-  return left;
+  // (A choice made for several is one step, taken back whole: a Cage whose own grid came at the level chosen has gone
+  // back with the one whose could not be made, and is answered for with that one's reason.)
+  const refusal = ended.find(({ now }) => now)?.why ?? '';
+  return ended.flatMap(({ mesh, level, now = levelOf(mesh), failed, why }): CageLeftOut[] => {
+    // (What it is drawn from now is what the export writes of it: volume-source.ts reads the same.)
+    if (failed !== undefined) return [cageShown(mesh) ? { name: mesh.name, reason: failed, drawn: true } : { name: mesh.name, reason: failed }];
+    return now.id === level.id ? [] : [{ name: mesh.name, reason: why ?? refusal, back: { chosen: level.label, now: now.label } }];
+  });
 }

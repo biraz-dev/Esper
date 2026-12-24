@@ -34,9 +34,9 @@ const generated = name => readFileSync(new URL(`../src/generated/${name}`, impor
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
-const { newCageMesh } = await load('cage-record');
+const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
 const cageVolumes = await load('cage-volumes');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble } = cageVolumes;
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageHelperTrouble, cageDetailChanged } = cageVolumes;
 const slicing = await load('sdf-slice');
 const visibility = await load('object-visibility');
 const { isObjectHidden, applyObjectVisibility } = visibility;
@@ -265,6 +265,19 @@ test('both pieces of a Slice come from one grid of each Cage, though a newer one
   const newest = cageShown(one).key;
   assert.notEqual(newest, before);
   assert.equal(drawn.at(-1), newest, `the page told once the Slice let the grid go (it drew ${drawn.join(', then ')})`);
+});
+
+// (24 December: until then the pieces were cut at the level it went back to with nothing said of it, as an export's were.)
+test('a Slice pressed while a level of Detail is on its way that cannot be made slices the Cage at the level it goes back to, and says so', async () => {
+  const helper = gated(), { one, objects } = await shown(helper), at = cageShown(one).key, why = 'its grid would hold 18.0 million samples';
+  let refuse; const told = new Promise(resolve => { refuse = resolve; });
+  setCageGridMaker({ build: () => told.then(() => { throw new Error(why); }) }, () => {}, ({ mesh, from }) => setCageDetail(mesh, from));
+  setCageDetail(one, 'extra-fine'); cageDetailChanged(one, 'balanced', 1); cageShown(one);
+  const pressed = slice(objects, [...objects]);
+  let waited; try { await flush(); waited = pressed.lines.at(-1); } finally { refuse(); }
+  assert.equal(await ends(pressed.done, 20_000), 'ended');
+  assert.deepEqual({ waited, line: pressed.lines.at(-1), level: cageDetailOf(one).id, pieces: pressed.pieces.length, grids: pressed.grids },
+    { waited: 'Slice · Waiting for Cage 1\'s form · Escape cancels', line: done.replace(' · Undo', ` · Cage 1 is sliced at Balanced: Extra fine could not be made (${why}) · Undo`), level: 'balanced', pieces: 2, grids: [[at], [at]] });
 });
 
 test('a Slice is not held up by a hidden Cage, nor asks for its grid; a Cage with nothing to draw while the helper is in trouble is refused as before', async () => {

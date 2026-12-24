@@ -204,6 +204,18 @@ test('Bake SDF bakes the selection made at the press or nothing: a row clicked i
     } finally { helper.open(); }
     said.second = { line: await done, added: objects.length - count };
   }
+  // The same two rows chosen in the other order are a change, as they are to Export STL. (That a bake which compared them
+  // in any order passed every test here, the review of the joined branch found, 24 December: run, and failing now.)
+  {
+    const helper = gated(), { objects, ball, knife, one } = await cutScene(helper), count = objects.length;
+    moved(one, -1.6);
+    const bakes = bakery(objects), done = bakes.command([ball, knife]);
+    try {
+      await flush();
+      bakes.choose([knife, ball]);
+    } finally { helper.open(); }
+    said.reordered = { line: await done, added: objects.length - count };
+  }
   // The same rows clicked again in the same order are no change: the bake is judged as it would have been.
   {
     const helper = gated(), { objects, ball, knife, one } = await cutScene(helper), count = objects.length;
@@ -226,7 +238,7 @@ test('Bake SDF bakes the selection made at the press or nothing: a row clicked i
     } finally { helper.open(); }
     said.anew = { line: await done, added: objects.length - count };
   }
-  assert.deepEqual(said, { first: { line: changed, added: 0, waiting: false, held: false }, second: { line: changed, added: 0 },
+  assert.deepEqual(said, { first: { line: changed, added: 0, waiting: false, held: false }, second: { line: changed, added: 0 }, reordered: { line: changed, added: 0 },
     same: { line: kept, added: 0 }, anew: { line: kept, added: 0 } });
 });
 
