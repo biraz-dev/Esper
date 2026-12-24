@@ -147,7 +147,7 @@ test('the mesh helper\'s client hands the helper\'s word on with the failure: it
 
 /** The mesher's real worker on this thread, its modules made from the page's code with `mebibytes` of room (none
  * given: as built), behind its own queue as the page runs it. `answers`: its answers to failed jobs, each in a few
- * words; `failures`: what the queue then handed the page, its words and whether the page's rule knows it for out of
+ * words (or as `form` puts it); `failures`: what the queue then handed the page, its words and whether the page's rule knows it for out of
  * memory; `workers`: how many workers the queue has started. */
 function mesherWith(mebibytes) {
   const posted = [], failures = [];
@@ -155,7 +155,7 @@ function mesherWith(mebibytes) {
   const Mesher = mesherOnThisThread(message => posted.push(message));
   const queue = createSDFWorkerQueue(bytesWithCeiling(mebibytes), () => { workers++; return new Mesher(); }, () => {});
   const runner = { ...queue, run: (job, key, progress) => queue.run(job, key, progress).catch(failure => { failures.push([failure.message, stops.outOfMemory(failure)]); throw failure; }) };
-  return { runner, answers: () => posted.splice(0).filter(message => message.type === 'error').map(told), failures: () => failures.splice(0), workers: () => workers };
+  return { runner, answers: (form = told) => posted.splice(0).filter(message => message.type === 'error').map(form), failures: () => failures.splice(0), workers: () => workers };
 }
 /** A plain SDF ball 50 mm in radius, and a converted mesh (To SDF) 40 mm in radius. */
 const plainBall = () => enlarged([sphere(0, 'Ball', 1.25)], 40), convertedBall = () => enlarged([coarse('Volume', false)], 40);
@@ -416,6 +416,40 @@ test('the mesher\'s own module stopped for want of memory answers "unreachable" 
     }
     assert.deepEqual({ 'rungs that are neither': other.length, 'the first of them': other.slice(0, 3), 'its module stopped at one rung at least': stopped > 0 },
       { 'rungs that are neither': 0, 'the first of them': [], 'its module stopped at one rung at least': true });
+  } finally { setGeometryCore(kept); }
+});
+
+// After its module stops, the worker goes on with a fresh instance of it. Without room in the browser for one, the
+// worker answered nothing (the fresh instance was made outside any try of its own, before the answer was sent): Export
+// STL waited until Escape, and a job of the display's would have held every later job behind it until the page was
+// loaded again. Now it answers as a worker that cannot go on, and says that memory ran out: its queue fails the job,
+// puts the worker away and starts another for the next. Export STL says the page's sentence, and with room again the
+// next job is done.
+// The real worker, behind its real queue: the scene is the first rung of the ladder above at which the simplified
+// export stops the module, while the browser refuses every new instance (a stand-in that throws what Chromium
+// throws). (The worker's own answers, case by case, and the wrong cures run against both tests, are in
+// scripts/volume-worker.test.mjs.)
+test('the mesher\'s worker with no room for a fresh module after its own stopped still answers: Export STL says the page\'s sentence, the worker is put away, and with room again another does the next job', async () => {
+  const kept = getGeometryCore();
+  try {
+    const seen = await withNoRoomForModules(async refusing => {
+      for (const ceiling of LADDER) {
+        const mesher = mesherWith(ceiling);
+        // (A job with no answer in two seconds waits for ever.)
+        const answered = promise => Promise.race([promise, new Promise(resolve => setTimeout(() => resolve('no answer'), 2000))]);
+        refusing.now = true;
+        const line = await answered(exportLine(plainBall(), { decimation: 0.5, runner: mesher.runner }));
+        const answers = mesher.answers(answer => `${told(answer)} [id: ${answer.id === null ? 'none' : 'its own'}]`);
+        // (A rung below the stop, or above it: the job needed no fresh module.)
+        if (line !== 'no answer' && !answers.join().startsWith('unreachable')) { mesher.runner.dispose(); continue; }
+        refusing.now = false;
+        const then = await answered(draggedBall(mesher.runner)), workers = mesher.workers();
+        mesher.runner.dispose();
+        return { 'without room for a fresh module': [line, answers], 'then, with room': then, 'workers started': workers };
+      }
+      return 'the module stopped at no rung of the ladder';
+    });
+    assert.deepEqual(seen, { 'without room for a fresh module': [SAID, ['unreachable [memory: true] [id: none]']], 'then, with room': 'meshed', 'workers started': 2 });
   } finally { setGeometryCore(kept); }
 });
 

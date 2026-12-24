@@ -8,7 +8,7 @@ const { compatibleSDFRunner } = await load('sdf-compatible-runner');
 const { needsVolumeCPU } = await load('sdf-job');
 const { createSourceKeeper } = await load('kept-sources');
 // (How the worker tells that memory ran out, the real rule: src/worker-stop.ts.)
-const { allocationsRefused } = await load('geometry-core'), { ranOutOfMemory } = await load('worker-stop');
+const { allocationsRefused } = await load('geometry-core'), { ranOutOfMemory, noRoom } = await load('worker-stop');
 const minimalWasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
 let moduleSerial = 0;
 
@@ -171,6 +171,62 @@ test('a trapped job leaves the worker on fresh module instances with empty cache
     assert.deepEqual(messages.filter(m => m.type !== 'ready').map(m => [m.id, m.type]),
       [[1, 'result'], [2, 'error'], [3, 'result'], [4, 'error'], [5, 'result'], [6, 'result']]);
   } finally { globalThis.self = original; }
+});
+
+// After its module stops the worker goes on with a fresh instance of it, as above. Where the browser has no room for
+// one, the worker answered nothing: the fresh instance was made outside any try of its own, before the answer was
+// sent, so the job waited until it was cancelled, and every job behind it with it. Now the answer still goes, with no
+// id, as that of a worker that cannot go on: its queue then fails the jobs that wait, puts the worker away and starts
+// another for the next job (the test of that is in scripts/out-of-memory-words.test.mjs, with the real worker). It
+// says that memory ran out where the browser had no room for the fresh instance, whatever had stopped the module,
+// and that by the rule (src/worker-stop.ts noRoom: the failure's kind and words together).
+// (The worker's own code runs here; the job's work is a stand-in that fails as is said of each case, and the browser's
+// refusal a stand-in that throws what is said.)
+// (Wrong cures run against this in a scratch copy, each failing it: the fresh instance's failure passed over and the
+// job answered under its own id by a worker that stays; memory said to have run out whatever kept the fresh instance
+// from being made, or told by that failure's words alone, or by its kind alone; nothing said of memory; and every
+// stop answered with no id, a fresh instance made or not.)
+test('a worker with no room for a fresh instance after its module stopped still answers, as one that cannot go on, and says that memory ran out', async () => {
+  const original = globalThis.self, Instance = WebAssembly.Instance, messages = [], seen = {};
+  const scope = { onmessage: null, postMessage: message => messages.push(message) };
+  const NO_ROOM = 'WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance';
+  let failure = null, refusal = null;
+  globalThis.self = scope;
+  WebAssembly.Instance = function (...given) { if (refusal) throw refusal(); return new Instance(...given); };
+  try {
+    await moduleWithImports('sdf-worker', {
+      createSourceKeeper, allocationsRefused, ranOutOfMemory, noRoom, needsVolumeCPU,
+      executeSDFJob: () => { if (failure) throw failure(); return []; },
+      instantiateVolumeKernel: async () => ({}), createVolumeKernel: x => x, setGeometryCore() {}, executeVolumeJob: () => [],
+      createChunkHelpers: () => null, executeVolumeJobAsync: async () => [], clearVolumeCaches() {},
+    });
+    await scope.onmessage({ data: { type: 'init', bytes: readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)).buffer } });
+    const stop = () => new WebAssembly.RuntimeError('unreachable');
+    let id = 0;
+    for (const [name, fails, refuses] of [
+      ['its module stopped, a fresh one made', stop, null],
+      ['its module stopped, no room for a fresh one', stop, () => new RangeError(NO_ROOM)],
+      ['its module stopped, the browser\'s words in another kind of failure', stop, () => new Error(NO_ROOM)],
+      ['its module stopped, a RangeError not for want of memory', stop, () => new RangeError('Maximum call stack size exceeded')],
+      ['a failure that is no stop, while there is no room', () => new Error('Lower SDF detail'), () => new RangeError(NO_ROOM)],
+      ['a job done, while there is no room', null, () => new RangeError(NO_ROOM)],
+    ]) {
+      failure = fails; refusal = refuses;
+      const before = messages.length;
+      // (A failure that comes out of the worker's own code is left as the browser leaves it: unanswered.)
+      await Promise.resolve(scope.onmessage({ data: { type: 'mesh', id: ++id, job: job(false) } })).catch(() => {});
+      const answer = messages[before];
+      seen[name] = !answer ? 'no answer' : answer.type !== 'error' ? answer.type : `${answer.error} [id: ${answer.id === null ? 'none' : answer.id === id ? 'its own' : answer.id}] [memory: ${answer.memory}]`;
+    }
+    assert.deepEqual(seen, {
+      'its module stopped, a fresh one made': 'unreachable [id: its own] [memory: undefined]',
+      'its module stopped, no room for a fresh one': 'unreachable [id: none] [memory: true]',
+      'its module stopped, the browser\'s words in another kind of failure': 'unreachable [id: none] [memory: undefined]',
+      'its module stopped, a RangeError not for want of memory': 'unreachable [id: none] [memory: undefined]',
+      'a failure that is no stop, while there is no room': 'Lower SDF detail [id: its own] [memory: undefined]',
+      'a job done, while there is no room': 'result',
+    });
+  } finally { WebAssembly.Instance = Instance; globalThis.self = original; }
 });
 
 test('unsupported workers report the volume compatibility fallback once', async () => {
