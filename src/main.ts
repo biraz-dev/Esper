@@ -916,22 +916,33 @@ async function main() {
     const selectionBefore = [...selected], planeBefore = JSON.stringify([workplane.position, workplane.orientation]);
     setSceneBusy(true); const busyOwner = busyRevision; report(`${label} · Waiting for current geometry · Escape cancels`);
     const targets = required ?? (selectionBefore.length ? withDescendants(selectionBefore, objects) : objects.filter(mesh => mesh.visible));
+    // (What changed under the command while it waited, for the words of its stop.)
+    let changed = '';
     try {
       // (A Cage among them whose newest form is still to come is waited for first; one the cage helper could not make
       // just now is taken as drawn, and said after what the command says: object-visibility.ts cagesBeforeCommand.
-      // `reads`: the rows whose surfaces the command reads, where they are more than its targets. Align is given the
-      // selected rows and measures each with all it holds: a group whose Cage had just moved was aligned by the form
-      // that Cage showed before, and stood 9.2 mm off once its grid came.)
-      const drawn = await cagesBeforeCommand(reads ?? targets, objects, controller.signal, awaited => report(`${label} · Waiting for ${awaited} · Escape cancels`));
+      // `reads`: the rows whose surfaces the command reads, where they are more than its targets. Align, Contour and
+      // Emboss are given the selected rows and read each with all it holds: a group whose Cage had just moved was
+      // aligned, or outlined, by the form that Cage showed before.)
+      let named = false;
+      const drawn = await cagesBeforeCommand(reads ?? targets, objects, controller.signal, awaited => { named = true; report(`${label} · Waiting for ${awaited} · Escape cancels`); });
       // (Null: Escape stopped the wait for a Cage's form. Said as Bake SDF says it.)
       if (drawn === null) { report(`${label} cancelled · nothing changed`); return; }
+      // (The form come, the display may still have it to mesh for the command: said, as at the start. The footer went on
+      // naming a form that had come, for 43 s and more of a linked copy at Extra fine in the test browser.)
+      if (named) report(`${label} · Waiting for current geometry · Escape cancels`);
       await sdf.withCurrent(() => {
-        if (selectionBefore.length !== selected.length || selectionBefore.some((mesh, i) => mesh !== selected[i]) ||
-          planeBefore !== JSON.stringify([workplane.position, workplane.orientation])) throw new DOMException('Command context changed', 'AbortError');
+        if (selectionBefore.length !== selected.length || selectionBefore.some((mesh, i) => mesh !== selected[i])) changed = 'The selection changed while it waited · ';
+        else if (planeBefore !== JSON.stringify([workplane.position, workplane.orientation])) changed = 'The workplane changed while it waited · ';
+        if (changed) throw new DOMException('Command context changed', 'AbortError');
         meshModifiers.update(); report(`${label} · Current geometry ready`); action();
         if (drawn) report(`${document.querySelector('#status')!.textContent} · ${drawn}`);
       }, controller.signal, targets);
-    } catch (error) { report(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
+    } catch (error) {
+      // (Stopped by Escape, or by what changed under it: said as Bake SDF says its own stops. "Drop to Floor: Geometry
+      // command cancelled because its scene changed." was said of an Escape, and "Command context changed" of a row clicked.)
+      report(controller.signal.aborted || changed ? `${label} cancelled · ${changed}nothing changed` : `${label}: ${error instanceof Error ? error.message : String(error)}`);
+    }
     finally { if (geometryCommand === controller) { geometryCommand = null; if (busyRevision === busyOwner) setSceneBusy(false); } }
   }
   function setSceneBusy(busy: boolean) { busyRevision++; sceneBusy = busy; tools.setSuspended(gizmoSuspended()); syncPalette(); projectSession?.syncBusy(); invalidate(); }

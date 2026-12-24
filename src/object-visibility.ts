@@ -154,16 +154,20 @@ export async function cagesAwaited(coming: Promise<CageLeftOut[]>, job: { stop?:
  * Contour, Emboss, a modifier fitted): the Cages among them with no eye closed over them whose newest grids are still to
  * come (cage-volumes.ts cageAwaited: points just moved, a Detail just chosen) are waited for first, as an export waits
  * for its own, `waiting` told what for ("Cage 1's form"). The surfaces were meshed from the grid each still showed, and
- * Drop to Floor put a Cage whose lowest points had just been dragged 10 mm down 9.2 mm below the workplane once its
- * grid came (the final review of 22 December). So are the Cages that a linked copy among the targets shows (an
- * instance, no eye closed over it: instances.ts instanceModels, its source, a picked group's shapes, through copies of
- * copies), whatever their own eyes say: a copy on show shows a hidden original. The copy of such a Cage was put down
- * 9.2 mm low in the same way, with nothing said (the fifth round's check, 22 December). No other Cage is waited for:
- * not one that is no target, nor one hidden, nor the one a hidden copy shows; their grids are not asked for here.
+ * Drop to Floor put a Cage whose lowest points had just moved 10 mm down 9.2 mm below the workplane once its grid came
+ * (the final review of 22 December, in Node; 0.2 mm off in the test browser, where a drag's previews follow the hand).
+ * So are the Cages that a linked copy among the targets shows (an instance, no eye closed over it: instances.ts
+ * instanceModels, its source, a picked group's shapes, through copies of copies), whatever their own eyes say: a copy on
+ * show shows a hidden original. The copy of such a Cage was put down as low, with nothing said (the fifth round's check,
+ * 22 December). No other Cage is waited for: not one that is no target, nor one hidden, nor the one a hidden copy shows;
+ * their grids are not asked for here.
  * `signal` stops the wait (Escape): null then, and the command says that it was cancelled. Those the cage helper could
  * not make just now are taken as drawn: what to say of them after what the command says ("Cage 1 is taken as drawn: its
  * newest form could not be made just now (why)"), '' where none is. */
 export async function cagesBeforeCommand(targets: readonly Mesh[], objects: Mesh[], signal: AbortSignal, waiting: (awaited: string) => void): Promise<string | null> {
+  // (No Cage of the scene has a form still to come: nothing to wait for, whatever the copies show. Looked at before any
+  // copy is followed: with 3,000 copies in a scene without a Cage that took 2.3 s, as long again as the display's own walk.)
+  if (!objects.some(mesh => isCage(mesh) && cageAwaited(mesh))) return '';
   const shown = [...new Set(targets)].filter(mesh => !eyeClosed(mesh, objects));
   const links = shown.some(isInstance) ? resolveInstanceSources(objects) : undefined;
   const cages = [...new Set(shown.flatMap(mesh => isInstance(mesh) ? instanceModels(mesh, objects, links) : [mesh]))].filter(mesh => isCage(mesh) && cageAwaited(mesh));
