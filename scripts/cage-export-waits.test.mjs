@@ -34,8 +34,8 @@ const generated = name => readFileSync(new URL(`../src/generated/${name}`, impor
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { cageForm } = await load('cage-forms');
-const { newCageMesh } = await load('cage-record');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown } = await load('cage-volumes');
+const { newCageMesh, setCageDetail, cageDetailOf } = await load('cage-record');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageDetailChanged } = await load('cage-volumes');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 
 /** A Cage named `name`, the Rounded box, at x `at` (millimetres), Blend 0. */
@@ -154,5 +154,47 @@ test('with no Cage to wait for, a row clicked while Export STL meshes stops noth
     const ballsFile = { clickedWhileMeshing: true, line: exported(1), wrote: 'Ball' };
     // Ball 2's row clicked in Ball's place; and Shift-clicked, so that both are selected as the file is written.
     assert.deepEqual({ inItsPlace: await run(made => [made.second]), added: await run(made => [made.ball, made.second]) }, { inItsPlace: ballsFile, added: ballsFile });
+  } finally { setCageGridMaker(undefined); clearCageGrids(); }
+});
+
+// A level of Detail chosen in the Inspector that cannot be made goes back while the export waits (main.ts
+// putCageDetailBack), and the file holds each Cage at the level it went back to. The footer said that the level went
+// back, where none of its Cages was selected, but the export's next line took that away at once, and its last said
+// nothing of it: a file of Balanced where Extra fine had been chosen (the review of the joined branch, 24 December; seen
+// failing before the change). Now the export's own line says it, of every Cage it went back for.
+test('a level of Detail that goes back while Export STL waits is said in the line of the file, which holds the Cages at the level they went back to', async () => {
+  const why = 'its grid would hold 18.0 million samples', pair = () => { const made = scene(); moved(made.two); return made; };
+  try {
+    clearCageGrids(); setCageGridMaker(builder);
+    const plain = pair(), balanced = await exportedOnPage(plain.objects, [plain.one, plain.two]);
+    clearCageGrids(); setCageGridMaker(builder);
+    const { one, two, objects } = pair(), cages = [one, two];
+    await cagesSettled(cages); cages.forEach(cageShown);
+    // Extra fine chosen for both in one step: Cage 1's is made, Cage 2's refused, and both go back.
+    let open; const gate = new Promise(resolve => { open = resolve; }), widest = Math.max(...two.userData.cage.verts.map(([x]) => x));
+    setCageGridMaker({ build: (model, pixel, ask) => ask?.factor !== 2 ? builder.build(model, pixel, ask)
+      : gate.then(() => { if (Math.max(...model.verts.map(([x]) => x)) === widest) throw new Error(why); return builder.build(model, pixel, ask); }) },
+      undefined, ({ from }) => { for (const mesh of cages) setCageDetail(mesh, from); });
+    for (const mesh of cages) setCageDetail(mesh, 'extra-fine');
+    for (const mesh of cages) { cageDetailChanged(mesh, 'balanced', 1); cageShown(mesh); }
+    const press = pressed(objects, cages), wait = 'Export STL · Waiting for the forms of Cage 1 and Cage 2 · Escape cancels';
+    let waited; try { waited = await says(press, wait); } finally { open(); }
+    const { line, file } = await press.done;
+    assert.deepEqual({ waited, line, levels: cages.map(mesh => cageDetailOf(mesh).id), asAtBalanced: file === balanced.file },
+      { waited: wait, line: `${exported(2)} · Cage 1 and Cage 2 are written at Balanced: Extra fine could not be made (${why})`, levels: ['balanced', 'balanced'], asAtBalanced: true });
+  } finally { setCageGridMaker(undefined); clearCageGrids(); }
+});
+
+// While the file is made the footer says so, of every export, whether or not it waited for a form first. It went on
+// saying what it had said before the press: after a stop, "STL export cancelled · … · nothing written", standing while
+// the next file was made (the review of the joined branch, 24 December; seen failing before the change).
+test('while Export STL makes a file the footer says that it is meshing, not what stood there before the press', async () => {
+  try {
+    clearCageGrids(); setCageGridMaker(builder);
+    const made = scene(), meanwhile = new Set();
+    const press = pressed(made.objects, [made.ball], { run(job, key) { meanwhile.add(press.footer.textContent); return helperRunner.run(job, key); }, cancel() {} });
+    press.footer.textContent = changed;
+    const { line } = await press.done;
+    assert.deepEqual({ meanwhile: [...meanwhile], line }, { meanwhile: ['Export STL · Meshing · Escape cancels'], line: exported(1) });
   } finally { setCageGridMaker(undefined); clearCageGrids(); }
 });

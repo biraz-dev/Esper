@@ -430,7 +430,8 @@ test('a level chosen in the Inspector is asked for exactly by the page\'s meshin
 // still coming takes the Cage at that level once its grid comes; and where that grid cannot be made, at the level put
 // back, whose grid the Cage had shown all along and which goes into the file: not named as left out (the review of the
 // joined branch, 21 December: Export STL pressed while Extra fine was coming wrote Cage 1 at Balanced, and said "Cage 1
-// was left out: its form could not be made (its grid would hold 18.0 million samples, and a Cage takes 16.8 million)").
+// was left out: its form could not be made (its grid would hold 18.0 million samples, and a Cage takes 16.8 million)"),
+// but as taken at that level, and why (since 24 December: until then it was not named at all).
 // Put back both ways the page has known (main.ts putCageDetailBack): set on the Cage; and undone, the Cage made anew in
 // its place, as it was until 24 December where the choice was still the last step. Seen failing before the change:
 // named as left out where the choice was undone. And on a wrong cure: a Cage whose chosen level is still coming taken
@@ -461,12 +462,37 @@ test('an export waiting for a level chosen in the Inspector takes the Cage at th
     await settled();
     assert.equal(left, undefined, `${chosen}: the export went on before the grid chosen came`);
     waiting.shift()(); await exported;
-    assert.deepEqual(left, [], `${chosen}, ${way}`);
+    assert.deepEqual(left, way === 'made' ? [] : [{ name: box.name, reason: PAST, back: { chosen: 'Extra fine', now: 'Balanced' } }], `${chosen}, ${way}`);
     const shows = cageShown(live);
     if (way === 'made') assert.deepEqual([cageDetailOf(box).id, shows.built.factor], ['fine', 4 / 3]);
     else assert.deepEqual([cageDetailOf(live).id, shows.built === balanced.built], ['balanced', true], way);
     assert.deepEqual(asked, ['1', `${chosen === 'fine' ? 4 / 3 : 2} exact`], `${chosen}, ${way}: asked again`);
   }
+});
+
+// A level chosen for several Cages is one step, taken back whole where one of them cannot be made at it (main.ts
+// putCageDetailBack): the others go back too, though their own grids came, and are taken at the level they went back to.
+// So each is answered for, with the reason of the one refused; and with none where that one was not waited for (an
+// export of the other alone). Seen failing before the change of 24 December: neither named. Wrong cures, each run and
+// failing here: the refused Cage alone named; the others named without the reason, though it is known.
+test('a level chosen for two Cages that goes back for both, the second refused: a wait answers for each it waited for, taken at the level it went back to', async () => {
+  const PAST = 'its grid would hold 18.0 million samples, and a Cage takes 16.8 million', back = { chosen: 'Extra fine', now: 'Balanced' }, seen = {};
+  for (const both of [true, false]) {
+    clearCageGrids();
+    const one = cage(), two = cage(), answers = {}; one.name = 'Cage 1'; two.name = 'Cage 2'; moved(two, .2);
+    setCageGridMaker({ build: (model, pixel, ask) => (ask?.factor ?? 1) === 1 ? Promise.resolve(built(1)) : new Promise((resolve, reject) => {
+      if (model.verts[0][0] === two.userData.cage.verts[0][0]) answers.two = () => reject(new Error(PAST)); else answers.one = () => resolve(built(2));
+    }) }, undefined, ({ from }) => { for (const mesh of [one, two]) setCageDetail(mesh, from); });
+    cageShown(one); cageShown(two); await settled(); cageShown(one); cageShown(two);
+    for (const mesh of [one, two]) setCageDetail(mesh, 'extra-fine');
+    for (const mesh of [one, two]) { cageDetailChanged(mesh, 'balanced', 1); cageShown(mesh); }
+    const wait = cagesSettled(both ? [one, two] : [one]);
+    answers.two(); await settled(); answers.one();
+    seen[both ? 'both' : 'the first alone'] = { left: await wait, levels: [one, two].map(mesh => cageDetailOf(mesh).id) };
+  }
+  const levels = ['balanced', 'balanced'];
+  assert.deepEqual(seen, { both: { left: [{ name: 'Cage 1', reason: PAST, back }, { name: 'Cage 2', reason: PAST, back }], levels },
+    'the first alone': { left: [{ name: 'Cage 1', reason: '', back }], levels } });
 });
 
 // An export waiting for a Cage's settle that a newer pose of that Cage drops before it is begun (cage-requests.ts

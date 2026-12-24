@@ -137,13 +137,13 @@ export function sliceCages<T extends THREE.Mesh>(selected: readonly T[], objects
  * waited for (`left`: object-visibility.ts cagesComing's answer), those
  * sliced as drawn, their newest forms not made just now (the lead's pick 6:
  * "Cage 1 is sliced as drawn: its newest form could not be made just now
- * (why)"). */
+ * (why)"), or at the level they went back to. */
 export function sliceLeftOut(selected: readonly THREE.Mesh[], objects: THREE.Mesh[], left: readonly CageLeftOut[] = []): string | null {
   const hidden = selected.slice(0, -1).filter(mesh => isObjectHidden(mesh, objects)), unmade = hidden.filter(mesh => cageFormless(mesh, objects));
   const names = hidden.filter(mesh => !unmade.includes(mesh)).map(mesh => hiddenWhere(mesh, objects));
   const said = [names.length ? `${listNames(names)} ${names.length === 1 ? 'is hidden and was' : 'are hidden and were'} left out` : '',
     unmade.length ? `${listNames(unmade.map(mesh => mesh.name))} ${unmade.length === 1 ? 'was left out: its form' : 'were left out: their forms'} could not be made` : '',
-    cagesLeftOut(left.filter(cage => cage.drawn), 'sliced')];
+    cagesLeftOut(left.filter(cage => cage.drawn || cage.back), 'sliced')];
   return said.filter(Boolean).join(' · ') || null;
 }
 

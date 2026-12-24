@@ -228,6 +228,22 @@ test('the Cages taken as drawn are named two at most, then how many more, each r
   assert.equal(cagesLeftOut(drawn(['Cage 1'])), '');
 });
 
+// And a Cage taken at the level it went back to, the one chosen for it having been refused (24 December): said by the
+// level it was taken at and the one that could not be made, and why where that is known; after those left out and those
+// taken as drawn; and, as those are, only where something was written. Wrong cures, each run and failing here: such a
+// Cage said to be left out too; said where nothing was written; the empty reason of one kept in brackets.
+test('a Cage taken at the level it went back to is said so: its level, the one that could not be made, and why where it is known', () => {
+  const why = 'the cage engine stopped part way, perhaps for want of memory';
+  const back = (names, { now = 'Balanced', chosen = 'Extra fine', reason = why } = {}) => names.map(name => ({ name, reason, back: { chosen, now } }));
+  assert.equal(cagesLeftOut(back(['Cage 1']), 'written'), `Cage 1 is written at Balanced: Extra fine could not be made (${why})`);
+  assert.equal(cagesLeftOut(back(['Cage 1', 'Cage 2', 'Cage 3']), 'baked'), `Cage 1 and 2 more are baked at Balanced: Extra fine could not be made (${why})`);
+  assert.equal(cagesLeftOut([...back(['Cage 1']), ...back(['Cage 2'], { now: 'Fine' })], 'taken'), `Cage 1 and Cage 2 are taken at the levels they had: Extra fine could not be made (${why})`);
+  assert.equal(cagesLeftOut(back(['Cage 1'], { reason: '' }), 'sliced'), 'Cage 1 is sliced at Balanced: Extra fine could not be made');
+  assert.equal(cagesLeftOut([...back(['Cage 1'], { reason: '' }), ...back(['Cage 2'])], 'written'), `Cage 1 and Cage 2 are written at Balanced: Extra fine could not be made (${why})`);
+  assert.equal(cagesLeftOut([...back(['Cage 1']), { name: 'Cage 2', reason: stopped }], 'written'), `${leftSaid('Cage 2')} · Cage 1 is written at Balanced: Extra fine could not be made (${why})`);
+  assert.equal(cagesLeftOut(back(['Cage 1'])), '');
+});
+
 // The footer as main.ts wires it: the teller over setCageGridMaker's onChange (the code from "const finest" up to the
 // sizes of new shapes, as scripts/cage-detail-inspector.test.mjs runs it), told whether the Cages in the helper's trouble
 // are drawn.

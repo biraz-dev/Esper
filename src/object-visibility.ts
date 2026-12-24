@@ -3,6 +3,7 @@ import { cageAwaited, cageFailure, cagesSettled, cageTroubled, cageWaiting, type
 import { isCage } from './grid-shape';
 import { parentOf, withDescendants } from './hierarchy';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
+import { scatterSurface } from './scatter';
 import { isSDFOperator, sdfAssemblies, sdfAssemblyReaches, sdfScopeGroups, sdfScopeReaches } from './sdf-scope';
 
 // Parent IDs define the modeling hierarchy; Three.js meshes themselves remain
@@ -159,24 +160,37 @@ export async function cagesAwaited(coming: Promise<CageLeftOut[]>, job: { stop?:
  * So are the Cages that a linked copy among the targets shows (an instance, no eye closed over it: instances.ts
  * instanceModels, its source, a picked group's shapes, through copies of copies), whatever their own eyes say: a copy on
  * show shows a hidden original. The copy of such a Cage was put down as low, with nothing said (the fifth round's check,
- * 22 December). No other Cage is waited for: not one that is no target, nor one hidden, nor the one a hidden copy shows;
- * their grids are not asked for here.
+ * 22 December). And the Cages that the targets' surfaces hang on (the review of the joined branch, 24 December): the one
+ * a Scatter among them covers, or a piece's Scatter, on whose surface the copies lie (120 pieces over a Cage just widened
+ * were outlined 32 mm across for 38), and those that cut a target, as an export waits for them (cagesTakingPart: a ball
+ * cut by a Cage just moved went down 0.5 to 0.8 mm off). No other Cage is waited for: not one that is no target, though
+ * it blends with one or touches it (0.04 to 0.4 mm), nor one hidden, nor the one a hidden copy shows; their grids are
+ * not asked for here.
  * `signal` stops the wait (Escape): null then, and the command says that it was cancelled. Those the cage helper could
- * not make just now are taken as drawn: what to say of them after what the command says ("Cage 1 is taken as drawn: its
- * newest form could not be made just now (why)"), '' where none is. */
+ * not make just now are taken as drawn, and those whose level could not be made at the level they went back to: what to
+ * say of them after what the command says ("Cage 1 is taken as drawn: its newest form could not be made just now (why)"),
+ * '' where none is. */
 export async function cagesBeforeCommand(targets: readonly Mesh[], objects: Mesh[], signal: AbortSignal, waiting: (awaited: string) => void): Promise<string | null> {
   // (No Cage of the scene has a form still to come: nothing to wait for, whatever the copies show. Looked at before any
   // copy is followed: with 3,000 copies in a scene without a Cage that took 2.3 s, as long again as the display's own walk.)
   if (!objects.some(mesh => isCage(mesh) && cageAwaited(mesh))) return '';
   const shown = [...new Set(targets)].filter(mesh => !eyeClosed(mesh, objects));
-  const links = shown.some(isInstance) ? resolveInstanceSources(objects) : undefined;
-  const cages = [...new Set(shown.flatMap(mesh => isInstance(mesh) ? instanceModels(mesh, objects, links) : [mesh]))].filter(mesh => isCage(mesh) && cageAwaited(mesh));
+  // (What a Scatter covers, whatever its eye says: it is seldom a target itself.)
+  const read = shown.flatMap(mesh => {
+    const scatter = mesh.userData.kind === 'scatter' ? mesh : parentOf(mesh, objects);
+    const surface = scatter?.userData.kind === 'scatter' ? scatterSurface(scatter, objects) : null;
+    return surface ? [mesh, surface] : [mesh];
+  });
+  const links = read.some(isInstance) ? resolveInstanceSources(objects) : undefined;
+  const isShape = (mesh: Mesh) => String(mesh.userData.kind).startsWith('sdf-');
+  const shapes = [...new Set(read.flatMap(mesh => isInstance(mesh) ? instanceModels(mesh, objects, links) : [mesh]))].filter(isShape);
+  const cages = cagesTakingPart(shapes, objects, isShape).filter(cageAwaited);
   if (!cages.length) return '';
   waiting(formsOf(cages));
   const job: { stop?: () => void } = {}, stop = () => job.stop?.(), coming = cagesAwaited(cagesSettled(cages), job);
   signal.addEventListener('abort', stop);
   if (signal.aborted) stop();
-  try { return cagesLeftOut((await coming).filter(({ drawn }) => drawn), 'taken'); } catch (error) {
+  try { return cagesLeftOut((await coming).filter(({ drawn, back }) => drawn || back), 'taken'); } catch (error) {
     if ((error as Error)?.name !== 'AbortError') throw error;
     return null;
   } finally { signal.removeEventListener('abort', stop); }
@@ -186,17 +200,21 @@ export async function cagesBeforeCommand(targets: readonly Mesh[], objects: Mesh
  * more, and why, each reason once: "Cage 1 was left out: its form could not be made (why)", "Cage 1 and Cage 1 · other
  * side were left out: their forms could not be made (why)". Then, where something was written (`done`: "written",
  * "baked", "meshed"), those taken as drawn, their newest forms not made just now (CageLeftOut `drawn`): "Cage 1 is
- * written as drawn: its newest form could not be made just now (why)". Without `done` (nothing was written: a refusal, a
+ * written as drawn: its newest form could not be made just now (why)"; and those whose level went back meanwhile (`back`):
+ * "Cage 1 is written at Balanced: Extra fine could not be made (why)". Without `done` (nothing was written: a refusal, a
  * failure), those are not said. Nothing where none was. */
 export function cagesLeftOut(left: readonly CageLeftOut[], done = ''): string {
-  const out = left.filter(({ drawn }) => !drawn), drawn = done ? left.filter(({ drawn }) => drawn) : [];
-  const why = (some: readonly CageLeftOut[]) => [...new Set(some.map(({ reason }) => reason))].join(' ');
+  const out = left.filter(({ drawn, back }) => !drawn && !back), drawn = done ? left.filter(({ drawn }) => drawn) : [];
+  const back = done ? left.filter(({ back }) => back) : [], levels = new Set(back.map(cage => cage.back!.now)), chosen = new Set(back.map(cage => cage.back!.chosen));
+  const why = (some: readonly CageLeftOut[]) => [...new Set(some.map(({ reason }) => reason).filter(Boolean))].join(' ');
   const names = (some: readonly CageLeftOut[]) => namesOf(some.map(({ name }) => name));
   return [
     !out.length ? '' : out.length === 1 ? `${out[0].name} was left out: its form could not be made (${why(out)})`
       : `${names(out)} were left out: their forms could not be made (${why(out)})`,
     !drawn.length ? '' : drawn.length === 1 ? `${drawn[0].name} is ${done} as drawn: its newest form could not be made just now (${why(drawn)})`
       : `${names(drawn)} are ${done} as drawn: their newest forms could not be made just now (${why(drawn)})`,
+    !back.length ? '' : `${names(back)} ${back.length === 1 ? 'is' : 'are'} ${done} at ${levels.size === 1 ? [...levels][0] : 'the levels they had'}: ${
+      [...chosen].join(' or ')} could not be made${why(back) ? ` (${why(back)})` : ''}`,
   ].filter(Boolean).join(' · ');
 }
 
