@@ -1053,15 +1053,13 @@ fn at_ends(
         .collect()
 }
 
-/// The width that the overlap of the two sheets allows at a place on their curve, by the depth of
-/// the clay that is inside both, looked for on the way in from there: three times that depth, and
-/// where it is slight, more, by its square root, so that parts which only just touch are fused.
+/// The width that the overlap of the two sheets allows at a place on their curve, by the greatest
+/// depth of the clay that is inside both, looked for on the way in from there: three times that
+/// depth, and where it is slight, more, by its square root, so that parts which only just touch
+/// are fused.
 fn lap(skin: &Skin, sheets: &[Sheet; 2], at: V, out: V, blend: f32) -> f32 {
-    let mut width = 0f32;
     let mut hints = [NONE; 2];
-    for step in [
-        0.5, 0.35, 0.25, 0.175, 0.125, 0.0875, 0.0625, 0.04, 0.025, 0.0125,
-    ] {
+    let mut allowed = |step: f32| {
         let p = add(at, out, -step * blend);
         let mut depth = f32::MAX;
         for (sheet, hint) in sheets.iter().zip(&mut hints) {
@@ -1071,12 +1069,49 @@ fn lap(skin: &Skin, sheets: &[Sheet; 2], at: V, out: V, blend: f32) -> f32 {
             }
         }
         let grown = (3. * depth).max(0.7 * (depth.max(0.) * blend).sqrt());
-        width = width.max(grown.min(1.1 * blend) - 0.1 * step * blend);
+        grown.min(1.1 * blend) - 0.1 * step * blend
+    };
+    let steps = [
+        0.5, 0.35, 0.25, 0.175, 0.125, 0.0875, 0.0625, 0.04, 0.025, 0.0125,
+    ];
+    let mut best = (0., 0);
+    for (k, &step) in steps.iter().enumerate() {
+        let width = allowed(step);
         if width >= blend {
             return blend;
         }
+        if width > best.0 {
+            best = (width, k);
+        }
     }
-    width.max(0.)
+    if best.0 <= 0. {
+        return 0.;
+    }
+    // The deepest place lies between the two beside the deepest of those: close in on it, each
+    // time keeping the part of the way that has the greater width in it (by the golden section,
+    // so that one of its two readings serves again).
+    let gold = 0.618_034;
+    let (mut near, mut far) = (
+        steps.get(best.1 + 1).copied().unwrap_or(0.),
+        steps[best.1.saturating_sub(1)],
+    );
+    let (mut a, mut b) = (far - gold * (far - near), near + gold * (far - near));
+    let (mut at_a, mut at_b) = (allowed(a), allowed(b));
+    for _ in 0..5 {
+        best.0 = best.0.max(at_a).max(at_b);
+        if at_a > at_b {
+            far = b;
+            (b, at_b) = (a, at_a);
+            a = far - gold * (far - near);
+            at_a = allowed(a);
+        } else {
+            near = a;
+            (a, at_a) = (b, at_b);
+            b = near + gold * (far - near);
+            at_b = allowed(b);
+        }
+    }
+    best.0.max(at_a).max(at_b).min(blend)
 }
 
 /// The flat faces of two sheets that have all of both below them.
