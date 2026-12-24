@@ -198,16 +198,15 @@ impl GuideFans {
             guide.crisp[c % 3] = crisp;
         }
     }
-    // How far the bent facet stands from the flat one, on average over it.
+    // How high the smooth surface rises over the facet, and on average.
     fn swell(&mut self, i: usize, row: &Row) {
-        let guide = &self.guides[i];
-        let rise = |a: usize, b: usize| {
-            dot(
-                add(position(row, a), position(row, b), -1.),
-                add(guide.bend[a], guide.bend[b], -1.),
-            )
-        };
-        self.facets[i].swell = (rise(0, 1) + rise(1, 2) + rise(2, 0)) / 24.;
+        let guide = &mut self.guides[i];
+        let corner: [V; 3] = std::array::from_fn(|c| position(row, c));
+        guide.rise = corner.map(|over| {
+            std::array::from_fn(|c| 0.5 * dot(add(corner[c], over, -1.), guide.bend[c]))
+        });
+        let sum: f32 = guide.rise.iter().flatten().sum();
+        self.facets[i].swell = sum / 12.;
     }
     fn inset(&mut self, fan: usize) {
         let corners = &self.corners[fan];

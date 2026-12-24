@@ -15,117 +15,291 @@ pub(crate) struct Bent {
     pub point: V,
 }
 
-/// Where a place meets a flat facet: the nearest point's share of each corner,
-/// and the way from that point to the place.
-struct Foot {
-    shares: V,
-    offset: V,
-}
-impl Foot {
-    // The same decisions as Triangle::distance2, which gives only how far.
-    fn new(p: V, t: &Triangle) -> Self {
-        let mut best = f32::MAX;
-        let mut found = None;
-        let mut across = [0.; 3];
-        for i in 0..3 {
-            let d = sub(p, t.p[i]);
-            let e = t.edge[i];
-            across[i] = dot(d, t.inward[i]);
-            if across[i] >= 0. {
-                continue;
-            }
-            let along = dot(e, d) * t.inv_len[i];
-            let next = (i + 1) % 3;
-            let mut shares = [0.; 3];
-            if along > 0. && along < 1. {
-                shares[i] = 1. - along;
-                shares[next] = along;
-                return Self {
-                    shares,
-                    offset: add(d, e, -along),
-                };
-            }
-            let (corner, offset) = if along <= 0. {
-                (i, d)
-            } else {
-                (next, add(d, e, -1.))
-            };
-            if sq(offset) < best {
-                best = sq(offset);
-                shares[corner] = 1.;
-                found = Some(Self { shares, offset });
-            }
-        }
-        found.unwrap_or_else(|| {
-            // Each edge's line is as far off as the share of the corner opposite it.
-            let sum = (across[0] + across[1] + across[2]).max(f32::MIN_POSITIVE);
-            let height = dot(sub(p, t.p[0]), t.n);
-            Self {
-                shares: [across[1] / sum, across[2] / sum, across[0] / sum],
-                offset: t.n.map(|n| n * height),
-            }
-        })
-    }
-}
-
 /// The distance from `p` to the smooth surface that `triangle` stands for, by
-/// the normals of its corners (`guide`).
+/// the normals of its corners (`guide`). A flat facet, whose corners' normals
+/// are its own, keeps its own distance to the bit.
 pub(crate) fn bent(p: V, triangle: &Triangle, guide: &GuideTriangle) -> Bent {
-    let foot = Foot::new(p, triangle);
-    let point = sub(p, foot.offset);
-    let (lift, normal) = swell(point, foot.shares, triangle, guide);
-    let height = dot(foot.offset, normal);
-    if lift == [0.; 3] {
-        // A flat facet, or a sharp edge's own line: the flat distance, to the bit.
+    let sheet = Sheet::new(triangle, guide);
+    let at = sheet.at(p);
+    let flat = sub(p, at.offset.first());
+    if sheet.flat || at.length == 0. {
+        let height = dot(at.offset.first(), triangle.n);
         return Bent {
             distance: triangle.distance2(p).sqrt().copysign(height),
-            normal,
-            point,
+            normal: triangle.n,
+            point: flat,
         };
     }
-    let rest = sub(foot.offset, lift);
-    let height = dot(rest, normal);
-    // Past a sharp edge the way to the surface leaves the normal: its whole length counts there.
-    let crisp = dot(foot.shares, guide.crisp).min(1.);
-    let distance = if crisp > 0. {
-        let aside = sq(add(rest, normal, -height));
-        (height * height + crisp * crisp * aside)
-            .sqrt()
-            .copysign(height)
-    } else {
-        height
-    };
     Bent {
-        distance,
-        normal,
-        point: add(point, lift, 1.),
+        distance: at.distance,
+        normal: at.normal.first().map(|n| n / at.length),
+        point: add(flat, at.lift.first(), 1.),
     }
 }
 
-/// How far the smooth surface stands from the flat facet's point `q`, and its normal there.
-fn swell(q: V, shares: V, t: &Triangle, guide: &GuideTriangle) -> (V, V) {
-    if guide.planar {
-        return ([0.; 3], t.n);
+/// Four numbers that each step of a Sheet treats alike: one vector in the SIMD
+/// build, and the same sums one by one in the other, so both agree to the bit.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+mod four {
+    use std::arch::wasm32::*;
+    #[derive(Clone, Copy)]
+    pub(super) struct Four(v128);
+    impl Four {
+        #[inline(always)]
+        pub fn new([a, b, c, d]: [f32; 4]) -> Self {
+            Self(f32x4(a, b, c, d))
+        }
+        #[inline(always)]
+        pub fn all(v: f32) -> Self {
+            Self(f32x4_splat(v))
+        }
+        /// Its first three, each repeated.
+        #[inline(always)]
+        pub fn spread(self) -> [Self; 3] {
+            [
+                Self(i32x4_shuffle::<0, 0, 0, 0>(self.0, self.0)),
+                Self(i32x4_shuffle::<1, 1, 1, 1>(self.0, self.0)),
+                Self(i32x4_shuffle::<2, 2, 2, 2>(self.0, self.0)),
+            ]
+        }
+        #[inline(always)]
+        pub fn array(self) -> [f32; 4] {
+            [
+                f32x4_extract_lane::<0>(self.0),
+                f32x4_extract_lane::<1>(self.0),
+                f32x4_extract_lane::<2>(self.0),
+                f32x4_extract_lane::<3>(self.0),
+            ]
+        }
+        #[inline(always)]
+        pub fn plus(self, o: Self) -> Self {
+            Self(f32x4_add(self.0, o.0))
+        }
+        #[inline(always)]
+        pub fn less(self, o: Self) -> Self {
+            Self(f32x4_sub(self.0, o.0))
+        }
+        #[inline(always)]
+        pub fn times(self, o: Self) -> Self {
+            Self(f32x4_mul(self.0, o.0))
+        }
+        #[inline(always)]
+        pub fn over(self, o: Self) -> Self {
+            Self(f32x4_div(self.0, o.0))
+        }
+        /// Each kept from 0 to 1.
+        #[inline(always)]
+        pub fn held(self) -> Self {
+            Self(f32x4_pmin(
+                f32x4_splat(1.),
+                f32x4_pmax(f32x4_splat(0.), self.0),
+            ))
+        }
+        /// Whether any of the first three is less than nothing.
+        #[inline(always)]
+        pub fn any_below(self) -> bool {
+            i32x4_bitmask(f32x4_lt(self.0, f32x4_splat(0.))) & 7 != 0
+        }
+        /// The first three of `self`, of `b` and of `c` each multiplied by `n`'s and summed.
+        #[inline(always)]
+        pub fn along(self, b: Self, c: Self, n: Self) -> Self {
+            let [a, b, c] = [self, b, c].map(|v| f32x4_mul(v.0, n.0));
+            let low = i32x4_shuffle::<0, 4, 1, 5>(a, b);
+            let high = i32x4_shuffle::<2, 6, 3, 7>(a, b);
+            let x = i32x4_shuffle::<0, 1, 4, 4>(low, c);
+            let y = i32x4_shuffle::<2, 3, 5, 5>(low, c);
+            let z = i32x4_shuffle::<0, 1, 6, 6>(high, c);
+            Self(f32x4_add(f32x4_add(x, y), z))
+        }
     }
-    let normal = (0..3).fold([0.; 3], |n, c| add(n, guide.bend[c], shares[c]));
-    let length = sq(normal).sqrt();
-    // A collapsed facet has no normals to bend it by.
-    if !(length > 0.5) {
-        return ([0.; 3], t.n);
+}
+#[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+mod four {
+    #[derive(Clone, Copy)]
+    pub(super) struct Four([f32; 4]);
+    impl Four {
+        pub fn new(v: [f32; 4]) -> Self {
+            Self(v)
+        }
+        pub fn all(v: f32) -> Self {
+            Self([v; 4])
+        }
+        /// Its first three, each repeated.
+        pub fn spread(self) -> [Self; 3] {
+            [0, 1, 2].map(|k| Self([self.0[k]; 4]))
+        }
+        pub fn array(self) -> [f32; 4] {
+            self.0
+        }
+        fn with(self, o: Self, f: impl Fn(f32, f32) -> f32) -> Self {
+            Self(std::array::from_fn(|k| f(self.0[k], o.0[k])))
+        }
+        pub fn plus(self, o: Self) -> Self {
+            self.with(o, |a, b| a + b)
+        }
+        pub fn less(self, o: Self) -> Self {
+            self.with(o, |a, b| a - b)
+        }
+        pub fn times(self, o: Self) -> Self {
+            self.with(o, |a, b| a * b)
+        }
+        pub fn over(self, o: Self) -> Self {
+            self.with(o, |a, b| a / b)
+        }
+        /// Each kept from 0 to 1.
+        pub fn held(self) -> Self {
+            let above = |v| if v > 0. { v } else { 0. };
+            let below = |v| if v < 1. { v } else { 1. };
+            Self(self.0.map(|v| below(above(v))))
+        }
+        /// Whether any of the first three is less than nothing.
+        pub fn any_below(self) -> bool {
+            self.0[..3].iter().any(|&v| v < 0.)
+        }
+        /// The first three of `self`, of `b` and of `c` each multiplied by `n`'s and summed.
+        pub fn along(self, b: Self, c: Self, n: Self) -> Self {
+            let sum = |v: Self| v.0[0] * n.0[0] + v.0[1] * n.0[1] + v.0[2] * n.0[2];
+            Self([sum(self), sum(b), sum(c), sum(c)])
+        }
     }
-    // The lift dies away towards a sharp edge, whose own line stays where it is.
-    let soft = (1. - dot(shares, guide.crisp)).max(0.);
-    let lift = (0..3).fold([0.; 3], |lift, c| {
-        let rise = 0.5 * dot(sub(t.p[c], q), guide.bend[c]) - PUSH * guide.inset[c];
-        add(lift, guide.bend[c], shares[c] * soft * rise)
-    });
-    (lift, normal.map(|n| n / length))
+}
+use four::Four;
+impl Four {
+    fn of(v: V) -> Self {
+        Self::new([v[0], v[1], v[2], 0.])
+    }
+    fn first(self) -> V {
+        let v = self.array();
+        [v[0], v[1], v[2]]
+    }
+}
+#[inline(always)]
+fn mix(of: &[Four; 3], by: [Four; 3]) -> Four {
+    let sum = of[0].times(by[0]).plus(of[1].times(by[1]));
+    sum.plus(of[2].times(by[2]))
 }
 
-const PUSH: f32 = match option_env!("BENT_PUSH") {
-    Some(text) => (text.as_bytes()[0] - b'0') as f32,
-    None => 1.,
-};
+/// A facet, and the smooth surface over it. A place is measured from its first corner.
+struct Sheet {
+    flat: bool,
+    start: V,
+    // From the first corner to the second and to the third.
+    sides: [Four; 2],
+    // By x, y and z: a place's share of each corner, were it over the facet.
+    over: [Four; 3],
+    // By x, y and z, and from the first corner: how far along the edge opposite
+    // each corner a place lies, from 0 to 1.
+    along: [Four; 3],
+    along_start: Four,
+    // Squared: how far each corner stands from the edge opposite, and how long that is.
+    tall: Four,
+    long: Four,
+    // The surface's normal at each corner.
+    normals: [Four; 3],
+    // How far each corner's own tangent plane carries the surface off the facet
+    // at each corner (the plane's half height there, less its corner's inset);
+    // then how sharp an edge meets there.
+    rise: [Four; 3],
+}
+
+struct Place {
+    /// From `p`'s nearest point on the flat facet to `p`.
+    offset: Four,
+    /// From that point to the bent facet's.
+    lift: Four,
+    normal: Four,
+    /// How long `normal` is; nothing for a collapsed facet, whose corners have none to bend it by.
+    length: f32,
+    /// How far `p` stands from the flat facet, and from the bent one, along `normal`.
+    height: f32,
+    distance: f32,
+}
+
+impl Sheet {
+    fn new(t: &Triangle, guide: &GuideTriangle) -> Self {
+        let whole = 1. / dot(sub(t.p[2], t.p[0]), t.inward[0]).max(f32::MIN_POSITIVE);
+        // The edge opposite each corner. A corner's share is as great as a place is far in from it.
+        let opposite = [1, 2, 0];
+        let shares = opposite.map(|i| t.inward[i].map(|n| n * whole));
+        let along = opposite.map(|i| t.edge[i].map(|e| e * t.inv_len[i]));
+        let four = |v: V, last: f32| Four::new([v[0], v[1], v[2], last]);
+        let by_axis =
+            |v: [V; 3]| std::array::from_fn(|a| Four::new([v[0][a], v[1][a], v[2][a], 0.]));
+        Self {
+            flat: guide.planar,
+            start: t.p[0],
+            sides: [Four::of(t.edge[0]), Four::of(sub(t.p[2], t.p[0]))],
+            over: by_axis(shares),
+            along: by_axis(along),
+            along_start: Four::new([dot(sub(t.p[0], t.p[1]), along[0]), 1., 0., 0.]),
+            tall: Four::of(shares.map(|n| 1. / sq(n).max(f32::MIN_POSITIVE))),
+            long: Four::of(opposite.map(|i| sq(t.edge[i]))),
+            normals: guide.bend.map(Four::of),
+            rise: std::array::from_fn(|c| four(sub(guide.rise[c], guide.inset), guide.crisp[c])),
+        }
+    }
+
+    /// The share of each corner at the point of the facet's rim nearest to a place not over it.
+    #[inline(always)]
+    fn rim(&self, d: [Four; 3], over: Four) -> Four {
+        let along = mix(&self.along, d).plus(self.along_start);
+        let held = along.held();
+        let past = along.less(held);
+        let far = over.times(over).times(self.tall);
+        let far = far.plus(past.times(past).times(self.long)).array();
+        let over = over.array();
+        // Past which edges the place lies, and of those the nearest. (Which it
+        // is follows no pattern from place to place: chosen without branches.)
+        let far = [0, 1, 2].map(|c| if over[c] < 0. { far[c] } else { f32::INFINITY });
+        let low = far[0].min(far[1]).min(far[2]);
+        let corner = usize::from(far[0] != low) << usize::from(far[1] != low);
+        let t = held.array()[corner];
+        Four::new(match corner {
+            0 => [0., 1. - t, t, 0.],
+            1 => [t, 0., 1. - t, 0.],
+            _ => [1. - t, t, 0., 0.],
+        })
+    }
+
+    #[inline(always)]
+    fn at(&self, p: V) -> Place {
+        let d = Four::of(sub(p, self.start));
+        let by = d.spread();
+        let over = mix(&self.over, by).plus(Four::new([1., 0., 0., 0.]));
+        let shares = if over.any_below() {
+            self.rim(by, over)
+        } else {
+            over
+        };
+        let by = shares.spread();
+        let [u, v] = self.sides;
+        let offset = d.less(u.times(by[1])).less(v.times(by[2]));
+        let normal = mix(&self.normals, by);
+        let rise = mix(&self.rise, by);
+        // The lift dies away towards a sharp edge, whose own line stays where it is.
+        let crisp = rise.array()[3].min(1.);
+        let lifts = shares.times(rise).times(Four::all(1. - crisp));
+        let lift = mix(&self.normals, lifts.spread());
+        let rest = offset.less(lift);
+        let along = normal.along(offset, rest, normal);
+        let length = along.array()[0].sqrt();
+        let [_, height, mut distance, _] = along.over(Four::all(length)).array();
+        if crisp > 0. {
+            // Past a sharp edge the way to the surface leaves the normal, and counts whole.
+            let square = distance * distance;
+            let aside = (sq(rest.first()) - square).max(0.);
+            distance = (square + aside * crisp * crisp).sqrt().copysign(distance);
+        }
+        Place {
+            offset,
+            lift,
+            normal,
+            length: if length > 0.5 { length } else { 0. },
+            height,
+            distance,
+        }
+    }
+}
 
 /// Turns the squared flat distances of the seeds into bent ones, before they
 /// are carried on past the band. A place that lies between a facet and the
@@ -140,39 +314,50 @@ pub(super) fn bend(
     if guides.iter().all(|guide| guide.planar) {
         return;
     }
+    let sheets: Vec<Sheet> = tris
+        .iter()
+        .zip(guides)
+        .map(|(t, guide)| Sheet::new(t, guide))
+        .collect();
+    // Nearer than this the scan and the facet may put a place on different sides.
+    let tie = 1e-4 * vol.h;
     let [nx, ny, nz] = vol.dims;
     for z in 0..nz {
         for y in 0..ny {
             let row = vol.idx(0, y, z);
+            let start = vol.world(0, y, z);
             for first in (0..nx).step_by(8) {
-                let run = first..(first + 8).min(nx);
-                if vol.guide[row + run.start..row + run.end]
-                    .iter()
-                    .all(|&id| id == 0)
-                {
+                let last = (first + 8).min(nx);
+                // Most of the grid lies past the band and has no facet.
+                let ids = &vol.guide[row + first..row + last];
+                if ids.iter().fold(0, |any, id| any | id) == 0 {
                     continue;
                 }
-                for x in run {
+                for x in first..last {
                     let i = row + x;
                     let id = vol.guide[i] as usize;
-                    if id == 0 || guides[id - 1].planar {
+                    if id == 0 || sheets[id - 1].flat {
                         continue;
                     }
-                    let p = vol.world(x, y, z);
-                    let (triangle, guide) = (&tris[id - 1], &guides[id - 1]);
-                    let to = bent(p, triangle, guide);
-                    let foot = Foot::new(p, triangle);
-                    let side = dot(foot.offset, to.normal);
+                    let p = [vol.origin[0] + x as f32 * vol.h, start[1], start[2]];
+                    let to = sheets[id - 1].at(p);
+                    if to.length == 0. {
+                        continue;
+                    }
                     vol.dist[i] = to.distance * to.distance;
-                    let lift = sub(sub(p, foot.offset), to.point);
-                    if side.abs() < 1e-4 * vol.h {
-                        if lift != [0.; 3] {
-                            let bins = bins.get_or_insert_with(|| ScanBins::new(vol, tris));
-                            winding[i] = bins.winding(vol, tris, add(p, lift, 1.)) as i16;
-                        }
-                    } else if side > 0. && to.distance <= 0. {
+                    let (side, bent) = (to.height > 0., to.distance > 0.);
+                    if (side == bent) & (to.height.abs() > tie) {
+                        continue;
+                    }
+                    if to.height.abs() <= tie {
+                        // As far from the flat surface as `p` is from the bent one.
+                        let step = (to.distance - to.height) / to.length;
+                        let at = add(p, to.normal.first(), step);
+                        let bins = bins.get_or_insert_with(|| ScanBins::new(vol, tris));
+                        winding[i] = bins.winding(vol, tris, at) as i16;
+                    } else if side {
                         winding[i] += 1;
-                    } else if side < 0. && to.distance > 0. && winding[i] > 0 {
+                    } else if winding[i] > 0 {
                         winding[i] -= 1;
                     }
                 }
