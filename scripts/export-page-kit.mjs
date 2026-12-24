@@ -31,9 +31,10 @@ const { workerFailure, outOfMemory, OUT_OF_MEMORY } = await load('worker-stop');
 const kernel = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
 /** The mesher's helper workers, as they run a job: a Cage's and a converted mesh's in the volume kernel. */
 export const helperRunner = { async run(job) { return needsVolumeCPU(job) ? executeVolumeJob(wasm, kernel, job) : executeSDFJob(wasm, job); }, cancel() {} };
-/** `objects` made anew under their own ids, as the page makes a scene again from its undo history (main.ts restoreScene):
- * a Detail that the engine refuses is put back so, and that can come while a command waits for a Cage's form. Each
- * object in the list gives way to another with its id, name, place and record; the new ones of `rows` are returned. */
+/** `objects` made anew under their own ids, as the page makes a scene again from its undo history (main.ts restoreScene).
+ * A Detail that the engine refused was put back so until 24 December, also while a command waited for a Cage's form.
+ * Each object in the list gives way to another with its id, name, place and record; the new ones of `rows` are
+ * returned. */
 export function madeAnew(objects, rows) {
   const anew = objects.map(mesh => Object.assign(mesh.clone(), { uuid: mesh.uuid })), found = rows.map(row => anew[objects.indexOf(row)]);
   anew.forEach(mesh => mesh.updateMatrixWorld());

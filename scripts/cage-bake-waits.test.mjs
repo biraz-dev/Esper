@@ -35,10 +35,11 @@ import { madeAnew } from './export-page-kit.mjs';
 // alone; the two selections compared by their length alone (one row clicked in place of another); any click counted as
 // a change, the same rows too; a panel not looking after its first wait, or after its second; a panel stopped as Escape
 // stops it, which says nothing (it went on saying that it was meshing the selection); Mesh Master left as it was.
-// The rows are compared by their ids, not as the objects they are: a Detail that the engine refused is put back from the
-// undo history while a command waits, which makes every object of the scene anew under its own id, the same rows
+// The rows are compared by their ids, not as the objects they are: a Detail that the engine refused was put back from
+// the undo history while a command waited, which made every object of the scene anew under its own id, the same rows
 // selected; the bake and the panels stopped then with "The selection changed", though nobody had clicked (the review of
-// 23 December, in the test browser; seen failing before the change, the cases `anew`).
+// 23 December, in the test browser; seen failing before the change, the cases `anew`). Since 24 December the levels
+// alone go back (main.ts putCageDetailBack); a scene made anew under its own ids is still no change of the selection.
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');

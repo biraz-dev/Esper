@@ -24,11 +24,12 @@ import { exportedOnPage, helperRunner, madeAnew } from './export-page-kit.mjs';
 // said; the selection taken once the wait is over, not at the press. And one that the second test catches: the
 // selection looked at again after the file is written too, which says "nothing written" of a file just written.
 //
-// The rows are compared by their ids, not as the objects they are: the page puts a Detail that the engine refused back
-// from its undo history, which makes every object of the scene anew under its own id, the same rows selected. Coming
+// The rows are compared by their ids, not as the objects they are: the page put a Detail that the engine refused back
+// from its undo history, which made every object of the scene anew under its own id, the same rows selected. Coming
 // while the export waited, that stopped it with "The selection changed" though nobody had clicked (the review of 23
 // December, in the test browser, a refusal stood in for the engine's: two Cages to Fine, the second's refused). Seen
-// failing before the change (the case `anew`).
+// failing before the change (the case `anew`). Since 24 December the levels alone go back, on the Cages as they stand
+// (main.ts putCageDetailBack); a scene made anew under its own ids is still no change of the selection.
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');

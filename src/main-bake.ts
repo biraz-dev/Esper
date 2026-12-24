@@ -289,9 +289,9 @@ export function createBake(deps: BakeDeps) {
   // collectExport), as the Slice and Make Panels do. The Scene list takes clicks while the scene is held, and all three
   // read the selection afresh once the wait is over: a row clicked meanwhile was baked, or opened, in place of what was
   // selected at the press, and its own Cages were never waited for. (Told by their ids, not as the objects they are: a
-  // Detail that the engine refuses is put back from the undo history while a command waits, main.ts putCageDetailBack,
-  // and that makes every object of the scene anew under its own id, the same rows selected. Nobody clicked, and the
-  // command goes on with the Cages as they went back.)
+  // scene made anew under its own ids, as the undo history makes it, has the same rows selected. A Detail that the engine
+  // refused was once put back so while a command waited, and it stopped though nobody had clicked; the levels alone go
+  // back now, main.ts putCageDetailBack.)
   const stillSelected = (picked: readonly THREE.Mesh[]) => getSelected().length === picked.length && getSelected().every((mesh, i) => mesh.uuid === picked[i].uuid);
   function bakeSubject(hiding = true): BakeSubject {
     const selected = [...getSelected()], cutting = sdfAssemblies(objects.filter(isSDF), objects);
