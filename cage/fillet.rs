@@ -26,26 +26,15 @@ fn ease(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
-/// The distance and the smooth normal of `p` from the bent facet (see bent.rs), from the flat
-/// triangle's nearest point, once `foot` has found it.
-pub(super) fn bent_at(p: V, w: V, foot: V, triangle: &Triangle, guide: &GuideTriangle) -> (f32, V) {
+/// The distance of `p` from the smooth surface (bent.rs) over one place of a flat facet, and that
+/// surface's normal there: carried on beyond the facet as it runs at that place.
+fn bent_at(p: V, foot: V, triangle: &Triangle, guide: &GuideTriangle) -> (f32, V) {
     if guide.planar {
         return (dot(sub(p, triangle.p[0]), triangle.n), triangle.n);
     }
-    let point = lifted(w, foot, triangle, guide);
-    let normal = norm((0..3).fold([0.; 3], |sum, i| add(sum, guide.normals[i], w[i])));
-    (dot(sub(p, point), normal), normal)
+    let there = bent::bent(foot, triangle, guide);
+    (dot(sub(p, there.point), there.normal), there.normal)
 }
-/// The place on the bent facet that a place of the flat one goes to.
-pub(super) fn lifted(w: V, foot: V, triangle: &Triangle, guide: &GuideTriangle) -> V {
-    let mut lift = [0.; 3];
-    for ((&corner, &normal), &weight) in triangle.p.iter().zip(&guide.normals).zip(&w) {
-        let above = dot(sub(corner, foot), normal);
-        lift = add(lift, normal, 0.5 * weight * above);
-    }
-    add(foot, lift, 1.)
-}
-
 /// The nearest point of the flat triangle to `p`, and the weights of its corners there.
 pub(super) fn foot(p: V, triangle: &Triangle, guide: &GuideTriangle) -> (V, V) {
     let mut best = f32::MAX;
@@ -663,7 +652,7 @@ impl Sheet {
         } else {
             foot(p, t, guide)
         };
-        let (distance, smooth) = bent_at(p, weights, foot, t, guide);
+        let (distance, smooth) = bent_at(p, foot, t, guide);
         let away = sub(p, foot);
         let flat = sq(away).sqrt();
         // Beyond a sheet's end, or round a sharp edge of its own, the way to it is not along its
