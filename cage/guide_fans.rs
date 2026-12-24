@@ -27,6 +27,8 @@ struct Facet {
     fans: [usize; 3],
     normal: V,
     angles: V,
+    // How far the smooth surface stands from the facet on average (bent.rs).
+    swell: f32,
 }
 impl Facet {
     fn update(row: &Row, guide: &mut GuideTriangle, fans: [usize; 3]) -> Self {
@@ -50,9 +52,16 @@ impl Facet {
             fans,
             normal,
             angles,
+            swell: 0.,
         }
     }
 }
+
+// An edge that turns by less than 30 degrees is part of a smooth surface, one
+// that turns by more than 40 is sharp. The tightest curls of a smooth cage turn
+// by some 22 at an edge, and by 43 in a few places.
+const SMOOTH_TURN: f32 = 0.866_025_4;
+const SHARP_TURN: f32 = 0.766_044_4;
 
 // A settled field releases the triangle and fan workspaces. Retain just a
 // compiled material layout and its exact corner identities for the first drag.
@@ -122,7 +131,91 @@ impl GuideFans {
             result.guides[i].component = root(&mut parents, result.guides[i].component);
             result.smooth(i);
         }
+        for fan in 0..result.corners.len() {
+            result.round(fan);
+        }
+        for (i, row) in rows.iter().enumerate() {
+            result.swell(i, row);
+        }
+        for fan in 0..result.corners.len() {
+            result.inset(fan);
+        }
         result
+    }
+    // The smooth surface's normal at a corner: one to all the facets that
+    // follow each other round it across smooth edges. (smooth() gathers a
+    // facet's own neighbours, by their turn from it, so that at a tight curl
+    // facets of one fan disagree, and bent by that they would part.)
+    fn round(&mut self, fan: usize) {
+        let corners = &self.corners[fan];
+        let facet = |c: usize| &self.facets[c / 3];
+        let gather = |n: V, c: usize| add(n, facet(c).normal, facet(c).angles[c % 3]);
+        let axis = norm(corners.iter().fold([0.; 3], |n, &c| gather(n, c)));
+        // All within 15 degrees of the middle: no two can turn by 30.
+        let level = |c: usize| {
+            let n = facet(c).normal;
+            n == [0.; 3] || dot(n, axis) > 0.966
+        };
+        if corners.iter().all(|&c| level(c)) {
+            for &c in corners {
+                self.guides[c / 3].bend[c % 3] = axis;
+                self.guides[c / 3].crisp[c % 3] = 0.;
+            }
+            return;
+        }
+        // Facets that share a spoke, a second corner, are neighbours round the
+        // fan. A collapsed facet has no normal, and its neighbours share its spoke.
+        let mut spokes: Vec<(usize, usize)> = corners
+            .iter()
+            .enumerate()
+            .filter(|(_, &c)| facet(c).normal != [0.; 3])
+            .flat_map(|(at, &c)| [1, 2].map(|k| (facet(c).fans[(c + k) % 3], at)))
+            .collect();
+        spokes.sort_unstable();
+        let mut pieces: Vec<usize> = (0..corners.len()).collect();
+        let mut crisp = 0f32;
+        for pair in spokes.windows(2) {
+            let [(spoke, a), (other, b)] = [pair[0], pair[1]];
+            if spoke != other || a == b {
+                continue;
+            }
+            let turn = dot(facet(corners[a]).normal, facet(corners[b]).normal);
+            let t = ((SMOOTH_TURN - turn) / (SMOOTH_TURN - SHARP_TURN)).clamp(0., 1.);
+            crisp = crisp.max(t * t * (3. - 2. * t));
+            if turn > SHARP_TURN {
+                let (a, b) = (root(&mut pieces, a), root(&mut pieces, b));
+                pieces[a.max(b)] = a.min(b);
+            }
+        }
+        let mut normals = vec![[0.; 3]; corners.len()];
+        for (at, &c) in corners.iter().enumerate() {
+            let piece = root(&mut pieces, at);
+            normals[piece] = gather(normals[piece], c);
+        }
+        for (at, &c) in corners.iter().enumerate() {
+            let guide = &mut self.guides[c / 3];
+            guide.bend[c % 3] = norm(normals[root(&mut pieces, at)]);
+            guide.crisp[c % 3] = crisp;
+        }
+    }
+    // How far the bent facet stands from the flat one, on average over it.
+    fn swell(&mut self, i: usize, row: &Row) {
+        let guide = &self.guides[i];
+        let rise = |a: usize, b: usize| {
+            dot(
+                add(position(row, a), position(row, b), -1.),
+                add(guide.bend[a], guide.bend[b], -1.),
+            )
+        };
+        self.facets[i].swell = (rise(0, 1) + rise(1, 2) + rise(2, 0)) / 24.;
+    }
+    fn inset(&mut self, fan: usize) {
+        let corners = &self.corners[fan];
+        let sum: f32 = corners.iter().map(|c| self.facets[c / 3].swell).sum();
+        let inset = sum / corners.len() as f32;
+        for &c in corners {
+            self.guides[c / 3].inset[c % 3] = inset;
+        }
     }
     fn homogeneous_quads(rows: &[Row]) -> bool {
         let (quads, rest) = rows.as_chunks::<2>();
@@ -288,10 +381,22 @@ impl GuideFans {
             for &corner in &self.corners[fan] {
                 dirty[corner / 3] = true;
             }
+            self.round(fan);
         }
-        for (i, smooth) in dirty.into_iter().enumerate() {
-            if smooth {
+        // A facet's swell follows all three of its corners' normals, and a
+        // corner's inset the swell of every facet round it.
+        for (i, row) in rows.iter().enumerate() {
+            if dirty[i] {
                 self.smooth(i);
+                self.swell(i, row);
+                for fan in self.facets[i].fans {
+                    touched[fan] = true;
+                }
+            }
+        }
+        for (fan, touched) in touched.into_iter().enumerate() {
+            if touched {
+                self.inset(fan);
             }
         }
         true

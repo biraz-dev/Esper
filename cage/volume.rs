@@ -4,6 +4,8 @@ use super::{add, dot, FAR, V};
 
 #[path = "adaptive_resolution.rs"]
 mod adaptive_resolution;
+#[path = "bent.rs"]
+pub(crate) mod bent;
 
 #[derive(Default)]
 pub(super) struct Refinement {
@@ -71,7 +73,7 @@ fn turn_parts(l: [f32; 2], r: [f32; 2], p: [f32; 2]) -> [f64; 6] {
     parts
 }
 #[derive(Clone, Copy)]
-struct Triangle {
+pub(crate) struct Triangle {
     p: [V; 3],
     edge: [V; 3],
     inv_len: [f32; 3],
@@ -1770,6 +1772,7 @@ pub fn build(
             .is_some();
         patch.merge(&mut vol, shared, &mut scratch_nodes);
     }
+    bent::bend(&mut vol, &mut events, &tris, guides, &mut bins);
     vol.extend();
     let inverted = sign_distances(&mut vol.dist, &events);
     detail.resolve(&mut vol, &tris, &mut bins);
