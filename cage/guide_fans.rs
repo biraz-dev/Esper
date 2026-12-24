@@ -15,6 +15,10 @@ fn position(row: &Row, corner: usize) -> V {
 fn key(p: V) -> Key {
     p.map(|x| if x == 0. { 0 } else { x.to_bits() })
 }
+fn marked(flags: &[bool]) -> Vec<usize> {
+    let marked = flags.iter().enumerate().filter(|(_, &flag)| flag);
+    marked.map(|(i, _)| i).collect()
+}
 fn root(parents: &mut [usize], mut id: usize) -> usize {
     while parents[id] != id {
         parents[id] = parents[parents[id]];
@@ -455,35 +459,27 @@ impl GuideFans {
         // How sharp an edge is follows the facets beyond it, a facet's swell all
         // three of its corners' normals, and a corner's inset the swell of every
         // facet round it: each reaches one facet further than the last.
-        for i in 0..rows.len() {
-            if dirty[i] {
-                self.smooth(i);
-                self.lean(i);
-                for fan in self.facets[i].fans {
-                    touched[fan] = true;
-                }
+        for i in marked(&dirty) {
+            self.smooth(i);
+            self.lean(i);
+            for fan in self.facets[i].fans {
+                touched[fan] = true;
             }
         }
-        for fan in 0..touched.len() {
-            if touched[fan] {
-                self.round(fan);
-                for &corner in &self.corners[fan] {
-                    dirty[corner / 3] = true;
-                }
+        for fan in marked(&touched) {
+            self.round(fan);
+            for &corner in &self.corners[fan] {
+                dirty[corner / 3] = true;
             }
         }
-        for (i, row) in rows.iter().enumerate() {
-            if dirty[i] {
-                self.swell(i, row);
-                for fan in self.facets[i].fans {
-                    touched[fan] = true;
-                }
+        for i in marked(&dirty) {
+            self.swell(i, &rows[i]);
+            for fan in self.facets[i].fans {
+                touched[fan] = true;
             }
         }
-        for (fan, touched) in touched.into_iter().enumerate() {
-            if touched {
-                self.inset(fan);
-            }
+        for fan in marked(&touched) {
+            self.inset(fan);
         }
         true
     }

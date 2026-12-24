@@ -6,7 +6,9 @@
 use super::{add, dot, sq, sub, ScanBins, Triangle, Volume, V};
 use crate::GuideTriangle;
 
+// For the joins: a grid's own nodes are bent by bend() below.
 #[cfg_attr(test, derive(Debug))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Bent {
     /// From the bent facet, more than nothing on the side it faces.
     pub distance: f32,
@@ -20,6 +22,7 @@ pub(crate) struct Bent {
 /// the normals of its corners (`guide`). A flat facet, whose corners' normals
 /// are its own, keeps its own distance to the bit. One with no area has none on
 /// either side of it: its distance is the way to its line, never less than 0.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn bent(p: V, triangle: &Triangle, guide: &GuideTriangle) -> Bent {
     let sheet = Sheet::new(triangle, guide);
     let at = sheet.at(p);
@@ -211,6 +214,7 @@ struct Sheet {
     rise: [Four; 3],
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 struct Place {
     /// From `p`'s nearest point on the flat facet to `p`.
     offset: Four,
@@ -741,13 +745,14 @@ mod tests {
         let bits = |vol: Volume| vol.dist.iter().map(|d| d.to_bits()).collect::<Vec<_>>();
         let drawn = |ks: Vec<f32>| {
             // A thread of its own has no seeds kept from before.
-            let last = move || {
-                let grids = ks
-                    .iter()
-                    .map(|&k| grid(&pose(k), FieldPass::ExactEdit, false));
-                bits(grids.last().unwrap())
+            let every = move || {
+                let mut last = Vec::new();
+                for k in ks {
+                    last = bits(grid(&pose(k), FieldPass::ExactEdit, false));
+                }
+                last
             };
-            std::thread::spawn(last).join().unwrap()
+            std::thread::spawn(every).join().unwrap()
         };
         let first = drawn(vec![0.1]);
         assert!(drawn(vec![0., 0.05, 0.1]) == first);
