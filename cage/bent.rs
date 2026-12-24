@@ -3,18 +3,19 @@
 //! every one of them as a tile. The nearest point stays the flat triangle's, but the distance is
 //! read to the surface that bends through the corners along their normals (Phong tessellation at
 //! a half, which is exact for a parabola).
-use super::{add, dot, sq, sub, Triangle, Volume, V};
-use crate::{norm, GuideTriangle};
+use super::fillet::{bent_at, foot, lifted};
+use super::{dot, sq, sub, Triangle, Volume, V};
+use crate::GuideTriangle;
 
 /// How a point stands to a triangle's smooth surface.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Bent {
     /// The distance along `normal`: more than nothing outside, less inside.
     pub distance: f32,
     /// The smooth surface's normal at `point`, of length one.
     pub normal: V,
     /// The place on the smooth surface that answers to the flat triangle's nearest point.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub point: V,
 }
 
@@ -22,61 +23,17 @@ pub(crate) struct Bent {
 /// are `guide`'s. Where the three normals are the facet's own, it is the flat distance, to the bit.
 pub(crate) fn bent(p: V, triangle: &Triangle, guide: &GuideTriangle) -> Bent {
     let (weights, foot) = foot(p, triangle, guide);
-    bent_at(p, weights, foot, triangle, guide)
-}
-
-/// The same from the flat triangle's nearest point, once `foot` has found it.
-pub(super) fn bent_at(p: V, w: V, foot: V, triangle: &Triangle, guide: &GuideTriangle) -> Bent {
-    if guide.planar {
-        return Bent {
-            distance: dot(sub(p, triangle.p[0]), triangle.n),
-            normal: triangle.n,
-            point: foot,
-        };
-    }
-    let mut lift = [0.; 3];
-    let mut sum = [0.; 3];
-    for ((&corner, &normal), &weight) in triangle.p.iter().zip(&guide.normals).zip(&w) {
-        let above = dot(sub(corner, foot), normal);
-        lift = add(lift, normal, 0.5 * weight * above);
-        sum = add(sum, normal, weight);
-    }
-    let normal = norm(sum);
-    let point = add(foot, lift, 1.);
+    let (distance, normal) = bent_at(p, weights, foot, triangle, guide);
+    let point = if guide.planar {
+        foot
+    } else {
+        lifted(weights, foot, triangle, guide)
+    };
     Bent {
-        distance: dot(sub(p, point), normal),
+        distance,
         normal,
         point,
     }
-}
-
-/// The nearest point of the flat triangle to `p`, and the weights of its corners there.
-pub(super) fn foot(p: V, triangle: &Triangle, guide: &GuideTriangle) -> (V, V) {
-    let mut best = f32::MAX;
-    let mut found = ([0.; 3], [0.; 3]);
-    for i in 0..3 {
-        let d = sub(p, triangle.p[i]);
-        if dot(d, triangle.inward[i]) >= 0. {
-            continue;
-        }
-        let t = (dot(triangle.edge[i], d) * triangle.inv_len[i]).clamp(0., 1.);
-        let away = add(d, triangle.edge[i], -t);
-        let far = sq(away);
-        if far < best {
-            best = far;
-            let mut weights = [0.; 3];
-            weights[i] = 1. - t;
-            weights[(i + 1) % 3] = t;
-            found = (weights, sub(p, away));
-        }
-    }
-    if best < f32::MAX {
-        return found;
-    }
-    let d = sub(p, guide.origin);
-    let (u, v) = (dot(d, guide.du), dot(d, guide.dv));
-    let height = dot(sub(p, triangle.p[0]), triangle.n);
-    ([1. - u - v, u, v], add(p, triangle.n, -height))
 }
 
 /// Reads the plain form's distances, near the skin that is seen, to its smooth surface.
@@ -105,15 +62,15 @@ pub(super) fn smooth(
             continue;
         }
         let (weights, foot) = foot(p, t, guide);
-        let smooth = bent_at(p, weights, foot, t, guide);
+        let (distance, normal) = bent_at(p, weights, foot, t, guide);
         // Round a sharp edge the way to the surface is not along its normal, and there the flat
         // distance is the true one.
         let away = sub(p, foot);
         let flat = sq(away).sqrt().max(f32::MIN_POSITIVE);
-        let keep = ((dot(away, smooth.normal).abs() / flat - 0.5) / 0.4).clamp(0., 1.);
+        let keep = ((dot(away, normal).abs() / flat - 0.5) / 0.4).clamp(0., 1.);
         let d = vol.dist[i];
-        if (smooth.distance - d).abs() < 0.8 * vol.h {
-            vol.dist[i] = d + keep * keep * (3. - 2. * keep) * (smooth.distance - d);
+        if (distance - d).abs() < 0.8 * vol.h {
+            vol.dist[i] = d + keep * keep * (3. - 2. * keep) * (distance - d);
         }
     }
 }
@@ -121,6 +78,7 @@ pub(super) fn smooth(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::add;
 
     // A triangle with its corners on a ball of radius 1, about a tenth of a unit across, and the
     // same with its own normal at every corner.

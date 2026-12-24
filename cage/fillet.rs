@@ -25,6 +25,55 @@ fn ease(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+/// The distance and the smooth normal of `p` from the bent facet (see bent.rs), from the flat
+/// triangle's nearest point, once `foot` has found it.
+pub(super) fn bent_at(p: V, w: V, foot: V, triangle: &Triangle, guide: &GuideTriangle) -> (f32, V) {
+    if guide.planar {
+        return (dot(sub(p, triangle.p[0]), triangle.n), triangle.n);
+    }
+    let point = lifted(w, foot, triangle, guide);
+    let normal = norm((0..3).fold([0.; 3], |sum, i| add(sum, guide.normals[i], w[i])));
+    (dot(sub(p, point), normal), normal)
+}
+/// The place on the bent facet that a place of the flat one goes to.
+pub(super) fn lifted(w: V, foot: V, triangle: &Triangle, guide: &GuideTriangle) -> V {
+    let mut lift = [0.; 3];
+    for ((&corner, &normal), &weight) in triangle.p.iter().zip(&guide.normals).zip(&w) {
+        let above = dot(sub(corner, foot), normal);
+        lift = add(lift, normal, 0.5 * weight * above);
+    }
+    add(foot, lift, 1.)
+}
+
+/// The nearest point of the flat triangle to `p`, and the weights of its corners there.
+pub(super) fn foot(p: V, triangle: &Triangle, guide: &GuideTriangle) -> (V, V) {
+    let mut best = f32::MAX;
+    let mut found = ([0.; 3], [0.; 3]);
+    for i in 0..3 {
+        let d = sub(p, triangle.p[i]);
+        if dot(d, triangle.inward[i]) >= 0. {
+            continue;
+        }
+        let t = (dot(triangle.edge[i], d) * triangle.inv_len[i]).clamp(0., 1.);
+        let away = add(d, triangle.edge[i], -t);
+        let far = sq(away);
+        if far < best {
+            best = far;
+            let mut weights = [0.; 3];
+            weights[i] = 1. - t;
+            weights[(i + 1) % 3] = t;
+            found = (weights, sub(p, away));
+        }
+    }
+    if best < f32::MAX {
+        return found;
+    }
+    let d = sub(p, guide.origin);
+    let (u, v) = (dot(d, guide.du), dot(d, guide.dv));
+    let height = dot(sub(p, triangle.p[0]), triangle.n);
+    ([1. - u - v, u, v], add(p, triangle.n, -height))
+}
+
 /// One crossing of two triangles.
 pub(super) struct Crease {
     ends: [V; 2],
@@ -386,7 +435,7 @@ impl<'a> Skin<'a> {
     /// and its place.
     fn part(&self, t: usize, p: V, wanted: impl Fn(i32) -> bool) -> Option<(V, V)> {
         let (tri, guide) = (&self.tris[t], &self.guides[t]);
-        let whole = bent::foot(p, tri, guide);
+        let whole = foot(p, tri, guide);
         if wanted(self.level(t, whole.1)) {
             return Some(whole);
         }
@@ -403,7 +452,7 @@ impl<'a> Skin<'a> {
                 }
             }
         }
-        found.map(|at| (bent::foot(at, tri, guide).0, at))
+        found.map(|at| (foot(at, tri, guide).0, at))
     }
 }
 
@@ -611,27 +660,27 @@ impl Sheet {
         let (weights, foot) = if self.torn[index as usize] {
             skin.part(tri as usize, p, |level| self.wanted(level))?
         } else {
-            bent::foot(p, t, guide)
+            foot(p, t, guide)
         };
-        let smooth = bent::bent_at(p, weights, foot, t, guide);
+        let (distance, smooth) = bent_at(p, weights, foot, t, guide);
         let away = sub(p, foot);
         let flat = sq(away).sqrt();
         // Beyond a sheet's end, or round a sharp edge of its own, the way to it is not along its
         // normal: there its plain distance is the fair one, and the way itself the normal.
-        let along_normal = dot(away, smooth.normal).abs() / flat.max(f32::MIN_POSITIVE);
+        let along_normal = dot(away, smooth).abs() / flat.max(f32::MIN_POSITIVE);
         let keep = ease((along_normal - 0.5) / 0.4).max(ease(1.5 - flat / (0.5 * skin.h)));
         let normal = if keep < 1. {
             let way = away.map(|v| v / flat.max(f32::MIN_POSITIVE));
             norm(std::array::from_fn(|a| {
-                keep * smooth.normal[a] + (1. - keep) * way[a]
+                keep * smooth[a] + (1. - keep) * way[a]
             }))
         } else {
-            smooth.normal
+            smooth
         };
         Some(Stand {
-            distance: keep * smooth.distance + (1. - keep) * flat,
+            distance: keep * distance + (1. - keep) * flat,
             normal,
-            behind: ease(-keep * smooth.distance / (0.4 * skin.h) - 0.75),
+            behind: ease(-keep * distance / (0.4 * skin.h) - 0.75),
             along: dot(weights, self.along[index as usize]),
             tri,
             hint: index,
@@ -898,7 +947,7 @@ impl Curve {
                 let along = |far: &[f32], t: u32| {
                     let (tri, guide) = (&skin.tris[t as usize], &skin.guides[t as usize]);
                     let corners = guide.corners.map(|c| far[c as usize].min(2. * most));
-                    dot(bent::foot(at, tri, guide).0, corners)
+                    dot(foot(at, tri, guide).0, corners)
                 };
                 along(&far[0], second.0).min(along(&far[1], first.0))
             })

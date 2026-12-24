@@ -131,8 +131,10 @@ fn rough(surface: &CageSurface, heights: impl Iterator<Item = f32>) -> f32 {
     worst / h
 }
 
-// Two bars that cross squarely, then one of them with a waist beside the crossing, where the
-// nearest place on it jumps from one node to the next.
+// Two bars that cross squarely, then one of them with a waist at the crossing. The engine's first
+// join, made pair of cells by pair of cells, reads 0.186 of a step off a smooth curve here and
+// this one 0.061. Seen failing too on a fillet as wide as the two sheets' normals at each node
+// say, not the hollow's own (0.087), and on sheets that end 0.7 of a blend from the curve (0.397).
 #[test]
 fn a_fillet_is_smooth_across_cells_and_triangles_and_where_a_sheet_bends_inwards() {
     let square = Form::default()
@@ -152,13 +154,15 @@ fn a_fillet_is_smooth_across_cells_and_triangles_and_where_a_sheet_bends_inwards
         let worst = rough(&surface, (-4..=4).map(|i| 0.045 * i as f32));
         println!("{name}: {worst:.3} of a step off a smooth curve");
         assert!(
-            worst < 0.1,
+            worst < 0.075,
             "{name}: {worst:.3} of a step off a smooth curve"
         );
     }
 }
 
-// One bar let down into another in steps of 0.005, a sixth of a step of the grid.
+// One bar let down into another in steps of 0.005, a sixth of a step of the grid: beside what the
+// plain form itself does, the joined one moves by 0.39 of a step at most. Seen failing on a fillet
+// that has its whole width as soon as the bars touch (2.47 steps).
 #[test]
 fn a_fillet_grows_from_nothing_as_two_parts_meet_and_only_adds_clay() {
     let mut before: Option<Vec<[f32; 2]>> = None;
@@ -310,7 +314,8 @@ fn several_sheets_at_one_place_round_the_same_in_any_order() {
 }
 
 // Two bars that cross inside a solid turned inside out: there the clay is only what lies in both,
-// so the edges where they cross stand out, and stay sharp.
+// so the edges where they cross stand out, and stay sharp. Seen failing on a join that fills
+// every crossing, whatever lies about it.
 #[test]
 fn a_lip_stays_sharp() {
     let mut form = Form::default()
