@@ -110,7 +110,7 @@ test('the Inspector\'s Detail list waits for a Cage\'s form, then shows its leve
     const [one, two] = [cage('Cage 1'), cage('Cage 2')], at = scene([one, two]), list = page.element('#cage-detail'), hint = page.element('#cage-detail-hint');
     at.selected = [one, two];
     cageShown(one); cageShown(two); at.panel.sync();
-    assert.deepEqual([list.disabled, hint.textContent], [true, 'Waits for the Cage\'s form'], 'free while the forms are coming');
+    assert.deepEqual([list.disabled, hint.textContent], [true, 'Waits for the Cages\' forms'], 'free while the forms are coming');
     waiting.shift()(); await settled();
     cageShown(one); cageShown(two); at.panel.sync();
     assert.deepEqual([list.disabled, list.value, hint.textContent], [false, 'balanced', 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold']);
@@ -218,6 +218,90 @@ test('a level chosen in the Inspector that could not be made is put back as if n
     state.history.undo();
     assert.equal(cageDetailOf(state.objects[0]).id, 'extra-fine', 'the put back no step of its own');
   } finally { page.restore(); }
+});
+
+// The put back's words speak of every Cage the level was taken back for. A choice made for several Cages is one step,
+// and while it is the last step it is taken back whole as soon as one of them cannot be made: every Cage it was chosen
+// for goes back to the level it had. Before, the words spoke of one ("The Cage stays at Balanced." with two chosen,
+// the fifth round's verifier), and were kept for that one alone, so they went when it was no longer selected though the
+// other still was. Now they say "The Cages stay at Balanced.", or "The Cages stay at the levels they had." where those
+// differ, and are kept for all of them. One Cage put back by itself (the choice no longer the last step, the others'
+// level made) is still "The Cage".
+//
+// Seen failing before the change: "The Cage stays at Balanced." said of the first alone, in both cases with several.
+test('a level that cannot be made, chosen for several Cages, is said of every Cage it was taken back for: "The Cages stay at …"', async () => {
+  const page = standInPage();
+  try {
+    const why = 'This cell would fold over', wrong = [], expect = (what, got, wanted) => { if (JSON.stringify(got) !== JSON.stringify(wanted)) wrong.push(`${what}: ${JSON.stringify(got)}`); };
+    // (The words as their function gives them, for one Cage, for several at one level, and at several.)
+    expect('one', cageDetailPutBackSaid('extra-fine', 'fine', `${why}.`), `Extra fine could not be made: ${why}. The Cage stays at Fine.`);
+    expect('one, in a list', cageDetailPutBackSaid('extra-fine', ['balanced'], why), `Extra fine could not be made: ${why}. The Cage stays at Balanced.`);
+    expect('two at one level', cageDetailPutBackSaid('extra-fine', ['fine', 'fine'], why), `Extra fine could not be made: ${why}. The Cages stay at Fine.`);
+    expect('three at two levels', cageDetailPutBackSaid('extra-fine', ['balanced', 'fine', 'balanced'], why), `Extra fine could not be made: ${why}. The Cages stay at the levels they had.`);
+    // Three Cages of three forms in the scene; `refused(model)`: whether Extra fine cannot be made for that one.
+    const inScene = async (refused, body) => {
+      clearCageGrids();
+      const said = [];
+      let state;
+      setCageGridMaker({ build: (model, pixel, ask) => { if (ask?.factor === 2 && refused(model)) throw new Error(`${why}.`); return built({ factor: ask?.factor ?? 1 }); } },
+        undefined, put => putBackOf(state, said)(put));
+      state = scene([cage('Cage 1', 'box'), cage('Cage 2', 'handle'), cage('Cage 3', 'curl')]);
+      const list = page.element('#cage-detail');
+      const now = () => state.objects, look = async () => { for (const mesh of now()) cageShown(mesh); await settled(); for (const mesh of now()) cageShown(mesh); await settled(); state.panel.sync(); };
+      const choose = (cages, level) => { state.selected = cages; state.panel.sync(); list.value = level; list.onchange(); };
+      await cagesSettled(now()); await look();
+      await body({ state, said, now, look, choose, ids: () => now().map(mesh => mesh.uuid), levels: () => now().map(mesh => cageDetailOf(mesh).id) });
+    };
+    // Extra fine chosen for the first two, at Balanced both, and it cannot be made: the step is taken back, and the
+    // words speak of both, not of the third, which was not chosen.
+    await inScene(() => true, async at => {
+      at.choose(at.now().slice(0, 2), 'extra-fine');
+      assert.deepEqual(at.levels(), ['extra-fine', 'extra-fine', 'balanced']);
+      await at.look();
+      expect('two chosen at Balanced', [at.levels(), at.said], [['balanced', 'balanced', 'balanced'],
+        [[at.ids().slice(0, 2), `Extra fine could not be made: ${why}. The Cages stay at Balanced.`]]]);
+      expect('no step left', [at.state.history.canUndo, at.state.history.canRedo], [false, false]);
+    });
+    // The second at Fine first: each goes back to its own level, and the words say so.
+    await inScene(() => true, async at => {
+      at.choose([at.now()[1]], 'fine'); await at.look();
+      at.choose(at.now().slice(0, 2), 'extra-fine');
+      await at.look();
+      expect('two chosen, at Balanced and at Fine', [at.levels(), at.said], [['balanced', 'fine', 'balanced'],
+        [[at.ids().slice(0, 2), `Extra fine could not be made: ${why}. The Cages stay at the levels they had.`]]]);
+    });
+    // Extra fine can be made for the second, and another edit is made before the first's refusal comes: the first is
+    // put back by itself, an edit of its own, and the words speak of it alone.
+    await inScene(model => model.verts.length === cageForm('box').verts.length, async at => {
+      at.choose(at.now().slice(0, 2), 'extra-fine');
+      at.state.history.begin(); at.now()[2].position.x = 5; at.state.history.commit();
+      await at.look();
+      expect('one of two put back by itself', [at.levels(), at.said], [['balanced', 'extra-fine', 'balanced'],
+        [[at.ids().slice(0, 1), `Extra fine could not be made: ${why}. The Cage stays at Balanced.`]]]);
+    });
+    assert.equal(wrong.length, 0, wrong.join('\n'));
+  } finally { page.restore(); }
+});
+
+// The hint under a Detail list that waits says whose forms it waits for by how many of the Cages selected still wait:
+// "Waits for the Cage's form" for one, "Waits for the Cages' forms" for more. Before, it spoke of one Cage's form
+// however many waited (the same fault as the put back's words with several chosen).
+//
+// Seen failing before the change: the singular with two and with three waiting.
+test('a waiting Detail list says whether it waits for one Cage\'s form or for several Cages\' forms', async () => {
+  clearCageGrids();
+  const waiting = [];
+  setCageGridMaker({ build: (model, pixel, ask) => new Promise(resolve => waiting.push(() => resolve(built({ factor: ask?.factor ?? 1 })))) });
+  const [one, two, three] = [cage('Cage 1', 'box'), cage('Cage 2', 'handle'), cage('Cage 3', 'curl')], all = [one, two, three];
+  const hint = cages => { for (const mesh of all) cageShown(mesh); const shown = cageDetailShown(cages, all); return shown.waits ? shown.hint : 'no wait'; };
+  const ONE = 'Waits for the Cage\'s form', SEVERAL = 'Waits for the Cages\' forms';
+  assert.deepEqual([hint([one]), hint([one, two]), hint(all)], [ONE, SEVERAL, SEVERAL]);
+  // The first one's form made: of the first two selected one waits; of all three, two.
+  waiting.shift()(); await settled();
+  assert.deepEqual([hint([one]), hint([one, two]), hint(all)], ['no wait', ONE, SEVERAL]);
+  waiting.shift()(); await settled();
+  assert.deepEqual([hint([one, two]), hint(all)], ['no wait', ONE]);
+  setCageGridMaker(undefined); clearCageGrids();
 });
 
 // Words said under Detail (a level refused, or one put back) speak of the Cages as they were then: they stay while one

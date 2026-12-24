@@ -40,7 +40,8 @@ function hiddenHint(unseen: readonly Mesh[], selected: number): string {
 
 /**
  * What the Inspector shows of the Detail of `cages`, those selected: the level they have ('mixed' where they differ);
- * whether the list waits (one whose own settled grid has not come); the hint (the grid's step in the scene, a span where
+ * whether the list waits (one whose own settled grid has not come: the hint then says that it waits for the Cage's
+ * form, or for the Cages' forms where several wait); the hint otherwise (the grid's step in the scene, a span where
  * several differ, and the Shell walls that hold at the step it exports at, and where its own branches meet, if thicker:
  * cageDetailHint and cageMeetingWall; from the grids made, or a word that the hidden ones take no part until shown,
  * hiddenHint); and a
@@ -52,7 +53,9 @@ export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[]
   const hidden = cages.map(mesh => eyeClosed(mesh, objects as Mesh[])), grids = cages.map((mesh, i) => settledGrid(mesh, hidden[i]));
   const levels = new Set(cages.map(mesh => cageDetailOf(mesh).id)), failures = cages.map(mesh => cageFailure(mesh));
   const value = levels.size === 1 ? [...levels][0] : 'mixed';
-  if (!cages.length || cages.some((_, i) => !grids[i] && failures[i] === undefined && !hidden[i])) return { value, waits: true, hint: 'Waits for the Cage\'s form' };
+  // (The list waits while a Cage selected still waits for its form: the hint says so, of one or of several.)
+  const waiting = cages.filter((_, i) => !grids[i] && failures[i] === undefined && !hidden[i]).length;
+  if (!cages.length || waiting) return { value, waits: true, hint: waiting > 1 ? 'Waits for the Cages\' forms' : 'Waits for the Cage\'s form' };
   const made = cages.flatMap((mesh, i) => grids[i] ? [{ mesh, built: grids[i]! }] : []);
   let hint = '';
   if (made.length) {

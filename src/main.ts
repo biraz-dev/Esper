@@ -583,19 +583,23 @@ async function main() {
   // taken back if the form comes after all, once no Cage is in that trouble.
   // A level chosen in the Inspector whose grid could not be made is put back (cage-volumes.ts): taken back as if never
   // chosen where the choice is still the last step, otherwise as an edit of its own (or within one under way); and said
-  // under Detail. A helper grown too large is replaced while no Cage is at Extra fine, and let go with none in its place
-  // where no Cage is left (cage-requests.ts; asked again as the scene's objects change: updateObjectCount).
+  // under Detail, of every Cage it was taken back for (a choice made for several is one step, taken back whole: each
+  // of them is found by its level, another now than before). A helper grown too large is replaced while no Cage is at
+  // Extra fine, and let go with none in its place where no Cage is left (cage-requests.ts; asked again as the scene's
+  // objects change: updateObjectCount).
   const putCageDetailBack: CageDetailPutBack = ({ mesh, from, to, why, token }) => {
     const live = objects.find(object => object.uuid === mesh.uuid);
     if (!live || !isCage(live) || cageDetailOf(live).id !== to || !history) return;
+    const before = new Map(objects.filter(object => isCage(object)).map(object => [object.uuid, cageDetailOf(object).id] as const));
     if (!(typeof token === 'number' && !history.editing && history.mark() === token + 1 && history.rollback(token))) {
       const open = history.editing;
       if (!open) history.begin();
       setCageDetail(live, from);
       if (!open) commitEdit();
     }
+    const back = objects.filter(object => isCage(object) && before.has(object.uuid) && cageDetailOf(object).id !== before.get(object.uuid));
     syncActions(); modifiers.update(); invalidate();
-    objectOptions?.sayCageDetail([mesh.uuid], cageDetailPutBackSaid(to, from, why));
+    objectOptions?.sayCageDetail(back.length ? back.map(object => object.uuid) : [mesh.uuid], cageDetailPutBackSaid(to, back.length ? back.map(object => cageDetailOf(object).id) : from, why));
   };
   window.addEventListener('online', () => cagesOnline());
   const finest = CAGE_DETAIL_LEVELS[CAGE_DETAIL_LEVELS.length - 1].id;

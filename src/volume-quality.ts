@@ -167,9 +167,13 @@ export function cageExportFactor(lower: readonly number[], upper: readonly numbe
   return MESHER_RUNGS.find(rung => meshedCells(lower, upper, step * rung) <= MAX_SAMPLED_CELLS) ?? MESHER_RUNGS[MESHER_RUNGS.length - 1];
 }
 
-/** What is said under Detail where the level `to`, chosen for a Cage, could not be made (`why`) and it stays at `from`. */
-export function cageDetailPutBackSaid(to: string, from: string, why: string): string {
-  return `${cageDetailLevel(to).label} could not be made: ${why.replace(/\.$/, '')}. The Cage stays at ${cageDetailLevel(from).label}.`;
+/** What is said under Detail where the level `to`, chosen in the Inspector, could not be made (`why`) and was put back:
+ * `from`, the level the Cage stays at; or, where the choice was taken back for several Cages together, the level each
+ * of them stays at ('The Cages stay at Balanced', or 'at the levels they had' where those differ). */
+export function cageDetailPutBackSaid(to: string, from: string | readonly string[], why: string): string {
+  const levels = typeof from === 'string' ? [from] : from, labels = [...new Set(levels.map(level => cageDetailLevel(level).label))];
+  const stays = levels.length < 2 ? `The Cage stays at ${labels[0]}` : labels.length === 1 ? `The Cages stay at ${labels[0]}` : 'The Cages stay at the levels they had';
+  return `${cageDetailLevel(to).label} could not be made: ${why.replace(/\.$/, '')}. ${stays}.`;
 }
 
 /** How many export steps the thinnest Shell wall that holds on a Cage spans (the hint's, rounded up to a tenth of a
