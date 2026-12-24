@@ -1520,17 +1520,17 @@ pub fn build(
     } else {
         crate::junction::Curves::new(seams, bindings).each(bindings, blend)
     };
-    let creases = match &mut bins {
+    let skins = match &mut bins {
         Some(bins) if blend > 0. || widths.iter().any(|&w| w > 0.) => {
             let width = |i: usize| widths.get(i).copied().unwrap_or(blend);
-            fillet::creases(&vol, &tris, seams, width, bins)
+            fillet::Skins::new(&vol, &tris, guides, seams, width, bins)
         }
-        _ => Vec::new(),
+        _ => fillet::Skins::default(),
     };
     detail.resolve(&mut vol, &tris, &mut bins);
     let refinement = detail.into_report(h);
     preserve_slits(&mut vol, &tris, seams, guides, ext, bins, &refinement);
-    fillet::lay(&mut vol, &tris, guides, &events, inverted, creases);
+    fillet::lay(&mut vol, &tris, guides, &events, &skins);
     let folded = if inverted { events } else { Vec::new() };
     (vol, folded, refinement)
 }

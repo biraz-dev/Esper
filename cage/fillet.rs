@@ -25,21 +25,6 @@ fn ease(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
-/// What a crossing of two sheets is, from the winding outside both.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Kind {
-    /// Nothing outside both: air between two parts of the clay.
-    Hollow,
-    /// Clay only inside both: the sharp edge where the surface was turned inside out.
-    Lip,
-    /// Clay all round: a third part covers the crossing.
-    Covered,
-    /// Air all round.
-    Bare,
-    /// The winding could not be read: other sheets lie too close.
-    Unsure,
-}
-
 /// One crossing of two triangles.
 pub(super) struct Crease {
     ends: [V; 2],
@@ -47,7 +32,10 @@ pub(super) struct Crease {
     /// Away from both sheets.
     out: V,
     width: f32,
-    kind: Kind,
+    /// The winding outside both sheets, where it could be read; inside one of them it is one
+    /// more, inside both two more. Nothing: a hollow, air between two parts of the clay. One less:
+    /// a sharp lip, clay only inside both. More: a third part covers the crossing.
+    outside: Option<i32>,
 }
 impl Crease {
     fn middle(&self) -> V {
@@ -55,53 +43,162 @@ impl Crease {
     }
 }
 
-/// The crossings of the surface with itself, each judged by the winding about it, in the order of
-/// their triangles, whatever the cells are called.
-pub(super) fn creases(
-    vol: &Volume,
-    tris: &[Triangle],
-    seams: &Seams,
-    width: impl Fn(usize) -> f32,
-    bins: &mut ScanBins,
-) -> Vec<Crease> {
-    let mut found: Vec<_> = seams
-        .values()
-        .flatten()
-        .enumerate()
-        .map(|(i, seam)| Crease {
-            ends: seam.ends,
-            tris: seam.triangles,
-            out: seam.inward.map(|v| -v),
-            width: width(i),
-            kind: Kind::Unsure,
-        })
-        .collect();
-    found.sort_by_key(|c| c.tris);
-    found.dedup_by_key(|c| c.tris);
-    for crease in &mut found {
-        crease.kind = judge(vol, tris, bins, crease);
-    }
-    found
+/// The surface as the join needs it: its crossings with itself, in the order of their triangles
+/// (whatever the cells are called), and the level of every triangle no crossing touches: the
+/// winding just outside it. At nothing it is seen; above, it is buried in clay; below, it is
+/// turned inside out and lies in the air.
+#[derive(Default)]
+pub(super) struct Skins {
+    creases: Vec<Crease>,
+    links: Vec<(u32, u32)>,
+    levels: Vec<i32>,
+    around: Around,
 }
-
-fn judge(vol: &Volume, tris: &[Triangle], bins: &mut ScanBins, crease: &Crease) -> Kind {
-    if !crease.out.iter().all(|v| v.is_finite()) {
-        return Kind::Unsure;
-    }
-    let at = crease.middle();
-    for step in [0.1, 0.03, 0.3, 0.01] {
-        let mut side = |t: f32| bins.winding(vol, tris, add(at, crease.out, t * vol.h));
-        let (outside, inside) = (side(step), side(-step));
-        if inside - outside == 2 {
-            return match outside {
-                0 => Kind::Hollow,
-                -1 => Kind::Lip,
-                1.. => Kind::Covered,
-                _ => Kind::Bare,
-            };
+impl Skins {
+    pub fn new(
+        vol: &Volume,
+        tris: &[Triangle],
+        guides: &[GuideTriangle],
+        seams: &Seams,
+        width: impl Fn(usize) -> f32,
+        bins: &mut ScanBins,
+    ) -> Self {
+        if guides.len() != tris.len() {
+            return Self::default();
+        }
+        let mut creases: Vec<_> = seams
+            .values()
+            .flatten()
+            .enumerate()
+            .map(|(i, seam)| Crease {
+                ends: seam.ends,
+                tris: seam.triangles,
+                out: seam.inward.map(|v| -v),
+                width: width(i),
+                outside: None,
+            })
+            .collect();
+        creases.sort_by_key(|c| c.tris);
+        creases.dedup_by_key(|c| c.tris);
+        for crease in &mut creases {
+            crease.outside = outside(vol, tris, bins, crease);
+        }
+        let links = links(&creases);
+        // What a crossing cannot say of itself, its neighbours along the curve say.
+        for _ in 0..8 {
+            let mut told = Vec::new();
+            for &(i, j) in &links {
+                for (i, j) in [(i as usize, j as usize), (j as usize, i as usize)] {
+                    if creases[i].outside.is_none() && creases[j].outside.is_some() {
+                        told.push((i, creases[j].outside));
+                    }
+                }
+            }
+            if told.is_empty() {
+                break;
+            }
+            for (i, outside) in told {
+                creases[i].outside = outside;
+            }
+        }
+        if !creases.iter().any(|c| c.outside == Some(0) && c.width > 0.) {
+            return Self::default();
+        }
+        let around = Around::new(guides);
+        let levels = levels(vol, tris, guides, &creases, &around, bins);
+        Self {
+            creases,
+            links,
+            levels,
+            around,
         }
     }
-    Kind::Unsure
+}
+
+/// The winding outside both sheets of a crossing: read a little way off to either side, where the
+/// two readings differ by the two sheets between them and nothing else.
+fn outside(
+    vol: &Volume,
+    tris: &[Triangle],
+    bins: &mut ScanBins,
+    crease: &Crease,
+) -> Option<i32> {
+    let at = crease.middle();
+    if !crease.out.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    [0.1, 0.03, 0.3, 0.01].into_iter().find_map(|step| {
+        let mut side = |t: f32| bins.winding(vol, tris, add(at, crease.out, t * vol.h));
+        let (outside, inside) = (side(step), side(-step));
+        (inside - outside == 2).then_some(outside)
+    })
+}
+
+const CROSSED: i32 = i32::MIN;
+const UNKNOWN: i32 = i32::MIN + 1;
+
+/// The level of every triangle that no crossing touches. Those joined at their corners share
+/// one, so a few of each such patch are read; where they do not agree (a crossing inside one cell,
+/// which nobody looks for), every one is.
+fn levels(
+    vol: &Volume,
+    tris: &[Triangle],
+    guides: &[GuideTriangle],
+    creases: &[Crease],
+    around: &Around,
+    bins: &mut ScanBins,
+) -> Vec<i32> {
+    let mut levels = vec![UNKNOWN; tris.len()];
+    for t in creases.iter().flat_map(|c| c.tris) {
+        levels[t as usize] = CROSSED;
+    }
+    let mut read = |t: usize| {
+        let tri = &tris[t];
+        let at: V = std::array::from_fn(|a| (tri.p[0][a] + tri.p[1][a] + tri.p[2][a]) / 3.);
+        [0.05, 0.01, 0.2].into_iter().find_map(|step| {
+            let mut side = |t: f32| bins.winding(vol, tris, add(at, tri.n, t * vol.h));
+            let (outside, inside) = (side(step), side(-step));
+            (inside - outside == 1).then_some(outside)
+        })
+    };
+    let mut patch = Vec::new();
+    let mut done = vec![false; tris.len()];
+    for first in 0..tris.len() {
+        if done[first] || levels[first] == CROSSED {
+            continue;
+        }
+        patch.clear();
+        patch.push(first);
+        done[first] = true;
+        let mut next = 0;
+        while next < patch.len() {
+            for corner in guides[patch[next]].corners {
+                for &slot in around.at(corner) {
+                    let t = slot as usize / 3;
+                    if !done[t] && levels[t] != CROSSED {
+                        done[t] = true;
+                        patch.push(t);
+                    }
+                }
+            }
+            next += 1;
+        }
+        let count = patch.len();
+        let told: Vec<_> = [0, count / 4, count / 2, 3 * count / 4, count - 1]
+            .into_iter()
+            .filter_map(|k| read(patch[k]))
+            .collect();
+        if !told.is_empty() && told.iter().all(|&level| level == told[0]) {
+            for &t in &patch {
+                levels[t] = told[0];
+            }
+        } else {
+            for &t in &patch {
+                levels[t] = read(t).unwrap_or(UNKNOWN);
+            }
+        }
+    }
+    levels
 }
 
 /// Pairs of crossings that meet end to end.
@@ -170,6 +267,7 @@ impl Sides {
 }
 
 /// The triangles round each corner of the surface.
+#[derive(Default)]
 struct Around {
     start: Vec<u32>,
     slots: Vec<u32>,
@@ -198,28 +296,141 @@ impl Around {
     }
 }
 
-/// What the pass reads: the triangles, their smooth normals and which of them are inside out.
+/// A crossing as one of its two triangles sees it.
+struct Cut {
+    ends: [V; 2],
+    other: u32,
+    outside: i32,
+}
+
+/// What the pass reads: the triangles, their smooth normals and their levels.
 struct Skin<'a> {
     tris: &'a [Triangle],
     guides: &'a [GuideTriangle],
-    around: Around,
-    hidden: Vec<bool>,
+    around: &'a Around,
+    levels: &'a [i32],
+    /// The crossings of each crossed triangle, one after another; `start` says where each
+    /// triangle's begin.
+    cuts: Vec<Cut>,
+    start: Vec<u32>,
     h: f32,
 }
+impl<'a> Skin<'a> {
+    fn new(tris: &'a [Triangle], guides: &'a [GuideTriangle], skins: &'a Skins, h: f32) -> Self {
+        let mut rows = Vec::new();
+        for c in &skins.creases {
+            let Some(outside) = c.outside else {
+                continue;
+            };
+            for (t, other) in [(c.tris[0], c.tris[1]), (c.tris[1], c.tris[0])] {
+                rows.push((
+                    t,
+                    Cut {
+                        ends: c.ends,
+                        other,
+                        outside,
+                    },
+                ));
+            }
+        }
+        rows.sort_by_key(|(t, cut)| (*t, cut.other));
+        let mut start = vec![0; tris.len() + 1];
+        for (t, _) in &rows {
+            start[*t as usize + 1] += 1;
+        }
+        for t in 0..tris.len() {
+            start[t + 1] += start[t];
+        }
+        Self {
+            tris,
+            guides,
+            around: &skins.around,
+            levels: &skins.levels,
+            cuts: rows.into_iter().map(|(_, cut)| cut).collect(),
+            start,
+            h,
+        }
+    }
+    fn cuts(&self, t: usize) -> &[Cut] {
+        &self.cuts[self.start[t] as usize..self.start[t + 1] as usize]
+    }
+    /// The level of a triangle at one of its places: across the nearest of its crossings it
+    /// changes by one, up on the inner side of the other sheet.
+    fn level(&self, t: usize, at: V) -> i32 {
+        if self.levels[t] != CROSSED {
+            return self.levels[t];
+        }
+        let mut best = (f32::MAX, 0., UNKNOWN);
+        for cut in self.cuts(t) {
+            let far = from_segment(at, cut.ends).0;
+            let other = &self.tris[cut.other as usize];
+            let height = dot(sub(at, other.p[0]), other.n);
+            // (At a bend of the curve two crossings are as near: the one it stands clearer of
+            // tells its side.)
+            let close = 1e-4 * self.h;
+            if far < best.0 - close || (far < best.0 + close && height.abs() > best.1) {
+                let inside = i32::from(height < 0.);
+                best = (far.min(best.0), height.abs(), cut.outside + inside);
+            }
+        }
+        best.2
+    }
+    /// Whether any part of a triangle has a level that is wanted, and whether every part has.
+    fn has(&self, t: usize, wanted: impl Fn(i32) -> bool) -> (bool, bool) {
+        if self.levels[t] != CROSSED {
+            let all = wanted(self.levels[t]);
+            return (all, all);
+        }
+        let mut levels = self.cuts(t).iter().flat_map(|c| [c.outside, c.outside + 1]);
+        (
+            levels.clone().any(&wanted),
+            levels.clone().next().is_some() && levels.all(&wanted),
+        )
+    }
+    /// The nearest point to `p` of the parts of a triangle that are wanted: its corners' weights
+    /// and its place.
+    fn part(&self, t: usize, p: V, wanted: impl Fn(i32) -> bool) -> Option<(V, V)> {
+        let (tri, guide) = (&self.tris[t], &self.guides[t]);
+        let whole = bent::foot(p, tri, guide);
+        if wanted(self.level(t, whole.1)) {
+            return Some(whole);
+        }
+        // Its own nearest point is not wanted: the nearest that is lies on one of the crossings
+        // where the wanted part ends.
+        let mut best = f32::MAX;
+        let mut found = None;
+        for cut in self.cuts(t) {
+            if wanted(cut.outside) || wanted(cut.outside + 1) {
+                let (far, u) = from_segment(p, cut.ends);
+                if far < best {
+                    best = far;
+                    found = Some(add(cut.ends[0], sub(cut.ends[1], cut.ends[0]), u));
+                }
+            }
+        }
+        found.map(|at| (bent::foot(at, tri, guide).0, at))
+    }
+}
 
-/// One side of a hollow: the surface within reach of its curve, and how far along it each
-/// triangle's corners lie from the curve.
+/// Part of the surface, laid out for finding its nearest place: one side of a hollow (the
+/// surface within reach of its curve, and how far along it each triangle's corners lie from the
+/// curve), or all that is seen.
 struct Sheet {
     ids: Vec<u32>,
+    /// Which of the triangles have parts that do not belong.
+    torn: Vec<bool>,
     along: Vec<V>,
     blocks: Vec<[V; 2]>,
     groups: Vec<[V; 2]>,
+    seen_only: bool,
 }
 /// How a node stands to one sheet.
 #[derive(Clone, Copy)]
 struct Stand {
     distance: f32,
     normal: V,
+    /// Whether the place lies behind the sheet, by more than its bend.
+    behind: f32,
     along: f32,
     tri: u32,
     hint: u32,
@@ -276,7 +487,7 @@ impl Sheet {
             }
             for &slot in skin.around.at(corner) {
                 let (t, c) = (slot as usize / 3, slot as usize % 3);
-                if skin.hidden[t] {
+                if !skin.has(t, |level| level >= 0).0 {
                     continue;
                 }
                 let tri = &skin.tris[t];
@@ -290,7 +501,7 @@ impl Sheet {
             .iter()
             .flat_map(|&c| skin.around.at(c))
             .map(|slot| slot / 3)
-            .filter(|&t| !skin.hidden[t as usize])
+            .filter(|&t| skin.has(t as usize, |level| level >= 0).0)
             .collect();
         ids.sort_unstable();
         ids.dedup();
@@ -305,6 +516,20 @@ impl Sheet {
         for corner in reached {
             far[corner as usize] = f32::MAX;
         }
+        Self::new(skin, ids, along, false)
+    }
+    /// All of the surface that is seen: air outside it, clay inside.
+    fn seen(skin: &Skin) -> Self {
+        let ids: Vec<u32> = (0..skin.tris.len() as u32)
+            .filter(|&t| skin.has(t as usize, |level| level == 0).0)
+            .collect();
+        let along = vec![[0.; 3]; ids.len()];
+        Self::new(skin, ids, along, true)
+    }
+    fn wanted(&self, level: i32) -> bool {
+        level == 0 || level > 0 && !self.seen_only
+    }
+    fn new(skin: &Skin, ids: Vec<u32>, along: Vec<V>, seen_only: bool) -> Self {
         let blocks: Vec<_> = ids
             .chunks(8)
             .map(|run| box_of(run.iter().map(|&t| skin.tris[t as usize].extent())))
@@ -313,16 +538,32 @@ impl Sheet {
             .chunks(8)
             .map(|run| box_of(run.iter().copied()))
             .collect();
-        Self {
+        let mut sheet = Self {
+            torn: Vec::new(),
             ids,
             along,
             blocks,
             groups,
-        }
+            seen_only,
+        };
+        sheet.torn = sheet
+            .ids
+            .iter()
+            .map(|&t| !skin.has(t as usize, |level| sheet.wanted(level)).1)
+            .collect();
+        sheet
     }
     /// The sheet's nearest triangle (the lowest of several as near), begun from a likely one.
     fn nearest(&self, skin: &Skin, p: V, hint: u32) -> u32 {
-        let reach = |k: usize| skin.tris[self.ids[k] as usize].distance2(p);
+        let reach = |k: usize| {
+            let t = self.ids[k] as usize;
+            if self.torn[k] {
+                let part = skin.part(t, p, |level| self.wanted(level));
+                part.map_or(f32::MAX, |(_, foot)| sq(sub(p, foot)))
+            } else {
+                skin.tris[t].distance2(p)
+            }
+        };
         let (mut index, mut best) = if (hint as usize) < self.ids.len() {
             (hint as usize, reach(hint as usize))
         } else {
@@ -346,12 +587,15 @@ impl Sheet {
         }
         index as u32
     }
-    /// `air`: whether the place is outside the clay, where no sheet's inside can be.
-    fn stand(&self, skin: &Skin, p: V, hint: u32, air: bool) -> Option<Stand> {
+    fn stand(&self, skin: &Skin, p: V, hint: u32) -> Option<Stand> {
         let index = self.nearest(skin, p, hint);
         let tri = *self.ids.get(index as usize)?;
         let (t, guide) = (&skin.tris[tri as usize], &skin.guides[tri as usize]);
-        let (weights, foot) = bent::foot(p, t, guide);
+        let (weights, foot) = if self.torn[index as usize] {
+            skin.part(tri as usize, p, |level| self.wanted(level))?
+        } else {
+            bent::foot(p, t, guide)
+        };
         let smooth = bent::bent_at(p, weights, foot, t, guide);
         let away = sub(p, foot);
         let flat = sq(away).sqrt();
@@ -359,11 +603,6 @@ impl Sheet {
         // normal: there its plain distance is the fair one, and the way itself the normal.
         let along_normal = dot(away, smooth.normal).abs() / flat.max(f32::MIN_POSITIVE);
         let keep = ease((along_normal - 0.5) / 0.4).max(ease(1.5 - flat / (0.5 * skin.h)));
-        let mut distance = keep * smooth.distance + (1. - keep) * flat;
-        if air && distance < 0. {
-            // In the air behind a sheet: its side cannot be told, so only its distance counts.
-            distance += ease(-distance / (0.4 * skin.h) - 1.) * (flat - distance);
-        }
         let normal = if keep < 1. {
             let way = away.map(|v| v / flat.max(f32::MIN_POSITIVE));
             norm(std::array::from_fn(|a| {
@@ -373,8 +612,9 @@ impl Sheet {
             smooth.normal
         };
         Some(Stand {
-            distance,
+            distance: keep * smooth.distance + (1. - keep) * flat,
             normal,
+            behind: ease(-keep * smooth.distance / (0.4 * skin.h) - 0.75),
             along: dot(weights, self.along[index as usize]),
             tri,
             hint: index,
@@ -382,48 +622,11 @@ impl Sheet {
     }
 }
 
-/// Which triangles are inside out, wholly or in part: outside them the winding is below nothing.
-/// Between a node and the nearest triangle to it lies no other, so the node's own winding is the
-/// winding on its side of that triangle.
-fn hidden(
-    vol: &Volume,
-    tris: &[Triangle],
-    events: &[i16],
-    inverted: bool,
-    creases: &[Crease],
-) -> Vec<bool> {
-    let mut hidden = vec![false; tris.len()];
-    for crease in creases {
-        if matches!(crease.kind, Kind::Lip | Kind::Bare) {
-            for t in crease.tris {
-                hidden[t as usize] = true;
-            }
-        }
-    }
-    if !inverted {
-        return hidden;
-    }
-    let [nx, ny, _] = vol.dims;
-    for (i, (&guide, &winding)) in vol.guide.iter().zip(events).enumerate() {
-        let id = (guide & 0x00ff_ffff) as usize;
-        if id == 0 || winding > 0 || hidden[id - 1] {
-            continue;
-        }
-        let t = &tris[id - 1];
-        let p = vol.world(i % nx, i / nx % ny, i / (nx * ny));
-        let height = dot(sub(p, t.p[0]), t.n);
-        // (Only straight above or below the triangle is its side plain.)
-        if height.abs() >= 0.9 * t.distance2(p).sqrt() && (height < 0. || winding < 0) {
-            hidden[id - 1] = true;
-        }
-    }
-    hidden
-}
-
 /// One hollow curve: its crossings, how wide the fillet may be at the two ends of each, and its
 /// two sheets.
 struct Curve {
     ends: Vec<[V; 2]>,
+    outs: Vec<V>,
     widths: Vec<[f32; 2]>,
     even: bool,
     blend: f32,
@@ -504,45 +707,21 @@ pub(super) fn lay(
     vol: &mut Volume,
     tris: &[Triangle],
     guides: &[GuideTriangle],
-    events: &[i16],
-    inverted: bool,
-    mut creases: Vec<Crease>,
+    winding: &[i16],
+    skins: &Skins,
 ) {
-    if guides.len() != tris.len() || !creases.iter().any(|c| c.kind == Kind::Hollow) {
+    if skins.creases.is_empty() {
         return;
     }
-    let links = links(&creases);
-    // What a crossing cannot say of itself, its neighbours along the curve say.
-    for _ in 0..8 {
-        let mut told = Vec::new();
-        for &(i, j) in &links {
-            for (i, j) in [(i as usize, j as usize), (j as usize, i as usize)] {
-                if creases[i].kind == Kind::Unsure && creases[j].kind != Kind::Unsure {
-                    told.push((i, creases[j].kind));
-                }
-            }
-        }
-        if told.is_empty() {
-            break;
-        }
-        for (i, kind) in told {
-            creases[i].kind = kind;
-        }
-    }
-    let skin = Skin {
-        tris,
-        guides,
-        around: Around::new(guides),
-        hidden: hidden(vol, tris, events, inverted, &creases),
-        h: vol.h,
-    };
-    let mut touches = Vec::new();
-    let mut seen = vec![0u64; vol.dist.len().div_ceil(64)];
+    let skin = Skin::new(tris, guides, skins, vol.h);
+    let seen = Sheet::seen(&skin);
+    let mut marks = vec![0u64; vol.dist.len().div_ceil(64)];
     let mut far = vec![f32::MAX; skin.around.start.len()];
-    for curve in curves(&skin, &creases, &links, &mut far) {
-        flood(vol, &skin, &curve, &mut seen, &mut touches);
+    let mut touches = Vec::new();
+    for curve in curves(&skin, &skins.creases, &skins.links, &mut far) {
+        flood(vol, &skin, &curve, &mut marks, &mut touches);
     }
-    settle(vol, touches);
+    settle(vol, &skin, &seen, winding, touches);
 }
 
 fn curves(
@@ -561,7 +740,7 @@ fn curves(
     };
     let hollow = |i: u32| {
         let c = &creases[i as usize];
-        c.kind == Kind::Hollow && c.width > 0.
+        c.outside == Some(0) && c.width > 0.
     };
     let mut sides = Sides {
         parent: (0..creases.len() as u32).collect(),
@@ -596,11 +775,8 @@ fn curves(
     }
     let lips: Vec<_> = creases
         .iter()
-        .filter(|c| c.kind == Kind::Lip)
-        .map(|c| {
-            let edges = c.tris.iter().flat_map(|&t| skin.tris[t as usize].edge);
-            (c.ends, edges.map(sq).fold(0., f32::max).sqrt())
-        })
+        .filter(|c| c.outside == Some(-1))
+        .map(|c| c.ends)
         .collect();
     groups
         .into_values()
@@ -614,7 +790,7 @@ impl Curve {
         creases: &[Crease],
         pieces: &[(u32, bool)],
         joints: &[(u32, u32)],
-        lips: &[([V; 2], f32)],
+        lips: &[[V; 2]],
         far: &mut [f32],
     ) -> Option<Self> {
         let h = skin.h;
@@ -675,8 +851,8 @@ impl Curve {
                     *w = w.min(0.5 * dot(weights, sheet.along[k]));
                 }
             }
-            for &(ends, edge) in lips {
-                *w = w.min((0.7 * (from_segment(at, ends).0 - edge)).max(0.));
+            for &ends in lips {
+                *w = w.min(0.7 * from_segment(at, ends).0);
             }
         }
         if widths.iter().all(|&w| w < 0.02 * h) {
@@ -693,8 +869,10 @@ impl Curve {
             at_ends(pieces, &ends, &widths, joints)
         };
         let roofs = roofs(skin, &sheets);
+        let outs = pieces.iter().map(|&(i, _)| creases[i as usize].out).collect();
         Some(Self {
             ends,
+            outs,
             widths,
             even,
             blend,
@@ -738,7 +916,7 @@ fn lap(skin: &Skin, sheets: &[Sheet; 2], at: V, out: V, blend: f32) -> f32 {
         let p = add(at, out, -step * blend);
         let mut depth = f32::MAX;
         for (sheet, hint) in sheets.iter().zip(&mut hints) {
-            if let Some(stand) = sheet.stand(skin, p, *hint, false) {
+            if let Some(stand) = sheet.stand(skin, p, *hint) {
                 *hint = stand.hint;
                 depth = depth.min(-stand.distance);
             }
@@ -769,88 +947,138 @@ fn roofs(skin: &Skin, sheets: &[Sheet; 2]) -> Vec<(V, V)> {
     planes
 }
 
-/// Works out one hollow's fillet at every node about it, spreading from the curve.
-fn flood(vol: &Volume, skin: &Skin, curve: &Curve, seen: &mut [u64], touches: &mut Vec<Touch>) {
+/// Works out one hollow's fillet at every node about it: through the air from the curve as far as
+/// the fillet reaches, and the clay close under that.
+fn flood(vol: &Volume, skin: &Skin, curve: &Curve, marks: &mut [u64], touches: &mut Vec<Touch>) {
     let h = vol.h;
     let [nx, ny, nz] = vol.dims;
     let mut queue: Vec<(u32, [u32; 2])> = Vec::new();
-    let mut visit = |queue: &mut Vec<_>, node: usize, hints: [u32; 2]| {
+    let mut clay: Vec<(u32, [u32; 2])> = Vec::new();
+    let mut visit = |queue: &mut Vec<_>, clay: &mut Vec<_>, node: usize, hints: [u32; 2]| {
         let (word, bit) = (node / 64, 1u64 << (node % 64));
-        if seen[word] & bit == 0 {
-            seen[word] |= bit;
-            queue.push((node as u32, hints));
+        if marks[word] & bit == 0 {
+            marks[word] |= bit;
+            let list = if vol.dist[node] >= 0. { queue } else { clay };
+            list.push((node as u32, hints));
         }
     };
-    for &ends in &curve.ends {
-        let around = box_of(ends.iter().map(|&p| [p, p]));
-        let [lo, hi] = vol.region(around, 1.8 * h);
-        for z in lo[2]..=hi[2] {
-            for y in lo[1]..=hi[1] {
-                for x in lo[0]..=hi[0] {
-                    if from_segment(vol.world(x, y, z), ends).0 <= 1.8 * h {
-                        visit(&mut queue, vol.idx(x, y, z), [NONE; 2]);
-                    }
+    // From the curve, the way out between the two sheets: air, but in a narrow wedge there may
+    // be no node in it until some way on.
+    for (&ends, &out) in curve.ends.iter().zip(&curve.outs) {
+        let length = sq(sub(ends[1], ends[0])).sqrt();
+        for part in 0..(length / h).ceil().max(1.) as usize {
+            let t = (part as f32 + 0.5) * h / length.max(h);
+            let from = add(ends[0], sub(ends[1], ends[0]), t.min(1.));
+            for step in 0..(curve.blend / h).ceil().max(2.) as usize {
+                let at = add(from, out, step as f32 * h);
+                let [lo, hi] = vol.region([at, at], 0.);
+                let mut open = false;
+                for corner in 0..8 {
+                    let pick = |a: usize| if corner >> a & 1 == 0 { lo[a] } else { hi[a] };
+                    let node = vol.idx(pick(0), pick(1), pick(2));
+                    open |= vol.dist[node] >= 0.;
+                    visit(&mut queue, &mut clay, node, [NONE; 2]);
+                }
+                if open && step > 0 {
+                    break;
                 }
             }
         }
     }
+    let mut all = Vec::new();
     let mut next = 0;
-    while next < queue.len() {
-        let (node, hints) = queue[next];
-        next += 1;
-        let i = node as usize;
-        let at = [i % nx, i / nx % ny, i / (nx * ny)];
-        let p = vol.world(at[0], at[1], at[2]);
-        let plain = vol.dist[i];
-        let stand = |s: usize| curve.sheets[s].stand(skin, p, hints[s], plain >= 0.);
-        let (Some(a), Some(b)) = (stand(0), stand(1)) else {
-            continue;
-        };
-        if a.tri == b.tri {
-            continue;
-        }
-        let fade = [a, b]
-            .iter()
-            .map(|s| ease((curve.most - s.along) / (FADE * curve.blend)))
-            .product::<f32>();
-        if fade <= 0. {
-            continue;
-        }
-        let width = fade * curve.width(p) * ease(1. - dot(a.normal, b.normal));
-        let joined = rounded(&[a.distance, b.distance], |_, _| width);
-        let bent = width > (a.distance - b.distance).abs();
-        if bent || joined < plain - 0.01 * h {
-            let above = curve.roofs.iter().map(|&(q, n)| dot(n, sub(p, q)));
-            touches.push(Touch {
-                node,
-                width,
-                fade,
-                floor: above.fold(-FAR, f32::max),
-                stands: [a, b],
-            });
-            if joined < BAND * h && plain > -2. * h {
-                let hints = [a.hint, b.hint];
+    // The air first; then three nodes deep into the clay under what was changed.
+    for layer in 0..4 {
+        let mut under = Vec::new();
+        while next < queue.len() {
+            let (node, hints) = queue[next];
+            next += 1;
+            let i = node as usize;
+            let at = [i % nx, i / nx % ny, i / (nx * ny)];
+            let p = vol.world(at[0], at[1], at[2]);
+            let Some(touch) = curve.touch(vol, skin, node, p, hints) else {
+                continue;
+            };
+            let hints = touch.stands.map(|s| s.hint);
+            let least = touch.stands[0].distance.min(touch.stands[1].distance);
+            let reaches = touch.width > (touch.stands[0].distance - touch.stands[1].distance).abs();
+            if layer > 0 || reaches {
+                touches.push(touch);
+            }
+            if (layer == 0 && reaches && least < BAND * h + 0.25 * curve.blend)
+                || (1..3).contains(&layer)
+            {
                 for (axis, stride) in [1, nx, nx * ny].into_iter().enumerate() {
-                    if at[axis] > 0 {
-                        visit(&mut queue, i - stride, hints);
-                    }
-                    if at[axis] + 1 < [nx, ny, nz][axis] {
-                        visit(&mut queue, i + stride, hints);
+                    let down = (at[axis] > 0).then(|| i - stride);
+                    let up = (at[axis] + 1 < [nx, ny, nz][axis]).then(|| i + stride);
+                    for j in [down, up].into_iter().flatten() {
+                        if layer == 0 || vol.dist[j] < 0. {
+                            visit(&mut queue, &mut under, j, hints);
+                        }
                     }
                 }
             }
         }
+        all.append(&mut queue);
+        next = 0;
+        queue.append(&mut clay);
+        queue.append(&mut under);
     }
-    for (node, _) in queue {
-        seen[node as usize / 64] = 0;
+    all.append(&mut queue);
+    for (node, _) in all {
+        marks[node as usize / 64] = 0;
+    }
+}
+impl Curve {
+    fn touch(
+        &self,
+        vol: &Volume,
+        skin: &Skin,
+        node: u32,
+        p: V,
+        hints: [u32; 2],
+    ) -> Option<Touch> {
+        let a = self.sheets[0].stand(skin, p, hints[0])?;
+        let b = self.sheets[1].stand(skin, p, hints[1])?;
+        if a.tri == b.tri {
+            return None;
+        }
+        let mut fade = [a, b]
+            .iter()
+            .map(|s| ease((self.most - s.along) / (FADE * self.blend)))
+            .product::<f32>();
+        if vol.dist[node as usize] >= 0. {
+            // In the air behind a sheet: another part of the form lies between, and the hollow
+            // is on its far side.
+            fade *= (1. - a.behind) * (1. - b.behind);
+        }
+        if fade <= 0. {
+            return None;
+        }
+        let above = self.roofs.iter().map(|&(q, n)| dot(n, sub(p, q)));
+        Some(Touch {
+            node,
+            width: fade * self.width(p) * ease(1. - dot(a.normal, b.normal)),
+            fade,
+            floor: above.fold(-FAR, f32::max),
+            stands: [a, b],
+        })
     }
 }
 
 /// Puts the fillets into the grid. Where several hollows meet, their sheets are taken together.
-fn settle(vol: &mut Volume, mut touches: Vec<Touch>) {
+fn settle(
+    vol: &mut Volume,
+    skin: &Skin,
+    seen: &Sheet,
+    winding: &[i16],
+    mut touches: Vec<Touch>,
+) {
     let h = vol.h;
+    let [nx, ny, _] = vol.dims;
     touches.sort_by_key(|t| t.node);
     let mut changed = Vec::new();
+    let mut hint = NONE;
     for here in touches.chunk_by(|a, b| a.node == b.node) {
         let i = here[0].node as usize;
         let plain = vol.dist[i];
@@ -880,19 +1108,39 @@ fn settle(vol: &mut Volume, mut touches: Vec<Touch>) {
                 .map(|p| p.1)
                 .fold(0., f32::max)
         };
+        let nearer = *sheets
+            .iter()
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))
+            .unwrap();
+        let fillet = nearer.distance - rounded(&distances, width);
+        // The form's own distance here. In the clay the grid's may be that of a skin buried in it:
+        // there it is the distance to the nearest skin that is seen.
+        let p = vol.world(i % nx, i / nx % ny, i / (nx * ny));
+        let own = if plain >= 0. {
+            plain
+        } else {
+            let id = (vol.guide[i] & 0x00ff_ffff) as usize;
+            let t = id.checked_sub(1).map(|t| &skin.tris[t]);
+            if winding[i] == 1 && t.is_some_and(|t| dot(sub(p, t.p[0]), t.n) < 0.) {
+                plain
+            } else if let Some(stand) = seen.stand(skin, p, hint) {
+                hint = stand.hint;
+                plain.min(-stand.distance.abs())
+            } else {
+                plain
+            }
+        };
+        // Two sheets can say how the hollow between them is filled, but never that the clay
+        // reaches further than it does.
         let floor = here.iter().map(|t| t.floor).fold(FAR, f32::min);
         let fade = here.iter().map(|t| t.fade).fold(0., f32::max);
-        let joined = rounded(&distances, width).max(floor);
+        let joined = (nearer.distance.max(own) - fillet).max(floor);
         if joined < plain {
             let new = plain + fade * (joined - plain);
             vol.dist[i] = new;
             changed.push(i);
             // The nearer sheet is what is seen here, not a skin buried under it; and the more the
             // fillet changed the distance, the more the shading follows the field itself.
-            let nearer = sheets
-                .iter()
-                .min_by(|a, b| a.distance.total_cmp(&b.distance))
-                .unwrap();
             let altered = (((plain - new) * (4. / h)).min(1.) * 255.) as u32;
             vol.guide[i] = (nearer.tri + 1) | (altered << 24);
         }
