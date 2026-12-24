@@ -756,3 +756,32 @@ test('the Cages\' grids kept on the page that no Cage shows come to 256 MiB at m
   await cagesSettled([a]);
   assert.equal(asked, 6, 'kept past 256 MiB');
 });
+
+test('the trouble line is said of a Cage left in the scene that shares the form a deleted one asked for, and never where no Cage is in that trouble', async () => {
+  const { cageDetailChanged, startCageDrag, endCageDrag, cageTroubled } = await load('cage-volumes');
+  const { setCageDetail } = await load('cage-record');
+  const { CAGE_CODE_UNREACHED, cageTroubleSaid } = await load('cage-fetch');
+  const said = cageTroubleSaid(CAGE_CODE_UNREACHED, true);
+  // Deleted before the helper answers, its copy left waiting for the same form: the trouble is said.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1'), copy = cage('box', 'Cage 2'); at.maker.holding = true; await at.add(one); await at.add(copy);
+    at.undone([copy]); await at.frame(); at.maker.held.shift().reject(trouble(CAGE_CODE_UNREACHED)); await settled(); await at.frame();
+    assert.deepEqual([cageTroubled(copy), at.page.line], [true, said], 'the copy left in that trouble, nothing said');
+  });
+  // Its level chosen and undone before the helper answers: no Cage is in that trouble, and nothing is said.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1'); await at.add(one);
+    at.maker.holding = true; setCageDetail(one, 'fine'); cageDetailChanged(one, 'balanced'); cageShown(one); await settled();
+    at.undone([anew(one, 'balanced')]); await settled(); await at.frame(); at.maker.held.shift().reject(trouble(CAGE_CODE_UNREACHED)); await settled(); await at.frame();
+    assert.deepEqual([at.objects.some(cageTroubled), at.page.line], [false, ''], 'said with no Cage in that trouble');
+  });
+  // In that trouble, dragged back to a pose whose form is kept: the line goes by the end of its wait.
+  await inScene(true, async at => {
+    const one = cage('box', 'Cage 1'), first = one.userData.cage; await at.add(one); at.maker.fails = () => true;
+    at.maker.build = (build => (model, pixel, ask) => pixel ? Promise.resolve(built()) : build(model, pixel, ask))(at.maker.build);
+    startCageDrag(one, .01); one.userData.cage = { ...first, verts: first.verts.map((p, i) => i ? p : [p[0] + .05, p[1], p[2]]) }; cageShown(one); await settled(); endCageDrag(one); await settled(); await at.frame();
+    assert.equal(cageTroubled(one), true);
+    startCageDrag(one, .01); one.userData.cage = first; cageShown(one); endCageDrag(one); await settled(); await at.frame(); await at.ring(); await at.frame();
+    assert.deepEqual([cageTroubled(one), at.page.line], [false, ''], 'the line kept with no Cage in that trouble');
+  });
+});

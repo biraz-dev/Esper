@@ -823,8 +823,8 @@ export function createOptions(options: Options) {
   document.querySelector('#view-quality')?.append(panel.querySelector('#sdf-mesher')!);
   return { element: panel, sync,
     /** Says `words` under a Cage's Detail while one of the Cages `ids` stays selected, unchanged from now (a Cage
-     * among them not selected now is not spoken of). */
-    sayCageDetail(ids: string[], words: string) { cageDetailSaid = saying(ids, words); sync(); },
+     * among them not selected now is not spoken of). False where none of them is selected: nothing is said here. */
+    sayCageDetail(ids: string[], words: string): boolean { const said = cageDetailSaid = saying(ids, words); sync(); return said.keys.size > 0; },
     /** Whether a slider that changes shapes (Blend) is being dragged. */
     get sliding() { return blending; } };
 }

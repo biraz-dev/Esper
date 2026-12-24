@@ -151,7 +151,8 @@ export function cageTeller(say: (line: string) => void, showing: () => string, t
   const tell = (failure?: string, again?: boolean, preview?: boolean, nothingCame?: boolean, owner?: string) => {
     if (failure) {
       if (!again) { forget(); say(cageTroubleSaid(failure, false)); return; }
-      const here = !scene || owner === undefined || scene.has(owner);
+      // (Nor of one that no longer waits for the form it asked for: its level undone, say, before the helper answered.)
+      const here = !scene || owner === undefined || scene.has(owner) && scene.awaited(owner);
       if (!here && !scene!.troubled().length) return;
       const line = cageTroubleSaid(failure, true, drawn());
       trouble = line; gone = false;
