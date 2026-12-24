@@ -422,6 +422,13 @@ function showsNewest(mesh: Mesh, drag: Drag) {
   const record = recordOf(mesh), shown = last.get(mesh)?.key;
   return !!record && shown !== undefined && (shown === cageGridKey(record, levelOf(mesh)) || shown === previewKey(record, dragLevel(mesh), drag.pixel));
 }
+/** Whether `mesh`'s points are being dragged and it shows the hand's newest pose (showsNewest). The page's meshing asks
+ * at every look: where meshes are drawn it takes the newest pose's preview up as it comes, so that a point held still
+ * is meshed from the pose it is held at (progressive-sdf.ts update). */
+export function cageShowsNewest(mesh: Mesh): boolean {
+  const drag = drags.get(mesh);
+  return !!drag && showsNewest(mesh, drag);
+}
 /** The form on screen is behind the hand no longer: the time it was, up to `at` (by default its last new form, so that
  * the time after it, which drew nothing, is left out), is counted. */
 function caughtUp(count: DragCount, at = count.to) {
