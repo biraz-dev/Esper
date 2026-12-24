@@ -1294,11 +1294,20 @@ impl Curve {
 }
 
 /// Whether the skin that gives a node of the clay its distance is one that is seen. (Between the
-/// two lies no other, so the node's own winding says so: clay inside that skin, air outside.)
-fn tells(vol: &Volume, tris: &[Triangle], winding: &[i16], i: usize, p: V) -> bool {
+/// two lies no other, so the node's own winding says so: clay inside that skin, air outside. But
+/// a node between a flat facet and the smooth surface over it may count as on either side, so the
+/// skin's own level has its say too.)
+fn tells(vol: &Volume, skin: &Skin, winding: &[i16], i: usize, p: V) -> bool {
     let id = (vol.guide[i] & 0x00ff_ffff) as usize;
-    let t = id.checked_sub(1).map(|t| &tris[t]);
-    winding[i] == 1 && t.is_some_and(|t| dot(sub(p, t.p[0]), t.n) < 0.)
+    let Some(t) = id.checked_sub(1).filter(|_| winding[i] == 1) else {
+        return false;
+    };
+    let (tri, guide) = (&skin.tris[t], &skin.guides[t]);
+    let level = || match skin.levels[t] {
+        CROSSED => skin.level(t, foot(p, tri, guide).1),
+        level => level,
+    };
+    dot(sub(p, tri.p[0]), tri.n) < 0. && matches!(level(), 0 | UNKNOWN)
 }
 
 /// Close under the surface, a node of the clay can be nearer to a skin buried in it than to the
@@ -1335,7 +1344,7 @@ fn clear(vol: &mut Volume, skin: &Skin, seen: &Sheet, winding: &[i16]) {
                     continue;
                 }
                 let p = vol.world(x, y, z);
-                if tells(vol, skin.tris, winding, i, p) {
+                if tells(vol, skin, winding, i, p) {
                     continue;
                 }
                 if let Some(stand) = seen.stand(skin, p, hint, None) {
@@ -1409,7 +1418,7 @@ fn settle(
             // (Further out than this the grid's distances run a little long.)
             plain.min(1.5 * h)
         } else {
-            if tells(vol, skin.tris, winding, i, p) {
+            if tells(vol, skin, winding, i, p) {
                 plain
             } else if let Some(stand) = seen.stand(skin, p, hint, None) {
                 hint = stand.hint;
