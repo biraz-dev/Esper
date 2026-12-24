@@ -5,7 +5,7 @@ import { pinGeometry } from './geometry-leases';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { withDescendants } from './hierarchy';
 import { isCage, isGridShapeKind } from './grid-shape';
-import { cageCopied, cageGridsCame } from './cage-volumes';
+import { cageCopied, cageGridsCame, cageShowsNewest } from './cage-volumes';
 import type { SDFRunner } from './sdf-job';
 import type { Softened } from './thin-shape';
 import type { CapturedSurface, DisplayGroup } from './display-snapshots';
@@ -250,12 +250,22 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
       }
       if (moved) keyed.matrices = JSON.stringify(rows.map(row => row.matrix));
       if (moved || rest !== keyed.rest || came !== keyed.came) { keyed.rest = rest; keyed.came = came; keyed.key = `${keyed.matrices}${rest}${came}`; }
-      const key = keyed.key;
       // Drawn without a mesh, unless a command needs it. Only a model left
       // unmeshed that now needs one evaluates again: a guard on the current
       // geometry (currentGuard) stays good as the command lets go of it.
       drawn = drawnNow();
       const skipped = objects.filter(mesh => drawn.has(mesh) && !demanded.has(mesh)), skipping = new Set(skipped);
+      // The key, with a mark while a Cage whose points are dragged, meshed here, shows the hand's newest pose
+      // (cage-volumes.ts cageShowsNewest). A drag's preview comes from the cage helper with nothing above changing, so
+      // it was taken up only at the hand's next pose, or as the meshing's own helper answered: with the hand held
+      // still, the mesh stayed a preview or more behind the Cage until the point was let go. Now the newest pose's
+      // preview counts as it comes. One with a newer pose behind it is taken up as before, so a drag that keeps moving
+      // is meshed just as often, job for job. Where a preview comes before the next pose, its job is sent as it comes
+      // and the next pose's look then finds nothing to mesh: a pass more, no job more
+      // (scripts/cage-drag-meshes.test.mjs). No mark where the GPU draws the Cage, or shows what moves (`hold`):
+      // nothing is meshed of it there while its points are dragged.
+      const newest = interacting && !hold && objects.some(mesh => !skipping.has(mesh) && cageShowsNewest(mesh));
+      const key = newest ? `${keyed.key}+` : keyed.key;
       const needless = [...unmeshed].every(mesh => skipping.has(mesh));
       if (key === previous && needless) return completed;
       // (Asked for by Cages' grids alone: the matrices and the rest as the last evaluation was asked for, and nothing
