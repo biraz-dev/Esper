@@ -10,8 +10,8 @@ import { CAGE_DETAIL_LEVELS, cageDetailExportNote, cageDetailHint, cageDetailOfF
 // them; both are judged on the Cage's settled pose only, and while that is still to come (a new Cage, one dragged, one
 // whose level has just changed) the list waits. Not for a hidden Cage, which takes no part, so that the Inspector asks
 // nothing for it (the scene's form may still have its grid made: sdf.ts describes every shape, hidden ones too, so the
-// hint promises nothing about when), nor for one whose form could not be made, which says why: a lower level can still
-// be chosen.
+// hint promises nothing about when, and says that it is hidden for as long as it is, its grid made or not), nor for
+// one whose form could not be made, which says why: a lower level can still be chosen.
 
 /** The scale a Cage is drawn at in the scene: the cube root of its volume's scale, as fine as keeps the count of its
  * grid's nodes where it is scaled unevenly (as Bake SDF counts a converted mesh's voxels). */
@@ -27,15 +27,16 @@ function settledGrid(mesh: Mesh, hidden: boolean) {
   return built && !built.preview && built.sizes && !cageAwaited(mesh) ? built : undefined;
 }
 
-/** The hint where no grid is spoken of and `unseen`, of the `selected` Cages, are hidden (the others' forms could not be
- * made, which the note says): 'Hidden: it takes no part until it is shown' where every one selected is hidden; among
- * others, each hidden one named, as the note names a Cage ('Cage A is hidden: it takes no part until it is shown').
- * Singular or plural by the hidden ones, not by those selected. */
+/** What the hint says of `unseen`, those of the `selected` Cages that are hidden, for as long as they are (the step of
+ * the grids made follows it, cageDetailShown): 'Hidden: it takes no part until it is shown' where every one selected is
+ * hidden; among others, the hidden ones named, as the note names a Cage ('Cage A is hidden: it takes no part until it is
+ * shown'), two at most and then how many more, as the page names several elsewhere (object-visibility.ts namesOf:
+ * 'Cage A and 2 more are hidden'). Singular or plural by the hidden ones, not by those selected. */
 function hiddenHint(unseen: readonly Mesh[], selected: number): string {
   const several = unseen.length > 1, takes = several ? 'they take no part until they are shown' : 'it takes no part until it is shown';
   if (unseen.length === selected) return `Hidden: ${takes}`;
   const names = unseen.map((mesh, i) => mesh.name || (i ? 'a Cage' : 'A Cage'));
-  return `${several ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]} ${several ? 'are' : 'is'} hidden: ${takes}`;
+  return `${names.length <= 2 ? names.join(' and ') : `${names[0]} and ${names.length - 1} more`} ${several ? 'are' : 'is'} hidden: ${takes}`;
 }
 
 /**
@@ -43,8 +44,8 @@ function hiddenHint(unseen: readonly Mesh[], selected: number): string {
  * whether the list waits (one whose own settled grid has not come: the hint then says that it waits for the Cage's
  * form, or for the Cages' forms where several wait); the hint otherwise (the grid's step in the scene, a span where
  * several differ, and the Shell walls that hold at the step it exports at, and where its own branches meet, if thicker:
- * cageDetailHint and cageMeetingWall; from the grids made, or a word that the hidden ones take no part until shown,
- * hiddenHint); and a
+ * cageDetailHint and cageMeetingWall; from the grids made, after a word that the hidden ones take no part until shown,
+ * hiddenHint, said for as long as one selected is hidden); and a
  * note: a Cage whose form could not be made at its level, and why, one built below the level it has, and why, or one
  * shown finer than it exports (the first such, named where several are selected). `objects`: the scene's, where a
  * Cage's groups are found.
@@ -69,7 +70,10 @@ export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[]
     const meeting = made.map(({ built }, i) => cageMeetingWall({ contacts: built.contacts, replaced: built.replaced, kept: kept[i], step: exported[i] }));
     hint = cageDetailHint(Math.min(...steps), Math.max(...steps), { wallStep: Math.max(...exported), several: cages.length > 1,
       kept: Math.max(0, ...kept.filter((_, i) => !meeting[i])), meeting: Math.max(0, ...meeting) });
-  } else if (hidden.some(Boolean)) hint = hiddenHint(cages.filter((_, i) => hidden[i]), cages.length);
+  }
+  // (The hidden ones are said to take no part for as long as they are hidden, the step of the grids made after it:
+  // before, the words went as soon as a grid was made, which the scene's own form has made at once.)
+  if (hidden.some(Boolean)) hint = [hiddenHint(cages.filter((_, i) => hidden[i]), cages.length), hint].filter(Boolean).join(' · ');
   for (const [i, mesh] of cages.entries()) {
     const built = grids[i], level = cageDetailOf(mesh), why = failures[i];
     // (A form that could not be made, in the words an export says of it, object-visibility.ts cagesLeftOut: the list

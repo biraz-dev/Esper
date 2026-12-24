@@ -493,6 +493,81 @@ test('a hidden Cage selected with one on show whose form could not be made is na
   } finally { page.restore(); }
 });
 
+// A hidden Cage's hint stays for as long as it is hidden (the lead's pick), the step of the grids made beside it. The
+// scene's own form has a hidden Cage's grid made at once (sdf.ts describes every shape), and before, the hidden words
+// showed only until then, 0.1 to 0.3 s in the page; then the hint was the grid's step alone, as for a Cage on show. And
+// a hidden Cage selected beside one on show whose grid was made was never said to be hidden. Now the hidden words come
+// first whenever a Cage selected is hidden, and the step follows where a grid is made: 'Hidden: it takes no part until
+// it is shown · Grid step 0.40 mm · Shell walls from about 1.0 mm hold'. The Inspector still asks for nothing for a
+// hidden Cage.
+//
+// Seen failing before the change: the step alone once the grid was made, and beside a Cage on show.
+test('a hidden Cage\'s hint stays while it is hidden, with the grid\'s step beside it once a grid is made', async () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    let asked = 0;
+    setCageGridMaker({ build: (model, pixel, ask) => { asked++; return built({ factor: ask?.factor ?? 1 }); } });
+    const [a, b, c] = [cage('Cage A', 'box'), cage('Cage B', 'handle'), cage('Cage C', 'curl')];
+    a.userData.hidden = true; c.userData.hidden = true;
+    const at = scene([a, b, c]), hint = page.element('#cage-detail-hint');
+    const read = selected => { at.selected = selected; at.panel.sync(); return hint.textContent; };
+    const STEP = 'Grid step 0.40 mm · Shell walls from about 1.0 mm hold', ONE = 'Hidden: it takes no part until it is shown', wrong = [];
+    const expect = (what, got, wanted) => { if (JSON.stringify(got) !== JSON.stringify(wanted)) wrong.push(`${what}: ${JSON.stringify(got)}`); };
+    expect('hidden, no grid made', [read([a]), asked], [ONE, 0]);
+    // Cage B, on show, has its grid made: Cage A beside it is still said to be hidden.
+    cageShown(b); await settled();
+    expect('hidden beside a Cage on show whose grid is made', read([a, b]), `Cage A is hidden: it takes no part until it is shown · ${STEP}`);
+    // The scene's form has the hidden Cages' grids made (as the display asks for them, cageShown): the words stay, the
+    // step beside them, and the Inspector has asked for nothing.
+    cageShown(a); cageShown(c); await settled();
+    const made = asked;
+    expect('hidden, its grid made', read([a]), `${ONE} · ${STEP}`);
+    expect('two hidden, their grids made', read([a, c]), `Hidden: they take no part until they are shown · ${STEP}`);
+    expect('hidden beside a Cage on show, all grids made', read([a, b]), `Cage A is hidden: it takes no part until it is shown · ${STEP}`);
+    expect('two hidden beside a Cage on show', read([a, b, c]), `Cage A and Cage C are hidden: they take no part until they are shown · ${STEP}`);
+    // Scaled twice as large, the hidden one's step is spoken of with the others'.
+    a.scale.setScalar(2); a.updateMatrixWorld();
+    expect('a hidden Cage\'s step among the steps', read([a, b]), 'Cage A is hidden: it takes no part until it is shown · Grid steps 0.40 to 0.80 mm · Shell walls from about 1.9 mm hold on all of them');
+    a.scale.setScalar(1); a.updateMatrixWorld();
+    expect('nothing asked for by the Inspector', asked - made, 0);
+    // Shown again: the hidden words go.
+    delete a.userData.hidden;
+    expect('shown again', read([a]), STEP);
+    expect('shown again, beside one still hidden', read([a, c]), `Cage C is hidden: it takes no part until it is shown · ${STEP}`);
+    assert.equal(wrong.length, 0, wrong.join('\n'));
+  } finally { page.restore(); }
+});
+
+// Several hidden Cages selected beside others are named as the page names several elsewhere (object-visibility.ts
+// namesOf: two at most, then how many more), so that the hint stays short under the list: 'Cage A and 2 more are
+// hidden: they take no part until they are shown'. Before, every one was named ('Cage A, Cage C and Cage D are
+// hidden'), and no test had more than two hidden, so that a join that only ever said 'and' passed every test.
+//
+// Seen failing before the change: every one named, with three hidden and with four.
+test('three or more hidden Cages selected beside others are named two at most, then how many more', async () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    // (Cage B's Junction blend leaves its form unmade, so that no grid is spoken of.)
+    setCageGridMaker({ build: (model, pixel, ask) => { if (model.blend === .3) throw new Error('This cell would fold over.'); return built({ factor: ask?.factor ?? 1 }); } });
+    const [a, b, c, d, e] = ['Cage A', 'Cage B', 'Cage C', 'Cage D', 'Cage E'].map(name => cage(name));
+    for (const mesh of [a, c, d, e]) mesh.userData.hidden = true;
+    b.userData.cage = { ...b.userData.cage, blend: .3 };
+    const at = scene([a, b, c, d, e]), hint = page.element('#cage-detail-hint');
+    cageShown(b); await settled(); await settled();
+    const read = selected => { at.selected = selected; at.panel.sync(); return hint.textContent; };
+    const THEY = 'they take no part until they are shown';
+    assert.deepEqual([read([a, b]), read([a, b, c]), read([a, b, c, d]), read([e, d, c, b, a])], ['Cage A is hidden: it takes no part until it is shown',
+      `Cage A and Cage C are hidden: ${THEY}`, `Cage A and 2 more are hidden: ${THEY}`, `Cage E and 3 more are hidden: ${THEY}`]);
+    // Every one selected hidden: none is named, however many.
+    assert.equal(read([a, c, d, e]), `Hidden: ${THEY}`);
+    // One with no name among three: named as before, the first of them with a capital.
+    a.name = '';
+    assert.deepEqual([read([a, b, c]), read([a, b, c, d]), read([c, b, a])], [`A Cage and Cage C are hidden: ${THEY}`, `A Cage and 2 more are hidden: ${THEY}`, `Cage C and a Cage are hidden: ${THEY}`]);
+  } finally { page.restore(); }
+});
+
 test('a Cage whose form could not be made keeps its Detail list free, says why, and a lower level chosen is made', async () => {
   const page = standInPage();
   try {
