@@ -16,8 +16,9 @@ use std::collections::{BinaryHeap, HashMap};
 /// more), and over how much of that its fillet fades out.
 const RUN: f32 = 2.6;
 const FADE: f32 = 0.6;
-/// How far from the new surface its distances are worked out, in steps of the grid.
-const BAND: f32 = 2.;
+/// How far out from the new surface its distances are worked out, in steps of the grid. (Beyond,
+/// they are carried on step by step, and the true-distance pass reads them from the surface.)
+const BAND: f32 = 1.2;
 const NONE: u32 = u32::MAX;
 
 fn ease(t: f32) -> f32 {
