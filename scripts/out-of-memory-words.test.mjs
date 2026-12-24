@@ -148,13 +148,14 @@ test('the mesh helper\'s client hands the helper\'s word on with the failure: it
 /** The mesher's real worker on this thread, its modules made from the page's code with `mebibytes` of room (none
  * given: as built), behind its own queue as the page runs it. `answers`: its answers to failed jobs, each in a few
  * words; `failures`: what the queue then handed the page, its words and whether the page's rule knows it for out of
- * memory. */
+ * memory; `workers`: how many workers the queue has started. */
 function mesherWith(mebibytes) {
   const posted = [], failures = [];
+  let workers = 0;
   const Mesher = mesherOnThisThread(message => posted.push(message));
-  const queue = createSDFWorkerQueue(bytesWithCeiling(mebibytes), () => new Mesher(), () => {});
+  const queue = createSDFWorkerQueue(bytesWithCeiling(mebibytes), () => { workers++; return new Mesher(); }, () => {});
   const runner = { ...queue, run: (job, key, progress) => queue.run(job, key, progress).catch(failure => { failures.push([failure.message, stops.outOfMemory(failure)]); throw failure; }) };
-  return { runner, answers: () => posted.splice(0).filter(message => message.type === 'error').map(told), failures: () => failures.splice(0) };
+  return { runner, answers: () => posted.splice(0).filter(message => message.type === 'error').map(told), failures: () => failures.splice(0), workers: () => workers };
 }
 /** A plain SDF ball 50 mm in radius, and a converted mesh (To SDF) 40 mm in radius. */
 const plainBall = () => enlarged([sphere(0, 'Ball', 1.25)], 40), convertedBall = () => enlarged([coarse('Volume', false)], 40);
@@ -286,6 +287,135 @@ test('Export STL\'s other failures read as they did, word for word: a stop not f
       'a RangeError not for want of memory': 'Unable to export: Maximum call stack size exceeded', 'a cancel': 'STL export cancelled',
       'a stop with a Cage left out': `Unable to export: unreachable · ${LEFT_OUT}`, 'a cancel with a Cage left out': 'STL export cancelled',
     });
+  } finally { setGeometryCore(kept); }
+});
+
+// The mesher's worker as it starts: the real one, behind its real queue and the page's own client of it
+// (src/sdf-worker-client.ts), under the page's own Export STL. Where the browser has no room for the worker's module,
+// the worker says so beside the failure's words, its queue fails the job as out of memory, and the next job starts
+// another worker: Export STL says the page's sentence, and with room again the file is written. A start that fails
+// otherwise stands for a browser without workers, as it always has: the page does the mesher's work itself from then
+// on, and says so once. (The queue's own test tells the two apart with a stand-in worker that is told what to answer,
+// scripts/volume-worker.test.mjs; here the real worker answers.)
+// The browser's refusal is a stand-in that rejects what Chromium rejects with, as seen in a test browser filled until
+// it refused another module's memory. It refuses the page's own copy of the module too, as the browser would.
+// Wrong cures run against these two tests, each a small change to src/sdf-worker.ts in a scratch copy:
+// - the worker saying nothing of memory for its start. The page then takes the start for a browser without workers
+//   and does the work itself, with no room for its own copy either: the first test fails (no word from the worker,
+//   one worker started in place of three, and the page saying that it has no workers).
+// - the worker saying of every failed start that memory ran out. Export STL then says the sentence where the page
+//   would have done the work itself: the second test fails.
+const { compatibleSDFRunner } = await load('sdf-compatible-runner');
+const { needsVolumeCPU } = await load('sdf-job');
+const { executeSDFJob } = await load('sdf-job-executor');
+const { executeFieldJob, executeVolumeJob } = await load('volume');
+const { instantiateVolumeKernel } = await load('volume-wasi');
+const { createVolumeKernel } = await load('volume-kernel');
+const NO_ROOM_TO_START = 'WebAssembly.instantiate(): Out of memory: Cannot allocate Wasm memory for new instance';
+const WITHOUT_WORKERS = 'Background workers are unavailable. CPU geometry processing may pause the interface in this viewer.';
+/** The page's own client of the mesher over the real worker on this thread, the module as built. `answers`: the
+ * worker's answers to what failed, each in a few words; `workers`: how many workers its queue has started;
+ * `notices`: what the page was told to say of its workers. */
+async function mesherClient() {
+  const posted = [], notices = [];
+  let workers = 0;
+  const Mesher = mesherOnThisThread(message => posted.push(message));
+  const { createSDFWorker } = await injected('sdf-worker-client', { SDFWorker: Mesher, compatibleSDFRunner, needsVolumeCPU, executeSDFJob, executeFieldJob, executeVolumeJob,
+    instantiateVolumeKernel, createVolumeKernel, setGeometryCore,
+    createSDFWorkerQueue: (bytes, factory, ...rest) => createSDFWorkerQueue(bytes, () => { workers++; return factory(); }, ...rest) });
+  const runner = createSDFWorker(bytesWithCeiling(), () => {}, notice => notices.push(notice));
+  return { runner, answers: () => posted.splice(0).filter(message => message.type === 'error').map(told), workers: () => workers, notices: () => notices.splice(0) };
+}
+/** While `run` runs, a module that is started (WebAssembly.instantiate: a worker's as it starts, the page's own copy)
+ * is refused with `refusal.with()`, `refusal.times` times, where one is set. */
+async function withStartsRefused(run) {
+  const instantiate = WebAssembly.instantiate, refusal = { with: null, times: Infinity };
+  WebAssembly.instantiate = function (...given) { return refusal.with && refusal.times-- > 0 ? Promise.reject(refusal.with()) : instantiate.apply(this, given); };
+  try { return await run(refusal); } finally { WebAssembly.instantiate = instantiate; }
+}
+
+test('the mesher\'s worker for whose module the browser has no room says so as it starts: Export STL says the page\'s sentence, each asking starts another worker, and with room again the file is written', async () => {
+  const kept = getGeometryCore(), seen = {};
+  try {
+    await withStartsRefused(async refusal => {
+      const mesher = await mesherClient();
+      for (const [name, room] of [['no room', false], ['still none', false], ['with room again', true]]) {
+        refusal.with = room ? null : () => new RangeError(NO_ROOM_TO_START);
+        seen[name] = [await exportLine(plainBall(), { runner: mesher.runner }), mesher.answers(), mesher.workers(), mesher.notices()];
+      }
+      mesher.runner.dispose();
+    });
+    const refused = workers => [SAID, [`${NO_ROOM_TO_START} [memory: true]`], workers, []];
+    assert.deepEqual(seen, { 'no room': refused(1), 'still none': refused(2), 'with room again': [`${EXPORTED} [file]`, [], 3, []] });
+  } finally { setGeometryCore(kept); }
+});
+
+test('the mesher\'s worker whose start fails otherwise says nothing of memory, and stands for a browser without workers as before: the page does the work itself, and says so once', async () => {
+  const kept = getGeometryCore(), seen = {};
+  try {
+    for (const [name, failure] of [['a module that cannot be compiled', () => new WebAssembly.CompileError('WebAssembly.instantiate(): expected magic word 00 61 73 6d, found 3c 21 64 6f @+0')],
+      ['the browser\'s words in another kind of failure', () => new Error(NO_ROOM_TO_START)], ['a RangeError not for want of memory', () => new RangeError('Maximum call stack size exceeded')]]) {
+      await withStartsRefused(async refusal => {
+        const mesher = await mesherClient();
+        // (The worker's start alone: the page's own copy of the module is then made.)
+        refusal.with = failure; refusal.times = 1;
+        const first = [await exportLine(plainBall(), { runner: mesher.runner }), mesher.answers().map(answer => answer.endsWith(' [memory: undefined]')), mesher.notices()];
+        seen[name] = [...first, await exportLine(plainBall(), { runner: mesher.runner }), mesher.workers(), mesher.notices()];
+        mesher.runner.dispose();
+      });
+    }
+    const onThePage = [`${EXPORTED} [file]`, [true], [WITHOUT_WORKERS], `${EXPORTED} [file]`, 1, []];
+    assert.deepEqual(seen, { 'a module that cannot be compiled': onThePage, 'the browser\'s words in another kind of failure': onThePage, 'a RangeError not for want of memory': onThePage });
+  } finally { setGeometryCore(kept); }
+});
+
+// The mesher's own module stopped for want of memory, in its real worker. Rust stops (a trap) where an allocation it
+// was not ready for is refused, as when it simplifies a mesh (rust/src/post.rs), and the worker then answers
+// "unreachable". It says beside that word that memory ran out, by what its module had been refused when it stopped,
+// which it asks before a fresh module takes the stopped one's place: Export STL says the page's sentence, and the
+// worker goes on.
+// The scene is the ball exported with the scene simplified by half (Options), which Export STL hands the mesher with
+// its job. No ceiling stops the module in that job with room to spare on both sides, since simplifying needs only a
+// fifth more than the meshing before it. Measured at Detail 1: up to 14.5 MiB the mesher refuses a reservation in its
+// limit's words, from 14.75 to 17.5 its module stops, and from 18 the file is written (simplified by nine tenths the
+// same; at Detail 2 up to 29, from 30 to 35, and from 36). So the test goes up a ladder of ceilings far wider than
+// that, and holds each rung to what it may be: the file written, or the page's sentence with the worker's word that
+// memory ran out beside its own words; and the module must have stopped at one rung at least. A change to what the
+// mesher needs moves the rungs and fails nothing. After a stop the worker's next job is the ball as the display asks
+// for it in a drag, at its coarsest, which is meshed from 3 MiB: less than a third of the lowest rung.
+// Wrong cure run against this in a scratch copy: the worker asking the rule after the fresh module has taken the
+// stopped one's place. A fresh module has been refused nothing, so wherever the module stops the worker answers
+// "unreachable" and nothing of memory, and Export STL says "Unable to export: unreachable".
+// (A wrong cure that the real worker does not tell apart here: for a job that needs the volume kernel, asking only the
+// kernel's count and not its own module's. No scene was found for it, so it is held with a stand-in for the job's
+// work, in the test of the kernel's count at the end of this file.)
+const { meshSDFAsync } = await load('sdf');
+/** The ceilings that the ladder goes up, in MiB. */
+const LADDER = Array.from({ length: 17 }, (_, rung) => 10 + rung);
+/** The ball as the display asks for it in a drag, at its coarsest preview, through `runner`: 'meshed', or the failure's words. */
+function draggedBall(runner) {
+  const objects = plainBall(); applyObjectVisibility(objects);
+  return meshSDFAsync(objects, { resolution: 1, decimation: 0 }, undefined, runner, true, 'drag', 'preview', objects, 3).then(() => 'meshed', failure => failure.message);
+}
+
+test('the mesher\'s own module stopped for want of memory answers "unreachable" and says beside it that memory ran out: Export STL says the page\'s sentence, and the worker goes on with a fresh module', async () => {
+  const kept = getGeometryCore(), other = [];
+  let stopped = 0;
+  try {
+    for (const ceiling of LADDER) {
+      const mesher = mesherWith(ceiling), simplified = () => exportLine(plainBall(), { decimation: 0.5, runner: mesher.runner });
+      const line = await simplified(), answers = mesher.answers();
+      if (line === SAID && answers.join() === 'unreachable [memory: true]') {
+        // Its module stopped. On a fresh one the worker does a lighter job, and the same stop is told again.
+        const then = [await draggedBall(mesher.runner), mesher.answers().join(), await simplified(), mesher.answers().join(), mesher.workers()].join(' | ');
+        if (then === `meshed |  | ${SAID} | unreachable [memory: true] | 1`) stopped++; else other.push(`${ceiling} MiB, after the stop: ${then}`);
+      } else if (!(line === `${EXPORTED} [file]` && !answers.length) && !(line === SAID && answers.length === 1 && answers[0].endsWith(' [memory: true]'))) {
+        other.push(`${ceiling} MiB: ${line} (the worker: ${answers.join() || 'no failure'})`);
+      }
+      mesher.runner.dispose();
+    }
+    assert.deepEqual({ 'rungs that are neither': other.length, 'the first of them': other.slice(0, 3), 'its module stopped at one rung at least': stopped > 0 },
+      { 'rungs that are neither': 0, 'the first of them': [], 'its module stopped at one rung at least': true });
   } finally { setGeometryCore(kept); }
 });
 
@@ -560,12 +690,19 @@ test('To SDF out of memory reads as it did, the failure\'s own words after "Unab
 // because it was asked to has not failed, and its answer says nothing of memory, whatever was refused meanwhile. The
 // worker's own code runs here, with the page's rule; the kernel is a stand-in whose count each job sets, and the job's
 // work a stand-in that ends as is said of it.
+// For such a job the worker asks its own module's count as well: its own module meshes and finishes what the kernel
+// samples. (The last two cases: the module registered here is the page's code with 16 MiB, of which the job's
+// stand-in asks more than it may hold. A worker that asked only the kernel's count for a job that needs the kernel
+// fails them, run in a scratch copy. With the real worker no scene was found that tells that apart: the converted
+// ball's export, with 64 to 256 MiB, stops the kernel's module before the mesher's own.)
 test('the mesher\'s worker tells the volume kernel out of memory by what it was refused during the job, and says nothing of memory for a job dropped because it was asked to', async () => {
-  const { needsVolumeCPU } = await load('sdf-job'), { createSourceKeeper } = await load('kept-sources'), core = await load('geometry-core');
+  const { createSourceKeeper } = await load('kept-sources'), core = await load('geometry-core'), kept = core.getGeometryCore();
   const answers = [], scope = { onmessage: null, postMessage: message => answers.push(message) }, previous = globalThis.self, seen = {};
   let work = () => [], kernels = 0;
   globalThis.self = scope;
   try {
+    core.setGeometryCore(new WebAssembly.Instance(moduleWithCeiling(16)).exports);
+    const refusedItsOwn = () => { if (core.getGeometryCore().nv_alloc(64 * 1048576)) throw new Error('The module had room after all.'); };
     await injected('sdf-worker', { createSourceKeeper, needsVolumeCPU, allocationsRefused: core.allocationsRefused, ranOutOfMemory: stops.ranOutOfMemory, setGeometryCore() {},
       instantiateVolumeKernel: async () => ({}), createVolumeKernel: () => ({ refused: 0, made: ++kernels }), executeSDFJob: () => [],
       executeVolumeJob: (_wasm, kernel) => work(kernel), executeVolumeJobAsync: async (_wasm, kernel) => work(kernel), createChunkHelpers: () => null, clearVolumeCaches() {} });
@@ -579,6 +716,8 @@ test('the mesher\'s worker tells the volume kernel out of memory by what it was 
       ['a kernel started for the job, refused nothing, stopped', stop],
       ['refused, and the job dropped because it was asked to', kernel => { kernel.refused = 2; dropped(); }],
       ['the same kernel, refused once more', kernel => { kernel.refused = 3; throw new Error(VOLUME_HELPERS); }],
+      ['its own module refused, the kernel nothing, stopped', () => { refusedItsOwn(); stop(); }],
+      ['then stopped, with nothing more refused of either', stop],
     ]) {
       work = ends;
       await scope.onmessage({ data: { type: 'mesh', id: ++id, job: { objects: [{ id: 'model', volume: {} }], settings: {}, indexed: false } } });
@@ -588,6 +727,7 @@ test('the mesher\'s worker tells the volume kernel out of memory by what it was 
       'refused once, and the job done all the same': 'buffers, kernel 1', 'then a failure with nothing more refused': 'Lower SDF detail [memory: undefined], kernel 1',
       'a kernel started for the job, refused once, stopped': 'unreachable [memory: true], kernel 2', 'a kernel started for the job, refused nothing, stopped': 'unreachable [memory: undefined], kernel 3',
       'refused, and the job dropped because it was asked to': 'Superseded SDF rebuild [memory: undefined], kernel 4', 'the same kernel, refused once more': `${VOLUME_HELPERS} [memory: true], kernel 4`,
+      'its own module refused, the kernel nothing, stopped': 'unreachable [memory: true], kernel 5', 'then stopped, with nothing more refused of either': 'unreachable [memory: undefined], kernel 6',
     });
-  } finally { globalThis.self = previous; }
+  } finally { globalThis.self = previous; core.setGeometryCore(kept); }
 });

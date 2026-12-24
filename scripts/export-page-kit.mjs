@@ -51,11 +51,12 @@ export async function injected(name, imports) {
   finally { delete globalThis[key]; }
 }
 
-/** Export STL of `objects` pressed on the page, `selected` selected, the scene meshed at `resolution`, its jobs run by
- * `runner` (as the helper workers run them): the footer's line, and the file written, by its digest (none where it
- * could not be). `helper`: the mesh helper's Worker in place of the stand-in (the real one on this thread,
- * scripts/memory-kit.mjs), started with `module` where one is given. */
-export async function exportedOnPage(objects, selected = [], { resolution = 1, runner = helperRunner, helper, module } = {}) {
+/** Export STL of `objects` pressed on the page, `selected` selected, the scene meshed at `resolution` (and simplified by
+ * `decimation`, the scene's own setting, where one is given), its jobs run by `runner` (as the helper workers run
+ * them): the footer's line, and the file written, by its digest (none where it could not be). `helper`: the mesh
+ * helper's Worker in place of the stand-in (the real one on this thread, scripts/memory-kit.mjs), started with `module`
+ * where one is given. */
+export async function exportedOnPage(objects, selected = [], { resolution = 1, decimation = 0, runner = helperRunner, helper, module } = {}) {
   applyObjectVisibility(objects);
   const downloaded = [];
   class MeshWorker {
@@ -84,7 +85,7 @@ export async function exportedOnPage(objects, selected = [], { resolution = 1, r
   const dependencies = {
     modifiers: { update() {} }, getSelected: () => selected, exportCages, exportObjects, objects, exportSDFSources, isSDF, meshWorker, stlSurfaces, MAX_VOLUME_MEMORY_MB,
     cuttingSDFs, meshExportSDFs, meshSDFAsync, sdfWorker, sourceGeometry, createModifiers, report() {}, closingAgain,
-    sdf: { meshing: { resolution, decimation: 0 }, geometry: mesh => mesh.geometry }, isCage,
+    sdf: { meshing: { resolution, decimation }, geometry: mesh => mesh.geometry }, isCage,
     isInteracting: () => false, workplane: { cancel() {} }, finishDrawing() {}, work, setSceneBusy() {}, slicedExport, downloadSTL: file => downloaded.push(file),
     isLocator: () => false, isModifier: () => false, softenedNote: () => '', nameOf: () => undefined, sceneLength: String, slicedExportNote, finerExportNote,
     cagesComing, cagesAwaited, cagesLeftOut, formsAwaited, status, exportButton, holdCageGrids, outOfMemory, OUT_OF_MEMORY,
