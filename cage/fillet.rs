@@ -715,6 +715,7 @@ pub(super) fn lay(
     }
     let skin = Skin::new(tris, guides, skins, vol.h);
     let seen = Sheet::seen(&skin);
+    clear(vol, &skin, &seen, winding);
     let mut marks = vec![0u64; vol.dist.len().div_ceil(64)];
     let mut far = vec![f32::MAX; skin.around.start.len()];
     let mut touches = Vec::new();
@@ -1066,6 +1067,53 @@ impl Curve {
     }
 }
 
+/// Whether the skin that gives a node of the clay its distance is one that is seen. (Between the
+/// two lies no other, so the node's own winding says so: clay inside that skin, air outside.)
+fn tells(vol: &Volume, tris: &[Triangle], winding: &[i16], i: usize, p: V) -> bool {
+    let id = (vol.guide[i] & 0x00ff_ffff) as usize;
+    let t = id.checked_sub(1).map(|t| &tris[t]);
+    winding[i] == 1 && t.is_some_and(|t| dot(sub(p, t.p[0]), t.n) < 0.)
+}
+
+/// Close under the surface, a node of the clay can be nearer to a skin buried in it than to the
+/// surface itself: read as the form's own depth, that leaves a dent. Such nodes take their
+/// distance to the nearest skin that is seen.
+fn clear(vol: &mut Volume, skin: &Skin, seen: &Sheet, winding: &[i16]) {
+    let [nx, ny, nz] = vol.dims;
+    let mut found = Vec::new();
+    let mut hint = NONE;
+    for z in 2..nz.saturating_sub(2) {
+        for y in 2..ny.saturating_sub(2) {
+            let row = vol.idx(0, y, z);
+            for i in row + 2..row + nx.saturating_sub(2) {
+                let d = vol.dist[i];
+                if !(-2. * vol.h..0.).contains(&d) {
+                    continue;
+                }
+                let open = |by: usize| vol.dist[i - by] >= 0. || vol.dist[i + by] >= 0.;
+                if ![1, nx, nx * ny].iter().any(|&by| open(by) || open(2 * by)) {
+                    continue;
+                }
+                let p = vol.world(i - row, y, z);
+                if tells(vol, skin.tris, winding, i, p) {
+                    continue;
+                }
+                if let Some(stand) = seen.stand(skin, p, hint) {
+                    hint = stand.hint;
+                    let depth = -stand.distance.abs();
+                    if depth < d {
+                        found.push((i, depth, stand.tri + 1));
+                    }
+                }
+            }
+        }
+    }
+    for (i, depth, guide) in found {
+        vol.dist[i] = depth;
+        vol.guide[i] = guide;
+    }
+}
+
 /// Puts the fillets into the grid. Where several hollows meet, their sheets are taken together.
 fn settle(
     vol: &mut Volume,
@@ -1119,9 +1167,7 @@ fn settle(
         let own = if plain >= 0. {
             plain
         } else {
-            let id = (vol.guide[i] & 0x00ff_ffff) as usize;
-            let t = id.checked_sub(1).map(|t| &skin.tris[t]);
-            if winding[i] == 1 && t.is_some_and(|t| dot(sub(p, t.p[0]), t.n) < 0.) {
+            if tells(vol, skin.tris, winding, i, p) {
                 plain
             } else if let Some(stand) = seen.stand(skin, p, hint) {
                 hint = stand.hint;
