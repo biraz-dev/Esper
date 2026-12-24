@@ -229,6 +229,10 @@ test('a level chosen in the Inspector that could not be made is put back as if n
 // level made) is still "The Cage".
 //
 // Seen failing before the change: "The Cage stays at Balanced." said of the first alone, in both cases with several.
+// And on wrong cures, each failing here: every Cage of the scene spoken of, or every one that was at the level chosen,
+// put back or not (one put back by itself said in the plural, of both); every Cage said to stay at the level of the
+// one that could not be made; the words in the plural kept for the first Cage alone; the plural for a list of one;
+// and the levels not all looked at (three at two levels, the first two alike, said to stay at one).
 test('a level that cannot be made, chosen for several Cages, is said of every Cage it was taken back for: "The Cages stay at …"', async () => {
   const page = standInPage();
   try {
@@ -237,7 +241,9 @@ test('a level that cannot be made, chosen for several Cages, is said of every Ca
     expect('one', cageDetailPutBackSaid('extra-fine', 'fine', `${why}.`), `Extra fine could not be made: ${why}. The Cage stays at Fine.`);
     expect('one, in a list', cageDetailPutBackSaid('extra-fine', ['balanced'], why), `Extra fine could not be made: ${why}. The Cage stays at Balanced.`);
     expect('two at one level', cageDetailPutBackSaid('extra-fine', ['fine', 'fine'], why), `Extra fine could not be made: ${why}. The Cages stay at Fine.`);
-    expect('three at two levels', cageDetailPutBackSaid('extra-fine', ['balanced', 'fine', 'balanced'], why), `Extra fine could not be made: ${why}. The Cages stay at the levels they had.`);
+    for (const levels of [['balanced', 'balanced', 'fine'], ['fine', 'balanced', 'balanced']]) {
+      expect(`three at two levels (${levels.join(', ')})`, cageDetailPutBackSaid('extra-fine', levels, why), `Extra fine could not be made: ${why}. The Cages stay at the levels they had.`);
+    }
     // Three Cages of three forms in the scene; `refused(model)`: whether Extra fine cannot be made for that one.
     const inScene = async (refused, body) => {
       clearCageGrids();
@@ -287,7 +293,9 @@ test('a level that cannot be made, chosen for several Cages, is said of every Ca
 // "Waits for the Cage's form" for one, "Waits for the Cages' forms" for more. Before, it spoke of one Cage's form
 // however many waited (the same fault as the put back's words with several chosen).
 //
-// Seen failing before the change: the singular with two and with three waiting.
+// Seen failing before the change: the singular with two and with three waiting. And on wrong cures: the plural by the
+// Cages selected, not by those that wait (failing here: one of two waiting); and those that wait counted with the
+// hidden ones and those whose forms could not be made (failing in the tests of those: their lists wait).
 test('a waiting Detail list says whether it waits for one Cage\'s form or for several Cages\' forms', async () => {
   clearCageGrids();
   const waiting = [];
