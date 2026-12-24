@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
 import { sphere } from './slice-kit.mjs';
 import { bakery } from './bake-kit.mjs';
+import { madeAnew } from './export-page-kit.mjs';
 
 // Bake SDF and the Hollower beside a Cage whose newest grid is still to come: its points just moved (a drag let go, an
 // Undo, a Detail just chosen). They judged it by the grid it still showed (the final review of 22 December): Cut,
@@ -34,6 +35,10 @@ import { bakery } from './bake-kit.mjs';
 // alone; the two selections compared by their length alone (one row clicked in place of another); any click counted as
 // a change, the same rows too; a panel not looking after its first wait, or after its second; a panel stopped as Escape
 // stops it, which says nothing (it went on saying that it was meshing the selection); Mesh Master left as it was.
+// The rows are compared by their ids, not as the objects they are: a Detail that the engine refused is put back from the
+// undo history while a command waits, which makes every object of the scene anew under its own id, the same rows
+// selected; the bake and the panels stopped then with "The selection changed", though nobody had clicked (the review of
+// 23 December, in the test browser; seen failing before the change, the cases `anew`).
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
@@ -209,7 +214,19 @@ test('Bake SDF bakes the selection made at the press or nothing: a row clicked i
     } finally { helper.open(); }
     said.same = { line: await done, added: objects.length - count };
   }
-  assert.deepEqual(said, { first: { line: changed, added: 0, waiting: false, held: false }, second: { line: changed, added: 0 }, same: { line: kept, added: 0 } });
+  // So are the same rows of a scene made anew under its own ids meanwhile, nothing clicked.
+  {
+    const helper = gated(), { objects, ball, knife, one } = await cutScene(helper), count = objects.length;
+    moved(one, -1.6);
+    const bakes = bakery(objects), done = bakes.command([ball, knife]);
+    try {
+      await flush();
+      bakes.choose(madeAnew(objects, [ball, knife]));
+    } finally { helper.open(); }
+    said.anew = { line: await done, added: objects.length - count };
+  }
+  assert.deepEqual(said, { first: { line: changed, added: 0, waiting: false, held: false }, second: { line: changed, added: 0 },
+    same: { line: kept, added: 0 }, anew: { line: kept, added: 0 } });
 });
 
 test('the Hollower and Mesh Master take the selection they were opened on, or stop and say so: a row clicked while they wait for a Cage\'s form', async () => {
@@ -241,9 +258,19 @@ test('the Hollower and Mesh Master take the selection they were opened on, or st
     try { await flush(); bakes.choose([ball]); } finally { helper.open(); }
     said.meshMaster = await opened;
   }
+  // The same rows of a scene made anew under its own ids meanwhile, nothing clicked: both panels open, as they do on a
+  // scene left alone.
+  for (const [name, hollowing] of [['hollowerAnew', true], ['meshMasterAnew', false]]) {
+    const helper = gated(), { objects, one } = await cutScene(helper, [160, 0, 0]);
+    moved(one, -.4);
+    const bakes = bakery(objects), opened = given(bakes.collect([one], hollowing));
+    try { await flush(); bakes.choose(madeAnew(objects, [one])); } finally { helper.open(); }
+    said[name] = await opened;
+  }
   assert.deepEqual(said, {
     first: 'The selection changed while the Hollower waited for Cage 1\'s form. | Open the Hollower again.',
     second: 'The selection changed while the Hollower waited for Cage 1\'s form. | Open the Hollower again.',
     meshMaster: 'The selection changed while Mesh Master waited for Cage 1\'s form. | Open Mesh Master again.',
+    hollowerAnew: 'opened', meshMasterAnew: 'opened',
   });
 });

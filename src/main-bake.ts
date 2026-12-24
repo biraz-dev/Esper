@@ -284,12 +284,15 @@ export function createBake(deps: BakeDeps) {
     return !hiding ? selected : [...new Set(selected.flatMap(object => withDescendants([object], objects)
       .filter(mesh => mesh === object || !(isLocator(mesh) || isModifier(mesh) || cuts(mesh)))))];
   }
-  // Whether the selection is still `picked`, the one made at the press: the same objects, in the same order. Bake SDF,
+  // Whether the selection is still `picked`, the one made at the press: the same rows, in the same order. Bake SDF,
   // the Hollower and Mesh Master look after each wait for a Cage's form, and stop where it is not (bakeSDFCommand,
   // collectExport), as the Slice and Make Panels do. The Scene list takes clicks while the scene is held, and all three
   // read the selection afresh once the wait is over: a row clicked meanwhile was baked, or opened, in place of what was
-  // selected at the press, and its own Cages were never waited for.
-  const stillSelected = (picked: readonly THREE.Mesh[]) => getSelected().length === picked.length && getSelected().every((mesh, i) => mesh === picked[i]);
+  // selected at the press, and its own Cages were never waited for. (Told by their ids, not as the objects they are: a
+  // Detail that the engine refuses is put back from the undo history while a command waits, main.ts putCageDetailBack,
+  // and that makes every object of the scene anew under its own id, the same rows selected. Nobody clicked, and the
+  // command goes on with the Cages as they went back.)
+  const stillSelected = (picked: readonly THREE.Mesh[]) => getSelected().length === picked.length && getSelected().every((mesh, i) => mesh.uuid === picked[i].uuid);
   function bakeSubject(hiding = true): BakeSubject {
     const selected = [...getSelected()], cutting = sdfAssemblies(objects.filter(isSDF), objects);
     const chosen = chosenOf(hiding);

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
 import { sphere } from './slice-kit.mjs';
-import { exportedOnPage, helperRunner } from './export-page-kit.mjs';
+import { exportedOnPage, helperRunner, madeAnew } from './export-page-kit.mjs';
 
 // Export STL pressed while a Cage that goes into the file has its newest form still to come (its points just moved):
 // it waits for that form, the scene held ("Export STL · Waiting for Cage 1's form · Escape cancels"). The Scene list
@@ -23,6 +23,12 @@ import { exportedOnPage, helperRunner } from './export-page-kit.mjs';
 // cancelled" alone; the stop said before the footer is put back to what it said before the wait, so that nothing is
 // said; the selection taken once the wait is over, not at the press. And one that the second test catches: the
 // selection looked at again after the file is written too, which says "nothing written" of a file just written.
+//
+// The rows are compared by their ids, not as the objects they are: the page puts a Detail that the engine refused back
+// from its undo history, which makes every object of the scene anew under its own id, the same rows selected. Coming
+// while the export waited, that stopped it with "The selection changed" though nobody had clicked (the review of 23
+// December, in the test browser, a refusal stood in for the engine's: two Cages to Fine, the second's refused). Seen
+// failing before the change (the case `anew`).
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
@@ -116,27 +122,36 @@ test('Export STL writes the selection made at the press or nothing: a row clicke
       reordered: await run(made => [made.one, made.ball], made => [made.ball, made.one]),
       // Cage 1's own row clicked again: the same selection, a new list. The export goes on, and writes Cage 1 as moved.
       same: await run(made => [made.one], made => [made.one]),
+      // Nothing clicked, but every object of the scene made anew under its own id meanwhile: the same rows. It goes on.
+      anew: await run(made => [made.one], made => madeAnew(made.objects, [made.one])),
     };
     const stopped = { waited: waiting, line: changed, wrote: 'nothing' };
-    assert.deepEqual(seen, { clicked: stopped, cageOfItsOwn: stopped, added: stopped, reordered: stopped, same: { waited: waiting, line: exported(1), wrote: 'Cage 1, moved' } });
+    assert.deepEqual(seen, { clicked: stopped, cageOfItsOwn: stopped, added: stopped, reordered: stopped,
+      same: { waited: waiting, line: exported(1), wrote: 'Cage 1, moved' }, anew: { waited: waiting, line: exported(1), wrote: 'Cage 1, moved' } });
   } finally { setCageGridMaker(undefined); clearCageGrids(); }
 });
 
 // What must not start happening. With no Cage in what is written the export waits for no form, and takes the selection
 // as it stands at the press: a row clicked while the form is meshed stops nothing, and the file is that selection's, as
-// it always was.
-test('with no Cage to wait for, a row clicked while Export STL meshes stops nothing: the file is the selection made at the press', async () => {
+// it always was. And the line counts what the file holds: it counted the rows selected once the file was written, so
+// that a row Shift-clicked while Ball was meshed made it "Exported 2 mesh object(s)" of a file of Ball alone (seen
+// failing before the change, as the review of 23 December found it).
+test('with no Cage to wait for, a row clicked while Export STL meshes stops nothing: the file is the selection made at the press, and the line counts what it holds', async () => {
   try {
     clearCageGrids(); setCageGridMaker(builder);
     const alone = {};
     for (const name of ['ball', 'second']) { const made = scene(); alone[name] = await exportedOnPage(made.objects, [made[name]]); }
     assert.notEqual(alone.ball.file, alone.second.file, 'each ball is a file of its own');
-    const made = scene();
-    // (Ball 2's row is clicked as the mesher is handed the export's first job: the selection has been read by then.)
-    let jobs = 0, press;
-    press = pressed(made.objects, [made.ball], { run(job, key) { if (!jobs++) press.click([made.second]); return helperRunner.run(job, key); }, cancel() {} });
-    const done = await press.done;
-    assert.deepEqual({ clickedWhileMeshing: jobs > 0, line: done.line, wrote: done.file === alone.ball.file ? 'Ball' : done.file === alone.second.file ? 'Ball 2' : done.file ? 'something else' : 'nothing' },
-      { clickedWhileMeshing: true, line: exported(1), wrote: 'Ball' });
+    // (The row is clicked as the mesher is handed the export's first job: the selection has been read by then.)
+    const run = async rows => {
+      const made = scene();
+      let jobs = 0, press;
+      press = pressed(made.objects, [made.ball], { run(job, key) { if (!jobs++) press.click(rows(made)); return helperRunner.run(job, key); }, cancel() {} });
+      const done = await press.done;
+      return { clickedWhileMeshing: jobs > 0, line: done.line, wrote: done.file === alone.ball.file ? 'Ball' : done.file === alone.second.file ? 'Ball 2' : done.file ? 'something else' : 'nothing' };
+    };
+    const ballsFile = { clickedWhileMeshing: true, line: exported(1), wrote: 'Ball' };
+    // Ball 2's row clicked in Ball's place; and Shift-clicked, so that both are selected as the file is written.
+    assert.deepEqual({ inItsPlace: await run(made => [made.second]), added: await run(made => [made.ball, made.second]) }, { inItsPlace: ballsFile, added: ballsFile });
   } finally { setCageGridMaker(undefined); clearCageGrids(); }
 });
