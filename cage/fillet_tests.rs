@@ -228,17 +228,87 @@ fn a_fillet_grows_from_nothing_as_two_parts_meet_and_only_adds_clay() {
     );
 }
 fn crossings(form: &Form) -> crate::contact::Seams {
+    crate::contact::find(&rows(form), None)
+}
+fn rows(form: &Form) -> Vec<f32> {
     let cage = HexCage::new(form.points.len(), &form.cells).unwrap();
     let framed = cage
         .subdivision()
         .framed_triangles(&form.points, &[])
         .unwrap();
-    let rows: Vec<f32> = framed
-        .1
-        .iter()
-        .flat_map(|t| std::iter::once(t.cell as f32).chain(t.points.into_iter().flatten()))
-        .collect();
-    crate::contact::find(&rows, None)
+    let row = |t: &crate::SurfaceTriangle| {
+        std::iter::once(t.cell as f32).chain(t.points.into_iter().flatten())
+    };
+    framed.1.iter().flat_map(row).collect()
+}
+
+// Two bars that cross, and a solid turned inside out that stands across the one: skins that are
+// seen, buried and turned inside out, many of them cut by a crossing or by several. What the pass
+// holds of each, at ten places on every triangle, is the winding read just outside it there. And
+// a node just under a buried skin is never taken for one whose skin is seen, though its winding
+// be turned from two to one, as a node's is that lies between a flat facet and the smooth surface
+// over it. Of 43,511 places, seen failing on the node's winding taken alone (16,663), on a
+// crossed triangle that takes the level of its first crossing, not of the nearest (162), and on
+// one reading for the whole of a crossing that a third part cuts (6).
+#[test]
+fn every_place_of_every_skin_is_known_for_seen_or_buried() {
+    let mut form = Form::default()
+        .bar([0.; 3], 0, 1.2, 3, |_| 0.3)
+        .bar([0.02, 0.01, 0.13], 1, 1.1, 3, |_| 0.36)
+        .bar([0.6, 0.05, 0.], 2, 0.6, 1, |_| 0.55);
+    for i in form.cells.last_mut().unwrap().chunks_mut(2) {
+        i.swap(0, 1);
+    }
+    let rows = rows(&form);
+    let seams = crate::contact::find(&rows, None);
+    let tris: Vec<Triangle> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
+    let guides = GuideTriangle::from_samples(&rows);
+    let mut vol = Volume::new([-1.5; 3], 0.03, [101; 3]);
+    let mut bins = ScanBins::new(&vol, &tris);
+    let skins = Skins::new(&vol, &tris, &guides, &seams, |_| 0.24, &mut bins);
+    let skin = Skin::new(&tris, &guides, &skins, vol.h);
+    let mut found = std::collections::BTreeMap::<i32, usize>::new();
+    let (mut wrong, mut taken) = (0, 0);
+    for (t, tri) in tris.iter().enumerate() {
+        for place in 0..10 {
+            let [u, v] = [
+                [1, 1],
+                [1, 4],
+                [1, 7],
+                [1, 10],
+                [4, 1],
+                [4, 4],
+                [4, 7],
+                [7, 1],
+                [7, 4],
+                [10, 1],
+            ][place]
+                .map(|k| k as f32 / 12.);
+            let on = add(
+                add(tri.p[0], sub(tri.p[1], tri.p[0]), u),
+                sub(tri.p[2], tri.p[0]),
+                v,
+            );
+            let step = 0.004 * vol.h;
+            let [outside, inside] =
+                [step, -step].map(|step| bins.winding(&vol, &tris, add(on, tri.n, step)));
+            if inside - outside != 1 {
+                // (Nearer to a crossing than that.)
+                continue;
+            }
+            *found.entry(outside).or_default() += 1;
+            wrong += usize::from(skin.level(t, on) != outside);
+            vol.guide[0] = t as u32 + 1;
+            let told = tells(&vol, &skin, &[1], 0, add(on, tri.n, -step));
+            taken += usize::from(told != (outside == 0));
+        }
+    }
+    println!("places by the winding outside them {found:?}, wrong {wrong}, taken wrongly {taken}");
+    assert!(
+        [-1, 0, 1].iter().all(|k| found.get(k) > Some(&100)),
+        "{found:?}"
+    );
+    assert_eq!((wrong, taken), (0, 0), "of {found:?}");
 }
 
 // Clay new in the air that does not touch the form's own, a pit with its mouth closed, and a pit

@@ -119,6 +119,7 @@ impl Skins {
             .collect();
         creases.sort_by_key(|c| c.tris);
         creases.dedup_by_key(|c| c.tris);
+        let mut creases = pieces(tris, creases, vol.h);
         for crease in &mut creases {
             crease.outside = outside(vol, tris, bins, crease);
         }
@@ -152,6 +153,55 @@ impl Skins {
             around,
         }
     }
+}
+
+/// A crossing that a third part of the surface cuts is taken as the pieces it is cut into: what
+/// lies about them is not the same.
+fn pieces(tris: &[Triangle], creases: Vec<Crease>, h: f32) -> Vec<Crease> {
+    let mut others = HashMap::<u32, Vec<u32>>::new();
+    for c in &creases {
+        let [a, b] = c.tris;
+        others.entry(a).or_default().push(b);
+        others.entry(b).or_default().push(a);
+    }
+    let mut found = Vec::with_capacity(creases.len());
+    for c in creases {
+        let [a, b] = c.tris;
+        let along = sub(c.ends[1], c.ends[0]);
+        let mut cuts: Vec<f32> = others[&a]
+            .iter()
+            .filter(|&&t| t != b && others[&b].contains(&t))
+            .filter_map(|&t| {
+                let third = &tris[t as usize];
+                let [from, to] = c.ends.map(|p| dot(sub(p, third.p[0]), third.n));
+                let part = from / (from - to);
+                let at = add(c.ends[0], along, part);
+                let within = |i: usize| dot(sub(at, third.p[i]), third.inward[i]) >= 0.;
+                ((from < 0.) != (to < 0.) && (0..3).all(within)).then_some(part)
+            })
+            .collect();
+        cuts.sort_by(f32::total_cmp);
+        cuts.push(1.);
+        let (least, mut last) = (1e-3 * h / sq(along).sqrt().max(1e-3 * h), 0.);
+        for (k, &part) in cuts.iter().enumerate() {
+            let end = k + 1 == cuts.len();
+            // (A piece too short to look about is left to the one beside it.)
+            if part - last > least && (end || 1. - part > least) || end {
+                found.push(Crease {
+                    ends: [last, part].map(|part| {
+                        if part == 1. {
+                            c.ends[1]
+                        } else {
+                            add(c.ends[0], along, part)
+                        }
+                    }),
+                    ..c
+                });
+                last = part;
+            }
+        }
+    }
+    found
 }
 
 /// The winding outside both sheets of a crossing: read a little way off to either side, where the
@@ -402,7 +452,8 @@ impl<'a> Skin<'a> {
             // (At a bend of the curve two crossings are as near: the one it stands clearer of
             // tells its side.)
             let close = 1e-4 * self.h;
-            if far < best.0 - close || (far < best.0 + close && height.abs() > best.1) {
+            let clearer = height.abs() > best.1 || height.abs() == best.1 && far < best.0;
+            if far < best.0 - close || (far < best.0 + close && clearer) {
                 let inside = i32::from(height < 0.);
                 best = (far.min(best.0), height.abs(), cut.outside + inside);
             }
@@ -916,6 +967,9 @@ fn curves(
         let (straight, crossed) = (near(a, c) && near(b, d), near(a, d) && near(b, c));
         let swapped = if straight != crossed {
             crossed
+        } else if !straight {
+            // Two curves that meet where three sheets do.
+            continue;
         } else {
             let (straight, crossed) = (a == c || b == d, a == d || b == c);
             if straight == crossed {
