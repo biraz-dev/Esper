@@ -20,8 +20,10 @@ pub(crate) struct Bent {
 
 /// The distance from `p` to the smooth surface that `triangle` stands for, by
 /// the normals of its corners (`guide`). A flat facet, whose corners' normals
-/// are its own, keeps its own distance to the bit. One with no area has none on
-/// either side of it: its distance is the way to its line, never less than 0.
+/// are its own, keeps its own distance to the bit. One with no area is a line or
+/// a point of the surface, bent by the normals that the facets round it lend its
+/// corners; where they lend none it has no sides, and its distance is the way
+/// there, never less than 0.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn bent(p: V, triangle: &Triangle, guide: &GuideTriangle) -> Bent {
     let sheet = Sheet::new(triangle, guide);
@@ -221,7 +223,8 @@ struct Place {
     /// From that point to the bent facet's.
     lift: Four,
     normal: Four,
-    /// How long `normal` is; nothing for a collapsed facet, whose corners have none to bend it by.
+    /// How long `normal` is; nothing for a facet with no area whose corners were
+    /// lent no normals, as beside a sharp edge or alone.
     length: f32,
     /// How far `p` stands from the flat facet, and from the bent one, along `normal`.
     height: f32,

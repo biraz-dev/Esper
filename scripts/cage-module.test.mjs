@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { differingGrids, dragged, elevenCages, engineFingerprints, extent, labFile, labScripts, movablePoint } from './cage-grids.mjs';
+import { differingGrids, dragged, elevenCages, engineFingerprints, extent, flatFingerprint, labFile, labScripts, movablePoint } from './cage-grids.mjs';
 import { moduleURL } from './load-typescript.mjs';
 
 // The cage engine's entry module (src/cage-module.ts) driven as Esper's cage helper will drive it,
@@ -210,31 +210,38 @@ test('the SIMD and plain builds give the same grids to the bit on the eleven cag
   assert.equal(differ.length, 0, `SIMD and plain differ:\n${differ.join('\n')}`);
 });
 
-// The engine's own grids of the eleven cages, settled, dragged (three moves) and settled after, as
-// the engine of Cage stage 1 made them (commit e7e45cc, before a Cage had a Detail): each a
-// fingerprint of the grid's frame, first node, spacing, size and every value (cage-grids.mjs).
-const STAGE_ONE_GRIDS = [
-  'Rounded box: d1e85176ea83e5d8 dfdcb9df59459638 abec5088058a25d2',
-  'Curled tentacle: cb0a6890d818d94f 4f963a28abd59e82 72dfc0a2a341e12a',
-  'Open handle: 1093a38a280d60ad d9554d0fc572ede7 837c762f134f7b0a',
-  'Twin horns: 5559fa331bf1a369 700d9e3a995d57bf 56fd57fc0d0f0c19',
-  'Crossing: 8b43244fbe32f22f b9cca48156367e94 b9cca48156367e94',
-  'Needle: 05a893f63299c318 83e5d86547fbbb79 83e5d86547fbbb79',
-  'Pinch: aa5cd5f3696189ec 0ce394c9ba50972b 0ce394c9ba50972b',
-  'Pinched curl: a2b081abee45dad2 8e17a9821af91c2c 8e17a9821af91c2c',
-  'Concave inset: d1e85176ea83e5d8 358decc6063ba770 371d7553e77d78cd',
-  '32-cell arch: d1504d1f8aac3df3 e5d2fb7e0b237015 78b454016dcc4965',
-  '64-cell block: 3bf7210cc026e2a6 e90a49c77f9c412c ae831f51cffba253',
+// The engine's own grids of the eleven cages, settled, dragged (three moves) and settled after: each a
+// fingerprint of the grid's frame, first node, spacing, size and every value (cage-grids.mjs), so that no
+// value changes unseen. Taken when the engine began to measure to the smooth surface that a cage's flat
+// facets stand for (cage/bent.rs, 24 December). Until then they were those of Cage stage 1's engine
+// (commit e7e45cc, before a Cage had a Detail).
+const ENGINE_GRIDS = [
+  'Rounded box: afe082f4710f2df5 5d493753aff2ec26 8b7c517dd1d3852c',
+  'Curled tentacle: c188ff2b2940ae88 62694c891fed1172 16df526c0af1933b',
+  'Open handle: cc1ce63347d9d67b 89e6b08aaaec6906 477f11ca1d03ff87',
+  'Twin horns: 83d0968a9e2dadac dcf320206c4c35ad 690c378c4931cbf7',
+  'Crossing: e1324adbe85064b3 667101a54b2332f8 667101a54b2332f8',
+  'Needle: 55dc6544a34e72b3 117d938ba5c529d1 117d938ba5c529d1',
+  'Pinch: 56575ae446dfb4c5 c1ddf7bf21248d48 c1ddf7bf21248d48',
+  'Pinched curl: 305779f9151f3ecc 6cda88a22bfcc993 6cda88a22bfcc993',
+  'Concave inset: afe082f4710f2df5 611131e39b390afd 48dee63b0e907b27',
+  '32-cell arch: 4e05765244ddda39 28c927a5884939b4 e4321d7f5d0a9124',
+  '64-cell block: 41104ad8d5729181 6689cb670e386094 91bf5f2fdea0f100',
 ];
-const unlike = lines => lines.flatMap((line, i) => line === STAGE_ONE_GRIDS[i] ? [] : [line]);
+// And those of a cube with every edge creased, whose facets are flat and need no bending: these are
+// still the grids that the engine of stage 1 makes.
+const FLAT_GRID = 'Creased cube: 0065646516f41365 3f15b0dd384c6af5 3f15b0dd384c6af5';
+const unlike = lines => lines.flatMap((line, i) => line === ENGINE_GRIDS[i] ? [] : [line]);
 
-// Seen failing: before the engine took a Detail (set_detail missing); and on a module that sets
-// the factor only when one is given, so that a build after an Extra fine one stays Extra fine.
+// Seen failing: before the engine took a Detail (set_detail missing); on a module that sets the
+// factor only when one is given, so that a build after an Extra fine one stays Extra fine; on the
+// engine of stage 1 (the eleven); and on one that bends flat facets too (the cube).
 test('at Detail 1 the engine makes the lab\'s own grids to the bit, and a finer Detail does not linger', async () => {
   for (const builds of [{ simd }, { plain }]) {
     const scripts = labScripts(), cage = await loadCageModule(builds, scripts);
     let differ = unlike(engineFingerprints(cage, scripts, 1));
     assert.equal(differ.length, 0, `at Detail 1 these grids are not the lab's own:\n${differ.join('\n')}`);
+    assert.equal(flatFingerprint(cage, scripts, 1), FLAT_GRID, 'the grids of a cube with flat sides changed');
     if (!cage.simd) continue;
     differ = unlike(engineFingerprints(cage, scripts, 2));
     assert.equal(differ.length, 11, 'Extra fine makes every grid finer');
