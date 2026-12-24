@@ -14,6 +14,7 @@ pub(crate) struct Bent {
     /// The smooth surface's normal at `point`, of length one.
     pub normal: V,
     /// The place on the smooth surface that answers to the flat triangle's nearest point.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub point: V,
 }
 
@@ -114,5 +115,66 @@ pub(super) fn smooth(
         if (smooth.distance - d).abs() < 0.8 * vol.h {
             vol.dist[i] = d + keep * keep * (3. - 2. * keep) * (smooth.distance - d);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A triangle with its corners on a ball of radius 1, about a tenth of a unit across, and the
+    // same with its own normal at every corner.
+    fn on_a_ball(flat: bool) -> (Triangle, GuideTriangle) {
+        let p = [[0., 0.], [0.11, 0.01], [0.04, 0.09]].map(|[x, y]: [f32; 2]| {
+            let z = (1. - x * x - y * y).sqrt();
+            [x, y, z]
+        });
+        let mut row = [0.; 10];
+        for (i, v) in p.iter().flatten().enumerate() {
+            row[i + 1] = *v;
+        }
+        let triangle = Triangle::new(&row);
+        let mut guide = GuideTriangle::from_samples(&row)[0].clone();
+        (guide.normals, guide.planar) = if flat {
+            ([triangle.n; 3], true)
+        } else {
+            (p, false)
+        };
+        (triangle, guide)
+    }
+    #[test]
+    fn a_flat_facet_keeps_its_flat_distance_and_a_round_one_reads_its_ball() {
+        let (triangle, planar) = on_a_ball(true);
+        let (_, round) = on_a_ball(false);
+        let (mut flat, mut smooth) = (0f32, 0f32);
+        for i in 0..125 {
+            let [u, v, up] = [i % 5, i / 5 % 5, i / 25].map(|v| v as f32 / 4.);
+            let (u, v) = if u + v > 1. { (1. - u, 1. - v) } else { (u, v) };
+            let on = add(
+                add(triangle.p[0], sub(triangle.p[1], triangle.p[0]), u),
+                sub(triangle.p[2], triangle.p[0]),
+                v,
+            );
+            let p = add(on, triangle.n, 0.1 * up - 0.05);
+            let height = dot(sub(p, triangle.p[0]), triangle.n);
+            assert_eq!(
+                bent(p, &triangle, &planar).distance.to_bits(),
+                height.to_bits()
+            );
+            let read = bent(p, &triangle, &round);
+            let ball = sq(p).sqrt() - 1.;
+            flat = flat.max((height - ball).abs());
+            smooth = smooth.max((read.distance - ball).abs());
+            assert!((sq(read.normal).sqrt() - 1.).abs() < 1e-6);
+            assert!(
+                (sq(read.point).sqrt() - 1.).abs() < 1.5e-4,
+                "the place is on the ball"
+            );
+        }
+        // The facet's middle lies 0.0016 under the ball.
+        assert!(
+            flat > 1.2e-3 && smooth < 1.5e-4,
+            "flat {flat}, smooth {smooth}"
+        );
     }
 }

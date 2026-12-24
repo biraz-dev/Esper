@@ -166,40 +166,6 @@ impl Triangle {
             dot(sub(p, self.p[0]), self.n).powi(2)
         }
     }
-    // A sample beyond a sharp edge has a unique nearest point, although two
-    // incident triangle planes can tie. Its distance gradient follows the
-    // displacement from that point and varies continuously around the edge.
-    fn distance_and_normal(&self, p: V, outside: bool) -> (f32, V) {
-        let height = dot(sub(p, self.p[0]), self.n);
-        let mut offset = self.n.map(|n| n * height);
-        let mut best = f32::MAX;
-        for k in 0..3 {
-            let d = sub(p, self.p[k]);
-            if dot(d, self.inward[k]) < 0. {
-                let u = (dot(d, self.edge[k]) * self.inv_len[k]).clamp(0., 1.);
-                let candidate = add(d, self.edge[k], -u);
-                let d2 = sq(candidate);
-                if d2 < best {
-                    best = d2;
-                    offset = candidate;
-                }
-            }
-        }
-        let distance = if best == f32::MAX {
-            height.abs()
-        } else {
-            best.sqrt()
-        };
-        if distance * distance * self.inv_len[0] <= f32::EPSILON * f32::EPSILON {
-            return (distance, self.n);
-        }
-        let sign = if !outside && dot(offset, self.n) < 0. {
-            -1.
-        } else {
-            1.
-        };
-        (distance, offset.map(|u| u * (sign / distance)))
-    }
     fn extent(&self) -> [V; 2] {
         [
             std::array::from_fn(|i| self.p[0][i].min(self.p[1][i]).min(self.p[2][i])),
