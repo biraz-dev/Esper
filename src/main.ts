@@ -584,22 +584,30 @@ async function main() {
   // A level chosen in the Inspector whose grid could not be made is put back (cage-volumes.ts): taken back as if never
   // chosen where the choice is still the last step, otherwise as an edit of its own (or within one under way); and said
   // under Detail, of every Cage it was taken back for (a choice made for several is one step, taken back whole: each
-  // of them is found by its level, another now than before). A helper grown too large is replaced while no Cage is at
-  // Extra fine, and let go with none in its place where no Cage is left (cage-requests.ts; asked again as the scene's
-  // objects change: updateObjectCount).
+  // of them is found by its level, another now than before), or in the footer where none of them is selected. A helper
+  // grown too large is replaced while no Cage is at Extra fine, and let go with none in its place where no Cage is left
+  // (cage-requests.ts; asked again as a level is put back, and as the scene's objects change: updateObjectCount).
   const putCageDetailBack: CageDetailPutBack = ({ mesh, from, to, why, token }) => {
     const live = objects.find(object => object.uuid === mesh.uuid);
     if (!live || !isCage(live) || cageDetailOf(live).id !== to || !history) return;
     const before = new Map(objects.filter(object => isCage(object)).map(object => [object.uuid, cageDetailOf(object).id] as const));
-    if (!(typeof token === 'number' && !history.editing && history.mark() === token + 1 && history.rollback(token))) {
-      const open = history.editing;
-      if (!open) history.begin();
-      setCageDetail(live, from);
-      if (!open) commitEdit();
-    }
+    // (The levels alone go back, on the Cages as they stand. The scene is not made anew as an Undo makes it, for nobody
+    // pressed Undo: what was selected or typed since, a rename box, and an export or a command under way are left alone.)
+    const levels = (state: HistoryState) => {
+      for (const row of state.objects) {
+        const cage = objects.find(object => object.uuid === row.id);
+        if (cage && isCage(cage)) setCageDetail(cage, row.cageDetail ?? 'balanced');
+      }
+    };
+    const taken = typeof token === 'number' && !history.editing && history.mark() === token + 1 && history.rollback(token, levels), open = history.editing;
+    if (!taken) { if (!open) history.begin(); setCageDetail(live, from); }
+    if (!open) commitEdit();
+    cagesChanged();
     const back = objects.filter(object => isCage(object) && before.has(object.uuid) && cageDetailOf(object).id !== before.get(object.uuid));
     syncActions(); modifiers.update(); invalidate();
-    objectOptions?.sayCageDetail(back.length ? back.map(object => object.uuid) : [mesh.uuid], cageDetailPutBackSaid(to, back.length ? back.map(object => cageDetailOf(object).id) : from, why));
+    const spoken = back.length ? back : [live], words = cageDetailPutBackSaid(to, spoken.map(object => cageDetailOf(object).id), why);
+    // (Under Detail where one of them is selected; otherwise in the footer, by its name.)
+    if (!objectOptions?.sayCageDetail(spoken.map(object => object.uuid), words)) report(`${live.name} · ${words}`);
   };
   window.addEventListener('online', () => cagesOnline());
   const finest = CAGE_DETAIL_LEVELS[CAGE_DETAIL_LEVELS.length - 1].id;

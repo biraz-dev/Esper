@@ -431,8 +431,8 @@ test('a level chosen in the Inspector is asked for exactly by the page\'s meshin
 // back, whose grid the Cage had shown all along and which goes into the file: not named as left out (the review of the
 // joined branch, 21 December: Export STL pressed while Extra fine was coming wrote Cage 1 at Balanced, and said "Cage 1
 // was left out: its form could not be made (its grid would hold 18.0 million samples, and a Cage takes 16.8 million)").
-// Put back as the page puts it back (main.ts putCageDetailBack): undone where the choice is still the last step, the
-// Cage made anew in its place (history.ts rollback), and otherwise set on the Cage. Seen failing before the change:
+// Put back both ways the page has known (main.ts putCageDetailBack): set on the Cage; and undone, the Cage made anew in
+// its place, as it was until 24 December where the choice was still the last step. Seen failing before the change:
 // named as left out where the choice was undone. And on a wrong cure: a Cage whose chosen level is still coming taken
 // at the level it came from (the export went on before the chosen level's grid came). (A cure that names no Cage whose
 // chosen level was refused, the Cage taken as it shows, passes here: the grid it goes back to is the one it showed, and

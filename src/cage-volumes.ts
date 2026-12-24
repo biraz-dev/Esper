@@ -325,9 +325,8 @@ function requested(record: CageRecord, level: CageDetailLevel, ask: Omit<CageAsk
       // (Left as it is, still coming for whoever looks, and the page is not told from here: whoever asked exactly puts
       // the level back first, then lets this go and has the page look again, cageShown. Told from here, the page looked
       // while the choice still stood, and asked a second time, exactly, for the level that had just been refused. And
-      // let go of here, it was asked for once more as the level was put back: the page, taking the choice back, first
-      // looks at the scene as it still stands, the Cage at that level and its choice forgotten, and a Cage whose frame
-      // shows (one that cuts, or whose first mesh is still being made) asked for it as for any settle.)
+      // let go of here, it would be asked for once more, as for any settle, by whatever looked at the Cage before its
+      // level is back.)
       throw Object.assign(new Error(reason(error)), { name: CAGE_LEVEL_REFUSED });
     } else { made.failure = reason(error); delete made.coming; came++; told(made.failure); }
     throw error;
@@ -344,8 +343,12 @@ const changing = new WeakMap<Mesh, { from: CageDetailId; to: CageDetailId; token
  * setCageGridMaker): its grid at the new level is asked for exactly, the grid it had shown meanwhile. If that grid
  * cannot be made, the level is put back; once it has come, the change stands. */
 export function cageDetailChanged(mesh: Mesh, from: CageDetailId, token?: unknown) {
-  const to = levelOf(mesh).id;
+  const level = levelOf(mesh), to = level.id, record = recordOf(mesh);
   if (to === from) changing.delete(mesh); else changing.set(mesh, { from, to, token });
+  // (A grid kept under the level chosen may have been built at the level below, a project opened short of memory, say:
+  // chosen on purpose, the level is tried afresh, exactly, unless a Cage shows that grid.)
+  const key = record && cageGridKey(record, level), kept = key ? entries.get(key)?.built : undefined;
+  if (to !== from && key && kept?.short && kept.factor < level.factor && !shown(key)) entries.delete(key);
   cagesChanged();
 }
 
@@ -386,7 +389,10 @@ export function startCageDrag(mesh: Mesh, pixel: number) {
 /** The drag ends: its last pose's settled grid is asked for, the last preview shown until it comes. A preview still
  * coming is dropped as it comes. */
 export function endCageDrag(mesh: Mesh) {
-  if (drags.delete(mesh)) cageShown(mesh);
+  if (!drags.delete(mesh)) return;
+  cageShown(mesh);
+  // (Let go at a pose whose form is kept, a Cage may be in the helper's trouble no more: the footer looks.)
+  cagesChanged();
 }
 /** Whether `mesh`'s points are being dragged. */
 export const cageDragging = (mesh: Mesh): boolean => drags.has(mesh);
@@ -558,7 +564,11 @@ export function cageShown(mesh: Mesh): CageShown | undefined {
     if (!drag.busy && drag.tried !== record) preview(mesh, record, drag);
     return before;
   }
-  if (!entry && maker && answered(mesh) && !(performance.now() < (troubled.get(key)?.after ?? 0))) {
+  // (The meshing's copy of a Cage that has changed since it was taken, its work on the scene before still under way: the
+  // grid of what the Cage was is wanted by nobody any more, and is not asked for. A level just put back was asked for so
+  // once more, as any settle, and built at the level below under the key of the level refused.)
+  const passed = original && recordOf(original) ? cageGridKey(recordOf(original)!, levelOf(original)) !== key : false;
+  if (!entry && maker && !passed && answered(mesh) && !(performance.now() < (troubled.get(key)?.after ?? 0))) {
     asked.set(mesh, key);
     const exact = change?.to === level.id;
     const coming = requested(record, level, { ...(exact ? { exact } : {}), owner: mesh.uuid }), refused = entries.get(key);
@@ -714,8 +724,7 @@ export async function cagesSettled(meshes: readonly Mesh[]): Promise<CageLeftOut
     return answered;
   };
   // (Each Cage as it is asked for, and the level it goes back to if the level chosen for it in the Inspector cannot be
-  // made: put back while the export waits, that level is set on the Cage, or on one made anew in its place by an Undo,
-  // main.ts putCageDetailBack.)
+  // made: put back while the export waits, main.ts putCageDetailBack.)
   const wanted = cages.map(mesh => {
     const record = recordOf(mesh)!, level = levelOf(mesh), change = changing.get(mesh);
     keptAgain(mesh, cageGridKey(record, level));
