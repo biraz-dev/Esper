@@ -139,10 +139,12 @@ struct GuideTriangle {
     // normal, one to each smooth piece of the fan there; how far inside the
     // corner it runs; and how sharp an edge meets there, from 0 to 1. And half
     // the height of each corner's tangent plane (within) over each (outer).
+    // Flat: the three normals are the facet's own.
     bend: [V; 3],
     inset: V,
     crisp: V,
     rise: [V; 3],
+    flat: bool,
 }
 impl GuideTriangle {
     fn from_samples(data: &[f32]) -> Vec<Self> {

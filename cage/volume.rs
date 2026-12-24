@@ -1220,11 +1220,16 @@ fn preserve_slits(
     // inside their facet's two-voxel seeding bounds.
     let [lo, hi] = vol.region(ext, 2. * vol.h);
     let strides = [1, nx, nx * ny];
+    // Neighbours are of one owner nearly everywhere, which their guides tell
+    // without a look at the facets.
+    let owners: Vec<_> = std::iter::once(usize::MAX)
+        .chain(tris.iter().map(|t| t.owner))
+        .collect();
     // The probes below read the flat skins, and so does this: beside a facet
     // that is bent, the distance held may be a little over a step or under.
     let near = |i: usize, p: V| match vol.guide[i] as usize {
         0 => false,
-        id if guides[id - 1].planar => vol.dist[i].abs() < vol.h,
+        id if guides[id - 1].flat => vol.dist[i].abs() < vol.h,
         id => tris[id - 1].distance2(p) < vol.h * vol.h,
     };
     let mut slits = Vec::new();
@@ -1249,20 +1254,24 @@ fn preserve_slits(
                 })
             {
                 let i = row + x;
-                let p = vol.world(x, y, z);
-                if !near(i, p) {
+                let id = vol.guide[i] as usize;
+                if id == 0 {
                     continue;
                 }
-                let a = &tris[vol.guide[i] as usize - 1];
                 for (axis, stride) in strides.iter().enumerate() {
                     let j = i + stride;
-                    let mut next = p;
-                    next[axis] += vol.h;
-                    if a.n[axis] <= 0.15 || !near(j, next) {
+                    let other = vol.guide[j] as usize;
+                    if other == 0 || owners[id] == owners[other] {
                         continue;
                     }
-                    let b = &tris[vol.guide[j] as usize - 1];
-                    if a.owner == b.owner || b.n[axis] >= -0.15 || dot(a.n, b.n) > -0.65 {
+                    let (a, b) = (&tris[id - 1], &tris[other - 1]);
+                    if a.n[axis] <= 0.15 || b.n[axis] >= -0.15 || dot(a.n, b.n) > -0.65 {
+                        continue;
+                    }
+                    let p = vol.world(x, y, z);
+                    let mut next = p;
+                    next[axis] += vol.h;
+                    if !near(i, p) || !near(j, next) {
                         continue;
                     }
                     let exit = dot(a.n, sub(a.p[0], p)) / a.n[axis];
