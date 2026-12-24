@@ -312,7 +312,8 @@ fn every_place_of_every_skin_is_known_for_seen_or_buried() {
 }
 
 // Clay new in the air that does not touch the form's own, a pit with its mouth closed, and a pit
-// left open, in a slab of clay below z = 4.
+// left open, in a slab of clay below z = 4. Seen failing on a pass that leaves the crumb, on one
+// that leaves the shut pit, and on one that fills the open pit as well.
 #[test]
 fn no_loose_crumb_and_no_shut_pocket_is_left() {
     let dims = [12, 12, 12];
@@ -357,7 +358,8 @@ fn no_loose_crumb_and_no_shut_pocket_is_left() {
 }
 
 // The parts of a rounding that three sheets share: the same in whatever order they come, and
-// for two the usual smooth union.
+// for two the usual smooth union. Seen failing on sheets rounded one after another (whose order
+// then tells), and on the three pairs without what all three hold together.
 #[test]
 fn several_sheets_at_one_place_round_the_same_in_any_order() {
     let widths = [[0., 0.24, 0.2], [0.24, 0., 0.16], [0.2, 0.16, 0.]];
