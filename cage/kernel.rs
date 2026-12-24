@@ -85,7 +85,6 @@ pub use subdivision::{CageQuad, EdgeCrease, SubdivisionError, SubdivisionPlan};
 pub use surface::{CageSurface, Point3, SdfGrid, SurfaceError, SurfaceTriangle};
 pub use surface_frame::SurfaceFrame;
 mod contact;
-mod contact_fillet;
 mod inherited;
 mod junction;
 mod symmetry;
@@ -135,6 +134,8 @@ struct GuideTriangle {
     folded: bool,
     planar: bool,
     component: usize,
+    // Which corners of the whole surface these are: one number wherever triangles share a place.
+    corners: [u32; 3],
 }
 impl GuideTriangle {
     fn from_samples(data: &[f32]) -> Vec<Self> {

@@ -145,6 +145,11 @@ impl Curves {
             })
             .collect()
     }
+    /// The width of each crossing, in the order the seams list them.
+    pub fn each(&self, bindings: &[Binding], default: f32) -> Vec<f32> {
+        let of = |s: &Segment| self.rules[s.group].map_or(default, |r| bindings[r].width);
+        self.segments.iter().map(of).collect()
+    }
     pub fn widths(&self, bindings: &[Binding], default: f32) -> BTreeMap<Pair, PairWidth> {
         let mut result: BTreeMap<Pair, Vec<([V; 2], f32)>> = BTreeMap::new();
         for s in &self.segments {
@@ -257,6 +262,7 @@ mod tests {
             ends: [[x, y, 0.], [x + 1., y, 0.]],
             inward: [0., 0., 1.],
             facing: 0.,
+            triangles: [0; 2],
         }
     }
     fn binding(pair: [usize; 2], p: V) -> Binding {

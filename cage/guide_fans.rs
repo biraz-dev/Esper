@@ -107,6 +107,7 @@ impl GuideFans {
             });
             let mut guide = GuideTriangle {
                 component: owner,
+                corners: fans.map(|fan| fan as u32),
                 ..Default::default()
             };
             result.facets.push(Facet::update(row, &mut guide, fans));
