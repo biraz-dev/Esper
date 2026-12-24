@@ -890,8 +890,12 @@ thread_local! {
     static EDIT_SEEDS: std::cell::RefCell<SeedCache> = Default::default();
 }
 
+#[path = "crumbs.rs"]
+mod crumbs;
 #[path = "fillet.rs"]
 mod fillet;
+#[path = "skins.rs"]
+mod skins;
 fn bounds(tris: impl Iterator<Item = Triangle>) -> [V; 2] {
     let mut ext = [[FAR; 3], [-FAR; 3]];
     for t in tris {
@@ -1507,9 +1511,9 @@ pub fn build(
     let skins = match &mut bins {
         Some(bins) if blend > 0. || widths.iter().any(|&w| w > 0.) => {
             let width = |i: usize| widths.get(i).copied().unwrap_or(blend);
-            fillet::Skins::new(&vol, &tris, guides, seams, width, bins)
+            skins::Skins::new(&vol, &tris, guides, seams, width, bins)
         }
-        _ => fillet::Skins::default(),
+        _ => skins::Skins::default(),
     };
     detail.resolve(&mut vol, &tris, &mut bins);
     let refinement = detail.into_report(h);

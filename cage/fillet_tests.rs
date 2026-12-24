@@ -1,5 +1,6 @@
 //! The join, on forms built here from rounded bars that pass through each other. Each test names
 //! the wrong versions it was seen to fail on.
+use super::super::{crumbs::tidy, ScanBins};
 use super::*;
 use crate::{CageSurface, HexCage};
 
