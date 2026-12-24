@@ -212,7 +212,11 @@ impl GuideFans {
     }
     // The edges between facets of a fan, by where those are in it, and how sharp each is.
     fn edges<'a>(&'a self, corners: &'a [usize]) -> impl Iterator<Item = (usize, usize, f32)> + 'a {
-        let pairs = (1..corners.len()).flat_map(|b| (0..b).map(move |a| (a, b)));
+        // Without the collapsed facets, thousands of which may lie in one place.
+        let live = |&b: &usize| self.facets[corners[b] / 3].normal != [0.; 3];
+        let pairs = (1..corners.len())
+            .filter(live)
+            .flat_map(|b| (0..b).map(move |a| (a, b)));
         pairs.filter_map(|(a, b)| Some((a, b, self.sharpness(corners[a], corners[b])?)))
     }
     // The smooth surface's normal at each corner of a fan that a sharp edge
