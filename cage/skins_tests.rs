@@ -414,9 +414,10 @@ fn level_and_touching_faces_are_known_for_seen_or_buried() {
 // places buried, in 400 such pairs, 189 are told seen, nearly all less deep than that: a triangle
 // with one corner to be seen may count as seen all over. Of 1.2 million seen, none is told buried.)
 // Seen failing on: a triangle taken for open to the air by the word of any node before it that has
-// it for its nearest. (The grid knows a node's nearest only within the two steps that each triangle
+// it for its nearest (the grid knows a node's nearest only within the two steps that each triangle
 // writes itself into; further off, a facet of the slab below could stand in for the one above it,
-// and the face was left with dents the shape of those facets.)
+// and the face was left with dents the shape of those facets); and by the word of a node near it
+// that does not stand straight before it.
 #[test]
 fn a_slab_close_under_the_face_of_another_is_known_to_be_buried() {
     let (mut count, mut wrong) = ([0usize; 2], [0usize; 2]);
