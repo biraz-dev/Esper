@@ -2,7 +2,7 @@
 //! the wrong versions it was seen to fail on.
 use super::super::{crumbs::tidy, ScanBins};
 use super::*;
-use crate::{CageSurface, HexCage};
+use crate::{CageSurface, EdgeCrease, HexCage, SurfaceTriangle};
 
 type D = [f64; 3];
 
@@ -10,6 +10,7 @@ type D = [f64; 3];
 struct Form {
     points: Vec<D>,
     cells: Vec<[u32; 8]>,
+    creases: Vec<EdgeCrease>,
 }
 impl Form {
     /// Adds a bar of `count` cells about `middle` along `axis`: `half` its half length, and
@@ -45,10 +46,38 @@ impl Form {
         }
         self
     }
-    fn surface(&self, blend: f32) -> CageSurface {
+    /// Adds a block of flat faces and sharp edges about `middle`, `half` its half lengths, turned
+    /// by `lean` degrees about x.
+    fn block(mut self, middle: D, half: D, lean: f64) -> Self {
+        let first = self.points.len() as u32;
+        let (sin, cos) = lean.to_radians().sin_cos();
+        for i in 0..8 {
+            let [x, y, z] =
+                std::array::from_fn(|a| if i >> a & 1 == 1 { half[a] } else { -half[a] });
+            let turned = [x, cos * y - sin * z, sin * y + cos * z];
+            self.points
+                .push(std::array::from_fn(|a| middle[a] + turned[a]));
+        }
+        self.cells.push(std::array::from_fn(|i| first + i as u32));
+        for i in 0..8u32 {
+            for a in (0..3).filter(|a| i >> a & 1 == 0) {
+                self.creases.push(EdgeCrease {
+                    vertices: [first + i, first + (i | 1 << a)],
+                    weight: 1.,
+                });
+            }
+        }
+        self
+    }
+    fn triangles(&self) -> Vec<SurfaceTriangle> {
         let cage = HexCage::new(self.points.len(), &self.cells).unwrap();
-        let framed = cage.subdivision().framed_triangles(&self.points, &[]);
-        CageSurface::from_boundary_auto(&framed.unwrap().1, blend).unwrap()
+        let framed = cage
+            .subdivision()
+            .framed_triangles(&self.points, &self.creases);
+        framed.unwrap().1
+    }
+    fn surface(&self, blend: f32) -> CageSurface {
+        CageSurface::from_boundary_auto(&self.triangles(), blend).unwrap()
     }
 }
 /// The distance at a place, between the grid's nodes as the display and the mesher read it.
@@ -69,9 +98,9 @@ fn at(surface: &CageSurface, p: V) -> f32 {
         })
         .sum()
 }
-/// How far out from the middle, on the way `way`, the clay ends.
-fn reach(surface: &CageSurface, way: V) -> f32 {
-    let along = |t: f32| at(surface, way.map(|v| v * t));
+/// How far from `from`, in the clay, the clay ends on the way `way`.
+fn reach(surface: &CageSurface, from: V, way: V) -> f32 {
+    let along = |t: f32| at(surface, add(from, way, t));
     let mut lo = 0.2;
     let step = 0.25 * surface.grid().spacing;
     while along(lo + step) < 0. {
@@ -88,6 +117,26 @@ fn reach(surface: &CageSurface, way: V) -> f32 {
     }
     lo
 }
+/// How far nine heights, `gap` apart, stray from the smooth curve (the cubic) that fits them
+/// best, square to it.
+fn stray(run: &[f32], gap: f32) -> f32 {
+    // By the cubic's four parts that do not touch each other.
+    let part = |f: fn(f32) -> f32| {
+        let shape: Vec<f32> = (0..9).map(|i| f(i as f32 - 4.)).collect();
+        let size: f32 = shape.iter().map(|v| v * v).sum();
+        let share = shape.iter().zip(run).map(|(s, r)| s * r).sum::<f32>() / size;
+        shape.into_iter().map(|v| v * share).collect::<Vec<_>>()
+    };
+    let parts = [
+        part(|_| 1.),
+        part(|t| t),
+        part(|t| t * t - 20. / 3.),
+        part(|t| t * t * t - 11.8 * t),
+    ];
+    let far = |i: usize| (run[i] - parts.iter().map(|p| p[i]).sum::<f32>()).powi(2);
+    let slope = (run[5] - run[3]) / (2. * gap);
+    ((0..9).map(far).sum::<f32>() / 9. / (1. + slope * slope)).sqrt()
+}
 /// How far the hollow between two bars, along x and along y through the middle, strays from a
 /// smooth curve through it, in steps of the grid: over runs of nine places half a step apart,
 /// across the hollow at one height after another.
@@ -103,29 +152,11 @@ fn rough(surface: &CageSurface, heights: impl Iterator<Item = f32>) -> f32 {
                 .map(|angle| {
                     let (y, x) = angle.sin_cos();
                     let [x, y] = [[x, y], [-y, x], [-x, -y], [y, -x]][quarter];
-                    reach(surface, [x, y, height])
+                    reach(surface, [0.; 3], [x, y, height])
                 })
                 .collect();
             for run in radii.windows(9) {
-                // The cubic that fits nine even places best, by its four parts that do not touch
-                // each other.
-                let part = |f: fn(f32) -> f32| {
-                    let shape: Vec<f32> = (0..9).map(|i| f(i as f32 - 4.)).collect();
-                    let size: f32 = shape.iter().map(|v| v * v).sum();
-                    let share = shape.iter().zip(run).map(|(s, r)| s * r).sum::<f32>() / size;
-                    shape.into_iter().map(|v| v * share).collect::<Vec<_>>()
-                };
-                let parts = [
-                    part(|_| 1.),
-                    part(|t| t),
-                    part(|t| t * t - 20. / 3.),
-                    part(|t| t * t * t - 11.8 * t),
-                ];
-                let far = |i: usize| (run[i] - parts.iter().map(|p| p[i]).sum::<f32>()).powi(2);
-                // (Square to the surface, not along the way out from the middle.)
-                let slope = (run[5] - run[3]) / (2. * turn * run[4]);
-                let off = ((0..9).map(far).sum::<f32>() / 9. / (1. + slope * slope)).sqrt();
-                worst = worst.max(off);
+                worst = worst.max(stray(run, turn * run[4]));
             }
         }
     }
@@ -134,7 +165,7 @@ fn rough(surface: &CageSurface, heights: impl Iterator<Item = f32>) -> f32 {
 
 // Two bars that cross squarely, then one of them with a waist at the crossing. The engine's first
 // join, made pair of cells by pair of cells, reads 0.186 of a step off a smooth curve here and
-// this one 0.061. Seen failing too on a fillet as wide as the two sheets' normals at each node
+// this one 0.053. Seen failing too on a fillet as wide as the two sheets' normals at each node
 // say, not the hollow's own (0.087), and on sheets that end 0.7 of a blend from the curve (0.397).
 #[test]
 fn a_fillet_is_smooth_across_cells_and_triangles_and_where_a_sheet_bends_inwards() {
@@ -232,15 +263,96 @@ fn crossings(form: &Form) -> crate::contact::Seams {
     crate::contact::find(&rows(form), None)
 }
 fn rows(form: &Form) -> Vec<f32> {
-    let cage = HexCage::new(form.points.len(), &form.cells).unwrap();
-    let framed = cage
-        .subdivision()
-        .framed_triangles(&form.points, &[])
-        .unwrap();
-    let row = |t: &crate::SurfaceTriangle| {
-        std::iter::once(t.cell as f32).chain(t.points.into_iter().flatten())
-    };
-    framed.1.iter().flat_map(row).collect()
+    let row =
+        |t: &SurfaceTriangle| std::iter::once(t.cell as f32).chain(t.points.into_iter().flatten());
+    form.triangles().iter().flat_map(row).collect()
+}
+
+// Along a thick bar, beside a thinner one that goes through it off its middle: a line of the clay
+// there at one angle about the thick bar after another, from the bare bar in to the fillet. It is
+// 0.006 of a step off a smooth curve at most. Seen failing on sheets carried on from each of their
+// facets as a flat plane, with the normal of the smooth surface at its foot (0.018) and with that
+// of the facet (0.029): such a fillet has ribs, one to a facet.
+#[test]
+fn a_wide_fillet_shows_no_facets() {
+    for (thick, thin, blend) in [(0.45, 0.25, 0.48), (0.5, 0.3, 0.64)] {
+        let form = Form::default().bar([0.; 3], 0, 1.4, 4, |_| thick).bar(
+            [0., 0., 0.1],
+            1,
+            1.3,
+            4,
+            |_| thin,
+        );
+        let surface = form.surface(blend);
+        let h = surface.grid().spacing;
+        let mut worst = (0f32, 0);
+        for angle in (0..10).map(|k| 10 * k) {
+            let (up, out) = (angle as f32).to_radians().sin_cos();
+            let heights: Vec<f32> = (0..70)
+                .map(|i| reach(&surface, [-0.9 + 0.5 * h * i as f32, 0., 0.], [0., out, up]))
+                .collect();
+            // (As far as the line runs along the thick bar, not up the thin one.)
+            let level = |run: &&[f32]| (run[5] - run[3]).abs() < h;
+            for run in heights.windows(9).filter(level) {
+                let off = stray(run, 0.5 * h) / h;
+                if off > worst.0 {
+                    worst = (off, angle);
+                }
+            }
+        }
+        println!(
+            "width {blend}: {:.4} of a step at {} degrees",
+            worst.0, worst.1
+        );
+        assert!(
+            worst.0 < 0.012,
+            "width {blend}: {:.4} at {}",
+            worst.0,
+            worst.1
+        );
+    }
+}
+
+// Blocks of flat faces and sharp edges let into each other, and one of them moved by a
+// ten-thousandth of a unit, three thousandths of a step of the grid: the join moves by no more
+// than the plain form does. Seen failing on the nearest facet's plane carried on past a sharp edge
+// (1.27 steps), on the way round the edge taken as the distance but not as the normal (1.83), and
+// on an edge taken for the open end of a sheet (.90).
+#[test]
+fn a_hairs_move_moves_a_join_past_sharp_edges_by_a_hair() {
+    let mut worst = (0f32, 0.);
+    for lean in [22., 40.] {
+        let form = |by: f64| {
+            Form::default().block([0.; 3], [1., 1., 0.3], 0.).block(
+                [by, 0.05 + by, 0.3],
+                [0.4, 0.5, 0.2],
+                lean,
+            )
+        };
+        let moved = |blend: f32| {
+            let [a, b] = [0., 1e-4].map(|by| form(by).surface(blend));
+            let (a, b) = (a.grid(), b.grid());
+            assert_eq!((a.origin, a.dimensions), (b.origin, b.dimensions));
+            let near = |(d, e): (&f32, &f32)| {
+                if d.abs().min(e.abs()) < 0.5 * a.spacing {
+                    (d - e).abs() / a.spacing
+                } else {
+                    0.
+                }
+            };
+            a.distances
+                .iter()
+                .zip(b.distances)
+                .map(near)
+                .fold(0., f32::max)
+        };
+        let [plain, joined] = [0., 0.24].map(moved);
+        println!("leaning {lean}: the plain form moves by {plain:.3}, the joined by {joined:.3}");
+        if joined - plain > worst.0 {
+            worst = (joined - plain, lean);
+        }
+    }
+    assert!(worst.0 < 0.1, "{:.3} of a step at {}", worst.0, worst.1);
 }
 
 // Two bars that cross, and a solid turned inside out that stands across the one: skins that are

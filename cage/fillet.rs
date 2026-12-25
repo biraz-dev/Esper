@@ -27,14 +27,80 @@ fn ease(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
-/// The distance of `p` from the smooth surface (bent.rs) over one place of a flat facet, and that
-/// surface's normal there: carried on beyond the facet as it runs at that place.
-fn bent_at(p: V, foot: V, triangle: &Triangle, guide: &GuideTriangle) -> (f32, V) {
-    if guide.planar {
-        return (dot(sub(p, triangle.p[0]), triangle.n), triangle.n);
+/// The distance of `p` from a sheet and the sheet's normal there, by the place of it nearest to
+/// `p`: `foot` on a flat facet, `weights` of its corners. (And how surely `p`, where it lies
+/// behind the sheet, does so.) From that place the smooth surface (bent.rs) runs on as it bends
+/// there. Carried on as a flat plane its normal would turn a little at every facet, and a fillet
+/// shows that as ribs. What the bend cannot explain of the way aside leads round the sheet's rim,
+/// and there the way itself is the normal: round a sharp edge the sheet's normal turns with it,
+/// where that of the nearest facet would jump from one face's to the other's.
+fn carried(
+    p: V,
+    foot: V,
+    weights: V,
+    triangle: &Triangle,
+    guide: &GuideTriangle,
+    h: f32,
+) -> (f32, V, f32) {
+    let (point, normal) = if guide.planar {
+        (foot, triangle.n)
+    } else {
+        let there = bent::bent(foot, triangle, guide);
+        (there.point, there.normal)
+    };
+    let off = sub(p, point);
+    let height = dot(off, normal);
+    let aside = add(off, normal, -height);
+    let far = sq(aside).sqrt();
+    let crisp = dot(weights, guide.crisp).min(1.);
+    let own = (1. - crisp) * (0.5 * height.abs() + 0.1 * h) + 0.001 * h;
+    let share = (own / far.max(f32::MIN_POSITIVE)).min(1.);
+    let (over, round) = (aside.map(|v| v * share), aside.map(|v| v * (1. - share)));
+    // How the normal turns over the way aside: `turn` = B (1 + height B)^-1 `over`, where B is
+    // the surface's bend, from its normals at the facet's corners.
+    let mut turn = [0.; 3];
+    if !guide.planar {
+        let [a, b] = [1, 2].map(|c| {
+            let d = sub(guide.bend[c], guide.bend[0]);
+            add(d, normal, -dot(d, normal))
+        });
+        let [au, av] = [guide.du, guide.dv].map(|d| dot(a, d));
+        let [bu, bv] = [guide.du, guide.dv].map(|d| dot(b, d));
+        let (sum, product) = (au + bv, au * bv - av * bu);
+        let middle = 0.5 * sum;
+        let spread = (middle * middle - product).max(0.).sqrt();
+        // Close to where the surface's normals meet, its bend says nothing any more.
+        let near = height.abs() * spread - height * middle;
+        let height = if near > 0.6 {
+            height * 0.6 / near
+        } else {
+            height
+        };
+        let whole = 1. + height * sum + height * height * product;
+        let bent = add(a.map(|v| v * dot(over, guide.du)), b, dot(over, guide.dv));
+        turn = add(bent, over, height * product).map(|v| v / whole);
     }
-    let there = bent::bent(foot, triangle, guide);
-    (dot(sub(p, there.point), there.normal), there.normal)
+    let distance = height + 0.5 * dot(turn, over);
+    let normal = norm(add(normal, turn, 1.));
+    let beyond = sq(round).sqrt();
+    if beyond <= 0. {
+        return (distance, normal, 1.);
+    }
+    let long = (distance * distance + beyond * beyond).sqrt();
+    let side = if distance < 0. { -1. } else { 1. };
+    let way = norm(add(normal.map(|n| n * distance), round, 1.)).map(|v| v * side);
+    if distance >= 0. {
+        return (long, way, 1.);
+    }
+    // Behind a sharp edge of its own the sheet is as far off as the edge. Past the open end of a
+    // sheet nothing is known of it, and the plain distance is the fair one.
+    let sure = ease((-distance / long - 0.5) / 0.4).max(ease(1.5 - long / (0.5 * h)));
+    let open = sure * distance + (1. - sure) * long;
+    (
+        (1. - crisp) * open - crisp * long,
+        way,
+        crisp + (1. - crisp) * sure,
+    )
 }
 /// Crossings gathered into curves, each with its two sides told apart: `turned` says whether the
 /// first triangle of a crossing lies on the other side from that of its curve's first crossing.
@@ -304,25 +370,11 @@ impl Sheet {
         } else {
             foot(p, t, guide)
         };
-        let (distance, smooth) = bent_at(p, foot, t, guide);
-        let away = sub(p, foot);
-        let flat = sq(away).sqrt();
-        // Beyond a sheet's end, or round a sharp edge of its own, the way to it is not along its
-        // normal: there its plain distance is the fair one, and the way itself the normal.
-        let along_normal = dot(away, smooth).abs() / flat.max(f32::MIN_POSITIVE);
-        let keep = ease((along_normal - 0.5) / 0.4).max(ease(1.5 - flat / (0.5 * skin.h)));
-        let normal = if keep < 1. {
-            let way = away.map(|v| v / flat.max(f32::MIN_POSITIVE));
-            norm(std::array::from_fn(|a| {
-                keep * smooth[a] + (1. - keep) * way[a]
-            }))
-        } else {
-            smooth
-        };
+        let (distance, normal, sure) = carried(p, foot, weights, t, guide, skin.h);
         Some(Stand {
-            distance: keep * distance + (1. - keep) * flat,
+            distance,
             normal,
-            behind: ease(-keep * distance / (0.4 * skin.h) - 0.75),
+            behind: ease(-sure * distance / (0.4 * skin.h) - 0.75),
             along: dot(weights, self.along[index as usize]),
             tri,
             hint: index,
