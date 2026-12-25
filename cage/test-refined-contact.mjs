@@ -50,7 +50,7 @@ assert.deepEqual(Array.from(model.cells[60].filter(id=>model.cells[63].includes(
 // values in towards nothing. And the fillet is as small as the overlap is: where
 // its width is held to the clay that lies in both cells, it reaches further, and
 // .004 off the form.)
-const point=[-.5094,1.546,-.625];
+const point=[-.5014,1.594,-.653];
 function sample(ratio){
   const {frame,initialDistance}=layer;
   const verts=model.verts.slice(),rest=model.detail.restVertices.slice();
