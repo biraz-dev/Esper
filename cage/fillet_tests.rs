@@ -753,6 +753,61 @@ fn several_sheets_at_one_place_round_the_same_in_any_order() {
     }
 }
 
+// Two blocks that cross with their faces level, and a post through one of them close by the corner.
+// The fillet in the corner keeps below the faces the blocks share, and the post, which has no such
+// face in common with them, lifts nothing but where its own fillet lies: the three together are
+// what each two leave. (Beside a sharp edge the pass that keeps it sharp moves a node by up to 0.2
+// of a step.) Seen failing on no roof at all (1.17 steps over it), and on one roof for all that
+// meet at a node, the lowest (1.07 steps more than the pairs) or the highest (1.25 less).
+#[test]
+fn a_roof_holds_for_its_own_two_sheets() {
+    // (Two small blocks far off, so that every form here has the same grid.)
+    let frame = || {
+        Form::default()
+            .block([-1.5; 3], [0.06; 3], 0.)
+            .block([1.5; 3], [0.06; 3], 0.)
+            .block([0.; 3], [1.2, 0.3, 0.25], 0.)
+    };
+    let across = |form: Form| form.block([0.; 3], [0.3, 1.2, 0.25], 0.);
+    let post = |form: Form| form.bar([0.56, 0.16, 0.], 2, 0.8, 6, |_| 0.12);
+    let [all, level, posted] = [post(across(frame())), across(frame()), post(frame())]
+        .map(|form| [form.surface(0.), form.surface(0.24)]);
+    let grid = all[1].grid();
+    let ([nx, ny, _], h) = (grid.dimensions, grid.spacing);
+    let (mut more, mut less, mut over, mut both) = (0f32, 0f32, 0f32, 0);
+    for (i, &d) in grid.distances.iter().enumerate() {
+        // What the join of either pair leaves here, where it changed anything.
+        let [plain, a, b] = [&all, &level, &posted].map(|f| {
+            let [plain, joined] = [0, 1].map(|k| f[k].grid().distances[i]);
+            (plain, joined, joined != plain)
+        });
+        let due = match (a.2, b.2) {
+            (true, true) => a.1.min(b.1),
+            (true, false) => a.1,
+            (false, true) => b.1,
+            (false, false) => plain.0,
+        };
+        both += usize::from(a.2 && b.2);
+        if due > h || d > h {
+            continue;
+        }
+        more = more.max((due - d) / h);
+        less = less.max((d - due) / h);
+        if a.2 {
+            let z = grid.origin[2] + h * (i / (nx * ny)) as f32;
+            over = over.max((z.abs() - 0.25 - a.1) / h);
+        }
+    }
+    println!("{more:.3} of a step more than the pairs, {less:.3} less, {over:.3} over the roof");
+    assert!(
+        both > 100,
+        "both joins reach only {both} nodes: a scene that tells nothing"
+    );
+    assert!(more < 0.05, "{more:.3} of a step more than the pairs");
+    assert!(less < 0.3, "{less:.3} of a step less than the pairs");
+    assert!(over < 0.3, "{over:.3} of a step over the roof");
+}
+
 // Two bars that cross inside a solid turned inside out: there the clay is only what lies in both,
 // so the edges where they cross stand out, and stay sharp. Seen failing on a join that fills
 // every crossing, whatever lies about it.

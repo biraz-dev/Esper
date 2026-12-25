@@ -535,6 +535,15 @@ fn agreed<'a>(here: impl Iterator<Item = &'a Touch> + Clone) -> f32 {
 /// two it is the usual smooth union, min(a, b) - (width - |a - b|)^2 / (4 width); for three that
 /// meet at one place it is as smooth, in whatever order they come.
 fn rounded(distances: &[f32], width: impl Fn(usize, usize) -> f32) -> f32 {
+    roofed(distances, width, |_, _| -FAR)
+}
+/// The same, where each two keep below a roof of their own: `floor`, the least that the distance
+/// can be between them. Another two that meet at this place neither lift it nor press on it.
+fn roofed(
+    distances: &[f32],
+    width: impl Fn(usize, usize) -> f32,
+    floor: impl Fn(usize, usize) -> f32,
+) -> f32 {
     let count = distances.len();
     let mut least = distances.iter().copied().fold(FAR, f32::min);
     for i in 0..count {
@@ -542,7 +551,7 @@ fn rounded(distances: &[f32], width: impl Fn(usize, usize) -> f32) -> f32 {
             let (k, a, b) = (width(i, j), distances[i], distances[j]);
             let lap = k - (a - b).abs();
             if lap > 0. {
-                least = least.min(a.min(b) - lap * lap / (4. * k));
+                least = least.min((a.min(b) - lap * lap / (4. * k)).max(floor(i, j)));
             }
         }
     }
@@ -563,7 +572,8 @@ fn rounded(distances: &[f32], width: impl Fn(usize, usize) -> f32) -> f32 {
                 let w = 1. - u - v;
                 if u > 0. && v > 0. && w > 0. {
                     let mix = u * a + v * b + w * c - x * u * v - y * u * w - z * v * w;
-                    least = least.min(mix);
+                    let floor = floor(i, j).min(floor(i, l)).min(floor(j, l));
+                    least = least.min(mix.max(floor));
                 }
             }
         }
@@ -1086,7 +1096,16 @@ fn settle(
             .iter()
             .min_by(|a, b| a.distance.total_cmp(&b.distance))
             .unwrap();
-        let fillet = nearer.distance - rounded(&distances, width);
+        // Two sheets can say how the hollow between them is filled, but never that the clay
+        // reaches further than they do: each pair keeps below its own roof.
+        let floor = |i: usize, j: usize| {
+            pairs
+                .iter()
+                .filter(|(p, _)| *p == [i, j] || *p == [j, i])
+                .map(|p| p.1.floor)
+                .fold(FAR, f32::min)
+        };
+        let fillet = nearer.distance - roofed(&distances, width, floor);
         // The form's own distance here. In the clay the grid's may be that of a skin buried in it:
         // there it is the distance to the nearest skin that is seen.
         let p = vol.world(i % nx, i / nx % ny, i / (nx * ny));
@@ -1102,11 +1121,8 @@ fn settle(
                 plain
             }
         };
-        // Two sheets can say how the hollow between them is filled, but never that the clay
-        // reaches further than it does.
-        let floor = here.iter().map(|t| t.floor).fold(FAR, f32::min);
         let fade = widths.iter().map(|w| w.2).fold(0., f32::max);
-        let joined = (nearer.distance.max(own) - fillet).max(floor);
+        let joined = nearer.distance.max(own) - fillet;
         if joined < plain {
             let new = plain + fade * (joined - plain);
             vol.dist[i] = new;
