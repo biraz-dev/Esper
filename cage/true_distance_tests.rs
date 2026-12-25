@@ -1141,6 +1141,93 @@ fn under_the_surface_where_parts_cross_the_pass_is_true_and_even() {
     assert!(faults.is_empty(), "\n{}", faults.join("\n"));
 }
 
+// Two bars of one breadth run through each other, square to the grid. Along their middles up to
+// four faces are as near, and the half-resolution nodes that a node there lies between can each
+// hold the point of another face than its nearest. No node deeper than the band is too deep by
+// more than 0.3 of a step. Seen failing on a measure that asks only the nodes it lies between
+// (0.81), and not those to either side of one it is level with.
+#[test]
+fn along_the_middle_of_a_bar_no_depth_is_too_deep() {
+    let long = [[-0.9, -0.2, -0.2], [1.3, 0.2, 0.2]];
+    let across = [[-0.2, -0.7, -0.2], [0.2, 1.3, 0.2]];
+    let form = crossing_blocks(long, across, 0., 0.36);
+    let (grid, surface) = (form.grid(), meshed(&form));
+    let truer = grid.true_distances();
+    let (h, [nx, ny, _]) = (grid.spacing, grid.dimensions);
+    let mut most = 0f32;
+    let mut middle = 0;
+    for (i, &value) in truer.iter().enumerate() {
+        if value > -KEPT_STEPS * h {
+            continue;
+        }
+        let at = [i % nx, i / nx % ny, i / (nx * ny)];
+        let p: D = std::array::from_fn(|a| f64::from(grid.origin[a] + at[a] as f32 * h));
+        most = most.max((-value - surface.closest(p).0 as f32) / h);
+        middle += usize::from(value < -11.5 * h);
+    }
+    println!("too deep by {most:.3} of a step at the most, of {middle} nodes along the middles");
+    assert!(
+        middle > 100 && most < 0.4,
+        "too deep by {most:.3} of a step"
+    );
+}
+
+// Two blocks that lean apart leave a narrow groove between them, sharp at its bottom. Every place
+// where the grid's sign changes along one of its lines is a place of the surface, so no node may
+// say that it lies deeper than the way to the nearest of them. Within the band, where a Shell's
+// inner skin mostly lies, it comes to 0.18 of a step at the most (beyond, where a node is read
+// between others, to 0.58). Seen failing on a pass that asks for no crossing about the place it
+// found (0.92: a wall 1.5 mm thick came out at 0.6 of that), or only where it found no foot at all
+// (0.28), or for the one nearest that place (0.92), or in that place's own cell alone (0.68).
+#[test]
+fn under_a_narrow_groove_no_depth_reaches_past_its_bottom() {
+    let still = [[-0.4, -0.6, -0.5], [0.4, 0.5, 0.]];
+    let leaning = [[-0.4, -0.6, 0.05], [0.4, 0.5, 0.5]];
+    let mut found = Vec::new();
+    for lean in [20., 30., 40., 50., 60., 70., 80.] {
+        let form = crossing_blocks(still, leaning, lean, 0.);
+        let grid = form.grid();
+        let truer = grid.true_distances();
+        let (h, [nx, ny, nz]) = (grid.spacing, grid.dimensions);
+        let inside = |i: usize| grid.distances[i].is_sign_negative();
+        // A slice across the groove, midway along it, and the crossings of a few to either side.
+        let middle = ((0. - grid.origin[0]) / h) as usize;
+        let mut crossings = Vec::new();
+        for z in 1..nz - 1 {
+            for y in 1..ny - 1 {
+                for x in middle - 6..middle + 7 {
+                    let i = x + nx * (y + ny * z);
+                    for (axis, stride) in [1, nx, nx * ny].into_iter().enumerate() {
+                        if inside(i) != inside(i + stride) {
+                            let mut at = [x as f32, y as f32, z as f32];
+                            let (a, b) = (grid.distances[i], grid.distances[i + stride]);
+                            at[axis] += a / (a - b);
+                            crossings.push(at);
+                        }
+                    }
+                }
+            }
+        }
+        let mut most = 0f32;
+        for z in 0..nz {
+            for y in 0..ny {
+                let i = middle + nx * (y + ny * z);
+                let deep = -truer[i] / h;
+                if !(1.8..KEPT_STEPS).contains(&deep) {
+                    continue;
+                }
+                let node = [middle as f32, y as f32, z as f32];
+                let far = |at: &[f32; 3]| (0..3).map(|a| (at[a] - node[a]).powi(2)).sum::<f32>();
+                let nearest = crossings.iter().map(far).fold(f32::INFINITY, f32::min);
+                most = most.max(deep - nearest.sqrt());
+            }
+        }
+        found.push((lean, most));
+    }
+    println!("deeper than the way to the nearest crossing, by steps: {found:?}");
+    assert!(found.iter().all(|f| f.1 < 0.2), "{found:?}");
+}
+
 // The places the half-resolution nodes start from lie on the surface: a third of a step from it at
 // the most (0.24, 0.32 and 0.31), as the mesher's triangles lie from the values' own zero. A place
 // that lies in the clay is carried to every node beyond it, and a Shell's inner skin comes out too

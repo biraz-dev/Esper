@@ -599,20 +599,11 @@ fn blocks() -> Form {
         .block([0., 0.2, 0.3], [0.6, 0.2, 0.7], 0.)
 }
 
-// Those three blocks, and five heaps of bars and blocks that a random search threw together. In
-// each a hollow counts at 64 to 398 nodes that it did not come to by itself. Once the hollows are
-// carried on, none is lacking anywhere. Seen failing
-// - on no asking for the hollow that lies between two others' further sheets, buried in their clay
-//   (at 49 nodes), and on asking only where two have come by themselves (36), only the first curve
-//   that holds both sheets (4), or a curve's two sheets one way round only (4);
-// - on hollows carried on for one node and no more (1), no further than the surface (19), through
-//   the air alone (8), or from the clay only deeper into it (16);
-// - on counting a hollow by what it does alone (398) or only by what it does with another two (8),
-//   and on what three of them add without the roofs of each two (62).
-#[test]
-fn a_hollow_that_counts_beside_another_is_known_of() {
+/// Those three blocks, and five heaps of bars and blocks that a random search threw together, each
+/// with its width of blend.
+fn heaps() -> [(f32, Form); 6] {
     let form = Form::default;
-    let forms = [
+    [
         (0.65, blocks()),
         (
             0.45,
@@ -653,9 +644,22 @@ fn a_hollow_that_counts_beside_another_is_known_of() {
                 .block([0.05, -0.15, -0.1], [0.35, 0.6, 0.7], 13.)
                 .block([-0.25, 0.15, -0.1], [0.35, 0.55, 0.5], 2.),
         ),
-    ];
+    ]
+}
+
+// In each of those heaps a hollow counts at 64 to 398 nodes that it did not come to by itself. Once
+// the hollows are carried on, none is lacking anywhere. Seen failing
+// - on no asking for the hollow that lies between two others' further sheets, buried in their clay
+//   (at 49 nodes), and on asking only where two have come by themselves (36), only the first curve
+//   that holds both sheets (4), or a curve's two sheets one way round only (4);
+// - on hollows carried on for one node and no more (1), no further than the surface (19), through
+//   the air alone (8), or from the clay only deeper into it (16);
+// - on counting a hollow by what it does alone (398) or only by what it does with another two (8),
+//   and on what three of them add without the roofs of each two (62).
+#[test]
+fn a_hollow_that_counts_beside_another_is_known_of() {
     let mut found = Vec::new();
-    for (blend, form) in &forms {
+    for (blend, form) in &heaps() {
         let rows = rows(form);
         let seams = crate::contact::find(&rows, None);
         let tris: Vec<Triangle> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
@@ -693,6 +697,40 @@ fn a_hollow_that_counts_beside_another_is_known_of() {
             .all(|&[before, after]| before > 40 && after == 0),
         "{found:?}"
     );
+}
+
+// Where a fillet ends at once, as at a crisp edge that lies almost level with another part, the
+// clay beside the air would read as deep as the fillet is thick, and a Shell's wall open there. In
+// five of the heaps it did, at 35 to 148 nodes and up to 3.9 steps deep. Seen failing on clay left
+// so, or held only where the air lies along one of the grid's own lines (29 to 107 nodes), and on
+// all that the fillets change held to it.
+#[test]
+fn no_clay_beside_the_air_reads_deeper_than_a_cell_is_wide() {
+    let mut found = Vec::new();
+    for (blend, form) in heaps() {
+        let surface = form.surface(blend);
+        let grid = surface.grid();
+        let [nx, ny, _] = grid.dimensions;
+        let deep = |i: usize| -grid.distances[i] / grid.spacing;
+        let beside = |i: usize| {
+            let first = i - 1 - nx * (1 + ny);
+            let mut about = (0..27).map(|k| first + k % 3 + nx * (k / 3 % 3 + ny * (k / 9)));
+            about.any(|j| deep(j) <= 0.)
+        };
+        let clay = (0..grid.distances.len()).filter(|&i| deep(i) > 1.73);
+        let (at_the_air, inside): (Vec<_>, Vec<_>) =
+            clay.map(|i| (deep(i), i)).partition(|c| beside(c.1));
+        let too_deep = at_the_air.iter().filter(|c| c.0 > 1.74).count();
+        let most = at_the_air.iter().map(|c| c.0).fold(0., f32::max);
+        // (And clay further in keeps its own depth.)
+        let held = inside
+            .iter()
+            .filter(|c| (c.0 - 3f32.sqrt()).abs() < 1e-5)
+            .count();
+        found.push((too_deep, most, held));
+    }
+    println!("beside the air too deep, the deepest; and further in as deep as that: {found:?}");
+    assert!(found.iter().all(|f| f.0 == 0 && f.2 < 5), "{found:?}");
 }
 
 // Three round bars about one place, whose hollows meet in six places and whose fillets, at the

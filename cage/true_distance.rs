@@ -50,9 +50,12 @@
 //!   is measured afresh, by the nearest of the closest points the
 //!   half-resolution nodes around it hold, followed along the surface to the
 //!   place squarely under the node, and by the place that the engine's own
-//!   value and slope there lead to, where the surface does pass there. The
-//!   engine's value stays where it agrees with that, and passes over to it by
-//!   degrees where it does not ([`PART_STEPS`]), with the engine's sign. (Until
+//!   value and slope there lead to, where the surface does pass there. Under
+//!   the bottom of a narrow groove, which may lie between the points held,
+//!   there is no place squarely under the node: there the nearest crossing
+//!   about the point held is looked for. The engine's value stays where it
+//!   agrees with all that, and passes over to it by degrees where it does not
+//!   ([`PART_STEPS`]), with the engine's sign. (Until
 //!   25 December a value within half a step of a rougher reading stayed, and
 //!   one beyond took the reading: neighbours on the two sides of that bound
 //!   came out half a step apart, and a Shell's inner skin had a ring of
@@ -68,18 +71,15 @@
 //!   in no buried skin, and the display draws no sheet.
 //!
 //! The corners kept as the engine has them lie no further from the surface
-//! than a cell's diagonal where its values beside the surface are right, but
-//! beside a crossing of the cage's own parts some may read deeper. A Shell wall
-//! well under the depth they read opens there, and one nearer it comes out
-//! thin. Nor is the band beside such a place quite true: the nearest point
-//! found is not always the nearest there is, and a value can still read up to
-//! about half a step too deep, so a wall within [`KEPT_STEPS`] can come out
-//! thinner than asked there. The pass reports the deepest such corner inside
-//! ([`TruePass::kept`]) and how many values within [`KEPT_STEPS`] it moved by
-//! more than half a step ([`TruePass::replaced`]: none where the engine's
-//! values beside the surface are right), so that Esper can say how thick a
-//! wall holds where a cage's own parts meet (src/volume-quality.ts,
-//! cageMeetingWall).
+//! than a cell's diagonal where its values beside the surface are right. Were
+//! some to read deeper, a Shell wall well under the depth they read would open
+//! there, and one nearer it come out thin; so the engine holds what its fillets
+//! leave there to that diagonal (fillet.rs, `hold`). The pass reports the
+//! deepest such corner inside ([`TruePass::kept`]) and how many values within
+//! [`KEPT_STEPS`] it moved by more than half a step ([`TruePass::replaced`]:
+//! none where the engine's values beside the surface are right), so that Esper
+//! can say how thick a wall holds where a cage's own parts meet
+//! (src/volume-quality.ts, cageMeetingWall).
 use crate::SdfGrid;
 
 /// Grid steps from the surface within which the engine's values may stay, and
@@ -549,12 +549,16 @@ impl TruePass {
         dot(slope, slope) < flat * flat
     }
     /// The distance from fine node `p` to the surface: by the nearest of the
-    /// closest points held by the half-resolution nodes it lies among (those it
-    /// is read between, `weights` along each axis as `Coarse::between` gives
-    /// them), followed along the surface to the place squarely under the node;
-    /// or by the place the engine's own value there means, where that is a
-    /// place of the surface, and nearer. (Each is a place of the surface, so
-    /// the least of them is never nearer than the surface is.)
+    /// closest points held by the half-resolution nodes about it (along each
+    /// axis the two that it lies between, or the one it is level with and those
+    /// to either side, by `weights` as `Coarse::between` gives them), followed
+    /// along the surface to the place squarely under the node; or by the place
+    /// the engine's own value there means, where that is a place of the
+    /// surface, and nearer. Where no place squarely under the node is found, as
+    /// under a narrow groove, whose bottom no half-resolution node may hold,
+    /// the nearest crossing about the point held counts too. (Each is a place
+    /// of the surface, so the least of them is never nearer than the surface
+    /// is.)
     fn measured(
         &self,
         grid: &SdfGrid<'_>,
@@ -562,19 +566,18 @@ impl TruePass {
         p: [usize; 3],
         weights: [f32; 3],
     ) -> f32 {
-        let [nx, ny, nz] = grid.dimensions;
-        let c = [
-            Coarse::between(p[0], nx).0,
-            Coarse::between(p[1], ny).0,
-            Coarse::between(p[2], nz).0,
-        ];
+        let [nx, ny, _] = grid.dimensions;
+        let c = std::array::from_fn(|a| Coarse::between(p[a], grid.dimensions[a]).0);
+        let first = coarse.index(c) as isize;
+        let [px, py, _] = coarse.padded.map(|n| n as isize);
+        let beside = weights.map(|w| if w > 0. { 0..=1 } else { -1..=1 });
         let at: [f32; 3] = std::array::from_fn(|a| grid.origin[a] + p[a] as f32 * grid.spacing);
         let mut least = f32::INFINITY;
         let mut nearest = [0.; 3];
-        for dz in 0..=usize::from(weights[2] > 0.) {
-            for dy in 0..=usize::from(weights[1] > 0.) {
-                for dx in 0..=usize::from(weights[0] > 0.) {
-                    let q = self.nodes[coarse.index([c[0] + dx, c[1] + dy, c[2] + dz])];
+        for dz in beside[2].clone() {
+            for dy in beside[1].clone() {
+                for dx in beside[0].clone() {
+                    let q = self.nodes[(first + dx + px * (dy + py * dz)) as usize];
                     let far = (0..3).map(|a| (at[a] - q[a]).powi(2)).sum();
                     if q[3].is_finite() && far < least {
                         least = far;
@@ -591,10 +594,17 @@ impl TruePass {
         let place = std::array::from_fn(|a| (nearest[a] - grid.origin[a]) / grid.spacing);
         let node = p.map(|v| v as f32);
         let held = least.sqrt() / grid.spacing;
-        let mut near = followed(grid, node, place).map_or(held, |foot| away(node, foot).min(held));
+        let foot = followed(grid, node, place).filter(|&foot| away(node, foot) <= held);
+        let mut near = foot.map_or(held, |foot| away(node, foot));
         // Where the engine reads less than that, its own slope says which place it means.
         if grid.distances[p[0] + nx * (p[1] + ny * p[2])].abs() < near * grid.spacing {
             near = led(grid, p).map_or(near, |place| away(node, place).min(near));
+        }
+        if !foot.is_some_and(|foot| squarely(grid, node, foot)) {
+            let low = place.map(|v: f32| (v.round() as usize).saturating_sub(1));
+            let high = std::array::from_fn(|a| (low[a] + 2).min(grid.dimensions[a] - 1));
+            let crossing = nearest_crossing(grid, low, high, node);
+            near = crossing.map_or(near, |place| away(node, place).min(near));
         }
         near * grid.spacing
     }
@@ -674,6 +684,14 @@ fn beside(grid: &SdfGrid<'_>, foot: [f32; 3]) -> Option<[f32; 3]> {
     let back = value / dot(way, way);
     let place = std::array::from_fn(|a| foot[a] - back * way[a]);
     (back.abs() < 1. && passes(grid, place)).then_some(place)
+}
+/// Whether a node stands squarely over a place of the surface: within 8 degrees
+/// of the way the values rise there.
+fn squarely(grid: &SdfGrid<'_>, node: [f32; 3], place: [f32; 3]) -> bool {
+    sampled(grid, place).is_some_and(|(way, _)| {
+        let off = std::array::from_fn(|a| node[a] - place[a]);
+        dot(off, way).powi(2) >= 0.98 * dot(off, off) * dot(way, way)
+    })
 }
 /// Whether a place found that way is on the surface itself. Near a crossing a
 /// skin buried in the clay can run through the same cell: along it the values
@@ -767,8 +785,8 @@ mod exports {
         PASS.with_borrow(|(pass, _)| pass.kept)
     }
 
-    /// How many values within 4 grid steps of the surface the latest run took
-    /// from its own reading ([`TruePass::replaced`]).
+    /// How many values within 4 grid steps of the surface the latest run moved
+    /// by more than half a step ([`TruePass::replaced`]).
     #[no_mangle]
     pub extern "C" fn true_distance_replaced() -> u32 {
         PASS.with_borrow(|(pass, _)| u32::try_from(pass.replaced).unwrap_or(u32::MAX))

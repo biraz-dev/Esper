@@ -134,8 +134,8 @@ export interface CageModule {
    * cell's diagonal where the engine's values beside it are right, but beside a place where its own branches meet some
    * read deeper, and a Shell wall much thinner than this opens there (cage/true_distance.rs). */
   readonly kept: number;
-  /** After trueGrid, how many values within 4 grid steps of the surface the pass took from its own reading, the
-   * engine's own lying more than half a step from it: as beside a place where its own branches meet, a buried skin or
+  /** After trueGrid, how many values within 4 grid steps of the surface the pass moved by more than half a step, the
+   * engine's own lying that far from the true distance: as beside a place where its own branches meet, a buried skin or
    * a sheet; none where the engine's values there are right (cage/true_distance.rs); 0 before any. */
   readonly replaced: number;
   /**
@@ -168,9 +168,10 @@ export interface CageModule {
   /**
    * The latest build's grid with true distances (cage/true_distance.rs): the engine's sign
    * everywhere and its values at every corner of a cell the surface crosses, to the bit, so the
-   * surface is the engine's; within 4 grid steps its values where they lie within half a step of
-   * the distance to the nearest surface point; and elsewhere that distance, carried out from the
-   * places where the grid's sign changes.
+   * surface is the engine's; within 4 grid steps its values where they lie within a tenth of a
+   * step of the distance to the nearest surface point, and that distance from four tenths of a
+   * step on, passing over from the one to the other between; and further off that distance,
+   * carried out from the places where the grid's sign changes.
    */
   trueGrid(): CageGrid;
   /**

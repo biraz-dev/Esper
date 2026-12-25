@@ -50,7 +50,7 @@ export interface CageBuilt {
   sizes?: CageGridSize[];
   /** Settled: how many places its own branches meet (cage-module.ts contacts); the deepest value its grid keeps inside
    * at a corner of a cell its surface crosses, in millimetres (cage-module.ts kept); and how many values beside its
-   * surface the true pass took from its own reading (cage-module.ts replaced): from them the Shell wall that holds
+   * surface the true pass moved by more than half a step (cage-module.ts replaced): from them the Shell wall that holds
    * where its own branches meet (volume-quality.ts cageMeetingWall). */
   contacts?: number;
   kept?: number;

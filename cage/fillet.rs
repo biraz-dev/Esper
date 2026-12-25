@@ -793,6 +793,7 @@ pub(super) fn lay(
     clear(vol, &skin, &seen, winding);
     let changed = settle(vol, &skin, &seen, winding, touches);
     crumbs::tidy(vol, &changed, &mut marks);
+    hold(vol, &changed);
     spread(vol, changed.into_iter().map(|c| c.0).collect());
 }
 
@@ -1696,6 +1697,26 @@ fn settle(
         }
     }
     changed
+}
+
+/// Holds the clay beside the surface to what it can be: a corner of a cell that the surface runs
+/// through lies no further from it than the cell's diagonal. A fillet that ends at once, as at a
+/// crisp edge almost level with the other part, leaves such a corner as deep as the fillet is
+/// thick. A Shell's wall would open there.
+fn hold(vol: &mut Volume, changed: &[(usize, f32)]) {
+    let [nx, ny, _] = vol.dims;
+    let most = -3f32.sqrt() * vol.h;
+    for &(i, _) in changed {
+        if vol.dist[i] >= most {
+            continue;
+        }
+        // (Clay never reaches the edge of the grid, so there are nodes all about it.)
+        let first = i - 1 - nx * (1 + ny);
+        let beside = (0..27).map(|k| first + k % 3 + nx * (k / 3 % 3 + ny * (k / 9)));
+        if beside.into_iter().any(|j| vol.dist[j] >= 0.) {
+            vol.dist[i] = most;
+        }
+    }
 }
 
 /// Carries the changed distances out into the air, step by step, as the grid's own were.
