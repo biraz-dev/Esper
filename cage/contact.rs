@@ -482,12 +482,28 @@ mod tests {
             assert_eq!(signature(cache.update(&rows)), expected);
         }
     }
+    /// The same surface in triangles half as long: each in four.
+    fn finer(tris: Vec<SurfaceTriangle>) -> Vec<SurfaceTriangle> {
+        let four = |SurfaceTriangle { points, cell }| {
+            let [a, b, c] = points;
+            let half = |p: [f32; 3], q: [f32; 3]| std::array::from_fn(|k| 0.5 * (p[k] + q[k]));
+            let [ab, bc, ca] = [half(a, b), half(b, c), half(c, a)];
+            [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]
+                .map(|points| SurfaceTriangle { points, cell })
+        };
+        tris.into_iter().flat_map(four).collect()
+    }
+    // (The faces are in triangles of half a unit, not in two as wide as the cube: how far a sheet
+    // of the join has run from its curve is known at the corners of the triangles, and it runs
+    // 0.76 here. The edges along which these cubes' ends lie level used to count as hollows of
+    // their own, and had lent it theirs.)
     #[test]
     fn another_overlap_of_the_same_owners_cannot_blend_a_gap() {
         let mut tris = cube([0.; 3], 1);
         tris.extend(cube([1.3, 1.3, 0.], 2));
         tris.extend(cube([5., 0., 0.], 1));
         tris.extend(cube([7.08, 0., 0.], 2));
+        let tris = finer(finer(tris));
         let hard = CageSurface::from_boundary(&tris, &[[1, 2]], 0.).unwrap();
         let soft = CageSurface::from_boundary(&tris, &[[1, 2]], 0.24).unwrap();
         let joint = [1.015, 0.285, 0.12];

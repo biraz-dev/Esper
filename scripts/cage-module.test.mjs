@@ -214,13 +214,16 @@ test('the SIMD and plain builds give the same grids to the bit on the eleven cag
 // fingerprint of the grid's frame, first node, spacing, size and every value (cage-grids.mjs), so that no
 // value changes unseen. Taken when the engine began to measure to the smooth surface that a cage's flat
 // facets stand for (cage/bent.rs, 24 December). Until then they were those of Cage stage 1's engine
-// (commit e7e45cc, before a Cage had a Detail).
+// (commit e7e45cc, before a Cage had a Detail). The Crossing's was taken again later that day, when the
+// engine began to lay a fillet in the hollows where a Cage's own parts pass through each other, and to
+// tell what is seen of them from what is buried (cage/fillet.rs, cage/skins.rs): of the eleven it alone
+// has such a hollow, and the others' must stay as they are whatever becomes of the fillets.
 const ENGINE_GRIDS = [
   'Rounded box: afe082f4710f2df5 5d493753aff2ec26 8b7c517dd1d3852c',
   'Curled tentacle: c188ff2b2940ae88 62694c891fed1172 16df526c0af1933b',
   'Open handle: cc1ce63347d9d67b 89e6b08aaaec6906 477f11ca1d03ff87',
   'Twin horns: 83d0968a9e2dadac dcf320206c4c35ad 690c378c4931cbf7',
-  'Crossing: e1324adbe85064b3 667101a54b2332f8 667101a54b2332f8',
+  'Crossing: b7c71f850299b4b6 7ca2bcb3d5afeb96 7ca2bcb3d5afeb96',
   'Needle: 55dc6544a34e72b3 117d938ba5c529d1 117d938ba5c529d1',
   'Pinch: 56575ae446dfb4c5 c1ddf7bf21248d48 c1ddf7bf21248d48',
   'Pinched curl: 305779f9151f3ecc 6cda88a22bfcc993 6cda88a22bfcc993',

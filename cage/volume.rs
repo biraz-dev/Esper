@@ -919,26 +919,65 @@ struct ScanRay {
 
 struct ScanBins {
     rays: std::collections::HashMap<[u32; 2], ScanRay>,
-    bins: Vec<Vec<usize>>,
+    // The facets over each tile of two nodes by two, one tile after another;
+    // `start` says where each tile's begin.
+    facets: Vec<u32>,
+    start: Vec<u32>,
     nx: usize,
 }
 impl ScanBins {
     fn new(vol: &Volume, tris: &[Triangle]) -> Self {
-        let nx = vol.dims[0].div_ceil(8);
-        let mut bins = vec![Vec::new(); nx * vol.dims[1].div_ceil(8)];
-        for (i, t) in tris.iter().enumerate() {
+        let nx = vol.dims[0].div_ceil(2);
+        let mut start = vec![0; nx * vol.dims[1].div_ceil(2) + 1];
+        let tiles = |t: &Triangle| {
             let [lo, hi] = vol.region(t.extent(), 0.);
-            for y in lo[1] / 8..=hi[1] / 8 {
-                for x in lo[0] / 8..=hi[0] / 8 {
-                    bins[y * nx + x].push(i);
-                }
+            (lo[1] / 2..=hi[1] / 2)
+                .flat_map(move |y| (lo[0] / 2..=hi[0] / 2).map(move |x| y * nx + x))
+        };
+        for tile in tris.iter().flat_map(tiles) {
+            start[tile + 1] += 1;
+        }
+        for tile in 1..start.len() {
+            start[tile] += start[tile - 1];
+        }
+        let mut next = start.clone();
+        let mut facets = vec![0; start[start.len() - 1] as usize];
+        for (i, t) in tris.iter().enumerate() {
+            for tile in tiles(t) {
+                facets[next[tile] as usize] = i as u32;
+                next[tile] += 1;
             }
         }
         Self {
-            bins,
+            facets,
+            start,
             nx,
             rays: Default::default(),
         }
+    }
+    /// The facets that the vertical line through a place passes, each with
+    /// its height and the step of the winding there.
+    fn cast<'a>(
+        &'a self,
+        vol: &Volume,
+        tris: &'a [Triangle],
+        at: V,
+    ) -> impl Iterator<Item = (f32, i32)> + 'a {
+        let [lo, _] = vol.region([at, at], 0.);
+        let tile = (lo[1] / 2) * self.nx + lo[0] / 2;
+        self.facets[self.start[tile] as usize..self.start[tile + 1] as usize]
+            .iter()
+            .filter_map(move |&id| {
+                let t = &tris[id as usize];
+                Some((t.crossing(at[0], at[1])?, i32::from(t.winding_step())))
+            })
+    }
+    /// The winding at a place no other is likely to stand straight above.
+    fn winding_at(&self, vol: &Volume, tris: &[Triangle], at: V) -> i32 {
+        self.cast(vol, tris, at)
+            .filter(|&(z, _)| z < at[2])
+            .map(|(_, sign)| sign)
+            .sum()
     }
     fn winding(&mut self, vol: &Volume, tris: &[Triangle], at: V) -> i32 {
         let key = [at[0].to_bits(), at[1].to_bits()];
@@ -949,15 +988,9 @@ impl ScanBins {
                 .map(|(_, s)| *s)
                 .sum();
         }
-        let [lo, _] = vol.region([at, at], 0.);
         let mut ray = ScanRay::default();
         let mut level = 0;
-        for &id in &self.bins[(lo[1] / 8) * self.nx + lo[0] / 8] {
-            let t = &tris[id];
-            let Some(z) = t.crossing(at[0], at[1]) else {
-                continue;
-            };
-            let sign = i32::from(t.winding_step());
+        for (z, sign) in self.cast(vol, tris, at) {
             if z < at[2] {
                 level += sign;
             }
@@ -1068,8 +1101,9 @@ fn preserve_slits(
                     let exit = dot(a.n, sub(a.p[0], p)) / a.n[axis];
                     let enter = dot(b.n, sub(b.p[0], p)) / b.n[axis];
                     let mid = (exit + enter) * 0.5;
-                    if enter <= exit || enter - exit >= 2. * vol.h || !(0. ..=vol.h).contains(&mid)
-                    {
+                    // (Faces that touch lie apart by the rounding of their places: that is no slit.)
+                    let gap = (enter - exit) / vol.h;
+                    if !(skins::HAIR..2.).contains(&gap) || !(0. ..=vol.h).contains(&mid) {
                         continue;
                     }
                     let mut at = p;
@@ -1177,20 +1211,37 @@ fn preserve_slits(
     // A flat gap needs more than half a voxel of exterior support on its
     // bisector to survive trilinear interpolation. Extend the support past
     // the last witness at the rim, tapering across one more cell. Curved
-    // patches use a smaller neighborhood because their normals vary.
+    // patches use a smaller neighborhood because their normals vary. But a
+    // node of the clay is opened only where the slit itself is, straight
+    // across from it: past the slit's end, deep in the clay, a node or two
+    // would be left there as a bubble.
+    let mut opened = Vec::new();
     for slit in slits {
         let [lo, hi] = vol.region([slit.center, slit.center], slit.reach + vol.h);
         for z in lo[2]..=hi[2] {
             for y in lo[1]..=hi[1] {
                 for x in lo[0]..=hi[0] {
-                    let delta = sub(vol.world(x, y, z), slit.center);
-                    let height = dot(delta, slit.normal).abs();
+                    let at = vol.world(x, y, z);
+                    let delta = sub(at, slit.center);
+                    let off = dot(delta, slit.normal);
+                    let height = off.abs();
                     let lateral = (sq(delta) - height * height).max(0.).sqrt();
                     if lateral <= slit.reach + vol.h {
                         let width =
                             (slit.distance_to_seam + dot(delta, slit.tangent)).min(slit.half_width);
                         let exterior = width - height - (lateral - slit.reach).max(0.);
                         let i = vol.idx(x, y, z);
+                        if vol.dist[i] < 0. && exterior >= 0. {
+                            let bins = bins.get_or_insert_with(|| ScanBins::new(vol, tris));
+                            let open = (-5..=5).any(|k| {
+                                let across = 0.1 * k as f32 * vol.h - off;
+                                bins.winding_at(vol, tris, add(at, slit.normal, across)) <= 0
+                            });
+                            if !open {
+                                continue;
+                            }
+                            opened.push((i, vol.dist[i]));
+                        }
                         vol.dist[i] = vol.dist[i].max(exterior);
                     }
                 }
@@ -1226,6 +1277,7 @@ fn preserve_slits(
             }
         }
     }
+    crumbs::bubbles(vol, &opened);
 }
 
 // Winding is sparse. Preserve positive zero at empty samples and flip
@@ -1483,13 +1535,17 @@ pub fn build(
     let [nx, ny, _] = dims;
     let plane = nx * ny;
     let mut winding = vec![0i16; plane];
+    let mut most = 0;
     for slice in events.chunks_exact_mut(plane) {
         for (level, event) in winding.iter_mut().zip(slice) {
             *level += *event;
             *event = *level;
+            most = most.max(*level);
         }
     }
-    let mut bins = (!seams.is_empty()).then(|| ScanBins::new(&vol, &tris));
+    // Where parts cross, or one lies in another, some of the surface is hidden.
+    let meet = !seams.is_empty() || most > 1;
+    let mut bins = meet.then(|| ScanBins::new(&vol, &tris));
     if cache_seeds {
         EDIT_SEEDS.with_borrow_mut(|cache| {
             cache.update(&mut vol, &tris, samples.as_chunks::<10>().0, |_| true)
@@ -1509,7 +1565,7 @@ pub fn build(
         crate::junction::Curves::new(seams, bindings).each(bindings, blend)
     };
     let skins = match &mut bins {
-        Some(bins) if blend > 0. || widths.iter().any(|&w| w > 0.) => {
+        Some(bins) if meet => {
             let width = |i: usize| widths.get(i).copied().unwrap_or(blend);
             skins::Skins::new(&vol, &tris, guides, seams, width, bins)
         }
@@ -1519,6 +1575,9 @@ pub fn build(
     let refinement = detail.into_report(h);
     preserve_slits(&mut vol, &tris, seams, guides, ext, bins, &refinement);
     fillet::lay(&mut vol, &tris, guides, &events, &skins);
+    let skin = (!skins.whole()).then(|| skins::Skin::new(&tris, guides, &skins, h));
+    let seen = |t: usize, at: V| skin.as_ref().is_none_or(|skin| skin.level(t, at) == 0);
+    crate::crease::reconstruct(&mut vol, guides, samples, &refinement, seen);
     let folded = if inverted { events } else { Vec::new() };
     (vol, folded, refinement)
 }

@@ -486,7 +486,6 @@ impl Scene {
         self.fold_winding = fold_winding;
         self.refinement = refinement;
         let old = std::mem::replace(&mut self.volume, volume);
-        crease::reconstruct(&mut self.volume, &guides, samples, &self.refinement);
         inherited::transport(
             &mut guides,
             samples.as_chunks::<10>().0,

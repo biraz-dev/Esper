@@ -1,5 +1,6 @@
-//! Loose crumbs of clay and shut pockets of air that the join would leave: found and taken away.
+//! Loose crumbs of clay and shut pockets of air that the passes would leave: found and taken away.
 use super::Volume;
+use std::collections::{HashMap, HashSet};
 
 /// The nodes beside a node along the grid's lines.
 fn beside(dims: [usize; 3], i: usize) -> impl Iterator<Item = usize> {
@@ -89,3 +90,39 @@ pub(super) fn tidy(vol: &mut Volume, changed: &[(usize, f32)], marks: &mut [u64]
         marks[i / 64] = 0;
     }
 }
+
+/// Air that was put into the clay to hold a slit open, but that touches no air other than its own,
+/// is no slit: all of it is shut in, and too thin for the grid to hold. It goes back to what it
+/// was. `opened`: the nodes that were clay, and what they held. (Clay never reaches the edge of the
+/// grid, so there are nodes all about each.)
+pub(super) fn bubbles(vol: &mut Volume, opened: &[(usize, f32)]) {
+    let [nx, ny, _] = vol.dims;
+    let about = |i: usize, k: usize| i + k % 3 + nx * (k / 3 % 3 + ny * (k / 9)) - 1 - nx - nx * ny;
+    let own: HashSet<usize> = opened.iter().map(|&(i, _)| i).collect();
+    let mut left: HashMap<usize, f32> = opened.iter().copied().collect();
+    for &(first, was) in opened {
+        if left.remove(&first).is_none() || vol.dist[first] < 0. {
+            continue;
+        }
+        let (mut bubble, mut next, mut shut) = (vec![(first, was)], 0, true);
+        while next < bubble.len() {
+            let i = bubble[next].0;
+            for j in (0..27).map(|k| about(i, k)) {
+                if vol.dist[j] >= 0. {
+                    bubble.extend(left.remove_entry(&j));
+                    shut &= own.contains(&j);
+                }
+            }
+            next += 1;
+        }
+        if shut {
+            for (i, was) in bubble {
+                vol.dist[i] = was;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "crumbs_tests.rs"]
+mod tests;
