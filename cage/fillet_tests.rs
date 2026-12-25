@@ -163,10 +163,11 @@ fn rough(surface: &CageSurface, heights: impl Iterator<Item = f32>) -> f32 {
     worst / h
 }
 
-// Two bars that cross squarely, then one of them with a waist at the crossing. The engine's first
-// join, made pair of cells by pair of cells, reads 0.186 of a step off a smooth curve here and
-// this one 0.053. Seen failing too on a fillet as wide as the two sheets' normals at each node
-// say, not the hollow's own (0.087), and on sheets that end 0.7 of a blend from the curve (0.397).
+// Two bars that cross squarely, then one of them with a waist at the crossing: 0.015 and 0.026 of
+// a step off a smooth curve. The engine's first join, made pair of cells by pair of cells, reads
+// 0.186 here. Seen failing on a fillet whose width goes by the hollow's angle along its curve
+// (0.053), on sheets that end 0.7 of a blend from the curve (0.397), and on ones with a hole where
+// the level of a facet could not be read (0.396).
 #[test]
 fn a_fillet_is_smooth_across_cells_and_triangles_and_where_a_sheet_bends_inwards() {
     let square = Form::default()
@@ -186,7 +187,7 @@ fn a_fillet_is_smooth_across_cells_and_triangles_and_where_a_sheet_bends_inwards
         let worst = rough(&surface, (-4..=4).map(|i| 0.045 * i as f32));
         println!("{name}: {worst:.3} of a step off a smooth curve");
         assert!(
-            worst < 0.075,
+            worst < 0.04,
             "{name}: {worst:.3} of a step off a smooth curve"
         );
     }
@@ -353,6 +354,58 @@ fn a_hairs_move_moves_a_join_past_sharp_edges_by_a_hair() {
         }
     }
     assert!(worst.0 < 0.1, "{:.3} of a step at {}", worst.0, worst.1);
+}
+
+// A thin bar through a thick one, off its middle: from the thin bar's flank round to the front of
+// the thick one, where the two run side by side and the fillet ends though it still lies deep.
+// How sharply does the line of the clay there bend inwards at most, times the fillet's width? And
+// is the front itself left as it was? Seen failing on a width that is cut off over the last few
+// steps before the two run side by side (1.70: it shows as an arc on the thick bar), on one that
+// goes by the cosine of their angle itself (1.60), and on one that does not go by the angle there
+// at all (the front is raised by half a step).
+#[test]
+fn a_fillet_bends_evenly_and_ends_without_a_mark() {
+    for off in [0.15, 0.22] {
+        let form =
+            Form::default()
+                .bar([0.; 3], 0, 1.4, 4, |_| 0.55)
+                .bar([0., 0., off], 1, 1.3, 4, |_| 0.16);
+        for blend in [0.48, 0.64] {
+            let surface = form.surface(blend);
+            let h = surface.grid().spacing;
+            let line: Vec<[f32; 2]> = (0..=300)
+                .map(|i| {
+                    let (up, out) = (30. + 0.2 * i as f32).to_radians().sin_cos();
+                    let far = reach(&surface, [0.; 3], [0., out, up]);
+                    [far * out, far * up]
+                })
+                .collect();
+            // Over places two and a half steps apart along the line.
+            let gap = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+            let on =
+                |from: usize| (from..line.len()).find(|&j| gap(line[from], line[j]) >= 2.5 * h);
+            let bends = (0..line.len()).filter_map(|i| {
+                let j = on(i)?;
+                let [a, b, c] = [line[i], line[j], line[on(j)?]];
+                let turn = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+                Some(-2. * turn / (gap(a, b) * gap(b, c) * gap(a, c)))
+            });
+            let sharpest = blend * bends.fold(0., f32::max);
+            let raised = |s: &CageSurface| reach(s, [0.; 3], [0., 0., 1.]) / h;
+            let raised = raised(&surface) - raised(&form.surface(0.));
+            println!(
+                "{off} off the middle, width {blend}: bends by {sharpest:.2}, raised {raised:.2}"
+            );
+            assert!(
+                raised < 0.1,
+                "{off}, width {blend}: raised by {raised:.2} steps"
+            );
+            assert!(
+                sharpest < 1.3,
+                "{off}, width {blend}: bends by {sharpest:.2}"
+            );
+        }
+    }
 }
 
 // Two bars that cross, and a solid turned inside out that stands across the one: skins that are

@@ -21,6 +21,8 @@ const FADE: f32 = 0.6;
 /// they are carried on step by step, and the true-distance pass reads them from the surface.)
 const BAND: f32 = 1.2;
 pub(super) const NONE: u32 = u32::MAX;
+/// The level of a triangle that could not be read (skins.rs).
+const UNTOLD: i32 = i32::MIN + 1;
 
 fn ease(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
@@ -202,6 +204,11 @@ impl Eight {
         sum.map(|d| d * 0.99999)
     }
 }
+/// Whether any part of a triangle can lie on a side of a hollow: it is not turned inside out, or
+/// nobody can tell. (Left out, such a one would leave a hole in its sheet, and the fillet a notch.)
+fn belongs(skin: &Skin, t: usize) -> bool {
+    !skin.has(t, |_| true).0 || skin.has(t, |level| level >= 0 || level == UNTOLD).0
+}
 impl Sheet {
     /// Walks out from the curve (`side`: the triangles it passes through on this side, each with
     /// its crossing) over the surface that is not inside out, as far as `most`: how far each
@@ -236,7 +243,7 @@ impl Sheet {
             }
             for &slot in skin.around.at(corner) {
                 let (t, c) = (slot as usize / 3, slot as usize % 3);
-                if !skin.has(t, |level| level >= 0).0 {
+                if !belongs(skin, t) {
                     continue;
                 }
                 let tri = &skin.tris[t];
@@ -268,7 +275,7 @@ impl Sheet {
             .iter()
             .flat_map(|&c| skin.around.at(c))
             .map(|slot| slot / 3)
-            .filter(|&t| skin.has(t as usize, |level| level >= 0).0)
+            .filter(|&t| belongs(skin, t as usize))
             .collect();
         ids.sort_unstable();
         ids.dedup();
@@ -289,7 +296,7 @@ impl Sheet {
         Self::new(skin, ids, along, true)
     }
     fn wanted(&self, level: i32) -> bool {
-        level == 0 || level > 0 && !self.seen_only
+        level == 0 || !self.seen_only && (level > 0 || level == UNTOLD)
     }
     fn new(skin: &Skin, ids: Vec<u32>, along: Vec<V>, seen_only: bool) -> Self {
         let all: Vec<_> = ids
@@ -390,9 +397,6 @@ struct Curve {
     widths: Vec<[f32; 2]>,
     boxes: Vec<Eight>,
     even: bool,
-    /// How the angle of the hollow narrows the fillet, along the curve: places on it, how much of
-    /// it each stands for, and the share of the width there.
-    angles: Vec<(V, f32, f32)>,
     blend: f32,
     most: f32,
     sheets: [Sheet; 2],
@@ -419,55 +423,19 @@ impl Curve {
         }
         best.1
     }
-    /// The share of the width that the hollow's angle leaves at a node: that of the curve about
-    /// it, the nearer places counting for more. (The angle between the two sheets as the node
-    /// itself sees them will not do: where a sheet bends inwards, the nearest place on it jumps
-    /// from one node to the next, and its normal with it.)
-    fn angle(&self, p: V) -> f32 {
-        let near = (0.35 * self.blend).powi(2);
-        let (mut sum, mut whole) = (0., 0.);
-        for &(at, length, share) in &self.angles {
-            let far = 1. + sq(sub(p, at)) / near;
-            let weight = length / (far * far);
-            sum += weight * share;
-            whole += weight;
-        }
-        sum / whole
-    }
 }
 
-/// How much of its width a fillet keeps between two sheets: all of it where they meet squarely or
-/// more sharply, nothing where they run on as one.
+/// How much of its width a fillet has between two sheets that face these ways: as much as their
+/// distances part from each other on the way over them (the square root of 1 less the cosine of
+/// the angle between the normals). So it reaches about as far over either sheet whatever their
+/// angle, as a finger does; it bends by about as much all the way across; and it ends by itself,
+/// with no mark, where the one sheet turns away to run side by side with the other. Levelled off
+/// where the two come to face each other.
 fn opening(a: V, b: V) -> f32 {
-    ease(1. - dot(a, b))
-}
-
-/// The hollow's angle along a curve, gathered into places a quarter of a blend apart.
-fn angles(
-    skin: &Skin,
-    ends: &[[V; 2]],
-    middles: &[V],
-    feet: &[Vec<(u32, [V; 2])>; 2],
-    blend: f32,
-) -> Vec<(V, f32, f32)> {
-    let mut places = std::collections::BTreeMap::<[i32; 3], (V, f32, f32)>::new();
-    for (i, &at) in middles.iter().enumerate() {
-        let [a, b] = [0, 1].map(|s| {
-            let t = feet[s][i].0 as usize;
-            bent::bent(at, &skin.tris[t], &skin.guides[t]).normal
-        });
-        let length = sq(sub(ends[i][1], ends[i][0])).sqrt() / blend;
-        let key = at.map(|v| (v / (0.25 * blend)).floor() as i32);
-        let place = places.entry(key).or_insert(([0.; 3], 0., 0.));
-        place.0 = add(place.0, at, length);
-        place.1 += length;
-        place.2 += length * opening(a, b);
-    }
-    places
-        .into_values()
-        .filter(|place| place.1 > 0.)
-        .map(|(at, length, share)| (at.map(|v| v / length), length, share / length))
-        .collect()
+    let open = 1. - dot(a, b);
+    (0.87 * open * (1. - open * open * open / 16.))
+        .max(0.)
+        .sqrt()
 }
 
 /// How one hollow stands at one node.
@@ -703,10 +671,6 @@ impl Curve {
             at_ends(pieces, &ends, &widths, joints)
         };
         let roofs = roofs(skin, &sheets);
-        let angles = angles(skin, &ends, &middles, &feet, blend);
-        if angles.is_empty() {
-            return None;
-        }
         let outs = pieces
             .iter()
             .map(|&(i, _)| creases[i as usize].out)
@@ -721,7 +685,6 @@ impl Curve {
             widths,
             boxes: Eight::of(&extents).0,
             even,
-            angles,
             blend,
             most,
             sheets,
@@ -948,11 +911,7 @@ impl Curve {
         let above = self.roofs.iter().map(|&(q, n)| dot(n, sub(p, q)));
         Some(Touch {
             node,
-            // (Where the two sheets run on as one away from the curve, nothing is to be filled.)
-            width: fade
-                * self.width(p)
-                * self.angle(p)
-                * ease((1. - dot(a.normal, b.normal)) / 0.3),
+            width: fade * self.width(p) * opening(a.normal, b.normal),
             fade,
             floor: above.fold(-FAR, f32::max),
             stands: [a, b],
