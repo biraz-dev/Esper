@@ -80,6 +80,19 @@ impl Form {
         CageSurface::from_boundary_auto(&self.triangles(), blend).unwrap()
     }
 }
+/// The clay of a form where `which` says, by the share of each cell of the grid that it fills.
+fn clay(surface: &CageSurface, which: impl Fn(V) -> bool) -> f32 {
+    let grid = surface.grid();
+    let [nx, ny, _] = grid.dimensions;
+    let h = grid.spacing;
+    let node = |i: usize| -> V {
+        let at = [i % nx, i / nx % ny, i / (nx * ny)];
+        std::array::from_fn(|a| grid.origin[a] + h * at[a] as f32)
+    };
+    let share = |d: f32| (0.5 - d / h).clamp(0., 1.);
+    let held = |(i, &d): (usize, &f32)| if which(node(i)) { share(d) } else { 0. };
+    grid.distances.iter().enumerate().map(held).sum::<f32>() * h.powi(3)
+}
 /// The distance at a place, between the grid's nodes as the display and the mesher read it.
 fn at(surface: &CageSurface, p: V) -> f32 {
     let grid = surface.grid();
@@ -194,8 +207,10 @@ fn a_fillet_is_smooth_across_cells_and_triangles_and_where_a_sheet_bends_inwards
 }
 
 // One bar let down into another in steps of 0.005, a sixth of a step of the grid: beside what the
-// plain form itself does, the joined one moves by 0.39 of a step at most. Seen failing on a fillet
-// that has its whole width as soon as the bars touch (2.47 steps).
+// plain form itself does, the joined one moves by 0.54 of a step at most. Seen failing on a fillet
+// that has its whole width as soon as the bars touch (2.47 steps), on one that may be six times as
+// wide as the overlap is deep (.75), and on an overlap looked for straight ahead, not along the
+// sheets themselves (.65).
 #[test]
 fn a_fillet_grows_from_nothing_as_two_parts_meet_and_only_adds_clay() {
     let mut before: Option<Vec<[f32; 2]>> = None;
@@ -317,12 +332,13 @@ fn a_wide_fillet_shows_no_facets() {
 // Blocks of flat faces and sharp edges let into each other, and one of them moved by a
 // ten-thousandth of a unit, three thousandths of a step of the grid: the join moves by no more
 // than the plain form does. Seen failing on the nearest facet's plane carried on past a sharp edge
-// (1.27 steps), on the way round the edge taken as the distance but not as the normal (1.83), and
-// on an edge taken for the open end of a sheet (.90).
+// (1.27 steps), on the way round the edge taken as the distance but not as the normal (1.83), on
+// an edge taken for the open end of a sheet (.90; behind it alone, .56), and on an overlap
+// measured by the depth of the clay that lies in both parts (.19).
 #[test]
 fn a_hairs_move_moves_a_join_past_sharp_edges_by_a_hair() {
     let mut worst = (0f32, 0.);
-    for lean in [22., 40.] {
+    for lean in [0., 8., 22., 40.] {
         let form = |by: f64| {
             Form::default().block([0.; 3], [1., 1., 0.3], 0.).block(
                 [by, 0.05 + by, 0.3],
@@ -406,6 +422,30 @@ fn a_fillet_bends_evenly_and_ends_without_a_mark() {
             );
         }
     }
+}
+
+// A thin bar right through a thick one, joined ever wider: the clay goes on growing to the widest
+// that can be asked for. Not so round a wire, which takes a fillet of a few times its own breadth.
+// Seen failing on an overlap measured by the depth of the clay that lies in both parts (no more
+// clay from .48 on), on one that goes by the shallower sheet (from .36 on), and on one that goes
+// by the deeper sheet alone (12 times as much clay round the wire).
+#[test]
+fn the_clay_grows_with_the_width_asked_for_to_its_end() {
+    let added = |thin: f64| {
+        let form =
+            Form::default()
+                .bar([0.; 3], 0, 1.4, 4, |_| 0.55)
+                .bar([0.; 3], 1, 1.3, 4, |_| thin);
+        let everywhere = |blend: f32| clay(&form.surface(blend), |_| true);
+        let plain = everywhere(0.);
+        [0.12, 0.24, 0.36, 0.48, 0.65].map(|blend| everywhere(blend) - plain)
+    };
+    let (bar, wire) = (added(0.16), added(0.05));
+    println!("added round the bar {bar:.4?}, round the wire {wire:.4?}");
+    for (k, pair) in bar.windows(2).enumerate() {
+        assert!(pair[1] > 1.25 * pair[0], "at the {k}th: {bar:.4?}");
+    }
+    assert!(wire[4] < 2. * wire[1], "round the wire: {wire:.4?}");
 }
 
 // Two bars that cross, and a solid turned inside out that stands across the one: skins that are
