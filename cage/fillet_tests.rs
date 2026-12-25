@@ -2,6 +2,7 @@
 //! the wrong versions it was seen to fail on.
 use super::super::{crumbs::tidy, ScanBins};
 use super::*;
+use crate::junction::Binding;
 use crate::{CageSurface, EdgeCrease, HexCage, SurfaceTriangle};
 
 type D = [f64; 3];
@@ -78,6 +79,24 @@ impl Form {
     }
     fn surface(&self, blend: f32) -> CageSurface {
         CageSurface::from_boundary_auto(&self.triangles(), blend).unwrap()
+    }
+    /// The same with one crossing given a width of its own: one that `which` picks by its middle.
+    fn with_own(&self, blend: f32, width: f32, which: impl Fn(V) -> bool) -> CageSurface {
+        let seams = crossings(self);
+        let middle = |ends: [V; 2]| std::array::from_fn(|a| 0.5 * (ends[0][a] + ends[1][a]));
+        let (owners, at) = seams
+            .iter()
+            .flat_map(|(&(a, b), rows)| rows.iter().map(move |s| ([a, b], middle(s.ends))))
+            .find(|&(_, at)| which(at))
+            .unwrap();
+        let own = Binding {
+            owners,
+            points: [at; 2],
+            reach: 0.5,
+            width,
+            frozen: false,
+        };
+        CageSurface::build(&self.triangles(), None, blend, &[], &[own]).unwrap()
     }
 }
 /// The clay of a form where `which` says, by the share of each cell of the grid that it fills.
@@ -446,6 +465,51 @@ fn the_clay_grows_with_the_width_asked_for_to_its_end() {
         assert!(pair[1] > 1.25 * pair[0], "at the {k}th: {bar:.4?}");
     }
     assert!(wire[4] < 2. * wire[1], "round the wire: {wire:.4?}");
+}
+
+// A post through a bar, near its flank, and one through a thin plate: each crosses above and
+// below, and the upper crossing is given a width of its own, none at all or less or more than the
+// rest. The clay above follows it, and that below stays as it was. Seen failing on the widest of
+// the curves' widths at every node (2.4 times the clay below, and with no width above .29 of the
+// clay left there), on a say that falls off more slowly with the way (1.25), on a curve that has
+// its say only as far as its own fillet runs (1.12), and on an overlap measured along sheets that
+// are held for the widest fillet of all (.80).
+#[test]
+fn a_width_of_its_own_stays_with_its_crossing() {
+    let bar =
+        Form::default()
+            .bar([0.; 3], 0, 1.2, 4, |_| 0.36)
+            .bar([0.02, 0.1, 0.], 2, 1.1, 3, |_| 0.23);
+    let plate = Form::default().block([0.; 3], [1.15, 0.77, 0.11], 0.).bar(
+        [0.02, 0.01, 0.],
+        2,
+        1.1,
+        3,
+        |_| 0.16,
+    );
+    for (name, form, wider) in [("bar", &bar, 2.), ("plate", &plate, 0.99)] {
+        let halves =
+            |surface: &CageSurface| [clay(surface, |p| p[2] > 0.), clay(surface, |p| p[2] <= 0.)];
+        let plain = halves(&form.surface(0.));
+        let added = |surface: &CageSurface| {
+            let now = halves(surface);
+            [now[0] - plain[0], now[1] - plain[1]]
+        };
+        let usual = added(&form.surface(0.24));
+        for (width, follows) in [(0., 0f32..0.1), (0.06, 0.02..0.4), (0.5, wider..9.)] {
+            let own = added(&form.with_own(0.24, width, |at| at[2] > 0.));
+            let [above, below] = [own[0] / usual[0], own[1] / usual[1]];
+            println!("{name}, {width} above: {above:.3} of the clay there, {below:.3} below");
+            assert!(
+                follows.contains(&above),
+                "{name}, {width}: {above:.3} above"
+            );
+            assert!(
+                (below - 1.).abs() < 0.05,
+                "{name}, {width}: {below:.3} below"
+            );
+        }
+    }
 }
 
 // Two bars that cross, and a solid turned inside out that stands across the one: skins that are
