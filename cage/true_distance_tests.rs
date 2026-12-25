@@ -1040,38 +1040,47 @@ fn beside_a_crossing_of_the_cages_own_parts_the_pass_reads_the_true_depth() {
     assert!(worst <= 1., "{summary}");
 }
 
+/// Two blocks run through each other, the second leaning by so many degrees.
+fn blocks_at(lean: f64) -> CageSurface {
+    let level = [[-0.9, -0.5, -0.3], [0.9, 0.5, 0.3]];
+    let leaning = [[-1.2, -0.7, -0.22], [1.2, 0.7, 0.22]];
+    if lean == 0. {
+        crossing_blocks(level, [[-0.3, -0.9, -0.3], [0.3, 0.7, 0.3]], 0., 0.24)
+    } else {
+        crossing_blocks(leaning, [[-0.3, -1.1, -0.6], [0.3, 1.1, 0.6]], lean, 0.24)
+    }
+}
+
 // Under the surface where parts cross, where a Shell's inner skin lies. The engine's own values
 // there are those of the buried skins (off by 1.4 to 2.3 steps at one node in a hundred of the
 // band, by more than 3 at the worst). In the band the pass is within 0.27 of a step of the true
-// depth at 99 nodes in 100; at most one pair of neighbours in 600 is unevenly off, by over 0.3 of
-// a step, which is what shows as a ring of pimples; and hardly a value moves away from the truth.
-// On a form whose parts do not meet nothing moves at all. Deeper, where a buried skin's values
-// lie beside others that take the smooth reading, they take it too, with no seam (one pair in 140
-// over 0.35 apart). Seen failing on the rule before it, that a value within half a step of its
-// reading stays, the reading then taken between nodes (0.37 to 0.42, one pair in 40, 357 values the
-// worse for it) or from the nearest held point as now (up to 0.47, one in 41), on a held point not
-// followed to the foot of the node (up to 0.31, one in 84), on one followed to a skin buried in the
-// clay as well (2.9, one in 33), on the engine's word for the place it means, with no look whether
-// the surface passes there (3.8, one in 18), on that place not asked at all (70 values the worse
-// for it on the level blocks), on no passing over from the one value to the other (69 on the
-// leaning ones), and on the nearest held point taken at any depth (a seam at one pair in 16).
+// depth at 99 nodes in 100, and deeper, to 14 steps, within 0.17; at most one pair of neighbours
+// in 500 is unevenly off, by over 0.3 of a step, which is what shows as a ring of pimples, and as
+// beads along the middle of a bar as thick as two walls; and hardly a value moves away from the
+// truth. Along the tentacle, whose parts do not meet, 5 values move by a hair, at the band's very
+// edge: the engine puts them just past it. Seen failing
+// - on the rule before it (a value within half a step of its reading stays, the reading taken
+//   between nodes): 0.37 to 0.42, one pair in 40, 357 values the worse for it, and deeper up to
+//   0.49 and one pair in 13; or with the measured distance in place of the reading: one in 41;
+// - deeper, with the reading between nodes taken across a ridge too (0.48, one pair in 14), or
+//   measured afresh only where that reading is nearly level (0.47, also one in 14) or flatter than
+//   0.96 (one in 297 along the tentacle);
+// - on a held point not followed to the foot of the node (up to 0.29, one in 100, 762 values the
+//   worse for it), and on one followed to a skin buried in the clay as well (12);
+// - on the engine's word for the place it means with no look whether the surface passes there (15),
+//   and on that place not asked at all (79 values the worse for it on the level blocks);
+// - on no passing over from the one value to the other (77 there, 49 on the leaning ones);
+// - and, along the tentacle and the bars, on half-resolution nodes that start from the places on
+//   the grid's edges instead of from their feet (0.21 deeper).
 #[test]
 fn under_the_surface_where_parts_cross_the_pass_is_true_and_even() {
-    let level = [[-0.9, -0.5, -0.3], [0.9, 0.5, 0.3]];
-    let leaning = [[-1.2, -0.7, -0.22], [1.2, 0.7, 0.22]];
-    let through = [
-        [[-0.3, -0.9, -0.3], [0.3, 0.7, 0.3]],
-        [[-0.3, -1.1, -0.6], [0.3, 1.1, 0.6]],
-    ];
     let smooth = |lattice: Lattice| plain(String::new(), &lattice, 0.24).unwrap().surface;
+    let mut faults = Vec::new();
     for (name, form) in [
         ("Curled tentacle", smooth(curled_tentacle())),
         ("Crossing bars", smooth(crossing_bars())),
-        ("Level blocks", crossing_blocks(level, through[0], 0., 0.24)),
-        (
-            "Leaning blocks",
-            crossing_blocks(leaning, through[1], 20., 0.24),
-        ),
+        ("Level blocks", blocks_at(0.)),
+        ("Leaning blocks", blocks_at(20.)),
     ] {
         let grid = form.grid();
         let truer = grid.true_distances();
@@ -1080,7 +1089,8 @@ fn under_the_surface_where_parts_cross_the_pass_is_true_and_even() {
         let band = KEPT_STEPS * h;
         // How far the pass's depth lies from the true one, in steps.
         let mut off = vec![f32::NAN; truer.len()];
-        let (mut errors, mut moved, mut worse) = (Vec::new(), 0, 0);
+        let (mut errors, mut deeper) = (Vec::new(), Vec::new());
+        let (mut moved, mut worse) = (0, 0);
         for (i, (&engine, &value)) in grid.distances.iter().zip(&truer).enumerate() {
             if value >= 0. || value < -14. * h {
                 continue;
@@ -1093,6 +1103,8 @@ fn under_the_surface_where_parts_cross_the_pass_is_true_and_even() {
                 errors.push(off[i].abs());
                 moved += usize::from(engine.to_bits() != value.to_bits());
                 worse += usize::from(off[i].abs() > (engine.abs() - depth).abs() / h + 0.05);
+            } else {
+                deeper.push(off[i].abs());
             }
         }
         let (mut near, mut deep) = ([0; 2], [0; 2]);
@@ -1100,30 +1112,54 @@ fn under_the_surface_where_parts_cross_the_pass_is_true_and_even() {
             for j in [i + 1, i + nx, i + nx * ny] {
                 let gap = (off[i] - off[j]).abs();
                 let (high, low) = (truer[i].max(truer[j]), truer[i].min(truer[j]));
-                let skins = [i, j].map(|k| -grid.distances[k] <= band);
-                if gap.is_nan() {
+                // (Nearer the surface than that a value is mostly a kept corner.)
+                if gap.is_nan() || high >= -1.5 * h {
                     continue;
                 }
-                // (Nearer the surface than that a value is mostly a kept corner.)
-                if high < -1.5 * h && low >= -band {
-                    near = [near[0] + 1, near[1] + usize::from(gap > 0.3)];
-                } else if high < -band - 1.5 * h && skins[0] != skins[1] {
-                    deep = [deep[0] + 1, deep[1] + usize::from(gap > 0.35)];
-                }
+                let pairs = if low >= -band { &mut near } else { &mut deep };
+                *pairs = [pairs[0] + 1, pairs[1] + usize::from(gap > 0.3)];
             }
         }
-        errors.sort_by(f32::total_cmp);
-        let most = errors[errors.len() * 99 / 100];
-        println!(
-            "{name}: {most:.3} of a step off at 99 of 100 nodes, {near:?} pairs uneven, \
-             {deep:?} deep inside, {moved} moved, {worse} the worse for it"
-        );
-        assert!(most < 0.29, "{name}: {most:.3} of a step off");
-        assert!(400 * near[1] < near[0], "{name}: uneven at {near:?}");
-        assert!(100 * deep[1] <= deep[0], "{name}: a seam at {deep:?}");
-        assert!(worse < 40, "{name}: {worse} the worse for it");
+        let [most, below] = [errors, deeper].map(|mut list| {
+            list.sort_by(f32::total_cmp);
+            list[list.len() * 99 / 100]
+        });
         let meet = name != "Curled tentacle";
-        assert_eq!(moved > 0 && deep[0] > 0, meet, "{name}: {moved} moved");
+        let right = most < 0.29
+            && below < 0.18
+            && 400 * near[1] < near[0]
+            && 400 * deep[1] < deep[0]
+            && worse < 40
+            && if meet { moved > 100 } else { moved < 20 };
+        if !right {
+            faults.push(format!(
+                "{name}: {most:.3} of a step off at 99 of 100 nodes, {near:?} pairs uneven; \
+                 deeper {below:.3}, {deep:?}; {moved} moved, {worse} the worse for it"
+            ));
+        }
+    }
+    assert!(faults.is_empty(), "\n{}", faults.join("\n"));
+}
+
+// The places the half-resolution nodes start from lie on the surface: a third of a step from it at
+// the most (0.24, 0.32 and 0.31), as the mesher's triangles lie from the values' own zero. A place
+// that lies in the clay is carried to every node beyond it, and a Shell's inner skin comes out too
+// near there. Beside a crossing a buried skin can run through a cell of which one corner stands
+// outside, and the values mislead: seen failing on a foot taken without the look at how the values
+// rise there (0.50, 0.52 and 0.43; a whole step on a tentacle pushed through itself), and with a
+// buried skin's own places taken.
+#[test]
+fn each_place_that_a_measure_starts_from_lies_on_the_surface() {
+    for lean in [0., 8., 20.] {
+        let form = blocks_at(lean);
+        let (grid, surface) = (form.grid(), meshed(&form));
+        let mut pass = TruePass::default();
+        let limit = KEPT_STEPS * grid.spacing;
+        assert!(pass.seed(&grid, Coarse::over(grid.dimensions), limit));
+        let held = pass.nodes.iter().filter(|q| q[0].is_finite());
+        let off = |q: &[f32; 4]| surface.closest([q[0], q[1], q[2]].map(f64::from)).0;
+        let most = held.map(off).fold(0f64, f64::max) / f64::from(grid.spacing);
+        assert!(most < 0.36, "leaning by {lean}: {most:.2} of a step off");
     }
 }
 

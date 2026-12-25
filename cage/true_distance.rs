@@ -18,25 +18,30 @@
 //! - On a grid of half the resolution, each node that is such a corner marks
 //!   the nearest place where the sign changes along an edge of the eight
 //!   cells around it, read between the edge's two values as the mesher places
-//!   its vertices: a point of the surface itself. Every cell the surface
-//!   crosses has a corner on the half-resolution grid, so every crossing is
-//!   marked. Each other half-resolution node within [`KEPT_STEPS`] starts
-//!   from the place where the sign changes nearest the point the grid's slope
-//!   there leads to, in the cell holding that point, measured afresh: also a
-//!   point of the surface, so never nearer than the surface is (and where the
-//!   sign does not change in that cell, as along a sheet, from nothing).
-//!   Beside a crossing, where the engine reads too deep, the slope leads past
-//!   the surface and the start is too far; one round of two sweeps (forward
-//!   through the 13 neighbours met before a node, then backward through the
-//!   other 13) carries nearer points from the marked nodes, and carries the
-//!   closest points outward to every node. Without those starts, the marked
-//!   points alone lie too sparsely to give the nodes just beyond the band
-//!   their nearest point: they read up to a tenth too far there, and a fifth
-//!   beside a thin spike.
+//!   its vertices, or the place of the surface squarely under the node beside
+//!   it, where that is nearer: a point of the surface itself. Every cell the
+//!   surface crosses has a corner on the half-resolution grid, so every
+//!   crossing is marked. Each other half-resolution node within
+//!   [`KEPT_STEPS`] starts from the place of the surface that the grid's value
+//!   and slope there lead to: also a point of the surface, so never nearer
+//!   than the surface is (and where there is none, as along a sheet across
+//!   which the sign does not change, from nothing). Beside a crossing, where
+//!   the engine reads too deep, the slope leads past the surface and the start
+//!   is too far; one round of two sweeps (forward through the 13 neighbours
+//!   met before a node, then backward through the other 13) carries nearer
+//!   points from the marked nodes, and carries the closest points outward to
+//!   every node. Without those starts, the marked points alone lie too
+//!   sparsely to give the nodes just beyond the band their nearest point: they
+//!   read up to a tenth too far there, and a fifth beside a thin spike.
 //! - Each half-resolution node's distance is then its distance to the closest
 //!   point it holds, and every other node reads those distances between the
 //!   half-resolution nodes around it (trilinear interpolation), as the cage
 //!   note's trial did.
+//! - Across a ridge, where two sides of the form are as near (along the axis
+//!   of a bar, or inwards from an edge), that reading runs up to a step too
+//!   shallow. In the clay, where a Shell's inner skin lies, a node on a ridge
+//!   is measured afresh instead, as below. (In the air it is left: nothing
+//!   that shows is read there.)
 //! - Within [`KEPT_STEPS`] of the surface a node keeps the engine's value
 //!   where that lies within [`AGREE_STEPS`] of the reading, as it does all
 //!   round a smooth form, where the engine's values are exact. Where it does
@@ -86,6 +91,11 @@ pub const KEPT_STEPS: f32 = 4.;
 /// the other, so that no neighbours come out far apart.
 pub const AGREE_STEPS: f32 = 0.1;
 pub const PART_STEPS: f32 = 0.4;
+/// How steep the reading between the half-resolution nodes must be, at least,
+/// where a value deep in the clay takes it. A distance rises by a step in every
+/// step but across a ridge, where the nearest places on two sides of the form
+/// are as near: there the reading is flatter, and runs too shallow.
+pub const RIDGE: f32 = 0.99;
 /// How far the pass must move a value, in grid steps, to count it in
 /// [`TruePass::replaced`].
 pub const REPLACED_STEPS: f32 = 0.5;
@@ -303,15 +313,13 @@ impl TruePass {
 
     /// Mark, at each half-resolution node that is a corner of a cell the
     /// surface crosses, the nearest place where the sign changes along an
-    /// edge of the eight cells around it; and start each other node within
-    /// `limit` of the surface from the place where the sign changes nearest
-    /// the point its slope leads to, in the cell holding that point. False if
-    /// no node was marked.
+    /// edge of the eight cells around it, followed to the foot of the node;
+    /// and start each other node within `limit` of the surface from the place
+    /// of the surface that its slope leads to. False if no node was marked.
     pub(crate) fn seed(&mut self, grid: &SdfGrid<'_>, coarse: Coarse, limit: f32) -> bool {
         self.mark_crossed(grid);
         let dist = grid.distances;
         let [nx, ny, nz] = grid.dimensions;
-        let strides = [1, nx, nx * ny];
         let words = nx.div_ceil(64);
         self.nodes.clear();
         self.nodes
@@ -330,32 +338,22 @@ impl TruePass {
                     let found = if marked {
                         let lo = p.map(|v| v.saturating_sub(1));
                         let hi = std::array::from_fn(|a| (p[a] + 1).min(grid.dimensions[a] - 1));
-                        nearest_crossing(grid, lo, hi, at)
+                        nearest_crossing(grid, lo, hi, at).map(|place| {
+                            let foot = followed(grid, at, place).filter(|&q| proven(grid, q));
+                            foot.filter(|&foot| away(at, foot) < away(at, place))
+                                .unwrap_or(place)
+                        })
                     } else {
-                        // The slope needs a neighbour on each side.
-                        let i = x + nx * (y + ny * z);
-                        let d = dist[i];
-                        let inner = (0..3).all(|a| p[a] > 0 && p[a] + 1 < grid.dimensions[a]);
-                        if !inner || d.is_nan() || d.abs() > limit {
+                        let d = dist[x + nx * (y + ny * z)];
+                        if d.is_nan() || d.abs() > limit {
                             continue;
                         }
-                        let slope = strides.map(|s| dist[i + s] - dist[i - s]);
-                        let length = slope.iter().map(|v| v * v).sum::<f32>().sqrt();
-                        if length == 0. || !length.is_finite() {
-                            continue;
-                        }
-                        let led: [f32; 3] =
-                            std::array::from_fn(|a| at[a] - d / grid.spacing * (slope[a] / length));
-                        let lo: [usize; 3] = std::array::from_fn(|a| {
-                            (led[a].floor().max(0.) as usize).min(grid.dimensions[a] - 2)
-                        });
-                        nearest_crossing(grid, lo, lo.map(|v| v + 1), led)
+                        led(grid, p).filter(|&foot| proven(grid, foot))
                     };
                     let Some(point) = found else {
                         continue;
                     };
-                    let squared: f32 = (0..3).map(|a| (point[a] - at[a]).powi(2)).sum();
-                    let held = squared * grid.spacing * grid.spacing;
+                    let held = (away(at, point) * grid.spacing).powi(2);
                     let q: [f32; 3] =
                         std::array::from_fn(|a| grid.origin[a] + point[a] * grid.spacing);
                     let node = coarse.index([cx, cy, cz]);
@@ -476,6 +474,11 @@ impl TruePass {
         }
         let xs: Vec<(usize, f32)> = (0..nx).map(|x| Coarse::between(x, nx)).collect();
         let [px, py, _] = coarse.padded;
+        // The reading along one row of the half-resolution grid's nodes, in the
+        // midst of the four rows of them about a row of the fine grid.
+        let mut line = vec![0f32; px - 1];
+        let flat = 2. * RIDGE * grid.spacing;
+        let agree = AGREE_STEPS * grid.spacing;
         let mut replaced = 0;
         for z in 0..nz {
             let (cz, wz) = Coarse::between(z, nz);
@@ -484,44 +487,66 @@ impl TruePass {
                 let row = nx * (y + ny * z);
                 let bits = words * (y + ny * z);
                 let base = coarse.index([0, cy, cz]);
+                let rows = [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[dy, dz]| {
+                    let first = base + px * (dy + py * dz);
+                    &self.values[first..first + px - 1]
+                });
+                for (c, mid) in line.iter_mut().enumerate() {
+                    let near = rows[0][c] * (1. - wy) + rows[1][c] * wy;
+                    let far = rows[2][c] * (1. - wy) + rows[3][c] * wy;
+                    *mid = near * (1. - wz) + far * wz;
+                }
                 for (x, &(cx, wx)) in xs.iter().enumerate() {
                     let d = dist[row + x];
                     if !d.is_finite() || bit(&self.crossed, bits, x) {
                         continue;
                     }
-                    let corner = |dx: usize, dy: usize, dz: usize| {
-                        self.values[base + cx + dx + px * (dy + py * dz)]
-                    };
-                    let along = |dy: usize, dz: usize| {
-                        corner(0, dy, dz) * (1. - wx) + corner(1, dy, dz) * wx
-                    };
-                    let near = along(0, 0) * (1. - wy) + along(1, 0) * wy;
-                    let far = along(0, 1) * (1. - wy) + along(1, 1) * wy;
-                    let read = near * (1. - wz) + far * wz;
+                    let read = line[cx] * (1. - wx) + line[cx + 1] * wx;
                     let own = d.abs();
-                    let mut value = read;
-                    if own.min(read) <= limit {
-                        if (own - read).abs() <= AGREE_STEPS * grid.spacing {
+                    let band = own.min(read) <= limit;
+                    if band && (own - read).abs() <= agree {
+                        continue;
+                    }
+                    let (p, weights) = ([x, y, z], [wx, wy, wz]);
+                    // (Where the reading lies well beyond the band and the
+                    // engine's value within it, that is a buried skin's.)
+                    let value = if band && read <= limit + grid.spacing {
+                        let near = self.measured(grid, coarse, p, weights);
+                        let share = passed_over((own - near).abs());
+                        if share <= 0. {
                             continue;
                         }
-                        // (Where the reading lies well beyond the band and the
-                        // engine's value within it, that is a buried skin's.)
-                        if read <= limit + grid.spacing {
-                            let near = self.measured(grid, coarse, [x, y, z], [wx, wy, wz]);
-                            let share = passed_over((own - near).abs());
-                            if share <= 0. {
-                                continue;
-                            }
-                            value = own + share * (near - own);
-                        }
-                        let moved = (own - value).abs() > REPLACED_STEPS * grid.spacing;
-                        replaced += usize::from(moved && own <= limit);
-                    }
+                        own + share * (near - own)
+                    } else if d < 0. && self.ridge(coarse, base + cx, weights, flat) {
+                        self.measured(grid, coarse, p, weights)
+                    } else {
+                        read
+                    };
+                    let moved = (own - value).abs() > REPLACED_STEPS * grid.spacing;
+                    replaced += usize::from(moved && own <= limit);
                     out[row + x] = value.copysign(d);
                 }
             }
         }
         self.replaced = replaced;
+    }
+    /// Whether the reading between the half-resolution nodes from `i` on is
+    /// flatter at these weights than a distance is: `flat`, its least rise from
+    /// one such node to the next.
+    fn ridge(&self, coarse: Coarse, i: usize, weights: [f32; 3], flat: f32) -> bool {
+        let strides = [1, coarse.padded[0], coarse.padded[0] * coarse.padded[1]];
+        let mut slope = [0f32; 3];
+        for corner in 0..8 {
+            let on: [bool; 3] = std::array::from_fn(|a| corner >> a & 1 == 1);
+            let at = (0..3).fold(i, |i, a| i + strides[a] * usize::from(on[a]));
+            let share: [f32; 3] =
+                std::array::from_fn(|a| if on[a] { weights[a] } else { 1. - weights[a] });
+            for a in 0..3 {
+                let of = share[(a + 1) % 3] * share[(a + 2) % 3] * self.values[at];
+                slope[a] += if on[a] { of } else { -of };
+            }
+        }
+        dot(slope, slope) < flat * flat
     }
     /// The distance from fine node `p` to the surface: by the nearest of the
     /// closest points held by the half-resolution nodes it lies among (those it
@@ -566,10 +591,10 @@ impl TruePass {
         let place = std::array::from_fn(|a| (nearest[a] - grid.origin[a]) / grid.spacing);
         let node = p.map(|v| v as f32);
         let held = least.sqrt() / grid.spacing;
-        let mut near = followed(grid, node, place).map_or(held, |far| far.min(held));
+        let mut near = followed(grid, node, place).map_or(held, |foot| away(node, foot).min(held));
         // Where the engine reads less than that, its own slope says which place it means.
         if grid.distances[p[0] + nx * (p[1] + ny * p[2])].abs() < near * grid.spacing {
-            near = led(grid, p).map_or(near, |far| far.min(near));
+            near = led(grid, p).map_or(near, |place| away(node, place).min(near));
         }
         near * grid.spacing
     }
@@ -621,21 +646,17 @@ fn passes(grid: &SdfGrid<'_>, at: [f32; 3]) -> bool {
     }
     signs[0] && signs[1]
 }
-/// How far `node` lies from the surface near `place`, a point of it: by the
-/// foot of the node on the surface's plane there.
-fn followed(grid: &SdfGrid<'_>, node: [f32; 3], place: [f32; 3]) -> Option<f32> {
+/// The place of the surface squarely under `node`, near `place`, a point of it:
+/// by the foot of the node on the surface's plane there.
+fn followed(grid: &SdfGrid<'_>, node: [f32; 3], place: [f32; 3]) -> Option<[f32; 3]> {
     let (way, _) = sampled(grid, place)?;
     let off: [f32; 3] = std::array::from_fn(|a| node[a] - place[a]);
     let height = dot(off, way) / dot(way, way);
-    by_way_of(
-        grid,
-        node,
-        std::array::from_fn(|a| node[a] - height * way[a]),
-    )
+    beside(grid, std::array::from_fn(|a| node[a] - height * way[a]))
 }
-/// How far node `p` lies from the surface by the place that the engine's own
-/// value there means: as far off as it says, down its slope.
-fn led(grid: &SdfGrid<'_>, p: [usize; 3]) -> Option<f32> {
+/// The place of the surface that the engine's own value at node `p` means: as
+/// far off as it says, down its slope.
+fn led(grid: &SdfGrid<'_>, p: [usize; 3]) -> Option<[f32; 3]> {
     let dims = grid.dimensions;
     if (0..3).any(|a| p[a] == 0 || p[a] + 1 >= dims[a]) {
         return None;
@@ -644,25 +665,27 @@ fn led(grid: &SdfGrid<'_>, p: [usize; 3]) -> Option<f32> {
     let i = p[0] + strides[1] * p[1] + strides[2] * p[2];
     let slope = strides.map(|s| grid.distances[i + s] - grid.distances[i - s]);
     let far = grid.distances[i] / grid.spacing / dot(slope, slope).sqrt();
-    let node = p.map(|v| v as f32);
-    by_way_of(
-        grid,
-        node,
-        std::array::from_fn(|a| node[a] - far * slope[a]),
-    )
+    beside(grid, std::array::from_fn(|a| p[a] as f32 - far * slope[a]))
 }
-/// How far `node` lies from the surface beside `foot`, a place near it: from
-/// there brought back to the surface. None where that is more than a step
-/// away, or where only a skin buried in the clay lies there.
-fn by_way_of(grid: &SdfGrid<'_>, node: [f32; 3], foot: [f32; 3]) -> Option<f32> {
+/// The place of the surface beside `foot`, a place near it. None where it lies
+/// more than a step away, or where only a skin buried in the clay does.
+fn beside(grid: &SdfGrid<'_>, foot: [f32; 3]) -> Option<[f32; 3]> {
     let (way, value) = sampled(grid, foot)?;
     let back = value / dot(way, way);
     let place = std::array::from_fn(|a| foot[a] - back * way[a]);
-    if !(back.abs() < 1. && passes(grid, place)) {
-        return None;
-    }
-    let off = std::array::from_fn(|a| node[a] - place[a]);
-    Some(dot(off, off).sqrt())
+    (back.abs() < 1. && passes(grid, place)).then_some(place)
+}
+/// Whether a place found that way is on the surface itself. Near a crossing a
+/// skin buried in the clay can run through the same cell: along it the values
+/// fall off to both sides, where the surface has them rise through nothing.
+/// (Not asked of every node measured: a sharp corner fails it too, and there
+/// the other ways to a node's distance are the longer ones.)
+fn proven(grid: &SdfGrid<'_>, place: [f32; 3]) -> bool {
+    sampled(grid, place).is_some_and(|(way, value)| value.abs() < 0.1 && dot(way, way) > 0.4)
+}
+fn away(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let off = std::array::from_fn(|k| a[k] - b[k]);
+    dot(off, off).sqrt()
 }
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
