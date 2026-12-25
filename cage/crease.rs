@@ -13,26 +13,29 @@ struct Edge {
     normals: [V; 2],
     sign: f32,
     cosine: f32,
+    facets: [usize; 2],
     owners: [usize; 2],
     component: usize,
     planar: bool,
     plane_agreement: f32,
 }
 
+/// `seen`: whether a facet is seen at one of its places, and not buried in
+/// another part of the form.
 pub(super) fn reconstruct(
     volume: &mut Volume,
     guides: &[GuideTriangle],
     data: &[f32],
     refinement: &crate::volume::Refinement,
+    seen: impl Fn(usize, V) -> bool,
 ) {
     // The existing split-normal test excludes the ordinary smooth patches.
     if guides.iter().all(|g| g.sharp == [0.; 3]) {
         return;
     }
-    let key = |p: V| p.map(|x| if x == 0. { 0 } else { x.to_bits() });
     let mut incidents = HashMap::new();
     let mut updates = HashMap::new();
-    for (row, guide) in data.as_chunks::<10>().0.iter().zip(guides) {
+    for (facet, (row, guide)) in data.as_chunks::<10>().0.iter().zip(guides).enumerate() {
         if guide.sharp == [0.; 3] {
             continue;
         }
@@ -48,9 +51,9 @@ pub(super) fn reconstruct(
             if guide.sharp[i] == 0. || guide.sharp[next] == 0. {
                 continue;
             }
-            let mut id = [key(p[i]), key(p[next])];
+            let mut id = [guide.corners[i], guide.corners[next]];
             id.sort_unstable();
-            if let Some((other, owner, planar, agreement)) = incidents.remove(&id) {
+            if let Some((beside, other, owner, planar, agreement)) = incidents.remove(&id) {
                 let cosine = dot(normal, other);
                 // Coincident, opposing sheets have no stable wedge bisector.
                 if (-0.9..0.92).contains(&cosine) {
@@ -61,15 +64,23 @@ pub(super) fn reconstruct(
                         normals: [normal, other],
                         sign: if side < 0. { 1. } else { -1. },
                         cosine,
+                        facets: [facet, beside],
                         owners: [row[0] as usize, owner],
                         planar: guide.planar && planar,
                         plane_agreement: plane_agreement.min(agreement),
                         component: guide.component,
                     }
-                    .accumulate(volume, &mut updates, guides, data);
+                    .accumulate(volume, &mut updates, guides, data, &seen);
                 }
             } else {
-                incidents.insert(id, (normal, row[0] as usize, guide.planar, plane_agreement));
+                let own = (
+                    facet,
+                    normal,
+                    row[0] as usize,
+                    guide.planar,
+                    plane_agreement,
+                );
+                incidents.insert(id, own);
             }
         }
     }
@@ -107,6 +118,7 @@ impl Edge {
         updates: &mut HashMap<usize, (f32, f32)>,
         guides: &[GuideTriangle],
         data: &[f32],
+        seen: &impl Fn(usize, V) -> bool,
     ) {
         let axis = add(self.b, self.a, -1.);
         let length2 = dot(axis, axis);
@@ -203,6 +215,13 @@ impl Edge {
                     };
                     let w = angle * agreement * smoothstep(3. - radius2.sqrt());
                     if w <= 0. {
+                        continue;
+                    }
+                    // Only where both its sides are seen is the edge one of the
+                    // form's own: under another part's clay it would be cut out
+                    // of that.
+                    let foot = add(self.a, axis, t);
+                    if !self.facets.iter().all(|&facet| seen(facet, foot)) {
                         continue;
                     }
                     let separation = (a - b).abs();

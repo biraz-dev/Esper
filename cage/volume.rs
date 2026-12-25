@@ -1524,6 +1524,9 @@ pub fn build(
     let refinement = detail.into_report(h);
     preserve_slits(&mut vol, &tris, seams, guides, ext, bins, &refinement);
     fillet::lay(&mut vol, &tris, guides, &events, &skins);
+    let skin = (!skins.whole()).then(|| skins::Skin::new(&tris, guides, &skins, h));
+    let seen = |t: usize, at: V| skin.as_ref().is_none_or(|skin| skin.level(t, at) == 0);
+    crate::crease::reconstruct(&mut vol, guides, samples, &refinement, seen);
     let folded = if inverted { events } else { Vec::new() };
     (vol, folded, refinement)
 }

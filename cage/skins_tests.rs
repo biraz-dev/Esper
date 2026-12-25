@@ -57,6 +57,10 @@ impl Block {
             clay: self.clay,
         }
     }
+    /// How far it reaches up from its middle.
+    pub(crate) fn top(&self) -> f64 {
+        (0..3).map(|k| (self.half[k] * self.ways[k][2]).abs()).sum()
+    }
     pub(crate) fn moved(mut self, by: D) -> Self {
         self.middle = plus(self.middle, by, 1.);
         self

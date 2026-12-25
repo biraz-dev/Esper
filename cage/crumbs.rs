@@ -89,3 +89,7 @@ pub(super) fn tidy(vol: &mut Volume, changed: &[(usize, f32)], marks: &mut [u64]
         marks[i / 64] = 0;
     }
 }
+
+#[cfg(test)]
+#[path = "crumbs_tests.rs"]
+mod tests;
