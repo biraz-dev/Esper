@@ -524,6 +524,210 @@ fn a_hairs_move_moves_level_parts_by_a_hair() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// How evenly a form runs where over a step of it was filled in: the most that a value from a step
+/// above the surface to two below it (the light is read as deep) lies off the middle of the two on
+/// either side of it, in steps of the grid.
+fn uneven(form: &Form, blend: f32) -> f32 {
+    let (plain, joined) = (form.surface(0.), form.surface(blend));
+    let (was, now) = (plain.grid(), joined.grid());
+    assert!(now.dimensions == was.dimensions && now.origin == was.origin);
+    let ([nx, ny, _], h) = (now.dimensions, now.spacing);
+    let filled = |i: usize| was.distances[i] - now.distances[i] > h;
+    let mut worst = 0f32;
+    for (i, &d) in now.distances.iter().enumerate() {
+        if !(-2. * h..=h).contains(&d) || !filled(i) {
+            continue;
+        }
+        for on in [1, nx, nx * ny] {
+            if filled(i - on) && filled(i + on) {
+                let middle = 0.5 * (now.distances[i - on] + now.distances[i + on]);
+                worst = worst.max((middle - d).abs() / h);
+            }
+        }
+    }
+    worst
+}
+
+/// At how many nodes near the surface, in the air of the plain form, a hollow is not known of that
+/// would bring the clay nearer there: one that is known of at a node beside it, or that lies
+/// between two sheets known of here with none known of between them.
+fn lacking(vol: &Volume, skin: &Skin, curves: &[Curve], touches: &[Touch]) -> usize {
+    let ([nx, ny, _], h) = (vol.dims, vol.h);
+    let mut known = std::collections::BTreeMap::<usize, Vec<Touch>>::new();
+    for touch in touches {
+        known.entry(touch.node as usize).or_default().push(*touch);
+    }
+    let at = |i: usize| known.get(&i).map_or(&[][..], |there| there);
+    let beside = |i: usize| [i - 1, i + 1, i - nx, i + nx, i - nx * ny, i + nx * ny];
+    let lacks = |i: usize| {
+        let here = at(i);
+        let (sheets, pairs) = sheets_of(here, h);
+        let next = |curve: u32| {
+            let mut next = beside(i).into_iter().flat_map(at);
+            next.any(|t| t.curve == curve)
+        };
+        let unknown = |c: &&Curve| here.iter().all(|t| t.curve != c.index);
+        let found = curves.iter().filter(|c| c.blend > 0.).filter(unknown);
+        let found = found.filter_map(|curve| {
+            let touch = curve.lapping(vol, skin, i as u32, [NONE; 2])?;
+            let known = |s: &Stand| sheets.iter().position(|o| o.same(s, h));
+            let [a, b] = touch.stands.each_ref().map(known);
+            let lies = match (a, b) {
+                (Some(a), Some(b)) => pairs.iter().all(|&p| !alike(p, [a, b])),
+                _ => next(curve.index),
+            };
+            lies.then_some(touch)
+        });
+        let found: Vec<Touch> = found.collect();
+        let comes_to = |here: &[Touch]| match here {
+            [] => vol.dist[i],
+            _ => About::new(here, h).distance().min(vol.dist[i]),
+        };
+        let whole = comes_to(&[here, &found].concat());
+        (-2. * h..1.2 * h).contains(&whole) && comes_to(here) - whole > 0.05 * h
+    };
+    let nodes = known.keys().flat_map(|&i| beside(i).into_iter().chain([i]));
+    let nodes: std::collections::BTreeSet<usize> = nodes.collect();
+    let air = nodes.into_iter().filter(|&i| vol.dist[i] >= 0.);
+    air.filter(|&i| lacks(i)).count()
+}
+/// Three blocks with their faces square to the grid, whose hollows meet at the end of a low ledge.
+fn blocks() -> Form {
+    Form::default()
+        .block([0.; 3], [0.6, 0.4, 0.4], 0.)
+        .block([-0.2, -0.3, 0.1], [0.4, 0.7, 0.5], 0.)
+        .block([0., 0.2, 0.3], [0.6, 0.2, 0.7], 0.)
+}
+
+// Those three blocks, and five heaps of bars and blocks that a random search threw together. In
+// each a hollow counts at 64 to 398 nodes that it did not come to by itself. Once the hollows are
+// carried on, none is lacking anywhere. Seen failing
+// - on no asking for the hollow that lies between two others' further sheets, buried in their clay
+//   (at 49 nodes), and on asking only where two have come by themselves (36), only the first curve
+//   that holds both sheets (4), or a curve's two sheets one way round only (4);
+// - on hollows carried on for one node and no more (1), no further than the surface (19), through
+//   the air alone (8), or from the clay only deeper into it (16);
+// - on counting a hollow by what it does alone (398) or only by what it does with another two (8),
+//   and on what three of them add without the roofs of each two (62).
+#[test]
+fn a_hollow_that_counts_beside_another_is_known_of() {
+    let form = Form::default;
+    let forms = [
+        (0.65, blocks()),
+        (
+            0.45,
+            form()
+                .bar([0.25, 0.05, 0.1], 1, 1.15, 1, |_| 0.25)
+                .block([-0.1, -0.1, 0.4], [0.55, 0.6, 0.8], 40.)
+                .bar([-0.25, -0.1, -0.15], 0, 0.85, 1, |_| 0.25)
+                .block([-0.35, 0.4, 0.1], [0.3, 0.55, 0.5], 12.),
+        ),
+        (
+            0.65,
+            form()
+                .block([0., 0.05, 0.35], [0.65, 0.75, 0.55], 31.)
+                .block([0.1, 0.25, -0.25], [0.45, 0.45, 0.8], 14.)
+                .block([0.4, -0.3, 0.05], [0.3, 0.3, 0.4], 1.)
+                .bar([-0.35, 0.05, -0.3], 0, 0.75, 1, |_| 0.35),
+        ),
+        (
+            0.65,
+            form()
+                .block([0.35, -0.35, 0.35], [0.7, 0.5, 0.7], 23.)
+                .block([0.2, 0.25, 0.3], [0.35, 0.75, 0.65], 39.)
+                .block([0., 0.3, -0.3], [0.55, 0.3, 0.4], 16.)
+                .bar([0.1, -0.05, 0.2], 0, 1.15, 1, |_| 0.45),
+        ),
+        (
+            0.45,
+            form()
+                .bar([0., -0.35, -0.3], 1, 0.85, 1, |_| 0.45)
+                .block([-0.3, -0.3, 0.05], [0.45, 0.4, 0.6], 22.)
+                .bar([-0.35, -0.3, 0.15], 1, 0.95, 1, |_| 0.4),
+        ),
+        (
+            0.65,
+            form()
+                .block([-0.25, 0.35, 0.35], [0.7, 0.7, 0.35], 14.)
+                .bar([0.05, -0.05, -0.15], 1, 1.1, 1, |_| 0.45)
+                .block([0.05, -0.15, -0.1], [0.35, 0.6, 0.7], 13.)
+                .block([-0.25, 0.15, -0.1], [0.35, 0.55, 0.5], 2.),
+        ),
+    ];
+    let mut found = Vec::new();
+    for (blend, form) in &forms {
+        let rows = rows(form);
+        let seams = crate::contact::find(&rows, None);
+        let tris: Vec<Triangle> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
+        let guides = GuideTriangle::from_samples(&rows);
+        let mut vol = Volume::new([-1.8; 3], 0.045, [81; 3]);
+        for (i, tri) in tris.iter().enumerate() {
+            vol.seed(tri, i as u32 + 1);
+        }
+        vol.extend();
+        let mut bins = ScanBins::new(&vol, &tris);
+        for i in 0..vol.dist.len() {
+            let p = vol.world(i % 81, i / 81 % 81, i / (81 * 81));
+            if bins.winding(&vol, &tris, p) > 0 {
+                vol.dist[i] = -vol.dist[i];
+            }
+        }
+        let skins = Skins::new(&vol, &tris, &guides, &seams, |_| *blend, &mut bins);
+        let skin = Skin::new(&tris, &guides, &skins, vol.h);
+        let mut far = [0, 1].map(|_| vec![f32::MAX; skin.around.start.len()]);
+        let curves = curves(&skin, &skins.creases, &skins.links, *blend, &mut far);
+        let mut marks = vec![0; vol.dist.len().div_ceil(64)];
+        let mut touches = Vec::new();
+        for curve in &curves {
+            flood(&vol, &skin, curve, &mut marks, &mut touches);
+        }
+        touches.sort_by_key(|t| t.node);
+        let by_themselves = lacking(&vol, &skin, &curves, &touches);
+        meet(&vol, &skin, &curves, &mut touches);
+        found.push([by_themselves, lacking(&vol, &skin, &curves, &touches)]);
+    }
+    println!("nodes at which a hollow is lacking, before and after they are carried on: {found:?}");
+    assert!(
+        found
+            .iter()
+            .all(|&[before, after]| before > 40 && after == 0),
+        "{found:?}"
+    );
+}
+
+// Three round bars about one place, whose hollows meet in six places and whose fillets, at the
+// width where the slider ends, go over the bars' round ends: they run evenly to 0.085 of a step at
+// a blend of 0.24 and to 0.137 at that width. And the three blocks: 0.492, at the sharp edges where
+// the fillets end level with a face. Seen failing
+// - on hollows that each go on by themselves (0.21, 0.56 and 1.16: a ragged star wherever three of
+//   them meet), or together only where two have come by themselves (0.16, 0.32, 1.64), for one node
+//   further (0.35, 1.32) or through the air alone (0.21);
+// - on a facet of a tight curl taken for a flat one (0.36 and 1.48: a ledge three steps high round
+//   the end of a bar);
+// - on three sheets that count together only where each has a share in the mix (0.63 at the ledge),
+//   and on three with no roof (3.46).
+#[test]
+fn hollows_that_meet_run_on_as_one_and_so_does_a_fillet_over_a_round_end() {
+    let bars = Form::default()
+        .bar([0.2, 0.1, -0.2], 0, 1.2, 1, |_| 0.4)
+        .bar([0., 0.2, 0.], 1, 0.9, 1, |_| 0.3)
+        .bar([0.; 3], 0, 1., 1, |_| 0.3);
+    let blocks = blocks();
+    let mut wrong = Vec::new();
+    for (name, form, blend, limit) in [
+        ("three round bars", &bars, 0.24, 0.12),
+        ("three round bars", &bars, 0.65, 0.18),
+        ("three blocks", &blocks, 0.65, 0.55),
+    ] {
+        let most = uneven(form, blend);
+        println!("{name}, {blend}: uneven by {most:.3} of a step");
+        if most > limit {
+            wrong.push((name, blend, most));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 // A thin bar through a thick one, off its middle: from the thin bar's flank round to the front of
 // the thick one, where the two run side by side and the fillet ends though it still lies deep.
 // How sharply does the line of the clay there bend inwards at most, times the fillet's width? And
@@ -1020,6 +1224,49 @@ fn three_sheets_keep_below_a_roof_that_two_of_them_share() {
         let held = roofed(&distances, |_, _| width, |_, _| roof);
         assert!((held - roof).abs() < 1e-6, "{order:?}: {held} for {roof}");
     }
+}
+
+// However wide the fillets between them and whatever roofs they share, three sheets at one place
+// come to a distance that moves no further than any one of them does: so the clay ends nowhere in
+// a step. Seen failing on sheets that count together only where each has a share in the mix (103
+// times as far). What the roofs have to be, the test before this one says.
+#[test]
+fn no_sheet_moves_the_clay_further_than_it_moves_itself() {
+    let mut seed = 7u32;
+    let mut draw = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / (1 << 24) as f32
+    };
+    let step = 1. / 1024.;
+    let mut most = 0f32;
+    for _ in 0..4000 {
+        // Each two have a hollow between them, with a roof or without, or none.
+        let pairs: [(f32, f32); 3] = std::array::from_fn(|_| match draw() {
+            kind if kind < 0.15 => (0., FAR),
+            kind if kind < 0.6 => (0.05 + 0.35 * draw(), -FAR),
+            _ => (0.05 + 0.35 * draw(), 0.2 * draw() - 0.1),
+        });
+        let sheets: [f32; 3] = std::array::from_fn(|_| 0.3 * draw() - 0.02);
+        let come_to = |sheets: [f32; 3]| {
+            let pair = |i: usize, j: usize| pairs[i + j - 1];
+            roofed(&sheets, |i, j| pair(i, j).0, |i, j| pair(i, j).1)
+        };
+        for moving in 0..3 {
+            let along = |n: usize| {
+                let mut sheets = sheets;
+                sheets[moving] = 0.4 * n as f32 * step;
+                come_to(sheets)
+            };
+            for n in 0..1024 {
+                most = most.max((along(n + 1) - along(n)).abs() / (0.4 * step));
+            }
+        }
+    }
+    println!("a sheet moves the clay by up to {most:.3} of its own way");
+    assert!(
+        most < 1.01,
+        "a sheet moves the clay {most:.3} times as far as itself"
+    );
 }
 
 // Two blocks that cross with their faces level, and a post through one of them close by the corner.
