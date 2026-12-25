@@ -9,8 +9,8 @@ fn smoothstep(t: f32) -> f32 {
 
 /// What the crisp edges near a node ask of it.
 struct Claim {
-    /// How far off the nearest of them lies, in steps of the grid, and the
-    /// piece of the cage that it is on.
+    /// How far off the nearest of them lies, in steps of the grid, squared, and
+    /// the piece of the cage that it is on.
     nearest: (f32, usize),
     /// The same of the nearest one that is an edge of the form's own.
     own: (f32, usize),
@@ -23,15 +23,14 @@ impl Claim {
     /// right to it. But where the edges of two parts lie in one line, the
     /// hidden one may be the nearer by a rounding.
     fn asked(&self, held: f32) -> f32 {
-        let further = self.own.0 - self.nearest.0;
-        let share = if further <= 0. {
-            1.
+        let further = self.own.0.sqrt() - self.nearest.0.sqrt();
+        if further <= 0. {
+            self.distance
         } else if self.own.1 == self.nearest.1 {
-            0.
+            held
         } else {
-            1. - smoothstep(further / 0.1)
-        };
-        held + share * (self.distance - held)
+            held + (1. - smoothstep(further / 0.1)) * (self.distance - held)
+        }
     }
 }
 
@@ -212,8 +211,8 @@ impl Edge {
                     let from_a = add(p, self.a, -1.);
                     let t = (dot(from_a, axis) / length2).clamp(0., 1.);
                     let r = add(from_a, axis, -t);
-                    let off = dot(r, r).sqrt() / v.h;
-                    if off >= 3. {
+                    let radius2 = dot(r, r) / (v.h * v.h);
+                    if radius2 >= 9. {
                         continue;
                     }
                     let [a, b] = self.normals.map(|n| dot(from_a, n) * self.sign / v.h);
@@ -246,7 +245,7 @@ impl Edge {
                         1. - smoothstep((error - 0.18) / 0.3)
                     };
                     let left = 1. - smoothstep(changed / 0.1);
-                    let w = angle * agreement * left * smoothstep(3. - off);
+                    let w = angle * agreement * left * smoothstep(3. - radius2.sqrt());
                     if w <= 0. {
                         continue;
                     }
@@ -255,10 +254,10 @@ impl Edge {
                         own: (f32::MAX, 0),
                         distance: v.dist[i],
                     });
-                    if off < claim.nearest.0 {
-                        claim.nearest = (off, self.component);
+                    if radius2 < claim.nearest.0 {
+                        claim.nearest = (radius2, self.component);
                     }
-                    if off >= claim.own.0 {
+                    if radius2 >= claim.own.0 {
                         continue;
                     }
                     // Only where both its sides are seen is the edge one of the
@@ -281,7 +280,7 @@ impl Edge {
                     // recovering the guide location does not sharpen its crest.
                     let lift = 0.14 * flat * (1. - smoothstep((separation - 1.) / 2.));
                     let fitted = a.max(b) + rounded - recenter - lift;
-                    claim.own = (off, self.component);
+                    claim.own = (radius2, self.component);
                     claim.distance = (prior + w * (fitted - prior)) * self.sign * v.h;
                 }
             }

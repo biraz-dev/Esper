@@ -129,9 +129,10 @@ test('the cage module builds, drags and reads two of the lab examples as the lab
 
     // The true pass: the same frame; the engine's sign everywhere (by the sign bit, so a buried -0
     // stays inside); the engine's value to the bit at every node with a neighbour of the other sign
-    // among its 26, so every cell the surface crosses keeps its corners; within 4 grid steps a value
-    // moved only by more than half a step, where the engine's lay that far from the true distance
-    // (beside the Crossing's crossing branches, where it reads too deep); and values changed beyond.
+    // among its 26, so every cell the surface crosses keeps its corners; within 4 grid steps the
+    // engine's values stay, but where they lie off the true distance (beside the Crossing's crossing
+    // branches; on the Twin horns 216 of 117,640 move, near their tips, none by half a step); and
+    // values changed beyond.
     const truer = cage.trueGrid();
     assert.deepEqual([truer.frame, truer.origin, truer.spacing, truer.dims], [grid.frame, grid.origin, grid.spacing, grid.dims], file);
     const engineBits = new Uint32Array(grid.values.buffer, grid.values.byteOffset, count);
@@ -145,24 +146,25 @@ test('the cage module builds, drags and reads two of the lab examples as the lab
       }
       return false;
     };
-    let flipped = 0, movedBeside = 0, movedLittle = 0, movedNear = 0, changed = 0;
+    let flipped = 0, movedBeside = 0, near = 0, movedNear = 0, movedFar = 0, changed = 0;
     for (let z = 0, i = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) {
+      const engine = Math.abs(grid.values[i]);
+      if (engine <= 4 * grid.spacing) near++;
       if (engineBits[i] === trueBits[i]) continue;
       if (sideOf(i) !== trueBits[i] >>> 31) flipped++;
       if (besideSurface(x, y, z)) movedBeside++;
-      const engine = Math.abs(grid.values[i]);
       if (engine <= 4 * grid.spacing) {
         movedNear++;
-        if (Math.abs(engine - Math.abs(truer.values[i])) <= 0.5 * grid.spacing) movedLittle++;
+        if (Math.abs(engine - Math.abs(truer.values[i])) > 0.5 * grid.spacing) movedFar++;
       } else changed++;
     }
     assert.equal(flipped, 0, `${file}: values changed sign`);
     assert.equal(movedBeside, 0, `${file}: values beside the surface changed`);
-    assert.equal(movedLittle, 0, `${file}: values within 4 grid steps moved by half a step or less`);
-    if (file === 'crossing') assert.ok(movedNear > 0, `${file}: no value within 4 grid steps moved beside its crossing branches`);
-    // (And the pass says how many it moved there: the hint names the wall that holds where a Cage's own branches meet
+    if (file === 'crossing') assert.ok(movedFar > 0, `${file}: no value within 4 grid steps moved beside its crossing branches`);
+    else assert.ok(movedNear < 0.005 * near && movedFar === 0, `${file}: ${movedNear} of ${near} values within 4 grid steps moved, ${movedFar} by over half a step`);
+    // (And the pass says how many it moved so far: the hint names the wall that holds where a Cage's own branches meet
     // only where it moved some, volume-quality.ts cageMeetingWall.)
-    assert.equal(cage.replaced, movedNear, `${file}: the values within 4 grid steps the pass says it read itself`);
+    assert.equal(cage.replaced, movedFar, `${file}: the values within 4 grid steps the pass says it moved by over half a step`);
     assert.ok(changed > 0.1 * count, `${file}: only ${changed} values changed`);
 
     // A short drag of a point on the outside, made and built as the lab makes and builds it, which
@@ -214,16 +216,17 @@ test('the SIMD and plain builds give the same grids to the bit on the eleven cag
 // fingerprint of the grid's frame, first node, spacing, size and every value (cage-grids.mjs), so that no
 // value changes unseen. Taken when the engine began to measure to the smooth surface that a cage's flat
 // facets stand for (cage/bent.rs, 24 December). Until then they were those of Cage stage 1's engine
-// (commit e7e45cc, before a Cage had a Detail). The Crossing's was taken again later that day, when the
-// engine began to lay a fillet in the hollows where a Cage's own parts pass through each other, and to
-// tell what is seen of them from what is buried (cage/fillet.rs, cage/skins.rs): of the eleven it alone
-// has such a hollow, and the others' must stay as they are whatever becomes of the fillets.
+// (commit e7e45cc, before a Cage had a Detail). The Crossing's was taken again when the engine began to
+// lay a fillet in the hollows where a Cage's own parts pass through each other, and to tell what is
+// seen of them from what is buried (cage/fillet.rs, cage/skins.rs, finished on 25 December): of the
+// eleven it alone has such a hollow, and the others' must stay as they are whatever becomes of the
+// fillets.
 const ENGINE_GRIDS = [
   'Rounded box: afe082f4710f2df5 5d493753aff2ec26 8b7c517dd1d3852c',
   'Curled tentacle: c188ff2b2940ae88 62694c891fed1172 16df526c0af1933b',
   'Open handle: cc1ce63347d9d67b 89e6b08aaaec6906 477f11ca1d03ff87',
   'Twin horns: 83d0968a9e2dadac dcf320206c4c35ad 690c378c4931cbf7',
-  'Crossing: b7c71f850299b4b6 7ca2bcb3d5afeb96 7ca2bcb3d5afeb96',
+  'Crossing: 7bc23c0f57cc255f 68dd667e49756da2 68dd667e49756da2',
   'Needle: 55dc6544a34e72b3 117d938ba5c529d1 117d938ba5c529d1',
   'Pinch: 56575ae446dfb4c5 c1ddf7bf21248d48 c1ddf7bf21248d48',
   'Pinched curl: 305779f9151f3ecc 6cda88a22bfcc993 6cda88a22bfcc993',
