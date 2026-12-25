@@ -31,3 +31,10 @@ export function isGridShape(object: Kinded): boolean {
 export function isCage(object: Kinded): boolean {
   return object.userData.kind === CAGE_KIND;
 }
+/** How the display lights a distance-grid shape's curves (volume-shading.ts): a converted mesh's smoothly where its
+ * Smooth shading is ticked, since a mesh made for its flat faces must keep them; a Cage's always, its form being a
+ * smooth surface, and by the rule's nearest readings alone. (Lit as before, whatever curves tighter than about seven
+ * cells shows flat facets a cell wide.) */
+export function smoothLight(object: Kinded): boolean | 'nearest' {
+  return isCage(object) ? 'nearest' : (object.userData as { volume?: { smoothShading?: unknown } }).volume?.smoothShading === true;
+}

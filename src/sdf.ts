@@ -9,7 +9,7 @@ import { FIELD_RESULT, type SDFDeformation, type SDFDescriptor, type SDFJob, typ
 import { volumeDescriptor, retainVolumeResult, volumeSourcePositions } from './volume-source';
 import type { Softened } from './thin-shape';
 import { sourceGeometry } from './modifiers';
-import { isCage, isGridShape } from './grid-shape';
+import { isCage, isGridShape, smoothLight } from './grid-shape';
 import { cageBounds, cageWaiting } from './cage-volumes';
 import { cageSurfaceFailure, cagesSent } from './cage-surface';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
@@ -979,7 +979,7 @@ export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>,
           const widened = !!reach && (reach[0] > volume.band || reach[1] > volume.band);
           const gradual = volume && (reaches.get(entry.mesh)!.surface > (volume.reach ? Math.max(0, volume.band - volume.nearSpacing) : volume.threshold) || widened);
           return { mesh: entry.mesh, bounds: entry.bounds, localBounds: entry.localBounds, row: packed.row, solid: solid(entry),
-            ...(volume ? { volume } : {}), ...(gradual ? { gradual: true } : {}), ...(widened ? { reach } : {}), ...(volume && entry.mesh.userData.volume?.smoothShading === true ? { shaded: true } : {}), ...(warp !== undefined ? { warp } : {}) };
+            ...(volume ? { volume } : {}), ...(gradual ? { gradual: true } : {}), ...(widened ? { reach } : {}), ...(volume && smoothLight(entry.mesh) ? { shaded: smoothLight(entry.mesh) } : {}), ...(warp !== undefined ? { warp } : {}) };
         });
         return { shapes, contour, assemblies: encoded.assemblies, ...(warps.length ? { warps, whole: bentWhole } : {}),
           ...(mirrors?.length ? { mirrors: [...mirrors].reverse().map(mirror => mirror.matrixWorld.toArray()) } : {}) };
