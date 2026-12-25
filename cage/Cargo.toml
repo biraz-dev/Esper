@@ -14,6 +14,11 @@ crate-type = ["rlib", "cdylib"]
 opt-level = 3
 panic = "abort"
 
+# The tests measure whole grids: with no optimising they take four minutes, with it ten seconds.
+# (Overflow is still checked, and every debug assertion.)
+[profile.test]
+opt-level = 1
+
 [features]
 project = ["dep:serde", "dep:serde_json"]
 
