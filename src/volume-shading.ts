@@ -35,14 +35,16 @@ import type { GridTexture } from './volume-kernel';
 // the facets, because readings joined by straight lines cannot tell a
 // straight field from the middle of a cell.)
 //
-// A Cage is always lit by the rule, by its six nearest readings alone
-// (`nearest`). Its grid holds true distances to a smooth surface, and of
-// those the six give the truer slope: half a degree off the true normal on
-// a curve of three cells' radius, where all fourteen are 1.4 off, and 1.8
-// against 3.9 at a cell and a half. And the eight, which keep a sculpt's
-// lips, leave a crisp edge's flat faces a faint frame along the edge: a cell
-// and a half to two cells from it, 1.2 degrees against 3.7, and further off
-// none against 1.6 (scripts/cage-lighting.test.mjs). 7 reads.
+// A Cage needs no tick: it is lit by the rule from the start, by its six
+// nearest readings alone (`nearest`; not in a group that a Field bends, nor
+// under Matrix's or Analysis's colours: shadedGradientGLSL). Its grid holds
+// true distances to a smooth surface, and of those the six give the truer
+// slope: half a degree off the true normal on a curve of three cells' radius,
+// where all fourteen are 1.4 off, and 1.8 against 3.9 at a cell and a half.
+// And the eight, which keep a sculpt's lips, leave a crisp edge's flat faces
+// a faint frame along the edge: a cell and a half to two cells from it, 1.2
+// degrees against 3.7, and further off none against 1.6 (scripts/cage-
+// lighting.test.mjs). 7 reads.
 //
 // It stands aside (the crease rule shades as before) where the form's value
 // at the point is not the mesh's own, that is where another shape decides

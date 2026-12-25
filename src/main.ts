@@ -2089,7 +2089,7 @@ async function main() {
     // their groups ask now: volume-texture.ts widen, sdf.ts drawnReach. For tests.)
     const wideDrawn = String(previewed.reduce((sum, group) => sum + group.volumeReach.filter((reach, slot) => Math.max(...reach) > group.volumes[slot].band).length, 0));
     if (viewport.dataset.volumeWide !== wideDrawn) viewport.dataset.volumeWide = wideDrawn;
-    // (How many grid shapes are lit smoothly by the graphics card, converted meshes by their Smooth shading tick and Cages always: for tests.)
+    // (How many grid shapes ask the graphics card to be lit smoothly, converted meshes by their Smooth shading tick and Cages without one, in a bent group too, where a Cage is lit as before: for tests.)
     let smoothCount = 0;
     for (const group of previewed) for (let i = 0; i < group.count; i++) if (group.head[i * 4] >= 6 && group.sizes[i * 4 + 1] > .5) smoothCount++;
     const smoothDrawn = String(smoothCount);

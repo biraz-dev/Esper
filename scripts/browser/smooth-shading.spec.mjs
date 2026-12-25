@@ -149,22 +149,22 @@ test('Smooth shading: the tick lights a converted ball smoothly from the texture
 
 // Of the form's own pixels, three or more from its outline and two from any colour (the axes), how many in a thousand
 // lie where the shade bends by more than 6.5 of 255 from one pixel to the next: a tight curve lit as flat tiles is full
-// of them.
-const tiled = (page, png) => page.evaluate(async source => {
+// of them. (`left`: of the view's right side alone, from that part of its width on.)
+const tiled = (page, png, left = 0) => page.evaluate(async ({ source, left }) => {
   const image = new Image(); image.src = source; await image.decode();
   const surface = new OffscreenCanvas(image.width, image.height), context = surface.getContext('2d'); context.drawImage(image, 0, 0);
   const { data, width, height } = context.getImageData(0, 0, image.width, image.height);
   const shade = (x, y) => { const i = 4 * (y * width + x); return (data[i] + data[i + 1] + data[i + 2]) / 3; };
   const grey = (x, y) => { const i = 4 * (y * width + x); return Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) <= 6; };
   let form = 0, bent = 0;
-  for (let y = 3; y < height - 3; y++) for (let x = 3; x < width - 3; x++) {
+  for (let y = 3; y < height - 3; y++) for (let x = Math.max(3, Math.round(width * left)); x < width - 3; x++) {
     const near = (reach, holds) => { for (let d = -reach; d <= reach; d++) if (!holds(x + d, y) || !holds(x, y + d)) return false; return true; };
     if (!near(3, (u, v) => shade(u, v) > 50) || !near(2, grey)) continue;
     form++;
     if (Math.max(Math.abs(shade(x - 1, y) - 2 * shade(x, y) + shade(x + 1, y)), Math.abs(shade(x, y - 1) - 2 * shade(x, y) + shade(x, y + 1))) > 6.5) bent++;
   }
   return { form, share: 1000 * bent / form };
-}, `data:image/png;base64,${png.toString('base64')}`);
+}, { source: `data:image/png;base64,${png.toString('base64')}`, left });
 
 // A Cage has no such tick: it is lit by the rule from the start, by its nearest readings (scripts/cage-lighting.test.mjs
 // holds what they give). Twin horns as it is added, its horns no more than a few of its grid's cells thick towards their
@@ -176,13 +176,66 @@ test('a Cage is lit smoothly from the start: its thin curves show no tiles', asy
   for (const button of ['#guides', '#grid']) if (await page.locator(button).getAttribute('aria-pressed') !== 'false') await clickControl(page, button);
   await clickControl(page, '[data-add-cage="horns"]'); await idle(page);
   await clickControl(page, '[data-scene-command="deselect-all"]'); await idle(page); await closeWorkspaceSheets(page);
-  // (By its group's own program, which holds the rule: the shader that stands in while that compiles does not.)
+  // (By its group's own program; the shader that stands in while that compiles holds the rule too, scripts/cage-lighting.test.mjs.)
   for (const drawn of ['data-gpu-preview', 'data-gpu-compiled', 'data-volume-smooth']) await expect(view(page)).toHaveAttribute(drawn, '1', { timeout: 120_000 });
   await page.addStyleTag({ content: '#viewport > :not(canvas), #material-tray, #viewport-view { visibility: hidden !important; }' });
   const tiles = await tiled(page, await rested(page));
   console.log('Twin horns: pixels of the form, and how many of a thousand lie where the shade bends as at a tile\'s edge:', tiles);
   expect(tiles.form, 'it fills a part of the view').toBeGreaterThan(40_000);
   expect(tiles.share, 'no tiles on it').toBeLessThan(8);
+});
+
+// Of the pixels that lie three or more within the form in both pictures, by how many of 255 the shades of 95 in 100 differ
+// at the most, and those of half.
+const apart = (page, a, b) => page.evaluate(async sources => {
+  const [x, y] = await Promise.all(sources.map(async source => {
+    const image = new Image(); image.src = source; await image.decode();
+    const surface = new OffscreenCanvas(image.width, image.height), context = surface.getContext('2d'); context.drawImage(image, 0, 0);
+    return context.getImageData(0, 0, image.width, image.height);
+  }));
+  const { width, height } = x, shade = (data, i) => (data[4 * i] + data[4 * i + 1] + data[4 * i + 2]) / 3, off = [];
+  for (let v = 3; v < height - 3; v++) for (let u = 3; u < width - 3; u++) {
+    const i = v * width + u;
+    if ([-3, 0, 3].every(d => [i + d, i + d * width].every(j => shade(x.data, j) > 50 && shade(y.data, j) > 50))) off.push(Math.abs(shade(x.data, i) - shade(y.data, i)));
+  }
+  off.sort((p, q) => p - q);
+  return { form: off.length, half: off[off.length >> 1], most: off[Math.floor(off.length * .95)] };
+}, [a, b].map(png => `data:image/png;base64,${png.toString('base64')}`));
+async function edit(page, id, value) {
+  const field = page.locator(`#${id}`); await revealControl(page, field); await field.fill(String(value)); await field.press('Enter'); await idle(page);
+}
+
+// The rule reads the slope in the Cage's own space: it is turned and stretched into the world with the Cage, and gives way
+// where a cutter's face is the surface. So the picture is the one its meshes give (Settings, Troubleshooting), whose light
+// has no part in the rule: 95 pixels in 100 within 3 of 255; and the curves show no tiles, 2 in a thousand. (Seen failing
+// on the slope left as it is in the Cage's space, 90 of 255; turned by the columns of its inverse, not the rows, 141; on the
+// rule never giving way, 143; and on the form's value not measured in the Cage's own units, where a stretched one is lit as
+// before, 13 in a thousand.)
+test('a Cage that is turned, stretched and cut is lit as its meshes are, and shows no tiles', async ({ page }) => {
+  test.setTimeout(480_000);
+  await emptied(page);
+  for (const button of ['#guides', '#grid']) if (await page.locator(button).getAttribute('aria-pressed') !== 'false') await clickControl(page, button);
+  await clickControl(page, '[data-add-cage="horns"]'); await idle(page);
+  for (const [channel, value] of [['rx', 25], ['ry', 40], ['rz', 15], ['sx', 1.5], ['sz', .7]]) await edit(page, `channel-${channel}`, value);
+  await edit(page, 'sdf-blend', 0);
+  await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await clickControl(page, '#sdf-subtract'); await idle(page);
+  await edit(page, 'sdf-blend', 0); for (const [channel, value] of [['px', -4], ['py', 6], ['pz', 26]]) await edit(page, `channel-${channel}`, value);
+  await clickControl(page, '[data-scene-command="deselect-all"]'); await idle(page); await closeWorkspaceSheets(page);
+  for (const drawn of ['data-gpu-preview', 'data-gpu-compiled', 'data-volume-smooth']) await expect(view(page)).toHaveAttribute(drawn, '1', { timeout: 120_000 });
+  const bare = await page.addStyleTag({ content: '#viewport > :not(canvas), #material-tray, #viewport-view { visibility: hidden !important; }' });
+  const lit = await rested(page);
+  await bare.evaluate(style => style.remove());
+  if (!await page.locator('#settings-performance').isVisible()) await clickControl(page, '#show-settings');
+  if (!await page.locator('#settings-troubleshooting').evaluate(details => details.open)) await clickControl(page, '#settings-troubleshooting > summary');
+  await page.locator('#settings-draw-meshes').setChecked(true); await idle(page);
+  await clickControl(page, '#hide-settings'); await idle(page); await closeWorkspaceSheets(page);
+  await expect(view(page)).toHaveAttribute('data-gpu-preview', '0', { timeout: 120_000 });
+  await page.addStyleTag({ content: '#viewport > :not(canvas), #material-tray, #viewport-view { visibility: hidden !important; }' });
+  const meshes = await rested(page), off = await apart(page, lit, meshes), tiles = await tiled(page, lit, .56);
+  console.log('Twin horns turned, stretched and cut: how far its light and its meshes\' lie apart, and its tiles right of the cut:', off, tiles);
+  expect(off.form, 'it fills a part of the view').toBeGreaterThan(40_000);
+  expect(off.most, 'lit as its meshes are, on the cut\'s face too').toBeLessThan(12);
+  expect(tiles.share, 'and no tiles on the horn that is whole').toBeLessThan(7);
 });
 
 test('Finest: a slim form converts at 256 samples across and is drawn from every node; a bulky one is told why it cannot have it, and keeps its Detail', async ({ page }) => {
