@@ -426,20 +426,33 @@ fn moved(one: &CageSurface, other: &CageSurface) -> f32 {
 
 // Blocks set out on round numbers, so that faces of theirs lie level, their edges fall on each
 // other, and the way to two of them is as short: found by a search of 480 pairs and among the
-// examination's scenes. The second of them moved by a ten-thousandth moves the joined form by
-// 0.21 of a step at most, as it does the plain one. Seen failing on a place that asks the first
-// of two triangles as near to it, not the one it stands more squarely before (the post, 1.60), on
-// a depth measured every few steps along a curve and not closing in on the greatest (the bars,
-// 1.06), on a crossing lost where both have an edge on it, which parts one ring into several (the
-// two alike, 0.77), and on three sheets with no roof of their own (the three blocks, 2.17) or
-// without the one that all three share (1.28).
+// examination's scenes. The second of them moved by a ten-thousandth (.0024 to .006 of a step)
+// moves the form by 0.06 of a step at the most where nothing is filled, and by 0.19 under a wide
+// fillet. Seen failing, for the join,
+// - on a place that asks the first of two triangles as near to it, not the one it stands more
+//   squarely before (the post, 1.60);
+// - on a depth measured every few steps along a curve and not closing in on the greatest (the
+//   bars, 1.06);
+// - on a crossing lost where both have an edge on it, which parts one ring into several (the two
+//   alike, 0.77);
+// - on three sheets with no roof of their own (the three blocks, 2.17) or without the one that all
+//   three share (1.28);
+// and for the crisp edges, which each move whole lengths of an edge by a fifth of a step,
+// - on the two sides of an edge asked at the edge itself, or past it, where another part's face
+//   lies level with it (the bars, the two alike and the four blocks), and on one side seen being
+//   enough (the four blocks);
+// - on the word of the nearest edge alone, a hidden one, where another part's lies in one line with
+//   it (the three blocks), or of the next stretch of the same edge, where it goes under (the bars);
+// - on an edge that a fillet puts out at the first touch, or leaves whole (the post, 0.13).
 #[test]
 fn a_hairs_move_moves_level_parts_by_a_hair() {
     type Blocks = &'static [(D, D)];
-    let forms: [(&str, f32, D, Blocks); 5] = [
+    // (Each with a wide blend, how far it may move at none and at that, and how it is turned.)
+    let forms: [(&str, f32, [f32; 2], D, Blocks); 5] = [
         (
             "a post through a board",
             0.24,
+            [0.05, 0.08],
             [69., 70., 73.],
             &[
                 ([-0.1, 0., 0.], [1.2, 0.2, 0.4]),
@@ -449,6 +462,7 @@ fn a_hairs_move_moves_level_parts_by_a_hair() {
         (
             "two bars",
             0.65,
+            [0.05, 0.05],
             [0.; 3],
             &[
                 ([-0.3, 0., 0.], [1.1, 0.2, 0.2]),
@@ -458,6 +472,7 @@ fn a_hairs_move_moves_level_parts_by_a_hair() {
         (
             "two alike",
             0.5,
+            [0.08, 0.16],
             [83., 18., 38.],
             &[
                 ([0.1, 0., 0.], [0.6, 0.4, 0.4]),
@@ -467,6 +482,7 @@ fn a_hairs_move_moves_level_parts_by_a_hair() {
         (
             "three blocks",
             0.65,
+            [0.1, 0.1],
             [26., 3., 73.],
             &[
                 ([0.; 3], [0.6, 0.4, 0.4]),
@@ -477,6 +493,7 @@ fn a_hairs_move_moves_level_parts_by_a_hair() {
         (
             "four blocks",
             0.5,
+            [0.05, 0.25],
             [70., 58., 56.],
             &[
                 ([-0.2, -0.1, 0.], [1.2, 0.2, 0.3]),
@@ -487,19 +504,21 @@ fn a_hairs_move_moves_level_parts_by_a_hair() {
         ),
     ];
     let mut wrong = Vec::new();
-    for (name, blend, turn, blocks) in forms {
-        let [still, aside] = [0., 1e-4].map(|by| {
-            let all = blocks.iter().enumerate();
-            let form = all.fold(Form::default(), |form, (i, &([x, y, z], half))| {
-                let by = if i == 1 { by } else { 0. };
-                form.block([x + by, y + 0.7 * by, z - 0.4 * by], half, 0.)
+    for (name, wide, limits, turn, blocks) in forms {
+        for (blend, limit) in [0., wide].into_iter().zip(limits) {
+            let [still, aside] = [0., 1e-4].map(|by| {
+                let all = blocks.iter().enumerate();
+                let form = all.fold(Form::default(), |form, (i, &([x, y, z], half))| {
+                    let by = if i == 1 { by } else { 0. };
+                    form.block([x + by, y + 0.7 * by, z - 0.4 * by], half, 0.)
+                });
+                form.turned(turn).surface(blend)
             });
-            form.turned(turn).surface(blend)
-        });
-        let most = moved(&still, &aside);
-        println!("{name}: moves by {most:.3} of a step");
-        if most > 0.3 {
-            wrong.push((name, most));
+            let most = moved(&still, &aside);
+            println!("{name}, {blend}: moves by {most:.3} of a step");
+            if most > limit {
+                wrong.push((name, blend, most));
+            }
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
