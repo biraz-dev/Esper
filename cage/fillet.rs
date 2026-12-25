@@ -8,7 +8,7 @@
 //! of the distances to its two sheets. A sheet is all the surface within reach of the curve on
 //! one of its sides, whatever cell it belongs to, carried on under the other's clay; what is
 //! turned inside out is left out of it. So nothing changes where a cell or a triangle ends.
-use super::{add, bent, crumbs, dot, skins, sq, sub, Triangle, Volume, FAR, V};
+use super::{add, bent, cross, crumbs, dot, skins, sq, sub, Triangle, Volume, FAR, V};
 use crate::{norm, GuideTriangle};
 use skins::{clear, foot, from_seen, from_segment, tells, Crease, Skin, Skins};
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -26,8 +26,25 @@ pub(super) const NONE: u32 = u32::MAX;
 /// that goes deeper runs on under the other, and so many times the depth of that other under it.
 const DEEPER: f32 = 1.6;
 const OTHER: f32 = 5.;
+/// How far along itself from its curve a sheet counts for the depth of a place under it: so many
+/// times as far as that place is from the curve. (The foot of the place lies no further than the
+/// place does; as a sheet is measured, from edge to edge of its triangles, up to half as far
+/// again.) What lies beyond is another side of the part, such as the far face of a thin plate
+/// round its rim: were it counted, a blend wide enough to reach it would come out narrower than
+/// one that is not.
+const BESIDE: f32 = 1.5;
+/// The places at which a depth is looked at: each so many times as far from the curve as the one
+/// before, and the same ones for every blend as far as it goes, so that a wider one finds no less.
+const STRIDE: f32 = 1.3;
+/// How many times the way along a curve counts beside the way across it, where a place's depth is
+/// measured. The fillet lies across it: that two bars crossing in one plane end a little above and
+/// below that plane says less about the corners between them than how broad they are.
+const ALONG: f32 = 1.5;
 /// How fast that falls off along the curve, from a place where the overlap is deeper.
 const SLOPE: f32 = 0.3;
+/// How far apart along a curve the depth is measured, in steps of the grid, but where it is
+/// greatest.
+const APART: f32 = 2.5;
 /// The level of a triangle that could not be read (skins.rs).
 const UNTOLD: i32 = i32::MIN + 1;
 
@@ -160,6 +177,8 @@ pub(super) struct Sheet {
     /// How much further each corner lies from the curve over the other side than over this one:
     /// nothing where the one sheet runs on into the other.
     apart: Vec<V>,
+    /// Which of the triangles the curve itself passes through.
+    through: Vec<bool>,
     /// The boxes of the triangles, of each eight of them, and of each eight of those.
     boxes: [Vec<Eight>; 3],
     seen_only: bool,
@@ -291,6 +310,7 @@ impl Sheet {
     /// itself, and no hollow there.
     fn side(
         skin: &Skin,
+        curve: &[(u32, [V; 2])],
         reached: &[u32],
         most: f32,
         own: &[f32],
@@ -318,7 +338,13 @@ impl Sheet {
         let (own, other) = (along(own), along(other));
         let apart = own.iter().zip(&other).map(|(&own, &other)| sub(other, own));
         let apart = apart.collect();
-        Self::new(skin, ids, own, apart, false)
+        let mut sheet = Self::new(skin, ids, own, apart, false);
+        for (t, _) in curve {
+            if let Ok(k) = sheet.ids.binary_search(t) {
+                sheet.through[k] = true;
+            }
+        }
+        sheet
     }
     /// All of the surface that is seen: air outside it, clay inside.
     fn seen(skin: &Skin) -> Self {
@@ -341,6 +367,7 @@ impl Sheet {
         let (groups, _) = Eight::of(&groups);
         let mut sheet = Self {
             torn: Vec::new(),
+            through: vec![false; ids.len()],
             ids,
             along,
             apart,
@@ -354,16 +381,9 @@ impl Sheet {
             .collect();
         sheet
     }
-    /// The sheet's nearest triangle (the lowest of several as near), begun from a likely one.
-    /// `known`: the nearest triangle of the whole surface, where that is known.
+    /// The sheet's nearest triangle, begun from a likely one. `known`: the nearest triangle of the
+    /// whole surface, where that is known.
     fn nearest(&self, skin: &Skin, p: V, hint: u32, known: Option<u32>) -> u32 {
-        if let Some(t) = known {
-            if let Ok(k) = self.ids.binary_search(&t) {
-                if !self.torn[k] {
-                    return k as u32;
-                }
-            }
-        }
         let reach = |k: usize| {
             let t = self.ids[k] as usize;
             if self.torn[k] {
@@ -373,34 +393,77 @@ impl Sheet {
                 skin.tris[t].distance2(p)
             }
         };
+        if let Some(Ok(k)) = known.map(|t| self.ids.binary_search(&t)) {
+            if !self.torn[k] && self.squarely(skin, k, p, reach(k)) {
+                return k as u32;
+            }
+        }
+        self.search(skin, p, hint, reach)
+    }
+    /// How far `p` lies off the plane of a triangle, either way.
+    fn height(&self, skin: &Skin, k: usize, p: V) -> f32 {
+        let tri = &skin.tris[self.ids[k] as usize];
+        dot(sub(p, tri.p[0]), tri.n).abs()
+    }
+    /// Whether `p`, so far from a triangle (squared), stands about squarely before it.
+    fn squarely(&self, skin: &Skin, k: usize, p: V, far: f32) -> bool {
+        let height = self.height(skin, k, p);
+        height * height >= 0.5 * far
+    }
+    /// The triangle whose `reach` is least, begun from a likely one. A triangle's reach is its
+    /// distance from `p`, squared, or more than that. Where an edge is the nearest place, the
+    /// triangles on both its sides are as near, and only the one that `p` stands more squarely
+    /// before says on which side of the sheet it lies: beyond the edge of a flat face, just in its
+    /// plane, that face itself would call it deep behind the sheet for a hair's move one way, and
+    /// as far in front of it for one the other way.
+    fn search(&self, skin: &Skin, p: V, hint: u32, reach: impl Fn(usize) -> f32) -> u32 {
         let (mut index, mut best) = if (hint as usize) < self.ids.len() {
             (hint as usize, reach(hint as usize))
         } else {
             (usize::MAX, f32::MAX)
         };
+        self.within(p, best, |k| {
+            let d = reach(k);
+            if d < best || (d == best && k < index) {
+                (best, index) = (d, k);
+            }
+            best
+        });
+        if best == f32::MAX || self.squarely(skin, index, p, best) {
+            return index as u32;
+        }
+        let level = best * (1. + 4e-6);
+        let mut most = self.height(skin, index, p);
+        self.within(p, level, |k| {
+            let height = self.height(skin, k, p);
+            if (height > most || height == most && k < index) && reach(k) <= level {
+                (most, index) = (height, k);
+            }
+            level
+        });
+        index as u32
+    }
+    /// Shows `look` each triangle whose box lies no further from `p` than `most`, squared: at
+    /// first the one given, then what `look` returns.
+    fn within(&self, p: V, mut most: f32, mut look: impl FnMut(usize) -> f32) {
         let [each, blocks, groups] = &self.boxes;
         for (i, group) in groups.iter().enumerate() {
             for (i, away) in (8 * i..blocks.len()).zip(group.away(p)) {
-                if away > best {
+                if away > most {
                     continue;
                 }
                 for (i, away) in (8 * i..each.len()).zip(blocks[i].away(p)) {
-                    if away > best {
+                    if away > most {
                         continue;
                     }
                     for (k, away) in (8 * i..self.ids.len()).zip(each[i].away(p)) {
-                        if away > best {
-                            continue;
-                        }
-                        let d = reach(k);
-                        if d < best || (d == best && k < index) {
-                            (best, index) = (d, k);
+                        if away <= most {
+                            most = look(k);
                         }
                     }
                 }
             }
         }
-        index as u32
     }
     pub(super) fn stand(&self, skin: &Skin, p: V, hint: u32, known: Option<u32>) -> Option<Stand> {
         let index = self.nearest(skin, p, hint, known);
@@ -422,6 +485,87 @@ impl Sheet {
             hint: index,
         })
     }
+    /// The place nearest to `p` on the part of the sheet that lies no further than `within` from
+    /// its curve, the normal there, and its triangle (begun from a likely one). `far` says how far
+    /// a way is: its length, or one that counts for more along the curve.
+    fn beside(
+        &self,
+        skin: &Skin,
+        p: V,
+        within: f32,
+        far: impl Fn(V) -> V,
+        hint: u32,
+    ) -> Option<(V, V, u32)> {
+        let nearest = |k: usize| {
+            let (t, along) = (self.ids[k] as usize, self.along[k]);
+            let corners = skin.tris[t].p.map(|corner| far(sub(corner, p)));
+            let weights = if self.torn[k] {
+                skin.part(t, p, |level| self.wanted(level))?.0
+            } else {
+                closest(corners)
+            };
+            // (Where the curve passes through a triangle itself, its corners all lie some way off
+            // and say nothing of the places between them.)
+            if self.through[k] || dot(weights, along) <= within {
+                return Some((weights, sq(mixed(corners, weights))));
+            }
+            // The part ends within this triangle, on a line across it.
+            let mut ends = (0..3).filter_map(|a| {
+                let b = (a + 1) % 3;
+                let mut weights = [0.; 3];
+                weights[b] = (within - along[a]) / (along[b] - along[a]);
+                weights[a] = 1. - weights[b];
+                ((along[a] <= within) != (along[b] <= within)).then_some(weights)
+            });
+            let ends = [ends.next()?, ends.next()?];
+            let (away, part) = from_segment([0.; 3], ends.map(|w| mixed(corners, w)));
+            Some((add(ends[0], sub(ends[1], ends[0]), part), away * away))
+        };
+        let reach = |k: usize| nearest(k).map_or(f32::MAX, |(_, away)| away);
+        let index = self.search(skin, p, hint, reach);
+        let tri = *self.ids.get(index as usize)? as usize;
+        let foot = mixed(skin.tris[tri].p, nearest(index as usize)?.0);
+        let (tri, guide) = (&skin.tris[tri], &skin.guides[tri]);
+        if guide.planar {
+            return Some((foot, tri.n, index));
+        }
+        let there = bent::bent(foot, tri, guide);
+        Some((there.point, there.normal, index))
+    }
+}
+fn mixed(corners: [V; 3], weights: V) -> V {
+    let mix = |a: usize| (0..3).map(|c| weights[c] * corners[c][a]).sum();
+    std::array::from_fn(mix)
+}
+/// The place of a triangle nearest to nothing, by the weights of its corners.
+fn closest([a, b, c]: [V; 3]) -> V {
+    let (ab, ac) = (sub(b, a), sub(c, a));
+    let [(a1, a2), (b1, b2), (c1, c2)] = [a, b, c].map(|p| (-dot(ab, p), -dot(ac, p)));
+    let across = [b1 * c2 - c1 * b2, c1 * a2 - a1 * c2, a1 * b2 - b1 * a2];
+    let share = |from: f32, to: f32| from / (from - to).max(f32::MIN_POSITIVE);
+    if a1 <= 0. && a2 <= 0. {
+        return [1., 0., 0.];
+    }
+    if b1 >= 0. && b2 <= b1 {
+        return [0., 1., 0.];
+    }
+    if across[2] <= 0. && a1 >= 0. && b1 <= 0. {
+        let t = share(a1, b1);
+        return [1. - t, t, 0.];
+    }
+    if c2 >= 0. && c1 <= c2 {
+        return [0., 0., 1.];
+    }
+    if across[1] <= 0. && a2 >= 0. && c2 <= 0. {
+        let t = share(a2, c2);
+        return [1. - t, 0., t];
+    }
+    if across[0] <= 0. && b2 >= b1 && c1 >= c2 {
+        let t = share(b2 - b1, c2 - c1);
+        return [0., 1. - t, t];
+    }
+    let whole = across.iter().sum::<f32>().max(f32::MIN_POSITIVE);
+    across.map(|part| part / whole)
 }
 
 /// One hollow curve: its crossings, how wide a fillet the overlap of its two sheets allows at the
@@ -538,7 +682,11 @@ fn rounded(distances: &[f32], width: impl Fn(usize, usize) -> f32) -> f32 {
     roofed(distances, width, |_, _| -FAR)
 }
 /// The same, where each two keep below a roof of their own: `floor`, the least that the distance
-/// can be between them. Another two that meet at this place neither lift it nor press on it.
+/// can be between them. Another two that meet at this place neither lift it nor press on it. Where
+/// a third sheet comes to two that share a roof, the three together are no more than that roof
+/// rounded with the third (or, where it is a roof of all three, than that roof): a post through
+/// two blocks that lie flush has a fillet on their one flat face, and nothing rises from it where
+/// the edge of the one lies in the face of the other.
 fn roofed(
     distances: &[f32],
     width: impl Fn(usize, usize) -> f32,
@@ -546,13 +694,13 @@ fn roofed(
 ) -> f32 {
     let count = distances.len();
     let mut least = distances.iter().copied().fold(FAR, f32::min);
+    let two = |a: f32, b: f32, k: f32| {
+        let lap = (k - (a - b).abs()).max(0.);
+        a.min(b) - lap * lap / (4. * k).max(f32::MIN_POSITIVE)
+    };
     for i in 0..count {
         for j in i + 1..count {
-            let (k, a, b) = (width(i, j), distances[i], distances[j]);
-            let lap = k - (a - b).abs();
-            if lap > 0. {
-                least = least.min((a.min(b) - lap * lap / (4. * k)).max(floor(i, j)));
-            }
+            least = least.min(two(distances[i], distances[j], width(i, j)).max(floor(i, j)));
         }
     }
     for i in 0..count {
@@ -572,8 +720,12 @@ fn roofed(
                 let w = 1. - u - v;
                 if u > 0. && v > 0. && w > 0. {
                     let mix = u * a + v * b + w * c - x * u * v - y * u * w - z * v * w;
-                    let floor = floor(i, j).min(floor(i, l)).min(floor(j, l));
-                    least = least.min(mix.max(floor));
+                    let [f, g, e] = [floor(i, j), floor(i, l), floor(j, l)];
+                    let under = two(f, c, y.max(z))
+                        .max(two(g, b, x.max(z)))
+                        .max(two(e, a, x.max(y)))
+                        .max(f.min(g).min(e));
+                    least = least.min(mix.max(under));
                 }
             }
         }
@@ -712,8 +864,17 @@ impl Curve {
         // The two sheets, run out as far as `most`.
         let mut walked = |most: f32| {
             let reached = [0, 1].map(|s| Sheet::walk(skin, &feet[s], most, &mut far[s]));
-            let sheets =
-                [0, 1].map(|s| Sheet::side(skin, &reached[s], most, &far[s], &far[1 - s], s == 0));
+            let sheets = [0, 1].map(|s| {
+                Sheet::side(
+                    skin,
+                    &feet[s],
+                    &reached[s],
+                    most,
+                    &far[s],
+                    &far[1 - s],
+                    s == 0,
+                )
+            });
             for (far, reached) in far.iter_mut().zip(&reached) {
                 for &corner in reached {
                     far[corner as usize] = f32::MAX;
@@ -727,23 +888,19 @@ impl Curve {
         }
         // How wide a fillet each crossing allows. It grows from nothing with the overlap of the
         // two parts, and it closes towards a sharp lip.
-        // (One of the crossings in each cell of the grid is measured; those beside it take theirs
-        // from it.)
-        let mut measured = HashSet::new();
-        let deep: Vec<f32> = middles
-            .iter()
-            .enumerate()
-            .map(|(i, &at)| {
-                if !measured.insert(at.map(|v| (v / h).floor() as i32)) {
-                    return 0.;
-                }
-                let normals = [0, 1].map(|s| {
-                    let t = feet[s][i].0 as usize;
-                    bent::bent(at, &skin.tris[t], &skin.guides[t]).normal
-                });
-                lap(skin, &sheets, at, normals, blend)
-            })
-            .collect();
+        let measured = |i: usize| {
+            let normals = [0, 1].map(|s| {
+                let t = feet[s][i].0 as usize;
+                bent::bent(middles[i], &skin.tris[t], &skin.guides[t]).normal
+            });
+            lap(skin, &sheets, middles[i], normals, blend)
+        };
+        let mut deep = vec![0.; pieces.len()];
+        for run in runs(pieces, &middles, joints) {
+            for (&(i, _), width) in run.places.iter().zip(run.widths(h, measured)) {
+                deep[i] = width;
+            }
+        }
         let mut allowed: Vec<f32> = middles
             .iter()
             .zip(&deep)
@@ -793,6 +950,120 @@ impl Curve {
     }
 }
 
+/// Crossings of a curve in the order in which it runs through them, each with how far along it its
+/// middle lies.
+struct Run {
+    places: Vec<(usize, f32)>,
+    /// Whether the last is joined to the first.
+    closed: bool,
+}
+/// A curve's runs: from its one end to the other, or once round. (Where it branches, what is left
+/// over is a run of its own.)
+fn runs(pieces: &[(u32, bool)], middles: &[V], joints: &[(u32, u32)]) -> Vec<Run> {
+    let place: HashMap<u32, usize> = pieces.iter().map(|p| p.0).zip(0..).collect();
+    let mut beside = vec![Vec::new(); pieces.len()];
+    for (i, j) in joints {
+        if let (Some(&i), Some(&j)) = (place.get(i), place.get(j)) {
+            beside[i].push(j);
+            beside[j].push(i);
+        }
+    }
+    let mut left = vec![true; pieces.len()];
+    let mut runs = Vec::new();
+    let ends = (0..pieces.len()).filter(|&i| beside[i].len() < 2);
+    for first in ends.chain(0..pieces.len()) {
+        if !left[first] {
+            continue;
+        }
+        left[first] = false;
+        let mut places = vec![(first, 0.)];
+        let mut here = (first, 0.);
+        while let Some(&next) = beside[here.0].iter().find(|&&j| left[j]) {
+            left[next] = false;
+            let step = sq(sub(middles[next], middles[here.0])).sqrt();
+            here = (next, here.1 + step);
+            places.push(here);
+        }
+        let closed = places.len() > 2 && beside[here.0].contains(&first);
+        runs.push(Run { places, closed });
+    }
+    runs
+}
+impl Run {
+    /// The width at every crossing. It is `measured` at one every few steps, and between them only
+    /// where it is greatest, closing in by halves: the greatest widths decide how wide the whole
+    /// fillet is, and must not hang on where along the curve the measuring began. The crossings
+    /// between have a width between. And a width counts only as far as a neighbour has it too:
+    /// where the way to the deepest place leaps from one part of the form to another, a single
+    /// crossing can come out twice as deep as all those about it.
+    fn widths(&self, h: f32, measured: impl Fn(usize) -> f32) -> Vec<f32> {
+        let last = self.places.len() - 1;
+        let mut found = vec![None; last + 1];
+        let mut from = -FAR;
+        for (n, &(i, along)) in self.places.iter().enumerate() {
+            if along - from >= APART * h || n == last {
+                (found[n], from) = (Some(measured(i)), along);
+            }
+        }
+        let known = |found: &[Option<f32>]| -> Vec<(usize, f32)> {
+            let known = found.iter().enumerate();
+            known.filter_map(|(n, w)| Some((n, (*w)?))).collect()
+        };
+        // The widths before and after one of those known.
+        let beside = |known: &[(usize, f32)], k: usize| {
+            let end = known.len() - 1;
+            let round = |open: usize, on: usize| known[if self.closed { on } else { open }].1;
+            [
+                if k > 0 { known[k - 1].1 } else { round(k, end) },
+                if k < end { known[k + 1].1 } else { round(k, 0) },
+            ]
+        };
+        let coarse = known(&found);
+        for (k, &here) in coarse.iter().enumerate() {
+            let [before, after] = beside(&coarse, k);
+            if here.1 < before.max(after) || 0.97 * here.1 <= before.min(after) {
+                continue;
+            }
+            let next = (k + 1).min(coarse.len() - 1);
+            let mut about = [coarse[k.max(1) - 1], here, coarse[next]];
+            for _ in 0..3 {
+                let [a, b, c] = about;
+                let [ab, bc] = [(a.0 + b.0) / 2, (b.0 + c.0) / 2].map(|n| {
+                    (
+                        n,
+                        *found[n].get_or_insert_with(|| measured(self.places[n].0)),
+                    )
+                });
+                about = if ab.1 > b.1.max(bc.1) {
+                    [a, ab, b]
+                } else if bc.1 > b.1 {
+                    [b, bc, c]
+                } else {
+                    [ab, b, bc]
+                };
+            }
+        }
+        let known = known(&found);
+        let held = |k: usize| {
+            let [before, after] = beside(&known, k);
+            known[k].1.min(before.max(after))
+        };
+        let along = |k: usize| self.places[known[k].0].1;
+        let mut next = 0;
+        let mut width = |n: usize, here: f32| {
+            next += usize::from(known[next].0 < n);
+            if known[next].0 == n {
+                return held(next);
+            }
+            let [from, to] = [along(next - 1), along(next)];
+            let part = (here - from) / (to - from).max(f32::MIN_POSITIVE);
+            held(next - 1) + part * (held(next) - held(next - 1))
+        };
+        let places = self.places.iter().enumerate();
+        places.map(|(n, &(_, along))| width(n, along)).collect()
+    }
+}
+
 /// The width at both ends of every crossing: the mean of those that meet there, so that it runs
 /// on from one to the next without a step.
 fn at_ends(
@@ -832,29 +1103,68 @@ fn at_ends(
 /// of the clay that lies in both would call the two the same.
 fn lap(skin: &Skin, sheets: &[Sheet; 2], at: V, normals: [V; 2], blend: f32) -> f32 {
     let cosine = dot(normals[0], normals[1]);
-    let mut deep = [0f32; 2];
-    for s in 0..2 {
-        let way = add(normals[s].map(|n| n * cosine), normals[1 - s], -1.);
-        let length = sq(way).sqrt();
-        if length < 1e-4 {
-            return 0.;
-        }
-        let mut hints = [NONE; 2];
-        for step in [
-            0.05, 0.065, 0.085, 0.11, 0.145, 0.19, 0.25, 0.32, 0.42, 0.55, 0.73, 0.95,
-        ] {
-            let ahead = add(at, way, step * blend / length);
-            let Some(on) = sheets[s].stand(skin, ahead, hints[0], None) else {
-                break;
-            };
-            let place = add(ahead, on.normal, -on.distance);
-            let Some(under) = sheets[1 - s].stand(skin, place, hints[1], None) else {
-                break;
-            };
-            hints = [on.hint, under.hint];
-            deep[s] = deep[s].max(-under.distance);
-        }
+    let end = 0.95 * blend;
+    let way = |s: usize| add(normals[s].map(|n| n * cosine), normals[1 - s], -1.);
+    let length = sq(way(0)).sqrt();
+    if length < 1e-4 || end <= 0. {
+        return 0.;
     }
+    let curve = norm(cross(normals[0], normals[1]));
+    let wide = |d: V| add(d, curve, (ALONG - 1.) * dot(d, curve));
+    let mut far = 8.;
+    while far >= end {
+        far /= STRIDE;
+    }
+    let mut places = [end; 13];
+    for place in places.iter_mut().rev().skip(1) {
+        *place = far;
+        far /= STRIDE;
+    }
+    let deep = [0, 1].map(|s| {
+        let mut hints = [NONE; 2];
+        let mut depth = |far: f32| {
+            let ahead = add(at, way(s), far / length);
+            let within = BESIDE * far;
+            let (place, _, on) = sheets[s].beside(skin, ahead, within, |d| d, hints[0])?;
+            let (over, normal, under) =
+                sheets[1 - s].beside(skin, place, within, wide, hints[1])?;
+            hints = [on, under];
+            let way = sub(place, over);
+            (dot(way, normal) < 0.).then(|| sq(wide(way)).sqrt())
+        };
+        let mut depth = |far: f32| depth(far).unwrap_or(0.);
+        let (mut best, mut most) = (0, 0.);
+        for (k, &far) in places.iter().enumerate().rev() {
+            // No place lies deeper under the other sheet than it lies far from the curve.
+            if most > BESIDE * ALONG * far {
+                break;
+            }
+            let here = depth(far);
+            if here >= most {
+                (best, most) = (k, here);
+            }
+        }
+        // The deepest place may lie between two of them.
+        let mut far = places[best];
+        let mut sides = [
+            places[best.saturating_sub(1)],
+            places[(best + 1).min(places.len() - 1)],
+        ];
+        for _ in 0..3 {
+            let middles = sides.map(|side| 0.5 * (side + far));
+            let [a, b] = middles.map(&mut depth);
+            if a.max(b) <= most {
+                sides = middles;
+            } else if a > b {
+                sides = [sides[0], far];
+                (far, most) = (middles[0], a);
+            } else {
+                sides = [far, sides[1]];
+                (far, most) = (middles[1], b);
+            }
+        }
+        most
+    });
     least(DEEPER * deep[0].max(deep[1]), OTHER * deep[0].min(deep[1]))
 }
 

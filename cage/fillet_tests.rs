@@ -70,6 +70,17 @@ impl Form {
         }
         self
     }
+    /// The whole form turned about the origin, by so many degrees about x, then y, then z.
+    fn turned(mut self, by: D) -> Self {
+        for p in &mut self.points {
+            for (a, by) in by.into_iter().enumerate() {
+                let (sin, cos) = by.to_radians().sin_cos();
+                let (i, j) = ((a + 1) % 3, (a + 2) % 3);
+                (p[i], p[j]) = (cos * p[i] - sin * p[j], sin * p[i] + cos * p[j]);
+            }
+        }
+        self
+    }
     fn triangles(&self) -> Vec<SurfaceTriangle> {
         let cage = HexCage::new(self.points.len(), &self.cells).unwrap();
         let framed = cage
@@ -391,6 +402,109 @@ fn a_hairs_move_moves_a_join_past_sharp_edges_by_a_hair() {
     assert!(worst.0 < 0.1, "{:.3} of a step at {}", worst.0, worst.1);
 }
 
+/// The most that the surface moves from one form to another on the same grid (but for a hair), in
+/// steps: read at the nodes next to it.
+fn moved(one: &CageSurface, other: &CageSurface) -> f32 {
+    let (a, b) = (one.grid(), other.grid());
+    let aside = sq(sub(a.origin, b.origin)).sqrt();
+    assert!(a.dimensions == b.dimensions && aside < 0.02 * a.spacing);
+    let [nx, ny, _] = a.dimensions;
+    let beside = |d: &[f32], i: usize| {
+        let other = |j: Option<usize>| {
+            j.and_then(|j| d.get(j))
+                .is_some_and(|&e| (e < 0.) != (d[i] < 0.))
+        };
+        [1, nx, nx * ny]
+            .iter()
+            .any(|&on| other(i.checked_sub(on)) || other(Some(i + on)))
+    };
+    (0..a.distances.len())
+        .filter(|&i| beside(a.distances, i) || beside(b.distances, i))
+        .map(|i| (a.distances[i] - b.distances[i]).abs() / a.spacing)
+        .fold(0., f32::max)
+}
+
+// Blocks set out on round numbers, so that faces of theirs lie level, their edges fall on each
+// other, and the way to two of them is as short: found by a search of 480 pairs and among the
+// examination's scenes. The second of them moved by a ten-thousandth moves the joined form by
+// 0.21 of a step at most, as it does the plain one. Seen failing on a place that asks the first
+// of two triangles as near to it, not the one it stands more squarely before (the post, 1.60), on
+// a depth measured every few steps along a curve and not closing in on the greatest (the bars,
+// 1.06), on a crossing lost where both have an edge on it, which parts one ring into several (the
+// two alike, 0.77), and on three sheets with no roof of their own (the three blocks, 2.17) or
+// without the one that all three share (1.28).
+#[test]
+fn a_hairs_move_moves_level_parts_by_a_hair() {
+    type Blocks = &'static [(D, D)];
+    let forms: [(&str, f32, D, Blocks); 5] = [
+        (
+            "a post through a board",
+            0.24,
+            [69., 70., 73.],
+            &[
+                ([-0.1, 0., 0.], [1.2, 0.2, 0.4]),
+                ([0., -0.2, 0.], [0.2, 1.1, 0.2]),
+            ],
+        ),
+        (
+            "two bars",
+            0.65,
+            [0.; 3],
+            &[
+                ([-0.3, 0., 0.], [1.1, 0.2, 0.2]),
+                ([0., -0.1, 0.], [0.2, 0.8, 0.2]),
+            ],
+        ),
+        (
+            "two alike",
+            0.5,
+            [83., 18., 38.],
+            &[
+                ([0.1, 0., 0.], [0.6, 0.4, 0.4]),
+                ([0., -0.1, 0.], [0.4, 0.8, 0.4]),
+            ],
+        ),
+        (
+            "three blocks",
+            0.65,
+            [26., 3., 73.],
+            &[
+                ([0.; 3], [0.6, 0.4, 0.4]),
+                ([-0.2, -0.3, 0.1], [0.4, 0.7, 0.5]),
+                ([0., 0.2, 0.3], [0.6, 0.2, 0.7]),
+            ],
+        ),
+        (
+            "four blocks",
+            0.5,
+            [70., 58., 56.],
+            &[
+                ([-0.2, -0.1, 0.], [1.2, 0.2, 0.3]),
+                ([0.3, 0.2, 0.1], [0.2, 0.9, 0.2]),
+                ([0.3, 0.1, 0.3], [0.2, 0.4, 1.]),
+                ([0.1, -0.3, 0.], [1.2, 0.4, 0.5]),
+            ],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, blend, turn, blocks) in forms {
+        let [still, aside] = [0., 1e-4].map(|by| {
+            let all = blocks.iter().enumerate();
+            let form = all.fold(Form::default(), |form, (i, &([x, y, z], half))| {
+                let by = if i == 1 { by } else { 0. };
+                form.block([x + by, y + 0.7 * by, z - 0.4 * by], half, 0.)
+            });
+            form.turned(turn).surface(blend)
+        });
+        let most = moved(&still, &aside);
+        println!("{name}: moves by {most:.3} of a step");
+        if most > 0.3 {
+            wrong.push((name, most));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 // A thin bar through a thick one, off its middle: from the thin bar's flank round to the front of
 // the thick one, where the two run side by side and the fillet ends though it still lies deep.
 // How sharply does the line of the clay there bend inwards at most, times the fillet's width? And
@@ -494,39 +608,64 @@ fn a_fillet_ends_where_a_fold_does() {
     }
 }
 
-// A thin bar right through a thick one, joined ever wider: the clay goes on growing to the widest
-// that can be asked for. Not so round a wire, which takes a fillet of a few times its own breadth.
-// Seen failing on an overlap measured by the depth of the clay that lies in both parts (no more
-// clay from .48 on), on one that goes by the shallower sheet (from .36 on), and on one that goes
-// by the deeper sheet alone (12 times as much clay round the wire).
+// Two parts joined ever wider: the clay goes on growing to the widest that can be asked for, round
+// a thin bar right through a thick one and round a post through a thin plate; and in the corners of
+// two bars that cross level to twice as wide as they are thick. Not so round a wire, which takes a
+// fillet of a few times its own breadth. Seen failing on an overlap measured by the depth of the
+// clay that lies in both parts (round the bar no more clay from .48 on), on one that goes by the
+// shallower sheet (from .36 on), on one that goes by the deeper sheet alone (12 times as much clay
+// round the wire), on a depth measured to any side of the other part, such as the far face of the
+// plate, once the blend is wide enough to reach it (at .65 a third of the clay at .48), and on one
+// that counts the way up to the level bars' faces like the way across the corner (1.1 times the
+// clay at .48 that there is at .36).
 #[test]
 fn the_clay_grows_with_the_width_asked_for_to_its_end() {
-    let added = |thin: f64| {
-        let form =
-            Form::default()
-                .bar([0.; 3], 0, 1.4, 4, |_| 0.55)
-                .bar([0.; 3], 1, 1.3, 4, |_| thin);
+    let added = |form: Form| {
         let everywhere = |blend: f32| clay(&form.surface(blend), |_| true);
         let plain = everywhere(0.);
         [0.12, 0.24, 0.36, 0.48, 0.65].map(|blend| everywhere(blend) - plain)
     };
-    let (bar, wire) = (added(0.16), added(0.05));
-    println!("added round the bar {bar:.4?}, round the wire {wire:.4?}");
-    for (k, pair) in bar.windows(2).enumerate() {
-        assert!(pair[1] > 1.25 * pair[0], "at the {k}th: {bar:.4?}");
+    let through = |thin: f64| {
+        Form::default()
+            .bar([0.; 3], 0, 1.4, 4, |_| 0.55)
+            .bar([0.; 3], 1, 1.3, 4, |_| thin)
+    };
+    let plate = Form::default().block([0.; 3], [1.1, 1.1, 0.09], 0.);
+    let level =
+        Form::default()
+            .block([0.; 3], [1.1, 0.35, 0.2], 0.)
+            .block([0.; 3], [0.35, 1.1, 0.2], 0.);
+    let forms = [
+        ("the bar", through(0.16), 4),
+        (
+            "the post",
+            plate.bar([0.05, 0.03, 0.], 2, 0.9, 4, |_| 0.2),
+            4,
+        ),
+        ("in the corners", level, 3),
+    ];
+    for (name, form, growing) in forms {
+        let clay = added(form);
+        println!("added round {name} {clay:.4?}");
+        for (k, pair) in clay.windows(2).take(growing).enumerate() {
+            assert!(pair[1] > 1.25 * pair[0], "{name}, at the {k}th: {clay:.4?}");
+        }
     }
+    let wire = added(through(0.05));
+    println!("round the wire {wire:.4?}");
     assert!(wire[4] < 2. * wire[1], "round the wire: {wire:.4?}");
 }
 
 // A post through a bar, near its flank, and one through a thin plate: each crosses above and
 // below, and the upper crossing is given a width of its own, none at all or less or more than the
-// rest. The clay above follows it, and that below stays as it was; and about another post the grid
-// is the same to the bit. Seen failing on the widest of the curves' widths at every node (2.4
-// times the clay below), on every sheet held for the widest width on the form (1.046 below, and
-// the other post's air changed), on a say that only grows less with the way and never ends (1.062
-// below), on the nearest curve's alone (a seam of .036 of a step), on a curve that has its say
-// only as far as its own fillet runs (with no width above, .28 of the clay left there), and on one
-// that has it also on the other face of the plate (.953 below).
+// rest. The clay above follows it, and that below stays as it was (but for a sliver: the wide
+// fillet above runs round the bar's sides to where the other one lies, and adds 4% to it); and
+// about another post the grid is the same to the bit. Seen failing on the widest of the curves'
+// widths at every node (3.7 times the clay below), on every sheet held for the widest width on the
+// form (1.10 below, and the other post's air changed), on a say that only grows less with the way
+// and never ends (1.09 below), on the nearest curve's alone (a seam of .063 of a step), and on a
+// curve that has its say only as far as its own fillet runs (with no width above, .25 of the clay
+// left there).
 #[test]
 fn a_width_of_its_own_stays_with_its_crossing() {
     let bar =
@@ -540,7 +679,7 @@ fn a_width_of_its_own_stays_with_its_crossing() {
         3,
         |_| 0.16,
     );
-    for (name, form, wider) in [("bar", &bar, 2.), ("plate", &plate, 0.99)] {
+    for (name, form) in [("bar", &bar), ("plate", &plate)] {
         let halves =
             |surface: &CageSurface| [clay(surface, |p| p[2] > 0.), clay(surface, |p| p[2] <= 0.)];
         let plain = halves(&form.surface(0.));
@@ -549,7 +688,7 @@ fn a_width_of_its_own_stays_with_its_crossing() {
             [now[0] - plain[0], now[1] - plain[1]]
         };
         let usual = added(&form.surface(0.24));
-        for (width, follows) in [(0., 0f32..0.1), (0.06, 0.02..0.4), (0.5, wider..9.)] {
+        for (width, follows) in [(0., 0f32..0.1), (0.06, 0.02..0.4), (0.5, 2.0..9.)] {
             let own = added(&form.with_own(0.24, width, |at| at[2] > 0.));
             let [above, below] = [own[0] / usual[0], own[1] / usual[1]];
             println!("{name}, {width} above: {above:.3} of the clay there, {below:.3} below");
@@ -558,7 +697,7 @@ fn a_width_of_its_own_stays_with_its_crossing() {
                 "{name}, {width}: {above:.3} above"
             );
             assert!(
-                (below - 1.).abs() < 0.03,
+                (below - 1.).abs() < 0.05,
                 "{name}, {width}: {below:.3} below"
             );
         }
@@ -725,6 +864,92 @@ fn no_loose_crumb_and_no_shut_pocket_is_left() {
     assert_eq!([is(5, 9, 9), is(5, 9, 10)], [4.5, 5.5], "the crumb");
 }
 
+/// A run of places along a curve, each so far on from the one before.
+fn along(steps: impl Iterator<Item = f32>, closed: bool) -> Run {
+    let mut far = 0.;
+    let on = |(n, step): (usize, f32)| {
+        far += step;
+        (n, far)
+    };
+    let places = std::iter::once(0.).chain(steps).enumerate().map(on);
+    Run {
+        places: places.collect(),
+        closed,
+    }
+}
+
+// The widths along a curve 60 steps long, of places a third of a step apart and more: of one whose
+// width goes up to a peak and down again, straight on either side, as over the middle of a bar's
+// breadth. Wherever along the curve the measuring begins, every width comes out within half a
+// step, for a fifth of the measures that every place would take. And of one place that measures
+// twice the width of those about it nothing is left. Seen failing on places measured every few
+// steps alone (2.39 of a step off), on closing in on the greatest by one half alone (1.18), on each
+// place taking the width of the last one measured (1.94), on every place measured (all of them),
+// and on a width counted whether or not a neighbour has it (the one place keeps its 8 steps).
+#[test]
+fn widths_do_not_hang_on_where_along_the_curve_the_measuring_begins() {
+    let (mut off, mut asked, mut places, mut left) = (0f32, 0, 0, 0f32);
+    for start in 0..40 {
+        let steps = (0..150).map(|n| 0.35 + 0.1 * (n % 3) as f32);
+        let curve = along(steps, false);
+        let peak = 24. + 0.07 * start as f32;
+        let width = |far: f32| 12. - 0.9 * (far - peak).abs().min(11.);
+        let count = std::cell::Cell::new(0);
+        let measured = |n: usize| {
+            count.set(count.get() + 1);
+            width(curve.places[n].1)
+        };
+        let widths = curve.widths(1., measured);
+        asked += count.get();
+        places += widths.len();
+        for (&(_, far), &found) in curve.places.iter().zip(&widths) {
+            // (Where the slope begins, between two places measured, it is off by up to a step.)
+            if (far - peak).abs() < 9. {
+                off = off.max((found - width(far)).abs());
+            }
+        }
+        let odd = 60 + start;
+        let one = |n: usize| if n == odd { 8. } else { 4. };
+        left = curve.widths(1., one).into_iter().fold(left, f32::max);
+    }
+    let share = asked as f32 / places as f32;
+    println!("{off:.3} of a step off, {share:.2} of the places asked, the odd one leaves {left}");
+    assert!(off < 0.45, "{off:.3} of a step off");
+    assert!(share < 0.35, "{share:.2} of the places measured");
+    assert!(left <= 4., "the odd one leaves {left}");
+}
+
+// The crossings of a curve, in whatever order they are numbered: a line from end to end, a ring
+// once round, and a ring with a tail on it, all of it once.
+#[test]
+fn a_curves_crossings_come_in_the_order_in_which_it_runs() {
+    let runs = |count: usize, joints: &[(usize, usize)]| {
+        // (Numbered from 100 on, every seventh next.)
+        let id = |n: usize| (100 + 7 * n % 31) as u32;
+        let pieces: Vec<_> = (0..count).map(|n| (id(n), false)).collect();
+        let middles: Vec<V> = (0..count).map(|n| [n as f32, 0., 0.]).collect();
+        let joints: Vec<_> = joints.iter().map(|&(a, b)| (id(a), id(b))).collect();
+        runs(&pieces, &middles, &joints)
+    };
+    let order = |run: &Run| run.places.iter().map(|p| p.0).collect::<Vec<_>>();
+    let line = [(3, 2), (0, 1), (4, 3), (1, 2)];
+    let [run] = &runs(5, &line)[..] else {
+        panic!("a line is one run")
+    };
+    assert!(!run.closed && order(run) == [0, 1, 2, 3, 4]);
+    assert_eq!(run.places[4].1, 4.);
+    let ring = [(3, 2), (0, 1), (4, 0), (4, 3), (1, 2)];
+    let [run] = &runs(5, &ring)[..] else {
+        panic!("a ring is one run")
+    };
+    assert!(run.closed && [1, 4].contains(&order(run)[1]) && run.places.len() == 5);
+    let mut tailed = ring.to_vec();
+    tailed.extend([(2, 5), (5, 6)]);
+    let mut all: Vec<_> = runs(7, &tailed).iter().flat_map(order).collect();
+    all.sort_unstable();
+    assert_eq!(all, [0, 1, 2, 3, 4, 5, 6]);
+}
+
 // The parts of a rounding that three sheets share: the same in whatever order they come, and
 // for two the usual smooth union. Seen failing on sheets rounded one after another (whose order
 // then tells), and on the three pairs without what all three hold together.
@@ -750,6 +975,31 @@ fn several_sheets_at_one_place_round_the_same_in_any_order() {
             whole < pair(a, b, k),
             "three sheets hold more clay than any two"
         );
+    }
+}
+
+// Three sheets at one place, two of which share a roof there: the three come to that roof rounded
+// with the third, as a post's fillet on the one flat face of two blocks; and where the roof is one
+// of all three, to that roof. Seen failing on no roof for the three, on the lowest of the pairs'
+// roofs and on the highest, and without the roof that all three share.
+#[test]
+fn three_sheets_keep_below_a_roof_that_two_of_them_share() {
+    let (width, roof, sheets) = (0.3f32, 0.05, [0.06, 0.07, 0.08]);
+    let pair = |a: f32, b: f32| {
+        let lap = (width - (a - b).abs()).max(0.);
+        a.min(b) - lap * lap / (4. * width)
+    };
+    let mixed = rounded(&sheets, |_, _| width);
+    let due = pair(roof, sheets[2]);
+    assert!(mixed < due - 0.015, "the roof has nothing to hold");
+    for order in [[0, 1, 2], [0, 2, 1], [2, 0, 1]] {
+        let distances = order.map(|i| sheets[i]);
+        let two = |i: usize, j: usize| order[i] < 2 && order[j] < 2;
+        let one = |i, j| if two(i, j) { roof } else { -FAR };
+        let held = roofed(&distances, |_, _| width, one);
+        assert!((held - due).abs() < 1e-6, "{order:?}: {held} for {due}");
+        let held = roofed(&distances, |_, _| width, |_, _| roof);
+        assert!((held - roof).abs() < 1e-6, "{order:?}: {held} for {roof}");
     }
 }
 
