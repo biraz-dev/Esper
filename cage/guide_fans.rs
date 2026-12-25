@@ -1,5 +1,6 @@
 //! Evaluate corner-angle-weighted guide normals. Input corners with identical
-//! sampled positions share a fan, including across cage owners.
+//! sampled positions share a fan, including across the cage owners of one part;
+//! where several parts lie in one place, each has a fan of its own there.
 use super::{add, cross, dot, norm, GuideTriangle, V};
 use std::collections::HashMap;
 
@@ -95,6 +96,9 @@ pub(super) struct GuideFans {
     facets: Vec<Facet>,
     guides: Vec<GuideTriangle>,
     corners: Vec<Vec<usize>>,
+    // The fans past one to each place, at the end of the list: which fan each
+    // of them shares its place with.
+    beside: Vec<usize>,
     // The normal in the middle of each fan, sharp edges and all.
     middles: Vec<V>,
     index: HashMap<Key, usize>,
@@ -106,15 +110,12 @@ impl GuideFans {
     fn build(rows: &[Row]) -> Self {
         let mut result = Self::default();
         let mut owners = HashMap::new();
-        let mut parents = Vec::new();
+        let mut shared = Vec::new();
         result.guides.reserve(rows.len());
         result.facets.reserve(rows.len());
         for (i, row) in rows.iter().enumerate() {
-            let owner = *owners.entry(row[0] as usize).or_insert_with(|| {
-                let id = parents.len();
-                parents.push(id);
-                id
-            });
+            let count = owners.len();
+            let owner = *owners.entry(row[0] as usize).or_insert(count);
             let fans = std::array::from_fn(|j| {
                 let fan = *result
                     .index
@@ -124,26 +125,25 @@ impl GuideFans {
                         result.corners.len() - 1
                     });
                 let corners = &mut result.corners[fan];
-                if let Some(&first) = corners.first() {
-                    let first_owner = rows[first / 3][0] as usize;
-                    if first_owner != row[0] as usize {
-                        let other = owners[&first_owner];
-                        let a = root(&mut parents, owner);
-                        let b = root(&mut parents, other);
-                        parents[b] = a;
-                    }
+                if corners
+                    .first()
+                    .is_some_and(|&c| rows[c / 3][0] as usize != row[0] as usize)
+                {
+                    shared.push(fan);
                 }
                 corners.push(i * 3 + j);
                 fan
             });
             let mut guide = GuideTriangle {
                 component: owner,
-                corners: fans.map(|fan| fan as u32),
                 ..Default::default()
             };
             result.facets.push(Facet::update(row, &mut guide, fans));
             result.guides.push(guide);
         }
+        shared.sort_unstable();
+        shared.dedup();
+        result.part(&shared, owners.len());
         result.extraordinary = result
             .corners
             .iter()
@@ -151,7 +151,7 @@ impl GuideFans {
             .filter_map(|(i, c)| (c.len() > 8).then_some(i))
             .collect();
         for i in 0..rows.len() {
-            result.guides[i].component = root(&mut parents, result.guides[i].component);
+            result.guides[i].corners = result.facets[i].fans.map(|fan| fan as u32);
             result.smooth(i);
         }
         result.middles = vec![[0.; 3]; result.corners.len()];
@@ -171,6 +171,88 @@ impl GuideFans {
             result.inset(fan);
         }
         result
+    }
+    // Tells the parts of the surface from each other: at first each guide's
+    // component is its owner, then its part, and each part has its own fans.
+    //
+    // Two owners are of one part where the surface runs on from one to the
+    // other: where they share an edge. A corner alone does not join them, nor an
+    // edge of one part that lies along another's. There four facets or more meet
+    // in one place, and two of them that are of one owner, or are known from
+    // elsewhere to be of one part, belong to each other. (The rest, as where a
+    // part lies in the very place of another, cannot be told apart.)
+    fn part(&mut self, shared: &[usize], owners: usize) {
+        let mut parents: Vec<usize> = (0..owners).collect();
+        // Those of an edge's owners that have no other of their own beside them.
+        let odd = |ids: &mut dyn Iterator<Item = usize>| {
+            let mut odd = Vec::new();
+            for id in ids {
+                match odd.iter().position(|&other| other == id) {
+                    Some(k) => drop(odd.remove(k)),
+                    None => odd.push(id),
+                }
+            }
+            odd
+        };
+        let mut unsure = Vec::new();
+        let mut edges = Vec::new();
+        for &fan in shared {
+            edges.clear();
+            for &c in &self.corners[fan] {
+                let fans = self.facets[c / 3].fans;
+                let owner = self.guides[c / 3].component;
+                let ends = [fans[(c + 1) % 3], fans[(c + 2) % 3]];
+                // (Each edge once, from its lower end.)
+                edges.extend(
+                    ends.into_iter()
+                        .filter(|&end| end > fan)
+                        .map(|end| (end, owner)),
+                );
+            }
+            edges.sort_unstable();
+            for edge in edges.chunk_by(|a, b| a.0 == b.0) {
+                match odd(&mut edge.iter().map(|&(_, owner)| owner))[..] {
+                    [] => {}
+                    [a, b] => {
+                        let (a, b) = (root(&mut parents, a), root(&mut parents, b));
+                        parents[a.max(b)] = a.min(b);
+                    }
+                    ref several => unsure.push(several.to_vec()),
+                }
+            }
+        }
+        for owners in unsure {
+            let left = odd(&mut owners.into_iter().map(|owner| root(&mut parents, owner)));
+            for pair in left.windows(2) {
+                let (a, b) = (root(&mut parents, pair[0]), root(&mut parents, pair[1]));
+                parents[a.max(b)] = a.min(b);
+            }
+        }
+        for guide in &mut self.guides {
+            guide.component = root(&mut parents, guide.component);
+        }
+        let mut found = Vec::new();
+        for &fan in shared {
+            let part = |c: usize| self.guides[c / 3].component;
+            let first = part(self.corners[fan][0]);
+            if self.corners[fan].iter().all(|&c| part(c) == first) {
+                continue;
+            }
+            found.clear();
+            found.push((first, fan));
+            for c in std::mem::take(&mut self.corners[fan]) {
+                let part = self.guides[c / 3].component;
+                let known = found.iter().find(|(other, _)| *other == part);
+                let own = known.map_or(self.corners.len(), |&(_, own)| own);
+                if own == self.corners.len() {
+                    found.push((part, own));
+                    self.corners.push(Vec::new());
+                    self.beside.push(fan);
+                }
+                self.corners[own].push(c);
+                self.facets[c / 3].fans[c % 3] = own;
+            }
+        }
     }
     fn middle(&mut self, fan: usize) {
         let corners = &self.corners[fan];
@@ -414,6 +496,16 @@ impl GuideFans {
         // reusing a weld. A split or merge rebuilds the owner components too.
         // A broad proportional transform often moves most keys. Clearing and
         // refilling the same table avoids growing it to accommodate tombstones.
+        let places = self.corners.len() - self.beside.len();
+        let place = |fan: usize| {
+            let first = self.corners[fan][0];
+            key(position(&rows[first / 3], first % 3))
+        };
+        for (fan, &other) in (places..).zip(&self.beside) {
+            if place(fan) != place(other) {
+                return false;
+            }
+        }
         let reindex = fans.len() > self.corners.len() / 2;
         let mut moved = Vec::new();
         for &fan in &fans {
@@ -427,7 +519,7 @@ impl GuideFans {
             {
                 return false;
             }
-            if !reindex {
+            if !reindex && fan < places {
                 let old = key(position(&self.rows[first / 3], first % 3));
                 if old != new {
                     self.index.remove(&old);
@@ -437,7 +529,7 @@ impl GuideFans {
         }
         if reindex {
             self.index.clear();
-            for (fan, corners) in self.corners.iter().enumerate() {
+            for (fan, corners) in self.corners[..places].iter().enumerate() {
                 let first = corners[0];
                 let new = key(position(&rows[first / 3], first % 3));
                 if self.index.insert(new, fan).is_some() {
@@ -540,19 +632,106 @@ mod tests {
     fn local_motion_can_split_and_merge_fans_across_owners() {
         let mut rows = [
             [0., 0., 0., 0., 1., 0., 0., 0., 1., 0.],
-            [1., 0., 0., 0., 0., 0., 1., 1., 0., 1.],
+            [1., 1., 0., 0., 0., 0., 0., 0., 0., 1.],
             [2., 4., 0., 0., 5., 0., 0., 4., 1., 0.],
             [2., 5., 0., 0., 5., 1., 0., 4., 1., 0.],
         ];
         let mut cache = GuideFans::default();
-        // First two owners share the origin, separate, then share a corner
-        // with the third owner. Re-entering a former position must re-weld it.
+        // First two owners share an edge, separate, then share one with the
+        // third owner. Re-entering a former position must re-weld it. (An edge
+        // and not a corner alone: parts that only touch at a corner stay two.)
         for x in [0., 0.25, 4., 4.25, 0.] {
-            rows[1][1] = x;
+            rows[1][1] = x + 1.;
+            rows[1][4] = x;
             let guides = cache.evaluate(&rows);
             assert!(guides == GuideFans::fresh(&rows));
             assert_eq!(guides[0].component == guides[1].component, x == 0.);
             assert_eq!(guides[1].component == guides[2].component, x == 4.);
+        }
+    }
+
+    /// A closed box in squares of half a unit, its two halves along x of two owners.
+    fn block(lo: V, hi: V, owner: f32) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for axis in 0..3 {
+            let [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
+            for (side, out) in [(lo[axis], false), (hi[axis], true)] {
+                let count = |k: usize| (2. * (hi[k] - lo[k])) as usize;
+                for (i, j) in (0..count(u)).flat_map(|i| (0..count(v)).map(move |j| (i, j))) {
+                    let at = |i: usize, j: usize| {
+                        let mut p = [side; 3];
+                        (p[u], p[v]) = (lo[u] + 0.5 * i as f32, lo[v] + 0.5 * j as f32);
+                        p
+                    };
+                    let [a, b] = [at(i, j), at(i + 1, j + 1)];
+                    let [c, d] = [at(i + 1, j), at(i, j + 1)];
+                    let half = 0.5 * (lo[0] + hi[0]);
+                    let far = [a, b, c, d].iter().all(|p| p[0] >= half) && a[0].max(b[0]) > half;
+                    for [p, q, r] in [[a, c, b], [a, b, d]] {
+                        let mut row = [owner + f32::from(u8::from(far)); 10];
+                        let [q, r] = if out { [q, r] } else { [r, q] };
+                        row[1..].copy_from_slice(&[p, q, r].concat());
+                        rows.push(row);
+                    }
+                }
+            }
+        }
+        rows
+    }
+    // Boxes that touch at a corner, along an edge or face to face, and that cross with their tops
+    // level: corners of both lie in one place there, and each box is lit, bent and kept crisp as
+    // it is alone. Seen failing on fans that belong to a place alone, and on parts that are joined
+    // across any edge that both of them have.
+    #[test]
+    fn parts_that_touch_or_lie_level_keep_their_own_fans() {
+        let body = ([0.; 3], [2., 1., 1.]);
+        for (name, lo, hi) in [
+            ("a corner", [2., 1., 1.], [3., 2., 2.]),
+            ("an edge", [0., 1., 1.], [2., 2., 2.]),
+            ("half an edge", [1., 1., 1.], [3., 2., 2.]),
+            ("a face", [2., 0., 0.], [3., 1., 1.]),
+            ("a face in the other's", [0.5, 1., 0.], [1.5, 2., 0.5]),
+            ("a level top", [0.5, -1., 0.], [1.5, 0.5, 1.]),
+            ("level all round", [-1., 0., 0.], [1., 1., 1.]),
+        ] {
+            let parts = [block(body.0, body.1, 0.), block(lo, hi, 2.)];
+            let all = GuideFans::fresh(&parts.concat());
+            let (first, second) = all.split_at(parts[0].len());
+            for (own, there) in parts.iter().zip([first, second]) {
+                let part = there[0].component;
+                assert!(there.iter().all(|g| g.component == part), "{name}: in two");
+                let differ = GuideFans::fresh(own)
+                    .iter()
+                    .zip(there)
+                    .filter(|(own, there)| {
+                        let same = GuideTriangle {
+                            component: own.component,
+                            corners: own.corners,
+                            ..**there
+                        };
+                        **own != same
+                    })
+                    .count();
+                assert_eq!(differ, 0, "{name}: facets that are not as alone");
+            }
+            assert_ne!(first[0].component, second[0].component, "{name}");
+        }
+    }
+    // One box moved to another, along it and away again: what is kept from pose to pose is what a
+    // first look at each pose gives, whether fans part there, come together or only move.
+    #[test]
+    fn a_drag_past_another_part_leaves_the_fans_of_a_first_look() {
+        let body = block([0.; 3], [2., 1., 1.], 0.);
+        let mut cache = GuideFans::default();
+        for shift in [0.75, 0.25, 0., 0., -0.25, -0.5, -0.3, -0.5, 0., 1.] {
+            let mut rows = body.clone();
+            rows.extend(block([2., 0.5, 0.], [3., 1.5, 1.], 2.));
+            for row in &mut rows[body.len()..] {
+                for c in 0..3 {
+                    row[1 + 3 * c] += shift;
+                }
+            }
+            assert!(cache.evaluate(&rows) == GuideFans::fresh(&rows), "{shift}");
         }
     }
 
