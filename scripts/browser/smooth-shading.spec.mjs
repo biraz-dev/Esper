@@ -15,6 +15,8 @@ import { asFirstOpened } from '../../playwright.config.mjs';
 // the console, the lighting changes on the form while its outline stays to
 // the pixel, and undo and redo take the tick off and put it back.
 //
+// A Cage has no tick for it: its curves are lit so from the start.
+//
 // Finest, a Detail above Extra fine (256 samples across): a slim form
 // converts at it and is drawn from every node; a bulky one is told why it
 // cannot have it, and keeps the Detail it had.
@@ -75,12 +77,15 @@ const noteTextures = page => page.addInitScript(() => {
     };
   }
 });
-async function converted(page, name, positions) {
+async function emptied(page) {
   await page.goto('./'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
   if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
   if (await page.locator('#ao').getAttribute('aria-pressed') === 'true') await clickControl(page, '#ao');
   if (await page.locator('#shadow-toggle').getAttribute('aria-pressed') === 'true') await clickControl(page, '#shadow-toggle');
   await key(page, 'Control+a'); await key(page, 'Delete');
+}
+async function converted(page, name, positions) {
+  await emptied(page);
   await page.locator('#stl-file').setInputFiles({ name: `${name}.stl`, mimeType: 'model/stl', buffer: binarySTL(positions) });
   await idle(page);
   await clickControl(page, '#convert-volume');
@@ -140,6 +145,44 @@ test('Smooth shading: the tick lights a converted ball smoothly from the texture
   const both = await differing(page, after, await rested(page));
   expect(both.outside, 'the outline with both: within a pixel or two of where it was').toBeLessThan(both.form * .02);
   await expect(view(page)).toHaveAttribute('data-gpu-preview', '1');
+});
+
+// Of the form's own pixels, three or more from its outline and two from any colour (the axes), how many in a thousand
+// lie where the shade bends by more than 6.5 of 255 from one pixel to the next: a tight curve lit as flat tiles is full
+// of them.
+const tiled = (page, png) => page.evaluate(async source => {
+  const image = new Image(); image.src = source; await image.decode();
+  const surface = new OffscreenCanvas(image.width, image.height), context = surface.getContext('2d'); context.drawImage(image, 0, 0);
+  const { data, width, height } = context.getImageData(0, 0, image.width, image.height);
+  const shade = (x, y) => { const i = 4 * (y * width + x); return (data[i] + data[i + 1] + data[i + 2]) / 3; };
+  const grey = (x, y) => { const i = 4 * (y * width + x); return Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) <= 6; };
+  let form = 0, bent = 0;
+  for (let y = 3; y < height - 3; y++) for (let x = 3; x < width - 3; x++) {
+    const near = (reach, holds) => { for (let d = -reach; d <= reach; d++) if (!holds(x + d, y) || !holds(x, y + d)) return false; return true; };
+    if (!near(3, (u, v) => shade(u, v) > 50) || !near(2, grey)) continue;
+    form++;
+    if (Math.max(Math.abs(shade(x - 1, y) - 2 * shade(x, y) + shade(x + 1, y)), Math.abs(shade(x, y - 1) - 2 * shade(x, y) + shade(x, y + 1))) > 6.5) bent++;
+  }
+  return { form, share: 1000 * bent / form };
+}, `data:image/png;base64,${png.toString('base64')}`);
+
+// A Cage has no such tick: it is lit by the rule from the start, by its nearest readings (scripts/cage-lighting.test.mjs
+// holds what they give). Twin horns as it is added, its horns no more than a few of its grid's cells thick towards their
+// tips: lit as before this, tile by tile, 35 of a thousand of its pixels lay where the shade bends so; now 2. (Seen
+// failing with the rule standing aside for every point.)
+test('a Cage is lit smoothly from the start: its thin curves show no tiles', async ({ page }) => {
+  test.setTimeout(480_000);
+  await emptied(page);
+  for (const button of ['#guides', '#grid']) if (await page.locator(button).getAttribute('aria-pressed') !== 'false') await clickControl(page, button);
+  await clickControl(page, '[data-add-cage="horns"]'); await idle(page);
+  await clickControl(page, '[data-scene-command="deselect-all"]'); await idle(page); await closeWorkspaceSheets(page);
+  // (By its group's own program, which holds the rule: the shader that stands in while that compiles does not.)
+  for (const drawn of ['data-gpu-preview', 'data-gpu-compiled', 'data-volume-smooth']) await expect(view(page)).toHaveAttribute(drawn, '1', { timeout: 120_000 });
+  await page.addStyleTag({ content: '#viewport > :not(canvas), #material-tray, #viewport-view { visibility: hidden !important; }' });
+  const tiles = await tiled(page, await rested(page));
+  console.log('Twin horns: pixels of the form, and how many of a thousand lie where the shade bends as at a tile\'s edge:', tiles);
+  expect(tiles.form, 'it fills a part of the view').toBeGreaterThan(40_000);
+  expect(tiles.share, 'no tiles on it').toBeLessThan(8);
 });
 
 test('Finest: a slim form converts at 256 samples across and is drawn from every node; a bulky one is told why it cannot have it, and keeps its Detail', async ({ page }) => {
