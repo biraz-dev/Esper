@@ -58,6 +58,9 @@ impl Crease {
     pub(super) fn middle(&self) -> V {
         std::array::from_fn(|a| 0.5 * (self.ends[0][a] + self.ends[1][a]))
     }
+    pub(super) fn long(&self) -> f32 {
+        sq(sub(self.ends[1], self.ends[0])).sqrt()
+    }
 }
 
 /// The surface as the join needs it: its crossings with itself, in the order of their triangles
@@ -102,17 +105,22 @@ impl Skins {
                 levels: [[0; 2]; 2],
             })
             .collect();
-        creases.retain(|c| cuts(tris, c, vol.h));
+        // So near to each other two places are one: some fifty times what the rounding of any place
+        // on the grid can move it.
+        let size = vol.dims.into_iter().max().unwrap_or(0) as f32;
+        let one = (3e-6 * size).max(5e-4) * vol.h;
+        creases.retain(|c| cuts(tris, c, one, vol.h));
         creases.sort_by_key(|c| c.tris);
         creases.dedup_by_key(|c| c.tris);
-        let mut creases = pieces(tris, creases, vol.h);
+        let mut creases = pieces(tris, creases, one, vol.h);
         let around = Around::new(guides);
         for crease in &mut creases {
             let (outside, levels) = about(vol, tris, bins, crease);
             (crease.outside, crease.levels) = (Some(outside), levels);
         }
-        let links = links(&creases);
+        let links = links(&creases, one);
         specks(&mut creases, &links, vol.h);
+        gaps(&mut creases, &links, vol.h);
         let levels = levels(vol, tris, guides, &creases, &around, bins);
         let mut rows = Vec::with_capacity(2 * creases.len());
         for c in &creases {
@@ -196,20 +204,19 @@ fn read(vol: &Volume, tris: &[Triangle], bins: &ScanBins, t: usize, at: V) -> i3
     level(outside, inside)
 }
 
-/// Whether two triangles cross to any effect. Where one merely touches the other at a point, or
-/// the two lie in one plane but for the rounding of their places, nothing is parted by it, and
-/// what lies on its two sides is one.
-fn cuts(tris: &[Triangle], crease: &Crease, h: f32) -> bool {
+/// Whether two triangles cross to any effect. Where one merely touches the other at a point (or
+/// their crossing is no longer than two places that are `one`), or the two lie in one plane but for
+/// the rounding of their places, nothing is parted by it, and what lies on its two sides is one.
+fn cuts(tris: &[Triangle], crease: &Crease, one: f32, h: f32) -> bool {
     let [a, b] = crease.tris.map(|t| &tris[t as usize]);
     let size = |t: &Triangle| t.edge.iter().map(|&e| sq(e)).fold(0., f32::max);
     let apart = sq(cross(a.n, b.n)) * size(a).min(size(b));
-    let length = sq(sub(crease.ends[1], crease.ends[0]));
-    length > (1e-4 * h).powi(2) && apart > (HAIR * h).powi(2)
+    crease.long() > one && apart > (HAIR * h).powi(2)
 }
 
 /// A crossing that a third part of the surface cuts is taken as the pieces it is cut into: what
 /// lies about them is not the same.
-fn pieces(tris: &[Triangle], creases: Vec<Crease>, h: f32) -> Vec<Crease> {
+fn pieces(tris: &[Triangle], creases: Vec<Crease>, one: f32, h: f32) -> Vec<Crease> {
     let mut others = HashMap::<u32, Vec<u32>>::new();
     for c in &creases {
         let [a, b] = c.tris;
@@ -238,7 +245,7 @@ fn pieces(tris: &[Triangle], creases: Vec<Crease>, h: f32) -> Vec<Crease> {
             .collect();
         cuts.sort_by(f32::total_cmp);
         cuts.push(1.);
-        let (least, mut last) = (1e-3 * h / sq(along).sqrt().max(1e-3 * h), 0.);
+        let (least, mut last) = (2. * one / sq(along).sqrt().max(2. * one), 0.);
         for (k, &part) in cuts.iter().enumerate() {
             let end = k + 1 == cuts.len();
             // (A piece too short to look about is left to the one beside it.)
@@ -319,8 +326,7 @@ fn about(
     // The four quarters that the two sheets part, a twentieth of a step from the crossing. So a
     // wall that stands less than that above another part's face is level with it: a hair's move
     // then changes nothing of what the crossing is. (Nor is it read past the ends of a short one.)
-    let long = sq(sub(crease.ends[1], crease.ends[0])).sqrt();
-    let (reach, between) = ((0.05 * vol.h).min(0.5 * long), norm(between));
+    let (reach, between) = ((0.05 * vol.h).min(0.5 * crease.long()), norm(between));
     let [open, deep, left, right] = [
         (crease.out, reach),
         (crease.out, -reach),
@@ -508,67 +514,130 @@ fn between(vol: &Volume, t: &Triangle) -> bool {
     air && clay
 }
 
-/// Pairs of crossings that meet end to end.
-fn links(creases: &[Crease]) -> Vec<(u32, u32)> {
-    let mut lo = [f32::INFINITY; 3];
-    let mut hi = [f32::NEG_INFINITY; 3];
-    for p in creases.iter().flat_map(|c| c.ends) {
-        for k in 0..3 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
-        }
+/// Pairs of crossings that meet end to end. (Where a curve runs through a triangle close by its
+/// corner, that piece of it is too short to be kept: the two about it, whose ends meet no other,
+/// follow each other across it.)
+fn links(creases: &[Crease], one: f32) -> Vec<(u32, u32)> {
+    let ends: Vec<V> = creases.iter().flat_map(|c| c.ends).collect();
+    let mut met = together(&ends, one);
+    let mut alone = vec![true; ends.len()];
+    for &(a, b) in &met {
+        (alone[a as usize], alone[b as usize]) = (false, false);
     }
-    let size = (0..3).map(|k| hi[k] - lo[k]).fold(0., f32::max);
-    let near = (size * 3e-6).max(1e-30);
-    let mut ends = HashMap::<[i32; 3], Vec<(V, u32)>>::new();
-    let mut found = Vec::new();
-    for (i, crease) in creases.iter().enumerate() {
-        for p in crease.ends {
-            let key: [i32; 3] = std::array::from_fn(|k| ((p[k] - lo[k]) / near).floor() as i32);
-            for shift in 0..27 {
-                let cell = [
-                    key[0] + shift % 3 - 1,
-                    key[1] + shift / 3 % 3 - 1,
-                    key[2] + shift / 9 - 1,
-                ];
-                for &(q, j) in ends.get(&cell).into_iter().flatten() {
-                    if j != i as u32 && sq(sub(p, q)) <= near * near {
-                        found.push((j, i as u32));
-                    }
-                }
-            }
-            ends.entry(key).or_default().push((p, i as u32));
-        }
-    }
+    let loose: Vec<u32> = (0..ends.len() as u32)
+        .filter(|&k| alone[k as usize])
+        .collect();
+    let places: Vec<V> = loose.iter().map(|&k| ends[k as usize]).collect();
+    let across = together(&places, 4. * one);
+    met.extend(
+        across
+            .into_iter()
+            .map(|(a, b)| (loose[a as usize], loose[b as usize])),
+    );
+    let pairs = met
+        .into_iter()
+        .map(|(a, b)| (a / 2, b / 2))
+        .filter(|(i, j)| i != j);
+    let mut found: Vec<_> = pairs.map(|(i, j)| (i.min(j), i.max(j))).collect();
     found.sort_unstable();
     found.dedup();
     found
 }
+/// Pairs of these places that lie no further from each other than `near`. (Where very many lie in
+/// one place, as in the middle of a sharp fold of short cells, each is told of the first few dozen
+/// about it alone: they all hang together by those.)
+fn together(places: &[V], near: f32) -> Vec<(u32, u32)> {
+    let low = |k: usize| places.iter().map(|p| p[k]).fold(f32::INFINITY, f32::min);
+    let lo = [0, 1, 2].map(low);
+    // Boxes several times as wide, so that few places look into more than their own.
+    let within = |p: V, off: f32| -> [i32; 3] {
+        std::array::from_fn(|k| ((p[k] - lo[k] + off) / (6. * near)).floor() as i32)
+    };
+    let mut boxes = HashMap::<[i32; 3], Vec<u32>>::new();
+    let mut found = Vec::new();
+    for (i, &p) in places.iter().enumerate() {
+        let (from, to) = (within(p, -1.01 * near), within(p, 1.01 * near));
+        for x in from[0]..=to[0] {
+            for y in from[1]..=to[1] {
+                for z in from[2]..=to[2] {
+                    let there = boxes.get(&[x, y, z]).into_iter().flatten();
+                    let close = |&&j: &&u32| sq(sub(p, places[j as usize])) <= near * near;
+                    found.extend(there.filter(close).take(64).map(|&j| (j, i as u32)));
+                }
+            }
+        }
+        boxes.entry(within(p, 0.)).or_default().push(i as u32);
+    }
+    found
+}
 
-/// A hollow of less than a quarter of a step in all, from end to end, is none: it comes and goes
-/// with the rounding of places where walls stand level, and holds nothing that the grid could show.
-fn specks(creases: &mut [Crease], links: &[(u32, u32)], h: f32) {
+/// The runs of crossings of one kind that follow each other: the first crossing of each one's run,
+/// and how long that run is in all, from end to end.
+fn runs(creases: &[Crease], links: &[(u32, u32)], kind: i32) -> Vec<(u32, f32)> {
     let mut first: Vec<u32> = (0..creases.len() as u32).collect();
-    fn root(first: &mut [u32], mut i: u32) -> usize {
+    fn root(first: &mut [u32], mut i: u32) -> u32 {
         while first[i as usize] != i {
             first[i as usize] = first[first[i as usize] as usize];
             i = first[i as usize];
         }
-        i as usize
+        i
     }
-    let hollow = |c: &Crease| c.outside == Some(0);
+    let of = |i: u32| creases[i as usize].outside == Some(kind);
     for &(i, j) in links {
-        if hollow(&creases[i as usize]) && hollow(&creases[j as usize]) {
+        if of(i) && of(j) {
             let (i, j) = (root(&mut first, i), root(&mut first, j));
-            first[i.max(j)] = i.min(j) as u32;
+            first[i.max(j) as usize] = i.min(j);
         }
     }
     let mut long = vec![0.; creases.len()];
-    for (i, c) in creases.iter().enumerate() {
-        long[root(&mut first, i as u32)] += sq(sub(c.ends[1], c.ends[0])).sqrt();
+    let first: Vec<u32> = (0..creases.len() as u32)
+        .map(|i| root(&mut first, i))
+        .collect();
+    for (c, &first) in creases.iter().zip(&first) {
+        long[first as usize] += c.long();
     }
-    for (i, c) in creases.iter_mut().enumerate() {
-        if hollow(c) && long[root(&mut first, i as u32)] < 0.25 * h {
+    first.iter().map(|&i| (i, long[i as usize])).collect()
+}
+/// A short gap in a hollow is none: a crossing or two so close by an edge that the quarters about
+/// them (`about`) take in what lies past it. Whether they do hangs on a hair, and a hollow broken
+/// there would be two for as long, each with an end of its own, about which far less of the parts'
+/// overlap is found, and with it a far narrower fillet all along. A gap may be three steps long
+/// where both its triangles, read closer by, tell of a hollow. (They too can lie past an edge as
+/// near as that, but for no more than a step and a quarter of it in all: where edges of two parts
+/// lie on each other, they part one hollow from the next.)
+fn gaps(creases: &mut [Crease], links: &[(u32, u32)], h: f32) {
+    let runs = runs(creases, links, NOTHING);
+    let mut untold = vec![0.; creases.len()];
+    for (c, (first, _)) in creases.iter().zip(&runs) {
+        let [[out_a, under_a], [out_b, under_b]] = c.levels;
+        if (out_a, out_b) != (0, 0) || under_a.min(under_b) <= 0 {
+            untold[*first as usize] += c.long();
+        }
+    }
+    let mut beside = HashMap::<u32, Vec<u32>>::new();
+    for (i, j) in links.iter().flat_map(|&(i, j)| [(i, j), (j, i)]) {
+        let of = |i: u32| creases[i as usize].outside;
+        let (first, long) = runs[i as usize];
+        let short = long < 3. * h && untold[first as usize] < 1.25 * h;
+        if of(i) == Some(NOTHING) && of(j) == Some(0) && short {
+            let there = beside.entry(first).or_default();
+            if !there.contains(&j) {
+                there.push(j);
+            }
+        }
+    }
+    for (c, (first, _)) in creases.iter_mut().zip(runs) {
+        if c.outside == Some(NOTHING) && beside.get(&first).is_some_and(|of| of.len() == 2) {
+            c.outside = Some(0);
+        }
+    }
+}
+/// A hollow of less than a quarter of a step in all is none either: it comes and goes with the
+/// rounding of places where walls stand level, and holds nothing that the grid could show.
+fn specks(creases: &mut [Crease], links: &[(u32, u32)], h: f32) {
+    let runs = runs(creases, links, 0);
+    for (c, (_, long)) in creases.iter_mut().zip(runs) {
+        if c.outside == Some(0) && long < 0.25 * h {
             c.outside = Some(NOTHING);
         }
     }

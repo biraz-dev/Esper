@@ -45,8 +45,9 @@ const SLOPE: f32 = 0.3;
 /// How far apart along a curve the depth is measured, in steps of the grid, but where it is
 /// greatest.
 const APART: f32 = 2.5;
-/// The level of a triangle that could not be read (skins.rs).
-const UNTOLD: i32 = i32::MIN + 1;
+
+/// How many short curves are too many to lay.
+const MANY: usize = 64;
 
 fn ease(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
@@ -89,7 +90,10 @@ fn carried(
     let aside = add(off, normal, -height);
     let far = sq(aside).sqrt();
     let crisp = dot(weights, guide.crisp).min(1.);
-    let own = (1. - crisp) * (0.5 * height.abs() + 0.1 * h) + 0.001 * h;
+    // (From half crisp on, each face about an edge has a normal of its own there: guide_fans.rs.
+    // Nothing of the way aside is the bend's then, and it is the same way told from either face.)
+    let split = dot(weights, guide.crisp.map(|c| if c < 0.5 { c } else { 1. })).min(1.);
+    let own = (1. - split) * (0.5 * height.abs() + 0.1 * h) + 0.001 * h;
     let share = (own / far.max(f32::MIN_POSITIVE)).min(1.);
     let (over, round) = (aside.map(|v| v * share), aside.map(|v| v * (1. - share)));
     // How the normal turns over the way aside: `turn` = B (1 + height B)^-1 `over`, where B is
@@ -256,7 +260,7 @@ impl Eight {
 /// Whether any part of a triangle can lie on a side of a hollow: it is not turned inside out, or
 /// nobody can tell. (Left out, such a one would leave a hole in its sheet, and the fillet a notch.)
 fn belongs(skin: &Skin, t: usize) -> bool {
-    !skin.has(t, |_| true).0 || skin.has(t, |level| level >= 0 || level == UNTOLD).0
+    !skin.has(t, |_| true).0 || skin.has(t, |level| level >= 0).0
 }
 impl Sheet {
     /// Walks out from the curve (`side`: the triangles it passes through on this side, each with
@@ -325,7 +329,7 @@ impl Sheet {
             .iter()
             .flat_map(|&c| skin.around.at(c))
             .map(|slot| slot / 3)
-            .filter(|&t| belongs(skin, t as usize))
+            .filter(|&t| belongs(skin, t as usize) && !skin.tris[t as usize].is_line())
             .collect();
         ids.sort_unstable();
         ids.dedup();
@@ -350,12 +354,13 @@ impl Sheet {
     fn seen(skin: &Skin) -> Self {
         let ids: Vec<u32> = (0..skin.tris.len() as u32)
             .filter(|&t| skin.has(t as usize, |level| level == 0).0)
+            .filter(|&t| !skin.tris[t as usize].is_line())
             .collect();
         let none = vec![[0.; 3]; ids.len()];
         Self::new(skin, ids, none.clone(), none, true)
     }
     fn wanted(&self, level: i32) -> bool {
-        level == 0 || !self.seen_only && (level > 0 || level == UNTOLD)
+        level == 0 || !self.seen_only && level > 0
     }
     fn new(skin: &Skin, ids: Vec<u32>, along: Vec<V>, apart: Vec<V>, seen_only: bool) -> Self {
         let all: Vec<_> = ids
@@ -853,8 +858,17 @@ fn curves(
         .filter(|c| c.outside == Some(-1))
         .map(|c| c.ends)
         .collect();
+    // At a sharp fold of short cells there are hundreds of less than half a step in all. There they
+    // change nothing that the grid could show, and each takes as long to lay as a long one. (A few
+    // do count: many bars through one place cross each other in curves as short as that.)
+    let short = |curve: &Vec<(u32, bool)>| {
+        let long = curve.iter().map(|&(i, _)| creases[i as usize].long());
+        long.sum::<f32>() < 0.5 * skin.h
+    };
+    let many = groups.values().filter(|curve| short(curve)).count() > MANY;
     let mut curves: Vec<_> = groups
         .into_values()
+        .filter(|curve| !many || !short(curve))
         .filter_map(|pieces| Curve::new(skin, creases, &pieces, &joints, &lips, widest, far))
         .collect();
     for (index, curve) in (0..).zip(&mut curves) {
@@ -1138,7 +1152,9 @@ fn lap(skin: &Skin, sheets: &[Sheet; 2], at: V, normals: [V; 2], blend: f32) -> 
     let end = 0.95 * blend;
     let way = |s: usize| add(normals[s].map(|n| n * cosine), normals[1 - s], -1.);
     let length = sq(way(0)).sqrt();
-    if length < 1e-4 || end <= 0. {
+    // (Nor does one of next to nothing: the least numbers there are, made smaller by a stride, are
+    // rounded back to what they were, and the way in to it below would never end.)
+    if length < 1e-4 || end <= 1e-4 * skin.h {
         return 0.;
     }
     let curve = norm(cross(normals[0], normals[1]));
@@ -1433,12 +1449,20 @@ impl About {
     }
     fn mixes(&self, each: impl FnMut(&[usize], f32, f32)) {
         let distances: Vec<f32> = self.sheets.iter().map(|s| s.distance).collect();
-        let between = |i, j| self.hollows.iter().filter(move |o| alike(o.pair, [i, j]));
-        let width = |i, j| between(i, j).map(|o| o.width).fold(0., f32::max);
-        // Two sheets can say how the hollow between them is filled, but never that the clay
-        // reaches further than they do: each pair keeps below its own roof.
-        let floor = |i, j| between(i, j).map(|o| o.floor).fold(FAR, f32::min);
-        mixes(&distances, width, floor, each);
+        // Of each two sheets, the lower first: the widest of the hollows between them and the
+        // lowest of their roofs. (Two sheets can say how the hollow between them is filled, but
+        // never that the clay reaches further than they do: each pair keeps below its own roof.)
+        // Told once for each two: every three sheets ask for theirs, and at a sharp fold of short
+        // cells some forty come together at one node.
+        let count = distances.len();
+        let mut told = vec![(0f32, FAR); count * count];
+        for o in &self.hollows {
+            let [i, j] = o.pair;
+            let two = &mut told[i.min(j) * count + i.max(j)];
+            *two = (two.0.max(o.width), two.1.min(o.floor));
+        }
+        let of = |i: usize, j: usize| told[i * count + j];
+        mixes(&distances, |i, j| of(i, j).0, |i, j| of(i, j).1, each);
     }
     fn nearest(&self) -> &Stand {
         let nearer = |a: &&Stand, b: &&Stand| a.distance.total_cmp(&b.distance);
@@ -1459,13 +1483,13 @@ impl About {
         self.mixes(|of, distance, adds| {
             least = least.min(distance);
             if adds > little {
-                adding.push((of.iter().fold(0u64, |all, i| all | 1 << i), distance));
+                adding.push(([of[0], of[1], of[of.len() - 1]], distance));
             }
         });
         adding.retain(|a| a.1 < least + little);
         let counts = self.hollows.iter().map(|o| {
-            let pair = 1 << o.pair[0] | 1 << o.pair[1];
-            adding.iter().any(|a| a.0 & pair == pair)
+            let of = |a: &([usize; 3], f32)| o.pair.iter().all(|i| a.0.contains(i));
+            adding.iter().any(of)
         });
         (least, counts.collect())
     }
@@ -1699,22 +1723,27 @@ fn settle(
     changed
 }
 
-/// Holds the clay beside the surface to what it can be: a corner of a cell that the surface runs
-/// through lies no further from it than the cell's diagonal. A fillet that ends at once, as at a
-/// crisp edge almost level with the other part, leaves such a corner as deep as the fillet is
-/// thick. A Shell's wall would open there.
+/// Holds the clay beside the surface to what it can be: a node lies no deeper than the nearest air
+/// about it lies far, along a line of the grid, across a square of it or across a whole cell. A
+/// fillet that ends at once, as at a crisp edge almost level with the other part, leaves such a
+/// node as deep as the fillet is thick. A Shell's wall would open there.
 fn hold(vol: &mut Volume, changed: &[(usize, f32)]) {
     let [nx, ny, _] = vol.dims;
-    let most = -3f32.sqrt() * vol.h;
     for &(i, _) in changed {
-        if vol.dist[i] >= most {
+        if vol.dist[i] >= -vol.h {
             continue;
         }
         // (Clay never reaches the edge of the grid, so there are nodes all about it.)
         let first = i - 1 - nx * (1 + ny);
-        let beside = (0..27).map(|k| first + k % 3 + nx * (k / 3 % 3 + ny * (k / 9)));
-        if beside.into_iter().any(|j| vol.dist[j] >= 0.) {
-            vol.dist[i] = most;
+        let air = |k: &usize| vol.dist[first + k % 3 + nx * (k / 3 % 3 + ny * (k / 9))] >= 0.;
+        let steps = |k: usize| {
+            [k % 3, k / 3 % 3, k / 9]
+                .into_iter()
+                .filter(|&a| a != 1)
+                .count()
+        };
+        if let Some(steps) = (0..27).filter(air).map(steps).min() {
+            vol.dist[i] = vol.dist[i].max(-(steps as f32).sqrt() * vol.h);
         }
     }
 }

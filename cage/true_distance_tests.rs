@@ -1032,8 +1032,7 @@ fn blocks_at(lean: f64) -> CageSurface {
 //   0.96 (one in 297 along the tentacle);
 // - on a held point not followed to the foot of the node (up to 0.29, one in 100, 762 values the
 //   worse for it), and on one followed to a skin buried in the clay as well (12);
-// - on the engine's word for the place it means with no look whether the surface passes there (15),
-//   and on that place not asked at all (79 values the worse for it on the level blocks);
+// - on the engine's word for the place it means with no look whether the surface passes there (15);
 // - on no passing over from the one value to the other (77 there, 49 on the leaning ones);
 // - and, along the tentacle and the bars, on half-resolution nodes that start from the places on
 //   the grid's edges instead of from their feet (0.21 deeper).
@@ -1106,16 +1105,17 @@ fn under_the_surface_where_parts_cross_the_pass_is_true_and_even() {
     assert!(faults.is_empty(), "\n{}", faults.join("\n"));
 }
 
-// Two bars of one breadth run through each other, square to the grid. Along their middles up to
-// four faces are as near, and the half-resolution nodes that a node there lies between can each
-// hold the point of another face than its nearest. No node deeper than the band is too deep by
-// more than 0.3 of a step. Seen failing on a measure that asks only the nodes it lies between
-// (0.81), and not those to either side of one it is level with.
+// Two bars run through each other, square to the grid. Along their middles up to four faces are as
+// near, and the half-resolution nodes that a node there lies between can each hold the point of
+// another face than its nearest. No node deeper than the band is too deep by more than 0.3 of a
+// step (0.21). Seen failing on a measure that asks only the nodes it lies between (0.66), and not
+// those to either side of one it is level with.
 #[test]
 fn along_the_middle_of_a_bar_no_depth_is_too_deep() {
-    let long = [[-0.9, -0.2, -0.2], [1.3, 0.2, 0.2]];
-    let across = [[-0.2, -0.7, -0.2], [0.2, 1.3, 0.2]];
-    let form = crossing_blocks(long, across, 0., 0.36);
+    let (a, b, end) = (0.233, 0.2015, 0.9964);
+    let long = [[-0.9, -a, -a], [end, a, a]];
+    let across = [[-b, -0.7, -b], [b, end, b]];
+    let form = crossing_blocks(long, across, 0., 0.12);
     let (grid, surface) = (form.grid(), meshed(&form));
     let truer = grid.true_distances();
     let (h, [nx, ny, _]) = (grid.spacing, grid.dimensions);
@@ -1132,9 +1132,46 @@ fn along_the_middle_of_a_bar_no_depth_is_too_deep() {
     }
     println!("too deep by {most:.3} of a step at the most, of {middle} nodes along the middles");
     assert!(
-        middle > 100 && most < 0.4,
+        middle > 100 && most < 0.3,
         "too deep by {most:.3} of a step"
     );
+}
+
+// Two pairs of bars through each other, aslant, from a search of sixty: how many nodes of the clay
+// are too deep by over a quarter of a step, and how many neighbours are unevenly off by over 0.6 of
+// one. A depth is measured to every place that may be the nearest, and to none that is not on the
+// surface. Seen failing on a measure that asks only the half-resolution nodes a node lies between
+// (64 too deep on the first pair), on one that never asks for the place the engine's own value means
+// (6 on the second), and on one that takes that place unseen, though it may be a buried skin's (205
+// uneven on the first, a ring of pimples).
+#[test]
+fn a_depth_is_measured_to_every_place_that_may_be_the_nearest_and_to_no_other() {
+    let bars = [(0.228, 0.254, 1.191, 16.6), (0.169, 0.272, 1.081, 32.9)];
+    let found = bars.map(|(a, b, end, lean): (f64, f64, f64, f64)| {
+        let one = [[-0.9, -a, -a], [end, a, a]];
+        let other = [[-b, -0.7, -b], [b, end, b]];
+        let form = crossing_blocks(one, other, lean, 0.36);
+        let (grid, surface) = (form.grid(), meshed(&form));
+        let (h, [nx, ny, _]) = (grid.spacing, grid.dimensions);
+        let mut off = grid.true_distances();
+        for (i, value) in off.iter_mut().enumerate() {
+            let at = [i % nx, i / nx % ny, i / (nx * ny)];
+            let p: D = std::array::from_fn(|a| f64::from(grid.origin[a] + at[a] as f32 * h));
+            *value = if *value < -1.5 * h {
+                (-*value - surface.closest(p).0 as f32) / h
+            } else {
+                f32::NAN
+            };
+        }
+        let deep = off.iter().filter(|&&off| off > 0.25).count();
+        let beside = |i: usize| [i + 1, i + nx, i + nx * ny].map(|j| (off[i] - off[j]).abs());
+        let gaps = (0..off.len() - nx * ny).flat_map(beside);
+        [deep, gaps.filter(|&gap| gap > 0.6).count()]
+    });
+    println!("too deep, and uneven pairs: {found:?}");
+    let [first, second] = found;
+    assert!(first[0] < 40 && first[1] < 12, "{found:?}");
+    assert!(second[0] < 4 && second[1] < 12, "{found:?}");
 }
 
 // Two blocks that lean apart leave a narrow groove between them, sharp at its bottom. Every place

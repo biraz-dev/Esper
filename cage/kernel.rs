@@ -144,7 +144,8 @@ struct GuideTriangle {
     crisp: V,
     rise: [V; 3],
     flat: bool,
-    // Which corners of the whole surface these are: one number wherever triangles share a place.
+    // Which corners of the whole surface these are: one number wherever triangles of one part share
+    // a place.
     corners: [u32; 3],
 }
 impl GuideTriangle {

@@ -524,6 +524,68 @@ fn a_hairs_move_moves_level_parts_by_a_hair() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+// A blend of next to nothing, down to the least number there is, is none, and is told so at once.
+// Seen failing (it never ended) on a depth looked for at places closing in on a width that small.
+#[test]
+fn a_blend_of_next_to_nothing_is_none() {
+    let (told, tells) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let form = Form::default().block([0.; 3], [1., 1., 0.3], 0.);
+        let form = form.bar([0.1, 0., 0.], 2, 1., 3, |_| 0.3);
+        let plain = form.surface(0.);
+        for blend in [f32::from_bits(1), 1e-40, 1e-30, 1e-7] {
+            told.send(moved(&plain, &form.surface(blend))).unwrap();
+        }
+    });
+    for _ in 0..4 {
+        let moved = tells.recv_timeout(std::time::Duration::from_secs(60));
+        assert!(moved.expect("an answer within the minute") < 1e-3);
+    }
+}
+
+// A bar whose long edges are creased about half way, and a round one through it at random, under a
+// wide fillet: a hair's move of the one moves the form by no more than .14 of a step. From half
+// crisp on each face about an edge has a normal of its own there, 16 to 30 degrees from the other's.
+// Seen failing on a sheet carried on past such an edge partly by the normal of the face that happens
+// to be the nearer one (.75 in the worst, .49 to .75 in five of the ten): one place then has two
+// answers.
+#[test]
+fn a_hairs_move_moves_a_join_past_a_half_crisp_edge_by_a_hair() {
+    let mut state = 0x2468_1357u32;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        f64::from(state >> 8) / f64::from(1 << 24)
+    };
+    let mut most = Vec::new();
+    for pair in 0..10 {
+        let weight = [0.58, 0.61, 0.64, 0.67][pair % 4];
+        let blend = [0.36, 0.5, 0.65][pair / 3 % 3];
+        let by = [(); 3].map(|()| 90. * next());
+        let [x, y, z] = [0.5, 0.25, 0.5].map(|far| far * (next() - 0.5));
+        let (wide, thick) = (0.25 + 0.15 * next(), 0.14 + 0.16 * next());
+        let long = 0.8 * (1. + next());
+        let form = |hair: u8| {
+            let hair = 1e-4 * f64::from(hair);
+            let mut form = Form::default().bar([0.; 3], 0, 1.1, 3, |_| wide);
+            for (cell, edge) in (0..3).flat_map(|cell| (0..4).map(move |edge| (cell, edge))) {
+                let first = cell + 4 * edge;
+                let vertices = [first, first + 1];
+                form.creases.push(EdgeCrease { vertices, weight });
+            }
+            let middle = [x + hair, y + 0.7 * hair, z - 0.4 * hair];
+            let form = form.bar(middle, 1, long, 2, |_| thick);
+            form.turned(by).surface(blend)
+        };
+        let poses = [0, 1, 2, 3].map(form);
+        let moves = poses.windows(2).map(|w| moved(&w[0], &w[1]));
+        most.push(moves.fold(0., f32::max));
+    }
+    println!("for a hair's move, in steps: {most:.3?}");
+    assert!(most.iter().all(|&m| m < 0.2), "{most:?}");
+}
+
 /// How evenly a form runs where over a step of it was filled in: the most that a value from a step
 /// above the surface to two below it (the light is read as deep) lies off the middle of the two on
 /// either side of it, in steps of the grid.
@@ -701,35 +763,41 @@ fn a_hollow_that_counts_beside_another_is_known_of() {
 
 // Where a fillet ends at once, as at a crisp edge that lies almost level with another part, the
 // clay beside the air would read as deep as the fillet is thick, and a Shell's wall open there. In
-// five of the heaps it did, at 35 to 148 nodes and up to 3.9 steps deep. Seen failing on clay left
-// so, or held only where the air lies along one of the grid's own lines (29 to 107 nodes), and on
+// five of the heaps it did, at up to 295 nodes and by up to 2.6 steps. A node of the clay lies no
+// deeper than the nearest air among the 26 about it lies far. (Beside a crisp edge up to 0.41 of a
+// step deeper: crease.rs draws the edge so.) Seen failing on clay left so, held only where the air
+// lies along one of the grid's own lines, or held to a cell's diagonal wherever the air is; and on
 // all that the fillets change held to it.
 #[test]
-fn no_clay_beside_the_air_reads_deeper_than_a_cell_is_wide() {
+fn no_clay_beside_the_air_reads_deeper_than_that_air_lies() {
     let mut found = Vec::new();
     for (blend, form) in heaps() {
         let surface = form.surface(blend);
         let grid = surface.grid();
         let [nx, ny, _] = grid.dimensions;
         let deep = |i: usize| -grid.distances[i] / grid.spacing;
-        let beside = |i: usize| {
+        // How far off the nearest air about a node lies, in steps.
+        let air = |i: usize| {
             let first = i - 1 - nx * (1 + ny);
-            let mut about = (0..27).map(|k| first + k % 3 + nx * (k / 3 % 3 + ny * (k / 9)));
-            about.any(|j| deep(j) <= 0.)
+            let about =
+                (0..27).filter(|k| deep(first + k % 3 + nx * (k / 3 % 3 + ny * (k / 9))) <= 0.);
+            let off = about.map(|k| [k % 3, k / 3 % 3, k / 9].map(|a| f32::from(a != 1)));
+            off.map(|[a, b, c]| (a + b + c).sqrt()).fold(FAR, f32::min)
         };
-        let clay = (0..grid.distances.len()).filter(|&i| deep(i) > 1.73);
+        let clay = (0..grid.distances.len()).filter(|&i| deep(i) > 1.001);
         let (at_the_air, inside): (Vec<_>, Vec<_>) =
-            clay.map(|i| (deep(i), i)).partition(|c| beside(c.1));
-        let too_deep = at_the_air.iter().filter(|c| c.0 > 1.74).count();
-        let most = at_the_air.iter().map(|c| c.0).fold(0., f32::max);
+            clay.map(|i| (deep(i), air(i))).partition(|c| c.1 < FAR);
+        let over = at_the_air.iter().map(|c| c.0 - c.1);
+        let too_deep = over.clone().filter(|&o| o > 0.5).count();
+        let most = over.fold(0., f32::max);
         // (And clay further in keeps its own depth.)
+        let bounds = [1f32, 2., 3.].map(f32::sqrt);
         let held = inside
             .iter()
-            .filter(|c| (c.0 - 3f32.sqrt()).abs() < 1e-5)
-            .count();
-        found.push((too_deep, most, held));
+            .filter(|c| bounds.iter().any(|b| (c.0 - b).abs() < 1e-5));
+        found.push((too_deep, most, held.count()));
     }
-    println!("beside the air too deep, the deepest; and further in as deep as that: {found:?}");
+    println!("beside the air too deep, by how much; and further in as deep as that: {found:.3?}");
     assert!(found.iter().all(|f| f.0 == 0 && f.2 < 5), "{found:?}");
 }
 
@@ -1211,6 +1279,74 @@ fn a_curves_crossings_come_in_the_order_in_which_it_runs() {
     assert_eq!(all, [0, 1, 2, 3, 4, 5, 6]);
 }
 
+// Two parts that pass right through each other, 300 pairs at random: plates and blocks with edges
+// round, creased or crisp, and round bars. Every hollow between them closes on itself: each of its
+// crossings has one before it and one after. Broken, its fillet loses up to a tenth of its clay, and
+// has it back for a hair's move. Seen failing
+// - with its gaps left (31 broken), with only those of up to half a step closed (6), and with only
+//   those of which every crossing's own triangles tell of a hollow (22);
+// - on no link across a piece too short to be kept (6), on links between any two ends that lie
+//   nearly as near (33: a short crossing passed over), and on crossings kept that are shorter than
+//   what counts as one place (54: the same).
+#[test]
+fn a_hollow_between_two_parts_has_no_end() {
+    let mut state = 0x1234_5677u32;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        f64::from(state >> 8) / f64::from(1 << 24)
+    };
+    let mut broken = Vec::new();
+    for pair in 0..300u32 {
+        let plate = |t: f64| if t < 0.5 { 0.03 + 0.2 * t } else { 0.32 };
+        let [one, two] = [plate(next()), plate(next())];
+        let creased = [(); 2].map(|()| [0., 0.3, 0.6, 1.][(4. * next()) as usize]);
+        let (mut form, first) = if pair % 2 == 0 {
+            let blocks = Form::default().block([0.; 3], [1.1, one, 0.8], 0.);
+            (blocks.block([0.; 3], [0.9, two, 0.6], 0.), 8)
+        } else {
+            let (one, two) = (0.15 + 0.2 * one, 0.12 + 0.3 * two);
+            let count = 2 + pair % 3;
+            let bars = Form::default().bar([0.; 3], 0, 1.1, count, |_| one);
+            let bars = bars.bar([0.; 3], 1, 1., 1 + pair % 5, |_| two);
+            (bars, 4 * (count as usize + 1))
+        };
+        for (k, crease) in form.creases.iter_mut().enumerate() {
+            crease.weight = creased[k / 12];
+        }
+        // The second part, turned and moved.
+        let by = [(); 3].map(|()| 30. + 55. * next());
+        let to = [(); 3].map(|()| 0.3 * next() - 0.15);
+        let part = Form {
+            points: form.points.split_off(first),
+            ..Form::default()
+        };
+        let part = part.turned(by).points;
+        form.points
+            .extend(part.iter().map(|p| std::array::from_fn(|a| p[a] + to[a])));
+        let rows = rows(&form);
+        let seams = crate::contact::find(&rows, None);
+        let tris: Vec<Triangle> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
+        let guides = GuideTriangle::from_samples(&rows);
+        let vol = Volume::new([-1.8; 3], 0.025, [145; 3]);
+        let mut bins = ScanBins::new(&vol, &tris);
+        let skins = Skins::new(&vol, &tris, &guides, &seams, |_| 0.24, &mut bins);
+        let hollow = |i: u32| skins.creases[i as usize].outside == Some(0);
+        let mut beside = vec![0; skins.creases.len()];
+        for &(i, j) in skins.links.iter().filter(|&&(i, j)| hollow(i) && hollow(j)) {
+            beside[i as usize] += 1;
+            beside[j as usize] += 1;
+        }
+        assert!(beside.len() > 20, "pair {pair}: {} crossings", beside.len());
+        if beside.iter().any(|&count| count != 2) {
+            broken.push(pair);
+        }
+    }
+    println!("{} broken: {broken:?}", broken.len());
+    assert!(broken.is_empty(), "{broken:?}");
+}
+
 // The parts of a rounding that three sheets share: the same in whatever order they come, and
 // for two the usual smooth union. Seen failing on sheets rounded one after another (whose order
 // then tells), and on the three pairs without what all three hold together.
@@ -1385,4 +1521,82 @@ fn a_lip_stays_sharp() {
         "only what lies in both is clay: {reads:?}"
     );
     assert_eq!(changed, 0, "a lip took a fillet");
+}
+
+// From a node that a fillet has lowered the distance is carried on to all six sides, a step at a
+// time. Seen failing on one that is not carried on downwards.
+#[test]
+fn distances_are_carried_on_to_all_sides() {
+    let mut vol = Volume::new([0.; 3], 0.5, [7; 3]);
+    vol.dist.fill(100.);
+    let middle = 3 + 7 * (3 + 7 * 3);
+    vol.dist[middle] = 0.25;
+    spread(&mut vol, vec![middle]);
+    for (i, d) in vol.dist.iter().enumerate() {
+        let at = [i % 7, i / 7 % 7, i / 49];
+        let steps: usize = at.iter().map(|a| a.abs_diff(3)).sum();
+        let own = 0.25 + 0.5 * steps as f32;
+        assert!((d - own).abs() < 1e-5, "at {at:?}: {d}, not {own}");
+    }
+}
+
+// Behind a tight bend, close to the place where its normals meet and past it, a sheet still lies
+// as far off as it is deep, and faces as it does at the nearest place. Seen failing on a bend that
+// is carried on however deep: there it would turn right round, and be anywhere.
+#[test]
+fn a_bend_is_not_carried_past_the_place_where_its_normals_meet() {
+    // A ball of 80 facets, a step from its middle to its skin.
+    let golden = 0.5 * (1. + 5f32.sqrt());
+    let corners: Vec<V> = (0..12)
+        .map(|i| {
+            let [a, b] = [1, 2].map(|bit| if (i / 3) & bit == 0 { 1. } else { -1. });
+            let mut p = [0.; 3];
+            p[i % 3] = a;
+            p[(i + 1) % 3] = b * golden;
+            norm(p)
+        })
+        .collect();
+    let near = |a: usize, b: usize| dot(corners[a], corners[b]) > 0.4;
+    let mut rows = Vec::new();
+    let mut facet = |mut p: [V; 3]| {
+        if dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), p[0]) < 0. {
+            p.swap(1, 2);
+        }
+        rows.push(0.);
+        rows.extend(p.as_flattened());
+    };
+    for a in 0..12 {
+        for b in a + 1..12 {
+            for c in b + 1..12 {
+                if near(a, b) && near(b, c) && near(c, a) {
+                    let p = [a, b, c].map(|i| corners[i]);
+                    let half = [0, 1, 2].map(|i| norm(add(p[i], p[(i + 1) % 3], 1.)));
+                    facet(half);
+                    for i in 0..3 {
+                        facet([p[i], half[i], half[(i + 2) % 3]]);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(rows.len(), 800);
+    let tris: Vec<Triangle> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
+    let guides = GuideTriangle::from_samples(&rows);
+    let (mut off, mut turned) = (0f32, 1f32);
+    for (t, guide) in tris.iter().zip(&guides) {
+        let middle = mixed(t.p, [1. / 3.; 3]);
+        let aside = norm(sub(t.p[1], t.p[0]));
+        for depth in (10..30).map(|i| 0.05 * i as f32) {
+            for way in [-0.06, 0.02, 0.1] {
+                let p = add(add(middle, t.n, -depth), aside, way);
+                let (weights, foot) = foot(p, t, guide);
+                let (distance, normal, _) = carried(p, foot, weights, t, guide, 1.);
+                off = off.max((distance + depth).abs());
+                turned = turned.min(dot(normal, t.n));
+                assert!(distance.is_finite() && turned.is_finite());
+            }
+        }
+    }
+    println!("at most {off} off, and turned to {turned}");
+    assert!(off < 0.1 && turned > 0.8, "{off} off, turned to {turned}");
 }

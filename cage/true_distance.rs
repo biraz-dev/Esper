@@ -55,11 +55,9 @@
 //!   there is no place squarely under the node: there the nearest crossing
 //!   about the point held is looked for. The engine's value stays where it
 //!   agrees with all that, and passes over to it by degrees where it does not
-//!   ([`PART_STEPS`]), with the engine's sign. (Until
-//!   25 December a value within half a step of a rougher reading stayed, and
-//!   one beyond took the reading: neighbours on the two sides of that bound
-//!   came out half a step apart, and a Shell's inner skin had a ring of
-//!   pimples round every place where parts cross.)
+//!   ([`PART_STEPS`]), with the engine's sign. (By degrees, since a bound that
+//!   only the one or the other keeps to puts neighbours on its two sides up to
+//!   its own width apart, and a Shell's inner skin shows that as pimples.)
 //! - The engine also measures sheets across which the sign never changes: a
 //!   part of a cage folded back through itself, a spike pulled thinner than
 //!   the grid, or the buried skin of a branch inside another. Near such a
@@ -540,9 +538,8 @@ impl TruePass {
     /// the engine's own value there means, where that is a place of the
     /// surface, and nearer. Where no place squarely under the node is found, as
     /// under a narrow groove, whose bottom no half-resolution node may hold,
-    /// the nearest crossing about the point held counts too. (Each is a place
-    /// of the surface, so the least of them is never nearer than the surface
-    /// is.)
+    /// the nearest crossing about the point held counts too. (Each lies on the
+    /// surface, so the least of them is never nearer than the surface is.)
     fn measured(
         &self,
         grid: &SdfGrid<'_>,
@@ -580,9 +577,11 @@ impl TruePass {
         let held = least.sqrt() / grid.spacing;
         let foot = followed(grid, node, place).filter(|&foot| away(node, foot) <= held);
         let mut near = foot.map_or(held, |foot| away(node, foot));
-        // Where the engine reads less than that, its own slope says which place it means.
+        // Where the engine reads less than that, its own slope says which place it means. (Beside a
+        // crossing that may be one of a skin buried in the clay.)
         if grid.distances[p[0] + nx * (p[1] + ny * p[2])].abs() < near * grid.spacing {
-            near = led(grid, p).map_or(near, |place| away(node, place).min(near));
+            let meant = led(grid, p).filter(|&place| proven(grid, place));
+            near = meant.map_or(near, |place| away(node, place).min(near));
         }
         if !foot.is_some_and(|foot| squarely(grid, node, foot)) {
             let low = place.map(|v: f32| (v.round() as usize).saturating_sub(1));
@@ -680,8 +679,8 @@ fn squarely(grid: &SdfGrid<'_>, node: [f32; 3], place: [f32; 3]) -> bool {
 /// Whether a place found that way is on the surface itself. Near a crossing a
 /// skin buried in the clay can run through the same cell: along it the values
 /// fall off to both sides, where the surface has them rise through nothing.
-/// (Not asked of every node measured: a sharp corner fails it too, and there
-/// the other ways to a node's distance are the longer ones.)
+/// (Not asked of the places held, followed to a node's foot: a sharp corner
+/// fails it too, and there the other ways to a node's distance are longer.)
 fn proven(grid: &SdfGrid<'_>, place: [f32; 3]) -> bool {
     sampled(grid, place).is_some_and(|(way, value)| value.abs() < 0.1 && dot(way, way) > 0.4)
 }

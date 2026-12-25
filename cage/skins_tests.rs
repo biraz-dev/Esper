@@ -513,8 +513,9 @@ fn a_crossing_is_a_hollow_where_three_quarters_about_it_are_clay() {
 // A hair's move of one box, a hundredth of a step or less (and into the others, not away from
 // them), makes no hollow and takes none away: each lies where one lay before it. And boxes that
 // are the right way out have no sharp lip. Seen failing on: a wall a hair high told as a wall;
-// hollows shorter than a quarter of a step kept; and an edge of the form where two boxes lie level
-// told as a lip.
+// hollows shorter than a quarter of a step kept, or left out only after the gaps between them were
+// closed (58 come or gone); a gap closed on the word of one of its two triangles, however long it
+// is (1); and an edge of the form where two boxes lie level told as a lip.
 #[test]
 fn a_hairs_move_leaves_the_hollows_where_they_are() {
     let hollows = |blocks: &[Block]| {
@@ -667,4 +668,87 @@ fn the_grid_beside_the_surface_knows_no_buried_skin_and_lifts_no_face() {
     );
     assert!(count > 100_000);
     assert_eq!((dents, lifts), (0, 0), "{shallow:?} {deep:?}");
+}
+
+// Where all the points round one end of a cage are drawn into one, the facets of that end have no
+// area. Such a facet has no plane: measured from it, every place lies on it, and once a search met
+// it nothing seemed nearer. A post through a slab narrows to a point, far from the hollow between
+// the two or close by. Seen failing with such facets let into the hollow's sheets (up to 1.4 steps
+// too deep, where the point is close by), into the grid's seeds (0.7, about the point itself), and
+// into those and the surface that is seen (39 to 57 steps, all along the join).
+#[test]
+fn a_part_drawn_to_a_point_leaves_no_clay_deeper_than_it_is() {
+    let mut worst = Vec::new();
+    for seed in 0..12 {
+        let turn = 0.3 + 0.37 * f64::from(seed);
+        let long = [0.9, 0.6][seed as usize % 2];
+        let slab = Block::new([0.; 3], [0.9, 0.7, 0.25]);
+        let post = Block::new([0.1, 0.05, 0.], [long, 0.35, 0.3]);
+        let post = post.laid(&turned([0.2 * turn, 1.2 + 0.11 * turn, turn]), 1.);
+        // The post narrows evenly to one point at the end of its first way.
+        let end = plus(post.middle, post.ways[0], post.half[0]);
+        let drawn = |p: D| {
+            let along = post.within(p)[0] / post.half[0];
+            let axis = plus(post.middle, post.ways[0], along * post.half[0]);
+            let left = 0.5 - 0.5 * along;
+            if left < 1e-6 {
+                end
+            } else {
+                plus(axis, plus(p, axis, -1.), left)
+            }
+        };
+        let mut skins = skins(&[slab, post], 6);
+        for (facet, _) in skins.iter_mut().filter(|(_, b)| *b == 1) {
+            facet.points = facet.points.map(drawn);
+        }
+        // (As the page hands them over: CageSurface refuses a triangle with no area.)
+        let mut data = rows(&skins);
+        let guides = GuideTriangle::from_samples(&data);
+        let seams = crate::contact::find(&data, None);
+        for &(a, b) in seams.keys() {
+            data.extend([a as f32, b as f32]);
+        }
+        let pass = crate::FieldPass::Settled;
+        let (vol, ..) =
+            super::super::build(&data, skins.len(), 0.2, pass, Some(&seams), &guides, &[]);
+        let [nx, ny, _] = vol.dims;
+        // How much deeper a node reads than the nearest air within three steps of it lies far.
+        let over = |i: usize| {
+            let mut air = f32::MAX;
+            for k in 0..343 {
+                let [a, b, c] = [k % 7, k / 7 % 7, k / 49];
+                if vol.dist[i + a + nx * (b + ny * c) - 3 * (1 + nx * (1 + ny))] >= 0. {
+                    air = air.min(sq([a, b, c].map(|v| v as f32 - 3.)).sqrt());
+                }
+            }
+            -vol.dist[i] / vol.h - air
+        };
+        let clay = (0..vol.dist.len()).filter(|&i| vol.dist[i] < -vol.h);
+        worst.push(clay.map(over).fold(0., f32::max));
+    }
+    println!("the deepest clay deeper than the air near it, in steps: {worst:.2?}");
+    assert!(worst.iter().all(|&d| d < 0.5), "{worst:?}");
+}
+
+// Where one crossing ends the next begins, but each works that place out for itself: at times a
+// rounding apart, and the two may then fall into neighbouring boxes of the table they are looked up
+// in. Every two are found, and no others. Seen failing on a look into a place's own box alone (one
+// in six is missed).
+#[test]
+fn places_next_to_each_other_are_found_wherever_they_fall() {
+    let (count, near) = (1000, 1e-3);
+    let at = |k: usize| -> V {
+        let turn = std::f32::consts::TAU * k as f32 / count as f32;
+        [1.3 * turn.cos(), 0.9 * turn.sin(), 0.7 * (2. * turn).sin()]
+    };
+    let aside = |k: usize| [0, 1, 2].map(|a| [0.55, -0.55][k >> a & 1] * near);
+    let first = (0..count).map(at);
+    let second = (0..count).map(|k| add(at(k), aside(k), 1.));
+    let places: Vec<V> = first.chain(second).collect();
+    let mut found = together(&places, near);
+    found.sort_unstable();
+    let count = count as u32;
+    let missed = (0..count).filter(|&k| !found.contains(&(k, k + count)));
+    println!("{} of {count} missed", missed.count());
+    assert!(found.iter().copied().eq((0..count).map(|k| (k, k + count))));
 }

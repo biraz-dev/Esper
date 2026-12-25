@@ -1,6 +1,7 @@
 //! Loose crumbs and shut pockets in the grid as the crate hands it on, after all its passes.
 use super::super::skins::tests::{plain, rows, skins, surface, turned, Block, D};
-use super::super::{Refinement, Triangle};
+use super::super::{Refinement, Triangle, Volume};
+use super::bubbles;
 use crate::{CageSurface, GuideTriangle};
 
 /// How many pieces the clay is in, and how many the air: nodes of one kind that touch along the
@@ -262,4 +263,27 @@ fn air_shut_in_and_too_thin_for_the_grid_leaves_no_bubble() {
     let found = [3, 9, 13, 14, 18, 30].map(|seed| shattered(&shut_in(seed), 0.));
     println!("pieces of clay and of air by the boxes and in the grid: {found:?}");
     assert_eq!(found, [None; 6]);
+}
+
+// A place opened to hold a slit touches the air about the clay in any way a cell's corners do: by a
+// face, an edge or a corner. Only one that touches none goes back to clay. Seen failing on a look
+// at its six nearest nodes alone, which closed slits that run aslant.
+#[test]
+fn a_place_that_touches_the_air_by_a_corner_stays_open() {
+    for way in 0..27 {
+        let mut vol = Volume::new([0.; 3], 1., [9; 3]);
+        vol.dist.fill(-1.);
+        let about = |k: usize| vol_index([4 + k % 3 - 1, 4 + k / 3 % 3 - 1, 4 + k / 9 - 1]);
+        let first = about(13);
+        vol.dist[first] = 0.1;
+        if way != 13 {
+            vol.dist[about(way)] = 0.5;
+        }
+        bubbles(&mut vol, &[(first, -0.3)]);
+        let open = vol.dist[first] >= 0.;
+        assert_eq!(open, way != 13, "with air at its neighbour {way}");
+    }
+}
+fn vol_index([x, y, z]: [usize; 3]) -> usize {
+    x + 9 * (y + 9 * z)
 }

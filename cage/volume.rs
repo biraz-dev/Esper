@@ -269,19 +269,11 @@ impl Volume {
         std::array::from_fn(|a| self.origin[a] + i[a] as f32 * self.h)
     }
     fn region(&self, ext: [V; 2], padding: f32) -> [[usize; 3]; 2] {
-        self.tile_region(ext, padding, self.origin, [0; 3])
-    }
-    fn tile_region(
-        &self,
-        ext: [V; 2],
-        padding: f32,
-        origin: V,
-        offset: [usize; 3],
-    ) -> [[usize; 3]; 2] {
         std::array::from_fn(|j| {
             std::array::from_fn(|i| {
-                let v = (ext[j][i] + if j == 0 { -padding } else { padding } - origin[i]) / self.h;
-                ((if j == 0 { v.floor() } else { v.ceil() } as isize) - offset[i] as isize)
+                let v =
+                    (ext[j][i] + if j == 0 { -padding } else { padding } - self.origin[i]) / self.h;
+                (if j == 0 { v.floor() } else { v.ceil() } as isize)
                     .clamp(0, self.dims[i] as isize - 1) as usize
             })
         })
@@ -290,37 +282,22 @@ impl Volume {
         self.seed_in_rows(triangle, id, None);
     }
     fn seed_in_rows(&mut self, triangle: &Triangle, id: u32, dirty: Option<&DirtyRows>) {
-        self.seed_tile(triangle, id, dirty, self.origin, [0; 3]);
-    }
-    // A contact tile can grow when its other join widens. Every shared voxel
-    // must still be seeded at exactly the same float32 world coordinate.
-    fn seed_tile(
-        &mut self,
-        triangle: &Triangle,
-        id: u32,
-        dirty: Option<&DirtyRows>,
-        origin: V,
-        offset: [usize; 3],
-    ) {
+        // (One with no area lies on its neighbours' edges, and they say all there is to say of it.)
+        if triangle.is_line() {
+            return;
+        }
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-        self.seed_simd(triangle, id, dirty, origin, offset);
+        self.seed_simd(triangle, id, dirty);
         #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
-        self.seed_scalar(triangle, id, dirty, origin, offset);
+        self.seed_scalar(triangle, id, dirty);
     }
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     // The triangle plane and its three oriented edges are affine in X.
     // Reuse the Y/Z terms along a row and measure four points together.
-    fn seed_simd(
-        &mut self,
-        triangle: &Triangle,
-        triangle_id: u32,
-        dirty: Option<&DirtyRows>,
-        origin: V,
-        offset: [usize; 3],
-    ) {
+    fn seed_simd(&mut self, triangle: &Triangle, triangle_id: u32, dirty: Option<&DirtyRows>) {
         use std::arch::wasm32::*;
         let ext = triangle.extent();
-        let [lo, hi] = self.tile_region(ext, 2. * self.h, origin, offset);
+        let [lo, hi] = self.region(ext, 2. * self.h);
         let splat = f32x4_splat;
         let mul = f32x4_mul;
         let sum = f32x4_add;
@@ -331,7 +308,7 @@ impl Volume {
         let infinity = splat(f32::MAX);
         let width = hi[0] - lo[0] + 1;
         if width < 4 {
-            return self.seed_scalar(triangle, triangle_id, dirty, origin, offset);
+            return self.seed_scalar(triangle, triangle_id, dirty);
         }
         struct Column {
             offset: usize,
@@ -359,9 +336,9 @@ impl Volume {
         terms.clear();
         for first in (lo[0]..=hi[0]).step_by(4) {
             let x = first.min(hi[0] - 3);
-            let gx = x + offset[0];
+            let gx = x;
             let px = sum(
-                splat(origin[0]),
+                splat(self.origin[0]),
                 mul(
                     splat(self.h),
                     f32x4(gx as f32, (gx + 1) as f32, (gx + 2) as f32, (gx + 3) as f32),
@@ -410,7 +387,7 @@ impl Volume {
                 0.,
             );
             for k in lo[a]..=hi[a] {
-                let val = origin[a] + (offset[a] + k) as f32 * self.h;
+                let val = self.origin[a] + k as f32 * self.h;
                 let delta = diff(splat(val), start);
                 terms.push(AxisTerms {
                     bound: (ext[0][a] - val).max(val - ext[1][a]).max(0.).powi(2),
@@ -499,16 +476,9 @@ impl Volume {
         SEED_TABLES.set((columns, terms));
     }
     // Initialize exact point-to-triangle distance in a two-voxel band.
-    fn seed_scalar(
-        &mut self,
-        t: &Triangle,
-        triangle_id: u32,
-        dirty: Option<&DirtyRows>,
-        origin: V,
-        offset: [usize; 3],
-    ) {
+    fn seed_scalar(&mut self, t: &Triangle, triangle_id: u32, dirty: Option<&DirtyRows>) {
         let ext = t.extent();
-        let [lo, hi] = self.tile_region(ext, 2. * self.h, origin, offset);
+        let [lo, hi] = self.region(ext, 2. * self.h);
         // Match seed_simd's operation order, including endpoint distances. Rounding
         // can otherwise select a different facet at a tie and change slit repair.
         struct AxisTerms {
@@ -524,7 +494,7 @@ impl Volume {
         let mut axes = Vec::with_capacity(widths.iter().sum());
         for a in 0..3 {
             for i in lo[a]..=hi[a] {
-                let value = origin[a] + (offset[a] + i) as f32 * self.h;
+                let value = self.origin[a] + i as f32 * self.h;
                 let d = t.p.map(|p| value - p[a]);
                 axes.push(AxisTerms {
                     bound: (ext[0][a] - value).max(value - ext[1][a]).max(0.).powi(2),
@@ -792,16 +762,7 @@ impl SeedCache {
         }
         self.crossings.clone()
     }
-    fn update(
-        &mut self,
-        vol: &mut Volume,
-        tris: &[Triangle],
-        rows: &[[f32; 10]],
-        include: impl Fn(usize) -> bool,
-    ) {
-        // Active contact owners keep their seeds on separate patches. An empty
-        // bound lets owners enter or leave that set between consecutive edits.
-        let omitted = [[usize::MAX; 3], [0; 3]];
+    fn update(&mut self, vol: &mut Volume, tris: &[Triangle], rows: &[[f32; 10]]) {
         if self.same_grid(vol, rows.len()) {
             // Every seed affected by a changed triangle lies in its old or new
             // padded bounds. Replay all contributors there in their original
@@ -811,24 +772,14 @@ impl SeedCache {
             let mut dirty_rows = DirtyRows::new(vol.dims);
             for (i, (old, new)) in self.samples.iter().zip(rows).enumerate() {
                 let old_bounds = self.bounds[i];
-                let keep = include(i);
-                if (old_bounds != omitted) == keep
-                    && (!keep || old.map(f32::to_bits) == new.map(f32::to_bits))
-                {
+                if old.map(f32::to_bits) == new.map(f32::to_bits) {
                     continue;
                 }
-                let new_bounds = if keep {
-                    vol.region(tris[i].extent(), 2. * vol.h)
-                } else {
-                    omitted
-                };
+                let new_bounds = vol.region(tris[i].extent(), 2. * vol.h);
                 self.bounds[i] = new_bounds;
                 // Invalidate both the vacated region and the new position.
-                for [lo, hi] in [old_bounds, new_bounds] {
-                    if lo[0] > hi[0] {
-                        continue;
-                    }
-                    dirty_rows.mark([lo, hi], ny);
+                for bounds in [old_bounds, new_bounds] {
+                    dirty_rows.mark(bounds, ny);
                 }
                 for axis in 0..3 {
                     dirty[0][axis] = dirty[0][axis]
@@ -867,12 +818,8 @@ impl SeedCache {
             vol.guide.resize(nodes, 0);
             self.bounds.clear();
             for (i, tri) in tris.iter().enumerate() {
-                if include(i) {
-                    self.bounds.push(vol.region(tri.extent(), 2. * vol.h));
-                    vol.seed(tri, i as u32 + 1);
-                } else {
-                    self.bounds.push(omitted);
-                }
+                self.bounds.push(vol.region(tri.extent(), 2. * vol.h));
+                vol.seed(tri, i as u32 + 1);
             }
         }
         self.seeds.origin = vol.origin;
@@ -924,7 +871,12 @@ struct ScanBins {
     facets: Vec<u32>,
     start: Vec<u32>,
     nx: usize,
+    // Beside each facet over a tile that very many stand over, as at a sharp fold of short cells:
+    // its bounds along x and y. Most of them can then be passed over without a look at the facet.
+    crowds: std::collections::HashMap<usize, Vec<[[f32; 2]; 2]>>,
 }
+/// How many facets over one tile are very many.
+const CROWD: usize = 256;
 impl ScanBins {
     fn new(vol: &Volume, tris: &[Triangle]) -> Self {
         let nx = vol.dims[0].div_ceil(2);
@@ -948,12 +900,32 @@ impl ScanBins {
                 next[tile] += 1;
             }
         }
+        let crowded = start.windows(2).enumerate().filter_map(|(tile, ends)| {
+            let over = &facets[ends[0] as usize..ends[1] as usize];
+            let bounds = |&id: &u32| tris[id as usize].extent().map(|[x, y, _]| [x, y]);
+            (over.len() >= CROWD).then(|| (tile, over.iter().map(bounds).collect()))
+        });
         Self {
+            crowds: crowded.collect(),
             facets,
             start,
             nx,
             rays: Default::default(),
         }
+    }
+    /// The facets that can stand over a place.
+    fn over(&self, tile: usize, [x, y, _]: V) -> impl Iterator<Item = &u32> {
+        let all = &self.facets[self.start[tile] as usize..self.start[tile + 1] as usize];
+        let crowd = (all.len() >= CROWD).then(|| &self.crowds[&tile][..]);
+        let within = move |k: usize| {
+            crowd.is_none_or(|bounds| {
+                let [lo, hi] = bounds[k];
+                (lo[0] <= x) & (x <= hi[0]) & (lo[1] <= y) & (y <= hi[1])
+            })
+        };
+        all.iter()
+            .enumerate()
+            .filter_map(move |(k, id)| within(k).then_some(id))
     }
     /// The facets that the vertical line through a place passes, each with
     /// its height and the step of the winding there.
@@ -965,12 +937,10 @@ impl ScanBins {
     ) -> impl Iterator<Item = (f32, i32)> + 'a {
         let [lo, _] = vol.region([at, at], 0.);
         let tile = (lo[1] / 2) * self.nx + lo[0] / 2;
-        self.facets[self.start[tile] as usize..self.start[tile + 1] as usize]
-            .iter()
-            .filter_map(move |&id| {
-                let t = &tris[id as usize];
-                Some((t.crossing(at[0], at[1])?, i32::from(t.winding_step())))
-            })
+        self.over(tile, at).filter_map(move |&id| {
+            let t = &tris[id as usize];
+            Some((t.crossing(at[0], at[1])?, i32::from(t.winding_step())))
+        })
     }
     /// The winding at a place no other is likely to stand straight above.
     fn winding_at(&self, vol: &Volume, tris: &[Triangle], at: V) -> i32 {
@@ -1509,8 +1479,8 @@ pub fn build(
     if !cache_seeds {
         EDIT_SEEDS.with_borrow_mut(|cache| *cache = SeedCache::default());
     }
-    // Crossings and contact bounds only need the grid coordinates. Wait
-    // until SeedCache::update to allocate storage. On a matching grid it
+    // Crossings only need the grid's coordinates. Wait until
+    // SeedCache::update to allocate storage. On a matching grid it
     // swaps in the previous seeds, avoiding a full grid of discarded fills.
     let mut vol = if cache_seeds {
         Volume {
@@ -1547,9 +1517,8 @@ pub fn build(
     let meet = !seams.is_empty() || most > 1;
     let mut bins = meet.then(|| ScanBins::new(&vol, &tris));
     if cache_seeds {
-        EDIT_SEEDS.with_borrow_mut(|cache| {
-            cache.update(&mut vol, &tris, samples.as_chunks::<10>().0, |_| true)
-        });
+        EDIT_SEEDS
+            .with_borrow_mut(|cache| cache.update(&mut vol, &tris, samples.as_chunks::<10>().0));
     } else {
         for (i, t) in tris.iter().enumerate() {
             vol.seed(t, i as u32 + 1);
@@ -1585,27 +1554,6 @@ pub fn build(
 #[cfg(test)]
 mod seed_tests {
     use super::*;
-
-    #[test]
-    fn contact_owners_leave_and_rejoin_the_global_seeds() {
-        // Coplanar triangles on different owners tie at every shared sample.
-        let mut rows = [[0., 0., 0., 0., 1., 0., 0., 0., 1., 0.]; 3];
-        rows[1][0] = 1.;
-        rows[2][0] = 2.;
-        let mut cache = SeedCache::default();
-        for (excluded, shift) in [(3, 0.), (0, 0.), (1, 0.), (1, 0.12), (2, 0.12), (3, 0.)] {
-            rows[1][3] = shift;
-            let tris: Vec<_> = rows.iter().map(Triangle::new).collect();
-            let mut reference = Volume::new([-0.2; 3], 0.1, [16; 3]);
-            let mut edited = Volume::new(reference.origin, reference.h, reference.dims);
-            for (i, t) in tris.iter().enumerate().filter(|(_, t)| t.owner != excluded) {
-                reference.seed(t, i as u32 + 1);
-            }
-            cache.update(&mut edited, &tris, &rows, |i| tris[i].owner != excluded);
-            assert_eq!(edited.guide, reference.guide);
-            assert_eq!(edited.dist, reference.dist);
-        }
-    }
 
     #[test]
     fn winding_reuses_exact_crossings_at_different_depths() {
@@ -2621,7 +2569,7 @@ mod seed_tests {
                 cold.mark_crossings(tri, &mut crossings, 1);
             }
             assert_eq!(cache.crossings(&cached, &tris, rows), crossings);
-            cache.update(&mut cached, &tris, rows, |_| true);
+            cache.update(&mut cached, &tris, rows);
             assert_eq!(cached.dist, cold.dist);
             assert_eq!(cached.guide, cold.guide);
         };

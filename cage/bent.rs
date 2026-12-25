@@ -8,7 +8,6 @@ use crate::GuideTriangle;
 
 // For the joins: a grid's own nodes are bent by bend() below.
 #[cfg_attr(test, derive(Debug))]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Bent {
     /// From the bent facet, more than nothing on the side it faces.
     pub distance: f32,
@@ -24,7 +23,6 @@ pub(crate) struct Bent {
 /// a point of the surface, bent by the normals that the facets round it lend its
 /// corners; where they lend none it has no sides, and its distance is the way
 /// there, never less than 0. So is one with next to no area (LINE).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn bent(p: V, triangle: &Triangle, guide: &GuideTriangle) -> Bent {
     let sheet = Sheet::new(triangle, guide);
     let at = sheet.at(p);
@@ -51,9 +49,19 @@ pub(crate) fn bent(p: V, triangle: &Triangle, guide: &GuideTriangle) -> Bent {
     }
 }
 
-/// A facet no taller than this part of its length is a line to bent(): how tall
-/// rounding alone can make one, some ten times over.
+/// A facet no taller than this part of its length is a line: how tall rounding
+/// alone can make one, some ten times over.
 const LINE: f32 = 1e-5;
+
+impl Triangle {
+    /// Whether it has no area, or so little that its inside and the way it faces are rounding's,
+    /// as where points of a cage are drawn into one. Nothing may be measured from its plane then:
+    /// every place would seem to lie on it.
+    pub(super) fn is_line(&self) -> bool {
+        let longest = self.edge.iter().map(|&e| sq(e)).fold(0., f32::max);
+        dot(sub(self.p[2], self.p[0]), self.inward[0]) <= LINE * longest
+    }
+}
 
 /// Four numbers that each step of a Sheet treats alike: one vector in the SIMD
 /// build, and the same sums one by one in the other, so both agree to the bit.
@@ -220,7 +228,6 @@ struct Sheet {
     rise: [Four; 3],
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 struct Place {
     /// From `p`'s nearest point on the flat facet to `p`.
     offset: Four,
@@ -247,11 +254,10 @@ impl Sheet {
         let along = opposite.map(|i| t.edge[i].map(|e| e * t.inv_len[i]));
         let long = opposite.map(|i| sq(t.edge[i]));
         let longest = long[0].max(long[1]).max(long[2]);
-        // No place is over a facet with no area, or with so little that its
-        // inside and the way it faces are rounding's: it is its longest edge,
-        // and all places are past that.
+        // No place is over a facet with no area: it is its longest edge, and
+        // all places are past that.
         let twice = dot(sub(t.p[2], t.p[0]), t.inward[0]);
-        let line = twice <= LINE * longest;
+        let line = t.is_line();
         let whole = if line { 0. } else { 1. / twice };
         let shares = opposite.map(|i| t.inward[i].map(|n| n * whole));
         let over_start = if line {
@@ -886,5 +892,36 @@ mod tests {
             kept > 1000 && changed > 1000,
             "{kept} kept, {changed} changed"
         );
+    }
+
+    // A place on a facet itself, to rounding: the scan may have counted that facet under it or not,
+    // and the facet may have it a hair over or a hair under. Whatever either says, it lies on the
+    // side of the surface the facet stands for (but for places that lie within a thirtieth of a
+    // step of that: there either will do). Seen failing on taking the facet's word there.
+    #[test]
+    fn a_place_on_a_facet_itself_lies_as_its_surface_does_whatever_the_scan_said() {
+        let rows = ring(0, 24, 12, 0.3, [0.; 3]);
+        let (tris, guides): (Vec<_>, Vec<_>) = facets(&rows).into_iter().unzip();
+        let (h, mut looked, mut wrong) = (0.05, [0; 2], 0);
+        for (k, (t, guide)) in tris.iter().zip(&guides).enumerate() {
+            for place in PLACES {
+                let p = over(t, place);
+                let own = bent(p, t, guide).distance;
+                if own.abs() < h / 30. {
+                    continue;
+                }
+                for said in [0, 1] {
+                    let mut vol = Volume::new(p.map(|v| v - h), h, [3; 3]);
+                    let mut winding = vec![0i16; 27];
+                    (vol.guide[13], vol.dist[13], winding[13]) = (k as u32 + 1, 0., said);
+                    bend(&mut vol, &mut winding, &tris, &guides, &mut None);
+                    let inside = winding[13] > 0;
+                    wrong += usize::from(inside != (own < 0.));
+                    looked[usize::from(inside)] += 1;
+                }
+            }
+        }
+        println!("{wrong} wrong of {looked:?} places out and in");
+        assert!(wrong == 0 && looked.iter().all(|&n| n > 500));
     }
 }
