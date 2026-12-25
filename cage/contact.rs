@@ -37,7 +37,15 @@ impl Sheet {
         Self { p, n, bounds }
     }
     fn section(&self, other: &Self, axis: usize) -> Option<[D; 2]> {
-        let heights = self.p.map(|p| dot(difference(p, other.p[0]), other.n));
+        // (A corner that both have lies in either's plane, whatever the rounding makes of it: else
+        // two parts whose sampled edges fall on one line lose stretches of their crossing.)
+        let heights = self.p.map(|p| {
+            if other.p.contains(&p) {
+                0.
+            } else {
+                dot(difference(p, other.p[0]), other.n)
+            }
+        });
         if heights.iter().all(|&d| d > 0.) || heights.iter().all(|&d| d < 0.) || heights == [0.; 3]
         {
             return None;
@@ -481,6 +489,44 @@ mod tests {
             assert!(!expected.is_empty());
             assert_eq!(signature(cache.update(&rows)), expected);
         }
+    }
+    // Two sheets through each other along an edge that both have, as where two bars set out on round
+    // numbers have a line of their samples in one place: whichever triangle of the one and of the
+    // other is asked, they cross along the whole of that edge. Seen failing on 371 of 800 pairs
+    // where the height of an end of it over the other's plane is worked out as any other corner's:
+    // it comes out a rounding off, and the crossing is lost.
+    #[test]
+    fn sheets_cross_along_the_whole_of_an_edge_that_both_have() {
+        let mut state = 7u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as f32 / (1u32 << 23) as f32 - 1.
+        };
+        let mut lost = 0;
+        for _ in 0..200 {
+            let [p, q, one, other]: [[f32; 3]; 4] =
+                std::array::from_fn(|_| std::array::from_fn(|_| next()));
+            // The two triangles of a sheet at the edge, on either side of it.
+            let sheet = |way: [f32; 3], turn: usize| {
+                [1., -1.].map(|side| {
+                    let third = std::array::from_fn(|i| 0.5 * (p[i] + q[i]) + side * way[i]);
+                    let mut corners = [p, q, third];
+                    corners.rotate_left(turn);
+                    let row: Vec<f32> = [0.].into_iter().chain(corners.concat()).collect();
+                    super::Sheet::new(&row.try_into().unwrap())
+                })
+            };
+            let turn = (next().abs() * 3.) as usize % 3;
+            for a in sheet(one, turn) {
+                for b in sheet(other, (turn + 1) % 3) {
+                    let whole = a
+                        .crossing(&b)
+                        .is_some_and(|seam| seam.ends == [p, q] || seam.ends == [q, p]);
+                    lost += usize::from(!whole);
+                }
+            }
+        }
+        assert_eq!(lost, 0, "of 800 pairs");
     }
     /// The same surface in triangles half as long: each in four.
     fn finer(tris: Vec<SurfaceTriangle>) -> Vec<SurfaceTriangle> {
