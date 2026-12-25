@@ -157,6 +157,9 @@ pub(super) struct Sheet {
     /// Which of the triangles have parts that do not belong.
     torn: Vec<bool>,
     along: Vec<V>,
+    /// How much further each corner lies from the curve over the other side than over this one:
+    /// nothing where the one sheet runs on into the other.
+    apart: Vec<V>,
     /// The boxes of the triangles, of each eight of them, and of each eight of those.
     boxes: [Vec<Eight>; 3],
     seen_only: bool,
@@ -169,6 +172,7 @@ pub(super) struct Stand {
     /// Whether the place lies behind the sheet, by more than its bend.
     behind: f32,
     along: f32,
+    apart: f32,
     pub(super) tri: u32,
     pub(super) hint: u32,
 }
@@ -310,21 +314,24 @@ impl Sheet {
             let (own, other) = (far(own), far(other));
             own < other || own == other && first
         });
-        let along = ids.iter().map(|&t| along(own, t)).collect();
-        Self::new(skin, ids, along, false)
+        let along = |far| ids.iter().map(|&t| along(far, t)).collect::<Vec<V>>();
+        let (own, other) = (along(own), along(other));
+        let apart = own.iter().zip(&other).map(|(&own, &other)| sub(other, own));
+        let apart = apart.collect();
+        Self::new(skin, ids, own, apart, false)
     }
     /// All of the surface that is seen: air outside it, clay inside.
     fn seen(skin: &Skin) -> Self {
         let ids: Vec<u32> = (0..skin.tris.len() as u32)
             .filter(|&t| skin.has(t as usize, |level| level == 0).0)
             .collect();
-        let along = vec![[0.; 3]; ids.len()];
-        Self::new(skin, ids, along, true)
+        let none = vec![[0.; 3]; ids.len()];
+        Self::new(skin, ids, none.clone(), none, true)
     }
     fn wanted(&self, level: i32) -> bool {
         level == 0 || !self.seen_only && (level > 0 || level == UNTOLD)
     }
-    fn new(skin: &Skin, ids: Vec<u32>, along: Vec<V>, seen_only: bool) -> Self {
+    fn new(skin: &Skin, ids: Vec<u32>, along: Vec<V>, apart: Vec<V>, seen_only: bool) -> Self {
         let all: Vec<_> = ids
             .iter()
             .map(|&t| skin.tris[t as usize].extent())
@@ -336,6 +343,7 @@ impl Sheet {
             torn: Vec::new(),
             ids,
             along,
+            apart,
             boxes: [each, blocks, groups],
             seen_only,
         };
@@ -409,6 +417,7 @@ impl Sheet {
             normal,
             behind: ease(-sure * distance / (0.4 * skin.h) - 0.75),
             along: dot(weights, self.along[index as usize]),
+            apart: dot(weights, self.apart[index as usize]),
             tri,
             hint: index,
         })
@@ -486,10 +495,12 @@ struct Touch {
 fn run(width: f32, h: f32) -> f32 {
     RUN * width + 2. * h
 }
-/// How much of a fillet of this width is left so far along both its sheets.
+/// How much of a fillet of this width is left so far along both its sheets. It fades out at the
+/// end of their run, and as softly towards the line where the one sheet runs on into the other, as
+/// round the end of a fold: the two are one skin there, with no hollow between them.
 fn left(width: f32, [a, b]: &[Stand; 2], h: f32) -> f32 {
     let over = (FADE * width).max(f32::MIN_POSITIVE);
-    let [a, b] = [a, b].map(|s| ease((run(width, h) - s.along) / over));
+    let [a, b] = [a, b].map(|s| ease((run(width, h) - s.along) / over) * ease(s.apart / over));
     a * b
 }
 
@@ -688,38 +699,24 @@ impl Curve {
             .iter()
             .map(|&(i, _)| creases[i as usize].middle())
             .collect();
-        // The two sheets, run out as far as `most`; and how far along them each crossing is from
-        // where the one goes on in the other, if it does.
+        // The two sheets, run out as far as `most`.
         let mut walked = |most: f32| {
             let reached = [0, 1].map(|s| Sheet::walk(skin, &feet[s], most, &mut far[s]));
             let sheets =
                 [0, 1].map(|s| Sheet::side(skin, &reached[s], most, &far[s], &far[1 - s], s == 0));
-            let apart: Vec<f32> = middles
-                .iter()
-                .zip(feet[0].iter().zip(&feet[1]))
-                .map(|(&at, (first, second))| {
-                    let along = |far: &[f32], t: u32| {
-                        let (tri, guide) = (&skin.tris[t as usize], &skin.guides[t as usize]);
-                        let corners = guide.corners.map(|c| far[c as usize].min(2. * most));
-                        dot(foot(at, tri, guide).0, corners)
-                    };
-                    along(&far[0], second.0).min(along(&far[1], first.0))
-                })
-                .collect();
             for (far, reached) in far.iter_mut().zip(&reached) {
                 for &corner in reached {
                     far[corner as usize] = f32::MAX;
                 }
             }
-            (sheets, apart)
+            sheets
         };
-        let (sheets, apart) = walked(run(blend, h));
+        let sheets = walked(run(blend, h));
         if sheets.iter().any(|s| s.ids.is_empty()) {
             return None;
         }
         // How wide a fillet each crossing allows. It grows from nothing with the overlap of the
-        // two parts; it closes where the two sheets come together along the surface, for there
-        // they are one sheet; and it closes towards a sharp lip.
+        // two parts, and it closes towards a sharp lip.
         // (One of the crossings in each cell of the grid is measured; those beside it take theirs
         // from it.)
         let mut measured = HashSet::new();
@@ -749,8 +746,7 @@ impl Curve {
                 })
             })
             .collect();
-        for ((w, &at), &apart) in allowed.iter_mut().zip(&middles).zip(&apart) {
-            *w = w.min(0.5 * apart);
+        for (w, &at) in allowed.iter_mut().zip(&middles) {
             for &ends in lips {
                 *w = w.min(0.7 * from_segment(at, ends).0);
             }
@@ -758,7 +754,7 @@ impl Curve {
         if blend == widest && allowed.iter().all(|&w| w < 0.02 * h) {
             return None;
         }
-        let further = (blend < widest).then(|| walked(run(widest, h)).0);
+        let further = (blend < widest).then(|| walked(run(widest, h)));
         let ends: Vec<_> = pieces
             .iter()
             .map(|&(i, _)| creases[i as usize].ends)

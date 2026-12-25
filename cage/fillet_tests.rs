@@ -443,6 +443,57 @@ fn a_fillet_bends_evenly_and_ends_without_a_mark() {
     }
 }
 
+/// A bar bent by `turn` degrees about z, its middle line round a circle of a sixth of its half
+/// width: on the inner side it folds through itself. Its cells stand a little aslant.
+fn elbow(turn: f64) -> Form {
+    let mut form = Form::default().bar([0.; 3], 0, 1.8, 12, |_| 0.6);
+    let (round, most) = (0.1, 0.5 * turn.to_radians());
+    for p in &mut form.points {
+        let [x, y, z] = *p;
+        let x = x + 0.3 * z;
+        let angle = (x / round).clamp(-most, most);
+        let on = x - angle * round;
+        let (sin, cos) = angle.sin_cos();
+        let line = [round * sin + on * cos, round * (1. - cos) + on * sin];
+        *p = [line[0] - y * sin, line[1] + y * cos, z];
+    }
+    form
+}
+
+// A bar bent more tightly than it is thick: the crease of its fold comes to an end on the bar's
+// sides, where the hollow's two sheets run on into each other and are one skin. Going round the
+// bar from the inner side of the bend, the fillet is there to near that end (0.67 of a step and
+// more), and past it nothing is left of it. Seen failing on a fillet closed along the crease only,
+// by half the way round the fold's end (up to 0.27 is left, a ragged trail along the line where
+// the skin is shared out between the two sheets), on one that nothing closes (up to 1.1), on one
+// that fades out over a sixth of that way (it ends in an edge of a whole step), and on one that
+// fades out over four times as much (bare well before the end).
+#[test]
+fn a_fillet_ends_where_a_fold_does() {
+    for (turn, there, end) in [(100., 48, 72), (80., 42, 60)] {
+        let form = elbow(turn);
+        let (plain, joined) = (form.surface(0.), form.surface(0.24));
+        let h = plain.grid().spacing;
+        // The most it adds in a strip of a few steps to either side of the bend's middle.
+        let added = |degrees: i32| {
+            let (sin, cos) = (degrees as f32).to_radians().sin_cos();
+            let ways = (-6..=6).map(|aside| norm([h * aside as f32 / 0.8, cos, sin]));
+            let far = |s: &CageSurface, way| reach(s, add([0., 0.1, 0.], way, -0.19), way) / h;
+            ways.map(|way| far(&joined, way) - far(&plain, way))
+                .fold(0., f32::max)
+        };
+        let least = (0..=there).step_by(6).map(added).fold(FAR, f32::min);
+        let past = (end + 6..=150).step_by(6).map(added).fold(0., f32::max);
+        let last = added(end);
+        println!("bent by {turn}: {least:.2} and more, at the end {last:.2}, past it {past:.3}");
+        assert!(least > 0.5, "bent by {turn}: {least:.2} of a step");
+        assert!(
+            last < 0.15 && past < 0.02,
+            "bent by {turn}: {last:.2}, {past:.3}"
+        );
+    }
+}
+
 // A thin bar right through a thick one, joined ever wider: the clay goes on growing to the widest
 // that can be asked for. Not so round a wire, which takes a fillet of a few times its own breadth.
 // Seen failing on an overlap measured by the depth of the clay that lies in both parts (no more
