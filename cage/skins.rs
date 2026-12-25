@@ -405,7 +405,9 @@ fn halves(
 const CROSSED: i32 = i32::MIN;
 
 /// Which triangles have a node of the air straight before them that is nearest to them: nothing
-/// lies between the two, so unless they are turned inside out they are seen.
+/// lies between the two, so unless they are turned inside out they are seen. (Only within two
+/// steps: so far each triangle writes itself into the grid about it, and further off the nearest
+/// that a node knows of need not be the nearest there is.)
 fn open(vol: &Volume, tris: &[Triangle]) -> Vec<bool> {
     let mut open = vec![false; tris.len()];
     let [nx, ny, nz] = vol.dims;
@@ -419,7 +421,8 @@ fn open(vol: &Volume, tris: &[Triangle]) -> Vec<bool> {
                 if vol.dist[row + x] >= 0. && !open[t] {
                     let (p, tri) = (vol.world(x, y, z), &tris[t]);
                     let before = |k: usize| dot(sub(p, tri.p[k]), tri.inward[k]) > 0.;
-                    open[t] = dot(sub(p, tri.p[0]), tri.n) > 0. && (0..3).all(before);
+                    let height = dot(sub(p, tri.p[0]), tri.n);
+                    open[t] = height > 0. && height < 1.99 * vol.h && (0..3).all(before);
                 }
             }
         }

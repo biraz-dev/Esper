@@ -409,6 +409,59 @@ fn level_and_touching_faces_are_known_for_seen_or_buried() {
     );
 }
 
+// Two slabs through each other a few degrees apart: where one lies over .15 of a step under the
+// other's face it is known to be buried, and where it stands as much clear of it, seen. (Of 752,000
+// places buried, in 400 such pairs, 189 are told seen, nearly all less deep than that: a triangle
+// with one corner to be seen may count as seen all over. Of 1.2 million seen, none is told buried.)
+// Seen failing on: a triangle taken for open to the air by the word of any node before it that has
+// it for its nearest. (The grid knows a node's nearest only within the two steps that each triangle
+// writes itself into; further off, a facet of the slab below could stand in for the one above it,
+// and the face was left with dents the shape of those facets.)
+#[test]
+fn a_slab_close_under_the_face_of_another_is_known_to_be_buried() {
+    let (mut count, mut wrong) = ([0usize; 2], [0usize; 2]);
+    let mut first = None;
+    for seed in 1..=16u32 {
+        let by = |k: u32| f64::from(seed.wrapping_mul(0x9e37_79b9).rotate_left(5 * k) & 255) / 255.;
+        let lower = Block {
+            ways: turned([0.03 + 0.06 * by(0), 0.05 * by(1), by(2)]),
+            ..Block::new([0.1 * by(3), 0.1, 0.05 * by(4)], [0.8, 0.5, 0.15])
+        };
+        let ways = turned([1.5 * by(5), 1.5 * by(6), 3. * by(7)]);
+        let slabs = [Block::new([0.; 3], [0.9, 0.6, 0.15]), lower].map(|b| b.laid(&ways, 1.));
+        let own = skins(&slabs, 6);
+        let rows = rows(&own);
+        let tris: Vec<Triangle> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
+        let vol = plain(&tris);
+        let guides = GuideTriangle::from_samples(&rows);
+        let seams = crate::contact::find(&rows, None);
+        let mut bins = ScanBins::new(&vol, &tris);
+        let skins = Skins::new(&vol, &tris, &guides, &seams, |_| 0.24, &mut bins);
+        let skin = Skin::new(&tris, &guides, &skins, vol.h);
+        for (t, (tri, b)) in own.iter().enumerate() {
+            for [u, v] in [[1, 1], [1, 4], [4, 1], [2, 2], [1, 2], [2, 1]] {
+                let [u, v] = [u, v].map(|k: i32| f64::from(k) / 6.);
+                let [p, q, r] = tri.points;
+                let place = plus(plus(p.map(|k| k * (1. - u - v)), q, u), r, v);
+                let deep = -slabs[1 - b].far(place) / f64::from(vol.h);
+                if deep.abs() < 0.15 {
+                    continue;
+                }
+                let told = skin.level(t, tris[t].at([1. - u - v, u, v].map(|v| v as f32)));
+                let buried = usize::from(deep > 0.);
+                count[buried] += 1;
+                if told != buried as i32 {
+                    wrong[buried] += 1;
+                    first.get_or_insert_with(|| format!("{seed}: t{t}, {deep:.2} deep, {told}"));
+                }
+            }
+        }
+    }
+    println!("seen and buried {count:?}, told wrongly {wrong:?}, first {first:?}");
+    assert!(count.iter().all(|&n| n > 5_000), "{count:?}");
+    assert_eq!(wrong, [0; 2], "{first:?}");
+}
+
 // Boxes meet squarely, so a crossing of two faces is a hollow of theirs, where the join lays its
 // fillet, where the quarter outside both is air and the other three are clay: with two of clay it
 // runs along a level edge, with four under the clay, with one along an edge of the form. Seen
