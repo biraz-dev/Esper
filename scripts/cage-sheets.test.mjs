@@ -116,15 +116,19 @@ async function clay(objects) {
   return volumeOf(triangles);
 }
 
+// It was a 2 mm ball in the first place, against the Cage by itself. For so small a shape the export takes a finer step
+// than the Cage's own wherever that fits its memory, and since the engine leaves out the false beads of clay along the spike
+// (it is turned inside out: the winding there is nothing or less) the Cage's box is smaller, and it does: the same Cage
+// read at half the step holds 27 mm³ more. For a ball this wide the step is the Cage's own, and the two scenes hold the
+// same clay to a tenth of a mm³. Seen failing on the pass before it left out such sheets (292 mm³ more on the spike), on
+// the two wrong cures named above (255 and 286 mm³ more), and on the engine that still had the beads, which the ball
+// blends with (36 mm³ more).
 test('a ball blended near a spike thinner than the grid adds no clay to the Cage', async () => {
   clearCageGrids(); setCageGridMaker(builder);
-  // A 2 mm ball with a 4 mm Blend, 8 mm off the Cage's surface, where the engine's grid has the spike's
-  // sheet; the ball alone holds 33.5 mm³. The same ball where there is no sheet adds -0.7 mm³, and -1.0
-  // beside the Cage's own surface converted (measured).
-  const at = [16.6, 9.5, -8.9], radius = 2, blend = 4;
-  const alone = await clay([cageOf(SPIKE, blend)]);
-  const added = await clay([cageOf(SPIKE, blend), ball(at, radius, blend)]) - alone - 4 / 3 * Math.PI * radius ** 3;
-  assert.ok(Math.abs(added) < 5, `the ball added ${added.toFixed(1)} mm³ to the Cage's ${alone.toFixed(0)}`);
+  // A 16 mm ball with a 4 mm Blend, over 7 mm off the Cage's body: where the engine's grid has the spike's sheet, and clear of it.
+  const radius = 8, blend = 4, held = at => clay([cageOf(SPIKE, blend), ball(at, radius, blend)]);
+  const beside = await held([16, 18.5, -19]), clear = await held([-26, 24, -22]);
+  assert.ok(Math.abs(beside - clear) < 2, `the ball on the spike makes ${(beside - clear).toFixed(1)} mm³ more than clear of it, of ${clear.toFixed(0)}`);
 });
 
 test('a Cage in a Shell group with a skin buried in it keeps the clay of its own surface converted', async () => {

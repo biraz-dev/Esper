@@ -278,24 +278,17 @@ for(const tag of ['kernel','kernel-portable']){
   assert.ok(original.field.equals(reversed.field), 'owner relabeling preserves the three-tip field');
   assert.ok(original.mesh.equals(reversed.mesh), 'owner relabeling preserves Fine positions, normals, and triangles');
   const deep=ring(-.45,0,0);
-  prepare(w,deep,0);
-  const hard=Array.from({length:85},(_,i)=>roof(w,(i-42)*.01));
-  prepare(w,deep,.24);
+  // The plain form (Junction blend 0) follows the authored roof as the blended
+  // one does. The skins that lie buried under it used to draw it in, by up to
+  // .012 at 21 of these 85 places; this fails on hidden skins healed only where
+  // there is a blend.
   const source = Subdivision.samples(deep);
-  let accurateHard = 0;
-  let buriedHard = 0;
-  for (let i = 0; i < hard.length; i++) {
-    const y = (i - 42) * .01;
-    const authored = authoredRoof(source, Math.sqrt(1.55**2 - y*y), y);
-    const soft = roof(w, y);
-    assert.ok(Math.abs(soft - authored) < .001, 'blended outer roof follows the authored tangent skins at y=' + y);
-    if (Math.abs(hard[i] - authored) < .001) {
-      accurateHard++;
-      assert.ok(soft - hard[i] < .003, 'tangent skins grow an unnecessary cuff at y=' + y);
-    } else if (authored - hard[i] > .003) {
-      buriedHard++;
+  for (const [blend, form] of [[0, 'plain'], [.24, 'blended']]) {
+    prepare(w, deep, blend);
+    for (let i = 0; i < 85; i++) {
+      const y = (i - 42) * .01, authored = authoredRoof(source, Math.sqrt(1.55**2 - y*y), y);
+      assert.ok(Math.abs(roof(w, y) - authored) < .001, form + ' outer roof follows the authored tangent skins at y=' + y);
     }
   }
-  assert.ok(accurateHard >= 40 && buriedHard >= 4, 'roof probes cover clear and buried sections of the caps');
 }
 console.log('Oblique subvoxel slits stay open and tangent overlaps fuse without a raised cuff on both kernels.');
