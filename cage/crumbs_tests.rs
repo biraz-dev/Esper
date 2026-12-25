@@ -1,6 +1,7 @@
 //! Loose crumbs and shut pockets in the grid as the crate hands it on, after all its passes.
-use super::super::skins::tests::{surface, turned, Block, D};
-use crate::CageSurface;
+use super::super::skins::tests::{plain, rows, skins, surface, turned, Block, D};
+use super::super::{Refinement, Triangle};
+use crate::{CageSurface, GuideTriangle};
 
 /// How many pieces the clay is in, and how many the air: nodes of one kind that touch along the
 /// grid's lines.
@@ -51,6 +52,51 @@ fn slanted(seed: u32) -> [Block; 2] {
     [Block::new([0.; 3], [1., 1., 0.3]), block].map(|b| b.laid(&ways, 1.))
 }
 
+/// Three thin crisp boxes through each other at any angle, the second turned inside out.
+fn thin(seed: u32) -> Vec<Block> {
+    let mut state = seed.wrapping_mul(0x9e37_79b9) | 1;
+    let mut next = |lo: f64, hi: f64| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        lo + (hi - lo) * f64::from(state >> 8 & 0xffff) / 65_535.
+    };
+    (0..3)
+        .map(|i| {
+            let half = [next(0.3, 0.8), next(0.1, 0.5), next(0.015, 0.12)];
+            let block = Block::new([0.; 3], half);
+            let ways = turned([next(0., 1.5), next(0., 1.5), next(0., 1.5)]);
+            let by = [next(-0.3, 0.3), next(-0.3, 0.3), next(-0.2, 0.2)];
+            let block = if i == 1 { block.inside_out() } else { block };
+            block.laid(&ways, 1.).moved(by)
+        })
+        .collect()
+}
+
+/// Whether the grid of some boxes has more pieces of clay, or of air, than the boxes themselves:
+/// the boxes' own and the grid's. (Where two meet at a sharp angle, or end thinner than a step,
+/// what the boxes themselves hold falls into pieces from node to node.)
+fn shattered(blocks: &[Block], blend: f32) -> Option<[[usize; 2]; 2]> {
+    let form = CageSurface::from_boundary_auto(&surface(blocks), blend).unwrap();
+    let grid = form.grid();
+    let joined: Vec<_> = grid.distances.iter().map(|&d| d < 0.).collect();
+    let joined = pieces(grid.dimensions, &joined);
+    if joined == [1, 1] {
+        return None;
+    }
+    let [nx, ny, _] = grid.dimensions;
+    let own = |i: usize| {
+        let at = [i % nx, i / nx % ny, i / (nx * ny)];
+        let p = std::array::from_fn(|k| {
+            f64::from(grid.origin[k]) + f64::from(grid.spacing) * at[k] as f64
+        });
+        blocks.iter().map(|block| block.at(p)).sum::<i32>() > 0
+    };
+    let own: Vec<_> = (0..grid.distances.len()).map(own).collect();
+    let own = pieces(grid.dimensions, &own);
+    (joined[0] > own[0] || joined[1] > own[1]).then_some([own, joined])
+}
+
 // An edge of the block kept crisp under the slab's face used to cut the clay between them into
 // pockets, up to thirteen in one form. Seen failing on that: every edge kept crisp, buried or not.
 // (An edge of which one side alone is seen lies along the crossing itself. Taking those too passes
@@ -58,39 +104,57 @@ fn slanted(seed: u32) -> [Block; 2] {
 // at two Junction blends each none has a pocket of its own; here are those that were cut the most.
 #[test]
 fn an_edge_buried_under_a_face_cuts_no_pocket_out_of_it() {
-    let mut found = Vec::new();
-    for (seed, blend) in [
+    let cut = [
         (10, 0.),
         (19, 0.24),
         (46, 0.),
         (50, 0.24),
         (54, 0.),
         (55, 0.),
-    ] {
-        let blocks = slanted(seed);
-        let form = CageSurface::from_boundary_auto(&surface(&blocks), blend).unwrap();
-        let grid = form.grid();
-        let joined: Vec<_> = grid.distances.iter().map(|&d| d < 0.).collect();
-        let joined = pieces(grid.dimensions, &joined);
-        if joined == [1, 1] {
-            continue;
-        }
-        let [nx, ny, _] = grid.dimensions;
-        let far = |i: usize| {
-            let at = [i % nx, i / nx % ny, i / (nx * ny)];
-            let p = std::array::from_fn(|k| {
-                f64::from(grid.origin[k]) + f64::from(grid.spacing) * at[k] as f64
-            });
-            blocks[0].far(p).min(blocks[1].far(p))
-        };
-        // (Where the two meet at a sharp angle, the end of the air between them can fall into
-        // pieces by itself, from node to node.)
-        let own: Vec<_> = (0..grid.distances.len()).map(|i| far(i) < 0.).collect();
-        let own = pieces(grid.dimensions, &own);
-        if joined[0] > own[0] || joined[1] > own[1] {
-            found.push((seed, blend, own, joined));
+    ];
+    let found = cut.map(|(seed, blend)| shattered(&slanted(seed), blend));
+    println!("pieces of clay and of air by the boxes and in the grid: {found:?}");
+    assert_eq!(found, [None; 6]);
+}
+
+// Where a part is turned inside out its edges stand in the air, and kept crisp they strewed bits
+// of clay about: up to 87 in one form. Seen failing on that. Of 310 such forms at two Junction
+// blends each, 19 and 15 have a piece too many (with every edge kept crisp 303 and 303); here are
+// six of the worst.
+#[test]
+fn an_edge_that_stands_in_the_air_strews_no_clay_about() {
+    let found = [1, 11, 15, 16, 21, 52].map(|seed| shattered(&thin(seed), 0.));
+    println!("pieces of clay and of air by the boxes and in the grid: {found:?}");
+    assert_eq!(found, [None; 6]);
+}
+
+// A node goes by the edge nearest to it that fits what it holds, and where that one is not seen it
+// stays as it is. Left to the next edge, two or three steps off, it could change sides: of 180
+// forms pulled about, 7 had more loose bits of clay than the engine gave them before it knew what
+// is hidden, and now one has. Here is a fin two and a half steps thick, its top hidden. Seen
+// failing on: the next edge that is seen taken instead, and every edge kept crisp.
+#[test]
+fn a_node_beside_a_hidden_edge_stays_as_it_is() {
+    let fin = [Block::new([0.; 3], [0.8, 0.5, 0.05])];
+    let rows = rows(&skins(&fin, 6));
+    let tris: Vec<_> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
+    let mut vol = plain(&tris);
+    let held = vol.dist.clone();
+    let guides = GuideTriangle::from_samples(&rows);
+    let seen = |t: usize, _| tris[t].n[2] < 0.5;
+    crate::crease::reconstruct(&mut vol, &guides, &rows, &Refinement::default(), seen);
+    // The nodes about the long edges, each way beside the hidden one and beside the other.
+    let mut changed = [[0; 2]; 2];
+    let [nx, ny, _] = vol.dims;
+    for (i, (now, held)) in vol.dist.iter().zip(&held).enumerate() {
+        let [x, y, z] = vol.world(i % nx, i / nx % ny, i / (nx * ny));
+        let off = [0.05, -0.05].map(|edge| (y.abs() - 0.5).hypot(z - edge) / vol.h);
+        let beside = usize::from(off[1] < off[0]);
+        if x.abs() < 0.6 && off[beside] < 1. {
+            changed[beside][usize::from(now != held)] += 1;
         }
     }
-    println!("seed, blend, pieces of clay and of air by the boxes and in the grid: {found:?}");
-    assert_eq!(found.len(), 0);
+    println!("nodes held and changed, by the hidden edge and by the other: {changed:?}");
+    assert!(changed[0][0] > 100 && changed[1][1] > 100, "{changed:?}");
+    assert_eq!(changed[0][1], 0);
 }

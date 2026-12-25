@@ -217,9 +217,15 @@ impl Edge {
                     if w <= 0. {
                         continue;
                     }
+                    let best = updates.entry(i).or_insert((f32::MAX, 0.));
+                    if radius2 >= best.0 {
+                        continue;
+                    }
+                    *best = (radius2, v.dist[i]);
                     // Only where both its sides are seen is the edge one of the
                     // form's own: under another part's clay it would be cut out
-                    // of that.
+                    // of that. The node then stays as it is: the next edge, two
+                    // or three steps off, has no better right to it.
                     let foot = add(self.a, axis, t);
                     if !self.facets.iter().all(|&facet| seen(facet, foot)) {
                         continue;
@@ -231,11 +237,7 @@ impl Edge {
                     // recovering the guide location does not sharpen its crest.
                     let lift = 0.14 * flat * (1. - smoothstep((separation - 1.) / 2.));
                     let fitted = a.max(b) + rounded - recenter - lift;
-                    let distance = (prior + w * (fitted - prior)) * self.sign * v.h;
-                    let best = updates.entry(i).or_insert((f32::MAX, 0.));
-                    if radius2 < best.0 {
-                        *best = (radius2, distance);
-                    }
+                    best.1 = (prior + w * (fitted - prior)) * self.sign * v.h;
                 }
             }
         }

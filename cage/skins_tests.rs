@@ -44,8 +44,16 @@ impl Block {
             clay: 1,
         }
     }
-    fn inside_out(self) -> Self {
+    pub(crate) fn inside_out(self) -> Self {
         Self { clay: -1, ..self }
+    }
+    /// What it counts for at a place.
+    pub(crate) fn at(&self, p: D) -> i32 {
+        if self.far(p) < 0. {
+            self.clay
+        } else {
+            0
+        }
     }
     /// The same box after the whole scene is turned about its middle and made larger.
     pub(crate) fn laid(&self, ways: &[D; 3], size: f64) -> Self {
@@ -116,7 +124,7 @@ impl Block {
     }
 }
 /// A triangle of a box's skin.
-struct Facet {
+pub(crate) struct Facet {
     points: [D; 3],
     cell: u32,
     out: D,
@@ -231,7 +239,7 @@ fn at_random(seed: u32) -> Vec<Block> {
 }
 
 /// The plain grid of a skin, as build() makes it before anything is hidden or joined.
-fn plain(tris: &[Triangle]) -> Volume {
+pub(crate) fn plain(tris: &[Triangle]) -> Volume {
     let ext = crate::volume::bounds(tris.iter().copied());
     let h = (0..3).map(|a| ext[1][a] - ext[0][a]).fold(0., f32::max) / 40.;
     let dims = std::array::from_fn(|a| ((ext[1][a] - ext[0][a]) / h) as usize + 10);
@@ -251,14 +259,14 @@ fn plain(tris: &[Triangle]) -> Volume {
 }
 
 /// The skins of all the boxes, two cells to each: every triangle with its box.
-fn skins(blocks: &[Block], n: usize) -> Vec<(Facet, usize)> {
+pub(crate) fn skins(blocks: &[Block], n: usize) -> Vec<(Facet, usize)> {
     let skin = |(b, block): (usize, &Block)| {
         let own = block.skin(n, 2, 2 * b as u32);
         own.into_iter().map(move |t| (t, b))
     };
     blocks.iter().enumerate().flat_map(skin).collect()
 }
-fn rows(skins: &[(Facet, usize)]) -> Vec<f32> {
+pub(crate) fn rows(skins: &[(Facet, usize)]) -> Vec<f32> {
     let row = |(t, _): &(Facet, usize)| {
         let points = t.points.map(|p| p.map(|v| v as f32));
         std::iter::once(t.cell as f32).chain(points.into_iter().flatten())
