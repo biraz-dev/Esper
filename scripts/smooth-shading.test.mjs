@@ -11,7 +11,7 @@ import { figure, meshFigure } from './figure-fixture.mjs';
 // as a facet. The shader's rule is written twice, in GLSL and here in
 // TypeScript (shadedSlope), from the same numbers: these tests are of the
 // second, the browser's spec of the first.
-const { shadedSlope, shadingTexture, SHADE_READS, volumeShadeGLSL } = await load('volume-shading');
+const { shadedGradientGLSL, shadedSlope, shadingTexture, SHADE_READS, volumeShadeGLSL } = await load('volume-shading');
 
 /** A near texture of `counts` nodes whose node (i, j, k) holds value(i, j, k), over a band of 1: one channel, or two (Crisp edges). */
 function texture(counts, value, second) {
@@ -58,10 +58,10 @@ test('on a flat field the slope is exact; on a curved one it is the cubic throug
 test('where another shape decides the surface, or beside a crease Crisp edges keeps, the rule stands aside for the crease rule', () => {
   const ball = texture([14, 14, 14], (i, j, k) => (Math.hypot(i - 6.4, j - 6.6, k - 6.5) - 3.2) / 4), q = [6.4 + 3.2, 6.6, 6.5];
   const own = filtered(ball, ...q);
-  assert.ok(shadedSlope(ball, q, own));
+  assert.equal(shadedSlope(ball, q, own).share, 1);
   // The form's value there is not the mesh's own: a cutter's face, a blend with another shape, a shell's inner skin.
-  assert.equal(shadedSlope(ball, q, own + .01), null); assert.equal(shadedSlope(ball, q, -own - .2), null);
-  assert.ok(shadedSlope(ball, q, own + .0005), 'within a thousandth of a texel: the same value, however it was rounded');
+  assert.equal(shadedSlope(ball, q, own + .06), null); assert.equal(shadedSlope(ball, q, -own - .2), null);
+  assert.equal(shadedSlope(ball, q, own + .0005).share, 1, 'within a thousandth of a texel: the same value, however it was rounded');
   // Crisp edges: two values a texel, the second the first itself except beside a crease, where the two are joined
   // (the larger of the first and the second less one, here). At such a point the crease rule is today's.
   const first = (i, j, k) => (j - 6.3) / 4, other = (i, j, k) => (i - 6.3) / 4;
@@ -75,6 +75,32 @@ test('where another shape decides the surface, or beside a crease Crisp edges ke
   // the same face here, by the join, though the second value alone is another face's.
   const reaching = shadedSlope(crisp, [9.2, 9.5, 7], joined(9.2, 9.5, 7));
   assert.ok(reaching); close(reaching.slope[0], 0, 1e-6); close(reaching.slope[1], .25, 1e-6);
+});
+
+// Where a blend begins the form's value leaves the mesh's own little by little, and the light went from the rule to the
+// crease rule at a thousandth of a texel, all at once: a line along the blend's edge, up to 13 shades of 255 from one
+// pixel to the next (in the test browser, 24 scenes with a ball or a block blended in; since, no more than the crease
+// rule alone shows). (Seen failing on that; with the rule's light taken whole wherever it has a share; and with its
+// slope left unset where it has none, which a graphics card may take for anything.)
+test('where a blend with another shape begins, the light passes from the rule to the crease rule by degrees', () => {
+  // Along the edge of a blend: how far the form's value lies off the mesh's own, in texels, and the rule's share there.
+  const ball = texture([14, 14, 14], (i, j, k) => (Math.hypot(i - 6.4, j - 6.6, k - 6.5) - 3.2) / 4), q = [6.4 + 3.2, 6.6, 6.5], own = filtered(ball, ...q);
+  for (const nearest of [false, true]) for (const side of [1, -1]) {
+    const shares = Array.from({ length: 61 }, (_, i) => shadedSlope(ball, q, own + side * i / 1000, nearest)?.share ?? 0);
+    assert.equal(shares[0], 1); assert.equal(shares[1], 1); assert.ok(shares[50] < 1e-9 && shares[60] === 0);
+    close(shares[25], .5, .05, 'half and half half way');
+    for (let i = 1; i < shares.length; i++) assert.ok(shares[i] <= shares[i - 1] && shares[i - 1] - shares[i] < .04, `an even step from ${i - 1} to ${i} thousandths: ${shares[i - 1]}, ${shares[i]}`);
+    // Its slope is the mesh's own whatever its share.
+    assert.deepEqual(shadedSlope(ball, q, own + .03, nearest).slope, shadedSlope(ball, q, own, nearest).slope);
+  }
+  // The shader's: the same share, no slope but its own, and the two lights joined by it, the crease rule asked in one place.
+  for (const nearest of [false, true]) {
+    const code = volumeShadeGLSL(0, false, nearest);
+    assert.match(code, /\{\s+slope = vec3\(0\.0\);[\s\S]+float off = abs\(volumeRange0\.x \* at - own\) \/ near\.w;\s+if \(off > 0\.05\) return 0\.0;/);
+    assert.match(code, /return 1\.0 - smoothstep\(0\.001, 0\.05, off\);\s+\}$/);
+    const whole = shadedGradientGLSL(nearest ? 8 : 1, 0, 3);
+    assert.match(whole, /if \(took > 0\.9999\) return lit;\s+\}\s+return mix\(surfaceGradient\(p, fine, h, value\.x\), lit, took\);\s+#else\s+return surfaceGradient\(p, fine, h, value\.x\);\s+#endif/);
+  }
 });
 
 test('the shader reads the near texture as the rule does: once at the point, six times half a texel away, eight a texel away, and nothing else', () => {

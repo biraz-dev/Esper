@@ -854,8 +854,8 @@ test('a group with no Smooth shading is drawn by the shader it always had; one w
   'nothing else in the shader differs: the ray finds the surface by the same lookups, with the same reads in its loop');
   // (Where it stands aside, the crease rule as it was; and it is asked for the mesh that owns the point, under no mirror and no bend,
   // and not while draft Analysis or Matrix colours the form by its normal.)
-  assert.match(rule, /#ifndef WARPED\s+int i = int\(value\.y \+ 0\.5\);\s+if \(analysis == 0 && mirrorCount == 0 && head\[i\]\.x > 5\.5 && sizes\[i\]\.y > 0\.5\) \{/);
-  assert.match(rule, /#endif\s+return surfaceGradient\(p, fine, h, value\.x\);/);
+  assert.match(rule, /#ifndef WARPED\s+int i = int\(value\.y \+ 0\.5\);\s+float took = 0\.0;\s+vec3 lit = vec3\(0\.0\);\s+if \(analysis == 0 && mirrorCount == 0 && head\[i\]\.x > 5\.5 && sizes\[i\]\.y > 0\.5\) \{/);
+  assert.match(rule, /return mix\(surfaceGradient\(p, fine, h, value\.x\), lit, took\);\s+#else\s+return surfaceGradient\(p, fine, h, value\.x\);\s+#endif/);
   // With Crisp edges too: the rule's readings join the two values, as the lookup does.
   const both = group(true, true);
   assert.equal(smoothSlots(both), 2); assert.equal(crispSlots(both.volumes), 2); assert.equal(programKey(both), '0 1.0.6s0 1.1.6s1ch 1.2.0S ');

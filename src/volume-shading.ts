@@ -47,11 +47,18 @@ import type { GridTexture } from './volume-kernel';
 // It stands aside (the crease rule shades as before) where the form's value
 // at the point is not the mesh's own, that is where another shape decides
 // the surface: a cutter's face, a blend, a shell's inner skin. A cut's rim
-// is then as crisp as the cut. And beside a crease that Crisp edges keeps
-// (the point's two values differ): a kept crease is shaded as it was.
+// is then as crisp as the cut. Where a blend begins, the form's value leaves
+// the mesh's own little by little, and there the one light passes over to
+// the other by degrees, or a line would show along the blend's edge, up to
+// thirteen shades of 255 from one pixel to the next (at a cut's rim the
+// value leaves it at once, within a pixel). And beside a crease that Crisp
+// edges keeps (the point's two values differ): a kept crease is shaded as
+// it was.
 
-/** The form's value at the point is the mesh's own within this share of a texel. */
+/** The form's value at the point is the mesh's own within this share of a texel, and the rule alone shades it. */
 export const SHADE_OWN = 0.001;
+/** Off it by more than this share the crease rule alone does; between the two, both by degrees. */
+export const SHADE_OTHER = 0.05;
 /** A point lies beside a kept crease where its two values (Crisp edges) differ by more than this, in bands. */
 export const SHADE_MARKED = 0.001;
 /** Filtered reads of the near texture for a shaded pixel, and a Cage's. */
@@ -61,9 +68,9 @@ const float = (value: number) => Number.isInteger(value) ? `${value}.0` : String
 
 /** The shader's rule for texture slot `slot` (`crisp`: its near texture
  * holds two values a texel, joined as volumeDistances joins them; `nearest`:
- * by the six nearest readings alone, a Cage's): 0 where it stands aside,
- * else 1 and the slope of the mesh's distance in its own space, at `q`
- * there, where the form's value in its units is `own`. */
+ * by the six nearest readings alone, a Cage's): its share of the light, 0
+ * where it stands aside, and the slope of the mesh's distance in its own
+ * space, at `q` there, where the form's value in its units is `own`. */
 export const volumeShadeGLSL = (slot: number, crisp: boolean, nearest = false) => /* glsl */ `
   // Smooth shading (volume-shading.ts): slot ${slot}'s near texture at a texture coordinate, in bands.
   float volumeNearAt${slot}(vec3 c) {${crisp ? `
@@ -72,13 +79,15 @@ export const volumeShadeGLSL = (slot: number, crisp: boolean, nearest = false) =
     return textureLod(volumeNear${slot}, c, 0.0).r;`}
   }
   float volumeShade${slot}(vec3 q, float own, out vec3 slope) {
+    slope = vec3(0.0);
     vec4 near = volumeNearFrame${slot};
     vec3 texel = 1.0 / volumeNearCounts${slot}.xyz, c = ((q - near.xyz) / near.w + 0.5) * texel;${crisp ? `
     vec2 both = textureLod(volumeNear${slot}, c, 0.0).rg;
     if (abs(both.x - both.y) > ${float(SHADE_MARKED)}) return 0.0;
     float at = both.x;` : `
     float at = volumeNearAt${slot}(c);`}
-    if (abs(volumeRange${slot}.x * at - own) > ${float(SHADE_OWN)} * near.w) return 0.0;
+    float off = abs(volumeRange${slot}.x * at - own) / near.w;
+    if (off > ${float(SHADE_OTHER)}) return 0.0;
     vec3 low = vec3(0.0), high = vec3(0.0);
     for (int a = 0; a < 3; a++) {
       vec3 e = (a == 0 ? vec3(0.5, 0.0, 0.0) : a == 1 ? vec3(0.0, 0.5, 0.0) : vec3(0.0, 0.0, 0.5)) * texel;
@@ -91,7 +100,7 @@ export const volumeShadeGLSL = (slot: number, crisp: boolean, nearest = false) =
       wide += e * volumeNearAt${slot}(c + e * texel);
     }
     slope = (1.5 * (high - low) - 0.0625 * wide) * volumeRange${slot}.x / near.w;`}
-    return 1.0;
+    return 1.0 - smoothstep(${float(SHADE_OWN)}, ${float(SHADE_OTHER)}, off);
   }`;
 
 /** The gradient a surface is shaded by where some slots are shaded smooth
@@ -99,24 +108,31 @@ export const volumeShadeGLSL = (slot: number, crisp: boolean, nearest = false) =
  * nearest readings alone, a Cage's; `crisp`, those read with Crisp edges):
  * the rule's where the point's owner is a converted mesh with the tick or a
  * Cage (its second size, sdf-raymarch.ts previewGroup) and the rule takes
- * it, else the crease rule's. Not under a mirror or a bend, whose folds the
- * rule's slope would have to follow back: the crease rule there. Nor while
- * draft Analysis or Matrix colours the form: they judge by the normal they
- * always had. */
+ * it, else the crease rule's, and both by the rule's share between. Not
+ * under a mirror or a bend, whose folds the rule's slope would have to
+ * follow back: the crease rule there. Nor while draft Analysis or Matrix
+ * colours the form: they judge by the normal they always had. (The crease
+ * rule is asked in one place: each more would be one more copy of the field
+ * in the shader.) */
 export function shadedGradientGLSL(slots: number, crisp: number, count: number): string {
   const cages = slots >> count, lit = Array.from({ length: count }, (_, slot) => slot).filter(slot => (slots | cages) >> slot & 1);
   return `${lit.map(slot => volumeShadeGLSL(slot, (crisp >> slot & 1) === 1, (cages >> slot & 1) === 1)).join('')}
   vec3 shadedGradient(vec3 p, float fine, float h, vec2 value) {
 #ifndef WARPED
     int i = int(value.y + 0.5);
+    float took = 0.0;
+    vec3 lit = vec3(0.0);
     if (analysis == 0 && mirrorCount == 0 && head[i].x > 5.5 && sizes[i].y > 0.5) {
-      float stretch, took = 0.0;
+      float stretch;
       vec3 slope = vec3(0.0), q = shapePoint(i, p, stretch);
 ${lit.map(slot => `      if (abs(sizes[i].x - ${slot}.0) < 0.5) took = volumeShade${slot}(q, value.x / head[i].w, slope);\n`).join('')}      // (Its own space's slope, in the world's: by its inverse's rows, and its scale.)
-      if (took > 0.5) return (inverseRows[3 * i].xyz * slope.x + inverseRows[3 * i + 1].xyz * slope.y + inverseRows[3 * i + 2].xyz * slope.z) * head[i].w;
+      lit = (inverseRows[3 * i].xyz * slope.x + inverseRows[3 * i + 1].xyz * slope.y + inverseRows[3 * i + 2].xyz * slope.z) * head[i].w;
+      if (took > 0.9999) return lit;
     }
-#endif
+    return mix(surfaceGradient(p, fine, h, value.x), lit, took);
+#else
     return surfaceGradient(p, fine, h, value.x);
+#endif
   }`;
 }
 
@@ -130,9 +146,9 @@ export function shadingTexture(near: GridTexture): ShadingTexture {
 
 /** The shader's rule (volumeShadeGLSL), step for step, for tests and
  * measures: the slope of the mesh's distance at `q` in its own space, where
- * the form's value is `own`, and the filtered reads it took (`nearest`: a
- * Cage's); null where it stands aside. */
-export function shadedSlope(near: ShadingTexture, q: readonly number[], own: number, nearest = false): { slope: [number, number, number]; reads: number } | null {
+ * the form's value is `own`, its share of the light there, and the filtered
+ * reads it took (`nearest`: a Cage's); null where it stands aside. */
+export function shadedSlope(near: ShadingTexture, q: readonly number[], own: number, nearest = false): { slope: [number, number, number]; share: number; reads: number } | null {
   const [nx, ny, nz] = near.counts, { values, channels } = near;
   // The GPU's filter at a point in nodes, clamped to the texture's edge: one channel's.
   const filtered = (x: number, y: number, z: number, channel: number) => {
@@ -150,20 +166,21 @@ export function shadedSlope(near: ShadingTexture, q: readonly number[], own: num
   };
   const c = [0, 1, 2].map(axis => (q[axis] - near.origin[axis]) / near.spacing);
   if (channels === 2 && Math.abs(filtered(c[0], c[1], c[2], 0) - filtered(c[0], c[1], c[2], 1)) > SHADE_MARKED) return null;
-  const at = filtered(c[0], c[1], c[2], 0);
-  if (Math.abs(near.band * at - own) > SHADE_OWN * near.spacing) return null;
+  const off = Math.abs(near.band * filtered(c[0], c[1], c[2], 0) - own) / near.spacing;
+  if (off > SHADE_OTHER) return null;
+  const t = Math.max(0, (off - SHADE_OWN) / (SHADE_OTHER - SHADE_OWN)), share = 1 - t * t * (3 - 2 * t);
   const low = [0, 0, 0], high = [0, 0, 0];
   for (let a = 0; a < 3; a++) {
     const e = [0, 0, 0]; e[a] = .5;
     low[a] = read(c[0] - e[0], c[1] - e[1], c[2] - e[2]); high[a] = read(c[0] + e[0], c[1] + e[1], c[2] + e[2]);
   }
   const scale = near.band / near.spacing;
-  if (nearest) return { slope: [(high[0] - low[0]) * scale, (high[1] - low[1]) * scale, (high[2] - low[2]) * scale], reads: SHADE_READS_NEAREST };
+  if (nearest) return { slope: [(high[0] - low[0]) * scale, (high[1] - low[1]) * scale, (high[2] - low[2]) * scale], share, reads: SHADE_READS_NEAREST };
   const wide = [0, 0, 0];
   for (let k = 0; k < 8; k++) {
     const e = [k < 4 ? -1 : 1, k === 2 || k === 3 || k > 5 ? 1 : -1, k % 2 ? 1 : -1], value = read(c[0] + e[0], c[1] + e[1], c[2] + e[2]);
     for (let axis = 0; axis < 3; axis++) wide[axis] += e[axis] * value;
   }
   const slope = [0, 1, 2].map(axis => (1.5 * (high[axis] - low[axis]) - .0625 * wide[axis]) * scale);
-  return { slope: [slope[0], slope[1], slope[2]], reads: SHADE_READS };
+  return { slope: [slope[0], slope[1], slope[2]], share, reads: SHADE_READS };
 }
