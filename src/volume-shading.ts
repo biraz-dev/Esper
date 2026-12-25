@@ -112,7 +112,8 @@ export const volumeShadeGLSL = (slot: number, crisp: boolean, nearest = false) =
  * Cage (its second size, sdf-raymarch.ts previewGroup) and the rule takes
  * it, else the crease rule's, and both by the rule's share between. Not
  * under a mirror or a bend, whose folds the rule's slope would have to
- * follow back: the crease rule there. Nor while draft Analysis or Matrix
+ * follow back: the crease rule there (a bent group's shader holds none of
+ * this: sdf-raymarch.ts chosenMaterial). Nor while draft Analysis or Matrix
  * colours the form: they judge by the normal they always had. (The crease
  * rule is asked in one place: each more would be one more copy of the field
  * in the shader.) */
@@ -120,7 +121,6 @@ export function shadedGradientGLSL(slots: number, crisp: number, count: number):
   const cages = slots >> count, lit = Array.from({ length: count }, (_, slot) => slot).filter(slot => (slots | cages) >> slot & 1);
   return `${lit.map(slot => volumeShadeGLSL(slot, (crisp >> slot & 1) === 1, (cages >> slot & 1) === 1)).join('')}
   vec3 shadedGradient(vec3 p, float fine, float h, vec2 value) {
-#ifndef WARPED
     int i = int(value.y + 0.5);
     float took = 0.0;
     vec3 lit = vec3(0.0);
@@ -132,9 +132,6 @@ ${lit.map(slot => `      if (abs(sizes[i].x - ${slot}.0) < 0.5) took = volumeSha
       if (took > 0.9999) return lit;
     }
     return mix(surfaceGradient(p, fine, h, value.x), lit, took);
-#else
-    return surfaceGradient(p, fine, h, value.x);
-#endif
   }`;
 }
 

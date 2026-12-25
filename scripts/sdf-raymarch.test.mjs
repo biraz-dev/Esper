@@ -768,10 +768,11 @@ test('a converted mesh without textures yet, or a group with too many, is left t
 async function withoutLight(shader, ticked = 0, crisp = 0) {
   const { shadedGradientGLSL } = await load('volume-shading'), slots = 2 ** PREVIEW_VOLUMES - 1, rules = shadedGradientGLSL(ticked | (slots & ~ticked) << PREVIEW_VOLUMES, crisp, PREVIEW_VOLUMES);
   assert.equal(shader.split(rules).length, 2, 'it holds those rules, once');
-  // (The two places a surface's normal is taken, the picture and a render's normals, ask them.)
-  const places = [['vec3 gradient = shadedGradient(point, fineStep, h, value);', 'vec3 gradient = surfaceGradient(point, fineStep, h, value.x);'],
-    ['normalize(shadedGradient(point, fineStep, h, field(point)))', 'normalize(surfaceGradient(point, fineStep, h, value.x))']];
-  return places.reduce((text, [asks, asked]) => { assert.equal(text.split(asks).length, 2, asks); return text.replace(asks, asked); }, shader.replace(rules, ''));
+  // (They are asked for in one place, before the picture and a render's normals part: each had the crease rule's for itself.)
+  const asked = /\n    \/\/ \(Asked for once[^\n]*\n[^\n]*\n    vec2 there = value;\n    if \(pickPass > 0\.5\) there = field\(point\);\n    vec3 gradient = shadedGradient\(point, fineStep, h, there\);\n/;
+  const places = [[asked, '\n'], ['vec4(normalize(gradient), thickness)', 'vec4(normalize(surfaceGradient(point, fineStep, h, value.x)), thickness)'],
+    ['\n    vec3 shaded = shade(point, gradient, value.y);', '\n    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);\n    vec3 shaded = shade(point, gradient, value.y);']];
+  return places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, shader.replace(rules, ''));
 }
 
 // Crisp edges (a converted object's tick): its near texture holds two values a
@@ -859,15 +860,15 @@ test('a group with no Smooth shading is drawn by the shader it always had; one w
   preview.show([smooth], 1e-3);
   const shaded = box.material.fragmentShader;
   assert.notEqual(box.material, before); assert.equal(box.material.userData.smooth, 2 + 8 * 5, 'its own rule, and a Cage\'s in the two other slots'); assert.equal('crisp' in box.material.userData, false);
-  // The rule for that slot alone (its group's own program holds no other), and the two places a surface's normal is taken ask it.
+  // The rule for that slot alone (its group's own program holds no other), and one place asks for it, for the picture and a render's normals.
   const rule = shadedGradientGLSL(2, 0, 3);
   assert.match(rule, /float volumeShade1\(/); assert.equal(/volumeShade[02]\(|volumeNear[02]\b/.test(rule), false);
   assert.ok(shaded.includes(volumeShadeGLSL(1, false)));
   assert.equal(await withoutLight(shaded, 2), text, 'nothing else in the shader differs: the ray finds the surface by the same lookups, with the same reads in its loop');
-  // (Where it stands aside, the crease rule as it was; and it is asked for the mesh that owns the point, under no mirror and no bend,
-  // and not while draft Analysis or Matrix colours the form by its normal.)
-  assert.match(rule, /#ifndef WARPED\s+int i = int\(value\.y \+ 0\.5\);\s+float took = 0\.0;\s+vec3 lit = vec3\(0\.0\);\s+if \(analysis == 0 && mirrorCount == 0 && head\[i\]\.x > 5\.5 && sizes\[i\]\.y > 0\.5\) \{/);
-  assert.match(rule, /return mix\(surfaceGradient\(p, fine, h, value\.x\), lit, took\);\s+#else\s+return surfaceGradient\(p, fine, h, value\.x\);\s+#endif/);
+  // (Where it stands aside, the crease rule as it was; and it is asked for the mesh that owns the point, under no mirror, and not
+  // while draft Analysis or Matrix colours the form by its normal. A bent group's shader never holds it: cage-lighting.test.mjs.)
+  assert.match(rule, /vec2 value\) \{\s+int i = int\(value\.y \+ 0\.5\);\s+float took = 0\.0;\s+vec3 lit = vec3\(0\.0\);\s+if \(analysis == 0 && mirrorCount == 0 && head\[i\]\.x > 5\.5 && sizes\[i\]\.y > 0\.5\) \{/);
+  assert.match(rule, /return mix\(surfaceGradient\(p, fine, h, value\.x\), lit, took\);\s+\}$/);
   // With Crisp edges too: the rule's readings join the two values, as the lookup does.
   const both = group(true, true);
   assert.equal(smoothSlots(both), 2); assert.equal(crispSlots(both.volumes), 2); assert.equal(programKey(both), '0 1.0.6s0 1.1.6s1ch 1.2.0S ');

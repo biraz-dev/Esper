@@ -42,7 +42,7 @@ const converted = ticked => {
 const textures = { near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8), farOrigin: new THREE.Vector3(), farSpacing: .1,
   farCounts: new THREE.Vector3(4, 4, 4), band: .2, threshold: .15, cap: 1, stride: 1 };
 /** One shape's group as the display takes it, a new one each time as each frame makes it. */
-const drawn = (mesh, objects = [mesh]) => { const [source] = sdfPreviewShapes(objects, new Set([mesh]), undefined, () => ({ ...textures })); return previewGroup(source, previewProgram(wasm, source)); };
+const drawn = (mesh, objects = [mesh], held = textures) => { const [source] = sdfPreviewShapes(objects, new Set([mesh]), undefined, () => ({ ...held })); return previewGroup(source, previewProgram(wasm, source)); };
 const holds = (slots, material) => material.fragmentShader.includes(shadedGradientGLSL(slots, 0, PREVIEW_VOLUMES)), CAGE = 1 << PREVIEW_VOLUMES, MESH = 1;
 /** What an interpreter holds: a Cage's rule in every slot but those of `ticked` converted meshes, which have their own. */
 const every = (ticked = 0) => ticked | (CAGE - 1 & ~ticked) << PREVIEW_VOLUMES;
@@ -145,7 +145,8 @@ test('the shader reads the near texture as that rule does: once at the point and
 
 // (These seen failing on the wrong versions: no rule in the interpreter, or none in the larger one; one with the rule made
 // for the first Cage, in place of the one that drew the scene; the rule left out of the Cage's own program, or out of a
-// ticked mesh's stand-in; the shadow's interpreter with the rule in it, made either way.)
+// ticked mesh's stand-in; the shadow's interpreter with the rule in it, made either way; the rule asked for once in the
+// picture and once more for a render's normals.)
 test('the first Cage waits for no other interpreter: the one that drew the scene lights it by the rule, and casts its shadow, until its own program is ready with the rule', async () => {
   const { renderer, preview, show, shadow } = display({});
   try {
@@ -154,6 +155,7 @@ test('the first Cage waits for no other interpreter: the one that drew the scene
     assert.equal(show(cage), interpreter, 'the same one draws the Cage: nothing to compile before the frame');
     assert.ok(holds(every(), interpreter), 'and lights it by the rule, whichever slot it has: no tiles until its own program is ready, nor at its group\'s next one');
     assert.doesNotMatch(itsShadow.fragmentShader, /volumeShade/);
+    assert.equal(interpreter.fragmentShader.match(/shadedGradient\(/g).length, 2, 'the rule\'s definition, and one place that asks for it: a second one is one more copy of it, and of the field, for everyone\'s first wait');
     assert.equal(shadow().fragmentShader, itsShadow.fragmentShader, 'the same code casts its shadow, so the same program');
     assert.ok(renderer.compiled.length > 0 && renderer.compiled.every(material => material.defines.ESPER_SDF_COMPILED !== undefined), 'all that is compiled, behind the frames, is groups\' own programs');
     // Its own program ready, and its shadow's not yet: that same code still casts it.
@@ -167,9 +169,11 @@ test('the first Cage waits for no other interpreter: the one that drew the scene
   } finally { preview.dispose(); }
 });
 
-// (A bent group's shader is at the edge of what software WebGL compiles: no line more. The last seen failing with a
-// Cage's rule in the slots that a ticked mesh leaves.)
-test('in a group a Field bends, a Cage is lit as before, by the shader it always had, and a ticked mesh brings its own rule alone', () => {
+// (A bent group's shader is at the edge of what software WebGL compiles: no line more. The light's rule stands aside
+// under a bend, so that a tick there changes nothing, and is not worth a wait: it brought the rule along unused, and
+// with it a shader to compile, seconds of it. Seen failing so, and with a Cage's rule in every bent interpreter that is
+// not the plain one.)
+test('in a group a Field bends, a Cage and a ticked mesh are lit as before, by the shader it always had', () => {
   // (A lattice about it, one of its points moved.)
   const [group, lattice] = [0, 1].map(() => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial())), offsets = Array(81).fill(0), bent = newCageMesh(cageForm('curl'), white, 'white');
   offsets[13 * 3 + 1] = .2; group.userData = { kind: 'null', parentId: null }; lattice.userData = { kind: 'lattice', parentId: group.uuid, lattice: { targets: null, offsets } };
@@ -184,7 +188,12 @@ test('in a group a Field bends, a Cage is lit as before, by the shader it always
       assert.equal(material.userData.smooth, undefined); assert.doesNotMatch(material.fragmentShader, /volumeShade/);
       const mesh = converted(true); mesh.userData.parentId = group.uuid;
       const ticked = show(drawn(mesh, [group, mesh, lattice]));
-      assert.notEqual(ticked.defines.WARPED, undefined); assert.ok(holds(MESH, ticked)); assert.equal(ticked.userData.smooth, MESH);
+      assert.notEqual(ticked.defines.WARPED, undefined); assert.equal(ticked.userData.smooth, undefined); assert.doesNotMatch(ticked.fragmentShader, /volumeShade/);
+      const plain = converted(false); plain.userData.parentId = group.uuid;
+      assert.equal(show(drawn(plain, [group, plain, lattice])).fragmentShader, ticked.fragmentShader, 'the tick compiles nothing there');
+      // (With Crisp edges, or a texture widened for a wide blend, the interpreter is one of its own: neither does that hold it.)
+      const crisp = show(drawn(mesh, [group, mesh, lattice], { ...textures, crisp: true }));
+      assert.equal(crisp.userData.crisp, 1); assert.notEqual(crisp.defines.WARPED, undefined); assert.doesNotMatch(crisp.fragmentShader, /volumeShade/);
     }
   } finally { preview.dispose(); }
 });

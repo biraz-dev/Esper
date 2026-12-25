@@ -137,7 +137,7 @@ test('the Shell wall the hint names holds where a Cage\'s own branches meet too,
     const { hint, wall } = await hinted(cageAt(record, level, name));
     if (!(wall > 0)) { failed.push(`${name}: ${hint}`); continue; }
     const held = await shelled(level, wall, record);
-    if (!(held.cavities >= 1 && held.least >= .9 * wall)) failed.push(`${name} at ${level} (${hint}): ${held.said}`);
+    if (!(held.cavities === 1 && held.least >= .9 * wall)) failed.push(`${name} at ${level} (${hint}): ${held.said}`);
   }
   assert.deepEqual(failed, []);
 });

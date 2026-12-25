@@ -2388,7 +2388,12 @@ ${run}
       gl_FragDepth = 0.5 * clip.z / clip.w + 0.5;
       return;
     }
-    float fineStep = max(0.5 * pixel * (isOrthographic ? 1.0 : t), 1e-5), h = max(fineStep, normalStep);
+    float fineStep = max(0.5 * pixel * (isOrthographic ? 1.0 : t), 1e-5), h = max(fineStep, normalStep);${smooth ? `
+    // (Asked for once, for the picture and for a render's normals: with a copy in each branch, and in the second one
+    // more of the field, the shader took an eighth longer to compile.)
+    vec2 there = value;
+    if (pickPass > 0.5) there = field(point);
+    vec3 gradient = shadedGradient(point, fineStep, h, there);` : ''}
     if (pickPass > 0.5) {
       if (!hit) discard;
       // (3: the normal, and how far the ray runs inside the solid before it
@@ -2410,13 +2415,13 @@ ${run}
         thickness = min(s, exit) - t;
       }
 #endif
-      gl_FragColor = pickPass < 1.5 ? vec4(point, 1.0 + value.y + 32.0 * pickIndex) : vec4(normalize(${smooth ? 'shadedGradient(point, fineStep, h, field(point))' : 'surfaceGradient(point, fineStep, h, value.x)'}), thickness);
+      gl_FragColor = pickPass < 1.5 ? vec4(point, 1.0 + value.y + 32.0 * pickIndex) : vec4(normalize(${smooth ? 'gradient' : 'surfaceGradient(point, fineStep, h, value.x)'}), thickness);
       vec4 clip = projectionMatrix * view;
       gl_FragDepth = 0.5 * clip.z / clip.w + 0.5;
       return;
     }
-    vec3 gradient = ${smooth ? 'shadedGradient(point, fineStep, h, value)' : 'surfaceGradient(point, fineStep, h, value.x)'};
-    vec3 shaded = shade(point, gradient, value.y);
+${smooth ? '' : `    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);
+`}    vec3 shaded = shade(point, gradient, value.y);
     if (aoStrength > 0.0 && analysis == 0) shaded *= mix(1.0, pow(1.0 - occlusionAt(point, normalize(gradient), aoRadius), aoPower), aoStrength);
     gl_FragColor = ring.a > 0.0 ? vec4(ring.rgb, coverage) : vec4(shaded, coverage);
     #include <tonemapping_fragment>
@@ -2577,9 +2582,9 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
    * not: the one that drew the scene before the first Cage lights it so at once, with nothing more to compile, and no
    * Cage goes back to flat tiles for the moment that its group's next program takes. No other shape's light asks for it.) */
   function chosenMaterial(mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>, group: PreviewGroup, warped: boolean) {
-    // (A bent group's shader has no use for a Cage's rule, and is kept no longer than it was: software WebGL can lose the page its graphics context over one grown longer.)
-    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = warped ? meshesLit(smoothSlots(group)) : smoothSlots(group), wide = widenedSlots(group), apart = holdsSlicedPieces(group);
-    const lit = meshesLit(smooth), held = warped ? lit : lit | cagesLit(lit);
+    // (Under a bend that light stands aside, a ticked mesh's too: a bent group's shader holds nothing of it. It is the longest there is, and software WebGL can lose the page its graphics context over one grown longer.)
+    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = warped ? 0 : smoothSlots(group), wide = widenedSlots(group), apart = holdsSlicedPieces(group);
+    const lit = meshesLit(smooth), held = warped ? 0 : lit | cagesLit(lit);
     const interpreter = () => crisp || lit || wide || apart ? variant[`crisp ${crisp}${lit ? ` smooth ${lit}` : ''}${wide ? ` wide ${wide}` : ''}${warped ? ' bent' : ''}${large ? ' large' : ''}${apart ? ' apart' : ''}`] ??= material(warped, undefined, large, crisp, held, wide, apart)
       : large ? warped ? variant.largeWarped ??= material(true, undefined, true) : variant.large ??= material(false, undefined, true, 0, held)
       : warped ? variant.warped ??= material(true) : variant.plain;
