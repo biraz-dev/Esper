@@ -469,11 +469,13 @@ fn the_clay_grows_with_the_width_asked_for_to_its_end() {
 
 // A post through a bar, near its flank, and one through a thin plate: each crosses above and
 // below, and the upper crossing is given a width of its own, none at all or less or more than the
-// rest. The clay above follows it, and that below stays as it was. Seen failing on the widest of
-// the curves' widths at every node (2.4 times the clay below, and with no width above .29 of the
-// clay left there), on a say that falls off more slowly with the way (1.25), on a curve that has
-// its say only as far as its own fillet runs (1.12), and on an overlap measured along sheets that
-// are held for the widest fillet of all (.80).
+// rest. The clay above follows it, and that below stays as it was; and about another post the grid
+// is the same to the bit. Seen failing on the widest of the curves' widths at every node (2.4
+// times the clay below), on every sheet held for the widest width on the form (1.046 below, and
+// the other post's air changed), on a say that only grows less with the way and never ends (1.062
+// below), on the nearest curve's alone (a seam of .036 of a step), on a curve that has its say
+// only as far as its own fillet runs (with no width above, .28 of the clay left there), and on one
+// that has it also on the other face of the plate (.953 below).
 #[test]
 fn a_width_of_its_own_stays_with_its_crossing() {
     let bar =
@@ -505,10 +507,55 @@ fn a_width_of_its_own_stays_with_its_crossing() {
                 "{name}, {width}: {above:.3} above"
             );
             assert!(
-                (below - 1.).abs() < 0.05,
+                (below - 1.).abs() < 0.03,
                 "{name}, {width}: {below:.3} below"
             );
         }
+    }
+    // Halfway round the bar's side, close by the post, the one width passes over into the other
+    // without a seam.
+    let own = bar.with_own(0.24, 0.5, |at| at[2] > 0.);
+    let turn = 0.5 * own.grid().spacing / 0.36;
+    let seam = [0.27, 0.3, 0.33, 0.36, 0.4].map(|x| {
+        let heights: Vec<f32> = (-60..=60)
+            .map(|i| (turn * i as f32).sin_cos())
+            .map(|(z, y)| reach(&own, [x, 0., 0.], [0., y, z]))
+            .collect();
+        let far = heights.windows(9).map(|run| stray(run, turn * run[4]));
+        far.fold(0., f32::max) / own.grid().spacing
+    });
+    let seam = seam.into_iter().fold(0., f32::max);
+    println!("halfway {seam:.3} of a step off a smooth curve");
+    assert!(
+        seam < 0.02,
+        "a seam: {seam:.3} of a step off a smooth curve"
+    );
+    // Two posts through one bar: about the one the grid stays the same to the bit, out in the
+    // air too, whatever the other is given.
+    let posts = [-0.75, 0.75].into_iter().fold(
+        Form::default().bar([0.; 3], 0, 1.6, 5, |_| 0.36),
+        |form, x| form.bar([x, 0.1, 0.], 2, 1.1, 3, |_| 0.23),
+    );
+    let usual = posts.surface(0.24);
+    let usual = usual.grid();
+    for width in [0., 0.5] {
+        let own = posts.with_own(0.24, width, |at| at[0] < 0. && at[2] > 0.);
+        let own = own.grid();
+        assert_eq!(own.dimensions, usual.dimensions);
+        let x = |i: usize| usual.origin[0] + usual.spacing * (i % usual.dimensions[0]) as f32;
+        let unlike = |i: &usize| own.distances[*i].to_bits() != usual.distances[*i].to_bits();
+        let changed = (0..own.distances.len()).filter(unlike);
+        let (here, there): (Vec<_>, Vec<_>) = changed.partition(|&i| x(i) < 0.3);
+        println!(
+            "{width}: {} nodes changed, {} about the other post",
+            here.len(),
+            there.len()
+        );
+        assert!(
+            here.len() > 500 && there.is_empty(),
+            "{width}: {}",
+            there.len()
+        );
     }
 }
 
