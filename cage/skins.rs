@@ -153,7 +153,7 @@ impl Skins {
         vol: &Volume,
         tris: &[Triangle],
         guides: &[GuideTriangle],
-        bins: &mut ScanBins,
+        bins: &ScanBins,
     ) {
         let skin = Skin::new(tris, guides, self, vol.h);
         let crossed = (0..tris.len()).filter(|&t| self.levels[t] == CROSSED);
@@ -190,9 +190,9 @@ impl Triangle {
     }
 }
 /// The level of a triangle, read at one of its places.
-fn read(vol: &Volume, tris: &[Triangle], bins: &mut ScanBins, t: usize, at: V) -> i32 {
+fn read(vol: &Volume, tris: &[Triangle], bins: &ScanBins, t: usize, at: V) -> i32 {
     let [outside, inside] =
-        [HAIR, -HAIR].map(|off| bins.winding(vol, tris, add(at, tris[t].n, off * vol.h)));
+        [HAIR, -HAIR].map(|off| bins.winding_at(vol, tris, add(at, tris[t].n, off * vol.h)));
     level(outside, inside)
 }
 
@@ -290,12 +290,12 @@ fn agreed(readings: impl IntoIterator<Item = i32>) -> i32 {
 fn about(
     vol: &Volume,
     tris: &[Triangle],
-    bins: &mut ScanBins,
+    bins: &ScanBins,
     crease: &Crease,
 ) -> (i32, [[i32; 2]; 2]) {
     let [a, b] = crease.tris.map(|t| &tris[t as usize]);
     let at = crease.middle();
-    let levels = |bins: &mut ScanBins| {
+    let levels = |bins: &ScanBins| {
         [(a, b), (b, a)].map(|(t, other)| halves(vol, tris, bins, crease.ends, t, other))
     };
     let own = |levels: [[Option<i32>; 2]; 2]| {
@@ -327,7 +327,7 @@ fn about(
         (between, reach),
         (between, -reach),
     ]
-    .map(|(way, t)| bins.winding(vol, tris, add(at, way, t)));
+    .map(|(way, t)| bins.winding_at(vol, tris, add(at, way, t)));
     if [deep, left, right] == [open + 2, open + 1, open + 1] {
         // Two sheets that pass through each other, and nothing else near.
         let levels = [open, open + 1].map(|outside| level(outside, outside + 1));
@@ -364,7 +364,7 @@ fn across(ends: [V; 2], t: &Triangle, other: &Triangle) -> V {
 fn halves(
     vol: &Volume,
     tris: &[Triangle],
-    bins: &mut ScanBins,
+    bins: &ScanBins,
     ends: [V; 2],
     t: &Triangle,
     other: &Triangle,
@@ -396,7 +396,7 @@ fn halves(
             let off = (0.3 * away * sine).clamp(0.1 * HAIR * h, HAIR * h);
             let on = add(at, way, side * away);
             let [outside, inside] =
-                [off, -off].map(|off| bins.winding(vol, tris, add(on, t.n, off)));
+                [off, -off].map(|off| bins.winding_at(vol, tris, add(on, t.n, off)));
             level(outside, inside)
         })))
     })
@@ -438,14 +438,14 @@ fn levels(
     guides: &[GuideTriangle],
     creases: &[Crease],
     around: &Around,
-    bins: &mut ScanBins,
+    bins: &ScanBins,
 ) -> Vec<i32> {
     let mut levels = vec![0; tris.len()];
     for t in creases.iter().flat_map(|c| c.tris) {
         levels[t as usize] = CROSSED;
     }
     let open = open(vol, tris);
-    let mut read = |t: usize, k: usize| read(vol, tris, bins, t, tris[t].at(PLACES[k]));
+    let read = |t: usize, k: usize| read(vol, tris, bins, t, tris[t].at(PLACES[k]));
     let mut patch = Vec::new();
     let mut done = vec![false; tris.len()];
     for first in 0..tris.len() {

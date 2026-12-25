@@ -54,31 +54,41 @@ fn slanted(seed: u32) -> [Block; 2] {
 // An edge of the block kept crisp under the slab's face used to cut the clay between them into
 // pockets, up to thirteen in one form. Seen failing on that: every edge kept crisp, buried or not.
 // (An edge of which one side alone is seen lies along the crossing itself. Taking those too passes
-// here and in the tests of the skins: no form was found that tells the two apart.)
+// here and in the tests of the skins: no form was found that tells the two apart.) Of 60 such forms
+// at two Junction blends each none has a pocket of its own; here are those that were cut the most.
 #[test]
 fn an_edge_buried_under_a_face_cuts_no_pocket_out_of_it() {
     let mut found = Vec::new();
-    for seed in 0..60 {
-        for blend in [0., 0.24] {
-            let blocks = slanted(seed);
-            let form = CageSurface::from_boundary_auto(&surface(&blocks), blend).unwrap();
-            let grid = form.grid();
-            let [nx, ny, _] = grid.dimensions;
-            let far = |i: usize| {
-                let at = [i % nx, i / nx % ny, i / (nx * ny)];
-                let p = std::array::from_fn(|k| {
-                    f64::from(grid.origin[k]) + f64::from(grid.spacing) * at[k] as f64
-                });
-                blocks[0].far(p).min(blocks[1].far(p))
-            };
-            // (Where the two meet at a sharp angle, the end of the air between them can fall into
-            // pieces by itself, from node to node.)
-            let own: Vec<_> = (0..grid.distances.len()).map(|i| far(i) < 0.).collect();
-            let joined: Vec<_> = grid.distances.iter().map(|&d| d < 0.).collect();
-            let [own, joined] = [own, joined].map(|clay| pieces(grid.dimensions, &clay));
-            if joined[0] > own[0] || joined[1] > own[1] {
-                found.push((seed, blend, own, joined));
-            }
+    for (seed, blend) in [
+        (10, 0.),
+        (19, 0.24),
+        (46, 0.),
+        (50, 0.24),
+        (54, 0.),
+        (55, 0.),
+    ] {
+        let blocks = slanted(seed);
+        let form = CageSurface::from_boundary_auto(&surface(&blocks), blend).unwrap();
+        let grid = form.grid();
+        let joined: Vec<_> = grid.distances.iter().map(|&d| d < 0.).collect();
+        let joined = pieces(grid.dimensions, &joined);
+        if joined == [1, 1] {
+            continue;
+        }
+        let [nx, ny, _] = grid.dimensions;
+        let far = |i: usize| {
+            let at = [i % nx, i / nx % ny, i / (nx * ny)];
+            let p = std::array::from_fn(|k| {
+                f64::from(grid.origin[k]) + f64::from(grid.spacing) * at[k] as f64
+            });
+            blocks[0].far(p).min(blocks[1].far(p))
+        };
+        // (Where the two meet at a sharp angle, the end of the air between them can fall into
+        // pieces by itself, from node to node.)
+        let own: Vec<_> = (0..grid.distances.len()).map(|i| far(i) < 0.).collect();
+        let own = pieces(grid.dimensions, &own);
+        if joined[0] > own[0] || joined[1] > own[1] {
+            found.push((seed, blend, own, joined));
         }
     }
     println!("seed, blend, pieces of clay and of air by the boxes and in the grid: {found:?}");

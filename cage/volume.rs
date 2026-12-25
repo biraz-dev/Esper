@@ -919,26 +919,65 @@ struct ScanRay {
 
 struct ScanBins {
     rays: std::collections::HashMap<[u32; 2], ScanRay>,
-    bins: Vec<Vec<usize>>,
+    // The facets over each tile of two nodes by two, one tile after another;
+    // `start` says where each tile's begin.
+    facets: Vec<u32>,
+    start: Vec<u32>,
     nx: usize,
 }
 impl ScanBins {
     fn new(vol: &Volume, tris: &[Triangle]) -> Self {
-        let nx = vol.dims[0].div_ceil(8);
-        let mut bins = vec![Vec::new(); nx * vol.dims[1].div_ceil(8)];
-        for (i, t) in tris.iter().enumerate() {
+        let nx = vol.dims[0].div_ceil(2);
+        let mut start = vec![0; nx * vol.dims[1].div_ceil(2) + 1];
+        let tiles = |t: &Triangle| {
             let [lo, hi] = vol.region(t.extent(), 0.);
-            for y in lo[1] / 8..=hi[1] / 8 {
-                for x in lo[0] / 8..=hi[0] / 8 {
-                    bins[y * nx + x].push(i);
-                }
+            (lo[1] / 2..=hi[1] / 2)
+                .flat_map(move |y| (lo[0] / 2..=hi[0] / 2).map(move |x| y * nx + x))
+        };
+        for tile in tris.iter().flat_map(tiles) {
+            start[tile + 1] += 1;
+        }
+        for tile in 1..start.len() {
+            start[tile] += start[tile - 1];
+        }
+        let mut next = start.clone();
+        let mut facets = vec![0; start[start.len() - 1] as usize];
+        for (i, t) in tris.iter().enumerate() {
+            for tile in tiles(t) {
+                facets[next[tile] as usize] = i as u32;
+                next[tile] += 1;
             }
         }
         Self {
-            bins,
+            facets,
+            start,
             nx,
             rays: Default::default(),
         }
+    }
+    /// The facets that the vertical line through a place passes, each with
+    /// its height and the step of the winding there.
+    fn cast<'a>(
+        &'a self,
+        vol: &Volume,
+        tris: &'a [Triangle],
+        at: V,
+    ) -> impl Iterator<Item = (f32, i32)> + 'a {
+        let [lo, _] = vol.region([at, at], 0.);
+        let tile = (lo[1] / 2) * self.nx + lo[0] / 2;
+        self.facets[self.start[tile] as usize..self.start[tile + 1] as usize]
+            .iter()
+            .filter_map(move |&id| {
+                let t = &tris[id as usize];
+                Some((t.crossing(at[0], at[1])?, i32::from(t.winding_step())))
+            })
+    }
+    /// The winding at a place no other is likely to stand straight above.
+    fn winding_at(&self, vol: &Volume, tris: &[Triangle], at: V) -> i32 {
+        self.cast(vol, tris, at)
+            .filter(|&(z, _)| z < at[2])
+            .map(|(_, sign)| sign)
+            .sum()
     }
     fn winding(&mut self, vol: &Volume, tris: &[Triangle], at: V) -> i32 {
         let key = [at[0].to_bits(), at[1].to_bits()];
@@ -949,15 +988,9 @@ impl ScanBins {
                 .map(|(_, s)| *s)
                 .sum();
         }
-        let [lo, _] = vol.region([at, at], 0.);
         let mut ray = ScanRay::default();
         let mut level = 0;
-        for &id in &self.bins[(lo[1] / 8) * self.nx + lo[0] / 8] {
-            let t = &tris[id];
-            let Some(z) = t.crossing(at[0], at[1]) else {
-                continue;
-            };
-            let sign = i32::from(t.winding_step());
+        for (z, sign) in self.cast(vol, tris, at) {
             if z < at[2] {
                 level += sign;
             }
