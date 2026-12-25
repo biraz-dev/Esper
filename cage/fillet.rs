@@ -10,7 +10,7 @@
 //! turned inside out is left out of it. So nothing changes where a cell or a triangle ends.
 use super::{add, bent, crumbs, dot, skins, sq, sub, Triangle, Volume, FAR, V};
 use crate::{norm, GuideTriangle};
-use skins::{clear, foot, from_segment, tells, Crease, Skin, Skins};
+use skins::{clear, foot, from_seen, from_segment, tells, Crease, Skin, Skins};
 use std::collections::{BinaryHeap, HashMap};
 
 /// How far a sheet runs from its curve, along the surface, in Junction blends (and two steps
@@ -477,7 +477,7 @@ pub(super) fn lay(
     winding: &[i16],
     skins: &Skins,
 ) {
-    if skins.creases.is_empty() {
+    if skins.whole() {
         return;
     }
     let skin = Skin::new(tris, guides, skins, vol.h);
@@ -965,9 +965,8 @@ fn settle(
         } else {
             if tells(vol, skin, winding, i, p) {
                 plain
-            } else if let Some(stand) = seen.stand(skin, p, hint, None) {
-                hint = stand.hint;
-                plain.min(-stand.distance.abs())
+            } else if let Some((far, _)) = from_seen(skin, seen, p, &mut hint) {
+                plain.min(-far)
             } else {
                 plain
             }

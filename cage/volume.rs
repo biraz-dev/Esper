@@ -1068,8 +1068,9 @@ fn preserve_slits(
                     let exit = dot(a.n, sub(a.p[0], p)) / a.n[axis];
                     let enter = dot(b.n, sub(b.p[0], p)) / b.n[axis];
                     let mid = (exit + enter) * 0.5;
-                    if enter <= exit || enter - exit >= 2. * vol.h || !(0. ..=vol.h).contains(&mid)
-                    {
+                    // (Faces that touch lie apart by the rounding of their places: that is no slit.)
+                    let gap = (enter - exit) / vol.h;
+                    if !(skins::HAIR..2.).contains(&gap) || !(0. ..=vol.h).contains(&mid) {
                         continue;
                     }
                     let mut at = p;
@@ -1483,13 +1484,17 @@ pub fn build(
     let [nx, ny, _] = dims;
     let plane = nx * ny;
     let mut winding = vec![0i16; plane];
+    let mut most = 0;
     for slice in events.chunks_exact_mut(plane) {
         for (level, event) in winding.iter_mut().zip(slice) {
             *level += *event;
             *event = *level;
+            most = most.max(*level);
         }
     }
-    let mut bins = (!seams.is_empty()).then(|| ScanBins::new(&vol, &tris));
+    // Where parts cross, or one lies in another, some of the surface is hidden.
+    let meet = !seams.is_empty() || most > 1;
+    let mut bins = meet.then(|| ScanBins::new(&vol, &tris));
     if cache_seeds {
         EDIT_SEEDS.with_borrow_mut(|cache| {
             cache.update(&mut vol, &tris, samples.as_chunks::<10>().0, |_| true)
@@ -1509,7 +1514,7 @@ pub fn build(
         crate::junction::Curves::new(seams, bindings).each(bindings, blend)
     };
     let skins = match &mut bins {
-        Some(bins) if blend > 0. || widths.iter().any(|&w| w > 0.) => {
+        Some(bins) if meet => {
             let width = |i: usize| widths.get(i).copied().unwrap_or(blend);
             skins::Skins::new(&vol, &tris, guides, seams, width, bins)
         }
