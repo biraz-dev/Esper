@@ -393,7 +393,11 @@ mod tests {
             );
             assert!(p.into_iter().zip(anchor).all(|(a, b)| (a - b).abs() < 1e-9));
         }
-        assert!(cut.surface().unwrap().distance_world([-0.7, 0.53, 0.17]) < 0.02);
+        // The crossing's join is as wide as before the cut. (Were its width gone with the wrong
+        // child it would have the form's own, and this place be 0.09 further off.)
+        let near = |file: &CageProject| file.surface().unwrap().distance_world([-0.7, 0.53, 0.17]);
+        assert!((near(&cut) - near(&doc)).abs() < 1e-5);
+        assert!(near(&cut) < 0.03);
         file["model"]["junctions"]["widths"][0]["cells"][0] = serde_json::json!(27);
         assert!(CageProject::read(&file.to_string()).is_err());
     }

@@ -23,7 +23,7 @@ pub(crate) struct Bent {
 /// are its own, keeps its own distance to the bit. One with no area is a line or
 /// a point of the surface, bent by the normals that the facets round it lend its
 /// corners; where they lend none it has no sides, and its distance is the way
-/// there, never less than 0.
+/// there, never less than 0. So is one with next to no area (LINE).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn bent(p: V, triangle: &Triangle, guide: &GuideTriangle) -> Bent {
     let sheet = Sheet::new(triangle, guide);
@@ -50,6 +50,10 @@ pub(crate) fn bent(p: V, triangle: &Triangle, guide: &GuideTriangle) -> Bent {
         point: add(point, at.lift.first(), 1.),
     }
 }
+
+/// A facet no taller than this part of its length is a line to bent(): how tall
+/// rounding alone can make one, some ten times over.
+const LINE: f32 = 1e-5;
 
 /// Four numbers that each step of a Sheet treats alike: one vector in the SIMD
 /// build, and the same sums one by one in the other, so both agree to the bit.
@@ -238,24 +242,28 @@ struct Place {
 
 impl Sheet {
     fn new(t: &Triangle, guide: &GuideTriangle) -> Self {
-        let whole = 1. / dot(sub(t.p[2], t.p[0]), t.inward[0]).max(f32::MIN_POSITIVE);
         // The edge opposite each corner. A corner's share is as great as a place is far in from it.
         let opposite = [1, 2, 0];
-        let shares = opposite.map(|i| t.inward[i].map(|n| n * whole));
         let along = opposite.map(|i| t.edge[i].map(|e| e * t.inv_len[i]));
-        // No place is over a facet with no area: all are past its rim, which is
-        // any edge that has a length, or if none has all in one place.
         let long = opposite.map(|i| sq(t.edge[i]));
-        let over_start = match t.n {
-            [0., 0., 0.] if long != [0.; 3] => long.map(|l| if l > 0. { -1. } else { 0. }),
-            [0., 0., 0.] => [-1.; 3],
-            _ => [1., 0., 0.],
+        let longest = long[0].max(long[1]).max(long[2]);
+        // No place is over a facet with no area, or with so little that its
+        // inside and the way it faces are rounding's: it is its longest edge,
+        // and all places are past that.
+        let twice = dot(sub(t.p[2], t.p[0]), t.inward[0]);
+        let line = twice <= LINE * longest;
+        let whole = if line { 0. } else { 1. / twice };
+        let shares = opposite.map(|i| t.inward[i].map(|n| n * whole));
+        let over_start = if line {
+            long.map(|l| if l == longest { -1. } else { 0. })
+        } else {
+            [1., 0., 0.]
         };
         let four = |v: V, last: f32| Four::new([v[0], v[1], v[2], last]);
         let by_axis =
             |v: [V; 3]| std::array::from_fn(|a| Four::new([v[0][a], v[1][a], v[2][a], 0.]));
         Self {
-            flat: guide.flat,
+            flat: guide.flat && !line,
             start: t.p[0],
             sides: [Four::of(t.edge[0]), Four::of(sub(t.p[2], t.p[0]))],
             over: by_axis(shares),
@@ -667,6 +675,87 @@ mod tests {
                 );
             }
         }
+    }
+
+    // Seen failing with no such rule (a nearest point 0.59 of the facet's length astray), on one for
+    // facets a ten-millionth as tall as they are long (0.03), on one that takes any edge for the
+    // rim (a needle's short one: a whole length), and on one that leaves such a facet flat, where a
+    // normal of nothing reads as no distance at all (2 lengths off).
+    #[test]
+    fn a_facet_with_next_to_no_area_is_read_as_its_longest_edge() {
+        let mut seed = 7u32;
+        let mut some = || {
+            for (left, by) in [(true, 13), (false, 17), (true, 5)] {
+                seed ^= if left { seed << by } else { seed >> by };
+            }
+            seed as f32 / u32::MAX as f32
+        };
+        let (mut read, mut off, mut astray) = (0, 0f64, 0f64);
+        for patch in 0..40000 {
+            // Nine points of a surface, bent or flat, in three rows. A row, a corner or the middle one is
+            // drawn all but onto its neighbours.
+            let (size, thin) = (0.02 + 0.2 * some(), 10f32.powf(-9. * some()));
+            let bow = [0; 3].map(|_| (patch % 3) as f32 * (some() - 0.5) / size);
+            let (middle, (c, s)) = ([0; 3].map(|_| 2. * some() - 1.), turn(patch, 97));
+            let mut at: [V; 9] = std::array::from_fn(|k| {
+                let [x, y] = [k % 3, k / 3].map(|i| size * (i as f32 - 1. + 0.4 * (some() - 0.5)));
+                let z = bow[0] * x * x + bow[1] * x * y + bow[2] * y * y;
+                [x, c * y - s * z, s * y + c * z]
+            });
+            let half = add(at[3], sub(at[5], at[3]), some());
+            let draw = |from: V, to: V| add(to, sub(from, to), thin);
+            match patch % 4 {
+                0 => at[4] = draw(at[4], half),
+                1 => at[0] = draw(at[0], at[4]),
+                2 => (0..3).for_each(|k| at[k] = draw(at[k], half)),
+                _ => (0..3).for_each(|k| at[k] = draw(at[k], at[k + 3])),
+            }
+            let at = at.map(|p| add(middle, p, 1.));
+            let mut rows = Vec::new();
+            for k in [0, 1, 3, 4] {
+                rows.push(row(0, [at[k], at[k + 1], at[k + 4]]));
+                rows.push(row(0, [at[k], at[k + 4], at[k + 3]]));
+            }
+            for (t, guide) in facets(&rows) {
+                let far = |a: V, b: V| (0..3).map(|k| f64::from(a[k] - b[k]).powi(2)).sum::<f64>();
+                let k = (0..3).fold(0, |k, i| if sq(t.edge[i]) > sq(t.edge[k]) { i } else { k });
+                let (from, to) = (t.p[k], t.p[(k + 1) % 3]);
+                let long = far(from, to).sqrt();
+                let tall = sq(crate::cross(t.edge[0], t.edge[1])).sqrt() / sq(t.edge[k]);
+                if long == 0. || tall > 1e-5 {
+                    continue;
+                }
+                for _ in 0..4 {
+                    let p =
+                        [0, 1, 2].map(|a| from[a] + (to[a] - from[a]) * 0.5 + 0.1 * (some() - 0.5));
+                    // The way to the longest edge, in float64.
+                    let [d, e] =
+                        [p, to].map(|q| [0, 1, 2].map(|a| f64::from(q[a]) - f64::from(from[a])));
+                    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                    let held = (dot(d, e) / dot(e, e)).clamp(0., 1.);
+                    let way = [0, 1, 2].map(|a| d[a] - held * e[a]);
+                    let own = dot(way, way).sqrt();
+                    let bent = f64::from(bent(p, &t, &guide).distance.abs());
+                    let nearest = Sheet::new(&t, &guide).at(p).offset.first();
+                    // By how far a smooth surface may stand off it: its length, and its neighbours'.
+                    let inset = guide
+                        .inset
+                        .into_iter()
+                        .fold(0f32, |most, i| most.max(i.abs()));
+                    let room = long + f64::from(inset);
+                    off = off.max(((bent - own).abs() - 0.12 * own) / room);
+                    astray = astray.max((f64::from(sq(nearest)).sqrt() - own).abs() / long);
+                    read += 1;
+                }
+            }
+        }
+        println!("{read} readings: off by {off:.3} lengths, the nearest point by {astray:.5}");
+        assert!(read > 50000);
+        assert!(
+            astray < 0.01,
+            "the nearest point is {astray} lengths astray"
+        );
+        assert!(off < 0.5, "a reading is {off} lengths off");
     }
 
     /// The grid `build` makes of `rows`, with their own guides or with all taken for flat.
