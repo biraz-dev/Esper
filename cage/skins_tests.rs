@@ -730,10 +730,26 @@ fn a_part_drawn_to_a_point_leaves_no_clay_deeper_than_it_is() {
     assert!(worst.iter().all(|&d| d < 0.5), "{worst:?}");
 }
 
+// Under a face that lies in the clay the winding can be one at one place and two at the next, where
+// a third part runs beneath it: it is buried all the same. It counts as seen only where a reading
+// says so, or where they contradict each other. Seen failing on readings held to one number (the
+// first of these reads as seen), on the first reading alone, and on the last.
+#[test]
+fn a_face_is_buried_however_deep_its_readings_are() {
+    assert_eq!(agreed([1, 2, 2]), 1);
+    assert_eq!(agreed([2, 1]), 2);
+    assert_eq!(agreed([-1, -2, -1]), -1);
+    assert_eq!(agreed([1, 0, 2]), 0);
+    assert_eq!(agreed([1, 2, 0]), 0);
+    assert_eq!(agreed([0, 1, 1]), 0);
+    assert_eq!(agreed([1, -1]), 0);
+    assert_eq!(agreed([]), 0);
+}
+
 // Where one crossing ends the next begins, but each works that place out for itself: at times a
 // rounding apart, and the two may then fall into neighbouring boxes of the table they are looked up
 // in. Every two are found, and no others. Seen failing on a look into a place's own box alone (one
-// in six is missed).
+// in four is missed).
 #[test]
 fn places_next_to_each_other_are_found_wherever_they_fall() {
     let (count, near) = (1000, 1e-3);

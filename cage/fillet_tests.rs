@@ -1347,6 +1347,103 @@ fn a_hollow_between_two_parts_has_no_end() {
     assert!(broken.is_empty(), "{broken:?}");
 }
 
+// Behind a sheet, in the air, another part of the form lies between, and the hollow is on its far
+// side: a face there is not lifted. One of these four blocks shows a long narrow strip of itself
+// between two others, and all along it the clay stays within a third of a step of where it was.
+// Seen failing without that rule (three quarters of a step).
+#[test]
+fn a_fillet_lifts_no_face_behind_its_sheets() {
+    let form = Form::default()
+        .block([-0.4, -0.45, 0.5], [0.054_225, 0.7, 0.75], 13.1)
+        .block([-0.55, 0.25, 0.25], [0.15, 0.8, 0.55], 62.4)
+        .block([0., -0.4, 0.], [0.7, 0.8, 0.3], 33.5)
+        .block([0.55, 0.2, -0.6], [0.110_545, 0.55, 0.65], 46.8);
+    let [round, plain] = [0.45, 0.].map(|blend| form.surface(blend));
+    let lifted = (0..=17).map(|i| {
+        let p = [0.45 + 0.01 * i as f32, -0.595, -0.516];
+        (at(&plain, p) - at(&round, p)) / plain.grid().spacing
+    });
+    let most = lifted.fold(0., f32::max);
+    println!("lifted by {most:.2} of a step");
+    assert!(most < 0.4, "{most}");
+}
+
+/// A bar folded square over eight short cells: its middle line goes round a circle of two thirds
+/// of its half width, so that on the inner side all eight run through each other.
+fn sharp_fold() -> Form {
+    let mut form = Form::default().bar([0.; 3], 0, 7., 14, |_| 0.3);
+    for p in &mut form.points {
+        let [x, y, z] = *p;
+        let on = 0.43 * (x - x.clamp(-4., 4.));
+        let angle = (x.clamp(-4., 4.) + 4.) / 8. * std::f64::consts::FRAC_PI_2;
+        let (sin, cos) = angle.sin_cos();
+        let line = [0.2 * sin + on * cos, 0.2 * (1. - cos) + on * sin];
+        *p = [line[0] - y * sin, line[1] + y * cos, z];
+    }
+    form
+}
+
+// Where very many facets stand over each other and very many hollows meet, only what counts is
+// looked at: such a fold is laid in seconds, where it took minutes. The winding there is still the
+// one that all the facets tell together. And a few short hollows are laid like any other: six bars
+// through one place meet in some of less than half a step. Seen failing with every short hollow
+// laid (621 curves for 1 at the fold), with none laid at all (64 for 88 at the bars), with each end
+// told of all that lie in its place (817 links a crossing for 91), and with a facet's bounds read
+// along the wrong axis, or a tenth too narrow.
+#[test]
+fn a_crowd_of_facets_and_hollows_is_dealt_with_by_what_counts() {
+    let bars = (0..6).fold(Form::default(), |form, _| {
+        let turned = form.turned([3., 5., 30.]);
+        turned.bar([0.; 3], 0, 1.2, 4, |_| 0.18)
+    });
+    let mut found = Vec::new();
+    for form in [sharp_fold(), bars] {
+        let rows = rows(&form);
+        let seams = crate::contact::find(&rows, None);
+        let tris: Vec<Triangle> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
+        let guides = GuideTriangle::from_samples(&rows);
+        let mut vol = Volume::new([-1.8; 3], 0.045, [81; 3]);
+        for (i, tri) in tris.iter().enumerate() {
+            vol.seed(tri, i as u32 + 1);
+        }
+        vol.extend();
+        let mut bins = ScanBins::new(&vol, &tris);
+        for i in 0..4000 {
+            let part = |by: f32| (i as f32 * by).fract() - 0.5;
+            let p = [0.618_034, 0.754_877_7, 0.569_840_3].map(part);
+            let over = |t: &Triangle| {
+                let crossed = t.crossing(p[0], p[1]).filter(|&z| z < p[2]);
+                crossed.map_or(0, |_| i32::from(t.winding_step()))
+            };
+            let told: i32 = tris.iter().map(over).sum();
+            assert_eq!(bins.winding_at(&vol, &tris, p), told, "at {p:?}");
+        }
+        for i in 0..vol.dist.len() {
+            let p = vol.world(i % 81, i / 81 % 81, i / (81 * 81));
+            if bins.winding(&vol, &tris, p) > 0 {
+                vol.dist[i] = -vol.dist[i];
+            }
+        }
+        let skins = Skins::new(&vol, &tris, &guides, &seams, |_| 0.24, &mut bins);
+        let skin = Skin::new(&tris, &guides, &skins, vol.h);
+        let mut far = [0, 1].map(|_| vec![f32::MAX; skin.around.start.len()]);
+        let curves = curves(&skin, &skins.creases, &skins.links, 0.24, &mut far);
+        let long = |c: &Curve| {
+            c.ends
+                .iter()
+                .map(|[a, b]| sq(sub(*b, *a)).sqrt())
+                .sum::<f32>()
+        };
+        let short = curves.iter().filter(|c| long(c) < 0.5 * vol.h).count();
+        let links = skins.links.len() / skins.creases.len();
+        found.push([curves.len(), short, links]);
+    }
+    println!("curves laid, short ones among them, and links for each crossing: {found:?}");
+    let [fold, bars] = [found[0], found[1]];
+    assert!(fold[0] < 8 && fold[1] == 0 && fold[2] < 128, "{found:?}");
+    assert!(bars[1] > 10, "{found:?}");
+}
+
 // The parts of a rounding that three sheets share: the same in whatever order they come, and
 // for two the usual smooth union. Seen failing on sheets rounded one after another (whose order
 // then tells), and on the three pairs without what all three hold together.
