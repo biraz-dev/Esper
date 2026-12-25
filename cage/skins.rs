@@ -46,9 +46,9 @@ pub(super) struct Crease {
     /// Away from both sheets.
     pub(super) out: V,
     pub(super) width: f32,
-    /// The winding outside both sheets, where it could be read; inside one of them it is one
-    /// more, inside both two more. Nothing: a hollow, air between two parts of the clay. One less:
-    /// a sharp lip, clay only inside both. More: a third part covers the crossing.
+    /// What lies about it. Nothing: a hollow, air between two parts of the clay. One less: a sharp
+    /// lip, clay only inside both sheets. More: a third part covers it (as many deep), or it is
+    /// neither, as along an edge that lies level with the other sheet (`NOTHING`).
     pub(super) outside: Option<i32>,
     /// The level of each of the two triangles beside the crossing: outside the other's sheet,
     /// then inside it.
@@ -106,28 +106,13 @@ impl Skins {
         creases.sort_by_key(|c| c.tris);
         creases.dedup_by_key(|c| c.tris);
         let mut creases = pieces(tris, creases, vol.h);
+        let around = Around::new(guides);
         for crease in &mut creases {
-            (crease.outside, crease.levels) = about(vol, tris, bins, crease);
+            let (outside, levels) = about(vol, tris, bins, crease);
+            (crease.outside, crease.levels) = (Some(outside), levels);
         }
         let links = links(&creases);
-        // What a crossing cannot say of itself, its neighbours along the curve say.
-        for _ in 0..8 {
-            let mut told = Vec::new();
-            for &(i, j) in &links {
-                for (i, j) in [(i as usize, j as usize), (j as usize, i as usize)] {
-                    if creases[i].outside.is_none() && creases[j].outside.is_some() {
-                        told.push((i, creases[j].outside));
-                    }
-                }
-            }
-            if told.is_empty() {
-                break;
-            }
-            for (i, outside) in told {
-                creases[i].outside = outside;
-            }
-        }
-        let around = Around::new(guides);
+        specks(&mut creases, &links, vol.h);
         let levels = levels(vol, tris, guides, &creases, &around, bins);
         let mut rows = Vec::with_capacity(2 * creases.len());
         for c in &creases {
@@ -300,50 +285,61 @@ fn agreed(readings: impl IntoIterator<Item = i32>) -> i32 {
     }
 }
 
-/// What lies about a crossing: the winding outside both sheets, and the levels of its two
+/// What lies about a crossing: what kind it is (`Crease::outside`), and the levels of its two
 /// triangles on either side of it.
 fn about(
     vol: &Volume,
     tris: &[Triangle],
     bins: &mut ScanBins,
     crease: &Crease,
-) -> (Option<i32>, [[i32; 2]; 2]) {
+) -> (i32, [[i32; 2]; 2]) {
     let [a, b] = crease.tris.map(|t| &tris[t as usize]);
     let at = crease.middle();
-    // Two sheets that pass through each other, and nothing else near: from the winding outside
-    // both, one more inside either and two inside both.
+    let levels = |bins: &mut ScanBins| {
+        [(a, b), (b, a)].map(|(t, other)| halves(vol, tris, bins, crease.ends, t, other))
+    };
+    let own = |levels: [[Option<i32>; 2]; 2]| {
+        levels.map(|[out, under]| {
+            // (The side that a triangle does not reach takes the level of the other, for the
+            // places on its very edge.)
+            let either = out.or(under).unwrap_or(0);
+            [out.unwrap_or(either), under.unwrap_or(either)]
+        })
+    };
     let between = sub(a.n, b.n);
-    if sq(between).min(sq(add(a.n, b.n, 1.))) > 2e-3 {
-        let between = norm(between);
-        let mut read = |way: V, t: f32| bins.winding(vol, tris, add(at, way, t * vol.h));
-        let outside = read(crease.out, 0.03);
-        if read(crease.out, -0.03) == outside + 2
-            && read(between, 0.03) == outside + 1
-            && read(between, -0.03) == outside + 1
-        {
-            let levels = [outside, outside + 1].map(|outside| level(outside, outside + 1));
-            return (Some(outside), [levels; 2]);
-        }
+    if sq(between).min(sq(add(a.n, b.n, 1.))) <= 2e-3 {
+        // The two all but lie in one plane, and there is no reading between them: a hollow where
+        // nothing on either triangle says otherwise.
+        let levels = levels(bins);
+        let hollow = levels.iter().all(|[out, under]| {
+            out.is_none_or(|level| level == 0) && under.is_none_or(|level| level > 0)
+        });
+        return (if hollow { 0 } else { NOTHING }, own(levels));
     }
-    // Something else lies there too, such as a wall's own end, level with the other sheet, or the
-    // two all but lie in one plane: then each side of either triangle is read by itself.
-    let levels = [(a, b), (b, a)].map(|(t, other)| halves(vol, tris, bins, crease.ends, t, other));
-    // (A side that the triangle does not reach has nothing against it.)
-    let all = |side: usize, is: fn(i32) -> bool| {
-        levels.iter().all(|l| l[side].is_none_or(is)) && levels.iter().any(|l| l[side].is_some())
+    // The four quarters that the two sheets part, a twentieth of a step from the crossing. So a
+    // wall that stands less than that above another part's face is level with it: a hair's move
+    // then changes nothing of what the crossing is. (Nor is it read past the ends of a short one.)
+    let long = sq(sub(crease.ends[1], crease.ends[0])).sqrt();
+    let (reach, between) = ((0.05 * vol.h).min(0.5 * long), norm(between));
+    let [open, deep, left, right] = [
+        (crease.out, reach),
+        (crease.out, -reach),
+        (between, reach),
+        (between, -reach),
+    ]
+    .map(|(way, t)| bins.winding(vol, tris, add(at, way, t)));
+    if [deep, left, right] == [open + 2, open + 1, open + 1] {
+        // Two sheets that pass through each other, and nothing else near.
+        let levels = [open, open + 1].map(|outside| level(outside, outside + 1));
+        return (open, [levels; 2]);
+    }
+    // Something else lies there too, such as a wall's own end, level with the other sheet.
+    let kind = match [open, left, right, deep].map(|winding| winding > 0) {
+        [false, true, true, true] => 0,
+        [false, false, false, true] if open < 0 => -1,
+        _ => NOTHING,
     };
-    let outside = if all(0, |level| level == 0) && all(1, |level| level > 0) {
-        0
-    } else if all(0, |level| level < 0) && all(1, |level| level == 0) {
-        -1
-    } else {
-        NOTHING
-    };
-    let levels = levels.map(|[out, under]| {
-        let either = out.or(under).unwrap_or(0);
-        [out.unwrap_or(either), under.unwrap_or(either)]
-    });
-    (Some(outside), levels)
+    (kind, own(levels(bins)))
 }
 /// A crossing that is neither a hollow nor a lip: nothing is to be seen of it, or it lies along
 /// the edge of one of its sheets, level with the other.
@@ -544,6 +540,35 @@ fn links(creases: &[Crease]) -> Vec<(u32, u32)> {
     found.sort_unstable();
     found.dedup();
     found
+}
+
+/// A hollow of less than a quarter of a step in all, from end to end, is none: it comes and goes
+/// with the rounding of places where walls stand level, and holds nothing that the grid could show.
+fn specks(creases: &mut [Crease], links: &[(u32, u32)], h: f32) {
+    let mut first: Vec<u32> = (0..creases.len() as u32).collect();
+    fn root(first: &mut [u32], mut i: u32) -> usize {
+        while first[i as usize] != i {
+            first[i as usize] = first[first[i as usize] as usize];
+            i = first[i as usize];
+        }
+        i as usize
+    }
+    let hollow = |c: &Crease| c.outside == Some(0);
+    for &(i, j) in links {
+        if hollow(&creases[i as usize]) && hollow(&creases[j as usize]) {
+            let (i, j) = (root(&mut first, i), root(&mut first, j));
+            first[i.max(j)] = i.min(j) as u32;
+        }
+    }
+    let mut long = vec![0.; creases.len()];
+    for (i, c) in creases.iter().enumerate() {
+        long[root(&mut first, i as u32)] += sq(sub(c.ends[1], c.ends[0])).sqrt();
+    }
+    for (i, c) in creases.iter_mut().enumerate() {
+        if hollow(c) && long[root(&mut first, i as u32)] < 0.25 * h {
+            c.outside = Some(NOTHING);
+        }
+    }
 }
 
 /// The triangles round each corner of the surface.

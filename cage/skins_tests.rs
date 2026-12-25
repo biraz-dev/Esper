@@ -402,6 +402,140 @@ fn level_and_touching_faces_are_known_for_seen_or_buried() {
     );
 }
 
+// Boxes meet squarely, so a crossing of two faces is a hollow of theirs, where the join lays its
+// fillet, where the quarter outside both is air and the other three are clay: with two of clay it
+// runs along a level edge, with four under the clay, with one along an edge of the form. Seen
+// failing on: the two triangles alone asked, so that a sheet which ends on the crossing has its
+// other half passed over (a level edge along a line of the other's grid told a hollow, twice);
+// that half read on the triangle across the edge also where that turns a corner; and the inner
+// side of a crossing taken for one deeper than its outer.
+#[test]
+fn a_crossing_is_a_hollow_where_three_quarters_about_it_are_clay() {
+    let mut count = [0usize; 2];
+    let mut wrong = [0usize; 2];
+    let mut first = None;
+    for (name, blocks) in all(40).chain(changed()) {
+        let own = skins(&blocks, 6);
+        let rows = rows(&own);
+        let tris: Vec<Triangle> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
+        let vol = plain(&tris);
+        let guides = GuideTriangle::from_samples(&rows);
+        let seams = crate::contact::find(&rows, None);
+        let mut bins = ScanBins::new(&vol, &tris);
+        let skins = Skins::new(&vol, &tris, &guides, &seams, |_| 0.24, &mut bins);
+        let h = f64::from(vol.h);
+        for crease in &skins.creases {
+            let [a, b] = crease.tris.map(|t| tris[t as usize].n.map(f64::from));
+            let at = crease.middle().map(f64::from);
+            let clay = |[i, j]: [f64; 2]| {
+                let p = plus(plus(at, a, 0.02 * h * i), b, 0.02 * h * j);
+                let held = blocks.iter().filter(|block| block.far(p) < 0.);
+                held.map(|block| block.clay).sum::<i32>() > 0
+            };
+            let hollow =
+                !clay([1., 1.]) && [[1., -1.], [-1., 1.], [-1., -1.]].into_iter().all(clay);
+            let told = crease.outside == Some(0);
+            count[usize::from(hollow)] += 1;
+            // (One shorter than a quarter of a step may be passed over.)
+            let short = sq(sub(crease.ends[1], crease.ends[0])).sqrt() < 0.25 * vol.h;
+            if told != hollow && (told || !short) {
+                wrong[usize::from(hollow)] += 1;
+                first.get_or_insert_with(|| format!("{name}: {:?} at {at:?}", crease.tris));
+            }
+        }
+    }
+    println!("crossings that are no hollow and that are {count:?}, told wrongly {wrong:?}, first {first:?}");
+    assert!(count.iter().all(|&n| n > 1_000), "{count:?}");
+    assert_eq!(wrong, [0; 2], "{first:?}");
+}
+
+// A hair's move of one box, a hundredth of a step or less (and into the others, not away from
+// them), makes no hollow and takes none away: each lies where one lay before it. And boxes that
+// are the right way out have no sharp lip. Seen failing on: a wall a hair high told as a wall;
+// hollows shorter than a quarter of a step kept; and an edge of the form where two boxes lie level
+// told as a lip.
+#[test]
+fn a_hairs_move_leaves_the_hollows_where_they_are() {
+    let hollows = |blocks: &[Block]| {
+        let rows = rows(&skins(blocks, 6));
+        let tris: Vec<Triangle> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
+        let vol = plain(&tris);
+        let guides = GuideTriangle::from_samples(&rows);
+        let seams = crate::contact::find(&rows, None);
+        let mut bins = ScanBins::new(&vol, &tris);
+        let skins = Skins::new(&vol, &tris, &guides, &seams, |_| 0.24, &mut bins);
+        assert!(skins.creases.iter().all(|c| c.outside != Some(-1)));
+        let hollow = skins.creases.into_iter().filter(|c| c.outside == Some(0));
+        (hollow.map(|c| c.ends).collect::<Vec<_>>(), vol.h)
+    };
+    let (mut count, mut strays) = (0, Vec::new());
+    for (name, blocks) in all(60) {
+        let mut moved = blocks.clone();
+        let last = moved.pop().unwrap();
+        moved.push(last.moved([-1e-4, 0.7e-4, -0.4e-4]));
+        let ((still, h), (moved, _)) = (hollows(&blocks), hollows(&moved));
+        count += still.len();
+        for (here, there) in [(&still, &moved), (&moved, &still)] {
+            for &ends in here {
+                let middle = std::array::from_fn(|k| 0.5 * (ends[0][k] + ends[1][k]));
+                let far = there.iter().map(|&other| from_segment(middle, other).0);
+                let far = far.fold(f32::MAX, f32::min) / h;
+                if far > 0.1 {
+                    strays.push(format!("{name}: {middle:.3?}, {far:.2} steps from any"));
+                }
+            }
+        }
+    }
+    println!(
+        "{count} hollow crossings, {} come or gone, {:?}",
+        strays.len(),
+        strays.first()
+    );
+    assert!(count > 5_000 && strays.is_empty(), "{strays:?}");
+}
+
+// A round bar lies half in a slab, two of its edge lines in the plane of the slab's top: every
+// crossing about it is a hollow, whichever of its facets it is told of. Seen failing where the
+// other half of a sheet is read straight on in the plane of the one.
+#[test]
+fn a_round_part_whose_line_lies_in_a_face_has_a_hollow_all_round() {
+    let mut rows = rows(&skins(&[Block::new([0., 0., -0.5], [1., 0.9, 0.5])], 6));
+    let ring = |k: usize| (std::f32::consts::TAU * k as f32 / 12.).sin_cos();
+    let at = |x: f32, k: usize| match k % 12 {
+        0 => [x, 0.4, 0.],
+        6 => [x, -0.4, 0.],
+        k => [x, 0.4 * ring(k).1, 0.4 * ring(k).0],
+    };
+    let mut lay = |points: [V; 3]| {
+        rows.push(2.);
+        rows.extend(points.into_iter().flatten());
+    };
+    for k in 0..12 {
+        for x in [-0.6, -0.2, 0.2] {
+            lay([at(x, k), at(x + 0.4, k + 1), at(x + 0.4, k)]);
+            lay([at(x, k), at(x, k + 1), at(x + 0.4, k + 1)]);
+        }
+        lay([[0.6, 0., 0.], at(0.6, k), at(0.6, k + 1)]);
+        lay([[-0.6, 0., 0.], at(-0.6, k + 1), at(-0.6, k)]);
+    }
+    let tris: Vec<Triangle> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
+    let vol = plain(&tris);
+    let guides = GuideTriangle::from_samples(&rows);
+    let seams = crate::contact::find(&rows, None);
+    let mut bins = ScanBins::new(&vol, &tris);
+    let skins = Skins::new(&vol, &tris, &guides, &seams, |_| 0.24, &mut bins);
+    let told = skins
+        .creases
+        .iter()
+        .filter(|c| c.outside == Some(0))
+        .count();
+    assert!(
+        told > 40 && told == skins.creases.len(),
+        "{told} of {}",
+        skins.creases.len()
+    );
+}
+
 // Every node of the cells that the surface passes through (the display and the mesher read them
 // all) against the boxes: no depth less than the deepest of the boxes that hold it gives it, as a
 // skin buried close under a face would leave it; and none that reaches past the air beside it, as
