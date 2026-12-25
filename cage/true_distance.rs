@@ -75,11 +75,8 @@
 //! some to read deeper, a Shell wall well under the depth they read would open
 //! there, and one nearer it come out thin; so the engine holds what its fillets
 //! leave there to that diagonal (fillet.rs, `hold`). The pass reports the
-//! deepest such corner inside ([`TruePass::kept`]) and how many values within
-//! [`KEPT_STEPS`] it moved by more than half a step ([`TruePass::replaced`]:
-//! none where the engine's values beside the surface are right), so that Esper
-//! can say how thick a wall holds where a cage's own parts meet
-//! (src/volume-quality.ts, cageMeetingWall).
+//! deepest such corner inside ([`TruePass::kept`]), so that Esper names no
+//! thinner wall as one that holds (src/volume-quality.ts, cageDetailHint).
 use crate::SdfGrid;
 
 /// Grid steps from the surface within which the engine's values may stay, and
@@ -96,9 +93,6 @@ pub const PART_STEPS: f32 = 0.4;
 /// step but across a ridge, where the nearest places on two sides of the form
 /// are as near: there the reading is flatter, and runs too shallow.
 pub const RIDGE: f32 = 0.99;
-/// How far the pass must move a value, in grid steps, to count it in
-/// [`TruePass::replaced`].
-pub const REPLACED_STEPS: f32 = 0.5;
 
 /// The 13 neighbours a forward sweep (x fastest, then y, then z) meets before
 /// a node. A backward sweep takes their opposites.
@@ -139,11 +133,6 @@ pub(crate) struct TruePass {
     /// After a run, the deepest value inside at a corner of a cell the
     /// surface crosses (each kept as the engine has it), or 0.
     pub(crate) kept: f32,
-    /// After a run, how many of the engine's values within [`KEPT_STEPS`] the
-    /// pass moved by more than [`REPLACED_STEPS`]: as beside a crossing of the
-    /// cage's own parts, a buried skin or a sheet; none where the engine's
-    /// values there are right.
-    pub(crate) replaced: usize,
 }
 
 /// The half-resolution grid laid over a fine one: its node `c` on an axis
@@ -213,7 +202,6 @@ impl TruePass {
         out.clear();
         out.extend_from_slice(grid.distances);
         self.kept = 0.;
-        self.replaced = 0;
         let dims = grid.dimensions;
         let limit = KEPT_STEPS * grid.spacing;
         let usable = limit.is_finite() && limit > 0.;
@@ -479,7 +467,6 @@ impl TruePass {
         let mut line = vec![0f32; px - 1];
         let flat = 2. * RIDGE * grid.spacing;
         let agree = AGREE_STEPS * grid.spacing;
-        let mut replaced = 0;
         for z in 0..nz {
             let (cz, wz) = Coarse::between(z, nz);
             for y in 0..ny {
@@ -522,13 +509,10 @@ impl TruePass {
                     } else {
                         read
                     };
-                    let moved = (own - value).abs() > REPLACED_STEPS * grid.spacing;
-                    replaced += usize::from(moved && own <= limit);
                     out[row + x] = value.copysign(d);
                 }
             }
         }
-        self.replaced = replaced;
     }
     /// Whether the reading between the half-resolution nodes from `i` on is
     /// flatter at these weights than a distance is: `flat`, its least rise from
@@ -783,13 +767,6 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn true_distance_kept() -> f32 {
         PASS.with_borrow(|(pass, _)| pass.kept)
-    }
-
-    /// How many values within 4 grid steps of the surface the latest run moved
-    /// by more than half a step ([`TruePass::replaced`]).
-    #[no_mangle]
-    pub extern "C" fn true_distance_replaced() -> u32 {
-        PASS.with_borrow(|(pass, _)| u32::try_from(pass.replaced).unwrap_or(u32::MAX))
     }
 
     /// Where the latest grid's first node sits, along `axis`, in the

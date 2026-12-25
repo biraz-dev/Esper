@@ -49,7 +49,7 @@
 //! and a 64-cell block) and random poses of them. With it, the seven cages
 //! the lab keeps as files are read with the lab's own reader, with random
 //! poses of four of them.
-use super::{Coarse, TruePass, KEPT_STEPS, REPLACED_STEPS};
+use super::{Coarse, TruePass, KEPT_STEPS};
 use crate::{CageSurface, EdgeCrease, HexCage, SdfGrid, SurfaceTriangle};
 
 type D = [f64; 3];
@@ -911,41 +911,6 @@ fn the_pass_reports_the_deepest_value_it_keeps_beside_the_surface() {
             "{}: {} against {diagonal}",
             case.name,
             pass.kept
-        );
-    }
-}
-
-// How many of the engine's values within the band the pass moves by more than
-// half a step: none on a block, whose values are right, and some beside two
-// bars crossing, where the engine reads the depth of the buried skins. Esper
-// names a thicker Shell wall where a cage's own parts meet only where there
-// are some (src/volume-quality.ts, cageMeetingWall).
-#[test]
-fn the_pass_counts_the_values_in_the_band_it_moves_far() {
-    for (case, crossing) in [
-        (plain("Block".into(), &block(2), 0.).unwrap(), false),
-        (
-            plain("Crossing bars".into(), &crossing_bars(), 0.24).unwrap(),
-            true,
-        ),
-    ] {
-        let grid = case.surface.grid();
-        let (mut pass, mut values) = (TruePass::default(), Vec::new());
-        pass.run(&grid, &mut values);
-        let [limit, far] = [KEPT_STEPS, REPLACED_STEPS].map(|steps| steps * grid.spacing);
-        let moved = grid
-            .distances
-            .iter()
-            .zip(&values)
-            .filter(|(e, v)| e.abs() <= limit && (e.abs() - v.abs()).abs() > far)
-            .count();
-        assert_eq!(pass.replaced, moved, "{}", case.name);
-        assert_eq!(
-            pass.replaced > 0,
-            crossing,
-            "{}: {}",
-            case.name,
-            pass.replaced
         );
     }
 }
