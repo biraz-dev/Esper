@@ -158,3 +158,108 @@ fn a_node_beside_a_hidden_edge_stays_as_it_is() {
     assert!(changed[0][0] > 100 && changed[1][1] > 100, "{changed:?}");
     assert_eq!(changed[0][1], 0);
 }
+
+/// Two slabs with air between them, thinner than a step, whose far end lies inside a block; turned
+/// as a whole. And the ways they are turned, how high the air is at the slabs' middle and how it
+/// grows along them, and how far along them the block begins.
+fn wedge(seed: u32) -> ([Block; 3], [D; 3], [f64; 3]) {
+    let mut state = seed.wrapping_mul(0x9e37_79b9) | 1;
+    let mut next = |lo: f64, hi: f64| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        lo + (hi - lo) * f64::from(state >> 8 & 0xffff) / 65_535.
+    };
+    let tilt = next(0.002, 0.012);
+    let gap = next(0.9, 1.6) * tilt;
+    let lean = turned([0., tilt, 0.]);
+    let upper = Block::new([0., 0., 0.25], [0.8, 0.5, 0.25]).laid(&lean, 1.);
+    let start = next(0.2, 0.5);
+    let blocks = [
+        Block::new([0., 0., -0.25], [0.9, 0.6, 0.25]),
+        upper.moved([0., 0., gap]),
+        Block::new([start + 0.4, 0., 0.], [0.4, 0.7, 0.4]),
+    ];
+    let ways = turned([next(0., 1.5), next(0., 1.5), next(0., 1.5)]);
+    let slope = lean[0][2] / lean[0][0];
+    (blocks.map(|b| b.laid(&ways, 1.)), ways, [gap, slope, start])
+}
+
+// A slit thinner than a step is held open by a support that reaches a few steps past where the air
+// was seen. Where the slit ends inside another part, 56 to 89 nodes up to 2.9 steps deep in solid
+// clay were opened with it, in each of 12 such forms looked at; about round bars some of them
+// stayed as bubbles, and a Shell of one had a loose lump about it. Now none is, in 24 forms, and
+// the slits are open all along. Seen failing on: a support that opens every node it reaches; and
+// on none at all (the slits shut in places).
+#[test]
+fn a_slit_is_held_open_where_it_is_and_no_further() {
+    for seed in 1..=5 {
+        let (blocks, ways, [gap, slope, start]) = wedge(seed);
+        let form = CageSurface::from_boundary_auto(&surface(&blocks), 0.).unwrap();
+        let grid = form.grid();
+        let (h, [nx, ny, nz]) = (f64::from(grid.spacing), grid.dimensions);
+        let deep = |&i: &usize| {
+            let at = [i % nx, i / nx % ny, i / (nx * ny)];
+            let p = std::array::from_fn(|k| f64::from(grid.origin[k]) + h * at[k] as f64);
+            grid.distances[i] >= 0. && blocks.iter().any(|b| b.far(p) < -0.7 * h)
+        };
+        let deep = (0..nx * ny * nz).filter(deep).count();
+        // The grid as it is read between its nodes, half way up the slit.
+        let read = |at: D| {
+            let from = at.map(|v| v.floor() as usize);
+            let corner = |c: usize| {
+                let by = [c & 1, c >> 1 & 1, c >> 2];
+                let part = |k: usize| (1. - by[k] as f64 - at[k] + from[k] as f64).abs();
+                let i = from[0] + by[0] + nx * (from[1] + by[1] + ny * (from[2] + by[2]));
+                part(0) * part(1) * part(2) * f64::from(grid.distances[i])
+            };
+            (0..8).map(corner).sum::<f64>()
+        };
+        let open = |&k: &i32| {
+            let x = -0.7 + (start + 0.6) * f64::from(k % 20) / 19.;
+            let own = [
+                x,
+                -0.4 + 0.8 * f64::from(k / 20) / 19.,
+                0.5 * (gap + slope * x),
+            ];
+            let p: D = std::array::from_fn(|a| (0..3).map(|k| ways[k][a] * own[k]).sum());
+            read(std::array::from_fn(|k| {
+                (p[k] - f64::from(grid.origin[k])) / h
+            })) >= 0.
+        };
+        let open = (0..400).filter(open).count();
+        assert_eq!((deep, open), (0, 400), "form {seed}");
+    }
+}
+
+/// Two slabs a hair apart, the air between them shut in on all sides, a step or two across.
+fn shut_in(seed: u32) -> [Block; 6] {
+    let mut state = seed.wrapping_mul(0x9e37_79b9) | 1;
+    let mut next = |lo: f64, hi: f64| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        lo + (hi - lo) * f64::from(state >> 8 & 0xffff) / 65_535.
+    };
+    let (gap, wide) = (next(0.001, 0.004), next(0.01, 0.03));
+    let ways = turned([next(0., 1.5), next(0., 1.5), next(0., 1.5)]);
+    [
+        Block::new([0., 0., -0.25], [0.9, 0.6, 0.25]),
+        Block::new([0., 0., 0.25 + gap], [0.9, 0.6, 0.25]),
+        Block::new([0.5 + wide, 0., 0.], [0.5, 0.7, 0.35]),
+        Block::new([-0.5 - wide, 0., 0.], [0.5, 0.7, 0.35]),
+        Block::new([0., 0.4 + wide, 0.], [0.7, 0.4, 0.4]),
+        Block::new([0., -0.4 - wide, 0.], [0.7, 0.4, 0.4]),
+    ]
+    .map(|b| b.laid(&ways, 1.))
+}
+
+// Air that is shut in, and too thin for any node to stand in it, was opened to a bubble a step
+// wide: in 19 of 60 such forms, and now in none. Here are six of them. Seen failing on: nothing
+// put back, and only a node that was opened all by itself put back (18 of the 60).
+#[test]
+fn air_shut_in_and_too_thin_for_the_grid_leaves_no_bubble() {
+    let found = [3, 9, 13, 14, 18, 30].map(|seed| shattered(&shut_in(seed), 0.));
+    println!("pieces of clay and of air by the boxes and in the grid: {found:?}");
+    assert_eq!(found, [None; 6]);
+}

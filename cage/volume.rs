@@ -1211,20 +1211,37 @@ fn preserve_slits(
     // A flat gap needs more than half a voxel of exterior support on its
     // bisector to survive trilinear interpolation. Extend the support past
     // the last witness at the rim, tapering across one more cell. Curved
-    // patches use a smaller neighborhood because their normals vary.
+    // patches use a smaller neighborhood because their normals vary. But a
+    // node of the clay is opened only where the slit itself is, straight
+    // across from it: past the slit's end, deep in the clay, a node or two
+    // would be left there as a bubble.
+    let mut opened = Vec::new();
     for slit in slits {
         let [lo, hi] = vol.region([slit.center, slit.center], slit.reach + vol.h);
         for z in lo[2]..=hi[2] {
             for y in lo[1]..=hi[1] {
                 for x in lo[0]..=hi[0] {
-                    let delta = sub(vol.world(x, y, z), slit.center);
-                    let height = dot(delta, slit.normal).abs();
+                    let at = vol.world(x, y, z);
+                    let delta = sub(at, slit.center);
+                    let off = dot(delta, slit.normal);
+                    let height = off.abs();
                     let lateral = (sq(delta) - height * height).max(0.).sqrt();
                     if lateral <= slit.reach + vol.h {
                         let width =
                             (slit.distance_to_seam + dot(delta, slit.tangent)).min(slit.half_width);
                         let exterior = width - height - (lateral - slit.reach).max(0.);
                         let i = vol.idx(x, y, z);
+                        if vol.dist[i] < 0. && exterior >= 0. {
+                            let bins = bins.get_or_insert_with(|| ScanBins::new(vol, tris));
+                            let open = (-5..=5).any(|k| {
+                                let across = 0.1 * k as f32 * vol.h - off;
+                                bins.winding_at(vol, tris, add(at, slit.normal, across)) <= 0
+                            });
+                            if !open {
+                                continue;
+                            }
+                            opened.push((i, vol.dist[i]));
+                        }
                         vol.dist[i] = vol.dist[i].max(exterior);
                     }
                 }
@@ -1260,6 +1277,7 @@ fn preserve_slits(
             }
         }
     }
+    crumbs::bubbles(vol, &opened);
 }
 
 // Winding is sparse. Preserve positive zero at empty samples and flip
