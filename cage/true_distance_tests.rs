@@ -4,17 +4,17 @@
 //! - The surface stays the engine's: every node keeps the engine's sign, and
 //!   every node with a neighbour of the other sign among its 26 (every corner
 //!   of a cell the surface crosses) keeps the engine's value, to the bit.
-//!   Within 4 grid steps of the surface a value moves only where it lay more
-//!   than half a step from the distance the pass reads there. The same check
-//!   fails on a wrong pass that reads every value, the surface's own corners
-//!   too, on every cage, so it is shown able to catch one every time it runs.
-//!   It failed too with passes that kept only those corners (values within
-//!   the band moved by less than half a step), and with stage 1's own pass on
-//!   a pose of the Crossing (a corner beside its crossing branches moved).
-//! - Beside a crossing of a cage's own parts, where the engine reads too
-//!   deep, the pass reads the true depth (two crossing bars, below), and says
-//!   how deep a value it keeps beside the surface there and how many values
-//!   within 4 steps it read itself (none on a block).
+//!   The same check fails on a wrong pass that reads every value, the
+//!   surface's own corners too, on every cage, so it is shown able to catch
+//!   one every time it runs. It failed too with stage 1's own pass on a pose
+//!   of the Crossing (a corner beside its crossing branches moved).
+//! - Within 4 grid steps of the surface the engine's values stay where they
+//!   are right, all of them to the bit on a form whose parts do not meet; and
+//!   beside a crossing of a cage's own parts, where the engine reads the
+//!   depth of a buried skin, or too deep, the pass reads the true depth, and
+//!   neighbours do not come out unevenly (three crossings, below). It says
+//!   how deep a value it keeps beside the surface there, and how many values
+//!   within 4 steps it moved by over half a step (none on a block).
 //! - Beyond 4 steps, at random grid nodes, the pass's value divided by the exact
 //!   distance to the cage's surface triangles stays within 0.75 to 1.07 at 4
 //!   to 8 grid steps and 0.85 to 1.06 at 8 to 13. Those are stage 1's pass's
@@ -49,8 +49,8 @@
 //! and a 64-cell block) and random poses of them. With it, the seven cages
 //! the lab keeps as files are read with the lab's own reader, with random
 //! poses of four of them.
-use super::{Coarse, TruePass, AGREE_STEPS, KEPT_STEPS};
-use crate::{CageSurface, HexCage, SdfGrid, SurfaceTriangle};
+use super::{Coarse, TruePass, KEPT_STEPS, REPLACED_STEPS};
+use crate::{CageSurface, EdgeCrease, HexCage, SdfGrid, SurfaceTriangle};
 
 type D = [f64; 3];
 type Lattice = (Vec<D>, Vec<[u32; 8]>);
@@ -175,6 +175,36 @@ fn crossing_bars() -> Lattice {
     points.extend(more);
     cells.extend(others.into_iter().map(|cell| cell.map(|i| i + first)));
     (points, cells)
+}
+
+/// Two blocks of flat faces and sharp edges, given by their low and high
+/// corners, one through the other, the second turned by `lean` degrees
+/// about x.
+fn crossing_blocks(one: [D; 2], other: [D; 2], lean: f64, blend: f32) -> CageSurface {
+    let (sin, cos) = lean.to_radians().sin_cos();
+    let mut points = cell_box(one[0], one[1], [1; 3]).0;
+    let turned = |[x, y, z]: D| [x, cos * y - sin * z, sin * y + cos * z];
+    points.extend(
+        cell_box(other[0], other[1], [1; 3])
+            .0
+            .into_iter()
+            .map(turned),
+    );
+    let cells: [[u32; 8]; 2] = [0, 8].map(|first| std::array::from_fn(|i| first + i as u32));
+    let edges = |cell: &[u32; 8]| {
+        let cell = *cell;
+        (0..8usize)
+            .flat_map(|i| (0..3).map(move |a| [i, i | 1 << a]))
+            .filter(|[i, j]| i != j)
+            .map(move |ends| EdgeCrease {
+                vertices: ends.map(|i| cell[i]),
+                weight: 1.,
+            })
+    };
+    let creases: Vec<_> = cells.iter().flat_map(edges).collect();
+    let cage = HexCage::new(points.len(), &cells).unwrap();
+    let framed = cage.subdivision().framed_triangles(&points, &creases);
+    CageSurface::from_boundary_auto(&framed.unwrap().1, blend).unwrap()
 }
 
 /// A settled cage, the triangles it was built from, and whether its
@@ -375,6 +405,24 @@ fn point_triangle(p: D, [a, b, c]: &[D; 3]) -> (f64, D) {
     to(at(at(*a, ab, vb * den), ac, vc * den))
 }
 
+/// Exact distances to the engine's own surface: its mesh, whose corners lie
+/// on it.
+fn meshed(surface: &CageSurface) -> Nearest {
+    let mesh = surface.mesh();
+    let corner = |i: u32| mesh.positions[i as usize];
+    let triangles: Vec<SurfaceTriangle> = mesh
+        .triangles
+        .iter()
+        .map(|t| t.map(corner))
+        .chain(mesh.quads.iter().flat_map(|q| {
+            let p = q.map(corner);
+            [[p[0], p[1], p[2]], [p[0], p[2], p[3]]]
+        }))
+        .map(|points| SurfaceTriangle { points, cell: 0 })
+        .collect();
+    Nearest::new(&triangles, 3. * f64::from(surface.voxel_size()))
+}
+
 /// Ratios of values to exact distances at random nodes, per distance band.
 struct Tally {
     label: &'static str,
@@ -542,14 +590,11 @@ fn reading_everything(grid: &SdfGrid<'_>) -> Vec<f32> {
 /// Whether `values` keep what the pass must keep of the engine's grid: every
 /// node's sign; to the bit, the value of every node with a neighbour of the
 /// other sign among its 26, that is every corner of a cell the surface
-/// crosses (judged by the sign bit, as the engine's winding gave it); and,
-/// within the kept band, any value that moved, more than half a step from
-/// the engine's. Otherwise the first node where they do not.
+/// crosses (judged by the sign bit, as the engine's winding gave it).
+/// Otherwise the first node where they do not.
 fn keeps_the_surface(grid: &SdfGrid<'_>, values: &[f32]) -> Result<(), String> {
     let [nx, ny, nz] = grid.dimensions;
     let engine = grid.distances;
-    let limit = KEPT_STEPS * grid.spacing;
-    let agree = AGREE_STEPS * grid.spacing;
     let around = |v: usize, n: usize| v.saturating_sub(1)..=(v + 1).min(n - 1);
     for z in 0..nz {
         for y in 0..ny {
@@ -573,11 +618,6 @@ fn keeps_the_surface(grid: &SdfGrid<'_>, values: &[f32]) -> Result<(), String> {
                 if crossed {
                     return Err(format!(
                         "node {at:?}, beside the surface, moved from {e} to {v}"
-                    ));
-                }
-                if e.abs() <= limit && (e.abs() - v.abs()).abs() <= agree {
-                    return Err(format!(
-                        "node {at:?} moved by half a step or less, {e} to {v}"
                     ));
                 }
             }
@@ -875,14 +915,13 @@ fn the_pass_reports_the_deepest_value_it_keeps_beside_the_surface() {
     }
 }
 
-// How many values within the band the pass takes from its own reading, the
-// engine's lying further from it than AGREE_STEPS: none on a block, whose
-// values beside the surface are right, some beside two bars crossing, where
-// they read too deep; and exactly the values in the band that differ from the
-// engine's. Esper names a thicker Shell wall where a cage's own parts meet
-// only where there are some (src/volume-quality.ts, cageMeetingWall).
+// How many of the engine's values within the band the pass moves by more than
+// half a step: none on a block, whose values are right, and some beside two
+// bars crossing, where the engine reads the depth of the buried skins. Esper
+// names a thicker Shell wall where a cage's own parts meet only where there
+// are some (src/volume-quality.ts, cageMeetingWall).
 #[test]
-fn the_pass_counts_the_values_in_the_band_it_reads_itself() {
+fn the_pass_counts_the_values_in_the_band_it_moves_far() {
     for (case, crossing) in [
         (plain("Block".into(), &block(2), 0.).unwrap(), false),
         (
@@ -893,14 +932,14 @@ fn the_pass_counts_the_values_in_the_band_it_reads_itself() {
         let grid = case.surface.grid();
         let (mut pass, mut values) = (TruePass::default(), Vec::new());
         pass.run(&grid, &mut values);
-        let limit = KEPT_STEPS * grid.spacing;
-        let changed = grid
+        let [limit, far] = [KEPT_STEPS, REPLACED_STEPS].map(|steps| steps * grid.spacing);
+        let moved = grid
             .distances
             .iter()
             .zip(&values)
-            .filter(|(e, v)| e.abs() <= limit && e.to_bits() != v.to_bits())
+            .filter(|(e, v)| e.abs() <= limit && (e.abs() - v.abs()).abs() > far)
             .count();
-        assert_eq!(pass.replaced, changed, "{}", case.name);
+        assert_eq!(pass.replaced, moved, "{}", case.name);
         assert_eq!(
             pass.replaced > 0,
             crossing,
@@ -949,21 +988,8 @@ fn beside_a_crossing_of_the_cages_own_parts_the_pass_reads_the_true_depth() {
         ..case.surface.grid()
     };
     let truer = grid.true_distances();
-    // The engine's own surface: its mesh, whose corners lie on it.
-    let mesh = case.surface.mesh();
-    let corner = |i: u32| mesh.positions[i as usize];
-    let triangles: Vec<SurfaceTriangle> = mesh
-        .triangles
-        .iter()
-        .map(|t| t.map(corner))
-        .chain(mesh.quads.iter().flat_map(|q| {
-            let p = q.map(corner);
-            [[p[0], p[1], p[2]], [p[0], p[2], p[3]]]
-        }))
-        .map(|points| SurfaceTriangle { points, cell: 0 })
-        .collect();
     let h = f64::from(grid.spacing);
-    let surface = Nearest::new(&triangles, 3. * h);
+    let surface = meshed(&case.surface);
     let [nx, ny, nz] = grid.dimensions;
     // At each node 2.5 to 3.5 steps deep that the engine reads more than half
     // a step too deep, how far the engine's depth and the pass's lie from the
@@ -1012,6 +1038,93 @@ fn beside_a_crossing_of_the_cages_own_parts_the_pass_reads_the_true_depth() {
     assert!(median(&pass).abs() <= 0.15, "{summary}");
     assert!(within >= 3_300, "{summary}");
     assert!(worst <= 1., "{summary}");
+}
+
+// Under the surface where parts cross, where a Shell's inner skin lies. The engine's own values
+// there are those of the buried skins (off by 1.4 to 2.3 steps at one node in a hundred of the
+// band, by more than 3 at the worst). In the band the pass is within 0.27 of a step of the true
+// depth at 99 nodes in 100; at most one pair of neighbours in 600 is unevenly off, by over 0.3 of
+// a step, which is what shows as a ring of pimples; and hardly a value moves away from the truth.
+// On a form whose parts do not meet nothing moves at all. Deeper, where a buried skin's values
+// lie beside others that take the smooth reading, they take it too, with no seam (one pair in 140
+// over 0.35 apart). Seen failing on the rule before it, that a value within half a step of its
+// reading stays, the reading then taken between nodes (0.37 to 0.42, one pair in 40, 357 values the
+// worse for it) or from the nearest held point as now (up to 0.47, one in 41), on a held point not
+// followed to the foot of the node (up to 0.31, one in 84), on one followed to a skin buried in the
+// clay as well (2.9, one in 33), on the engine's word for the place it means, with no look whether
+// the surface passes there (3.8, one in 18), on that place not asked at all (70 values the worse
+// for it on the level blocks), on no passing over from the one value to the other (69 on the
+// leaning ones), and on the nearest held point taken at any depth (a seam at one pair in 16).
+#[test]
+fn under_the_surface_where_parts_cross_the_pass_is_true_and_even() {
+    let level = [[-0.9, -0.5, -0.3], [0.9, 0.5, 0.3]];
+    let leaning = [[-1.2, -0.7, -0.22], [1.2, 0.7, 0.22]];
+    let through = [
+        [[-0.3, -0.9, -0.3], [0.3, 0.7, 0.3]],
+        [[-0.3, -1.1, -0.6], [0.3, 1.1, 0.6]],
+    ];
+    let smooth = |lattice: Lattice| plain(String::new(), &lattice, 0.24).unwrap().surface;
+    for (name, form) in [
+        ("Curled tentacle", smooth(curled_tentacle())),
+        ("Crossing bars", smooth(crossing_bars())),
+        ("Level blocks", crossing_blocks(level, through[0], 0., 0.24)),
+        (
+            "Leaning blocks",
+            crossing_blocks(leaning, through[1], 20., 0.24),
+        ),
+    ] {
+        let grid = form.grid();
+        let truer = grid.true_distances();
+        let surface = meshed(&form);
+        let (h, [nx, ny, _]) = (grid.spacing, grid.dimensions);
+        let band = KEPT_STEPS * h;
+        // How far the pass's depth lies from the true one, in steps.
+        let mut off = vec![f32::NAN; truer.len()];
+        let (mut errors, mut moved, mut worse) = (Vec::new(), 0, 0);
+        for (i, (&engine, &value)) in grid.distances.iter().zip(&truer).enumerate() {
+            if value >= 0. || value < -14. * h {
+                continue;
+            }
+            let at = [i % nx, i / nx % ny, i / (nx * ny)];
+            let p: D = std::array::from_fn(|a| f64::from(grid.origin[a] + at[a] as f32 * h));
+            let depth = surface.closest(p).0 as f32;
+            off[i] = (-value - depth) / h;
+            if -value <= band {
+                errors.push(off[i].abs());
+                moved += usize::from(engine.to_bits() != value.to_bits());
+                worse += usize::from(off[i].abs() > (engine.abs() - depth).abs() / h + 0.05);
+            }
+        }
+        let (mut near, mut deep) = ([0; 2], [0; 2]);
+        for i in 0..off.len() - nx * ny {
+            for j in [i + 1, i + nx, i + nx * ny] {
+                let gap = (off[i] - off[j]).abs();
+                let (high, low) = (truer[i].max(truer[j]), truer[i].min(truer[j]));
+                let skins = [i, j].map(|k| -grid.distances[k] <= band);
+                if gap.is_nan() {
+                    continue;
+                }
+                // (Nearer the surface than that a value is mostly a kept corner.)
+                if high < -1.5 * h && low >= -band {
+                    near = [near[0] + 1, near[1] + usize::from(gap > 0.3)];
+                } else if high < -band - 1.5 * h && skins[0] != skins[1] {
+                    deep = [deep[0] + 1, deep[1] + usize::from(gap > 0.35)];
+                }
+            }
+        }
+        errors.sort_by(f32::total_cmp);
+        let most = errors[errors.len() * 99 / 100];
+        println!(
+            "{name}: {most:.3} of a step off at 99 of 100 nodes, {near:?} pairs uneven, \
+             {deep:?} deep inside, {moved} moved, {worse} the worse for it"
+        );
+        assert!(most < 0.29, "{name}: {most:.3} of a step off");
+        assert!(400 * near[1] < near[0], "{name}: uneven at {near:?}");
+        assert!(100 * deep[1] <= deep[0], "{name}: a seam at {deep:?}");
+        assert!(worse < 40, "{name}: {worse} the worse for it");
+        let meet = name != "Curled tentacle";
+        assert_eq!(moved > 0 && deep[0] > 0, meet, "{name}: {moved} moved");
+    }
 }
 
 /// A ball 10 grid steps across its radius, as the engine measures one: true
