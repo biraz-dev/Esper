@@ -11,9 +11,10 @@
 use super::{add, bent, cross, crumbs, dot, skins, sq, sub, Triangle, Volume, FAR, V};
 use crate::{norm, GuideTriangle};
 use skins::{clear, foot, from_seen, from_segment, tells, Crease, Skin, Skins};
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 /// How far a sheet runs from its curve, along the surface, in Junction blends (and two steps
 /// more), and over how much of that its fillet fades out.
@@ -49,6 +50,17 @@ const APART: f32 = 2.5;
 
 /// How many short curves are too many to lay.
 const MANY: usize = 64;
+/// How far a place must stand out of a flat face, in steps of the grid, to be no part of it.
+const OUT: f32 = 0.05;
+/// The opening of two flat faces from which on the one is a side of a hollow over the other by
+/// itself, and no other side of its sheet is looked for: below it they all but run side by side.
+const BESIDE_FACE: f32 = 0.3;
+/// How much wider than itself a fillet is taken to be where it is asked how high it may stand over
+/// a flat face, so that none is cut that lies between that face and another part; and the same
+/// where three sheets come together, which fill more than two.
+const OVER: [f32; 2] = [1.1, 1.3];
+/// How far a face's normals may turn off its plane before it is no flat face at all.
+const FLAT: f32 = 0.0045;
 
 fn ease(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
@@ -184,9 +196,11 @@ pub(super) struct Sheet {
     apart: Vec<V>,
     /// Which of the triangles the curve itself passes through.
     through: Vec<bool>,
-    /// The boxes of the triangles, of each eight of them, and of each eight of those.
-    boxes: [Vec<Eight>; 3],
+    boxes: Boxes,
     seen_only: bool,
+    /// The triangle of the last side found over a face of the other sheet (`standing_out`): the
+    /// next is looked for from there, as it is most often the same face.
+    side: Cell<u32>,
 }
 /// How a node stands to one sheet.
 #[derive(Clone, Copy)]
@@ -256,6 +270,82 @@ impl Eight {
             }
         }
         sum.map(|d| d * 0.99999)
+    }
+    /// How far any place of each reaches this way.
+    fn along(&self, way: V) -> [f32; 8] {
+        let mut sum = [0.; 8];
+        for ((lo, hi), way) in self.lo.iter().zip(&self.hi).zip(way) {
+            let side = if way > 0. { hi } else { lo };
+            for k in 0..8 {
+                sum[k] += way * side[k];
+            }
+        }
+        sum
+    }
+}
+/// Many boxes, laid out eight by eight, those eights eight by eight, and so once more.
+struct Boxes {
+    count: usize,
+    layers: [Vec<Eight>; 3],
+}
+impl Boxes {
+    fn of(all: &[[V; 2]]) -> Self {
+        let (each, blocks) = Eight::of(all);
+        let (blocks, groups) = Eight::of(&blocks);
+        let (groups, _) = Eight::of(&groups);
+        Self {
+            count: all.len(),
+            layers: [each, blocks, groups],
+        }
+    }
+    /// How far `p` lies from one of them.
+    fn away(&self, k: usize, p: V) -> f32 {
+        self.layers[0][k / 8].away(p)[k % 8].sqrt()
+    }
+    /// Shows `look` each of the boxes that lies no further from `p` than `most`, squared: at first
+    /// the one given, then what `look` returns. `some`: which of an eight of one of the layers (0:
+    /// the boxes themselves) are worth it.
+    fn near(
+        &self,
+        some: impl Fn(usize, usize) -> [bool; 8],
+        p: V,
+        mut most: f32,
+        mut look: impl FnMut(usize, f32) -> f32,
+    ) {
+        let [each, blocks, groups] = &self.layers;
+        let there = |away: &[f32; 8], most: f32| away.iter().any(|&a| a <= most);
+        for (i, group) in groups.iter().enumerate() {
+            let away = group.away(p);
+            if !there(&away, most) {
+                continue;
+            }
+            let of = (8 * i..blocks.len()).zip(away).zip(some(2, i));
+            for ((i, away), some_there) in of {
+                if away > most || !some_there {
+                    continue;
+                }
+                let away = blocks[i].away(p);
+                if !there(&away, most) {
+                    continue;
+                }
+                let of = (8 * i..each.len()).zip(away).zip(some(1, i));
+                for ((i, away), some_there) in of {
+                    if away > most || !some_there {
+                        continue;
+                    }
+                    let away = each[i].away(p);
+                    if !there(&away, most) {
+                        continue;
+                    }
+                    let of = (8 * i..self.count).zip(away).zip(some(0, i));
+                    for ((k, away), some_there) in of {
+                        if away <= most && some_there {
+                            most = look(k, away);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 /// Whether any part of a triangle can lie on a side of a hollow: it is not turned inside out, or
@@ -368,17 +458,15 @@ impl Sheet {
             .iter()
             .map(|&t| skin.tris[t as usize].extent())
             .collect();
-        let (each, blocks) = Eight::of(&all);
-        let (blocks, groups) = Eight::of(&blocks);
-        let (groups, _) = Eight::of(&groups);
         let mut sheet = Self {
             torn: Vec::new(),
             through: vec![false; ids.len()],
             ids,
             along,
             apart,
-            boxes: [each, blocks, groups],
+            boxes: Boxes::of(&all),
             seen_only,
+            side: Cell::new(NONE),
         };
         sheet.torn = sheet
             .ids
@@ -436,6 +524,18 @@ impl Sheet {
             }
             best
         });
+        self.squarest(skin, p, index, best, reach)
+    }
+    /// Of the triangles as near as the nearest that was found (`index`, with its reach), the one
+    /// that `p` stands most squarely before.
+    fn squarest(
+        &self,
+        skin: &Skin,
+        p: V,
+        mut index: usize,
+        best: f32,
+        reach: impl Fn(usize) -> f32,
+    ) -> u32 {
         if best == f32::MAX || self.squarely(skin, index, p, best) {
             return index as u32;
         }
@@ -452,39 +552,204 @@ impl Sheet {
     }
     /// Shows `look` each triangle whose box lies no further from `p` than `most`, squared: at
     /// first the one given, then what `look` returns.
-    fn within(&self, p: V, most: f32, look: impl FnMut(usize) -> f32) {
-        self.among(|_, _| true, p, most, look);
+    fn within(&self, p: V, most: f32, mut look: impl FnMut(usize) -> f32) {
+        self.boxes.near(|_, _| [true; 8], p, most, |k, _| look(k));
     }
-    /// The same, but passes over the eights of triangles (0), and the eights of those (1), that
-    /// are not among `some`.
-    fn among(
+    /// The same for those triangles alone whose boxes reach further along `way` than `over`.
+    fn within_out(&self, p: V, way: V, over: f32, most: f32, mut look: impl FnMut(usize) -> f32) {
+        let layers = &self.boxes.layers;
+        let out = |layer: usize, i: usize| layers[layer][i].along(way).map(|along| along > over);
+        self.boxes.near(out, p, most, |k, _| look(k));
+    }
+    pub(super) fn stand(&self, skin: &Skin, p: V, hint: u32, known: Option<u32>) -> Option<Stand> {
+        self.stand_at(skin, p, self.nearest(skin, p, hint, known))
+    }
+    /// How `p` stands to the nearest flat face of the sheet that stands out of a plane (some
+    /// corner of its triangle lies further along `way` than `over`) and that `p` stands before,
+    /// no further off than `most`; begun from the last one found. Not the face of the triangle
+    /// `own`, where that comes up through the plane. And `p` stands before a face squarely, or
+    /// round a crisp edge of it, as round the top of a low wall. Past any other end of a
+    /// triangle the face goes on in the next, or the sheet bends away: the way from that end to
+    /// `p` would be taken for the facing of a wall that is not there.
+    fn standing_out(
         &self,
-        some: impl Fn(usize, usize) -> bool,
+        skin: &Skin,
         p: V,
-        mut most: f32,
-        mut look: impl FnMut(usize) -> f32,
-    ) {
-        let [each, blocks, groups] = &self.boxes;
-        for (i, group) in groups.iter().enumerate() {
-            for (i, away) in (8 * i..blocks.len()).zip(group.away(p)) {
-                if away > most || !some(1, i) {
-                    continue;
-                }
-                for (i, away) in (8 * i..each.len()).zip(blocks[i].away(p)) {
-                    if away > most || !some(0, i) {
-                        continue;
-                    }
-                    for (k, away) in (8 * i..self.ids.len()).zip(each[i].away(p)) {
-                        if away <= most {
-                            most = look(k);
-                        }
+        (way, over): (V, f32),
+        (own, same): (u32, V),
+        most: f32,
+        met: impl Fn(u32) -> f32,
+    ) -> Option<Stand> {
+        let h = skin.h;
+        let own = &skin.tris[own as usize];
+        let reach = |k: usize| {
+            let t = self.ids[k] as usize;
+            let (tri, guide) = (&skin.tris[t], &skin.guides[t]);
+            let height = dot(sub(p, tri.p[0]), tri.n);
+            let out = |corner: &V| dot(way, *corner) > over;
+            if height <= 0. || self.torn[k] || !guide.flat || !tri.p.iter().any(out) {
+                return f32::MAX;
+            }
+            if met(t as u32) <= 0. {
+                return f32::MAX;
+            }
+            let level = dot(own.n, sub(tri.p[0], own.p[0])).abs() < 0.002 * h;
+            if level && dot(tri.n, own.n) > 0.99999 {
+                return f32::MAX;
+            }
+            // A face through the sheet's own nearest place is no other side either: it meets the
+            // own face there, as the rim of a floor does along the floor's edge, and the place is
+            // the same one told from beyond that edge. (By the face's plane, not by the triangle:
+            // the next triangle of the same face would answer with its nearest corner.)
+            if dot(sub(same, tri.p[0]), tri.n).abs() < 0.02 * h {
+                return f32::MAX;
+            }
+            let (weights, at) = foot(p, tri, guide);
+            let off = sub(p, at);
+            let aside = sq(add(off, tri.n, -height)).sqrt();
+            if aside > 0.5 * height + 0.1 * h && dot(weights, guide.crisp) < 0.5 {
+                return f32::MAX;
+            }
+            sq(off)
+        };
+        let (mut index, mut best) = (usize::MAX, most * most);
+        let hint = self.side.get() as usize;
+        if hint < self.ids.len() {
+            let d = reach(hint);
+            if d <= best {
+                (index, best) = (hint, d);
+            }
+        }
+        self.within_out(p, way, over, best, |k| {
+            let d = reach(k);
+            if d < best || (d == best && k < index) {
+                (best, index) = (d, k);
+            }
+            best
+        });
+        if index == usize::MAX {
+            return None;
+        }
+        self.side.set(index as u32);
+        self.stand_at(skin, p, self.squarest(skin, p, index, best, reach))
+    }
+    /// The side that this sheet has in a hollow over a flat face of the other sheet (`face`: how
+    /// `p` stands to that), where its `own` nearest place is no such side. A hollow over a face
+    /// lies in front of it, between it and what stands out of it. A flat face of this sheet that
+    /// lies level with that face, or behind it, or faces the same way a little before it, bounds
+    /// no hollow over it: such is a part's own floor at the foot of its wall, where the other part
+    /// lies in that floor with its top flush, or a little higher, or a little lower. The side is
+    /// then the wall: the nearest face of this sheet that does stand out of the other's, if a
+    /// fillet reaches from the one to the other (`reach`: how wide it can be here at most).
+    fn over(
+        &self,
+        roofs: &Roofs,
+        p: V,
+        own: &Stand,
+        face: &Stand,
+        reach: impl FnOnce() -> f32,
+    ) -> Option<(Stand, f32)> {
+        let skin = roofs.skin;
+        let flat = |s: &Stand| skin.guides[s.tri as usize].flat;
+        if !flat(own) || !flat(face) {
+            return None;
+        }
+        // (On most faces nothing of another part stands.)
+        let meeting = roofs.meeting(
+            *roofs
+                .within
+                .get(face.tri as usize)
+                .filter(|&&f| f != NONE)?,
+        );
+        if meeting.is_empty() {
+            return None;
+        }
+        let plane = &skin.tris[face.tri as usize];
+        let level = dot(plane.n, plane.p[0]) + OUT * skin.h;
+        // The sheet's own nearest place: straight back along the way it is carried. Whether
+        // another side counts hangs on that place alone, never on where the triangle it lies in
+        // happens to end, nor on which of two faces that meet in it the place is told from.
+        // Level with the other's face or behind it, the place bounds no hollow over that face,
+        // and the other side counts in full. Before it, the other side counts as far as a face
+        // that the place lies on runs side by side with the other's face: the own triangle's, and
+        // where the place is on an edge or a corner of that, the faces that meet it there (round
+        // the rim of a floor the place is the rim's edge, whether told from the floor or from the
+        // rim's own face).
+        let place = add(p, own.normal, -own.distance);
+        let counts = if dot(plane.n, place) <= level {
+            1.
+        } else {
+            let t = own.tri as usize;
+            let beside = |n: V| 1. - ease(opening(n, plane.n) / BESIDE_FACE);
+            let mut counts = beside(skin.tris[t].n);
+            let (weights, _) = foot(p, &skin.tris[t], &skin.guides[t]);
+            let corners = skin.guides[t].corners;
+            let on = |u: usize| {
+                let there = skin.guides[u].corners;
+                (0..3).all(|c| weights[c] <= 1e-6 || there.contains(&corners[c]))
+            };
+            if counts < 1. && weights.iter().any(|&w| w <= 1e-6) {
+                let first = (0..3).find(|&c| weights[c] > 1e-6).unwrap_or(0);
+                for &slot in skin.around.at(corners[first]) {
+                    let u = slot as usize / 3;
+                    if u != t
+                        && on(u)
+                        && skin.guides[u].flat
+                        && self.ids.binary_search(&(u as u32)).is_ok()
+                    {
+                        counts = counts.max(beside(skin.tris[u].n));
                     }
                 }
             }
+            counts
+        };
+        if counts <= 0. {
+            return None;
         }
+        // (`p` stands before the side: it is no nearer to it than nothing.)
+        let most = face.distance + reach();
+        if most <= 0. {
+            return None;
+        }
+        // (Nor is a search worth while where none of them can be the side: where each is out of
+        // reach, or `p` stands behind all of it, or it lies in the own triangle's plane, or it
+        // goes through the own nearest place. `standing_out` says so of every triangle by itself;
+        // here it is said of a whole face at once, and only where it holds for every triangle
+        // the face can have.)
+        let (h, floor) = (skin.h, &skin.tris[own.tri as usize]);
+        let may = |met: &Met| {
+            let wall = &roofs.faces[met.face as usize];
+            let [lo, hi] = roofs.extents[met.face as usize];
+            let corner = |i: usize| -> V { std::array::from_fn(|k| [lo, hi][i >> k & 1][k]) };
+            let far = |q: V| (0..8).map(|i| sq(sub(corner(i), q))).fold(0., f32::max);
+            let slack = |q: V| wall.off + wall.spread * far(q).sqrt();
+            let near = |k: usize| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.);
+            let level = |i: usize| dot(floor.n, sub(corner(i), floor.p[0])).abs() < 0.002 * h;
+            sq([near(0), near(1), near(2)]) <= most * most
+                && dot(wall.way, sub(p, wall.place)) + slack(p) > 0.
+                && !(dot(wall.way, floor.n) - wall.spread > 0.99999 && (0..8).all(level))
+                && dot(sub(place, wall.place), wall.way).abs() + slack(place) >= 0.02 * h
+        };
+        if !meeting.iter().any(may) {
+            return None;
+        }
+        let met = |t: u32| {
+            let lies = roofs.within[t as usize];
+            let met = meeting.binary_search_by_key(&lies, |met| met.face);
+            met.map_or(0., |at| meeting[at].counts)
+        };
+        let side = self.standing_out(skin, p, (plane.n, level), (own.tri, place), most, met)?;
+        // The next node looks for its nearest place from this node's, as ever.
+        Some((
+            Stand {
+                hint: own.hint,
+                ..side
+            },
+            counts * met(side.tri),
+        ))
     }
-    pub(super) fn stand(&self, skin: &Skin, p: V, hint: u32, known: Option<u32>) -> Option<Stand> {
-        let index = self.nearest(skin, p, hint, known);
+    /// How `p` stands to one of the sheet's triangles.
+    fn stand_at(&self, skin: &Skin, p: V, index: u32) -> Option<Stand> {
         let tri = *self.ids.get(index as usize)?;
         let (t, guide) = (&skin.tris[tri as usize], &skin.guides[tri as usize]);
         let (weights, foot) = if self.torn[index as usize] {
@@ -601,7 +866,6 @@ struct Curve {
     /// a fillet that wide would run from here: so far this curve has its say in it.
     widest: f32,
     further: Option<[Sheet; 2]>,
-    roofs: Roofs,
 }
 impl Curve {
     /// What the overlap allows at the place of the curve nearest to `p`.
@@ -621,200 +885,437 @@ impl Curve {
         }
         best.1
     }
-    /// The least that the distance can be under the roofs at `p`, which stands so to the two
-    /// sheets and where a fillet between them can be so wide.
-    fn floor(&self, skin: &Skin, p: V, stands: &[Stand; 2], width: f32) -> f32 {
-        let far = stands.map(|s| s.distance);
-        let (near, lap) = (far[0].min(far[1]), filled(far[0], far[1], width));
-        let planes = self.roofs.planes.iter().enumerate();
-        let above = planes.map(|(plane, &(q, n))| (plane, dot(n, sub(p, q))));
-        let rises = |plane| self.roofs.rises(skin, &self.sheets, self.widest, plane);
-        let own = |rises: &Rises| [0, 1].map(|s| rises.each[s][stands[s].hint as usize]);
-        // Between the two nearest places.
-        let (mut floor, mut roof) = (-FAR, None);
-        for (plane, above) in above.clone() {
-            // (No clay that sheets come to here, two or three, lies deeper than half a width: the
-            // widest of all, as other hollows between the same two can be wider than this one.)
-            if above > floor.max(near - 0.5 * self.widest) {
-                let rises = rises(plane);
-                let [a, b] = own(rises);
-                if above - a.max(b) > floor {
-                    (floor, roof) = (above - a.max(b), Some((above, rises)));
+}
+
+/// How far two stretches lie apart, squared.
+fn stretches([p, q]: [V; 2], [r, s]: [V; 2]) -> f32 {
+    let (u, v, w) = (sub(q, p), sub(s, r), sub(p, r));
+    let (a, b, c, e, f) = (sq(u), dot(u, v), dot(u, w), sq(v), dot(v, w));
+    let whole = a * e - b * b;
+    // Where along each the two lines come nearest: and where that is past an end, that end.
+    let mut i = if whole > 1e-9 * a * e {
+        ((b * f - c * e) / whole).clamp(0., 1.)
+    } else {
+        0.
+    };
+    let mut j = if e > 0. { (b * i + f) / e } else { 0. };
+    if !(0. ..=1.).contains(&j) {
+        j = j.clamp(0., 1.);
+        i = if a > 0. {
+            ((b * j - c) / a).clamp(0., 1.)
+        } else {
+            0.
+        };
+    }
+    sq(sub(add(p, u, i), add(r, v, j)))
+}
+/// How far two triangles lie apart, squared: nothing where they cross. (The least of what lies
+/// between a corner or an edge of the one and the other: and where an edge goes through the
+/// other's plane, between that place and the other.)
+fn apart(a: &Triangle, b: &Triangle) -> f32 {
+    let mut least = FAR;
+    for (one, other) in [(a, b), (b, a)] {
+        let high = one.p.map(|p| dot(other.n, sub(p, other.p[0])));
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            least = least.min(other.distance2(one.p[i]));
+            if (high[i] < 0.) != (high[j] < 0.) {
+                let along = high[i] / (high[i] - high[j]);
+                let through = add(one.p[i], sub(one.p[j], one.p[i]), along);
+                least = least.min(other.distance2(through));
+            }
+        }
+    }
+    for i in 0..3 {
+        for j in 0..3 {
+            let (one, other) = ([a.p[i], a.p[(i + 1) % 3]], [b.p[j], b.p[(j + 1) % 3]]);
+            least = least.min(stretches(one, other));
+        }
+    }
+    least
+}
+/// How high a fillet may stand over each flat face of the form.
+struct Roofs<'a> {
+    skin: &'a Skin<'a>,
+    /// All that is seen, and which ways its triangles look.
+    seen: &'a Sheet,
+    /// Which part of the form each triangle lies on: all that hangs together along the surface;
+    /// and of each part, all of it that is seen.
+    parts: Vec<u32>,
+    whole: Vec<Whole>,
+    /// The flat faces, the boxes round them, and which of them each triangle lies in.
+    faces: Vec<Face>,
+    boxes: Boxes,
+    within: Vec<u32>,
+    /// The triangles that lie in a face, one face after another.
+    lying: Vec<u32>,
+    extents: Vec<[V; 2]>,
+    /// The flat faces of other parts that a flat face meets, for those asked about (`meeting`).
+    meets: RefCell<HashMap<u32, Rc<[Met]>>>,
+    /// What stood highest where that was looked for of late: the latest first.
+    late: Cell<[u32; LATE]>,
+    /// What the search has done, counted in the tests alone: the triangles it looked at, and how
+    /// often it went through a part's boxes.
+    #[cfg(test)]
+    work: Cell<[u64; 2]>,
+}
+/// The seen triangles of one part (their places in the seen sheet), with their boxes and those of
+/// the ways they look.
+const LATE: usize = 6;
+struct Whole {
+    part: u32,
+    seen: Vec<u32>,
+    boxes: Boxes,
+    looks: Boxes,
+}
+/// A flat face of another part that stands on a face, and how far it counts as standing on it.
+struct Met {
+    face: u32,
+    counts: f32,
+}
+struct Face {
+    place: V,
+    way: V,
+    /// How bent it is, of what still counts as flat.
+    bent: f32,
+    part: u32,
+    /// Its triangles: which of `Roofs::lying`.
+    tris: Range<u32>,
+    /// How far at most a corner of its triangles lies off the plane through `place`, and how far
+    /// at most one of them looks from `way`.
+    off: f32,
+    spread: f32,
+}
+impl<'a> Roofs<'a> {
+    fn new(skin: &'a Skin<'a>, seen: &'a Sheet) -> Self {
+        let count = skin.tris.len();
+        // Every triangle that hangs together with others takes the number of the first of them.
+        let gathered = |joins: &dyn Fn(usize, usize) -> bool| {
+            let mut of = vec![NONE; count];
+            let mut queue = Vec::new();
+            for first in 0..count {
+                if of[first] != NONE || !joins(first, first) {
+                    continue;
+                }
+                of[first] = first as u32;
+                queue.push(first);
+                while let Some(t) = queue.pop() {
+                    for &corner in &skin.guides[t].corners {
+                        for &slot in skin.around.at(corner) {
+                            let next = slot as usize / 3;
+                            if of[next] == NONE && joins(first, next) {
+                                of[next] = first as u32;
+                                queue.push(next);
+                            }
+                        }
+                    }
+                }
+            }
+            of
+        };
+        let parts = gathered(&|_, _| true);
+        // How far a triangle's smooth surface turns off its plane, of what still counts as flat.
+        let bent = |t: usize| {
+            let (guide, n) = (&skin.guides[t], skin.tris[t].n);
+            let off = guide.bend.map(|bend| sq(sub(bend, n)));
+            off[0].max(off[1]).max(off[2]).sqrt() / FLAT
+        };
+        let level = |first: usize, t: usize| {
+            let (face, tri) = (&skin.tris[first], &skin.tris[t]);
+            let mut off = tri.p.iter().map(|&p| dot(face.n, sub(p, face.p[0])).abs());
+            bent(t) < 1.
+                && !tri.is_line()
+                && dot(face.n, tri.n) > 0.9
+                && off.all(|off| off < 0.02 * skin.h)
+        };
+        let of = gathered(&level);
+        let mut known = HashMap::<u32, usize>::new();
+        let (mut faces, mut boxes) = (Vec::<Face>::new(), Vec::<[V; 2]>::new());
+        let mut within = vec![NONE; count];
+        for (t, &first) in of.iter().enumerate().filter(|(_, &first)| first != NONE) {
+            let tri = &skin.tris[t];
+            let face = *known.entry(first).or_insert_with(|| {
+                boxes.push([[FAR; 3], [-FAR; 3]]);
+                faces.push(Face {
+                    place: tri.p[0],
+                    way: tri.n,
+                    bent: 1.,
+                    part: parts[t],
+                    tris: 0..0,
+                    off: 0.,
+                    spread: 0.,
+                });
+                faces.len() - 1
+            });
+            within[t] = face as u32;
+            faces[face].bent = faces[face].bent.min(bent(t));
+            let (place, way) = (faces[face].place, faces[face].way);
+            let off = tri.p.map(|corner| dot(way, sub(corner, place)).abs());
+            faces[face].off = off.into_iter().fold(faces[face].off, f32::max);
+            faces[face].spread = faces[face].spread.max(sq(sub(tri.n, way)).sqrt());
+            boxes[face] = box_of([boxes[face], tri.extent()].into_iter());
+        }
+        let lies = |t: &u32| within[*t as usize] != NONE;
+        let mut lying: Vec<u32> = (0..count as u32).filter(lies).collect();
+        lying.sort_by_key(|&t| within[t as usize]);
+        let mut from = 0;
+        for (i, face) in faces.iter_mut().enumerate() {
+            let its = |t: &&u32| within[**t as usize] == i as u32;
+            let to = from + lying[from..].iter().take_while(its).count();
+            face.tris = from as u32..to as u32;
+            from = to;
+        }
+        let mut whole = Vec::<Whole>::new();
+        let mut known = HashMap::<u32, usize>::new();
+        for (k, &t) in seen.ids.iter().enumerate() {
+            let part = parts[t as usize];
+            let which = *known.entry(part).or_insert_with(|| {
+                whole.push(Whole {
+                    part,
+                    seen: Vec::new(),
+                    boxes: Boxes::of(&[]),
+                    looks: Boxes::of(&[]),
+                });
+                whole.len() - 1
+            });
+            whole[which].seen.push(k as u32);
+        }
+        for one in &mut whole {
+            let tris = one
+                .seen
+                .iter()
+                .map(|&k| &skin.tris[seen.ids[k as usize] as usize]);
+            one.boxes = Boxes::of(&tris.clone().map(|tri| tri.extent()).collect::<Vec<_>>());
+            one.looks = Boxes::of(&tris.map(|tri| [tri.n; 2]).collect::<Vec<_>>());
+        }
+        Self {
+            skin,
+            seen,
+            parts,
+            whole,
+            faces,
+            boxes: Boxes::of(&boxes),
+            extents: boxes,
+            within,
+            lying,
+            meets: RefCell::new(HashMap::new()),
+            late: Cell::new([NONE; LATE]),
+            #[cfg(test)]
+            work: Cell::new([0; 2]),
+        }
+    }
+    #[cfg(test)]
+    fn did(&self, which: usize) {
+        let mut work = self.work.get();
+        work[which] += 1;
+        self.work.set(work);
+    }
+    /// Whether a node's two nearest places lie on flat faces that all but run side by side and
+    /// within a step of one plane, on one of which something of another part stands.
+    fn level_under_a_wall(&self, p: V, stands: [Stand; 2]) -> bool {
+        let skin = self.skin;
+        let face = |s: &Stand| {
+            let face = self.within.get(s.tri as usize).copied()?;
+            (face != NONE && skin.guides[s.tri as usize].flat).then_some(face)
+        };
+        let [Some(a), Some(b)] = [face(&stands[0]), face(&stands[1])] else {
+            return false;
+        };
+        let [m, n] = stands.map(|s| skin.tris[s.tri as usize].n);
+        let [one, other] = stands.map(|s| add(p, s.normal, -s.distance));
+        opening(m, n) < BESIDE_FACE
+            && dot(m, sub(one, other)).abs() < skin.h
+            && (!self.meeting(a).is_empty() || !self.meeting(b).is_empty())
+    }
+    /// The flat faces of other parts that stand on a flat face, each with how far it counts as
+    /// standing on it: in full where what stands out of the face's plane comes within a tenth of a
+    /// step of the face, not at all from two steps off. A wall is a side of the hollow over
+    /// another part's face where it stands on that face. Where the face ends a little way off, the
+    /// corner at the wall's foot is the wall's own part's, and the wall has nothing of the other
+    /// part to be rounded into there. (The fillet under the corner's middle is all but gone a step
+    /// off already: a side that counts for half leaves a fiftieth of it.) In the order of the
+    /// faces.
+    fn meeting(&self, face: u32) -> Rc<[Met]> {
+        if let Some(kept) = self.meets.borrow().get(&face) {
+            return kept.clone();
+        }
+        let (skin, h) = (self.skin, self.skin.h);
+        let of = |face: usize| {
+            let tris = &self.faces[face].tris;
+            &self.lying[tris.start as usize..tris.end as usize]
+        };
+        let apart_boxes = |[lo, hi]: [V; 2], [low, high]: [V; 2]| {
+            let off = |k: usize| (lo[k] - high[k]).max(low[k] - hi[k]).max(0.);
+            sq([off(0), off(1), off(2)])
+        };
+        let (near, most) = (0.1 * h, 2.1 * h);
+        let (floor, extent) = (&self.faces[face as usize], self.extents[face as usize]);
+        let part = floor.part;
+        let out = |c: &V| dot(floor.way, sub(*c, floor.place)) > OUT * h;
+        let mut found = Vec::new();
+        for (other, &there) in self.extents.iter().enumerate() {
+            if self.faces[other].part == part || apart_boxes(extent, there) >= most * most {
+                continue;
+            }
+            let mut gap = most * most;
+            let stands: Vec<_> = of(other).iter().map(|&b| &skin.tris[b as usize]).collect();
+            let stands: Vec<_> = stands.into_iter().filter(|b| b.p.iter().any(out)).collect();
+            'all: for &a in of(face as usize) {
+                let a = &skin.tris[a as usize];
+                if apart_boxes(a.extent(), there) >= gap {
+                    continue;
+                }
+                for &b in &stands {
+                    if apart_boxes(a.extent(), b.extent()) < gap {
+                        gap = gap.min(apart(a, b));
+                        if gap <= near * near {
+                            break 'all;
+                        }
+                    }
+                }
+            }
+            let counts = 1. - ease((gap.sqrt() - near) / (2. * h));
+            if counts > 0. {
+                found.push(Met {
+                    face: other as u32,
+                    counts,
+                });
+            }
+        }
+        let found: Rc<[Met]> = found.into();
+        self.meets.borrow_mut().insert(face, found.clone());
+        found
+    }
+    /// How high the highest corner of a triangle stands over a face: what a fillet so wide has to
+    /// reach up to there.
+    fn over(&self, t: u32, face: &Face, wide: f32) -> f32 {
+        let tri = &self.skin.tris[t as usize];
+        let [a, b, c] = tri.p.map(|p| dot(face.way, sub(p, face.place)));
+        let top = a.max(b).max(c);
+        if top <= 0.002 * self.skin.h {
+            return 0.;
+        }
+        top + deeper(-dot(face.way, tri.n), wide)
+    }
+    /// How high over a face a fillet so wide may stand at `p`: as high as it does against a
+    /// triangle of these parts that stands over the face, begun from the height `from` that goes
+    /// with the triangle's part. `best` is found already, and `enough` is the most.
+    fn rise(
+        &self,
+        p: V,
+        face: &Face,
+        parts: [u32; 3],
+        from: [f32; 3],
+        [wide, best, enough]: [f32; 3],
+    ) -> f32 {
+        let (level, back) = (dot(face.way, face.place), face.way.map(|w| -w));
+        let (best, root) = (Cell::new(best), wide.sqrt());
+        let found = Cell::new(NONE);
+        // What a triangle of the seen sheet lifts, if it is no further than `least`, squared.
+        let look = |k: usize, least: f32, from: f32| {
+            #[cfg(test)]
+            self.did(0);
+            let t = self.seen.ids[k];
+            let over = self.over(t, face, wide);
+            if over <= best.get() {
+                return;
+            }
+            // (No nearer than its box, nor than its plane: so most need no more than that.)
+            let tri = &self.skin.tris[t as usize];
+            let off = dot(tri.n, sub(p, tri.p[0]));
+            let least = least.max(off * off).sqrt();
+            if from + reaching(root, least) <= best.get() {
+                return;
+            }
+            let far = self.seen.away(self.skin, k, p).sqrt();
+            let there = over.min(from + reaching(root, far));
+            if there > best.get() {
+                best.set(there);
+                found.set(k as u32);
+            }
+        };
+        // Those of late first: where the triangles are small the nearest seldom stands high
+        // enough, but one that did near by does, and then there is nothing to search for.
+        let late = self.late.get();
+        let latest = |found: u32| {
+            if found != NONE && found != late[0] {
+                let mut late = late;
+                let at = late.iter().position(|&k| k == found).unwrap_or(LATE - 1);
+                late.copy_within(0..at, 1);
+                late[0] = found;
+                self.late.set(late);
+            }
+        };
+        for k in late {
+            let Some(&t) = self.seen.ids.get(k as usize) else {
+                break;
+            };
+            let of = self.parts[t as usize];
+            if let Some(which) = parts.iter().position(|&part| part == of) {
+                // (No further off than the search below would look, or the answer would hang
+                // on which nodes were asked before this one.)
+                let [lo, hi] = self.skin.tris[t as usize].extent();
+                let near = |a: usize| (lo[a] - p[a]).max(p[a] - hi[a]).max(0.);
+                let away = 0.99999 * sq([near(0), near(1), near(2)]);
+                let most = (root - (best.get() - from[which]).max(0.).sqrt())
+                    .max(0.)
+                    .powi(4);
+                if away > most {
+                    continue;
+                }
+                look(k as usize, 0., from[which]);
+                if best.get() >= enough {
+                    latest(found.get());
+                    return enough;
                 }
             }
         }
-        let Some((high, roof)) = roof.filter(|_| floor > lap) else {
-            return floor;
-        };
-        // Where the surface goes on higher a little way off, it fills the hollow from there.
-        let floor = Cell::new(floor.min(near));
-        let roofs = OnceCell::new();
-        let roofs = || {
-            roofs.get_or_init(|| -> Vec<_> {
-                let over = above.clone().filter(|a| a.1 > lap);
-                let over = over.map(|(plane, above)| (above, rises(plane)));
-                over.map(|(above, rises)| (above, rises, own(rises)))
-                    .collect()
-            })
-        };
-        for (s, sheet) in self.sheets.iter().enumerate() {
-            let other = far[1 - s];
-            // How far off, squared, a place of this sheet can be and come to less than that
-            // together with the other.
-            let reach = || {
-                let floor = floor.get();
-                let reach = floor + ((other - floor).sqrt() - width.sqrt()).powi(2);
-                reach.max(0.) * reach
+        for (which, &part) in parts.iter().enumerate() {
+            // (Each part once. One that makes no fillet here lifts nothing.)
+            if parts[..which].contains(&part) || from[which] <= -0.5 * FAR {
+                continue;
+            }
+            let Some(whole) = self.whole.iter().find(|whole| whole.part == part) else {
+                continue;
             };
-            let higher = |rise: f32| high - rise < floor.get();
-            let some = |size: usize, i: usize| higher(roof.most[s][size][i]);
-            sheet.among(some, p, reach(), |k| {
-                if higher(roof.each[s][k]) {
-                    let there = filled(sheet.away(skin, k, p).sqrt(), other, width);
-                    if there < floor.get() {
-                        let under = roofs()
-                            .iter()
-                            .map(|(above, rises, own)| above - rises.each[s][k].max(own[1 - s]));
-                        floor.set(floor.get().min(under.fold(there, f32::max)));
-                    }
+            let from = from[which];
+            let reach = || {
+                if best.get() >= enough {
+                    -1.
+                } else {
+                    (root - (best.get() - from).max(0.).sqrt()).max(0.).powi(4)
                 }
+            };
+            let some = |layer: usize, i: usize| {
+                let tops = whole.boxes.layers[layer][i].along(face.way);
+                let looks = whole.looks.layers[layer][i].along(back);
+                std::array::from_fn(|k| {
+                    let top = tops[k] - level;
+                    top > 0. && top + deeper(looks[k], wide) > best.get()
+                })
+            };
+            #[cfg(test)]
+            self.did(1);
+            whole.boxes.near(some, p, reach(), |i, least| {
+                look(whole.seen[i] as usize, least, from);
                 reach()
             });
         }
-        floor.get()
+        latest(found.get());
+        best.get().min(enough)
     }
 }
-
-/// How high a fillet may stand in the way that each flat face of its two sheets looks. What it
-/// fills between a place of the one sheet and a place of the other lies in the hollow of those
-/// two: no higher than the surface goes on from either. So it keeps below a face that the parts
-/// share, and below one that has all of both under it, though a wall stands on that face further
-/// off (near the wall it fills the hollow between that and the other part); and where the other
-/// part stands a little over such a face, as with two blocks that lie all but level, the fillet
-/// may too, by as much and no more. (However far from the curve such a face lies: its sheets run
-/// on round the parts, to where they may be level again.)
-struct Roofs {
-    /// A place of each flat face, and the way it looks.
-    planes: Vec<(V, V)>,
-    /// In which of them each triangle of the two sheets lies, if in any.
-    faces: [Vec<u32>; 2],
-    /// Worked out for the few that are asked for.
-    rises: Vec<OnceCell<Rises>>,
+/// How far up a fillet reaches against what stands so far off (`root`: the root of its width).
+fn reaching(root: f32, far: f32) -> f32 {
+    let reach = (root - far.max(0.).sqrt()).max(0.);
+    reach * reach
 }
-/// How high the surface goes on over one plane from each triangle of the two sheets; and the most
-/// that is in each eight of them, and in each eight of those.
-struct Rises {
-    each: [Vec<f32>; 2],
-    most: [[Vec<f32>; 2]; 2],
-}
-impl Roofs {
-    fn new(skin: &Skin, sheets: &[Sheet; 2]) -> Self {
-        let tolerance = 0.002 * skin.h;
-        let mut planes = Vec::<(V, V)>::new();
-        let faces = sheets.each_ref().map(|sheet| {
-            let face = |&t: &u32| {
-                if !skin.guides[t as usize].flat {
-                    return NONE;
-                }
-                let (p, n) = (skin.tris[t as usize].p[0], skin.tris[t as usize].n);
-                let same =
-                    |&(q, m): &(V, V)| dot(m, n) > 0.99999 && dot(m, sub(p, q)).abs() < tolerance;
-                let known = planes.iter().position(same).unwrap_or_else(|| {
-                    planes.push((p, n));
-                    planes.len() - 1
-                });
-                known as u32
-            };
-            sheet.ids.iter().map(face).collect()
-        });
-        let rises = planes.iter().map(|_| OnceCell::new()).collect();
-        Self {
-            planes,
-            faces,
-            rises,
-        }
-    }
-    fn rises(&self, skin: &Skin, sheets: &[Sheet; 2], widest: f32, plane: usize) -> &Rises {
-        self.rises[plane].get_or_init(|| {
-            let mut each = [0, 1].map(|s| self.over(skin, &sheets[s].ids, &self.faces[s], plane));
-            for (each, sheet) in each.iter_mut().zip(sheets) {
-                for (rise, &t) in each.iter_mut().zip(&sheet.ids) {
-                    // A part that looks back at the plane ends what is filled between them, but
-                    // there the clay goes on: with the roof just in its face, it would have next
-                    // to no depth where the fillet meets the part. (In full from 18 degrees off
-                    // looking straight back, and from 37 a little.)
-                    let back = -dot(skin.tris[t as usize].n, self.planes[plane].1);
-                    *rise += widest * ease((back - 0.8) / 0.15);
-                }
-            }
-            let eights = |all: &[f32]| -> Vec<f32> {
-                let most = |eight: &[f32]| eight.iter().copied().fold(0., f32::max);
-                all.chunks(8).map(most).collect()
-            };
-            let most = each.each_ref().map(|each| {
-                let blocks = eights(each);
-                let groups = eights(&blocks);
-                [blocks, groups]
-            });
-            Rises { each, most }
-        })
-    }
-    /// How high the surface goes on over a plane from each of these triangles: on a flat face, as
-    /// far as that goes straight up from there; on a round part, which has no one way up, as far
-    /// as any of it goes.
-    fn over(&self, skin: &Skin, ids: &[u32], faces: &[u32], plane: usize) -> Vec<f32> {
-        let (q, n) = self.planes[plane];
-        let corners = |t: u32| skin.tris[t as usize].p.map(|p| sub(p, q));
-        let top = |&t: &u32| corners(t).map(|p| dot(n, p)).into_iter().fold(0., f32::max);
-        let mut tops: Vec<f32> = ids.iter().map(top).collect();
-        if tops.iter().all(|&top| top <= 0.) {
-            return tops;
-        }
-        // Each face in strips that run up it, a tenth of a step wide. A triangle lies in those
-        // whose middle it covers, so that two on either side of a line share none; and in one at
-        // the least. (A face that looks the way the plane does has no way up: it is one strip.)
-        let round = self.planes.len();
-        let mut all = vec![Vec::new(); round + 1];
-        for (k, &face) in faces.iter().enumerate() {
-            all[(face as usize).min(round)].push(k);
-        }
-        for (face, all) in all.iter().enumerate() {
-            let across = self.planes.get(face).map_or([0.; 3], |f| cross(f.1, n));
-            let long = sq(across).sqrt();
-            let across = across.map(|v| {
-                if long < 1e-3 {
-                    0.
-                } else {
-                    v / (0.1 * skin.h * long)
-                }
-            });
-            let strips = |&k: &usize| {
-                let at = corners(ids[k]).map(|p| dot(across, p));
-                let (lo, hi) = (at[0].min(at[1]).min(at[2]), at[0].max(at[1]).max(at[2]));
-                let [from, to] = [lo, hi].map(|x| (x - 0.5).ceil() as i32);
-                let middle = (0.5 * (lo + hi)).floor() as i32;
-                if from < to {
-                    from..to
-                } else {
-                    middle..middle + 1
-                }
-            };
-            let strips: Vec<Range<i32>> = all.iter().map(strips).collect();
-            let first = strips.iter().map(|s| s.start).min().unwrap_or(0);
-            let last = strips.iter().map(|s| s.end).max().unwrap_or(0);
-            let mut high = vec![0f32; (last - first) as usize];
-            let at = |s: &Range<i32>| (s.start - first) as usize..(s.end - first) as usize;
-            for (&k, strips) in all.iter().zip(&strips) {
-                for high in &mut high[at(strips)] {
-                    *high = high.max(tops[k]);
-                }
-            }
-            for (&k, strips) in all.iter().zip(&strips) {
-                tops[k] = high[at(strips)].iter().copied().fold(0., f32::max);
-            }
-        }
-        tops
-    }
+/// A part that looks back at a face (`looks`: how squarely) ends what is filled between them, but
+/// there the clay goes on: with the roof just in its own face, it would have next to no depth where
+/// the fillet meets the part. (In full from 18 degrees off looking straight back, and from 37 a
+/// little.)
+fn deeper(looks: f32, wide: f32) -> f32 {
+    wide * ease((looks - 0.8) / 0.15)
 }
 
 /// How much of its width a fillet has between two sheets that face these ways: as much as their
@@ -846,7 +1347,6 @@ struct Touch {
     asked: f32,
     far: f32,
     say: f32,
-    floor: f32,
     stands: [Stand; 2],
 }
 
@@ -899,46 +1399,57 @@ fn filled(a: f32, b: f32, width: f32) -> f32 {
 /// two it is the usual smooth union, min(a, b) - (width - |a - b|)^2 / (4 width); for three that
 /// meet at one place it is as smooth, in whatever order they come.
 fn rounded(distances: &[f32], width: impl Fn(usize, usize) -> f32) -> f32 {
-    roofed(distances, width, |_, _| -FAR)
+    roofed(distances, width, |_, least| least)
 }
 /// The same, where each two keep below a roof of their own: `floor`, the least that the distance
-/// can be between them. Another two that meet at this place neither lift it nor press on it. Where
-/// a third sheet comes to two that share a roof, the three together are no more than that roof
-/// rounded with the third (or, where it is a roof of all three, than that roof): a post through
+/// can be between them (or what is given with them, if it is no more than that). Another two that
+/// meet at this place neither lift it nor press on it. Where a third sheet comes to two that
+/// share a roof, the three together are no more than that roof rounded with the third, and what
+/// the third adds keeps under a roof too: `floor` of the two and then the third. A post through
 /// two blocks that lie flush has a fillet on their one flat face, and nothing rises from it where
 /// the edge of the one lies in the face of the other.
 fn roofed(
     distances: &[f32],
     width: impl Fn(usize, usize) -> f32,
-    floor: impl Fn(usize, usize) -> f32,
+    floor: impl Fn(&[usize], f32) -> f32,
 ) -> f32 {
     let mut least = distances.iter().copied().fold(FAR, f32::min);
-    mixes(distances, width, floor, |_, distance, _| {
+    mixes(distances, width, floor, least, |_, distance, _| {
         least = least.min(distance);
+        least
     });
     least
 }
 /// Tells of every two of these sheets, and of every three, how far the clay is that they come to,
 /// and how much of it is there by them alone: of two, what is filled between them; of three, what
-/// they add to that of any two of them.
+/// they add to that of any two of them. Only of what comes nearer than `most`: at first what is
+/// given, then what `each` returns.
 fn mixes(
     distances: &[f32],
     width: impl Fn(usize, usize) -> f32,
-    floor: impl Fn(usize, usize) -> f32,
-    mut each: impl FnMut(&[usize], f32, f32),
+    floor: impl Fn(&[usize], f32) -> f32,
+    mut most: f32,
+    mut each: impl FnMut(&[usize], f32, f32) -> f32,
 ) {
     let count = distances.len();
     for i in 0..count {
         for j in i + 1..count {
             let (a, b) = (distances[i], distances[j]);
-            let mix = filled(a, b, width(i, j)).max(floor(i, j));
-            each(&[i, j], mix, a.min(b) - mix);
+            let lap = filled(a, b, width(i, j));
+            if lap < most {
+                let mix = lap.max(floor(&[i, j], lap));
+                most = each(&[i, j], mix, a.min(b) - mix);
+            }
         }
     }
     for i in 0..count {
         for j in i + 1..count {
             for l in j + 1..count {
                 let (x, y, z) = (width(i, j), width(i, l), width(j, l));
+                // (Three of which two have no hollow between them are their pairs and no more.)
+                if x.min(y).min(z) <= 0. {
+                    continue;
+                }
                 let [a, b, c] = [distances[i], distances[j], distances[l]];
                 // The three as they would be with no roof over any two of them: the least of
                 // the pairs, or less than those.
@@ -956,14 +1467,37 @@ fn mixes(
                         mix = mix.min(u * a + v * b + w * c - x * u * v - y * u * w - z * v * w);
                     }
                 }
-                let [f, g, e] = [floor(i, j), floor(i, l), floor(j, l)];
-                let under = filled(f, c, y.max(z))
-                    .max(filled(g, b, x.max(z)))
-                    .max(filled(e, a, x.max(y)))
-                    .max(f.min(g).min(e));
-                let mix = mix.max(under);
-                let [f, g, e] = [pairs[0].max(f), pairs[1].max(g), pairs[2].max(e)];
-                each(&[i, j, l], mix, f.min(g).min(e) - mix);
+                if mix >= most {
+                    continue;
+                }
+                // Each two under their own roof, rounded with the third: whichever two are taken
+                // first, the three come to no more than that. (A roof of two that is no more than
+                // what those two come to by themselves holds the three down no further.) And what
+                // the third adds to the two keeps under a roof too, asked for that way of taking
+                // them.
+                let two = [[i, j], [i, l], [j, l]];
+                let [f, g, e] = [0, 1, 2].map(|k| pairs[k].max(floor(&two[k], pairs[k])));
+                let ways = [
+                    (f, [i, j, l], filled(f, c, y.max(z))),
+                    (g, [i, l, j], filled(g, b, x.max(z))),
+                    (e, [j, l, i], filled(e, a, x.max(y))),
+                ];
+                for (_, _, met) in ways {
+                    mix = mix.max(met);
+                }
+                // (Held down no further than the way that holds them least: what one way of
+                // taking them may fill, they may.)
+                let mut lift = FAR;
+                for (held, of, met) in ways {
+                    if lift > mix && mix < most {
+                        lift = lift.min(held.min(floor(&of, met.max(mix))));
+                    }
+                }
+                mix = mix.max(lift.min(most));
+                if mix >= most {
+                    continue;
+                }
+                most = each(&[i, j, l], mix, f.min(g).min(e) - mix);
             }
         }
     }
@@ -988,17 +1522,18 @@ pub(super) fn lay(
     let hollows = skins.creases.iter().filter(|c| c.outside == Some(0));
     let widest = hollows.map(|c| c.width).fold(0., f32::max);
     let curves = curves(&skin, &skins.creases, &skins.links, widest, &mut far);
+    let roofs = Roofs::new(&skin, &seen);
     for curve in curves.iter().filter(|c| c.blend > 0.) {
-        flood(vol, &skin, curve, &mut marks, &mut touches);
+        flood(vol, &roofs, curve, &mut marks, &mut touches);
     }
     touches.sort_by_key(|t| t.node);
-    meet(vol, &skin, &curves, &mut touches);
+    meet(vol, &roofs, &curves, &mut touches);
     let every = 0..touches.len();
     for curve in &curves {
-        curve.have_a_say(vol, &skin, every.clone(), &mut touches);
+        curve.have_a_say(vol, &roofs, every.clone(), &mut touches);
     }
     clear(vol, &skin, &seen, winding);
-    let changed = settle(vol, &skin, &seen, winding, touches);
+    let changed = settle(vol, &roofs, winding, touches);
     let laid = crumbs::tidy(vol, &changed, &mut marks);
     hold(vol, &changed);
     spread(vol, changed.into_iter().map(|c| c.0).collect());
@@ -1182,7 +1717,6 @@ impl Curve {
             .map(|&(i, _)| creases[i as usize].ends)
             .collect();
         let allowed = at_ends(pieces, &ends, &allowed, joints);
-        let roofs = Roofs::new(skin, &sheets);
         let outs = pieces
             .iter()
             .map(|&(i, _)| creases[i as usize].out)
@@ -1201,7 +1735,6 @@ impl Curve {
             sheets,
             widest,
             further,
-            roofs,
         })
     }
 }
@@ -1428,7 +1961,7 @@ fn lap(skin: &Skin, sheets: &[Sheet; 2], at: V, normals: [V; 2], blend: f32) -> 
 
 /// Works out one hollow's fillet at every node about it: through the air from the curve as far as
 /// the fillet reaches, and the clay close under that.
-fn flood(vol: &Volume, skin: &Skin, curve: &Curve, marks: &mut [u64], touches: &mut Vec<Touch>) {
+fn flood(vol: &Volume, roofs: &Roofs, curve: &Curve, marks: &mut [u64], touches: &mut Vec<Touch>) {
     let h = vol.h;
     let [nx, ny, nz] = vol.dims;
     let mut queue: Vec<(u32, [u32; 2])> = Vec::new();
@@ -1474,14 +2007,22 @@ fn flood(vol: &Volume, skin: &Skin, curve: &Curve, marks: &mut [u64], touches: &
             next += 1;
             let i = node as usize;
             let at = [i % nx, i / nx % ny, i / (nx * ny)];
-            let Some(touch) = curve.touch(vol, skin, node, hints, None) else {
+            let Some(touch) = curve.touch(vol, roofs, node, hints, None) else {
                 continue;
             };
             let hints = touch.stands.map(|s| s.hint);
             let [a, b] = touch.stands.map(|s| s.distance);
             let reach = touch.width(curve.blend, h);
             let reaches = reach > (a - b).abs();
-            let near = reaches && rounded(&[a, b], |_, _| reach) < BAND * h;
+            // (Over a flat face in which the other sheet's lies level no fillet reaches, but one
+            // may begin again further on, at the foot of a wall that stands on it: see
+            // `Sheet::over`. So the way there is gone too, along the face.)
+            let near = if reaches {
+                rounded(&[a, b], |_, _| reach) < BAND * h
+            } else {
+                a.min(b) < BAND * h
+                    && roofs.level_under_a_wall(vol.world(at[0], at[1], at[2]), touch.stands)
+            };
             if layer > 0 || reaches {
                 touches.push(touch);
             }
@@ -1513,11 +2054,12 @@ impl Curve {
     fn touch(
         &self,
         vol: &Volume,
-        skin: &Skin,
+        roofs: &Roofs,
         node: u32,
         hints: [u32; 2],
         further: Option<&[Sheet; 2]>,
     ) -> Option<Touch> {
+        let skin = roofs.skin;
         let ([nx, ny, _], i, h) = (vol.dims, node as usize, vol.h);
         let p = vol.world(i % nx, i / nx % ny, i / (nx * ny));
         // Within two steps the grid holds the nearest triangle of all.
@@ -1526,45 +2068,86 @@ impl Curve {
         let sheets = further.unwrap_or(&self.sheets);
         let a = sheets[0].stand(skin, p, hints[0], known)?;
         let b = sheets[1].stand(skin, p, hints[1], known)?;
-        // In the air behind a sheet another part of the form lies between, and the hollow is on
-        // its far side.
-        let before = if vol.dist[i] >= 0. {
-            (1. - a.behind) * (1. - b.behind)
-        } else {
-            1.
+        let allowed = OnceCell::new();
+        let allowed = || *allowed.get_or_init(|| self.allowed(p));
+        let told = |stands: [Stand; 2], counts: f32| -> Option<Touch> {
+            // In the air behind a sheet another part of the form lies between, and the hollow is
+            // on its far side.
+            let before = if vol.dist[i] >= 0. {
+                (1. - stands[0].behind) * (1. - stands[1].behind)
+            } else {
+                1.
+            };
+            let before = counts * before;
+            let say = before * left(self.widest, &stands, h);
+            let there = match further {
+                Some(_) => say,
+                None => before * left(self.blend, &stands, h),
+            };
+            if there <= 0. {
+                return None;
+            }
+            Some(Touch {
+                node,
+                curve: self.index,
+                before,
+                opening: opening(stands[0].normal, stands[1].normal),
+                allowed: allowed(),
+                asked: self.blend,
+                far: sq([stands[0].along, stands[1].along, h]).sqrt(),
+                say,
+                stands,
+            })
         };
-        let stands = [a, b];
-        let say = before * left(self.widest, &stands, h);
-        let there = match further {
-            Some(_) => say,
-            None => before * left(self.blend, &stands, h),
+        let mut best = told([a, b], 1.);
+        // The nearest place of a sheet is one side of the hollow, but for a flat face that bounds
+        // none over the other sheet's face (`Sheet::over`): the sheet's side is then what stands
+        // out of that face, if that makes the deeper fillet. In the corner at the foot of a wall,
+        // over another part's top that lies flush in the wall's own floor, a sheet of wall and
+        // floor is nearest at the wall on the wall's side of the corner's middle, and at the
+        // floor on the other. With the floor for its side the fillet between wall and top lay on
+        // the wall's side alone and ended at the middle in a cliff, a quarter of its width high;
+        // and a node on the middle is as near to the one as to the other, so that a hair's move
+        // took it across.
+        let (wide, asked) = (self.blend.max(self.widest), self.asked(further.is_some()));
+        let deep = |touch: &Touch| {
+            let [a, b] = touch.stands.map(|s| s.distance);
+            rounded(&[a, b], |_, _| touch.width(asked, h))
         };
-        if there <= 0. {
-            return None;
+        for s in 0..2 {
+            let (own, face) = ([a, b][s], [a, b][1 - s]);
+            // (At its widest a fillet's opening is a little over 1.)
+            let reach = || 1.02 * least(wide, allowed());
+            let Some((side, counts)) = sheets[s].over(roofs, p, &own, &face, reach) else {
+                continue;
+            };
+            let mut stands = [a, b];
+            stands[s] = side;
+            best = match (best, told(stands, counts)) {
+                (Some(one), Some(other)) if deep(&other) < deep(&one) => Some(other),
+                (one, other) => one.or(other),
+            };
         }
-        let opening = opening(stands[0].normal, stands[1].normal);
-        let allowed = self.allowed(p);
-        let floor = match further {
-            // (It has its say in how wide another curve's fillet is, not in how high.)
-            Some(_) => FAR,
-            None => self.floor(skin, p, &stands, opening * least(self.widest, allowed)),
-        };
-        Some(Touch {
-            node,
-            curve: self.index,
-            before,
-            opening,
-            allowed,
-            asked: self.blend,
-            far: sq([stands[0].along, stands[1].along, h]).sqrt(),
-            say,
-            floor,
-            stands,
-        })
+        best
+    }
+    /// The width asked for where this curve's fillet is laid: its own, or with its further
+    /// sheets the widest.
+    fn asked(&self, further: bool) -> f32 {
+        if further {
+            self.widest
+        } else {
+            self.blend
+        }
     }
     /// Where a wider curve between the same two sheets has its fillet, this one has its say as
     /// well, also past the end of its own (`every` curve's touches).
-    fn have_a_say(&self, vol: &Volume, skin: &Skin, every: Range<usize>, touches: &mut Vec<Touch>) {
+    fn have_a_say(
+        &self,
+        vol: &Volume,
+        roofs: &Roofs,
+        every: Range<usize>,
+        touches: &mut Vec<Touch>,
+    ) {
         let Some(further) = &self.further else {
             return;
         };
@@ -1577,7 +2160,7 @@ impl Curve {
             if asked <= self.blend || known.contains(&node) {
                 continue;
             }
-            let Some(touch) = self.touch(vol, skin, node, hints, Some(further)) else {
+            let Some(touch) = self.touch(vol, roofs, node, hints, Some(further)) else {
                 continue;
             };
             hints = touch.stands.each_ref().map(|s| s.hint);
@@ -1613,72 +2196,235 @@ fn alike([a, b]: [usize; 2], other: [usize; 2]) -> bool {
 }
 
 /// All the hollows about one node.
-struct About {
+struct About<'a> {
+    roofs: &'a Roofs<'a>,
+    p: V,
     sheets: Vec<Stand>,
     hollows: Vec<Between>,
+    /// The flat faces near by, each with how high over it the node is, and how far from it.
+    faces: OnceCell<Vec<(&'a Face, f32, f32)>>,
 }
-/// One of them: between which two of the sheets it lies, how wide its fillet is there, how much
-/// is left of that so far from its curve, and the roof that it keeps below.
+/// One of them: between which two of the sheets it lies, how wide a fillet is asked for there and
+/// how wide it is, and how much is left of that so far from its curve.
 struct Between {
     pair: [usize; 2],
+    asked: f32,
     width: f32,
     left: f32,
-    floor: f32,
 }
-impl About {
-    fn new(here: &[Touch], h: f32) -> Self {
+impl<'a> About<'a> {
+    fn new(roofs: &'a Roofs<'a>, p: V, here: &[Touch]) -> Self {
+        let h = roofs.skin.h;
         let (sheets, pairs) = sheets_of(here, h);
         let hollows = pairs.iter().zip(here).map(|(&pair, touch)| {
             let same = pairs.iter().zip(here).filter(|(p, _)| alike(**p, pair));
             let asked = agreed(same.map(|p| p.1));
             Between {
                 pair,
+                asked,
                 width: touch.width(asked, h),
                 left: touch.left(asked, h),
-                floor: touch.floor,
             }
         });
         let hollows = hollows.collect();
-        Self { sheets, hollows }
+        Self {
+            roofs,
+            p,
+            sheets,
+            hollows,
+            faces: OnceCell::new(),
+        }
     }
-    fn mixes(&self, each: impl FnMut(&[usize], f32, f32)) {
+    fn mixes(&self, most: f32, each: impl FnMut(&[usize], f32, f32) -> f32) {
         let distances: Vec<f32> = self.sheets.iter().map(|s| s.distance).collect();
-        // Of each two sheets, the lower first: the widest of the hollows between them and the
-        // lowest of their roofs. (Two sheets can say how the hollow between them is filled, but
-        // never that the clay reaches further than they do: each pair keeps below its own roof.)
-        // Told once for each two: every three sheets ask for theirs, and at a sharp fold of short
-        // cells some forty come together at one node.
+        // Of each two sheets, the lower first: the widest of the hollows between them, and their
+        // roof. (Two sheets can say how the hollow between them is filled, but never that the clay
+        // reaches further than they do: each pair keeps below its own roof.) Told once for each
+        // two: every three sheets ask for theirs, and at a sharp fold of short cells some forty
+        // come together at one node.
         let count = distances.len();
-        let mut told = vec![(0f32, FAR); count * count];
+        let told = vec![Cell::new((0f32, None)); count * count];
         for o in &self.hollows {
             let [i, j] = o.pair;
-            let two = &mut told[i.min(j) * count + i.max(j)];
-            *two = (two.0.max(o.width), two.1.min(o.floor));
+            let two = &told[i.min(j) * count + i.max(j)];
+            two.set((two.get().0.max(o.width), None));
         }
-        let of = |i: usize, j: usize| told[i * count + j];
-        mixes(&distances, |i, j| of(i, j).0, |i, j| of(i, j).1, each);
+        let width = |i: usize, j: usize| told[i * count + j].get().0;
+        let floor = |of: &[usize], least: f32| {
+            let &[i, j] = of else {
+                // (The first two of a way: as they are rounded under their own roof.)
+                let (width, held) = told[of[0] * count + of[1]].get();
+                let lap = filled(distances[of[0]], distances[of[1]], width);
+                return self.roof(
+                    of,
+                    OVER[1],
+                    least,
+                    held.map_or(lap, |held: f32| held.max(lap)),
+                );
+            };
+            let two = &told[i * count + j];
+            let floor = two.get().1;
+            let floor = floor.unwrap_or_else(|| self.roof(of, OVER[0], least, FAR));
+            two.set((two.get().0, Some(floor)));
+            floor
+        };
+        mixes(&distances, width, floor, most, each);
+    }
+    /// The least that the distance can be between these of the sheets, so that no clay stands
+    /// higher over a flat face of theirs than it may; or `least`, if that is no more. `of`: two
+    /// sheets, or two and a third that they are rounded with: the last is the one side, the
+    /// others the other (`held`: what those two come to under their own roof). Over a face the
+    /// clay may stand as a fillet does against a triangle of theirs that stands over the face
+    /// near by: the fillet between that triangle and what is on the other side from it, no higher
+    /// than the triangle. (Of two distances a and b, a fillet so wide has its surface where their
+    /// square roots together are the width's: so far off a triangle, the clay is no deeper than
+    /// what is left of the width's root, squared, less the distance to the other side.) So a
+    /// post on a flat top has its fillet there, and what a block flush with that top would raise
+    /// along its edge is held down; and a wall of the top's own part, further along it, lifts
+    /// nothing there, for no fillet between that wall and the block reaches so far. Only a part
+    /// that has a hollow with the other side makes a fillet with it: another, near by, lifts
+    /// nothing. `over`: how much wider the fillet is taken to be.
+    fn roof(&self, of: &[usize], over: f32, least: f32, held: f32) -> f32 {
+        let (ours, theirs) = of.split_at(of.len() - 1);
+        let across = |o: &&Between| {
+            let [a, b] = o.pair;
+            ours.contains(&a) && theirs.contains(&b) || ours.contains(&b) && theirs.contains(&a)
+        };
+        let asked = self.hollows.iter().filter(across).map(|o| o.asked);
+        let wide = over * asked.fold(0., f32::max);
+        let faces = self.faces.get_or_init(|| self.near());
+        let roofs = self.roofs;
+        let three = [of[0], of[1], of[of.len() - 1]];
+        let stands = three.map(|i| &self.sheets[i]);
+        // The faces that the sheets' own feet lie on.
+        let own = stands.map(|stand| roofs.faces.get(roofs.within[stand.tri as usize] as usize));
+        if wide <= 0. || faces.is_empty() && own.iter().all(Option::is_none) {
+            return least;
+        }
+        let parts = stands.map(|s| roofs.parts[s.tri as usize]);
+        // Which of the three are the first side.
+        let first = [true, of.len() > 2, false];
+        // How far that is which a triangle of each part makes its fillet with: the sheets of the
+        // other side that have a hollow with a sheet of that part (with none, it makes no fillet
+        // here); and where those are the two of a way, the two as they are rounded.
+        let joined = |a: usize, b: usize| {
+            let known = |o: &Between| o.pair == [a, b] || o.pair == [b, a];
+            self.hollows.iter().any(known)
+        };
+        let other: [f32; 3] = std::array::from_fn(|k| {
+            let mut least = FAR;
+            for s in (0..3).filter(|&s| parts[s] == parts[k]) {
+                for m in (0..3).filter(|&m| first[m] != first[s] && joined(three[s], three[m])) {
+                    let far = stands[m].distance;
+                    let far = if of.len() > 2 && first[m] {
+                        far.min(held)
+                    } else {
+                        far
+                    };
+                    least = least.min(far);
+                }
+            }
+            least
+        });
+        let root = wide.sqrt();
+        let mut floor = least;
+        let same = |a: &Face, b: &Face| std::ptr::eq(a, b);
+        let theirs = faces
+            .iter()
+            .filter(|near| !own.iter().flatten().any(|o| same(o, near.0)));
+        let theirs = theirs.map(|&(face, above, away)| (face, Some(above), away));
+        let ours = (0..3).filter_map(|k| {
+            // (Once, where two of the sheets stand on one face. Beside it: how far the foot is
+            // from under the place.)
+            let face = own[k].filter(|face| !own[..k].iter().flatten().any(|o| same(o, face)))?;
+            let above = dot(face.way, sub(self.p, face.place));
+            let beside = (stands[k].distance * stands[k].distance - above * above).max(0.);
+            Some((face, None, beside.sqrt()))
+        });
+        // (The sheets' own faces first, then the others from the highest down: once a face
+        // holds, those that lie lower have nothing to say.)
+        for (face, known, away) in ours.chain(theirs) {
+            let above = known.unwrap_or_else(|| dot(face.way, sub(self.p, face.place)));
+            if above <= floor {
+                if known.is_some() {
+                    break;
+                }
+                continue;
+            }
+            if !parts.contains(&face.part) {
+                continue;
+            }
+            // Away from a face, and higher over it than a quarter of a width, nothing is filled
+            // but what others make: but a face under a sheet's own foot holds at any height. And
+            // as a face bends it lets go.
+            let up = known.map_or(0., |above| above / wide);
+            let out = up.max(away / wide - 0.25);
+            let less = 3. * ease(4. * out - 1.) + 0.25 * face.bent;
+            let high = above - wide * less;
+            if out >= 0.5 || high <= floor || !parts.contains(&face.part) {
+                continue;
+            }
+            let enough = high - floor;
+            let from = other.map(|other| above - other);
+            let mut best = 0f32;
+            for k in (0..3).filter(|&k| other[k] < FAR) {
+                // (In the air beside the fillet a sheet's own triangle lifts no less than the two
+                // would be rounded there: a roof says no more than the fill it holds down.)
+                let far = stands[k].distance;
+                let lift = reaching(root, far).max(other[k] - filled(other[k], far, wide));
+                best = best.max(roofs.over(stands[k].tri, face, wide).min(from[k] + lift));
+            }
+            if best < enough {
+                best = roofs.rise(self.p, face, parts, from, [wide, best, enough]);
+            }
+            floor = floor.max(high - best);
+        }
+        floor
+    }
+    fn near(&self) -> Vec<(&'a Face, f32, f32)> {
+        let (Roofs { faces, boxes, .. }, mut all) = (self.roofs, Vec::new());
+        let asked = self.hollows.iter().map(|o| o.asked).fold(0., f32::max);
+        let far = 0.75 * OVER[1] * asked;
+        boxes.near(
+            |_, _| [true; 8],
+            self.p,
+            far * far,
+            |k, _| {
+                let above = dot(faces[k].way, sub(self.p, faces[k].place));
+                all.push((&faces[k], above, boxes.away(k, self.p)));
+                far * far
+            },
+        );
+        // (The highest first: a face that holds leaves those below it nothing to say.)
+        all.sort_by(|a, b| b.1.total_cmp(&a.1));
+        all
     }
     fn nearest(&self) -> &Stand {
         let nearer = |a: &&Stand, b: &&Stand| a.distance.total_cmp(&b.distance);
         self.sheets.iter().min_by(nearer).unwrap()
     }
-    /// How far the clay is that all of them come to.
+    /// How far the clay is that all of them come to. (Further out than two steps it need not be
+    /// known.)
     fn distance(&self) -> f32 {
-        let mut least = self.nearest().distance;
-        self.mixes(|_, distance, _| least = least.min(distance));
+        let (mut least, far) = (self.nearest().distance, 2. * self.roofs.skin.h);
+        self.mixes(least.min(far), |_, distance, _| {
+            least = least.min(distance);
+            least.min(far)
+        });
         least
     }
     /// That, and which of them count for it, by themselves or with another two: they add to the
     /// clay, and come to as much of it as any others.
-    fn counting(&self, h: f32) -> (f32, Vec<bool>) {
-        let little = 0.02 * h;
-        let mut least = self.nearest().distance;
+    fn counting(&self) -> (f32, Vec<bool>) {
+        let little = 0.02 * self.roofs.skin.h;
+        let (mut least, far) = (self.nearest().distance, 2. * self.roofs.skin.h);
         let mut adding = Vec::new();
-        self.mixes(|of, distance, adds| {
+        self.mixes((least + little).min(far), |of, distance, adds| {
             least = least.min(distance);
             if adds > little {
                 adding.push(([of[0], of[1], of[of.len() - 1]], distance));
             }
+            (least + little).min(far)
         });
         adding.retain(|a| a.1 < least + little);
         let counts = self.hollows.iter().map(|o| {
@@ -1691,8 +2437,8 @@ impl About {
 
 impl Curve {
     /// How this curve stands at a node, if its fillet laps both its sheets there.
-    fn lapping(&self, vol: &Volume, skin: &Skin, node: u32, hints: [u32; 2]) -> Option<Touch> {
-        let touch = self.touch(vol, skin, node, hints, None)?;
+    fn lapping(&self, vol: &Volume, roofs: &Roofs, node: u32, hints: [u32; 2]) -> Option<Touch> {
+        let touch = self.touch(vol, roofs, node, hints, None)?;
         let [a, b] = touch.stands.map(|s| s.distance);
         (touch.width(self.blend, vol.h) > (a - b).abs()).then_some(touch)
     }
@@ -1710,7 +2456,7 @@ impl Curve {
 /// Adds to the hollows known of at a node any other that lies between two of their sheets, if it
 /// counts there. Where two hollows meet at a third part, the one between their other two sheets
 /// may run buried in their clay, so far from here that it never came near by itself.
-fn thirds(vol: &Volume, skin: &Skin, curves: &[Curve], node: u32, here: &mut Vec<Touch>) {
+fn thirds(vol: &Volume, roofs: &Roofs, curves: &[Curve], node: u32, here: &mut Vec<Touch>) {
     let ([nx, ny, _], i, h) = (vol.dims, node as usize, vol.h);
     let p = vol.world(i % nx, i / nx % ny, i / (nx * ny));
     loop {
@@ -1724,7 +2470,7 @@ fn thirds(vol: &Volume, skin: &Skin, curves: &[Curve], node: u32, here: &mut Vec
         if lacking.peek().is_none() {
             return;
         }
-        let mut about = About::new(here, h);
+        let mut about = About::new(roofs, p, here);
         let mut might = Vec::new();
         for pair in lacking {
             let [a, b] = pair.map(|i| sheets[i]);
@@ -1739,16 +2485,16 @@ fn thirds(vol: &Volume, skin: &Skin, curves: &[Curve], node: u32, here: &mut Vec
                 let (opening, allowed) = (opening(a.normal, b.normal), curve.allowed(p));
                 about.hollows.push(Between {
                     pair,
+                    asked: curve.blend,
                     width: opening * least(curve.blend, allowed),
                     left: 1.,
-                    floor: curve.floor(skin, p, &stands, opening * least(curve.widest, allowed)),
                 });
             }
         }
         let known = here.len();
-        let counts = about.counting(h).1.split_off(known);
+        let counts = about.counting().1.split_off(known);
         let counting = might.iter().zip(counts).filter(|(_, counts)| *counts);
-        here.extend(counting.filter_map(|(m, _)| m.0.lapping(vol, skin, node, m.1)));
+        here.extend(counting.filter_map(|(m, _)| m.0.lapping(vol, roofs, node, m.1)));
         if here.len() == known {
             return;
         }
@@ -1794,7 +2540,7 @@ impl std::hash::Hasher for Dealt {
 /// three sheets count together the clay stands higher than any two of them say, by up to a twelfth
 /// of the fillet's width; and past a third part that lies in it a hollow goes on. Where it was not
 /// known of there, the clay would come to a ragged end. `touches`: by their nodes, as they are left.
-fn meet(vol: &Volume, skin: &Skin, curves: &[Curve], touches: &mut Vec<Touch>) {
+fn meet(vol: &Volume, roofs: &Roofs, curves: &[Curve], touches: &mut Vec<Touch>) {
     let runs = || touches.chunk_by(|a, b| a.node == b.node);
     if runs().all(|run| run.len() == 1) {
         return;
@@ -1808,7 +2554,7 @@ fn meet(vol: &Volume, skin: &Skin, curves: &[Curve], touches: &mut Vec<Touch>) {
         let mut more = Vec::new();
         if known.len() > 1 {
             let mut all = known.to_vec();
-            thirds(vol, skin, curves, known[0].node, &mut all);
+            thirds(vol, roofs, curves, known[0].node, &mut all);
             more.extend(all.drain(known.len()..));
             queue.push(known[0].node);
         }
@@ -1840,7 +2586,8 @@ fn meet(vol: &Volume, skin: &Skin, curves: &[Curve], touches: &mut Vec<Touch>) {
         if beside.is_empty() {
             continue;
         }
-        let (distance, counts) = About::new(&here, h).counting(h);
+        let p = vol.world(at[0], at[1], at[2]);
+        let (distance, counts) = About::new(roofs, p, &here).counting();
         if distance >= BAND * h {
             continue;
         }
@@ -1852,14 +2599,15 @@ fn meet(vol: &Volume, skin: &Skin, curves: &[Curve], touches: &mut Vec<Touch>) {
                     continue;
                 }
                 let curve = &curves[touch.curve as usize];
-                match curve.lapping(vol, skin, j as u32, touch.stands.map(|s| s.hint)) {
+                let hints = touch.stands.map(|s| s.hint);
+                match curve.lapping(vol, roofs, j as u32, hints) {
                     Some(touch) => there.more.push(touch),
                     None => there.vain.push(touch.curve),
                 }
             }
             if there.more.len() > before {
                 let mut all = there.all();
-                thirds(vol, skin, curves, j as u32, &mut all);
+                thirds(vol, roofs, curves, j as u32, &mut all);
                 there.more = all.split_off(there.known.len());
                 queue.push(j as u32);
             }
@@ -1874,11 +2622,11 @@ fn meet(vol: &Volume, skin: &Skin, curves: &[Curve], touches: &mut Vec<Touch>) {
 /// Returns the nodes that changed, each with the distance it had.
 fn settle(
     vol: &mut Volume,
-    skin: &Skin,
-    seen: &Sheet,
+    roofs: &Roofs,
     winding: &[i16],
     mut touches: Vec<Touch>,
 ) -> Vec<(usize, f32)> {
+    let (skin, seen) = (roofs.skin, roofs.seen);
     let h = vol.h;
     let [nx, ny, _] = vol.dims;
     touches.sort_by_key(|t| t.node);
@@ -1887,12 +2635,12 @@ fn settle(
     for here in touches.chunk_by(|a, b| a.node == b.node) {
         let i = here[0].node as usize;
         let plain = vol.dist[i];
-        let about = About::new(here, h);
+        let p = vol.world(i % nx, i / nx % ny, i / (nx * ny));
+        let about = About::new(roofs, p, here);
         let (nearer, distance) = (about.nearest(), about.distance());
         let fade = about.hollows.iter().map(|o| o.left).fold(0., f32::max);
         // The form's own distance here. In the clay the grid's may be that of a skin buried in it:
         // there it is the distance to the nearest skin that is seen.
-        let p = vol.world(i % nx, i / nx % ny, i / (nx * ny));
         let own = if plain >= 0. {
             // (Further out than this the grid's distances run a little long.)
             plain.min(1.5 * h)
