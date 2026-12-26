@@ -1,6 +1,7 @@
 //! The join, on forms built here from rounded bars that pass through each other. Each test names
 //! the wrong versions it was seen to fail on.
-use super::super::{crumbs::tidy, ScanBins};
+use super::super::crumbs::{tests::pieces, tidy};
+use super::super::ScanBins;
 use super::*;
 use crate::junction::Binding;
 use crate::{CageSurface, EdgeCrease, HexCage, SurfaceTriangle};
@@ -66,6 +67,41 @@ impl Form {
                     vertices: [first + i, first + (i | 1 << a)],
                     weight: 1.,
                 });
+            }
+        }
+        self
+    }
+    /// Adds one part of flat faces and sharp edges, made of boxes that meet in whole faces: each
+    /// by its lowest and its highest corner.
+    fn boxes(mut self, boxes: &[[D; 2]]) -> Self {
+        let first = self.points.len();
+        let (from, edges) = (self.cells.len(), self.creases.len());
+        for ends in boxes {
+            let cell = std::array::from_fn(|i| {
+                let p: D = std::array::from_fn(|a| ends[i >> a & 1][a]);
+                let known = self.points[first..].iter().position(|q| *q == p);
+                let known = known.unwrap_or_else(|| {
+                    self.points.push(p);
+                    self.points.len() - 1 - first
+                });
+                (first + known) as u32
+            });
+            self.cells.push(cell);
+        }
+        for cell in &self.cells[from..] {
+            for i in 0..8 {
+                for a in (0..3).filter(|a| i >> a & 1 == 0) {
+                    let vertices = [cell[i], cell[i | 1 << a]];
+                    let known = |c: &EdgeCrease| {
+                        c.vertices == vertices || c.vertices == [vertices[1], vertices[0]]
+                    };
+                    if !self.creases[edges..].iter().any(known) {
+                        self.creases.push(EdgeCrease {
+                            vertices,
+                            weight: 1.,
+                        });
+                    }
+                }
             }
         }
         self
@@ -1193,6 +1229,33 @@ fn no_loose_crumb_and_no_shut_pocket_is_left() {
     assert_eq!([is(5, 9, 9), is(5, 9, 10)], [4.5, 5.5], "the crumb");
 }
 
+// A board with a low step on it and a wall behind that, and a block across the board, its top at
+// half the step's height. Before the step's side the fillet leaves a slot of air, less than a step
+// of the grid wide, and the step's edge, kept crisp, closes the slot at its mouth. Seen failing
+// (all three, with 31 nodes shut in) without a second look for such air once the crisp edges are
+// made.
+#[test]
+fn a_crisp_edge_shuts_no_air_in_beside_a_fillet() {
+    let found = [-0.8626, -0.8616, -0.8606].map(|step| {
+        let board = |from, to| [[-0.275, -0.3, from], [0.275, 0.3, to]];
+        let on = |from, to, high| [[-0.275, 0.3, from], [0.275, 0.3 + high, to]];
+        let form = Form::default().boxes(&[
+            board(-1.3, step),
+            board(step, -0.45),
+            board(-0.45, 0.2),
+            board(0.2, 0.6),
+            on(step, -0.45, 0.06),
+            on(-0.45, 0.2, 0.4),
+        ]);
+        let form = form.block([-0.094, 0.065, -0.4], [0.674, 0.265, 0.243], 0.);
+        let surface = form.surface(0.65);
+        let grid = surface.grid();
+        let clay: Vec<_> = grid.distances.iter().map(|&d| d < 0.).collect();
+        pieces(grid.dimensions, &clay)
+    });
+    assert_eq!(found, [[1, 1]; 3], "pieces of clay and of air");
+}
+
 /// A run of places along a curve, each so far on from the one before.
 fn along(steps: impl Iterator<Item = f32>, closed: bool) -> Run {
     let mut far = 0.;
@@ -1386,23 +1449,30 @@ fn sharp_fold() -> Form {
 // Where very many facets stand over each other and very many hollows meet, only what counts is
 // looked at: such a fold is laid in seconds, where it took minutes. The winding there is still the
 // one that all the facets tell together. And a few short hollows are laid like any other: six bars
-// through one place meet in some of less than half a step. Seen failing with every short hollow
-// laid (621 curves for 1 at the fold), with none laid at all (64 for 88 at the bars), with each end
-// told of all that lie in its place (817 links a crossing for 91), and with a facet's bounds read
-// along the wrong axis, or a tenth too narrow.
+// through one place meet in some of less than half a step, and are laid the same with that fold in
+// the same form. Seen failing with every short hollow laid (621 curves for 1 at the fold), with none
+// laid at all (64 for 88 at the bars), with the fold's counted against the bars' (65 for 89 in one
+// form), with each end told of all that lie in its place (817 links a crossing for 91), and with a
+// facet's bounds read along the wrong axis, a tenth too narrow, or as if its corners lay past them.
 #[test]
 fn a_crowd_of_facets_and_hollows_is_dealt_with_by_what_counts() {
     let bars = (0..6).fold(Form::default(), |form, _| {
         let turned = form.turned([3., 5., 30.]);
         turned.bar([0.; 3], 0, 1.2, 4, |_| 0.18)
     });
+    let mut both = sharp_fold();
+    let first = both.points.len() as u32;
+    let up = bars.points.iter().map(|&[x, y, z]| [x, y, z + 2.7]);
+    both.points.extend(up);
+    let cells = bars.cells.iter().map(|cell| cell.map(|v| v + first));
+    both.cells.extend(cells);
     let mut found = Vec::new();
-    for form in [sharp_fold(), bars] {
+    for (form, high) in [(sharp_fold(), 81), (bars, 81), (both, 141)] {
         let rows = rows(&form);
         let seams = crate::contact::find(&rows, None);
         let tris: Vec<Triangle> = rows.as_chunks::<10>().0.iter().map(Triangle::new).collect();
         let guides = GuideTriangle::from_samples(&rows);
-        let mut vol = Volume::new([-1.8; 3], 0.045, [81; 3]);
+        let mut vol = Volume::new([-1.8; 3], 0.045, [81, 81, high]);
         for (i, tri) in tris.iter().enumerate() {
             vol.seed(tri, i as u32 + 1);
         }
@@ -1410,7 +1480,12 @@ fn a_crowd_of_facets_and_hollows_is_dealt_with_by_what_counts() {
         let mut bins = ScanBins::new(&vol, &tris);
         for i in 0..4000 {
             let part = |by: f32| (i as f32 * by).fract() - 0.5;
-            let p = [0.618_034, 0.754_877_7, 0.569_840_3].map(part);
+            let mut p = [0.618_034, 0.754_877_7, 0.569_840_3].map(part);
+            // (Half of them exactly over a corner, where one facet about it alone is crossed.)
+            let [x, y, _] = tris[i * 7 % tris.len()].p[i % 3];
+            if i % 2 == 1 && x.abs().max(y.abs()) < 1.7 {
+                (p[0], p[1]) = (x, y);
+            }
             let over = |t: &Triangle| {
                 let crossed = t.crossing(p[0], p[1]).filter(|&z| z < p[2]);
                 crossed.map_or(0, |_| i32::from(t.winding_step()))
@@ -1439,9 +1514,10 @@ fn a_crowd_of_facets_and_hollows_is_dealt_with_by_what_counts() {
         found.push([curves.len(), short, links]);
     }
     println!("curves laid, short ones among them, and links for each crossing: {found:?}");
-    let [fold, bars] = [found[0], found[1]];
+    let [fold, bars, both] = [found[0], found[1], found[2]];
     assert!(fold[0] < 8 && fold[1] == 0 && fold[2] < 128, "{found:?}");
     assert!(bars[1] > 10, "{found:?}");
+    assert_eq!(both[..2], [fold[0] + bars[0], bars[1]], "{found:?}");
 }
 
 // The parts of a rounding that three sheets share: the same in whatever order they come, and
@@ -1593,6 +1669,161 @@ fn a_roof_holds_for_its_own_two_sheets() {
     assert!(more < 0.05, "{more:.3} of a step more than the pairs");
     assert!(less < 0.3, "{less:.3} of a step less than the pairs");
     assert!(over < 0.3, "{over:.3} of a step over the roof");
+}
+
+// The same two blocks, and one leans a little, so that an end of it stands over the other's level
+// face. The fillets in the corners between them stand no higher than the two blocks do anywhere, and
+// a hair's lean moves them by a hair. Seen failing on a face that holds a fillet down only while
+// nothing of either sheet stands over it.
+#[test]
+fn a_fillet_stands_no_higher_than_its_two_sheets() {
+    let mut found = Vec::new();
+    for lean in [0f64, 0.25, 1.5] {
+        let [still, aside] = [lean, lean + 0.03].map(|lean| {
+            // (Two small blocks far off, so that every form here has the same grid.)
+            let form = Form::default().block([-1.5; 3], [0.06; 3], 0.);
+            let form = form.block([1.5; 3], [0.06; 3], 0.);
+            let form = form.block([0.; 3], [1.2, 0.3, 0.25], 0.);
+            form.block([0.; 3], [0.3, 1.2, 0.25], lean).surface(0.24)
+        });
+        let grid = still.grid();
+        let ([nx, ny, _], h) = (grid.dimensions, grid.spacing);
+        let (sin, cos) = lean.to_radians().sin_cos();
+        let top = (1.2 * sin + 0.25 * cos) as f32;
+        let over = |(i, &d): (usize, &f32)| {
+            let at = [i % nx, i / nx % ny, i / (nx * ny)];
+            let [x, y, z] = [0, 1, 2].map(|k| grid.origin[k] + h * at[k] as f32);
+            // (The small blocks lie past this, and stand higher.)
+            let beside = d < h && x.abs().max(y.abs()) < 1.;
+            if beside {
+                (z.abs() - top - d) / h
+            } else {
+                0.
+            }
+        };
+        let over = grid.distances.iter().enumerate().map(over);
+        found.push([over.fold(0., f32::max), moved(&still, &aside)]);
+    }
+    println!("steps over the blocks, and moved by a hair's lean: {found:.2?}");
+    let most = found
+        .iter()
+        .fold([0f32; 2], |m, f| [m[0].max(f[0]), m[1].max(f[1])]);
+    assert!(most[0] < 0.3 && most[1] < 0.3, "{found:.2?}");
+}
+
+// A bar through a plate: it stands out in front, and behind it ends level with the plate's face, two
+// blends from the corners in front. The sheets of the fillets there run on round the plate, but no
+// clay rises from the level face behind. Seen failing, by two and a half steps, on faces that hold a
+// fillet down only within two blends of its curve.
+#[test]
+fn a_fillet_lifts_no_level_face_behind_a_part() {
+    let plate = Form::default().block([0.; 3], [0.9, 0.5, 0.3], 0.);
+    let form = plate.block([0., -0.2, 0.], [0.3, 0.7, 0.3], 0.);
+    let surface = form.surface(0.48);
+    let grid = surface.grid();
+    let ([nx, ny, _], h) = (grid.dimensions, grid.spacing);
+    let over = |(i, &d): (usize, &f32)| {
+        let at = [i % nx, i / nx % ny, i / (nx * ny)];
+        let [x, y, z] = [0, 1, 2].map(|k| grid.origin[k] + h * at[k] as f32);
+        let out = [x.abs() - 0.9, y - 0.5, -0.9 - y, z.abs() - 0.3];
+        if d < h {
+            (out.into_iter().fold(f32::MIN, f32::max) - d) / h
+        } else {
+            0.
+        }
+    };
+    let over = grid.distances.iter().enumerate().map(over);
+    let over = over.fold(0., f32::max);
+    println!("{over:.2} steps out of the box round both");
+    assert!(over < 0.3, "{over:.2} steps");
+}
+
+/// A board with a wall across it, as wide as the board, from x = `wall` on; and a block across the
+/// board, its top level with the board's at y = 0.3 and its side at x = 0.3.
+fn walled(wall: f64) -> Form {
+    let end = wall + 0.35;
+    let board = |from, to| [[from, -0.3, -0.35], [to, 0.3, 0.35]];
+    let up = [[wall, 0.3, -0.35], [end, 0.8, 0.35]];
+    let form = Form::default().boxes(&[board(-1.2, wall), board(wall, end), board(end, 1.8), up]);
+    form.boxes(&[[[-0.3, -0.5, -1.], [0.3, 0.3, 1.]]])
+}
+
+// Two parts share their top face, and a wall of the one stands on it, a blend and more from the
+// other: the fillets in the corners between the two keep below that face all the same. Seen failing
+// by 2.6 steps on faces that hold a fillet down only as high as anything in its two sheets goes, or
+// as high as all of a flat face goes, for the board's sides run up into the wall's.
+#[test]
+fn a_wall_on_a_shared_face_lifts_nothing_off_it() {
+    let over = [0.85, 1.3].map(|wall| {
+        let surface = walled(wall).surface(0.48);
+        let h = surface.grid().spacing;
+        let steps = |from: f32, to: f32| {
+            let count = ((to - from) / h) as usize;
+            (0..=count).map(move |i| from + h * i as f32)
+        };
+        let places = steps(-1.1, wall as f32 - 3. * h)
+            .flat_map(|x| steps(-0.9, 0.9).map(move |z| [x, 0.3, z]))
+            .filter(|[x, _, z]| x.abs() < 0.28 || z.abs() < 0.33);
+        places.map(|p| -at(&surface, p) / h).fold(0., f32::max)
+    });
+    println!("steps of clay over the shared face: {over:.2?}");
+    assert!(over.iter().all(|&over| over < 0.3), "{over:.2?}");
+}
+
+// The same board with its wall close by the other part: there the fillet runs from the block to the
+// wall over the face they share, and on into the wall. Seen failing
+// - on roofs that go by the nearest places alone, which cut the fillet off over the face (a step of
+//   air there);
+// - on a roof just in the wall's own face, which leaves the clay next to no depth where the fillet
+//   meets the wall (0.03 of a step).
+#[test]
+fn a_fillet_fills_the_hollow_to_a_wall_close_by() {
+    let surface = walled(0.4).surface(0.48);
+    let h = surface.grid().spacing;
+    let across = || (-8..=8).map(|i| 0.03 * i as f32);
+    let most = |x: f32, y: f32| {
+        let reads = across().map(|z| at(&surface, [x, 0.3 + y * h, z]) / h);
+        reads.fold(f32::MIN, f32::max)
+    };
+    let between = [0.34, 0.36, 0.38].map(|x| most(x, 1.));
+    let within = [-0.5, 0., 0.5].map(|x| [0.5, 1., 1.5].map(|y| most(0.4 + x * h, y)));
+    println!("a step over the face {between:.2?}, about the wall's foot {within:.2?}");
+    assert!(between.iter().all(|&d| d < -0.5), "{between:.2?}");
+    assert!(within.iter().flatten().all(|&d| d < -0.5), "{within:.2?}");
+}
+
+// A post through a round bar, its flat top only a little above that. The wide fillet there stands
+// no higher than the post does, though round its other end the post has a narrow one, which has its
+// say in how wide the fillet between the two is, and none in how high. Seen failing on a
+// curve that says, beyond its own sheets, that it knows of no roof (0.6 of a step).
+#[test]
+fn a_narrow_fillet_lifts_no_wider_one_over_the_part() {
+    let form = Form::default().bar([0.; 3], 2, 1.2, 6, |_| 0.2);
+    let form = form.block([0., -0.2, 0.], [0.1, 0.4, 0.1], 0.);
+    let surface = form.with_own(0.48, 0.1, |p| p[1] < 0.);
+    let h = surface.grid().spacing;
+    let along = || (-20..=20).map(|i| 0.03 * i as f32);
+    let places = along().flat_map(|x| along().map(move |z| [x, 0.2, z]));
+    let over = places.map(|p| -at(&surface, p) / h).fold(0., f32::max);
+    println!("{over:.2} steps over the post's top");
+    assert!(over < 0.3, "{over:.2} steps");
+}
+
+// A block across a board, its lower side all but level with the board's and leaning by half a
+// degree, so that one edge of it dips just under. There lies a scrap of a hollow, between the same
+// two sheets as the wide one beside it. A ten-thousandth to the side moves the form by 0.02 of a
+// step. Seen failing (1.7) on a hollow that leaves out a roof because its own narrow fillet does
+// not come up to that, though the wide one's would.
+#[test]
+fn a_narrow_hollow_keeps_the_roof_of_a_wide_one_beside_it() {
+    let [still, aside] = [0., 1e-4].map(|by| {
+        let form = Form::default().block([0.; 3], [0.5, 0.3, 1.2], 0.);
+        let middle = [0.1 + by, 0.032 + 0.7 * by, -0.4 * by];
+        form.block(middle, [0.8, 0.33, 0.25], 0.5).surface(0.24)
+    });
+    let most = moved(&still, &aside);
+    println!("moves by {most:.3} of a step");
+    assert!(most < 0.1, "{most:.3} of a step");
 }
 
 // Two bars that cross inside a solid turned inside out: there the clay is only what lies in both,

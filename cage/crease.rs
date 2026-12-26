@@ -1,5 +1,6 @@
 //! Subvoxel reconstruction at a sharp junction of two guide patches.
-use super::{add, cross, dot, norm, volume::Volume, GuideTriangle, V};
+use super::volume::{Triangle, Volume};
+use super::{add, cross, dot, norm, GuideTriangle, V};
 use std::collections::HashMap;
 
 fn smoothstep(t: f32) -> f32 {
@@ -48,22 +49,23 @@ struct Edge {
 }
 
 /// `seen`: whether a facet is seen at one of its places, and not buried in
-/// another part of the form.
+/// another part of the form. Returns whether any air became clay.
 pub(super) fn reconstruct(
     volume: &mut Volume,
     guides: &[GuideTriangle],
     data: &[f32],
     refinement: &crate::volume::Refinement,
     seen: impl Fn(usize, V) -> bool,
-) {
+) -> bool {
     // The existing split-normal test excludes the ordinary smooth patches.
     if guides.iter().all(|g| g.sharp == [0.; 3]) {
-        return;
+        return false;
     }
     let mut incidents = HashMap::new();
     let mut updates = HashMap::new();
     for (facet, (row, guide)) in data.as_chunks::<10>().0.iter().zip(guides).enumerate() {
-        if guide.sharp == [0.; 3] {
+        // (One with no area lies on an edge that two others share: they meet there without it.)
+        if guide.sharp == [0.; 3] || Triangle::new(row).is_line() {
             continue;
         }
         let p: [V; 3] = std::array::from_fn(|a| row[1 + a * 3..4 + a * 3].try_into().unwrap());
@@ -111,6 +113,7 @@ pub(super) fn reconstruct(
             }
         }
     }
+    let mut closed = false;
     for (i, claim) in updates {
         let distance = claim.asked(volume.dist[i]);
         // Near a thin skin the crease stencil can span both sides of the
@@ -125,8 +128,10 @@ pub(super) fn reconstruct(
                 continue;
             }
         }
+        closed |= volume.dist[i] >= 0. && distance < 0.;
         volume.dist[i] = distance;
     }
+    closed
 }
 
 fn wedge_distance(a: f32, b: f32, cosine: f32) -> f32 {

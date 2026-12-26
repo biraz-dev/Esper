@@ -573,7 +573,7 @@ fn together(places: &[V], near: f32) -> Vec<(u32, u32)> {
 
 /// The runs of crossings of one kind that follow each other: the first crossing of each one's run,
 /// and how long that run is in all, from end to end.
-fn runs(creases: &[Crease], links: &[(u32, u32)], kind: i32) -> Vec<(u32, f32)> {
+pub(super) fn runs(creases: &[Crease], links: &[(u32, u32)], kind: i32) -> Vec<(u32, f32)> {
     let mut first: Vec<u32> = (0..creases.len() as u32).collect();
     fn root(first: &mut [u32], mut i: u32) -> u32 {
         while first[i as usize] != i {

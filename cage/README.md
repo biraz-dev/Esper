@@ -169,7 +169,7 @@ If the mode is retired, review the toggle in `template.html`, the guarded drag p
 
 ## Build and check
 
-Selection and pin history can reuse the displayed field within a document when all surface inputs match. Where parts pass through each other the join is laid afresh in every build, and nothing of it is kept from one pose to the next.
+Selection and pin history can reuse the displayed field within a document when all surface inputs match. Where parts pass through each other the join is laid afresh in every build: of the last pose, only which facets cross is kept, and brought up to date for those that moved.
 
 Install the Rust `wasm32-unknown-unknown` target, then run `python3 build.py` from this directory to rebuild the single-file editor. `cargo test --locked` exercises the native crate and its usage example. Add `--features project` to test the native file reader and writer. `node test-native-project.mjs` compares authored projects, live edits, tangent words and full distance lattices with the portable editor kernel. The `test-*.mjs` programs run with Node after building. The `test-*-ui.cjs` programs use Playwright and an installed Chromium selected by `CHROME_BIN`.
 

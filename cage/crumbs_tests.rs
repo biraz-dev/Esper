@@ -6,7 +6,7 @@ use crate::{CageSurface, GuideTriangle};
 
 /// How many pieces the clay is in, and how many the air: nodes of one kind that touch along the
 /// grid's lines.
-fn pieces(dimensions: [usize; 3], is_clay: &[bool]) -> [usize; 2] {
+pub fn pieces(dimensions: [usize; 3], is_clay: &[bool]) -> [usize; 2] {
     let mut done = vec![false; is_clay.len()];
     let mut found = [0; 2];
     for first in 0..done.len() {

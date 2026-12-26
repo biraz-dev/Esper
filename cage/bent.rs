@@ -57,7 +57,7 @@ impl Triangle {
     /// Whether it has no area, or so little that its inside and the way it faces are rounding's,
     /// as where points of a cage are drawn into one. Nothing may be measured from its plane then:
     /// every place would seem to lie on it.
-    pub(super) fn is_line(&self) -> bool {
+    pub(crate) fn is_line(&self) -> bool {
         let longest = self.edge.iter().map(|&e| sq(e)).fold(0., f32::max);
         dot(sub(self.p[2], self.p[0]), self.inward[0]) <= LINE * longest
     }
@@ -686,7 +686,9 @@ mod tests {
     // Seen failing with no such rule (a nearest point 0.59 of the facet's length astray), on one for
     // facets a ten-millionth as tall as they are long (0.03), on one that takes any edge for the
     // rim (a needle's short one: a whole length), and on one that leaves such a facet flat, where a
-    // normal of nothing reads as no distance at all (2 lengths off).
+    // normal of nothing reads as no distance at all (2 lengths off). And on one for facets a
+    // hundredth as tall as they are long, which have a side like any (at sharp folds, where there are
+    // many, the surface moved by up to 2.7 steps).
     #[test]
     fn a_facet_with_next_to_no_area_is_read_as_its_longest_edge() {
         let mut seed = 7u32;
@@ -762,6 +764,14 @@ mod tests {
             "the nearest point is {astray} lengths astray"
         );
         assert!(off < 0.5, "a reading is {off} lengths off");
+        let line = |tall: f32| {
+            let corners = [[0.; 3], [1., 0., 0.], [0.4, tall, 0.]];
+            facets(&[row(0, corners)])[0].0.is_line()
+        };
+        assert_eq!(
+            [1e-7, 1e-6, 1e-4, 1e-3].map(line),
+            [true, true, false, false]
+        );
     }
 
     /// The grid `build` makes of `rows`, with their own guides or with all taken for flat.

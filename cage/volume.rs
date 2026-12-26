@@ -91,7 +91,7 @@ pub(crate) struct Triangle {
     facing: f64,
 }
 impl Triangle {
-    fn new(row: &[f32; 10]) -> Self {
+    pub(crate) fn new(row: &[f32; 10]) -> Self {
         let p: [V; 3] = std::array::from_fn(|i| row[1 + 3 * i..4 + 3 * i].try_into().unwrap());
         let edge = [sub(p[1], p[0]), sub(p[2], p[1]), sub(p[0], p[2])];
         let normal = cross(edge[0], edge[1]);
@@ -1543,10 +1543,14 @@ pub fn build(
     detail.resolve(&mut vol, &tris, &mut bins);
     let refinement = detail.into_report(h);
     preserve_slits(&mut vol, &tris, seams, guides, ext, bins, &refinement);
-    fillet::lay(&mut vol, &tris, guides, &events, &skins);
+    let laid = fillet::lay(&mut vol, &tris, guides, &events, &skins);
     let skin = (!skins.whole()).then(|| skins::Skin::new(&tris, guides, &skins, h));
     let seen = |t: usize, at: V| skin.as_ref().is_none_or(|skin| skin.level(t, at) == 0);
-    crate::crease::reconstruct(&mut vol, guides, samples, &refinement, seen);
+    if crate::crease::reconstruct(&mut vol, guides, samples, &refinement, seen) {
+        // An edge kept crisp close by a fillet can shut in the air between the two.
+        let mut marks = vec![0; vol.dist.len().div_ceil(64)];
+        crumbs::pockets(&mut vol, &laid, &mut marks);
+    }
     let folded = if inverted { events } else { Vec::new() };
     (vol, folded, refinement)
 }

@@ -673,26 +673,29 @@ fn the_grid_beside_the_surface_knows_no_buried_skin_and_lifts_no_face() {
 // Where all the points round one end of a cage are drawn into one, the facets of that end have no
 // area. Such a facet has no plane: measured from it, every place lies on it, and once a search met
 // it nothing seemed nearer. A post through a slab narrows to a point, far from the hollow between
-// the two or close by. Seen failing with such facets let into the hollow's sheets (up to 1.4 steps
-// too deep, where the point is close by), into the grid's seeds (0.7, about the point itself), and
-// into those and the surface that is seen (39 to 57 steps, all along the join).
+// the two or close by, at its end or half way. Seen failing with such facets let into the hollow's
+// sheets (up to 1.4 steps too deep), into the grid's seeds (0.7 about a point at the end, 3 to 4.6
+// about one half way), into the surface that is seen (15 to 21, with the point half way), and into
+// the crisp edges that run to the point (0.11 to 0.25 in eight of the twelve at an end). (With the
+// point close under the hollow itself the clay there can read up to 1.8 steps too deep all the
+// same, and the surface move by two as the points come together: a limit, less than it was.)
 #[test]
 fn a_part_drawn_to_a_point_leaves_no_clay_deeper_than_it_is() {
     let mut worst = Vec::new();
-    for seed in 0..12 {
+    for seed in 0..16 {
         let turn = 0.3 + 0.37 * f64::from(seed);
         let long = [0.9, 0.6][seed as usize % 2];
         let slab = Block::new([0.; 3], [0.9, 0.7, 0.25]);
         let post = Block::new([0.1, 0.05, 0.], [long, 0.35, 0.3]);
         let post = post.laid(&turned([0.2 * turn, 1.2 + 0.11 * turn, turn]), 1.);
-        // The post narrows evenly to one point at the end of its first way.
-        let end = plus(post.middle, post.ways[0], post.half[0]);
+        // The post narrows evenly to one point along its first way: at the end, or half way.
+        let knot = if seed < 12 { 1. } else { 0. };
         let drawn = |p: D| {
             let along = post.within(p)[0] / post.half[0];
             let axis = plus(post.middle, post.ways[0], along * post.half[0]);
-            let left = 0.5 - 0.5 * along;
+            let left = (along - knot).abs() / (1. + knot);
             if left < 1e-6 {
-                end
+                axis
             } else {
                 plus(axis, plus(p, axis, -1.), left)
             }
@@ -727,7 +730,7 @@ fn a_part_drawn_to_a_point_leaves_no_clay_deeper_than_it_is() {
         worst.push(clay.map(over).fold(0., f32::max));
     }
     println!("the deepest clay deeper than the air near it, in steps: {worst:.2?}");
-    assert!(worst.iter().all(|&d| d < 0.5), "{worst:?}");
+    assert!(worst.iter().all(|&d| d < 0.1), "{worst:?}");
 }
 
 // Under a face that lies in the clay the winding can be one at one place and two at the next, where
@@ -749,7 +752,9 @@ fn a_face_is_buried_however_deep_its_readings_are() {
 // Where one crossing ends the next begins, but each works that place out for itself: at times a
 // rounding apart, and the two may then fall into neighbouring boxes of the table they are looked up
 // in. Every two are found, and no others. Seen failing on a look into a place's own box alone (one
-// in four is missed).
+// in four is missed). And each of very many in one place is told of 64 of them, no fewer and no
+// more: on stars and folds the surface moved by half a step with each told of one, and nowhere with
+// each told of all.
 #[test]
 fn places_next_to_each_other_are_found_wherever_they_fall() {
     let (count, near) = (1000, 1e-3);
@@ -767,4 +772,6 @@ fn places_next_to_each_other_are_found_wherever_they_fall() {
     let missed = (0..count).filter(|&k| !found.contains(&(k, k + count)));
     println!("{} of {count} missed", missed.count());
     assert!(found.iter().copied().eq((0..count).map(|k| (k, k + count))));
+    let crowd = |count: usize| together(&vec![[0.3, 0.2, 0.1]; count], near).len();
+    assert_eq!([crowd(2), crowd(65), crowd(100)], [1, 2080, 4320]);
 }

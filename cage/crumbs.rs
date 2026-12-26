@@ -18,11 +18,17 @@ fn beside(dims: [usize; 3], i: usize) -> impl Iterator<Item = usize> {
 /// The largest pocket that is filled, in nodes: eight steps each way.
 const POCKET: usize = 512;
 
+fn is(marks: &[u64], i: usize) -> bool {
+    marks[i / 64] >> (i % 64) & 1 == 1
+}
+fn set(marks: &mut [u64], i: usize) {
+    marks[i / 64] |= 1 << (i % 64);
+}
+
 /// Leaves no loose crumb and no shut pocket: clay that the fillets put into the air without
-/// touching the form's own is taken away again, and air that they shut in is filled.
-pub(super) fn tidy(vol: &mut Volume, changed: &[(usize, f32)], marks: &mut [u64]) {
-    let is = |marks: &[u64], i: usize| marks[i / 64] >> (i % 64) & 1 == 1;
-    let set = |marks: &mut [u64], i: usize| marks[i / 64] |= 1 << (i % 64);
+/// touching the form's own is taken away again, and air that they shut in is filled. Returns the
+/// nodes of new clay that are left.
+pub(super) fn tidy(vol: &mut Volume, changed: &[(usize, f32)], marks: &mut [u64]) -> Vec<usize> {
     // The clay that is new, less all that holds to the form's own through more of it.
     let new = || changed.iter().filter(|&&(_, plain)| plain >= 0.);
     let fresh: Vec<_> = new().filter(|&&(i, _)| vol.dist[i] < 0.).copied().collect();
@@ -50,9 +56,15 @@ pub(super) fn tidy(vol: &mut Volume, changed: &[(usize, f32)], marks: &mut [u64]
             vol.dist[i] = plain;
         }
     }
-    // The air beside what is left, as far as it goes: shut in, or known to be open.
+    pockets(vol, &queue, marks);
+    queue
+}
+
+/// Fills the air that is shut in beside these nodes of clay.
+pub(super) fn pockets(vol: &mut Volume, clay: &[usize], marks: &mut [u64]) {
+    // As far as it goes: shut in, or known to be open.
     let mut open = Vec::new();
-    for &from in &queue {
+    for &from in clay {
         for seed in beside(vol.dims, from) {
             if vol.dist[seed] < 0. || is(marks, seed) {
                 continue;
@@ -125,4 +137,4 @@ pub(super) fn bubbles(vol: &mut Volume, opened: &[(usize, f32)]) {
 
 #[cfg(test)]
 #[path = "crumbs_tests.rs"]
-mod tests;
+pub(super) mod tests;
