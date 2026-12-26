@@ -678,7 +678,8 @@ void main() {
 // the many nearly open pixels' last rays would be lost to rounding beside 1
 // (their averages, only darkened by the rare rays that meet something,
 // would come out darker than they are: a grey film).
-const reprojectFragment = /* glsl */`
+// (Exported for its test, which runs it by itself: ambient-occlusion.spec.mjs.)
+export const reprojectFragment = /* glsl */`
 ${depthCommon}
 uniform sampler2D tAverage;
 uniform sampler2D tCounts;
@@ -707,7 +708,14 @@ void main() {
   vec4 clip = previousProjection * previous;
   vec2 a = (clip.xy / clip.w * 0.5 + 0.5) * historySize - 0.5, f = fract(a);
   ivec2 base = ivec2(floor(a));
-  float tolerance = 0.02 * expected + 3.0 * previousPixelScale * mix(1.0, expected, previousPerspective);
+  // A pixel of the history shows this surface where its depth is this
+  // point's, to a half float's rounding (under a thousandth) and three of its
+  // pixels: as far as a surface seen aslant runs from one to the next. (To a
+  // fiftieth of the depth, a point just come into sight took the averages of
+  // whatever had stood that close before it, and where those had converged it
+  // kept them: pale patches with toothed edges, once the view had turned.)
+  float footprint = previousPixelScale * mix(1.0, expected, previousPerspective);
+  float tolerance = 0.001 * expected + 3.0 * footprint;
   vec4 sum = vec4(0.0);
   vec2 counts = vec2(0.0);
   float total = 0.0, spread = 0.0;
@@ -717,7 +725,11 @@ void main() {
     vec4 h = texelFetch(tAverage, q, 0);
     if (h.g <= 0.0 || abs(h.g - expected) > tolerance) continue;
     vec2 t = mix(1.0 - f, f, vec2(o));
-    float w = t.x * t.y + 1e-6;
+    // (In the same view its own pixel's, with nothing of its neighbours'. A
+    // rest writes a done pixel 256 times over, and the card may cut off what a
+    // half float cannot hold: with a trace of a lighter neighbour in it, it
+    // grew a little lighter each time, and creases paled with every pause.)
+    float w = moved < 0.5 ? float(q == p) : t.x * t.y + 1e-6;
     // (A converged pixel keeps its rays' mean square as -1 - it.)
     float square = h.a < 0.0 ? -1.0 - h.a : h.a;
     sum += vec4(h.rgb, square) * w;
@@ -728,6 +740,16 @@ void main() {
   if (total <= 0.0 || counts.x < 0.5 * total) return;
   vec4 h = sum / total;
   float n = min(counts.x / total, maxRays), carries = counts.y / total + moved;
+  // At rest, in a view come nearer: a pixel of the history covers several of
+  // this one's, so each holds its share of the rays and traces the rest. Up
+  // to half as many again they keep them all, which is not seen, and a small
+  // turn traces nothing anew; but it counts as up to three carries more, or a
+  // zoom in small steps would never trace again. (A coarser history counts as
+  // many carries.)
+  if (refresh > 0.5 && moved > 0.5 && moved < 1.5) {
+    float finer = footprint / footprintAt(z), covered = max(finer * finer, 1.0);
+    if (covered > 1.5) n *= 1.5 / covered; else carries += 5.0 * log2(covered);
+  }
   if (refresh > 0.5 && carries >= ${TRACED_CARRIES.toFixed(1)}) { n = min(n, ${TRACED_REFRESH.toFixed(1)}); carries = 0.0; }
   spread = max(spread, h.a - h.b * h.b);
   // (With TRACED_DOUBT: rays that all left open are not taken as exact.)
