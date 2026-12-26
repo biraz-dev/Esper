@@ -100,6 +100,21 @@ export function gridFingerprints(cage, scripts) {
   });
 }
 
+// One line: `name`, and the engine's own grids of `model` as `cage` makes them, settled, while it is
+// dragged (three times `move`) and settled after, built at the Detail in `at`, if one is.
+function engineFingerprint(cage, name, model, move, at) {
+  cage.settle(model, ...at);
+  const settled = hash(cage.grid()), size = extent(model);
+  let moved = model;
+  for (let step = 0; step < 3; step++) {
+    moved = move(moved, 0.01 * size);
+    cage.preview(moved, size / 300, ...at);
+  }
+  const moving = hash(cage.grid());
+  cage.settle(moved, ...at);
+  return `${name}: ${settled} ${moving} ${hash(cage.grid())}`;
+}
+
 /**
  * For each of the eleven cages, one line fingerprinting the engine's own grids (without the
  * true-distance pass) as `gridFingerprints` makes them: settled, dragged and settled after, each
@@ -107,20 +122,21 @@ export function gridFingerprints(cage, scripts) {
  * unasked where not.
  */
 export function engineFingerprints(cage, scripts, detail) {
-  const at = detail === undefined ? [] : [detail];
   return elevenCages(scripts).map(([name, model]) => {
-    cage.settle(model, ...at);
-    const settled = hash(cage.grid());
-    const id = movablePoint(scripts, model), size = extent(model);
-    let moved = model;
-    for (let step = 0; step < 3; step++) {
-      moved = dragged(moved, id, [0, 0.01 * size, 0]);
-      cage.preview(moved, size / 300, ...at);
-    }
-    const moving = hash(cage.grid());
-    cage.settle(moved, ...at);
-    return `${name}: ${settled} ${moving} ${hash(cage.grid())}`;
+    const id = movablePoint(scripts, model);
+    return engineFingerprint(cage, name, model, (from, by) => dragged(from, id, [0, by, 0]), detail === undefined ? [] : [detail]);
   });
+}
+
+/**
+ * The same line of a cube with every edge creased, its lid drawn up by the drag: all its facets are
+ * flat, settled and dragged, so that the engine has none to bend (cage/bent.rs).
+ */
+export function flatFingerprint(cage, { Cage }, detail) {
+  const cube = Cage.box();
+  for (let a = 0; a < 8; a++) for (const bit of [1, 2, 4]) if (!(a & bit)) cube.creases[`${a}/${a | bit}`] = 1;
+  const lid = [4, 5, 6, 7], drawUp = (from, by) => lid.reduce((model, id) => dragged(model, id, [0, 0, by]), from);
+  return engineFingerprint(cage, 'Creased cube', cube, drawUp, detail === undefined ? [] : [detail]);
 }
 
 /**

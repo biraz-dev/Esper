@@ -37,7 +37,15 @@ impl Sheet {
         Self { p, n, bounds }
     }
     fn section(&self, other: &Self, axis: usize) -> Option<[D; 2]> {
-        let heights = self.p.map(|p| dot(difference(p, other.p[0]), other.n));
+        // (A corner that both have lies in either's plane, whatever the rounding makes of it: else
+        // two parts whose sampled edges fall on one line lose stretches of their crossing.)
+        let heights = self.p.map(|p| {
+            if other.p.contains(&p) {
+                0.
+            } else {
+                dot(difference(p, other.p[0]), other.n)
+            }
+        });
         if heights.iter().all(|&d| d > 0.) || heights.iter().all(|&d| d < 0.) || heights == [0.; 3]
         {
             return None;
@@ -92,6 +100,7 @@ impl Sheet {
             ends: [lo, hi].map(|p| p.map(|v| v as f32)),
             facing: dot(na, nb) as f32,
             inward: inward.map(|v| v as f32),
+            triangles: [0; 2],
         })
     }
 }
@@ -176,10 +185,13 @@ pub(crate) struct Seam {
     pub ends: [V; 2],
     pub inward: V,
     pub facing: f32,
+    /// The two triangles that cross here, by their rows in the samples, the lower first.
+    pub triangles: [u32; 2],
 }
 pub(crate) type Seams = BTreeMap<(usize, usize), Vec<Seam>>;
 struct Owner {
     triangles: Vec<Sheet>,
+    rows: Vec<u32>,
     bounds: [V; 2],
     blocks: Vec<([V; 2], usize)>,
 }
@@ -194,17 +206,19 @@ fn extend(a: &mut [V; 2], b: [V; 2]) {
 }
 const BLOCK: usize = 8;
 type Owners = BTreeMap<usize, Owner>;
-fn build_owners<'a>(rows: impl Iterator<Item = &'a [f32; 10]>) -> Owners {
+fn build_owners<'a>(rows: impl Iterator<Item = (usize, &'a [f32; 10])>) -> Owners {
     let mut owners = Owners::new();
-    for row in rows {
+    for (index, row) in rows {
         let s = Sheet::new(row);
         let group = owners.entry(row[0] as usize).or_insert_with(|| Owner {
             triangles: Vec::new(),
+            rows: Vec::new(),
             bounds: s.bounds,
             blocks: Vec::new(),
         });
         extend(&mut group.bounds, s.bounds);
         group.triangles.push(s);
+        group.rows.push(index as u32);
     }
     // Packed dyadic charts keep nearby triangles together. Blocks also
     // work for arbitrary native triangle order with the same exact result.
@@ -240,9 +254,26 @@ impl Crossings {
                 if !meets(lb, rb) {
                     continue;
                 }
-                for p in &left.triangles[i..(i + BLOCK).min(left.triangles.len())] {
-                    for q in &right.triangles[j..(j + BLOCK).min(right.triangles.len())] {
-                        if let Some(segment) = p.crossing(q) {
+                let run = |owner: &'_ Owner, start: usize| {
+                    start..(start + BLOCK).min(owner.triangles.len())
+                };
+                for (p, &row) in left.triangles[run(left, i)]
+                    .iter()
+                    .zip(&left.rows[run(left, i)])
+                {
+                    for (q, &other) in right.triangles[run(right, j)]
+                        .iter()
+                        .zip(&right.rows[run(right, j)])
+                    {
+                        // Always asked of the lower row, so that the crossing is the same to the
+                        // bit whatever the owners are called.
+                        let found = if row < other {
+                            p.crossing(q)
+                        } else {
+                            q.crossing(p)
+                        };
+                        if let Some(mut segment) = found {
+                            segment.triangles = [row.min(other), row.max(other)];
                             let mut shared = p.p.iter().filter(|v| q.p.contains(v));
                             if let (Some(u), Some(v)) = (shared.next(), shared.next()) {
                                 let mut edge = [*u, *v].map(|p| {
@@ -284,13 +315,15 @@ impl EditContacts {
                 // A moved sheet can start or end an intersection with any other
                 // owner. Retain only pair tests whose two inputs are unchanged.
                 self.owners.extend(build_owners(
-                    rows.iter().filter(|r| dirty.contains(&(r[0] as usize))),
+                    rows.iter()
+                        .enumerate()
+                        .filter(|(_, r)| dirty.contains(&(r[0] as usize))),
                 ));
                 self.crossings
                     .retain(|(a, b), _| !dirty.contains(a) && !dirty.contains(b));
             }
         } else {
-            self.owners = build_owners(rows.iter());
+            self.owners = build_owners(rows.iter().enumerate());
             self.crossings.clear();
         }
         self.samples.clear();
@@ -303,7 +336,7 @@ impl EditContacts {
 
 pub(crate) fn find(data: &[f32], pairs: Option<&[f32]>) -> Seams {
     find_owners(
-        &build_owners(data.as_chunks::<10>().0.iter()),
+        &build_owners(data.as_chunks::<10>().0.iter().enumerate()),
         pairs,
         &mut BTreeMap::new(),
     )
@@ -457,12 +490,66 @@ mod tests {
             assert_eq!(signature(cache.update(&rows)), expected);
         }
     }
+    // Two sheets through each other along an edge that both have, as where two bars set out on round
+    // numbers have a line of their samples in one place: whichever triangle of the one and of the
+    // other is asked, they cross along the whole of that edge. Seen failing on 371 of 800 pairs
+    // where the height of an end of it over the other's plane is worked out as any other corner's:
+    // it comes out a rounding off, and the crossing is lost.
+    #[test]
+    fn sheets_cross_along_the_whole_of_an_edge_that_both_have() {
+        let mut state = 7u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as f32 / (1u32 << 23) as f32 - 1.
+        };
+        let mut lost = 0;
+        for _ in 0..200 {
+            let [p, q, one, other]: [[f32; 3]; 4] =
+                std::array::from_fn(|_| std::array::from_fn(|_| next()));
+            // The two triangles of a sheet at the edge, on either side of it.
+            let sheet = |way: [f32; 3], turn: usize| {
+                [1., -1.].map(|side| {
+                    let third = std::array::from_fn(|i| 0.5 * (p[i] + q[i]) + side * way[i]);
+                    let mut corners = [p, q, third];
+                    corners.rotate_left(turn);
+                    let row: Vec<f32> = [0.].into_iter().chain(corners.concat()).collect();
+                    super::Sheet::new(&row.try_into().unwrap())
+                })
+            };
+            let turn = (next().abs() * 3.) as usize % 3;
+            for a in sheet(one, turn) {
+                for b in sheet(other, (turn + 1) % 3) {
+                    let whole = a
+                        .crossing(&b)
+                        .is_some_and(|seam| seam.ends == [p, q] || seam.ends == [q, p]);
+                    lost += usize::from(!whole);
+                }
+            }
+        }
+        assert_eq!(lost, 0, "of 800 pairs");
+    }
+    /// The same surface in triangles half as long: each in four.
+    fn finer(tris: Vec<SurfaceTriangle>) -> Vec<SurfaceTriangle> {
+        let four = |SurfaceTriangle { points, cell }| {
+            let [a, b, c] = points;
+            let half = |p: [f32; 3], q: [f32; 3]| std::array::from_fn(|k| 0.5 * (p[k] + q[k]));
+            let [ab, bc, ca] = [half(a, b), half(b, c), half(c, a)];
+            [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]
+                .map(|points| SurfaceTriangle { points, cell })
+        };
+        tris.into_iter().flat_map(four).collect()
+    }
+    // (The faces are in triangles of half a unit, not in two as wide as the cube: how far a sheet
+    // of the join has run from its curve is known at the corners of the triangles, and it runs
+    // 0.76 here. The edges along which these cubes' ends lie level used to count as hollows of
+    // their own, and had lent it theirs.)
     #[test]
     fn another_overlap_of_the_same_owners_cannot_blend_a_gap() {
         let mut tris = cube([0.; 3], 1);
         tris.extend(cube([1.3, 1.3, 0.], 2));
         tris.extend(cube([5., 0., 0.], 1));
         tris.extend(cube([7.08, 0., 0.], 2));
+        let tris = finer(finer(tris));
         let hard = CageSurface::from_boundary(&tris, &[[1, 2]], 0.).unwrap();
         let soft = CageSurface::from_boundary(&tris, &[[1, 2]], 0.24).unwrap();
         let joint = [1.015, 0.285, 0.12];

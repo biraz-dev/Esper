@@ -1,10 +1,38 @@
 //! Subvoxel reconstruction at a sharp junction of two guide patches.
-use super::{add, cross, dot, norm, volume::Volume, GuideTriangle, V};
+use super::volume::{Triangle, Volume};
+use super::{add, cross, dot, norm, GuideTriangle, V};
 use std::collections::HashMap;
 
 fn smoothstep(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
+}
+
+/// What the crisp edges near a node ask of it.
+struct Claim {
+    /// How far off the nearest of them lies, in steps of the grid, squared, and
+    /// the piece of the cage that it is on.
+    nearest: (f32, usize),
+    /// The same of the nearest one that is an edge of the form's own.
+    own: (f32, usize),
+    /// The distance that edge asks for.
+    distance: f32,
+}
+impl Claim {
+    /// The distance the node takes in place of its own. Beside a hidden edge
+    /// it stays as it is: the next edge, two or three steps off, has no better
+    /// right to it. But where the edges of two parts lie in one line, the
+    /// hidden one may be the nearer by a rounding.
+    fn asked(&self, held: f32) -> f32 {
+        let further = self.own.0.sqrt() - self.nearest.0.sqrt();
+        if further <= 0. {
+            self.distance
+        } else if self.own.1 == self.nearest.1 {
+            held
+        } else {
+            held + (1. - smoothstep(further / 0.1)) * (self.distance - held)
+        }
+    }
 }
 
 struct Edge {
@@ -13,27 +41,31 @@ struct Edge {
     normals: [V; 2],
     sign: f32,
     cosine: f32,
+    facets: [usize; 2],
     owners: [usize; 2],
     component: usize,
     planar: bool,
     plane_agreement: f32,
 }
 
+/// `seen`: whether a facet is seen at one of its places, and not buried in
+/// another part of the form. Returns whether any air became clay.
 pub(super) fn reconstruct(
     volume: &mut Volume,
     guides: &[GuideTriangle],
     data: &[f32],
     refinement: &crate::volume::Refinement,
-) {
+    seen: impl Fn(usize, V) -> bool,
+) -> bool {
     // The existing split-normal test excludes the ordinary smooth patches.
     if guides.iter().all(|g| g.sharp == [0.; 3]) {
-        return;
+        return false;
     }
-    let key = |p: V| p.map(|x| if x == 0. { 0 } else { x.to_bits() });
     let mut incidents = HashMap::new();
     let mut updates = HashMap::new();
-    for (row, guide) in data.as_chunks::<10>().0.iter().zip(guides) {
-        if guide.sharp == [0.; 3] {
+    for (facet, (row, guide)) in data.as_chunks::<10>().0.iter().zip(guides).enumerate() {
+        // (One with no area lies on an edge that two others share: they meet there without it.)
+        if guide.sharp == [0.; 3] || Triangle::new(row).is_line() {
             continue;
         }
         let p: [V; 3] = std::array::from_fn(|a| row[1 + a * 3..4 + a * 3].try_into().unwrap());
@@ -48,9 +80,9 @@ pub(super) fn reconstruct(
             if guide.sharp[i] == 0. || guide.sharp[next] == 0. {
                 continue;
             }
-            let mut id = [key(p[i]), key(p[next])];
+            let mut id = [guide.corners[i], guide.corners[next]];
             id.sort_unstable();
-            if let Some((other, owner, planar, agreement)) = incidents.remove(&id) {
+            if let Some((beside, other, owner, planar, agreement)) = incidents.remove(&id) {
                 let cosine = dot(normal, other);
                 // Coincident, opposing sheets have no stable wedge bisector.
                 if (-0.9..0.92).contains(&cosine) {
@@ -61,24 +93,34 @@ pub(super) fn reconstruct(
                         normals: [normal, other],
                         sign: if side < 0. { 1. } else { -1. },
                         cosine,
+                        facets: [facet, beside],
                         owners: [row[0] as usize, owner],
                         planar: guide.planar && planar,
                         plane_agreement: plane_agreement.min(agreement),
                         component: guide.component,
                     }
-                    .accumulate(volume, &mut updates, guides, data);
+                    .accumulate(volume, &mut updates, guides, data, &seen);
                 }
             } else {
-                incidents.insert(id, (normal, row[0] as usize, guide.planar, plane_agreement));
+                let own = (
+                    facet,
+                    normal,
+                    row[0] as usize,
+                    guide.planar,
+                    plane_agreement,
+                );
+                incidents.insert(id, own);
             }
         }
     }
-    for (i, (_, distance)) in updates {
+    let mut closed = false;
+    for (i, claim) in updates {
+        let distance = claim.asked(volume.dist[i]);
         // Near a thin skin the crease stencil can span both sides of the
         // material. Respect the sign resolved by the local winding probes,
         // or a fit to the far side can carve a second shell inside the solid.
         if (volume.dist[i] < 0.) != (distance < 0.) {
-            let id = volume.guide[i] as usize;
+            let id = (volume.guide[i] & 0x00ff_ffff) as usize;
             if refinement
                 .thin_owners
                 .contains(&(data[(id - 1) * 10] as usize))
@@ -86,8 +128,10 @@ pub(super) fn reconstruct(
                 continue;
             }
         }
+        closed |= volume.dist[i] >= 0. && distance < 0.;
         volume.dist[i] = distance;
     }
+    closed
 }
 
 fn wedge_distance(a: f32, b: f32, cosine: f32) -> f32 {
@@ -104,9 +148,10 @@ impl Edge {
     fn accumulate(
         &self,
         v: &Volume,
-        updates: &mut HashMap<usize, (f32, f32)>,
+        updates: &mut HashMap<usize, Claim>,
         guides: &[GuideTriangle],
         data: &[f32],
+        seen: &impl Fn(usize, V) -> bool,
     ) {
         let axis = add(self.b, self.a, -1.);
         let length2 = dot(axis, axis);
@@ -160,7 +205,10 @@ impl Edge {
             for y in lo[1]..=hi[1] {
                 for x in lo[0]..=hi[0] {
                     let i = (z * v.dims[1] + y) * v.dims[0] + x;
-                    if v.guide[i] == 0 || v.guide[i] >> 24 != 0 {
+                    // Where a fillet begins the edge gives way to it: gradually, and wholly where
+                    // it has changed the distance by a tenth of a step.
+                    let changed = (v.guide[i] >> 24) as f32 / 255. / 4.;
+                    if v.guide[i] == 0 || changed >= 0.1 {
                         continue;
                     }
                     let cell = [x, y, z];
@@ -201,8 +249,33 @@ impl Edge {
                     } else {
                         1. - smoothstep((error - 0.18) / 0.3)
                     };
-                    let w = angle * agreement * smoothstep(3. - radius2.sqrt());
+                    let left = 1. - smoothstep(changed / 0.1);
+                    let w = angle * agreement * left * smoothstep(3. - radius2.sqrt());
                     if w <= 0. {
+                        continue;
+                    }
+                    let claim = updates.entry(i).or_insert(Claim {
+                        nearest: (f32::MAX, 0),
+                        own: (f32::MAX, 0),
+                        distance: v.dist[i],
+                    });
+                    if radius2 < claim.nearest.0 {
+                        claim.nearest = (radius2, self.component);
+                    }
+                    if radius2 >= claim.own.0 {
+                        continue;
+                    }
+                    // Only where both its sides are seen is the edge one of the
+                    // form's own: under another part's clay it would be cut out
+                    // of that. (Each side is read a twentieth of a step in, so
+                    // that an edge level with another part's face is hidden,
+                    // whichever way a hair's move puts it.)
+                    let foot = add(self.a, axis, t);
+                    if !(0..2).all(|k| {
+                        let away = add(self.normals[1 - k], self.normals[k], -self.cosine);
+                        let within = add(foot, norm(away), -0.05 * self.sign * v.h);
+                        seen(self.facets[k], within)
+                    }) {
                         continue;
                     }
                     let separation = (a - b).abs();
@@ -212,11 +285,8 @@ impl Edge {
                     // recovering the guide location does not sharpen its crest.
                     let lift = 0.14 * flat * (1. - smoothstep((separation - 1.) / 2.));
                     let fitted = a.max(b) + rounded - recenter - lift;
-                    let distance = (prior + w * (fitted - prior)) * self.sign * v.h;
-                    let best = updates.entry(i).or_insert((f32::MAX, 0.));
-                    if radius2 < best.0 {
-                        *best = (radius2, distance);
-                    }
+                    claim.own = (radius2, self.component);
+                    claim.distance = (prior + w * (fitted - prior)) * self.sign * v.h;
                 }
             }
         }

@@ -48,13 +48,9 @@ export interface CageBuilt {
   short?: string;
   /** Settled: its grid's size at each level for its pose, as the engine works them out (CAGE_DETAIL_LEVELS' order). */
   sizes?: CageGridSize[];
-  /** Settled: how many places its own branches meet (cage-module.ts contacts); the deepest value its grid keeps inside
-   * at a corner of a cell its surface crosses, in millimetres (cage-module.ts kept); and how many values beside its
-   * surface the true pass took from its own reading (cage-module.ts replaced): from them the Shell wall that holds
-   * where its own branches meet (volume-quality.ts cageMeetingWall). */
-  contacts?: number;
+  /** Settled: the deepest value its grid keeps inside at a corner of a cell its surface crosses, in millimetres
+   * (cage-module.ts kept): no thinner Shell wall is named (volume-quality.ts cageDetailHint). */
   kept?: number;
-  replaced?: number;
   /** The bytes the helper's two heaps held once it was made, `memory`'s two together (cage-requests.ts: a helper grown
    * too large is replaced). */
   heap?: number;
@@ -206,7 +202,7 @@ export async function createCageBuilder(builds: { simd?: BufferSource; plain?: B
     // grown too large is replaced, cage-requests.ts.)
     const memory = { engine: cage.heap, geometry: kernel.memory.buffer.byteLength };
     return { grid, triangles, points, normals, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, dims: sampled.dims, bounds, simd: cage.simd, preview,
-      factor, ...(sizes ? { sizes, contacts: cage.contacts ?? 0, kept: (cage.kept ?? 0) * CAGE_MM_PER_UNIT, replaced: cage.replaced ?? 0 } : {}),
+      factor, ...(sizes ? { sizes, kept: (cage.kept ?? 0) * CAGE_MM_PER_UNIT } : {}),
       memory, heap: memory.engine + memory.geometry,
       ms: { build: built - start, pass: passed - built, grid: gridded - passed, surface: surfaced - gridded, points: placed - surfaced,
         ...(sizes ? { sizes: performance.now() - placed } : {}) } };

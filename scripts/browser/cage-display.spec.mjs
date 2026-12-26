@@ -1,12 +1,12 @@
 import { clickControl, revealControl, closeWorkspaceSheets } from './workspace-actions.mjs';
 import { test as base, expect } from '@playwright/test';
 
-// A Cage (docs/cage-in-esper.md, stage 1) is drawn on the GPU from its grid, as a converted mesh is, in its slots and
-// with no lines of its own in the display's shader. Then it is pushed and turned by a Field: a bent group's shader is
-// longer, and software WebGL loses its graphics context over a shader grown too long (gpu-preview.spec.mjs, the bent
-// groups). Drawn small, as those are, by the shader that stands in for its program and then by its own: the context
-// is never lost, and the Cage is drawn on the GPU throughout, not as meshes instead. (With the display comparisons,
-// which CI runs when asked for.)
+// A Cage (docs/cage-in-esper.md, stage 1) is drawn on the GPU from its grid, as a converted mesh is, in its slots. The
+// few lines that light it smoothly (volume-shading.ts) are left out of a bent group's shader. Then it is pushed and
+// turned by a Field: a bent group's shader is longer, and software WebGL loses its graphics context over a shader grown
+// too long (gpu-preview.spec.mjs, the bent groups). Drawn small, as those are, by the shader that stands in for its
+// program and then by its own: the context is never lost, and the Cage is drawn on the GPU throughout, not as meshes
+// instead. (With the display comparisons, which CI runs when asked for.)
 const test = base.extend({
   page: async ({ page }, use) => {
     const errors = [];

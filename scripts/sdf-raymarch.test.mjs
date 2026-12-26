@@ -762,6 +762,19 @@ test('a converted mesh without textures yet, or a group with too many, is left t
   assert.equal(drawn(crowded), null, `more than ${PREVIEW_VOLUMES} converted meshes in a group`);
 });
 
+/** An unbent group's interpreter without the rules that light its shapes smoothly (volume-shading.ts): the shader it had
+ * before there were any. It holds a Cage's in each texture slot, a Cage in the group or not, but in those of `ticked`
+ * meshes, which have a rule of their own; `crisp`: the slots read with Crisp edges. */
+async function withoutLight(shader, ticked = 0, crisp = 0) {
+  const { shadedGradientGLSL } = await load('volume-shading'), slots = 2 ** PREVIEW_VOLUMES - 1, rules = shadedGradientGLSL(ticked | (slots & ~ticked) << PREVIEW_VOLUMES, crisp, PREVIEW_VOLUMES);
+  assert.equal(shader.split(rules).length, 2, 'it holds those rules, once');
+  // (They are asked for in one place, before the picture and a render's normals part: each had the crease rule's for itself.)
+  const asked = /\n    \/\/ \(Asked for once[^\n]*\n[^\n]*\n    vec2 there = value;\n    if \(pickPass > 0\.5\) there = field\(point\);\n    vec3 gradient = shadedGradient\(point, fineStep, h, there\);\n/;
+  const places = [[asked, '\n'], ['vec4(normalize(gradient), thickness)', 'vec4(normalize(surfaceGradient(point, fineStep, h, value.x)), thickness)'],
+    ['\n    vec3 shaded = shade(point, gradient, value.y);', '\n    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);\n    vec3 shaded = shade(point, gradient, value.y);']];
+  return places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, shader.replace(rules, ''));
+}
+
 // Crisp edges (a converted object's tick): its near texture holds two values a
 // texel, and its slot's lookup joins them after its one read. A group with no
 // such mesh is drawn by the shader it always had, to the letter: the digests
@@ -769,7 +782,8 @@ test('a converted mesh without textures yet, or a group with too many, is left t
 // on 13 December, when each slot's lookup gained its gradual hand-over to the
 // far texture, volumeDistances: those lines and a comment are all that changed;
 // and again when that hand-over learnt of a near texture widened past its band:
-// those lines alone).
+// those lines alone; since 25 December, when it came to hold the rule that
+// lights a Cage's curves, that rule is taken out first: withoutLight).
 test('a group with no Crisp edges is drawn by the shader it always had; one with them joins two values in that mesh\'s lookup alone, with no further read', async () => {
   const { createHash } = await import('node:crypto');
   const { specializedProgram, programKey, crispSlots } = await load('sdf-raymarch');
@@ -787,7 +801,7 @@ test('a group with no Crisp edges is drawn by the shader it always had; one with
   const plain = group(false), crisp = group(true);
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
-  const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, text = before.fragmentShader;
+  const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, drawn = before.fragmentShader, text = await withoutLight(drawn);
   assert.equal(text.length, 101890); assert.equal(sha(text), '60209afe227189152ce80e9cf779482c3e3bf26f655ab8cda17c72fb64c76f8d');
   assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S '); assert.equal(sha(specializedProgram(plain).code), 'e69144cbfc9aa7e38df715ad687327fbd0e2c68158cfe992b928cf930a2499f3');
   assert.equal(crispSlots(plain.volumes), 0); assert.equal(text.includes('vec2 faces'), false);
@@ -795,7 +809,7 @@ test('a group with no Crisp edges is drawn by the shader it always had; one with
   assert.equal(crispSlots(crisp.volumes), 2); assert.equal(programKey(crisp), '0 1.0.6s0 1.1.6s1c 1.2.0S ');
   assert.equal(specializedProgram(crisp).code, specializedProgram(plain).code, 'the group\'s own steps are the same: they call the slot\'s lookup');
   preview.show([crisp], 1e-3);
-  const joined = box.material.fragmentShader;
+  const joined = await withoutLight(box.material.fragmentShader, 0, 2);
   assert.notEqual(box.material, before); assert.equal(box.material.userData.crisp, 2);
   const lookup = (shader, slot) => shader.slice(shader.indexOf(`float volumeDistance${slot}(`), shader.indexOf(`float volumeBound${slot}(`));
   assert.equal(lookup(joined, 0), lookup(text, 0)); assert.equal(lookup(joined, 2), lookup(text, 2));
@@ -805,7 +819,7 @@ test('a group with no Crisp edges is drawn by the shader it always had; one with
   assert.equal(joined.replace(lookup(joined, 1), lookup(text, 1)), text, 'nothing else in the shader differs');
   // And back: the material it had, with the shader it had.
   preview.show([plain], 1e-3);
-  assert.equal(box.material, before); assert.equal(box.material.fragmentShader, text);
+  assert.equal(box.material, before); assert.equal(box.material.fragmentShader, drawn);
   preview.dispose();
 });
 
@@ -813,11 +827,13 @@ test('a group with no Crisp edges is drawn by the shader it always had; one with
 // the surface its normal is read from its near texture by a rule of its own
 // (volume-shading.ts), after the ray has found the surface as it always did.
 // A group with no such mesh is drawn by the shader it always had, to the
-// letter (the same digest as above, taken before either tick existed).
+// letter (the same digest as above, taken before either tick existed; a Cage's
+// rule, which every interpreter of an unbent group holds, taken out first).
+// Seen failing with a Cage's rule in a ticked mesh's slot too.
 test('a group with no Smooth shading is drawn by the shader it always had; one with it shades that mesh by the rule, and reads nothing more to find the surface', async () => {
   const { createHash } = await import('node:crypto');
   const { specializedProgram, programKey, smoothSlots, crispSlots } = await load('sdf-raymarch');
-  const { shadedGradientGLSL } = await load('volume-shading');
+  const { shadedGradientGLSL, volumeShadeGLSL } = await load('volume-shading');
   const sha = text => createHash('sha256').update(text).digest('hex');
   const held = (crisp, band = .2) => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8), farOrigin: new THREE.Vector3(), farSpacing: .1,
     farCounts: new THREE.Vector3(4, 4, 4), band, threshold: band - .05, cap: 1, stride: 1, ...(crisp ? { crisp: true } : {}) });
@@ -833,7 +849,7 @@ test('a group with no Smooth shading is drawn by the shader it always had; one w
   const plain = group(false), smooth = group(true);
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
-  const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, text = before.fragmentShader;
+  const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, drawn = before.fragmentShader, text = await withoutLight(drawn);
   assert.equal(text.length, 101890); assert.equal(sha(text), '60209afe227189152ce80e9cf779482c3e3bf26f655ab8cda17c72fb64c76f8d');
   assert.equal(smoothSlots(plain), 0); assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S ');
   assert.deepEqual([...plain.sizes.subarray(0, 8)], [0, 0, 0, 0, 1, 0, 0, 0]);
@@ -843,31 +859,28 @@ test('a group with no Smooth shading is drawn by the shader it always had; one w
   assert.equal(specializedProgram(smooth).code, specializedProgram(plain).code, 'the group\'s own steps are the same: the field is what it was');
   preview.show([smooth], 1e-3);
   const shaded = box.material.fragmentShader;
-  assert.notEqual(box.material, before); assert.equal(box.material.userData.smooth, 2); assert.equal('crisp' in box.material.userData, false);
-  // The rule for that slot alone, and the two places a surface's normal is taken (the picture, and a render's normals) ask it.
+  assert.notEqual(box.material, before); assert.equal(box.material.userData.smooth, 2 + 8 * 5, 'its own rule, and a Cage\'s in the two other slots'); assert.equal('crisp' in box.material.userData, false);
+  // The rule for that slot alone (its group's own program holds no other), and one place asks for it, for the picture and a render's normals.
   const rule = shadedGradientGLSL(2, 0, 3);
   assert.match(rule, /float volumeShade1\(/); assert.equal(/volumeShade[02]\(|volumeNear[02]\b/.test(rule), false);
-  assert.equal(shaded.split(rule).length, 2, 'once');
-  assert.equal(shaded.replace(rule, '')
-    .replace('vec3 gradient = shadedGradient(point, fineStep, h, value);', 'vec3 gradient = surfaceGradient(point, fineStep, h, value.x);')
-    .replace('normalize(shadedGradient(point, fineStep, h, field(point)))', 'normalize(surfaceGradient(point, fineStep, h, value.x))'), text,
-  'nothing else in the shader differs: the ray finds the surface by the same lookups, with the same reads in its loop');
-  // (Where it stands aside, the crease rule as it was; and it is asked for the mesh that owns the point, under no mirror and no bend,
-  // and not while draft Analysis or Matrix colours the form by its normal.)
-  assert.match(rule, /#ifndef WARPED\s+int i = int\(value\.y \+ 0\.5\);\s+if \(analysis == 0 && mirrorCount == 0 && head\[i\]\.x > 5\.5 && sizes\[i\]\.y > 0\.5\) \{/);
-  assert.match(rule, /#endif\s+return surfaceGradient\(p, fine, h, value\.x\);/);
+  assert.ok(shaded.includes(volumeShadeGLSL(1, false)));
+  assert.equal(await withoutLight(shaded, 2), text, 'nothing else in the shader differs: the ray finds the surface by the same lookups, with the same reads in its loop');
+  // (Where it stands aside, the crease rule as it was; and it is asked for the mesh that owns the point, under no mirror, and not
+  // while draft Analysis or Matrix colours the form by its normal. A bent group's shader never holds it: cage-lighting.test.mjs.)
+  assert.match(rule, /vec2 value\) \{\s+int i = int\(value\.y \+ 0\.5\);\s+float took = 0\.0;\s+vec3 lit = vec3\(0\.0\);\s+if \(analysis == 0 && mirrorCount == 0 && head\[i\]\.x > 5\.5 && sizes\[i\]\.y > 0\.5\) \{/);
+  assert.match(rule, /return mix\(surfaceGradient\(p, fine, h, value\.x\), lit, took\);\s+\}$/);
   // With Crisp edges too: the rule's readings join the two values, as the lookup does.
   const both = group(true, true);
   assert.equal(smoothSlots(both), 2); assert.equal(crispSlots(both.volumes), 2); assert.equal(programKey(both), '0 1.0.6s0 1.1.6s1ch 1.2.0S ');
   preview.show([both], 1e-3);
-  assert.deepEqual(box.material.userData, { crisp: 2, smooth: 2 });
+  assert.deepEqual(box.material.userData, { crisp: 2, smooth: 2 + 8 * 5 });
   assert.match(box.material.fragmentShader, /float volumeNearAt1\(vec3 c\) \{\s+vec2 faces = textureLod\(volumeNear1, c, 0\.0\)\.rg;\s+return min\(max\(faces\.x, faces\.y - 1\.0\), faces\.y \+ 1\.0\);/);
   // A texture whose band is under two of its texels cannot hold the rule's readings: drawn as without the tick.
   const thin = group(true, false, .09);
   assert.equal(smoothSlots(thin), 0); assert.equal(programKey(thin), programKey(plain));
   // And back: the material it had, with the shader it had.
   preview.show([group(false)], 1e-3);
-  assert.equal(box.material, before); assert.equal(box.material.fragmentShader, text);
+  assert.equal(box.material, before); assert.equal(box.material.fragmentShader, drawn);
   preview.dispose();
 });
 

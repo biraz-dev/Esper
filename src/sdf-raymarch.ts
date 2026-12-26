@@ -140,8 +140,8 @@ export type PreviewVolume = {
  * sphere's, for Rust's program), and for a bent shape its group's stack of
  * deformers that bends it (an index into `warps`). */
 export type PreviewShape = { mesh: THREE.Mesh; row: number[]; bounds: THREE.Box3; solid: boolean; volume?: PreviewVolume; warp?: number;
-  /** A converted mesh shaded smooth (its Smooth shading tick: volume-shading.ts). */
-  shaded?: boolean;
+  /** A converted mesh shaded smooth (its Smooth shading tick), or a Cage, by the nearest readings alone (grid-shape.ts smoothLight; not in a bent group: chosenMaterial). */
+  shaded?: boolean | 'nearest';
   /** A converted mesh the group's surface can lie as far from as its near
    * texture hands over to its far one (sdf.ts volumeReach): its slot's
    * lookup goes over gradually (PreviewGroup volumeWide). */
@@ -449,9 +449,9 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
     // A converted mesh is kind 6, its first size the slot of its textures.
     group.head.set([shape.volume ? 6 : row[RECORD_KIND] % 6, operation(shape), row[RECORD_BLEND], row[RECORD_SCALE]], i * 4);
     group.inverses.set(row.slice(RECORD_INVERSE, RECORD_INVERSE + 16), i * 16);
-    // (Its second, 1 where it is shaded smooth: volume-shading.ts. Not from a texture whose band is under two
-    // of its texels, which the rule's readings would leave.)
-    group.sizes.set(shape.volume ? [volumes.indexOf(shape.volume), shape.shaded && shape.volume.band >= 2 * shape.volume.nearSpacing ? 1 : 0, 0, 0] : p.slice(0, 4), i * 4);
+    // (Its second, 1 where it is shaded smooth, 2 for a Cage: volume-shading.ts. Not from a texture whose band is
+    // under two of its texels, which the rule's readings would leave.)
+    group.sizes.set(shape.volume ? [volumes.indexOf(shape.volume), shape.shaded && shape.volume.band >= 2 * shape.volume.nearSpacing ? shape.shaded === 'nearest' ? 2 : 1 : 0, 0, 0] : p.slice(0, 4), i * 4);
     // A polygon (kind 5) has no radii: its contour's offset and length there.
     group.radii.set(row[RECORD_KIND] % 6 === 5 ? [row[RECORD_CONTOUR], row[RECORD_CONTOUR + 1], 0, 0] : p.slice(4, 8), i * 4);
     // A sphere moved, turned and scaled alike has its world centre and
@@ -920,12 +920,20 @@ export const crispSlots = (volumes: readonly Pick<PreviewVolume, 'crisp'>[] | un
 export const widenedSlots = (group: { volumes?: readonly Pick<PreviewVolume, 'band'>[]; volumeReach?: readonly (readonly [number, number])[] } | undefined): number =>
   (group?.volumes ?? []).reduce((slots, volume, slot) => (group?.volumeReach?.[slot]?.[0] ?? 0) > volume.band ? slots | 1 << slot : slots, 0);
 
-/** The slots (a bit each) of the converted meshes shaded smooth (their second size: previewGroup), whose shader holds the rule for them (volume-shading.ts). */
+/** The slots (a bit each) of the converted meshes shaded smooth (their second size: previewGroup), whose shader holds the rule for them (volume-shading.ts);
+ * PREVIEW_VOLUMES bits further up, those of the Cages, shaded by its nearest readings alone. */
 export function smoothSlots(group: Pick<PreviewGroup, 'head' | 'sizes' | 'count'>): number {
   let slots = 0;
-  for (let i = 0; i < group.count; i++) if (group.sizes[i * 4 + 1] > .5 && volumeSlot(group, i) >= 0) slots |= 1 << volumeSlot(group, i);
+  for (let i = 0; i < group.count; i++) {
+    const slot = volumeSlot(group, i), how = group.sizes[i * 4 + 1];
+    if (how > .5 && slot >= 0) slots |= 1 << slot + (how > 1.5 ? PREVIEW_VOLUMES : 0);
+  }
   return slots;
 }
+/** Those of them that are converted meshes'. */
+const meshesLit = (smooth: number) => smooth & (1 << PREVIEW_VOLUMES) - 1;
+/** A Cage's bit at every slot but those meshes' (`lit`): what each interpreter of an unbent group holds beside theirs, a Cage in the group or not. */
+const cagesLit = (lit = 0) => ((1 << PREVIEW_VOLUMES) - 1 & ~lit) << PREVIEW_VOLUMES;
 
 /** What a group's compiled code depends on (specializedProgram): its steps,
  * their shapes and operations, those shapes' kinds (a converted mesh's
@@ -937,7 +945,7 @@ export function programKey(group: Pick<PreviewGroup, 'head' | 'program' | 'steps
     const op = Math.round(group.program[step * 4]), index = Math.round(group.program[step * 4 + 1]);
     key += op === 1 || op === 3 ? `${op}.${index}.${Math.round(group.head[index * 4])}` : String(op);
     // A converted mesh's slot names the textures its code reads.
-    if ((op === 1 || op === 3) && volumeSlot(group, index) >= 0) key += `s${volumeSlot(group, index)}${group.volumes?.[volumeSlot(group, index)]?.crisp ? 'c' : ''}${widenedSlots(group) >> volumeSlot(group, index) & 1 ? 'w' : ''}${group.sizes[index * 4 + 1] > .5 ? 'h' : ''}`;
+    if ((op === 1 || op === 3) && volumeSlot(group, index) >= 0) key += `s${volumeSlot(group, index)}${group.volumes?.[volumeSlot(group, index)]?.crisp ? 'c' : ''}${widenedSlots(group) >> volumeSlot(group, index) & 1 ? 'w' : ''}${group.sizes[index * 4 + 1] > 1.5 ? 'n' : group.sizes[index * 4 + 1] > .5 ? 'h' : ''}`;
     // A sphere's or a box's shortcut (sphereAt, planeAt) is code of its own.
     if ((op === 1 || op === 3) && group.shortcuts?.[index]) key += group.shortcuts[index] === 1 ? 'S' : 'P';
     if (op >= 3) key += `.${Math.round(group.program[step * 4 + 2])}`;
@@ -948,7 +956,7 @@ export function programKey(group: Pick<PreviewGroup, 'head' | 'program' | 'steps
 }
 
 // `crisp`: the texture slots read with Crisp edges (volumeDistances): none, and the shader is what it always was.
-// `smooth`: those of converted meshes shaded smooth (volume-shading.ts): none, and it is what it always was too.
+// `smooth`: those of converted meshes shaded smooth, and of Cages (smoothSlots; volume-shading.ts): none, and it is what it always was too.
 // `wide`: those widened outside (widenedSlots): none, and it is what it always was too.
 const fragmentShader = (run: string, crisp = 0, smooth = 0, wide = 0) => /* glsl */ `
 #ifdef ${LARGE}
@@ -2380,7 +2388,12 @@ ${run}
       gl_FragDepth = 0.5 * clip.z / clip.w + 0.5;
       return;
     }
-    float fineStep = max(0.5 * pixel * (isOrthographic ? 1.0 : t), 1e-5), h = max(fineStep, normalStep);
+    float fineStep = max(0.5 * pixel * (isOrthographic ? 1.0 : t), 1e-5), h = max(fineStep, normalStep);${smooth ? `
+    // (Asked for once, for the picture and for a render's normals: with a copy in each branch, and in the second one
+    // more of the field, the shader took an eighth longer to compile.)
+    vec2 there = value;
+    if (pickPass > 0.5) there = field(point);
+    vec3 gradient = shadedGradient(point, fineStep, h, there);` : ''}
     if (pickPass > 0.5) {
       if (!hit) discard;
       // (3: the normal, and how far the ray runs inside the solid before it
@@ -2402,13 +2415,13 @@ ${run}
         thickness = min(s, exit) - t;
       }
 #endif
-      gl_FragColor = pickPass < 1.5 ? vec4(point, 1.0 + value.y + 32.0 * pickIndex) : vec4(normalize(${smooth ? 'shadedGradient(point, fineStep, h, field(point))' : 'surfaceGradient(point, fineStep, h, value.x)'}), thickness);
+      gl_FragColor = pickPass < 1.5 ? vec4(point, 1.0 + value.y + 32.0 * pickIndex) : vec4(normalize(${smooth ? 'gradient' : 'surfaceGradient(point, fineStep, h, value.x)'}), thickness);
       vec4 clip = projectionMatrix * view;
       gl_FragDepth = 0.5 * clip.z / clip.w + 0.5;
       return;
     }
-    vec3 gradient = ${smooth ? 'shadedGradient(point, fineStep, h, value)' : 'surfaceGradient(point, fineStep, h, value.x)'};
-    vec3 shaded = shade(point, gradient, value.y);
+${smooth ? '' : `    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);
+`}    vec3 shaded = shade(point, gradient, value.y);
     if (aoStrength > 0.0 && analysis == 0) shaded *= mix(1.0, pow(1.0 - occlusionAt(point, normalize(gradient), aoRadius), aoPower), aoStrength);
     gl_FragColor = ring.a > 0.0 ? vec4(ring.rgb, coverage) : vec4(shaded, coverage);
     #include <tonemapping_fragment>
@@ -2564,16 +2577,21 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   }
   // (Set by chosenMaterial: the interpreter it has just chosen only stands in for a group's own program on its way.)
   let standingIn = false;
-  /** The material a box draws its group with: its own program once ready, the interpreter until then. */
+  /** The material a box draws its group with: its own program once ready, the interpreter until then.
+   * (Every interpreter of an unbent group holds the rule that lights a Cage's curves smoothly, a Cage in the group or
+   * not: the one that drew the scene before the first Cage lights it so at once, with nothing more to compile, and no
+   * Cage goes back to flat tiles for the moment that its group's next program takes. No other shape's light asks for it.) */
   function chosenMaterial(mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>, group: PreviewGroup, warped: boolean) {
-    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = smoothSlots(group), wide = widenedSlots(group), apart = holdsSlicedPieces(group);
-    const interpreter = crisp || smooth || wide || apart ? variant[`crisp ${crisp}${smooth ? ` smooth ${smooth}` : ''}${wide ? ` wide ${wide}` : ''}${warped ? ' bent' : ''}${large ? ' large' : ''}${apart ? ' apart' : ''}`] ??= material(warped, undefined, large, crisp, smooth, wide, apart)
-      : large ? warped ? variant.largeWarped ??= material(true, undefined, true) : variant.large ??= material(false, undefined, true)
+    // (Under a bend that light stands aside, a ticked mesh's too: a bent group's shader holds nothing of it. It is the longest there is, and software WebGL can lose the page its graphics context over one grown longer.)
+    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = warped ? 0 : smoothSlots(group), wide = widenedSlots(group), apart = holdsSlicedPieces(group);
+    const lit = meshesLit(smooth), held = warped ? 0 : lit | cagesLit(lit);
+    const interpreter = () => crisp || lit || wide || apart ? variant[`crisp ${crisp}${lit ? ` smooth ${lit}` : ''}${wide ? ` wide ${wide}` : ''}${warped ? ' bent' : ''}${large ? ' large' : ''}${apart ? ' apart' : ''}`] ??= material(warped, undefined, large, crisp, held, wide, apart)
+      : large ? warped ? variant.largeWarped ??= material(true, undefined, true) : variant.large ??= material(false, undefined, true, 0, held)
       : warped ? variant.warped ??= material(true) : variant.plain;
     standingIn = false;
-    if (!renderer || !compiles || !allowed()) return interpreter;
+    if (!renderer || !compiles || !allowed()) return interpreter();
     const name = `${large ? 'large ' : ''}${warped ? 'bent' : 'plain'} ${programKey(group)}`;
-    if (failed.has(name)) return interpreter;
+    if (failed.has(name)) return interpreter();
     let kept = compiled.get(mesh);
     if (!kept) compiled.set(mesh, kept = new Map());
     let run = kept.get(name);
@@ -2589,13 +2607,13 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     }
     kept.set(name, run);
     if (run.linked) return run.material;
-    if (run.programs.length < 2 || !run.programs.every(program => program.isReady())) { standingIn = true; return interpreter; }
+    if (run.programs.length < 2 || !run.programs.every(program => program.isReady())) { standingIn = true; return interpreter(); }
     // Asked once: a question to the GPU process each frame would cost more than it tells.
     const gl = renderer.getContext();
     if (run.programs.every(program => gl.getProgramParameter(program.program, gl.LINK_STATUS))) { run.linked = true; return run.material; }
     console.warn(`A group's compiled SDF program did not link here; the interpreter draws it.\n${gl.getProgramInfoLog(run.programs[0].program) ?? ''}`);
     failed.add(name); kept.delete(name); pending.delete(run); run.material.dispose();
-    return interpreter;
+    return interpreter();
   }
   // One pass's own program: a material's shader with that pass's code
   // alone (SHADOW_PASS, cast shadows; DATA_PASS, a render's normal and
@@ -2605,7 +2623,10 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   // past the graphics card's patience (software WebGL lost its context).
   // (`interpreted`: the interpreter's shader on a group's own program's
   // uniforms, which each frame fills whole, the interpreter's program too.
-  // Shaders alike share their program, so this compiles once a session.)
+  // Shaders alike share their program, so this compiles once a session. The
+  // rules that light a shape smoothly are left out of an interpreter's
+  // shadow, whichever way it is made: a shadow asks nothing of them, and the
+  // two ways are then one program, a ticked mesh in the scene or not.)
   const passMaterials = new WeakMap<THREE.ShaderMaterial, Map<string, THREE.ShaderMaterial>>();
   function passMaterial(base: THREE.ShaderMaterial, pass: 'SHADOW_PASS' | 'DATA_PASS', interpreted = false) {
     let kept = passMaterials.get(base);
@@ -2628,7 +2649,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         variant.blending = THREE.CustomBlending; variant.blendEquation = THREE.MinEquation;
         variant.blendSrc = THREE.OneFactor; variant.blendDst = THREE.OneFactor;
       }
-      if (interpreted) { variant.fragmentShader = fragmentShader(base.userData.apart ? INTERPRETER_APART : INTERPRETER, base.userData.crisp ?? 0, base.userData.smooth ?? 0, base.userData.wide ?? 0); delete variant.defines.ESPER_SDF_COMPILED; }
+      if (interpreted || pass === 'SHADOW_PASS' && !runs.has(base)) { variant.fragmentShader = fragmentShader(base.userData.apart ? INTERPRETER_APART : INTERPRETER, base.userData.crisp ?? 0, 0, base.userData.wide ?? 0); delete variant.defines.ESPER_SDF_COMPILED; }
       kept.set(name, variant);
     }
     return variant;
@@ -2790,7 +2811,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
       groups.forEach((group, i) => {
         let mesh = pool[i];
         if (!mesh) {
-          mesh = new THREE.Mesh(box, material()); mesh.frustumCulled = false; mesh.name = 'GPU drag preview';
+          mesh = new THREE.Mesh(box, material(false, undefined, false, 0, cagesLit())); mesh.frustumCulled = false; mesh.name = 'GPU drag preview';
           mesh.userData.gpuPreview = true; pool.push(mesh); scene.add(mesh); variants.set(mesh, { plain: mesh.material });
         }
         // Bent shapes need the bent variant, and this renderer's warps.

@@ -85,7 +85,6 @@ pub use subdivision::{CageQuad, EdgeCrease, SubdivisionError, SubdivisionPlan};
 pub use surface::{CageSurface, Point3, SdfGrid, SurfaceError, SurfaceTriangle};
 pub use surface_frame::SurfaceFrame;
 mod contact;
-mod contact_fillet;
 mod inherited;
 mod junction;
 mod symmetry;
@@ -135,6 +134,19 @@ struct GuideTriangle {
     folded: bool,
     planar: bool,
     component: usize,
+    // The smooth surface the facet stands for (bent.rs), at each corner: its
+    // normal, one to each smooth piece of the fan there; how far inside the
+    // corner it runs; and how sharp an edge meets there, from 0 to 1. And half
+    // the height of each corner's tangent plane (within) over each (outer).
+    // Flat: the three normals are the facet's own.
+    bend: [V; 3],
+    inset: V,
+    crisp: V,
+    rise: [V; 3],
+    flat: bool,
+    // Which corners of the whole surface these are: one number wherever triangles of one part share
+    // a place.
+    corners: [u32; 3],
 }
 impl GuideTriangle {
     fn from_samples(data: &[f32]) -> Vec<Self> {
@@ -475,7 +487,6 @@ impl Scene {
         self.fold_winding = fold_winding;
         self.refinement = refinement;
         let old = std::mem::replace(&mut self.volume, volume);
-        crease::reconstruct(&mut self.volume, &guides, samples, &self.refinement);
         inherited::transport(
             &mut guides,
             samples.as_chunks::<10>().0,
