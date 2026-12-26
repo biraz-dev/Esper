@@ -1,8 +1,8 @@
 import type { Mesh } from 'three';
-import { cageDetailOf } from './cage-record';
+import { cageDetailOf, junctionBlendMM, type CageRecord } from './cage-record';
 import { cageAwaited, cageFailure, cageGridKey, cageOwnGrid, cageShown } from './cage-volumes';
 import { eyeClosed } from './object-visibility';
-import { CAGE_DETAIL_LEVELS, cageDetailExportNote, cageDetailHint, cageDetailOfFactor, cageDetailRefusal, cageExportFactor } from './volume-quality';
+import { CAGE_DETAIL_LEVELS, CAGE_LEAST_ROUND, cageDetailExportNote, cageDetailHint, cageLeastRoundNote, cageDetailOfFactor, cageDetailRefusal, cageExportFactor } from './volume-quality';
 
 // What the Inspector says of a Cage's Detail (volume-quality.ts CAGE_DETAIL_LEVELS), from the grid it shows
 // (cage-volumes.ts). A settled grid comes with its size at every level for its pose (cage-build.ts), so a level too fine
@@ -46,10 +46,11 @@ function hiddenHint(unseen: readonly Mesh[], selected: number): string {
  * several differ, and the Shell walls that hold at the step it exports at: cageDetailHint; from the grids made, after a
  * word that the hidden ones take no part until shown, hiddenHint, said for as long as one selected is hidden); and a
  * note: a Cage whose form could not be made at its level, and why, one built below the level it has, and why, or one
- * shown finer than it exports (the first such, named where several are selected). `objects`: the scene's, where a
- * Cage's groups are found.
+ * shown finer than it exports (the first such, named where several are selected); and `round`, the words under the
+ * Junction blend where a Cage's blend lies under the least round of its grid (cageLeastRoundNote). `objects`: the
+ * scene's, where a Cage's groups are found.
  */
-export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[] = cages): { value: string; waits: boolean; hint: string; note?: string } {
+export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[] = cages): { value: string; waits: boolean; hint: string; note?: string; round?: string } {
   const hidden = cages.map(mesh => eyeClosed(mesh, objects as Mesh[])), grids = cages.map((mesh, i) => settledGrid(mesh, hidden[i]));
   const levels = new Set(cages.map(mesh => cageDetailOf(mesh).id)), failures = cages.map(mesh => cageFailure(mesh));
   const value = levels.size === 1 ? [...levels][0] : 'mixed';
@@ -57,6 +58,8 @@ export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[]
   const waiting = cages.filter((_, i) => !grids[i] && failures[i] === undefined && !hidden[i]).length;
   if (!cages.length || waiting) return { value, waits: true, hint: waiting > 1 ? 'Waits for the Cages\' forms' : 'Waits for the Cage\'s form' };
   const made = cages.flatMap((mesh, i) => grids[i] ? [{ mesh, built: grids[i]! }] : []);
+  // (Blend and least round both as the Junction blend box counts millimetres: before the Cage's scale.)
+  const round = cageLeastRoundNote(made.map(({ mesh, built }) => ({ blend: junctionBlendMM(mesh.userData.cage as CageRecord), least: CAGE_LEAST_ROUND * built.voxel })));
   let hint = '';
   if (made.length) {
     const steps = made.map(({ mesh, built }) => built.voxel * cageScale(mesh));
@@ -76,14 +79,14 @@ export function cageDetailShown(cages: readonly Mesh[], objects: readonly Mesh[]
     // stays free, so that a lower level can be chosen.)
     if (why !== undefined) {
       const whose = cages.length > 1 ? `${mesh.name || 'A Cage'}'s form` : 'Its form';
-      return { value, waits: false, hint, note: `${whose} could not be made at ${level.label} (${why.replace(/\.$/, '')}).` };
+      return { value, waits: false, hint, round, note: `${whose} could not be made at ${level.label} (${why.replace(/\.$/, '')}).` };
     }
     if (!built) continue;
     const said = built.factor < level.factor && built.short ? `Built at ${cageDetailOfFactor(built.factor)?.label ?? 'a lower Detail'}: ${built.short}.`
       : cageDetailExportNote(built.bounds.slice(0, 3), built.bounds.slice(3), built.sizes!, level.id);
-    if (said) return { value, waits: false, hint, note: cages.length > 1 ? `${mesh.name || 'A Cage'}: ${said}` : said };
+    if (said) return { value, waits: false, hint, round, note: cages.length > 1 ? `${mesh.name || 'A Cage'}: ${said}` : said };
   }
-  return { value, waits: false, hint };
+  return { value, waits: false, hint, round };
 }
 
 /** Why `cages` cannot all take the level `id`, naming the one refused where several are selected; nothing where they

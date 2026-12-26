@@ -136,7 +136,7 @@ test('a bust-sized form is told that Finest shows finer than it exports, a stand
 // words. Seen failing before they were there; and on wrong cures: a refusal at the limit itself (16.8 million samples,
 // 512 a side, both allowed), the side not judged, and the note judged on the grid's samples rather than the mesher's
 // cells over the Cage's surface (a grid of 9.3 million samples whose export the mesher takes whole).
-const { CAGE_DETAIL_LEVELS, CAGE_DETAIL_NEW, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailRefusal, cageDetailExportNote, cageDetailHint, cageExportFactor } = await load('volume-quality');
+const { CAGE_DETAIL_LEVELS, CAGE_DETAIL_NEW, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailRefusal, cageDetailExportNote, cageDetailHint, cageExportFactor, cageLeastRoundNote } = await load('volume-quality');
 const { meshedCells, MAX_SAMPLED_CELLS, MESHER_RUNGS } = await load('volume-types');
 
 test('a Cage\'s levels are Balanced, Fine and Extra fine, at To SDF\'s ratios; one naming none, or a name no level has, is Balanced', () => {
@@ -180,6 +180,25 @@ test('where a level shows more of a Cage than it exports, the Inspector says so 
   const cube = [0, 0, 36.6], step = .2, grid = { dims: [210, 210, 210], step };
   assert.ok(grid.dims[0] ** 3 > MAX_SAMPLED_CELLS && meshedCells([0, 0, 0], [36.6, 36.6, 36.6], step) <= MAX_SAMPLED_CELLS);
   assert.equal(cageDetailExportNote([0, 0, 0], [cube[2], cube[2], cube[2]], [{ dims: [100, 100, 100], step: .4 }, { dims: [130, 130, 130], step: .3 }, grid], 'extra-fine'), undefined);
+});
+
+// Seen failing on a note that speaks whenever a blend is under its least round at all (the tube at 2 mm, whose
+// least round is 2.016), on one that names only the widest where several differ, and on one that
+// counts in the Cages whose blend is wide enough.
+test('under a Junction blend below its grid\'s least round, the note says what is drawn; at or over it, nothing', () => {
+  const one = 'the smallest round this grid shows cleanly';
+  assert.equal(cageLeastRoundNote([]), undefined);
+  assert.equal(cageLeastRoundNote([{ blend: 6, least: 2.016 }]), undefined);
+  assert.equal(cageLeastRoundNote([{ blend: 0, least: 2.016 }]), `Drawn as 2.0 mm, ${one}`);
+  assert.equal(cageLeastRoundNote([{ blend: 1.9, least: 2.016 }]), `Drawn as 2.0 mm, ${one}`);
+  // (Within a twentieth of a millimetre the box gives what it says.)
+  assert.equal(cageLeastRoundNote([{ blend: 2, least: 2.016 }]), undefined);
+  // A large Cage: the least round is several millimetres, and may pass the box's own most.
+  assert.equal(cageLeastRoundNote([{ blend: 6, least: 6.18 }]), `Drawn as 6.2 mm, ${one}`);
+  assert.equal(cageLeastRoundNote([{ blend: 16.25, least: 18.33 }]), `Drawn as 18.3 mm, ${one}`);
+  // Several selected: only those whose blend lies under their own least round, and the span of theirs.
+  assert.equal(cageLeastRoundNote([{ blend: 1, least: 2.016 }, { blend: 6, least: 6.18 }, { blend: 6, least: 1.1 }]), 'Drawn as 2.0 to 6.2 mm, the smallest rounds these grids show cleanly');
+  assert.equal(cageLeastRoundNote([{ blend: 1, least: 2.016 }, { blend: 0, least: 2.04 }]), `Drawn as 2.0 mm, ${one}`);
 });
 
 test('a Cage\'s hint gives its grid\'s step in the scene and the Shell walls that hold there, about 2.3 steps, rounded up to a tenth of a millimetre', () => {

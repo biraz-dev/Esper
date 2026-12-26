@@ -15,6 +15,10 @@
 // in the module's bytes and a set of the lab's scripts (src/generated/cage-scripts.js,
 // which scripts/build-wasm.mjs wraps from cage/ word for word).
 
+// (The least round a Cage's joins have is the page's choice, made with its others in volume-quality.ts; the page
+// itself may not bring this module in: scripts/cage-lazy.test.mjs.)
+import { CAGE_LEAST_ROUND } from './volume-quality';
+
 /** A cage as the lab writes it (the model in its files), in the lab's units. */
 export interface CageModel {
   verts: number[][];
@@ -67,6 +71,7 @@ export interface CageEngine {
   prepare_for_view(triangles: number, pairs: number, blend: number, pixel: number): void;
   prepare_exact_edit(triangles: number, pairs: number, blend: number): void;
   set_detail(factor: number): void;
+  set_least_round(steps: number): void;
   grid_layout(triangles: number, pairs: number, factor: number): number;
   field(x: number, y: number, z: number): number;
   grid_size(axis: number): number;
@@ -246,7 +251,7 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
   }
 
   // cage/editor.js, prepareField: a pixel above zero asks for the grid while dragging. The Detail
-  // factor is set before every build, so each is made at its own.
+  // factor is set before every build, so each is made at its own; the least round with it.
   function build(model: CageModel, pixel: number, detail = 1, choose?: (layout: (detail: number) => CageLayout) => number) {
     const top = scripts.Cage.topology(model);
     const packed = scripts.Cage.pack(model, top);
@@ -257,6 +262,7 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
     if (choose) detail = choose(factor => layoutOf(sampled.triangles, pairs, factor));
     scripts.JunctionBlend.configure(engine, scripts.JunctionBlend.resolved(model, sampled.origin));
     engine.set_detail(detail);
+    engine.set_least_round(CAGE_LEAST_ROUND);
     if (quick) engine.prepare_for_view(sampled.triangles, pairs, model.blend, pixel);
     else if (pixel > 0) engine.prepare_exact_edit(sampled.triangles, pairs, model.blend);
     else engine.prepare(sampled.triangles, pairs, model.blend);
@@ -301,7 +307,10 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
     // cage/editor.js, buildSurfaceCage: the engine places each corner of the surface's charts.
     surfacePoints: () => {
       const { model, top, sampled } = built();
-      const surface = scripts.SurfaceCage.build(model, top, engine.field, sampled, engine);
+      // (The lab looks for a point's place as far from its chart as the Junction blend reaches; the fillet laid is
+      // no narrower than the least round of the grid just built, and a point is placed by what was laid.)
+      const laid = { ...model, blend: Math.max(model.blend, CAGE_LEAST_ROUND * engine.grid_spacing()) };
+      const surface = scripts.SurfaceCage.build(laid, top, engine.field, sampled, engine);
       return model.verts.map((_, id) => {
         const index = surface.vertices.get(id);
         const point = index === undefined ? null : surface.points[index];

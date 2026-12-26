@@ -3387,3 +3387,67 @@ fn a_post_on_another_parts_top_has_its_fillet_on_every_face() {
     );
     assert!(worst.1 < -1., "a foot with {} steps", worst.1);
 }
+
+/// While this lives, no fillet laid on this thread is narrower than so many steps of its grid;
+/// after it, as narrow as is asked for.
+struct Least;
+impl Least {
+    fn of(steps: f32) -> Self {
+        super::super::set_least_round(steps);
+        Self
+    }
+}
+impl Drop for Least {
+    fn drop(&mut self) {
+        super::super::set_least_round(0.);
+    }
+}
+
+// A host's least round (`set_least_round`), of 2.8 steps, on a post through a bar. A Junction
+// blend of 0 and one of half the least round both make the grid that a blend of just 2.8 steps
+// makes without it, to the bit, and so does a crossing's own width of 0 beside one of 2.8 steps; a
+// blend well over it makes the grid it made; on a grid twice as fine the least round is 2.8 of
+// that grid's steps; and once the host takes it back, a blend of 0 leaves the crease bare again.
+// Seen failing with no least round at all and on one in the form's units and not in steps (a
+// blend of 0), on one for a blend of 0 alone and on one added to the blend (half the least
+// round), and on one that a crossing's own width escapes.
+#[test]
+fn a_least_round_is_the_narrowest_fillet_and_changes_no_wider_one() {
+    let form =
+        Form::default()
+            .bar([0.; 3], 0, 1.2, 4, |_| 0.36)
+            .bar([0.02, 0.1, 0.], 2, 1.1, 3, |_| 0.23);
+    let values = |surface: &CageSurface| surface.grid().distances.to_vec();
+    let upper = |at: V| at[2] > 0.;
+    let bare = form.surface(0.);
+    let h = bare.grid().spacing;
+    let bare = values(&bare);
+    let least = values(&form.surface(2.8 * h));
+    let half = values(&form.surface(1.4 * h));
+    let wide = values(&form.surface(0.24));
+    let own = values(&form.with_own(0.24, 2.8 * h, upper));
+    let fine = {
+        let _finer = Finer::by(2.);
+        let step = form.surface(0.).grid().spacing;
+        assert!((step - 0.5 * h).abs() < 1e-6 * h, "{step} and {h}");
+        values(&form.surface(2.8 * step))
+    };
+    // (The forms it is told apart by do differ, and the wider blend is well over the least.)
+    assert!(0.24 > 2. * 2.8 * h && bare != least && half != least && own != wide);
+    {
+        let _least = Least::of(2.8);
+        assert!(values(&form.surface(0.)) == least, "a blend of 0");
+        assert!(
+            values(&form.surface(1.4 * h)) == least,
+            "half the least round"
+        );
+        assert!(values(&form.surface(0.24)) == wide, "a wider blend");
+        assert!(
+            values(&form.with_own(0.24, 0., upper)) == own,
+            "a crossing's own width of 0"
+        );
+        let _finer = Finer::by(2.);
+        assert!(values(&form.surface(0.)) == fine, "on a finer grid");
+    }
+    assert!(values(&form.surface(0.)) == bare, "taken back");
+}

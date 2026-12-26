@@ -51,7 +51,7 @@ type Options = {
   /** A Cage's Detail as the Inspector shows it (cage-detail.ts), for the Cages selected: their level ('mixed' where they
    * differ), whether the list waits for their forms, its hint and its note; why a level would be refused; and the key of
    * the grid each is made at, which words said under Detail are kept with. */
-  cageDetail?: { shown: (cages: Mesh[]) => { value: string; waits: boolean; hint: string; note?: string }; refusal: (cages: Mesh[], id: string) => string | undefined;
+  cageDetail?: { shown: (cages: Mesh[]) => { value: string; waits: boolean; hint: string; note?: string; round?: string }; refusal: (cages: Mesh[], id: string) => string | undefined;
     keys: (cages: Mesh[]) => string[] };
 };
 
@@ -172,7 +172,8 @@ export function createOptions(options: Options) {
           <label title="How fine the Cage's grid is: finer holds smaller detail and thinner Shell walls, and takes longer to make and more memory. Balanced is the fineness every Cage had before.">Detail <select id="cage-detail" aria-label="Cage detail">${CAGE_DETAIL_LEVELS.map(level => `<option value="${level.id}">${level.label}</option>`).join('')}<option value="mixed" disabled>Mixed</option></select></label>
           <small id="cage-detail-hint" aria-live="polite"></small>
           <small id="cage-detail-note" aria-live="polite" hidden></small>
-          <label title="Softens where the cage's own branches meet, as Blend softens where shapes meet. 0 keeps a hard edge.">Junction blend <input id="cage-junction-blend" type="number" min="0" max="${CAGE_BLEND_LIMIT * CAGE_MM_PER_UNIT}" step="any" data-quantity="length" aria-label="Cage junction blend"></label>
+          <label title="Softens where the cage's own branches meet, as Blend softens where shapes meet. Never by less than about three steps of the grid: a sharper crease shows the grid as a row of stitches.">Junction blend <input id="cage-junction-blend" type="number" min="0" max="${CAGE_BLEND_LIMIT * CAGE_MM_PER_UNIT}" step="any" data-quantity="length" aria-label="Cage junction blend"></label>
+          <small id="cage-junction-note" aria-live="polite" hidden></small>
           <label class="check" title="Shows the cage's points on its surface, where they are easiest to reach. Off, the control cage around the form, which reaches points buried inside it. A way of viewing: neither undone nor saved."><input id="cage-points-on-surface" type="checkbox" checked aria-label="Cage points on surface"> Points on surface</label>
         </div>
         <div id="sdf-primitive-options" class="option-fields" hidden>
@@ -426,7 +427,7 @@ export function createOptions(options: Options) {
   // changed since (its record or its level: the key of its grid, kept with the words). A newer note then shows in their
   // place: an Undo to a pose that takes the level refused, say, or a form that could not be made.
   const cageDetail = panel.querySelector<HTMLSelectElement>('#cage-detail')!;
-  const cageDetailHint = panel.querySelector<HTMLElement>('#cage-detail-hint')!, cageDetailNote = panel.querySelector<HTMLElement>('#cage-detail-note')!;
+  const cageDetailHint = panel.querySelector<HTMLElement>('#cage-detail-hint')!, cageDetailNote = panel.querySelector<HTMLElement>('#cage-detail-note')!, cageJunctionNote = panel.querySelector<HTMLElement>('#cage-junction-note')!;
   let cageDetailSaid: { keys: Map<string, string>; words: string } | null = null;
   const gridKeys = (cages: Mesh[]) => options.cageDetail?.keys(cages) ?? cages.map(() => '');
   // (The words, with the key of each Cage selected that they speak of, as it is now: for a put back, once its level is
@@ -666,6 +667,8 @@ export function createOptions(options: Options) {
     const cageNote = cageDetailSaid?.words ?? detailShown?.note;
     setProperty(cageDetailNote, 'hidden', !cageNote);
     if (cageNote) setText(cageDetailNote, cageNote);
+    setProperty(cageJunctionNote, 'hidden', !detailShown?.round);
+    if (detailShown?.round) setText(cageJunctionNote, detailShown.round);
     if (cages.length && document.activeElement !== junctionBlend) {
       const mixed = cages.some(object => junctionOf(object) !== junction);
       setValue(junctionBlend, mixed || !Number.isFinite(junction) ? '' : String(junction));

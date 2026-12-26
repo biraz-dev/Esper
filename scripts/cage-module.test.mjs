@@ -253,6 +253,50 @@ test('at Detail 1 the engine makes the lab\'s own grids to the bit, and a finer 
   }
 });
 
+// The least round (CAGE_LEAST_ROUND in src/volume-quality.ts; cage/volume.rs, set_least_round). The module sets it
+// before every build. So the Crossing, whose parts pass through each other, has at a Junction blend of 0 and at
+// one of half the least round the very grid of a blend of 2.8 of its steps, to the bit: settled at Balanced and
+// at a finer Detail, and as it is dragged. A blend well over it is not touched (the fingerprints above hold the
+// eleven cages' grids at the lab's blend, the Crossing's among them), and the Rounded box, which meets nothing,
+// is the same at any blend.
+// The least round is 2.8 steps and no more: a blend of 3.2 steps makes another grid. And the points' places on the
+// surface follow what was laid: on the Crossing pressed to a quarter of its height, the same at 0 as at 2.8 steps.
+// Seen failing on a module that never sets it (the settled grid at 0 is another: its crease is bare), on one
+// that takes it back while a point is dragged (the dragged grid), on ones that set 5 steps, twice the least
+// round, or the least round times the Detail (3.2 steps), and on one that places the points by the blend asked
+// for (2 of the 52 have no place at 0).
+test('no join of a Cage is rounded by less than the least round, whatever Junction blend is asked for', async () => {
+  const { CAGE_LEAST_ROUND } = await import(await moduleURL('volume-quality'));
+  assert.equal(CAGE_LEAST_ROUND, 2.8);
+  for (const builds of [{ simd }, { plain }]) {
+    const scripts = labScripts(), cage = await loadCageModule(builds, scripts);
+    const same = (a, b) => a.spacing === b.spacing && a.dims.join() === b.dims.join() && Buffer.compare(Buffer.from(a.values.buffer, a.values.byteOffset, a.values.byteLength), Buffer.from(b.values.buffer, b.values.byteOffset, b.values.byteLength)) === 0;
+    const crossing = labFile('examples/crossing.esper'), id = movablePoint(scripts, crossing), pixel = extent(crossing) / 340;
+    // (So many steps as the engine reckons them, in single precision.)
+    const steps = (count, spacing) => Math.fround(Math.fround(count) * spacing);
+    for (const detail of [1, 4 / 3]) {
+      const settled = blend => { cage.settle({ ...crossing, blend }, detail); return cage.grid(); };
+      const bare = settled(0), least = settled(steps(CAGE_LEAST_ROUND, bare.spacing));
+      assert.ok(same(bare, least), `settled at Detail ${detail}: a blend of 0 makes another grid than one of the least round`);
+      assert.ok(same(settled(steps(.5 * CAGE_LEAST_ROUND, bare.spacing)), least), `settled at Detail ${detail}: half the least round makes another grid`);
+      assert.ok(!same(settled(.24), least), 'the lab\'s own blend is wider, and makes another grid');
+      assert.ok(!same(settled(steps(3.2, bare.spacing)), least), `settled at Detail ${detail}: a blend of 3.2 steps makes the grid of the least round`);
+      const moved = dragged(crossing, id, [0, .02 * extent(crossing), 0]);
+      const drawn = blend => { cage.settle({ ...crossing, blend }, detail); assert.equal(cage.preview({ ...moved, blend }, pixel, detail), 'exact'); return cage.grid(); };
+      const moving = drawn(0);
+      assert.ok(same(moving, drawn(steps(CAGE_LEAST_ROUND, moving.spacing))), `dragged at Detail ${detail}: a blend of 0 makes another grid than one of the least round`);
+    }
+    const pressed = { ...crossing, verts: crossing.verts.map(([x, y, z]) => [x, y, .25 * z]) };
+    const placed = blend => { cage.settle({ ...pressed, blend }); return { grid: cage.grid(), places: cage.surfacePoints() }; };
+    const flat = placed(0), round = placed(steps(CAGE_LEAST_ROUND, flat.grid.spacing));
+    assert.ok(same(flat.grid, round.grid), 'pressed flat: a blend of 0 makes another grid than one of the least round');
+    assert.deepEqual(flat.places, round.places, 'pressed flat: the points\' places on the surface differ');
+    assert.ok(flat.places.filter(Boolean).length > 40, 'pressed flat: few points have a place at all');
+    const box = blend => { cage.settle({ ...scripts.Cage.box(), blend }); return cage.grid(); };
+    assert.ok(same(box(0), box(.24)), 'a form that meets nothing changed with its Junction blend');
+  }
+});
+
 // A cell of `model` squeezed along `axis` to `thickness` of what it was, about its middle (as the
 // census of wild poses squeezes one): a thin part, where the engine's finer spacing for thin parts
 // works.
