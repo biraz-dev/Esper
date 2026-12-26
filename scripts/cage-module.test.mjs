@@ -215,7 +215,7 @@ test('the SIMD and plain builds give the same grids to the bit on the eleven cag
 // facets stand for (cage/bent.rs, 24 December). Until then they were those of Cage stage 1's engine
 // (commit e7e45cc, before a Cage had a Detail). The Crossing's was taken again when the engine began to
 // lay a fillet in the hollows where a Cage's own parts pass through each other, and to tell what is
-// seen of them from what is buried (cage/fillet.rs, cage/skins.rs, finished on 25 December): of the
+// seen of them from what is buried (cage/fillet.rs, cage/skins.rs, finished on 26 December): of the
 // eleven it alone has such a hollow, and the others' must stay as they are whatever becomes of the
 // fillets.
 const ENGINE_GRIDS = [
@@ -223,7 +223,7 @@ const ENGINE_GRIDS = [
   'Curled tentacle: c188ff2b2940ae88 62694c891fed1172 16df526c0af1933b',
   'Open handle: cc1ce63347d9d67b 89e6b08aaaec6906 477f11ca1d03ff87',
   'Twin horns: 83d0968a9e2dadac dcf320206c4c35ad 690c378c4931cbf7',
-  'Crossing: 7bc23c0f57cc255f 68dd667e49756da2 68dd667e49756da2',
+  'Crossing: 17959399e64acaf5 c0489e545db8a09e c0489e545db8a09e',
   'Needle: 55dc6544a34e72b3 117d938ba5c529d1 117d938ba5c529d1',
   'Pinch: 56575ae446dfb4c5 c1ddf7bf21248d48 c1ddf7bf21248d48',
   'Pinched curl: 305779f9151f3ecc 6cda88a22bfcc993 6cda88a22bfcc993',

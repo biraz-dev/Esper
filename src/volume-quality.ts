@@ -180,7 +180,7 @@ export function cageDetailPutBackSaid(to: string, from: string | readonly string
  * How many export steps the thinnest Shell wall that holds on a Cage spans (the hint's, rounded up to a tenth of a
  * millimetre): measured through the page's export on the Rounded box at each level (scripts/cage-detail.test.mjs). It
  * holds as well where a Cage's own branches meet: on the census's wild poses (scripts/cage-census.mjs) it comes out
- * under nine tenths of itself on 4 of the 90 whose branches meet at Balanced and 11 at Fine (at the thinnest 0.845 and
+ * under nine tenths of itself on 5 of the 90 whose branches meet at Balanced and 11 at Fine (at the thinnest 0.845 and
  * 0.711, the next 0.864), and on 7 of the 200 others at either (0.850 and 0.864). Until 25 December the engine's
  * values beside such a place read too deep, and the hint named a second wall there, 4.5 steps thick or more.
  */
