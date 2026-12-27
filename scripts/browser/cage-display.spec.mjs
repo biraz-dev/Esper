@@ -127,3 +127,65 @@ comparison('Stats counts the new forms a Cage\'s drag draws on the GPU, while it
   expect(forms).toBeLessThanOrEqual(19);
   expect(await previews(page), 'still drawn on the GPU').toBe('1');
 });
+
+// A soft selection's gradient on the clay (src/soft-tint.ts; SOFT_TINT in sdf-raymarch.ts; scripts/soft-tint.test.mjs
+// holds the programs). With a point chosen and B pressed, the display compiles the Cage's group a variant of its
+// program and tints the surface by its distance from the point: warm at the point, the clay's own colour far from
+// it, and the clay's own everywhere again once B is pressed again. The handles are left out of the pictures.
+test('a soft selection tints the clay about what is chosen, on the GPU, and leaves it as it was when switched off', async ({ page }) => {
+  test.setTimeout(360_000);
+  const end = Date.now() + 330_000, within = most => Math.max(1_000, Math.min(most, end - Date.now()));
+  await page.addInitScript(() => { window.esperContextLost = 0; document.addEventListener('webglcontextlost', () => window.esperContextLost++, true); });
+  await page.goto('./'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
+  if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  if (!await page.locator('#settings-performance').isVisible()) await clickControl(page, '#show-settings');
+  if (!await page.locator('#settings-troubleshooting').evaluate(details => details.open)) await clickControl(page, '#settings-troubleshooting > summary');
+  await page.locator('#settings-draw-meshes').setChecked(false); await idle(page);
+  await clickControl(page, '#hide-settings'); await idle(page);
+  await clickControl(page, '[data-add-cage="curl"]');
+  const drawn = async () => await page.evaluate(() => window.esperContextLost) ? 'its graphics context lost' : previews(page);
+  await expect.poll(drawn, { timeout: within(120_000), message: 'the Cage drawn on the GPU once its grid has come' }).toBe('1');
+  await idle(page);
+  // Its points at rest on its surface; one that stands clear of the others, and the one farthest from it.
+  const points = page.locator('.cage-handles button[data-cage-point]:not([hidden])'), overlay = page.locator('.cage-handles');
+  const read = () => points.evaluateAll(list => list.map(button => { const box = button.getBoundingClientRect(); return { id: button.dataset.cagePoint, x: box.x + box.width / 2, y: box.y + box.height / 2 }; }));
+  await expect.poll(() => points.count(), { timeout: within(120_000), message: 'its points' }).toBeGreaterThan(3);
+  let places = await read();
+  await expect.poll(async () => { const before = places; places = await read(); return JSON.stringify(before) === JSON.stringify(places); }, { timeout: within(60_000), intervals: [500], message: 'the handles at rest' }).toBe(true);
+  const clear = place => Math.min(...places.filter(other => other !== place).map(other => Math.hypot(other.x - place.x, other.y - place.y)));
+  const near = places.reduce((a, b) => clear(a) >= clear(b) ? a : b), far = places.reduce((a, b) => Math.hypot(a.x - near.x, a.y - near.y) >= Math.hypot(b.x - near.x, b.y - near.y) ? a : b);
+  expect(clear(near)).toBeGreaterThan(12);
+  await page.mouse.click(near.x, near.y); await idle(page);
+  await expect(page.locator('#cage-selection')).toHaveText('1 point selected');
+  // The colour the view shows at a place, the handles left out (one pixel as it is drawn here, a quarter size).
+  const colour = async at => {
+    const shot = await page.screenshot({ clip: { x: Math.floor(at.x / 4) * 4, y: Math.floor(at.y / 4) * 4, width: 4, height: 4 }, style: '.cage-handles, .cage-soft-ring { visibility: hidden !important; }' });
+    return page.evaluate(async source => {
+      const image = new Image(); image.src = source; await image.decode();
+      const surface = new OffscreenCanvas(image.width, image.height), context = surface.getContext('2d'); context.drawImage(image, 0, 0);
+      return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    }, `data:image/png;base64,${shot.toString('base64')}`);
+  };
+  const settled = async () => { await idle(page); await expect(page.locator('#viewport')).toHaveAttribute('data-occlusion-done', 'true', { timeout: within(60_000) }); };
+  await settled();
+  const plain = { near: await colour(near), far: await colour(far) }, warmth = ([r, , b]) => r - b;
+  expect(Math.abs(warmth(plain.near)), `the clay's own colour at the point: ${plain.near}`).toBeLessThan(40);
+  // B: the variant is compiled, and the clay is tinted about the point.
+  await key(page, 'b');
+  await expect(page.locator('#cage-soft-on')).toBeChecked();
+  await expect.poll(async () => await page.evaluate(() => window.esperContextLost) ? 'its graphics context lost' : overlay.getAttribute('data-soft-tint'),
+    { timeout: within(150_000), message: 'the gradient\'s program compiled and drawn' }).toBe('ready');
+  await settled();
+  const tinted = { near: await colour(near), far: await colour(far) };
+  expect(warmth(tinted.near), `warm at the point: ${tinted.near}, plain ${plain.near}`).toBeGreaterThan(warmth(plain.near) + 60);
+  expect(Math.max(...tinted.far.map((value, i) => Math.abs(value - plain.far[i]))), `the clay's own colour far from it: ${tinted.far}, plain ${plain.far}`).toBeLessThan(16);
+  // B again: the clay as it was.
+  await key(page, 'b');
+  await expect.poll(() => overlay.getAttribute('data-soft-tint'), { timeout: within(30_000) }).toBe('off');
+  await settled();
+  const after = await colour(near);
+  expect(Math.max(...after.map((value, i) => Math.abs(value - plain.near[i]))), `as it was at the point: ${after}, plain ${plain.near}`).toBeLessThan(16);
+  expect(await page.evaluate(() => window.esperContextLost), 'the graphics context kept').toBe(0);
+  expect(await previews(page)).toBe('1');
+});

@@ -2,12 +2,13 @@
 // interpreter's and each group's own program's, for unbent, bent, large and converted groups. For proving that a
 // change leaves the plain programs alone, to the byte:
 //
-//   node scripts/display-sources.mjs <commit>
+//   node scripts/display-sources.mjs <commit> [define]
 //
 // builds them from <commit>'s src (taken from git into a temporary folder) and from the src here, and says
 // whether each is the same once the lines between `#ifdef MATRIX_HELD` and its `#endif` are taken out of the ones
-// here (Matrix's look along a pull, which only its own variant program defines). It needs the Wasm built
-// (npm run wasm). scripts/matrix-held.test.mjs uses the same sources.
+// here (Matrix's look along a pull, which only its own variant program defines), or those of another define named
+// (SOFT_TINT: a soft selection's gradient, against a commit from before it). It needs the Wasm built
+// (npm run wasm). scripts/matrix-held.test.mjs and scripts/soft-tint.test.mjs use the same sources.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -118,7 +119,7 @@ export async function displaySources(root) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const commit = process.argv[2];
+  const commit = process.argv[2], define = process.argv[3] ?? 'MATRIX_HELD';
   if (!commit) { console.error('Which commit to compare with? node scripts/display-sources.mjs <commit>'); process.exit(2); }
   const here = new URL('..', import.meta.url), folder = mkdtempSync(join(tmpdir(), 'esper-display-sources-'));
   try {
@@ -129,11 +130,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const then = await displaySources(pathToFileURL(folder + '/')), now = await displaySources(here);
     let differ = 0;
     for (const [i, was] of then.entries()) {
-      const is = now[i], plain = withoutDefine(is.fragment, 'MATRIX_HELD');
+      const is = now[i], plain = withoutDefine(is.fragment, define);
       const same = was.vertex === is.vertex && was.fragment === plain && JSON.stringify(was.defines) === JSON.stringify(is.defines);
       if (!same) differ++;
       const lines = is.fragment.split('\n').length - plain.split('\n').length;
-      console.log(`${same ? 'the same' : 'DIFFERENT'}  ${was.name}: ${was.fragment.length} bytes at ${commit}, ${plain.length} here${lines ? ` (without MATRIX_HELD's ${lines} lines)` : ''}; defined: ${Object.keys(is.defines).join(' ') || 'nothing'}`);
+      console.log(`${same ? 'the same' : 'DIFFERENT'}  ${was.name}: ${was.fragment.length} bytes at ${commit}, ${plain.length} here${lines ? ` (without ${define}'s ${lines} lines)` : ''}; defined: ${Object.keys(is.defines).join(' ') || 'nothing'}`);
     }
     console.log(differ ? `${differ} of ${then.length} sources differ from ${commit}.` : `All ${then.length} sources are byte for byte what ${commit} generates.`);
     process.exitCode = differ ? 1 : 0;

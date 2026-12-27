@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
+import { withoutDefine } from './display-sources.mjs';
 
 // What the GPU drag preview's shader is given (src/sdf-raymarch.ts): the
 // records Rust reads, in the mesher's group order, and the program Rust makes
@@ -772,7 +773,8 @@ async function withoutLight(shader, ticked = 0, crisp = 0) {
   const asked = /\n    \/\/ \(Asked for once[^\n]*\n[^\n]*\n    vec2 there = value;\n    if \(pickPass > 0\.5\) there = field\(point\);\n    vec3 gradient = shadedGradient\(point, fineStep, h, there\);\n/;
   const places = [[asked, '\n'], ['vec4(normalize(gradient), thickness)', 'vec4(normalize(surfaceGradient(point, fineStep, h, value.x)), thickness)'],
     ['\n    vec3 shaded = shade(point, gradient, value.y);', '\n    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);\n    vec3 shaded = shade(point, gradient, value.y);']];
-  return places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, shader.replace(rules, ''));
+  // (A soft selection's gradient lies behind a define of its own, which no plain program sets: soft-tint.test.mjs.)
+  return withoutDefine(places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, shader.replace(rules, '')), 'SOFT_TINT');
 }
 
 // Crisp edges (a converted object's tick): its near texture holds two values a
