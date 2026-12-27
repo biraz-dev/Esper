@@ -127,7 +127,8 @@ export function createModifiers(objects: THREE.Mesh[], report: (message: string)
       }
       // A Scatter object's line is set as its pieces are laid out; with none left, its old count goes.
       for (const object of objects) if (object.userData.kind === 'scatter' && !scatterPieces(object, objects).length) clearScatterStatus(object.uuid);
-      const scopes = objects.filter(object => ['lattice', 'field'].includes(object.userData.kind)).map(object => {
+      // (A soft Field moves its Cage's points and bends nothing: cage-fields.ts.)
+      const scopes = objects.filter(object => object.userData.kind === 'lattice' || object.userData.kind === 'field' && !object.userData.field?.soft).map(object => {
         const bindings: string[] | null = object.userData.kind === 'lattice' ? latticeData(object).targets : object.userData.fieldTargets ?? null;
         const parent = parentOf(object, objects);
         const targets = bindings === null ? parent ? [parent] : [] : objects.filter(mesh => bindings.includes(mesh.uuid) &&

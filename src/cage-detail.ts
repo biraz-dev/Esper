@@ -1,3 +1,4 @@
+import { cageForm } from './cage-fields';
 import type { Mesh } from 'three';
 import { cageDetailOf, junctionBlendMM, type CageRecord } from './cage-record';
 import { cageAwaited, cageFailure, cageGridKey, cageOwnGrid, cageShown } from './cage-volumes';
@@ -106,5 +107,5 @@ export function cageDetailRefusalOf(cages: readonly Mesh[], id: string, objects:
  * Words said under Detail speak of the Cages as they were when said, and go once one of these changes (options.ts):
  * an Undo, a drag, a Junction blend or another level. Nothing is asked for. */
 export function cageDetailKeys(cages: readonly Mesh[]): string[] {
-  return cages.map(mesh => mesh.userData.cage ? cageGridKey(mesh.userData.cage, cageDetailOf(mesh)) : '');
+  return cages.map(mesh => mesh.userData.cage ? cageGridKey(cageForm(mesh), cageDetailOf(mesh)) : '');
 }

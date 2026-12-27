@@ -9,7 +9,9 @@ export type SoftCurve = typeof SOFT_CURVES[number];
 export const SOFT_CURVE_NAMES: Readonly<Record<SoftCurve, string>> = { smooth: 'Smooth', linear: 'Linear', sharp: 'Sharp', dome: 'Dome' };
 
 /** A soft selection's settings: whether it is on, its reach (millimetres, in the world) and its curve. */
-export type SoftSettings = { on: boolean; reach: number; curve: SoftCurve };
+export type SoftSettings = { on: boolean; reach: number; curve: SoftCurve;
+  /** What a soft move leaves: a Field that holds it (cage-fields.ts), or the points themselves moved. A Field where it is not said. */
+  field?: boolean };
 /** The reach a Cage's soft selection starts with: a share of its size (the longest side of the box of its points). */
 export const SOFT_REACH_SHARE = .35;
 export const SOFT_REACH_LEAST = .01, SOFT_REACH_MOST = 1_000_000;

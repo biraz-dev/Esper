@@ -5,6 +5,7 @@ import type { CageModel } from './cage-module';
 import type { CageRecord } from './cage-record';
 import type { CageEdit, CageEdited, CageSlide } from './cage-tools';
 import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
+import { cageForm } from './cage-fields';
 import { CAGE_DETAIL_UNNAMED, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailOfFactor, type CageDetailId, type CageDetailLevel } from './volume-quality';
 
 // Each Cage's grid on the page (docs/cage-in-esper.md): made by the cage helper
@@ -271,7 +272,8 @@ function storedKey(part: object): string {
 export const cageGridKey = (record: CageRecord, level: CageDetailLevel): string =>
   level.id === CAGE_DETAIL_UNNAMED ? cageKey(record) : `${cageKey(record)}:${level.id}`;
 
-const recordOf = (mesh: Mesh): CageRecord | undefined => isCage(mesh) ? mesh.userData.cage : undefined;
+// (The record a Cage's form is made from: its own, with the moves of the soft Fields under it: cage-fields.ts.)
+const recordOf = (mesh: Mesh): CageRecord | undefined => isCage(mesh) ? cageForm(mesh) : undefined;
 /** A Cage's Detail (cage-record.ts cageDetailOf, which this module cannot reach without a loop of imports). */
 const levelOf = (mesh: Mesh): CageDetailLevel => cageDetailLevel(mesh.userData.cageDetail);
 const bytesOf = (built: CageBuilt) => built.grid.byteLength + built.triangles.byteLength + (built.points?.byteLength ?? 0) + (built.normals?.byteLength ?? 0)

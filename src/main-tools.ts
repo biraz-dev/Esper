@@ -7,7 +7,9 @@ import * as THREE from 'three';
 import { withDescendants, parentOf } from './hierarchy';
 import { normalizeShellSDF, normalizePanelSDF, PANEL_JOINTS, sdfScopeGroups, sdfAssemblies, sdfAssemblyScope } from './sdf-scope';
 import { panelDefaults } from './panel-cuts';
-import { isLocator, colorLocator } from './locator';
+import { isLocator, colorLocator, createLocatorGeometry } from './locator';
+import { SOFT_FIELD_NAMES, cageCollapsed, isSoftField, softFieldShown } from './cage-fields';
+import { SOFT_CURVE_INDEX, softStretches } from './soft-tint';
 import { type CylinderParameters, getCylinderParameters, normalizeCylinderParameters, createCylinderGeometry } from './cylinder';
 import { createCylinderControls } from './cylinder-controls';
 import { createCylinderHandles } from './cylinder-handles';
@@ -17,6 +19,7 @@ import { createLatticeHandles } from './lattice-handles';
 import { createCageHandles } from './cage-handles';
 import { createCageToolsView } from './cage-tools-view';
 import { createCageSoftView } from './cage-soft-view';
+import type { SoftCurve } from './cage-soft';
 import { createSelectionModes } from './selection-modes';
 import { installMatrixBar } from './matrix-bar';
 import { mergeWeightedSelection } from './selection-math';
@@ -35,7 +38,7 @@ import { createSnapping } from './snapping';
 import { createPivotEditor } from './pivot-editor';
 import { upgradeNumberInputs } from './number-input';
 import { normalizeScatter } from './scatter';
-import { patchField } from './field';
+import { normalizeField, patchField, type FieldData } from './field';
 import { bendTargets, deformationDescriptor, keepingBends, names } from './sdf-deformation';
 import { defaultShellWall } from './export-selection';
 import { isSDF, type SDFWasm, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF } from './sdf';
@@ -191,7 +194,36 @@ export function createMainTools(deps: ToolsDeps) {
       showSoft: createCageSoftView(document, patch => { getCageHandles()?.setSoft(patch); invalidate(); syncPaletteSoon(); },
         () => renderer.domElement.focus({ preventScroll: true })),
       // (The gradient on the clay has changed, soft-tint.ts: a frame, please.)
-      tinted: invalidate } }));
+      tinted: invalidate,
+      // A soft move kept as a Field (cage-fields.ts): a Field under the Cage, in the gesture's own Undo step (the
+      // step is open: endTransform commits it after the handles have ended). It is not selected: the Cage's points
+      // stay chosen, so that the next nudge can join it.
+      fieldTint: () => {
+        const chosen = getSelected(), field = chosen[0];
+        if (chosen.length !== 1 || !isSoftField(field) || field.userData.hidden === true) return null;
+        const cage = parentOf(field, objects), shown = cage && isCage(cage) && cage.visible ? softFieldShown(field) : null;
+        return shown ? { object: cage!, stretches: softStretches(shown.stretches), reach: shown.reach, curve: SOFT_CURVE_INDEX[shown.curve] } : null;
+      },
+      fields: {
+        leave: (cage, made) => {
+          const mesh = new THREE.Mesh(createLocatorGeometry(), shadingMaterial()) as ModelMesh;
+          mesh.userData = { kind: 'field', shading: getActiveShading(), parentId: cage.uuid, field: made.data, fieldTargets: null };
+          made.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
+          const name = SOFT_FIELD_NAMES[made.kind], taken = new Set(objects.map(object => object.name));
+          let number = 1;
+          while (taken.has(`${name} ${number}`)) number++;
+          registerObject(mesh, false, `${name} ${number}`, false);
+          // (Not selected, so the page is told of it here: its row in the Scene list, the count in the footer.)
+          updateObjectCount();
+          return mesh;
+        },
+        // (A turn or a scale joined about another line or point sets the Field to stand elsewhere: cage-fields.ts.)
+        join: (field, data, matrix) => {
+          field.userData.field = data;
+          field.updateWorldMatrix(true, false);
+          if (!matrix.equals(field.matrixWorld)) { matrix.decompose(field.position, field.quaternion, field.scale); field.updateMatrixWorld(true); }
+        },
+      } } }));
   setCurveEditor(createCurveEditor({
     canvas: renderer.domElement, getCamera: () => view.camera,
     getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCurve(getSelected()[0]) ? getSelected()[0] : null,
@@ -727,6 +759,35 @@ export function createMainTools(deps: ToolsDeps) {
     cagePart: { get: () => getCageHandles()?.part ?? 'point', set: part => { getCageHandles()?.setPart(part); invalidate(); } },
     pointsChosen: () => componentTargets().length > 0,
     cageDetail: { shown: cages => cageDetailShown(cages, objects), refusal: (cages, id) => cageDetailRefusalOf(cages, id, objects), keys: cages => cageDetailKeys(cages) }, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), isBent: mesh => !!deformationDescriptor(mesh, objects)?.some(bend => bend.kind === 'field'), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => beginEdit(),
+    // A soft Field's own row: its falloff, and Collapse, which writes its move (and those of the soft Fields above it
+    // on the same Cage) into the Cage's own points and removes them, as one step.
+    softField: {
+      curve: (field, curve) => {
+        const data = field.userData.field as FieldData | undefined;
+        if (!data?.soft || data.soft.curve === curve || isSceneBusy()) return;
+        beginEdit();
+        field.userData.field = normalizeField({ ...data, soft: { ...data.soft, curve: curve as SoftCurve } });
+        modifiers.update(); commitEdit(); invalidate(); syncPaletteSoon();
+      },
+      collapse: field => {
+        const status = document.querySelector('#status')!, cage = parentOf(field, objects);
+        if (isSceneBusy() || !isSoftField(field)) return;
+        const collapsed = cage && isCage(cage) ? cageCollapsed(cage, field, objects) : null;
+        if (!cage || !collapsed) { status.textContent = 'Collapse · This Field moves no Cage: it stands under none'; return; }
+        if ('hidden' in collapsed) {
+          status.textContent = collapsed.hidden === field ? `Collapse · ${field.name || 'This Field'} is hidden · Show it first, or delete it to take its move back`
+            : `Collapse · ${collapsed.hidden.name || 'A Field'}, above it, is hidden, and acts before this one · Show or delete it first`;
+          return;
+        }
+        beginEdit();
+        cage.userData.cage = collapsed.record;
+        selection.select(cage);
+        removeObjects(collapsed.fields as ModelMesh[]);
+        modifiers.update(); commitEdit(); invalidate(); syncPaletteSoon();
+        const count = collapsed.fields.length;
+        status.textContent = `Collapse · ${count === 1 ? `${field.name || 'The Field'} is` : `${count} Fields are`} written into ${cage.name || 'the Cage'}'s own points · The form is as it was · Undo brings ${count === 1 ? 'it' : 'them'} back`;
+      },
+    },
     onChange: (mesh, patch) => {
       if (mesh.userData.kind === 'radial') mesh.userData.radial = normalizeRadial({ ...mesh.userData.radial, ...patch });
       else if (mesh.userData.kind === 'scatter') mesh.userData.scatter = normalizeScatter({ ...mesh.userData.scatter, ...patch });

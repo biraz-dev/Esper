@@ -2,7 +2,63 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 27 December: soft selection's gradient on the clay itself (live time to follow)
+## 27 December: a soft move leaves a Field under the Cage (live time to follow)
+
+Pull request #23, the next step of the plan in `docs/soft-selection.md` (your words of 27 December: "for the result to exist as a field deformer so the work is non-destructive like everything else on Esper", and "Always as a field, let's try it."). With soft selection on, **a move, a turn or a scale of a Cage's points now leaves a Field behind**: the Cage's own points stay where they were, and a row named "Soft move 1" appears under the Cage in the Scene list and holds the move.
+
+- **What you should see**: choose a point of a Cage, press **B**, and drag it. The form follows your hand as before. When you let go, "Soft move 1" stands under the Cage in the Scene list. Drag again: the same Field takes the nudge in. Press **R** and turn: a "Soft turn 1" appears under it; move again: "Soft move 2". Click a Field's row: the clay shows its reach as the gradient, and the Inspector has its **Radius** (the reach), **Strength**, **Falloff**, the move itself (Translate, Rotate, Scale) and a **Collapse** button. Hide the Field with its eye: the form without it. Delete it: the move is taken back. Move the Field with the gizmo: its effect goes with it along the Cage.
+- **Leaves** (the Soft row in the Inspector): **A Field** or **Moved points**. Moved points is the transform tool as it shipped in the first step: the points themselves move and nothing is left behind. It starts at A Field (your first answer) and is remembered while the page is open.
+- **Collapse** (on the Field): writes the Field's move into the Cage's own points and removes it; the form stays as it was. It takes the soft Fields above it on the same Cage along, since they act first. One Undo step.
+- **Your joining rule, as built**: a let-go goes into the last Field when it is the same kind (move after move; a turn about the same direction; a scale along the same directions), what is chosen is the same, the reach and falloff are the same, and neither the Cage's own points nor that Field were changed in between. Otherwise it leaves a new one. The gizmo stands on the surface, which shifts a little with every nudge, so a second turn is seldom about the very same line: the two are then one turn about a third line, and the Field goes to stand there (so for a scale about a point beside the first). The ring that faces you turns about the line from your eye, which leans by a hair as the gizmo shifts: a turn within half a degree of the Field's own direction still joins, taken as a turn about that direction. A Field whose nudges have come back to nothing stays, empty, and takes the next nudge. Move three times, turn, move again: three Fields, as you said. Each let-go is one Undo step either way.
+- **Everything else sees the form with its Fields in**: the display, exports, Bake SDF, Slice, the Hollower, Detail. It saves and opens with the project.
+
+**How it works**: a soft Field is an ordinary Field object that holds what was chosen (up to 256 stretches, in the Field's own frame), the reach, the falloff and the move. It bends no clay: it moves its Cage's points, by the sums a soft drag uses, before the Cage's surface is made (`src/cage-fields.ts`). So any number of them costs the display nothing, where a Field that bends clay is held to three on the fast display, and the Cage keeps its smooth light. While you drag, the Field is shown before it is kept, so what you see is what stays.
+
+**Picks made while building, all yours to change**:
+
+1. **Leaves starts at A Field**, with Moved points beside it (pick 8 of the plan).
+2. **The Field stands under its Cage** in the Scene list, and acts on that Cage alone. Several act in the list's order.
+3. **What was chosen is kept in the Field's own frame**: move, turn or scale the Field and its effect goes with it. A Cage moved with its Fields keeps its form.
+4. **With A Field, the reach is measured between the cage's own points**, not between the places the points show at on the surface (Points on surface). So what you chose moves whole, and the form can differ a little from Moved points with the same reach, most where the cage stands well off the surface.
+5. **Names**: Soft move, Soft turn, Soft scale, numbered.
+6. **A change that is no plain move, turn or scale** leaves no Field: the points themselves move, as with Moved points. A drag of a handle is always a move; the gizmo's turn and scale are a turn and a scale. **A value typed in a Position box is one of these**: it sets each chosen point to the value and moves no carried point (the first step's pick 3), so it moves the points themselves and leaves no Field.
+7. **The tools work on the Cage's own points** (Crease, Loop cut, Extrude, Inset, Slide): the Fields then move the result. A point dragged with soft off, under Fields, goes where your hand puts it: its own place is worked out backwards through the Fields.
+8. **Collapse takes the Fields above along**, and leaves those below, which then act on the new points as before. Where a hidden soft Field stands above, it stops and names it ("Show or delete it first"): left in place it would act after the moves it acted before, and the form would change when it is shown again.
+9. **A selected Field shows its reach where it has moved the clay to**, not where the clay came from.
+
+**Limits and open questions**:
+
+- **A soft Field moved out from under its Cage does nothing**, and nothing says so (the grouping rule does not count it as a bend). Under another shape it does nothing either: other shapes are the next stage.
+- **While a nudge that joins is dragged, the carried points' small squares can stand off the clay** (up to 1.6 mm in the reviewer's runs, 4.6 mm with an edge chosen) and come right when you let go: the squares go by weights measured afresh, the Field by what it measured at its first nudge. For the same reason the points tinted as carried between nudges are those a new Field would carry, which can differ by a point or two from those the joined one moves.
+- **A Field's ring in the view is a ball of its Radius about where it stands**, as every Field's is; a soft Field's reach is measured from what was chosen, and a turn's Field stands on the turn's line, which may be a little way off. The gradient on the clay is the true picture.
+- A Cage moved by itself, away from its Field, changes form (the Field stays where it is in the room), and the next nudge then leaves a new Field.
+- **While a Field is dragged with the gizmo the Cage is made afresh at each pose**, at the drag's lighter Detail, as when its points are dragged. Not measured on the Chromebook.
+- **A Field that moves farther than it reaches folds the cage over itself** near its edge; a point dragged there with soft off may not come exactly under the hand.
+- **After Undo or Redo the next nudge leaves a new Field** instead of joining (the Cage is made anew by Undo, so "nothing changed in between" cannot be told).
+- Under a Symmetry the mirrored half shows the Field's move mirrored, as it shows any move of the points; the gradient of a selected Field is on the Cage's own half only.
+- The gradient while choosing (B on) is measured from the handles as shown; with pick 4 the Field's own reach is measured from the cage's points, so the two can differ a little.
+- Not built: Surface and Object modes, other shapes.
+
+**What the session's reviewer found, all mended before the pull request** (one reviewer, reading the change and running 52 wrong versions and a dozen probes of its own):
+
+1. A value typed in a Position box with two points chosen left a Field holding the first point's move, and put the second point in the wrong place. Now a gesture leaves a Field only where all that is chosen whole made the one change and the carried points came along; else the points move (pick 6).
+2. Escape during a gizmo turn that had passed half a turn left a "Soft turn" of 360 degrees and an Undo step; with Moved points the Cage's own points were left 9 mm off, which was so in the first step too (live since 19:07). After Escape the page lays the points out once more and ends the gesture: the handles now do nothing with that.
+3. With Points on surface on, which is how the page starts, two turns in a row, or two scales, never joined: the gizmo stands on the surface, and the second turn was about a line a millimetre beside the first. The joining rule above is the mend. Walked in the page: three turns by the gizmo's ring, one "Soft turn 1" of 173 degrees.
+4. With Points on surface off and a Field under the Cage, the cage's lines and the edges' handles were drawn from the Cage's own points while the points' squares stood at the form. All are the form's now.
+5. A Cage moved together with its Field was now and then given a new grid for the same form (the last bits of a sum counted as another pose). Mended; 240 poses in the test make none.
+6. Collapse with a hidden Field above changed the order the Fields act in (pick 8's stop is the mend).
+7. A nudge and its opposite left an empty Field that the next nudge did not join. It joins now.
+8. A cancelled gesture on a Cage whose points no longer show kept its Field (not reachable in the page as far as the reviewer could find; mended all the same).
+9. A soft Field still counted as a bend for meshes drawn under its Cage and for the grouping rule. It counts as neither now (these two have no test of their own).
+10. The notes said more than the code in three places; corrected. The carried squares standing off the clay while a joined nudge is dragged, and the Field's ring, are in the limits above.
+
+Of the reviewer's 52 wrong versions 31 still passed the tests, 15 of them wrong in ways that matter; the tests now hold those. In all **69 wrong versions of this change** were run against the final tests (`scripts/cage-fields.test.mjs`, `scripts/cage-handles.test.mjs`), each failing as it should.
+
+**Not tried**: linked copies of a Cage that has Fields, Isolate, Slide and the merge of a loop under Fields (read only), and anything on the Chromebook.
+
+**Checked**: the whole check (`npm run ci:checks`) passed on the final code: 2,962 Node tests, none failing. A browser test (`scripts/browser/cage-stats.spec.mjs`) drags a point with the mouse: the Field appears, the next drag joins, Undo and Redo, the Field's Falloff, Collapse and its Undo, and Moved points leaving nothing. Walked on this computer's Radeon 8060S as well (hide and show, the Field moved by its Position, the gradient of a selected Field), with no browser errors.
+
+## 27 December: soft selection's gradient on the clay itself (live 21:12 UTC 27 December)
 
 Pull request #22, the next step of the plan in `docs/soft-selection.md` (your word of 27 December: "a beautiful gradient to see the effect"). With soft selection on, **the clay itself is tinted** about what you chose: yellow where it will move nearly whole, through orange to a dim red, fading into the clay's own colour where the reach ends. The form's own light and shade stay under it.
 

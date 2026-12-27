@@ -297,3 +297,77 @@ test('B switches a Cage\'s soft selection: nearby points are tinted and carried 
   await expect(status).toHaveText('Soft selection off · Only what is chosen moves');
   await expect(page.locator('#cage-soft-on')).not.toBeChecked();
 });
+
+// What a soft move leaves (src/cage-fields.ts; scripts/cage-fields.test.mjs and cage-handles.test.mjs hold the sums
+// and the flow): a Field under the Cage in the Scene list, which the next drag of the same choice joins; its row in
+// the Inspector, with Falloff and Collapse; and "Moved points" in the Soft row, which leaves nothing behind.
+test('a soft drag of a Cage\'s point leaves a Field under the Cage, the next drag joins it, Collapse writes it into the points, and each is one Undo step', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto('./'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
+  if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  await clickControl(page, '[data-add-cage="curl"]');
+  const rows = page.locator('#object-list button[data-object-id]'), names = () => rows.evaluateAll(list => list.map(row => row.textContent.trim().replace(/\s+/g, ' ')));
+  await expect(rows.filter({ hasText: 'Curled tentacle' })).toHaveCount(1);
+  await idle(page);
+  const points = page.locator('.cage-handles button[data-cage-point]:not([hidden])'), status = page.locator('#status'), count = page.locator('#object-count');
+  await expect.poll(() => points.count(), { timeout: 120_000, message: 'its points, once its form has come' }).toBeGreaterThan(3);
+  const read = () => points.evaluateAll(list => list.map(button => { const box = button.getBoundingClientRect(); return { id: button.dataset.cagePoint, x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) }; }));
+  let places = await read();
+  const rest = async () => { await expect.poll(async () => { const before = places; places = await read(); return JSON.stringify(before) === JSON.stringify(places); }, { timeout: 60_000, intervals: [500], message: 'the handles at rest' }).toBe(true); return places; };
+  await rest();
+  const clear = place => Math.min(...places.filter(other => other !== place).map(other => Math.hypot(other.x - place.x, other.y - place.y)));
+  const tip = places.reduce((a, b) => clear(a) >= clear(b) ? a : b);
+  await page.mouse.click(tip.x, tip.y); await idle(page);
+  await key(page, 'b');
+  await expect(page.locator('#cage-soft-leaves')).toHaveValue('field');
+  const chosen = page.locator(`.cage-handles button[data-cage-point="${tip.id}"]`);
+  const drag = async (dx, dy) => {
+    const at = await chosen.boundingBox(), from = [at.x + at.width / 2, at.y + at.height / 2];
+    await page.mouse.move(from[0], from[1]); await page.mouse.down();
+    await page.mouse.move(from[0] + dx, from[1] + dy, { steps: 5 });
+    await page.mouse.up(); await idle(page);
+  };
+  // A drag: the Field is there, under the Cage, and the footer counts it; the Cage's points are still the ones shown.
+  await drag(30, -20);
+  await expect(status).toHaveText(/^Soft move 1 · A Field under Curled tentacle holds this move: the points stay where they were/);
+  expect(await names()).toEqual(['Curled tentacle', 'Soft move 1']);
+  await expect(count).toHaveText('2 objects');
+  await expect(chosen).toHaveAttribute('aria-pressed', 'true');
+  // The next drag of the same choice joins it: still one Field.
+  await drag(15, 10);
+  await expect(status).toHaveText(/^Soft move 1 · This nudge joined it/);
+  expect(await names()).toEqual(['Curled tentacle', 'Soft move 1']);
+  const moved = await rest();
+  // Undo takes the nudge back and leaves the Field; Redo brings the nudge again.
+  await key(page, 'Control+z');
+  expect(await names()).toEqual(['Curled tentacle', 'Soft move 1']);
+  expect(JSON.stringify(await rest())).not.toBe(JSON.stringify(moved));
+  await key(page, 'Control+Shift+z');
+  expect(JSON.stringify(await rest())).toBe(JSON.stringify(moved));
+  // The Field's own row: selected, the Inspector has its Falloff and Collapse.
+  await rows.filter({ hasText: 'Soft move 1' }).click(); await idle(page);
+  await expect(page.locator('#field-soft')).toBeVisible();
+  await expect(page.locator('#field-soft-curve')).toHaveValue('smooth');
+  await page.selectOption('#field-soft-curve', 'sharp'); await idle(page);
+  await expect(page.locator('#field-soft-curve')).toHaveValue('sharp');
+  await key(page, 'Control+z');
+  await expect(page.locator('#field-soft-curve')).toHaveValue('smooth');
+  // Collapse: the Field is gone, the Cage is selected, and its points stand where they stood.
+  await page.locator('#field-soft-collapse').click(); await idle(page);
+  await expect(status).toHaveText(/^Collapse · Soft move 1 is written into Curled tentacle's own points/);
+  expect(await names()).toEqual(['Curled tentacle']);
+  await expect(count).toHaveText('1 object');
+  await expect.poll(() => points.count(), { timeout: 60_000 }).toBeGreaterThan(3);
+  expect(JSON.stringify(await rest())).toBe(JSON.stringify(moved));
+  await key(page, 'Control+z');
+  expect(await names()).toEqual(['Curled tentacle', 'Soft move 1']);
+  await key(page, 'Control+Shift+z');
+  expect(await names()).toEqual(['Curled tentacle']);
+  // Moved points: a drag leaves nothing behind.
+  await page.selectOption('#cage-soft-leaves', 'points'); await idle(page);
+  await expect(status).toHaveText(/moves the points themselves, and leaves nothing behind/);
+  await drag(20, -15);
+  expect(await names()).toEqual(['Curled tentacle']);
+  expect(JSON.stringify(await rest())).not.toBe(JSON.stringify(moved));
+});

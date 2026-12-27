@@ -1,6 +1,6 @@
 # Soft selection that leaves a Field (design note, 27 December)
 
-Approved by the owner on 27 December ("Sounds like a good plan. Let's see how this goes."); every pick is still theirs to change. **Built so far**: the first step of stage 1, the transform tool on a Cage ("Move points"), without the gradient on the clay itself; see "What is built" at the end.
+Approved by the owner on 27 December ("Sounds like a good plan. Let's see how this goes."); every pick is still theirs to change. **Built so far**: stage 1 on a Cage in Volume mode: the transform tool ("Moved points"), the gradient on the clay, and the Field left behind with nudges joining and Collapse; see "What is built" at the end.
 
 ## What was asked
 
@@ -127,4 +127,19 @@ Picks made while building, theirs to change:
 3. **A value typed into the Inspector's Position moves only what is chosen**, not the points carried along.
 4. **The settings are not saved with the project** (they are the tool's, not the form's).
 
-Not built yet: the gradient on the clay itself (today the points are tinted, not the surface); "Leave a Field" and Collapse; nudges joining; Surface and Object modes; other shapes.
+**The Field left behind** (pull request #23): with **Leaves: A Field** in the Soft row (the start; **Moved points** is the transform tool above), a move, a turn or a scale leaves a Field under the Cage and the Cage's own points stay.
+
+- **What a soft Field is**: an ordinary Field object whose data has a `soft` part: what was chosen as stretches in the Field's own frame (seven numbers each: two ends and a weight; at most 256) and the falloff. Its Radius is the reach, its Strength multiplies the weights, and its Translate, Rotate and Scale are the move. It stands under its Cage in the Scene list (`parentId`).
+- **It bends no clay**: the display, the mesher, the meshes' own bending and the grouping rule never see it (`scopedModifiers` and `bender` in `src/sdf-deformation.ts` and the scopes in `src/modifiers.ts` leave it out). Instead the Cage's form is its own record with each of its visible soft Fields' moves applied to its points, in the list's order (`cageForm` in `src/cage-fields.ts`), and that form is what the grid is made of (`src/cage-volumes.ts`), so the display, exports, bakes and Detail all have it. A pinned point stays; a hidden Field takes no part.
+- **The sums** are the soft drag's: a point's weight is the Strength times the greatest of (stretch weight × falloff of its distance from the stretch); it turns by its weight's share of the angles, scales by its share, and travels its share. `scripts/cage-fields.test.mjs` holds a Field made from a move, a turn, an even and a tilted scale against the drag itself, for all four falloffs.
+- **From a gesture to a Field** (`softFieldMade`): a move stands at the middle of what was chosen; a turn on the turn's line, its Y along it; a scale at the point that stays, its axes along the scale's. Anything else (a turn with a slide, a shear) leaves none and the points move. So does a gesture in which what is chosen whole did not all make the one change, or the carried points did not come along: a value typed in a Position box.
+- **While dragging** the Field is shown before it is kept (`previewCageField`), so the form on screen is the form that stays. Escape leaves nothing: the page lays the points out once more after it and ends the gesture, and the handles do nothing with that. At the let-go the page makes the Field's row inside the gesture's own Undo step.
+- **Joining** (`softFieldJoined`, and `kept` in `src/cage-handles.ts`): the next let-go goes into the last Field when it is the same kind (a turn about the same direction, a scale along the same axes), the same parts are chosen with the same weights, the reach and falloff are the same, and neither the Cage's own record nor that Field changed in between. A turn about a line beside the Field's own is, with it, one turn about a third line, and a scale about another point one scale about a third: the Field goes to stand there, its stretches kept where they are in the world (the gizmo stands on the surface, which shifts with every nudge, so this is the usual case), unless that is farther off than the Field reaches. A turn within half a degree of the Field's direction counts as along it (the gizmo's ring that faces the eye leans by a hair as the gizmo shifts).
+- **Collapse** (`cageCollapsed`): the Field and the soft Fields above it are written into the Cage's own points and removed; the form stays. It stops where one of them is hidden.
+- **A point dragged under Fields with soft off**, or with Moved points, goes where the hand puts it: its own place is solved backwards through the Fields (`cageBaseUnder`).
+- **A selected soft Field** shows its reach as the gradient on its Cage (`softFieldShown`), and a drag of it by the gizmo draws the Cage as a drag of its points does.
+- **In the project**: `rust/src/project.rs` reads and writes the `soft` part and refuses an unsound one.
+
+Picks made while building this, theirs to change: the nine listed in its STATUS entry (27 December), chief among them that with A Field the reach is measured between the cage's own points, not between the places the points show at, so that what was chosen moves whole.
+
+Not built yet: Surface and Object modes; other shapes (a soft Field under anything but a Cage does nothing).
