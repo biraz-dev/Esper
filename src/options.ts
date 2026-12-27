@@ -1,6 +1,7 @@
 import type { Mesh } from 'three';
 import './panels.css';
-import { DEFAULT_FIELD } from './field';
+import { DEFAULT_FIELD, type FieldData } from './field';
+import { SOFT_CURVES, SOFT_CURVE_NAMES } from './cage-soft';
 import { DEFAULT_SCATTER, scatterStatus } from './scatter';
 import type { VolumeMetrics } from './volume-types';
 import { sourceGeometry } from './modifiers';
@@ -51,6 +52,8 @@ type Options = {
   /** Points on surface (cage-handles.ts): a Cage's points shown on its surface (the default), or as its control cage.
    * A way of viewing, the same for every Cage: neither undone nor saved. */
   cagePointsOnSurface?: { get: () => boolean; set: (on: boolean) => void };
+  /** A soft Field (cage-fields.ts): its falloff set, and Collapse (its move written into the Cage's own points). */
+  softField?: { curve: (field: Mesh, curve: string) => void; collapse: (field: Mesh) => void };
   /** What is picked on a Cage: its points, or the edges or faces of its outside (cage-handles.ts; 1, 2 and 3). */
   cagePart?: { get: () => CagePart; set: (part: CagePart) => void };
   /** Whether points of the selection are chosen (a Cage's points, edges or faces, a Lattice's points, a curve's
@@ -118,6 +121,11 @@ export function createOptions(options: Options) {
       <div id="field-options" class="option-fields" hidden>
         <h3>Influence</h3>
         <small>W/E/R moves the region. Effect controls reshape the model.</small>
+        <div id="field-soft" class="field-soft" hidden>
+          <label title="How the move falls off from what was chosen to nothing at the reach (the Radius above).">Falloff <select id="field-soft-curve" aria-label="Soft Field falloff">${SOFT_CURVES.map(curve => `<option value="${curve}">${SOFT_CURVE_NAMES[curve]}</option>`).join('')}</select></label>
+          <button id="field-soft-collapse" type="button" title="Writes this Field's move into the Cage's own points and removes the Field, with any soft Field above it on the same Cage. The form stays as it shows.">Collapse</button>
+          <small>A soft Field: it holds a soft move of the Cage above it and moves that Cage's points. Radius is its reach, measured from what was chosen. Hide it to see the form without it; delete it to take the move back.</small>
+        </div>
       </div>
       <div id="volume-options" class="option-fields" hidden>
         <h3>Stored volume detail</h3>
@@ -221,6 +229,10 @@ export function createOptions(options: Options) {
   const curve = panel.querySelector<HTMLElement>('#curve-options')!;
   const field = panel.querySelector<HTMLElement>('#field-options')!;
   const lattice = panel.querySelector<HTMLElement>('#lattice-options')!;
+  const fieldSoft = panel.querySelector<HTMLElement>('#field-soft')!, fieldCurve = panel.querySelector<HTMLSelectElement>('#field-soft-curve')!;
+  const fieldCollapse = panel.querySelector<HTMLButtonElement>('#field-soft-collapse')!;
+  fieldCurve.onchange = () => { const object = single(); if (object?.userData.kind === 'field' && !options.isBusy()) options.softField?.curve(object, fieldCurve.value); sync(); };
+  fieldCollapse.onclick = () => { const object = single(); if (object?.userData.kind === 'field' && !options.isBusy()) options.softField?.collapse(object); };
   const latticeInputs = (['x', 'y', 'z'] as const).map(axis => panel.querySelector<HTMLInputElement>(`#lattice-${axis}`)!);
   const latticeSize = (object: Mesh) => (object.userData.lattice?.divisions ?? [3, 3, 3]) as number[];
   // A size as typed, kept to 1 to 6 points (0 counts as 1) rather than refused.
@@ -607,6 +619,9 @@ export function createOptions(options: Options) {
     radial.hidden = kind !== 'radial';
     curve.hidden = kind !== 'curve' && kind !== 'circle';
     field.hidden = kind !== 'field';
+    const softField = kind === 'field' ? (object!.userData.field as FieldData | undefined)?.soft : undefined;
+    setProperty(fieldSoft, 'hidden', !softField);
+    if (softField) { setValue(fieldCurve, softField.curve); setProperty(fieldCurve, 'disabled', options.isBusy()); setProperty(fieldCollapse, 'disabled', options.isBusy()); }
     lattice.hidden = kind !== 'lattice';
     if (kind === 'lattice') latticeInputs.forEach((input, axis) => {
       setProperty(input, 'disabled', options.isBusy());

@@ -18,7 +18,8 @@ export function bendTargets(modifier: Mesh, objects: Mesh[]): Mesh[] {
     && (parent === object || parentOf(object, objects) === parent));
 }
 
-const bender = (object: Mesh) => object.userData.kind === 'field' || object.userData.kind === 'lattice';
+// (A soft Field moves its Cage's points and bends nothing, so the grouping rule does not count it: cage-fields.ts.)
+const bender = (object: Mesh) => object.userData.kind === 'field' && !object.userData.field?.soft || object.userData.kind === 'lattice';
 const cuts = (object: Mesh) => ['subtract', 'intersect'].includes(object.userData.sdf?.operation);
 
 /** Why `object` would change more than itself in a group of its own, where it was not asked to go, in words for the
@@ -243,7 +244,9 @@ export function scopedModifiers(mesh: Mesh, objects: Mesh[]): Mesh[] {
   // The scene's lattices, Fields and curves, and what each lattice or Field
   // bends, worked out once per update pass (update-pass.ts).
   const candidates = passMemo('scoped-modifiers', objects, () => ({
-    deformers: objects.filter(object => object.userData.kind === 'lattice' || object.userData.kind === 'field'),
+    // (A soft Field bends no clay: it moves the points of the Cage it stands under, cage-fields.ts, and the Cage's
+    // form is made with that move in it. So it is none of a shape's deformers, in the display, a bake or an export.)
+    deformers: objects.filter(object => object.userData.kind === 'lattice' || object.userData.kind === 'field' && !object.userData.field?.soft),
     curves: objects.filter(isCurve),
   }));
   const stack: Mesh[] = [];

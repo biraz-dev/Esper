@@ -193,6 +193,8 @@ dialog .rename-fields { display: grid; gap: 12px; }
 .cage-tools #cage-slide-field { flex-basis: 100%; }
 .cage-tools #cage-slide { flex: 1; width: auto; min-width: 0; }
 .cage-soft { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex-basis: 100%; margin: 2px 0 6px; }
+.field-soft { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 2px 0 6px; }
+.field-soft small { flex-basis: 100%; }
 .cage-soft[hidden] { display: none; }
 .cage-soft label { display: flex; align-items: center; gap: 6px; flex: none; width: auto; }
 .cage-soft input[type="number"] { width: 5em; }

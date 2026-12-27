@@ -2,6 +2,7 @@ import type { BufferGeometry, Mesh } from 'three';
 import { cageKey, cageShown } from './cage-volumes';
 import { normalizeField } from './field';
 import { isCage } from './grid-shape';
+import { cageForm } from './cage-fields';
 import { scopedModifiers } from './sdf-deformation';
 import { sdfDistanceScale } from './sdf-distance';
 import { sdfShells } from './sdf-scope';
@@ -148,7 +149,7 @@ export function volumeDescriptor(mesh: Mesh, objects: Mesh[], walls?: number[]):
     // A Cage's source is the grid it shows, made by the cage helper, under that grid's key, with the surface the lab
     // exports as its triangles: the same arrays for every copy of it. (None yet: it takes no part.)
     const shown = cageShown(mesh);
-    source = { key: shown?.key ?? cageKey(mesh.userData.cage), positions: shown?.built.triangles ?? NO_TRIANGLES, grid: shown?.built.grid };
+    source = { key: shown?.key ?? cageKey(cageForm(mesh)), positions: shown?.built.triangles ?? NO_TRIANGLES, grid: shown?.built.grid };
   } else {
     const geometry = sourceGeometry(mesh), cached = sourceCache(geometry), key = sourceKey(geometry, settings);
     source = { key, positions: sourcePositions(cached, settings), grid: cachedGrid(cached, key) };

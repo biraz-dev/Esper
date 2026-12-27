@@ -117,6 +117,7 @@ import { createFiles } from './main-files';
 import { createCreate } from './main-create';
 import { createArrange } from './main-arrange';
 import { createMainTools } from './main-tools';
+import { setCageFieldScene } from './cage-fields';
 import { createCommands } from './main-commands';
 import { createSwatches, createLook } from './main-look';
 import { createStats } from './main-stats';
@@ -319,6 +320,10 @@ async function main() {
   }) : null;
   const ceramics = createCeramicLibrary({ onLater: () => matcapsLater?.(), paint: painter?.paint });
   const objects: ModelMesh[] = [];
+  // (A Cage's form is made from its record with the moves of the soft Fields under it, which are found among
+  // these: cage-fields.ts. Said here, beside the list, and not where the Cage's helper is set up: tests cut that
+  // stretch out and run it in a scope of their own.)
+  setCageFieldScene(() => objects);
   const geometryResources = createGeometryResources();
   const report = (message: string) => { document.querySelector('#status')!.textContent = message; };
   // Last line of defense: an error nothing else caught is shown, not silent.

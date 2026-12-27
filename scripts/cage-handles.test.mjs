@@ -53,19 +53,22 @@ const generated = name => readFileSync(new URL(`../src/generated/${name}`, impor
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { createCageHandles, cageOuterEdges } = await load('cage-handles');
-const { cageOuterFaces } = await load('cage-parts');
+const { cagePartPoints, cageOuterFaces } = await load('cage-parts');
 const { cagePointWorld } = await load('cage-edit');
 const { cageForm } = await load('cage-forms');
 const { cageSlid } = await load('cage-tools');
 const { newCageMesh } = await load('cage-record');
 const { isCage } = await load('grid-shape');
-const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageBuilt, cageDragging } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageBuilt, cageDragging, cageGridKey } = await load('cage-volumes');
+const { cageDetailOf } = await load('cage-record');
 const { createHistory } = await load('history');
 const { captureSceneObjects, restoreSceneObject, sceneHistoryKey } = await load('scene-state');
 const { createSelectionModes } = await load('selection-modes');
 const { mergeWeightedSelection } = await load('selection-math');
 const { captureTransform } = await load('group-transform');
 const { applyWeightedTransform } = await load('transform-math');
+const { cageForm: formOf, cageFieldsOf, setCageFieldScene, softFieldShown, SOFT_FIELD_NAMES } = await load('cage-fields');
+const { patchField } = await load('field');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 const material = new THREE.MeshMatcapMaterial();
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -102,17 +105,19 @@ let live = null;
 // (Whether an edit is open on the page, a slider held: main-tools.ts hands the handles its history's `editing`.)
 let editingNow = false;
 /** A page with one Cage selected, its grid come, and its points out. `history`: Undo over the scene, as main.ts's. */
-async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve().then(() => builder.edit(record, wanted)), slide = undefined) {
+async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve().then(() => builder.edit(record, wanted)), slide = undefined, fields = false) {
   clearCageGrids();
   const scene = { objects: [newCageMesh(typeof form === 'string' ? cageForm(form) : form, material, 'white')] }, log = { starts: 0, changes: 0, ends: 0, moved: 0, chosen: 0, said: [], asked: [], slides: [], steps: 0, shown: undefined };
   const cage = () => scene.objects[0], mine = live = {};
+  // (The Fields that stand under a Cage are found in the page's objects: cage-fields.ts.)
+  setCageFieldScene(() => scene.objects);
   setCageGridMaker({ build: (model, pixel) => builder.build(model, pixel) }, () => cageShown(cage()));
   assert.deepEqual(await cagesSettled(scene.objects), []);
   const viewport = new Element('div'), canvas = new Element('canvas'); viewport.append(canvas);
   const capture = () => ({ objects: captureSceneObjects(scene.objects), defaults: { activeShading: 'white', defaultWireframe: false, spawnScale: 1 } });
   const history = createHistory(capture, state => { scene.objects = state.objects.map(row => restoreSceneObject(row, material)); }, sceneHistoryKey);
   // (As main.ts hands them over: its beginTransform and endTransform, with the scene asked again on each change.)
-  const editor = createCageHandles({ canvas, getCamera: () => camera, getSelected: () => cage(),
+  const editor = createCageHandles({ canvas, getCamera: () => camera, getSelected: () => log.noCage ? null : cage(),
     onStart: () => { log.starts++; editor.beginTransform(); history.begin(); },
     onChange: () => { log.changes++; cageShown(cage()); },
     onEnd: () => { log.ends++; editor.endTransform(); history.commit(); },
@@ -122,7 +127,20 @@ async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve
     // (`slide`: the rails a Slide asks the helper for, on pages that have the slider.)
     tools: { edit: (record, wanted) => { log.asked.push(wanted); return edit(structuredClone(record), wanted); },
       ...(slide ? { slide: (record, edges) => { log.slides.push(edges); return slide(structuredClone(record), edges); } } : {}),
-      step: change => { log.steps++; history.begin(); change(); history.commit(); }, say: words => log.said.push(words), show: state => { log.shown = state; }, showSoft: state => { log.soft = state; log.softTold = (log.softTold ?? 0) + 1; }, tinted: () => { log.tinted = (log.tinted ?? 0) + 1; }, editing: () => editingNow } });
+      step: change => { log.steps++; history.begin(); change(); history.commit(); }, say: words => log.said.push(words), show: state => { log.shown = state; }, showSoft: state => { log.soft = state; log.softTold = (log.softTold ?? 0) + 1; }, tinted: () => { log.tinted = (log.tinted ?? 0) + 1; }, editing: () => editingNow, fieldTint: () => log.fieldTint ?? null,
+      // (A soft move kept as a Field, as main-tools.ts makes one: under the Cage, named for its kind and numbered.)
+      ...(fields ? { fields: {
+        leave: (owner, made) => {
+          const field = new THREE.Mesh();
+          made.matrix.decompose(field.position, field.quaternion, field.scale); field.updateMatrixWorld(true);
+          const name = SOFT_FIELD_NAMES[made.kind];
+          field.name = `${name} ${scene.objects.filter(object => object.name.startsWith(name)).length + 1}`;
+          field.userData = { kind: 'field', shading: 'white', parentId: owner.uuid, field: made.data, fieldTargets: null };
+          scene.objects.push(field);
+          return field;
+        },
+        join: (field, data, matrix) => { field.userData.field = data; matrix.decompose(field.position, field.quaternion, field.scale); field.updateMatrixWorld(true); log.joined = (log.joined ?? 0) + 1; },
+      } } : {}) } });
   editor.update();
   const dot = id => buttons(viewport).find(button => button.dataset.cagePoint === String(id));
   const shown = () => buttons(viewport).filter(button => !button.hidden).map(button => Number(button.dataset.cagePoint));
@@ -1068,7 +1086,7 @@ test('B switches soft selection: the points within the reach of what is chosen a
   const { cage, editor, dot, shown, log, history } = await cagePage('curl');
   const record = cage().userData.cage, id = shown()[0];
   editor.select([id]);
-  assert.deepEqual([editor.soft, editor.targets.length], [{ on: false, reach: 0, curve: 'smooth', carried: 0 }, 1]);
+  assert.deepEqual([editor.soft, editor.targets.length], [{ on: false, reach: 0, curve: 'smooth', field: true, carried: 0 }, 1]);
   // B, though a command has the key elsewhere (the Mood Board's): while a Cage's points show it is theirs.
   keyTaken = true;
   assert.equal(taken(tapB()), true);
@@ -1443,4 +1461,398 @@ test('the display is told what to tint: the chosen points\' places as stretches,
     softTintShown('off');
     assert.equal(viewport.children.find(child => child !== canvas).dataset.softTint, 'off');
   } finally { softTint.tint = null; softTint.shown = 'off'; visible = true; }
+});
+
+// A soft move kept as a Field (src/cage-fields.ts; the sums alone are in scripts/cage-fields.test.mjs).
+test('a soft move leaves a Field under the Cage that holds it: the Cage\'s own points stay, the next nudge of the same kind joins it, another kind leaves its own, and each is one Undo step', async () => {
+  const { scene, cage, editor, history, shown, log } = await cagePage('curl', undefined, undefined, true);
+  // (Points on surface off: the weights are then measured between the same places whether the points move or a
+  // Field is left, so the two forms can be held against each other.)
+  editor.setOnSurface(false); editor.update();
+  const record = cage().userData.cage, id = shown()[0];
+  editor.select([id]);
+  editor.setSoft({ on: true, reach: 30 });
+  assert.equal(log.soft.field, true, 'a Field, to begin with');
+  const world = (model, i) => cagePointWorld(cage(), model, i);
+  const apart = (one, other) => Math.max(...one.verts.map((_, i) => world(one, i).distanceTo(world(other, i))));
+  // A gesture as the gizmo makes one, as a step of the history (main.ts beginTransform and endTransform).
+  const gesture = (delta, during = () => {}) => {
+    editor.update();
+    history.begin(); editor.beginTransform();
+    for (const target of editor.targets) applyWeightedTransform(captureTransform(target), delta);
+    editor.applyTransforms(); during();
+    editor.endTransform(); history.commit();
+    editor.update();
+  };
+  const pivot = () => editor.targets[0].position.clone();
+  const about = (at, matrix) => new THREE.Matrix4().makeTranslation(at.x, at.y, at.z).multiply(matrix).multiply(new THREE.Matrix4().makeTranslation(-at.x, -at.y, -at.z));
+  const lift = new THREE.Matrix4().makeTranslation(0, 12, 0);
+
+  // What the same move does to the points themselves (Leaves: Moved points), to hold the Field's form against.
+  editor.setSoft({ field: false });
+  assert.match(log.said.at(-1), /moves the points themselves/);
+  gesture(lift);
+  const moved = cage().userData.cage;
+  assert.ok(moved !== record && apart(moved, record) > 11.9 && scene.objects.length === 1, 'the points moved, nothing left behind');
+  history.undo(); editor.update();
+  assert.ok(apart(cage().userData.cage, record) < 1e-12);
+  const own = cage().userData.cage;
+  editor.select([id]); editor.setSoft({ field: true });
+  assert.match(log.said.at(-1), /leaves a Field/);
+
+  // The same move, kept as a Field. While it is dragged the form already shows it, and nothing is in the scene yet.
+  const carried = editor.targets.length - 1;
+  assert.ok(carried > 2);
+  gesture(lift, () => {
+    assert.equal(cage().userData.cage, own, 'the Cage\'s own record, through the drag');
+    assert.ok(apart(formOf(cage()), moved) < 1e-6, `the form shows the move as it is dragged: ${apart(formOf(cage()), moved)}`);
+    assert.equal(scene.objects.length, 1);
+  });
+  assert.equal(cage().userData.cage, own, 'and after it');
+  assert.equal(scene.objects.length, 2);
+  const field = scene.objects[1];
+  assert.deepEqual([field.name, field.userData.kind, field.userData.parentId, field.userData.fieldTargets], ['Soft move 1', 'field', cage().uuid, null]);
+  assert.deepEqual([field.userData.field.radius, field.userData.field.soft.curve, field.userData.field.soft.core.length], [30, 'smooth', 7]);
+  assert.ok(apart(formOf(cage()), moved) < 1e-6, 'the form is the moved one');
+  assert.match(log.said.at(-1), /^Soft move 1 · A Field under .* holds this move/);
+  // The handles stand where the form has the points, the chosen one still chosen, the carried measured afresh.
+  assert.equal(editor.targets[0].userData.cagePoint, id);
+  assert.ok(editor.targets[0].position.distanceTo(world(formOf(cage()), id)) < 1e-9 || editor.onSurface);
+  // The grid asked for is the form's: what is drawn, exported and baked has the move in it.
+  await cagesSettled(scene.objects);
+  assert.equal(cageShown(cage()).key, cageGridKey(formOf(cage()), cageDetailOf(cage())), 'the grid shown is the form\'s');
+  assert.notEqual(cageShown(cage()).key, cageGridKey(own, cageDetailOf(cage())), 'not the Cage\'s own record\'s');
+
+  // One more move: it joins the Field. No new object, the two moves added.
+  gesture(new THREE.Matrix4().makeTranslation(5, 0, -3));
+  assert.equal(scene.objects.length, 2); assert.equal(log.joined, 1);
+  assert.deepEqual(scene.objects[1].userData.field.translation.map(value => +value.toFixed(9)), [5, 12, -3]);
+  assert.match(log.said.at(-1), /^Soft move 1 · This nudge joined it/);
+  assert.ok(world(formOf(cage()), id).distanceTo(world(own, id).add(new THREE.Vector3(5, 12, -3))) < 1e-6);
+
+  // A turn: another kind, so a Field of its own after the first.
+  gesture(about(pivot(), new THREE.Matrix4().makeRotationY(.6)));
+  assert.deepEqual(scene.objects.map(object => object.name).slice(1), ['Soft move 1', 'Soft turn 1']); assert.equal(log.joined, 1);
+  assert.ok(Math.abs(Math.abs(scene.objects[2].userData.field.rotation[1]) - .6 * 180 / Math.PI) < 1e-6);
+  // And one more turn about the same point joins that one.
+  gesture(about(pivot(), new THREE.Matrix4().makeRotationY(.3)));
+  assert.equal(scene.objects.length, 3); assert.equal(log.joined, 2);
+  assert.ok(Math.abs(Math.abs(scene.objects[2].userData.field.rotation[1]) - .9 * 180 / Math.PI) < 1e-6, `${scene.objects[2].userData.field.rotation}`);
+  // A move after the turn does not go back into the first Field: a new one.
+  gesture(lift);
+  assert.deepEqual(scene.objects.map(object => object.name).slice(1), ['Soft move 1', 'Soft turn 1', 'Soft move 2']);
+
+  // Each nudge was one Undo step: five back, and the Cage is as it began, with no Field.
+  const counts = [];
+  for (let i = 0; i < 5; i++) { history.undo(); editor.update(); counts.push(scene.objects.length); }
+  assert.deepEqual(counts, [3, 3, 2, 2, 1]);
+  assert.ok(apart(formOf(cage()), record) < 1e-12);
+  history.redo(); editor.update();
+  assert.equal(scene.objects.length, 2); assert.ok(apart(formOf(cage()), moved) < 1e-6, 'Redo brings the Field back');
+});
+
+test('a soft move let go of with Escape leaves no Field; a new reach or another choice does not join the last Field; a point moved under a Field goes where the hand put it', async () => {
+  const { scene, cage, editor, history, shown, log } = await cagePage('curl', undefined, undefined, true);
+  const record = cage().userData.cage, [id, other] = shown();
+  const world = (model, i) => cagePointWorld(cage(), model, i);
+  const gesture = (delta, end = 'end') => {
+    editor.update();
+    history.begin(); editor.beginTransform();
+    for (const target of editor.targets) applyWeightedTransform(captureTransform(target), delta);
+    editor.applyTransforms();
+    // (Escape as the page does it, tools.ts cancelPointGesture: cancelled, laid out once more, and ended.)
+    if (end === 'cancel') { editor.cancelTransform(); editor.applyTransforms(); editor.endTransform(); } else { editor.endTransform(); }
+    history.commit();
+    editor.update();
+  };
+  const lift = new THREE.Matrix4().makeTranslation(0, 12, 0);
+  editor.select([id]); editor.setSoft({ on: true, reach: 30 });
+  // Escape in the middle: the preview is gone with it.
+  gesture(lift, 'cancel');
+  assert.equal(scene.objects.length, 1); assert.equal(formOf(cage()), record); assert.equal(cage().userData.cage, record);
+
+  gesture(lift);
+  assert.equal(scene.objects.length, 2);
+  // (Points on surface is on here: the handles stand on the surface, the Field measures from the points' own
+  // places, so the chosen point moves whole.)
+  assert.equal(editor.onSurface, true);
+  assert.ok(world(formOf(cage()), id).distanceTo(world(record, id).add(new THREE.Vector3(0, 12, 0))) < 1e-6, 'the chosen point moves whole');
+  // Another reach: the next move leaves a Field of its own.
+  editor.setSoft({ reach: 20 });
+  gesture(lift);
+  assert.equal(scene.objects.length, 3); assert.equal(log.joined, undefined);
+  assert.deepEqual(scene.objects.slice(1).map(field => field.userData.field.radius), [30, 20]);
+  // The same again joins; then another point chosen does not.
+  gesture(lift);
+  assert.equal(scene.objects.length, 3); assert.equal(log.joined, 1);
+  editor.select([other]); gesture(lift);
+  assert.equal(scene.objects.length, 4); assert.equal(log.joined, 1);
+  // A Field changed by hand since (its data another object) is not joined either.
+  scene.objects[3].userData.field = patchField(scene.objects[3].userData.field, { ty: 6 });
+  gesture(lift);
+  assert.equal(scene.objects.length, 5);
+
+  // Soft selection off, a point moved under those Fields: it shows where the hand put it, and no Field is left.
+  editor.setSoft({ on: false }); editor.select([id]); editor.update();
+  const before = cage().userData.cage, was = editor.targets[0].position.clone(), fields = scene.objects.length;
+  const shownBefore = world(formOf(cage()), id);
+  gesture(new THREE.Matrix4().makeTranslation(3, -2, 4));
+  assert.equal(scene.objects.length, fields);
+  assert.notEqual(cage().userData.cage, before, 'the Cage\'s own record took the move');
+  assert.ok(world(formOf(cage()), id).distanceTo(shownBefore.clone().add(new THREE.Vector3(3, -2, 4))) < 1e-6, 'the point shows where it was put');
+  assert.ok(editor.targets[0].position.distanceTo(was.clone().add(new THREE.Vector3(3, -2, 4))) < 1e-6 || editor.onSurface);
+  // Only that point's own place changed in the record.
+  assert.deepEqual(cage().userData.cage.verts.flatMap((at, i) => at !== before.verts[i] ? [i] : []), [id]);
+
+  // A hidden Field takes no part: the form is as without it, and the handles go there.
+  const all = formOf(cage());
+  for (const field of cageFieldsOf(cage())) field.userData.hidden = true;
+  editor.update();
+  assert.equal(formOf(cage()), cage().userData.cage);
+  assert.ok(world(all, id).distanceTo(world(formOf(cage()), id)) > 5);
+});
+
+test('a soft Field that is selected shows its reach on its Cage, where it has moved what was chosen; dragged by the gizmo, its Cage is drawn as a drag draws it', async () => {
+  const page = await cagePage('curl', undefined, undefined, true), { scene, cage, editor, history, shown, log } = page;
+  const id = shown()[0];
+  editor.setOnSurface(false); editor.update();
+  editor.select([id]); editor.setSoft({ on: true, reach: 30 });
+  const at = cagePointWorld(cage(), cage().userData.cage, id);
+  history.begin(); editor.beginTransform();
+  for (const target of editor.targets) applyWeightedTransform(captureTransform(target), new THREE.Matrix4().makeTranslation(0, 12, 0));
+  editor.applyTransforms(); editor.endTransform(); history.commit(); editor.update();
+  const field = scene.objects[1], told = softFieldShown(field);
+  // Its stretches in the world, moved as the Field moves what was chosen: the point's place after the lift.
+  assert.deepEqual([told.stretches.length, told.reach, told.curve], [1, 30, 'smooth']);
+  assert.ok(new THREE.Vector3(...told.stretches[0].a).distanceTo(at.clone().add(new THREE.Vector3(0, 12, 0))) < 1e-9);
+  assert.equal(told.stretches[0].weight, 1);
+  // Half the strength: half the weight shown. A Field scaled to twice its size reaches twice as far.
+  field.userData.field = patchField(field.userData.field, { strength: .5 });
+  assert.equal(softFieldShown(field).stretches[0].weight, .5);
+  field.scale.setScalar(2); field.updateMatrixWorld(true);
+  assert.equal(softFieldShown(field).reach, 60);
+  field.scale.setScalar(1); field.updateMatrixWorld(true);
+  assert.equal(softFieldShown({ userData: { kind: 'field', field: patchField({}, {}) }, updateWorldMatrix() {}, matrixWorld: new THREE.Matrix4() }), null, 'a plain Field shows none');
+
+  // The Field selected in place of the Cage (the page's getSelected then gives the handles no Cage): the display
+  // is told the Field's tint, as the page hands it over, and nothing once it is let go of.
+  const { softTint } = await load('soft-tint');
+  const whole = softFieldShown(field), tint = { object: cage(), stretches: new Float32Array([...whole.stretches[0].a, ...whole.stretches[0].b, whole.stretches[0].weight]), reach: whole.reach, curve: 0 };
+  editor.setSoft({ on: false }); editor.update();
+  assert.equal(softTint.tint, null);
+  log.fieldTint = tint; editor.update();
+  assert.equal(softTint.tint, tint, 'the selected Field\'s');
+  // The gizmo takes the Field: its Cage is drawn as a drag draws it until the Field is let go, or the gesture is.
+  log.noCage = true; editor.update();
+  assert.equal(softTint.tint, tint, 'with no Cage selected, still the Field\'s');
+  assert.equal(cageDragging(cage()), false);
+  editor.beginTransform(); assert.equal(cageDragging(cage()), true, 'dragged');
+  editor.endTransform(); assert.equal(cageDragging(cage()), false, 'let go');
+  editor.beginTransform(); editor.cancelTransform(); assert.equal(cageDragging(cage()), false, 'cancelled');
+  // With nothing of the kind selected, a gesture elsewhere starts no drag of any Cage.
+  log.fieldTint = null; editor.update();
+  assert.equal(softTint.tint, null, 'let go of: nothing');
+  editor.beginTransform(); assert.equal(cageDragging(cage()), false); editor.endTransform();
+  log.noCage = false;
+});
+
+test('a gesture that moves nothing leaves no Field and joins none: the last Field is as it was, and nothing is said', async () => {
+  const { scene, cage, editor, history, shown, log } = await cagePage('curl', undefined, undefined, true);
+  const id = shown()[0];
+  editor.select([id]); editor.setSoft({ on: true, reach: 30 });
+  const gesture = delta => {
+    editor.update();
+    history.begin(); editor.beginTransform();
+    for (const target of editor.targets) applyWeightedTransform(captureTransform(target), delta);
+    editor.applyTransforms();
+    editor.endTransform(); history.commit();
+    editor.update();
+  };
+  // Nothing moved, with no Field yet: none is made.
+  const said = log.said.length;
+  gesture(new THREE.Matrix4());
+  assert.deepEqual([scene.objects.length, log.said.length], [1, said]);
+  gesture(new THREE.Matrix4().makeTranslation(0, 12, 0));
+  assert.equal(scene.objects.length, 2);
+  const field = scene.objects[1], data = field.userData.field, form = formOf(cage()), words = log.said.length;
+  // Nothing moved, with a Field to join: it keeps its very data, the form is the same object, no word of a join.
+  gesture(new THREE.Matrix4());
+  assert.equal(field.userData.field, data, 'the Field as it was');
+  assert.equal(formOf(cage()), form);
+  assert.deepEqual([scene.objects.length, log.said.length], [2, words]);
+  // And the next real nudge still joins it.
+  gesture(new THREE.Matrix4().makeTranslation(3, 0, 0));
+  assert.equal(scene.objects.length, 2);
+  assert.deepEqual(field.userData.field.translation.map(value => Math.round(value * 1e6) / 1e6), [3, 12, 0]);
+  assert.match(log.said.at(-1), /This nudge joined it/);
+});
+
+test('what the session\'s review found in the Field left behind: Escape after a long turn, a value typed, turns that join on the surface, what must hold for a join, and the cage drawn from the form', async () => {
+  const page = await cagePage('curl', undefined, undefined, true), { scene, cage, editor, history, shown, log, viewport } = page;
+  const record = cage().userData.cage, [id, other] = shown();
+  const world = (model, i) => cagePointWorld(cage(), model, i);
+  const apart = (one, another) => Math.max(...one.verts.map((_, i) => world(one, i).distanceTo(world(another, i))));
+  const about = (at, matrix) => new THREE.Matrix4().makeTranslation(at.x, at.y, at.z).multiply(matrix).multiply(new THREE.Matrix4().makeTranslation(-at.x, -at.y, -at.z));
+  const names = () => scene.objects.slice(1).map(object => object.name);
+  const begun = () => { editor.update(); history.begin(); editor.beginTransform(); return editor.targets.map(target => captureTransform(target)); };
+  const ended = () => { editor.endTransform(); history.commit(); editor.update(); };
+  const gesture = delta => { const starts = begun(); for (const start of starts) applyWeightedTransform(start, delta); editor.applyTransforms(); ended(); };
+  const clear = () => { while (scene.objects.length > 1) scene.objects.pop(); cage().userData.cage = record; editor.update(); };
+  const lift = new THREE.Matrix4().makeTranslation(0, 12, 0);
+
+  // Escape after a turn past half a turn, in the page's order (the targets put back, cancelled, laid out once more,
+  // ended): no Field, the Cage's own points as they were. (A turn's memory read the unturned points as a whole turn:
+  // a "Soft turn" of 360 degrees was left, and with Moved points the record was 9 mm off.)
+  for (const field of [true, false]) {
+    editor.select([id, other]); editor.setSoft({ on: true, reach: 30, field });
+    const starts = begun(), pivot = editor.targets[0].position.clone().add(editor.targets[1].position).multiplyScalar(.5);
+    for (let degrees = 20; degrees <= 200; degrees += 20) {
+      for (const start of starts) applyWeightedTransform(start, about(pivot, new THREE.Matrix4().makeRotationY(degrees * Math.PI / 180)));
+      editor.applyTransforms();
+    }
+    assert.ok(apart(formOf(cage()), record) > 1, 'turned');
+    editor.cancelTransform();
+    assert.equal(formOf(cage()), record, 'at Escape itself the form is the Cage\'s own again');
+    editor.applyTransforms(); ended();
+    assert.deepEqual([names(), cage().userData.cage === record, formOf(cage()) === record], [[], true, true], `Leaves ${field ? 'A Field' : 'Moved points'}: nothing is left of it`);
+  }
+  // Dragged out and back to where it began, in one gesture: the Field of the steps before is not kept.
+  editor.select([id]); editor.setSoft({ on: true, reach: 30, field: true });
+  let there = begun();
+  for (const delta of [lift, new THREE.Matrix4()]) { for (const start of there) applyWeightedTransform(start, delta); editor.applyTransforms(); }
+  ended();
+  assert.deepEqual([names(), formOf(cage()) === record], [[], true], 'out and back: nothing');
+  // What is chosen whole each going its own way, the carried points along with the first: no one move, no Field.
+  editor.select([id, other]);
+  there = begun();
+  there.forEach((start, i) => applyWeightedTransform(start, i === 1 ? new THREE.Matrix4().makeTranslation(0, 5, 0) : lift));
+  editor.applyTransforms(); ended();
+  assert.deepEqual(names(), [], 'two chosen points moved by different amounts');
+  assert.ok(Math.abs(world(formOf(cage()), id).y - world(record, id).y - 12) < 1e-6 && Math.abs(world(formOf(cage()), other).y - world(record, other).y - 5) < 1e-6, 'each where it was put');
+  clear();
+  editor.setSoft({ field: true });
+
+  // A value typed in a Position box sets each chosen point to it (channel-math.ts), and moves no carried point:
+  // that is no one move, so no Field is left and the points themselves go where they were typed.
+  editor.setOnSurface(false); editor.update();
+  editor.select([id, other]);
+  let starts = begun();
+  const gap = world(record, id).sub(world(record, other)).toArray().map(Math.abs), axis = gap.indexOf(Math.max(...gap));
+  const typed = [world(record, id).setComponent(axis, 40), world(record, other).setComponent(axis, 40)];
+  assert.ok(gap[axis] > .5, 'the two stand apart along the axis typed at');
+  editor.targets.filter(target => target.userData.selectionSoft !== true).forEach((target, i) => { target.position.copy(typed[i]); });
+  editor.applyTransforms(); ended();
+  assert.deepEqual(names(), [], 'two points typed to one height: no Field');
+  assert.ok(world(formOf(cage()), id).distanceTo(typed[0]) < 1e-6 && world(formOf(cage()), other).distanceTo(typed[1]) < 1e-6, 'both where they were typed');
+  clear();
+  editor.select([id]);
+  assert.ok(editor.targets.length > 2, 'points are carried');
+  starts = begun();
+  editor.targets[0].position.y += 9; editor.applyTransforms(); ended();
+  assert.deepEqual(names(), [], 'one point typed: the carried points did not come, so no Field');
+  assert.equal(formOf(cage()).verts.filter((at, i) => at !== record.verts[i]).length, 1, 'and it alone moved');
+  clear();
+
+  // The same change in a Field and in Moved points, about a pivot off to one side: a turn and a scale, with two
+  // points chosen and with an edge. What is chosen goes whole, and the forms agree.
+  const aside = new THREE.Vector3(14, -6, 9);
+  for (const part of ['point', 'edge']) {
+    for (const [name, change] of [['turn', new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(.3, 1, -.2).normalize(), .8)], ['scale', new THREE.Matrix4().makeScale(1.6, 1.6, 1.6)]]) {
+      const forms = {};
+      for (const field of [false, true]) {
+        clear(); editor.setPart(part); editor.update();
+        editor.select(part === 'point' ? [id, other] : [0]); editor.setSoft({ on: true, reach: 30, field });
+        const chosen = editor.targets.filter(target => target.userData.selectionSoft !== true);
+        assert.ok(chosen.length >= 1 && editor.targets.length > chosen.length, `${part}: chosen and carried`);
+        const delta = about(chosen[0].position.clone().add(aside), change);
+        gesture(delta);
+        forms[field] = formOf(cage());
+        assert.deepEqual(names(), field ? [`Soft ${name} 1`] : [], `${part}, ${name}`);
+      }
+      assert.ok(apart(forms.false, record) > 1);
+      assert.ok(apart(forms.true, forms.false) < 1e-6, `${part}, ${name}: the Field's form is ${apart(forms.true, forms.false)} mm from the moved points'`);
+    }
+  }
+  clear(); editor.setPart('point'); editor.update();
+
+  // A second Field under a first (the reach changed, so it does not join) against Moved points under the first:
+  // both measure from where the form has the points, not from the Cage's own record.
+  const under = {};
+  for (const field of [false, true]) {
+    clear(); editor.select([id]); editor.setSoft({ on: true, reach: 30, field: true });
+    gesture(new THREE.Matrix4().makeTranslation(20, 0, 8));
+    editor.setSoft({ reach: 22, field });
+    gesture(lift);
+    under[field] = formOf(cage());
+    assert.deepEqual(names(), field ? ['Soft move 1', 'Soft move 2'] : ['Soft move 1']);
+  }
+  assert.ok(apart(under.true, under.false) < 1e-5, `under a Field: ${apart(under.true, under.false)} mm apart`);
+
+  // Paint's weights on what is chosen are the stretches' weights, and the move is read from a point chosen whole.
+  clear(); editor.select([id, other], [.5, 1]); editor.setSoft({ on: true, reach: 30, field: true });
+  gesture(lift);
+  assert.deepEqual(names(), ['Soft move 1']);
+  const painted = scene.objects[1].userData.field;
+  assert.deepEqual([painted.soft.core[6], painted.soft.core[13], painted.translation.map(value => +value.toFixed(9))], [.5, 1, [0, 12, 0]]);
+
+  // With Points on surface on, the handles and the gizmo stand on the surface, which shifts with every nudge: the
+  // second turn is about a line a little beside the first, and still joins (the Field goes to stand where the two
+  // are one turn). The carried weights are measured between the cage's own points.
+  clear(); editor.setOnSurface(true); editor.update();
+  editor.select([id]); editor.setSoft({ on: true, reach: 30, field: true });
+  for (const point of editor.targets.slice(1)) {
+    const expected = softWeight(world(record, point.userData.cagePoint).distanceTo(world(record, id)), 30, 'smooth');
+    assert.ok(Math.abs(point.userData.selectionWeight - expected) < 1e-9, 'a carried weight, between the points\' own places');
+  }
+  assert.ok(editor.targets[0].position.distanceTo(world(record, id)) > .5, 'the handle stands on the surface, off the point');
+  // (This page's stand-in surface does not shift as a real one does, by a millimetre or so in the review's runs:
+  // the later turns are set that far aside by hand.)
+  const turnAt = (aside = new THREE.Vector3()) => about(editor.targets[0].position.clone().add(aside), new THREE.Matrix4().makeRotationY(.4));
+  gesture(turnAt());
+  const stood = scene.objects[1].position.clone(), before = world(formOf(cage()), id);
+  const second = turnAt(new THREE.Vector3(1.5, 0, .8));
+  gesture(second);
+  assert.ok(world(formOf(cage()), id).distanceTo(before.applyMatrix4(second)) < 1e-6, 'the chosen point went where the second turn took it');
+  gesture(turnAt(new THREE.Vector3(-.9, 0, 1.1)));
+  assert.deepEqual(names(), ['Soft turn 1'], 'three turns on the surface: one Field');
+  assert.ok(Math.abs(Math.abs(scene.objects[1].userData.field.rotation[1]) - 1.2 * 180 / Math.PI) < 1e-6);
+  assert.ok(scene.objects[1].position.distanceTo(stood) > 1e-3, 'which went to stand where the turns are one');
+  const scaleAt = (aside = new THREE.Vector3()) => about(editor.targets[0].position.clone().add(aside), new THREE.Matrix4().makeScale(1.3, 1.3, 1.3));
+  gesture(scaleAt()); gesture(scaleAt(new THREE.Vector3(1.2, -.7, .5)));
+  assert.deepEqual(names(), ['Soft turn 1', 'Soft scale 1'], 'and two scales: one more');
+
+  // What must hold for a join, each alone: the falloff, the Field where it stood, the Cage's own points, and the
+  // Field being the last under the Cage. (The reach, the choice and the Field's data are held in the test above.)
+  const fresh = () => { clear(); editor.setOnSurface(false); editor.update(); editor.select([id]); editor.setSoft({ on: true, reach: 30, curve: 'smooth', field: true }); gesture(lift); assert.deepEqual(names(), ['Soft move 1']); };
+  fresh(); gesture(lift); assert.deepEqual(names(), ['Soft move 1'], 'nothing changed: it joins');
+  // (A nudge and its opposite leave the Field holding nothing; the next still joins it, by what it was made as.)
+  fresh(); gesture(lift.clone().invert());
+  assert.deepEqual([names(), scene.objects[1].userData.field.translation.map(value => +value.toFixed(9))], [['Soft move 1'], [0, 0, 0]]);
+  gesture(lift); assert.deepEqual([names(), scene.objects[1].userData.field.translation.map(value => +value.toFixed(9))], [['Soft move 1'], [0, 12, 0]]);
+  fresh(); editor.setSoft({ curve: 'sharp' }); gesture(lift); assert.deepEqual(names(), ['Soft move 1', 'Soft move 2'], 'another falloff');
+  fresh(); scene.objects[1].position.x += 3; scene.objects[1].updateMatrixWorld(true); gesture(lift); assert.deepEqual(names(), ['Soft move 1', 'Soft move 2'], 'the Field moved by hand');
+  fresh(); cage().userData.cage = { ...cage().userData.cage }; gesture(lift); assert.deepEqual(names(), ['Soft move 1', 'Soft move 2'], 'the Cage\'s own record changed');
+  fresh();
+  const later = new THREE.Mesh(); later.name = 'Soft scale 9';
+  later.userData = { kind: 'field', parentId: cage().uuid, fieldTargets: null, field: patchField({ ...scene.objects[1].userData.field }, { sx: 1.1, tx: 0, ty: 0, tz: 0 }) };
+  scene.objects.push(later); gesture(lift);
+  assert.deepEqual(names(), ['Soft move 1', 'Soft scale 9', 'Soft move 2'], 'another Field stands after it');
+
+  // Points on surface off: the cage's lines and the edges' handles are the form's, as the points' are.
+  clear(); editor.setOnSurface(false); editor.update();
+  const lines = () => JSON.stringify(drawn(viewport, 'LINE').map(line => [line.attributes.x1, line.attributes.y1, line.attributes.x2, line.attributes.y2]));
+  const wires = lines();
+  assert.ok(drawn(viewport, 'LINE').length > 4);
+  editor.select([id]); editor.setSoft({ on: true, reach: 30, field: true });
+  gesture(new THREE.Matrix4().makeTranslation(25, 0, 10));
+  assert.equal(cage().userData.cage, record);
+  assert.notEqual(lines(), wires, 'the lines follow the Field\'s move');
+  editor.setPart('edge'); editor.update();
+  const middleOf = (model, e) => { const [a, b] = cagePartPoints(record, 'edge', e); return onScreen(world(model, a).add(world(model, b)).multiplyScalar(.5)); };
+  const shift = e => Math.hypot(...middleOf(formOf(cage()), e).map((value, k) => value - middleOf(record, e)[k]));
+  const edge = partsShown(viewport, 'cageEdge').reduce((a, b) => shift(a) >= shift(b) ? a : b), handle = partHandle(viewport, 'cageEdge', edge);
+  const formMiddle = middleOf(formOf(cage()), edge), ownMiddle = middleOf(record, edge);
+  const from = ([x, y]) => Math.hypot(parseFloat(handle.style.left) - x, parseFloat(handle.style.top) - y);
+  assert.ok(Math.hypot(formMiddle[0] - ownMiddle[0], formMiddle[1] - ownMiddle[1]) > .5, 'the edge was moved by the Field');
+  assert.ok(from(formMiddle) < 1e-6, `an edge's handle at the middle of the form's edge: ${from(formMiddle)} px off (${from(ownMiddle)} px from the Cage's own)`);
 });

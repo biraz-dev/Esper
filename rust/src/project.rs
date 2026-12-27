@@ -1180,6 +1180,8 @@ const KINDS: [&str; 22] = [
 ];
 /// A Cage's Detail levels (src/volume-quality.ts CAGE_DETAIL_LEVELS).
 const CAGE_DETAILS: [&str; 3] = ["balanced", "fine", "extra-fine"];
+/// A soft Field's falloff curves (src/cage-soft.ts SOFT_CURVES).
+const SOFT_CURVES: [&str; 4] = ["smooth", "linear", "sharp", "dome"];
 const SHADING: [&str; 8] = [
     "white",
     "chrome",
@@ -1794,6 +1796,33 @@ impl<'j> Reader<'_, 'j> {
             out.numbers(&rotation);
             out.raw(",\"scale\":");
             out.numbers(&scale);
+            // soft: a soft Field's stretches (seven numbers each: from, to, weight;
+            // src/field.ts FIELD_SOFT_STRETCHES at most) and its falloff
+            // (src/cage-soft.ts SOFT_CURVES). A plain Field has none.
+            let soft = data.get("soft", doc);
+            if !soft.nullish() {
+                let soft = self.record(soft, "field soft part")?;
+                let core = self.list(soft.get("core", doc), "field soft stretches", 7 * 256)?;
+                if core.is_empty() || core.len() % 7 != 0 {
+                    return fail("field soft stretches");
+                }
+                let core = core
+                    .iter()
+                    .map(|v| {
+                        self.number(
+                            Value::Json(v),
+                            "field soft stretches",
+                            -10_000_000.,
+                            10_000_000.,
+                        )
+                    })
+                    .collect::<Check<Vec<f64>>>()?;
+                let curve =
+                    self.choice(soft.get("curve", doc), &SOFT_CURVES, "field soft falloff")?;
+                out.raw(",\"soft\":{\"core\":");
+                out.numbers(&core);
+                let _ = write!(out.0, ",\"curve\":\"{curve}\"}}");
+            }
             out.raw("}");
         }
 

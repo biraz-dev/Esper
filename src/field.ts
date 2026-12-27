@@ -1,10 +1,18 @@
 import * as THREE from 'three';
 import { deformField } from './geometry-core';
 import { attributeXYZ } from './attribute-data';
+import { SOFT_CURVES, type SoftCurve } from './cage-soft';
 
+/** What makes a Field a soft one (docs/soft-selection.md): the stretches of what was chosen when it was left, seven
+ * numbers each (from, to, both in the Field's own frame, and the stretch's weight), and the falloff from them. Its
+ * radius is then the reach, measured from those stretches. A soft Field moves the points of the Cage it stands
+ * under (cage-fields.ts) and bends no clay. */
+export type FieldSoft = { core: number[]; curve: SoftCurve };
+export const FIELD_SOFT_STRETCHES = 256;
 export type FieldData = {
   radius: number; strength: number;
   translation: number[]; rotation: number[]; scale: number[];
+  soft?: FieldSoft;
 };
 export const DEFAULT_FIELD: Readonly<FieldData> = {
   radius: 1.25, strength: 1,
@@ -14,7 +22,13 @@ export const DEFAULT_FIELD: Readonly<FieldData> = {
 export function normalizeField(input: Partial<FieldData> = {}): FieldData {
   const vector = (value: number[] | undefined, fallback: number[], limit: number) =>
     fallback.map((initial, i) => Number.isFinite(value?.[i]) ? THREE.MathUtils.clamp(value![i], -limit, limit) : initial);
+  const core = input.soft?.core;
+  // (The stretches are kept as the list they are, not copied: cage-fields.ts tells one list from another by it.)
+  const soft: FieldSoft | undefined = Array.isArray(core) && core.length > 0 && core.length % 7 === 0 && core.length <= 7 * FIELD_SOFT_STRETCHES
+    && core.every(value => Number.isFinite(value) && Math.abs(value) <= 10_000_000)
+    ? { core, curve: SOFT_CURVES.includes(input.soft!.curve) ? input.soft!.curve : 'smooth' } : undefined;
   return {
+    ...(soft ? { soft } : {}),
     radius: Number.isFinite(input.radius) ? THREE.MathUtils.clamp(input.radius!, .001, 1_000_000) : DEFAULT_FIELD.radius,
     strength: Number.isFinite(input.strength) ? THREE.MathUtils.clamp(input.strength!, 0, 1) : DEFAULT_FIELD.strength,
     translation: vector(input.translation, DEFAULT_FIELD.translation, 100_000),

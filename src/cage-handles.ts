@@ -6,7 +6,10 @@ import { cagePointWorld, movedCage, pinnedPoints, type CageGestureStart } from '
 import type { CageRecord } from './cage-record';
 import { CAGE_PARTS, cageFaceEdges, cageOuterEdges, cagePartCount, cagePartKey, cagePartPoints, cagePartsPoints, type CagePart } from './cage-parts';
 import { SOFT_REACH_SHARE, softCore, softPoints, softReach, softReachDragged, type SoftCore, type SoftSettings } from './cage-soft';
-import { SOFT_CURVE_INDEX, softStretches, softTint } from './soft-tint';
+import { SOFT_CURVE_INDEX, softStretches, softTint, type SoftTint } from './soft-tint';
+import { SOFT_FIELD_NAMES, cageBaseUnder, cageFieldsActing, cageFieldsOf, cageForm, previewCageField, softFieldJoined, softFieldMade, type CageField, type CageFieldPreview,
+  type SoftKind } from './cage-fields';
+import type { FieldData } from './field';
 import { CAGE_TOOLS, cageRefusalWords, cageChosenAfter, cageCreased, cageCreaseOf, cageEditOf, cageSlid, cageSlideMerges, cageSlideWords, cageToolFor, cageToolRefusal, cageToolsOf,
   type CageEdit, type CageEdited, type CageRail, type CageSlide, type CageTool } from './cage-tools';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
@@ -58,6 +61,12 @@ export type CageHandlesOptions = {
     showSoft?: (state: (SoftSettings & { carried: number }) | null) => void;
     /** The gradient the display lays on the clay has changed (soft-tint.ts): the page draws a frame. */
     tinted?: () => void;
+    /** What to tint while a soft Field is selected: its Cage, by the Field's own stretches, reach and falloff. */
+    fieldTint?: () => SoftTint | null;
+    /** A soft move kept as a Field (cage-fields.ts): `leave` puts a new Field under the Cage, where `matrix` says, in
+     * the gesture's own Undo step, and returns it; `join` gives a kept Field its data after one more nudge. Without
+     * them a soft move moves the points themselves. */
+    fields?: { leave(cage: THREE.Mesh, made: { matrix: THREE.Matrix4; data: FieldData; kind: SoftKind }): THREE.Mesh | null; join(field: THREE.Mesh, data: FieldData, matrix: THREE.Matrix4): void };
   };
 };
 /** What the tools' buttons show: the part picked, the crease the chosen edges have (none where they differ, or none is
@@ -109,15 +118,17 @@ export function createCageHandles(options: CageHandlesOptions) {
   // Soft selection (cage-soft.ts): on, the points within the reach of what is chosen move with it, by their weights.
   // Their targets come after the chosen points' in `points`, marked `selectionSoft`. `softOf`: each such point's
   // weight; `softFor`: the record and the grid those weights were measured on (measured again when either changes).
-  let soft: SoftSettings = { on: false, reach: 0, curve: 'smooth' };
+  let soft: SoftSettings = { on: false, reach: 0, curve: 'smooth', field: true };
   let softOf = new Map<number, number>(), softFor: { record: unknown; built: unknown } | null = null;
   // `softHeart`: the stretches of what is chosen that the weights were measured from (their ends are chosen points).
   // The display tints the clay by the same measure (soft-tint.ts): `tell` hands it the stretches where the chosen
   // points' targets now are, so the gradient follows a drag, and asks the page for a frame when they have changed.
   let softHeart: SoftCore[] = [];
   function tellTint() {
+    // (A soft Field that is selected shows its own reach on its Cage: the page says so, cage-fields.ts.)
+    const field = tools?.fieldTint?.() ?? null;
     // (Nothing asked and nothing held: nothing to do, at every frame of every Cage shown.)
-    if (!soft.on && !softTint.tint) return;
+    if (!soft.on && !softTint.tint && !field) return;
     const object = getSelected(), on = soft.on && !!owner && owner === object && softHeart.length > 0 && !overlay.hidden;
     const at = new Map<number, THREE.Vector3>();
     if (on) for (const point of firm()) at.set(point.userData.cagePoint as number, point.position);
@@ -128,7 +139,7 @@ export function createCageHandles(options: CageHandlesOptions) {
       if (!had || had.weight < stretch.weight) once.set(key, stretch);
     }
     const stretches = on ? softStretches([...once.values()].flatMap(({ a, b, weight }) => at.has(a) && at.has(b) ? [{ a: at.get(a)!.toArray(), b: at.get(b)!.toArray(), weight }] : [])) : null;
-    const was = softTint.tint, now = stretches?.length ? { object: object!, stretches, reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve] } : null;
+    const was = softTint.tint, now = stretches?.length ? { object: object!, stretches, reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve] } : field;
     const same = !was || !now ? was === now : was.object === now.object && was.reach === now.reach && was.curve === now.curve
       && was.stretches.length === now.stretches.length && was.stretches.every((value, i) => value === now.stretches[i]);
     if (!same) { softTint.tint = now; tools?.tinted?.(); }
@@ -140,7 +151,18 @@ export function createCageHandles(options: CageHandlesOptions) {
   // Points on surface (the Inspector's switch): the points where the surface has them, else the control cage.
   let onSurface = true;
   // A gesture under way on the points (the gizmo's, or a point dragged): where it began.
-  let gesture: (CageGestureStart & { owner: THREE.Mesh }) | null = null;
+  // A gesture on the points. `record` is the form as it began (the Cage's record with its Fields' moves in it), which
+  // the handles' places are read from; `base` the Cage's own record and `fields` the Fields over it. `core` and
+  // `centre`: what was chosen, in the world, for a Field this gesture may leave; `left`: that Field as it stands.
+  type Left = { preview: CageFieldPreview; kind: SoftKind | null };
+  let gesture: (CageGestureStart & { owner: THREE.Mesh; base: CageRecord; fields: CageField[]; core: number[]; centre: THREE.Vector3; made: object; joined: object;
+    join: Kept | null; left: Left | null; cancelled: boolean }) | null = null;
+  // The Field the last soft move left, and all that must still be as it was for the next nudge to join it (the
+  // owner's rule: the same selection, reach and falloff, the same kind of move, nothing else done in between).
+  type Kept = { field: THREE.Mesh; owner: THREE.Mesh; base: CageRecord; chosen: string; reach: number; curve: string; data: FieldData; matrix: THREE.Matrix4; kind: SoftKind };
+  let kept: Kept | null = null;
+  const chosenKey = () => `${part}:${chosen().join(',')}:${chosenWeights().join(',')}`;
+  const leavesField = () => soft.on && soft.field !== false && !!tools?.fields;
   const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
   let redraw = () => {};
   type Drag = { object: THREE.Mesh; id: number; button: HTMLButtonElement; plane: THREE.Plane; start: THREE.Vector3; positions: THREE.Vector3[];
@@ -158,7 +180,8 @@ export function createCageHandles(options: CageHandlesOptions) {
   type Place = { at: THREE.Vector3 | null; facing: boolean };
   function places(object: THREE.Mesh): Place[] {
     object.updateWorldMatrix(true, false);
-    const record = object.userData.cage as CageRecord, count = record.verts.length, built = onSurface ? cageBuilt(object) : undefined;
+    // (The form's points: the Cage's own, moved by the Fields that stand under it.)
+    const record = cageForm(object), count = record.verts.length, built = onSurface ? cageBuilt(object) : undefined;
     const controls = () => record.verts.map((_, id) => ({ at: cagePointWorld(object, record, id), facing: true }));
     if (!built || built.points.length !== 3 * count) return controls();
     const { points: surface, normals } = built;
@@ -196,7 +219,7 @@ export function createCageHandles(options: CageHandlesOptions) {
   function handlePlaces(object: THREE.Mesh): Place[] {
     if (part === 'point') return places(object);
     object.updateWorldMatrix(true, false);
-    const record = object.userData.cage as CageRecord, count = cagePartCount(record, part), laid = laidParts(object);
+    const record = cageForm(object), count = cagePartCount(record, part), laid = laidParts(object);
     if (laid) {
       const placed = seat(object), middle = laid.along >> 1;
       return Array.from({ length: count }, (_, item) => part === 'edge' ? placed(laid.edges, 3 * (laid.along * item + middle), laid.edgeNormals, 3 * item)
@@ -213,7 +236,7 @@ export function createCageHandles(options: CageHandlesOptions) {
   const chosenWeights = () => part === 'point' ? firm().map(point => (point.userData.selectionWeight ?? 1) as number) : [...itemWeights];
   /** Where a selected point's target goes: its place on the surface, or else its control point. */
   function targetPlace(object: THREE.Mesh, id: number, shown = places(object)) {
-    return shown[id]?.at ?? cagePointWorld(object, object.userData.cage as CageRecord, id);
+    return shown[id]?.at ?? cagePointWorld(object, cageForm(object), id);
   }
   function choose(object: THREE.Mesh | null, indices: number[], notify = true, weights?: number[]) {
     owner = object;
@@ -245,9 +268,12 @@ export function createCageHandles(options: CageHandlesOptions) {
       const core = part === 'point' ? softCore(ids.map(id => [id]), points.map(point => point.userData.selectionWeight as number))
         : softCore(items.map(item => cagePartPoints(record, part, item)), itemWeights);
       softHeart = core;
-      const carried = softPoints(record.verts.map((_, id) => targetPlace(object, id, shown).toArray()), core, new Set(ids), soft, pinnedPoints(record));
+      // (Where a move leaves a Field, the weights are the Field's own: measured between the points' own places. Where
+      // the points themselves move, between the places they show at.)
+      const form = cageForm(object), own = leavesField();
+      const carried = softPoints(record.verts.map((_, id) => (own ? cagePointWorld(object, form, id) : targetPlace(object, id, shown)).toArray()), core, new Set(ids), soft, pinnedPoints(record));
       carried.ids.forEach((id, i) => { softOf.set(id, carried.weights[i]); points.push(target(id, carried.weights[i], true)); });
-      softFor = { record, built: cageBuilt(object) };
+      softFor = { record: cageForm(object), built: cageBuilt(object) };
     }
     const picked = chosen(), weights_ = chosenWeights(), active = picked[picked.length - 1];
     const weighed = new Map(picked.map((index, i) => [index, weights_[i]]));
@@ -291,7 +317,7 @@ export function createCageHandles(options: CageHandlesOptions) {
   function startingReach(object: THREE.Mesh | null): number {
     if (!object) return 10;
     const box = new THREE.Box3();
-    (object.userData.cage as CageRecord).verts.forEach((_, id) => box.expandByPoint(cagePointWorld(object, object.userData.cage as CageRecord, id)));
+    cageForm(object).verts.forEach((_, id) => box.expandByPoint(cagePointWorld(object, cageForm(object), id)));
     const size = box.getSize(new THREE.Vector3());
     return softReach(SOFT_REACH_SHARE * Math.max(size.x, size.y, size.z), 10);
   }
@@ -302,11 +328,14 @@ export function createCageHandles(options: CageHandlesOptions) {
     const next: SoftSettings = { ...soft, ...patch };
     next.reach = next.reach > 0 ? softReach(next.reach, soft.reach) : 0;
     if (next.on && !(next.reach > 0)) next.reach = startingReach(getSelected());
-    if (next.on === soft.on && next.reach === soft.reach && next.curve === soft.curve) return false;
+    next.field = next.field !== false;
+    if (next.on === soft.on && next.reach === soft.reach && next.curve === soft.curve && next.field === soft.field) return false;
+    const leaves = next.field !== soft.field;
     soft = next;
     if (owner && owner === getSelected()) rechoose(notify);
     const any = owner === getSelected() && points.length > 0;
     tools?.say(!soft.on ? 'Soft selection off · Only what is chosen moves'
+      : leaves ? soft.field ? 'Soft selection · A move leaves a Field under the Cage, which holds it: the points stay where they were' : 'Soft selection · A move moves the points themselves, and leaves nothing behind'
       : any ? `Soft selection · Reach ${softSaid(soft.reach)} mm · ${softOf.size} more point${softOf.size === 1 ? '' : 's'} move${softOf.size === 1 ? 's' : ''} with what is chosen · B switches it off, B held and dragged sets the reach`
       : `Soft selection · Reach ${softSaid(soft.reach)} mm · Choose points, edges or faces: those near them will move too · B switches it off`);
     // (The Inspector's row, whatever is chosen: with nothing chosen the page is not told of a new choice.)
@@ -348,15 +377,32 @@ export function createCageHandles(options: CageHandlesOptions) {
     raycaster.setFromCamera(pointer, camera);
     return raycaster.ray;
   }
+  // A soft Field dragged by the gizmo (the Field is selected, not its Cage): its Cage is drawn as a drag draws it,
+  // light while it moves and sharp when let go (cage-volumes.ts), since every pose of the Field is a new form.
+  let fieldDrag: THREE.Mesh | null = null;
   function begin() {
     const object = owner;
+    const under = !getSelected() && !fieldDrag ? tools?.fieldTint?.()?.object as THREE.Mesh | undefined : undefined;
+    if (under) {
+      const rect = canvas.getBoundingClientRect();
+      fieldDrag = under;
+      startCageDrag(under, cagePreviewPixel(under, getCamera(), rect.width, rect.height));
+    }
     // (A slide has the step to itself: it moves no handle, so no gesture is begun under it.)
     if (!object || gesture || slide || !points.length || object !== getSelected()) return;
     object.updateWorldMatrix(true, false);
-    const record = object.userData.cage as CageRecord;
+    const base = object.userData.cage as CageRecord, record = cageForm(object);
     // (The gizmo's turn and scale are read from the targets: each starts unturned, at scale 1.)
     for (const point of points) { point.quaternion.identity(); point.scale.setScalar(1); point.matrixAutoUpdate = true; point.updateMatrix(); }
-    gesture = { owner: object, record, handles: points.map(point => {
+    // What is chosen, where the form has its points now: the stretches a Field left by this gesture will measure
+    // from. (The points' own places, not where their handles show on the surface: a Field moves the cage's points,
+    // and a chosen point must lie on what was chosen to move whole.)
+    const at = new Map(firm().map(point => [point.userData.cagePoint as number, cagePointWorld(object, record, point.userData.cagePoint as number)]));
+    const core = softHeart.flatMap(({ a, b, weight }) => at.has(a) && at.has(b) ? [...at.get(a)!.toArray(), ...at.get(b)!.toArray(), weight] : []);
+    const centre = [...at.values()].reduce((sum, place) => sum.add(place), new THREE.Vector3()).divideScalar(Math.max(1, at.size));
+    const join = kept && kept.owner === object && kept.base === base && kept.chosen === chosenKey() && kept.reach === soft.reach && kept.curve === soft.curve
+      && kept.field.userData.field === kept.data && kept.field.matrixWorld.equals(kept.matrix) && cageFieldsOf(object).at(-1) === kept.field ? kept : null;
+    gesture = { owner: object, record, base, fields: cageFieldsActing(object).fields, core, centre, made: {}, joined: {}, join, left: null, cancelled: false, handles: points.map(point => {
       const id = point.userData.cagePoint as number;
       return { id, handle: point.position.clone(), point: cagePointWorld(object, record, id), weight: THREE.MathUtils.clamp(point.userData.selectionWeight ?? 1, 0, 1), soft: isSoft(point) };
     }) };
@@ -364,14 +410,60 @@ export function createCageHandles(options: CageHandlesOptions) {
     startCageDrag(object, cagePreviewPixel(object, getCamera(), rect.width, rect.height));
   }
   function apply() {
-    if (!gesture || gesture.owner !== owner || !owner) return;
+    // (After Escape the page lays the points out once more, back where they began, and then ends the gesture:
+    // nothing is made of that. A turn's memory would read the unturned points as the whole turn nearest it.)
+    if (!gesture || gesture.cancelled || gesture.owner !== owner || !owner) return;
     const linear = (point: THREE.Mesh) => { if (point.matrixAutoUpdate) point.updateMatrix(); return new THREE.Matrix3().setFromMatrix4(point.matrix); };
+    // (The form the hand asks for: the gesture began from the form, so this is where each point should show.)
     const next = movedCage(owner, gesture, points.map(point => ({ at: point.position, linear: linear(point) })));
-    if (next !== owner.userData.cage) owner.userData.cage = next;
+    // A soft move kept as a Field: the Cage's own record stays, and the Field, shown before it is kept, makes the form.
+    const left = leavesField() ? leaving() : null;
+    previewCageField(owner, left?.preview ?? null);
+    gesture.left = left;
+    // Else the points themselves move: under Fields, each to the place that then shows where the hand put it.
+    const moved = left || next === gesture.record ? gesture.base : !gesture.fields.length ? next
+      : cageBaseUnder(gesture.base, gesture.fields, new Map(next.verts.flatMap((place, id) => place !== gesture!.record.verts[id] ? [[id, place] as [number, [number, number, number]]] : [])));
+    if (moved !== owner.userData.cage) owner.userData.cage = moved;
+  }
+  /** The Field this gesture leaves, as its handles stand: what the hand did to what is chosen (read from a chosen
+   * point that moves whole) joined to the Field the last nudge left, or a Field of its own. None where nothing
+   * chosen moves whole, or where the change is no move, turn or scale: the points then move themselves. */
+  function leaving(): Left | null {
+    if (!gesture || !gesture.core.length) return null;
+    const whole = gesture.handles.findIndex(handle => !handle.soft && handle.weight === 1), point = points[whole];
+    if (!point) return null;
+    if (point.matrixAutoUpdate) point.updateMatrix();
+    const turned = new THREE.Matrix3().setFromMatrix4(point.matrix);
+    const change = { linear: turned, travel: point.position.clone().sub(gesture.handles[whole].handle.clone().applyMatrix3(turned)) };
+    // (Nothing moved yet, or moved back to where it began: the Field to join stays as it is, and nothing is kept.)
+    const idle = turned.elements.every((value, i) => value === (i % 4 === 0 ? 1 : 0)) && !(change.travel.lengthSq() > 0);
+    if (idle) return gesture.join ? { preview: { field: gesture.join.field, matrix: gesture.join.matrix, data: gesture.join.data }, kind: null } : null;
+    // A Field holds one change. What is chosen whole must all have made it (a value typed in a Position box sets
+    // each chosen point to it, which is no one move), and the carried points must have come along (a typed value
+    // moves only what is chosen): else the points themselves move.
+    for (let i = 0; i < gesture.handles.length; i++) {
+      const { handle, soft: carried, weight } = gesture.handles[i], other = points[i];
+      if (carried || weight !== 1 || !other || other === point) continue;
+      const due = handle.clone().applyMatrix3(turned).add(change.travel);
+      if (other.position.distanceTo(due) > 1e-6 * (1 + due.length())) return null;
+    }
+    const most = gesture.handles.reduce((best, handle, i) => handle.soft && points[i] && handle.weight > (gesture!.handles[best]?.weight ?? 0) ? i : best, -1);
+    if (most >= 0) {
+      const { position, quaternion, scale } = points[most];
+      if (position.equals(gesture.handles[most].handle) && quaternion.x === 0 && quaternion.y === 0 && quaternion.z === 0 && scale.x === 1 && scale.y === 1 && scale.z === 1) return null;
+    }
+    const join = gesture.join, joined = join ? softFieldJoined(join.matrix, join.data, change, gesture.joined, join.kind) : null;
+    if (join && joined) return { preview: { field: join.field, matrix: joined.matrix, data: joined.data }, kind: null };
+    const made = softFieldMade(change, gesture.core, gesture.centre, soft.reach, soft.curve, gesture.made);
+    return made ? { preview: { field: null, matrix: made.matrix, data: made.data }, kind: made.kind } : null;
   }
   function cancel() {
-    if (!gesture || !owner || gesture.owner !== owner) return;
-    owner.userData.cage = gesture.record;
+    if (fieldDrag) { endCageDrag(fieldDrag); fieldDrag = null; }
+    if (!gesture) return;
+    // (Whichever Cage's points show by now: the gesture's own Cage is as it was, and nothing is kept of it.)
+    previewCageField(gesture.owner, null); gesture.left = null; gesture.cancelled = true;
+    gesture.owner.userData.cage = gesture.base;
+    if (!owner || gesture.owner !== owner) return;
     gesture.handles.forEach(({ handle }, i) => {
       const point = points[i];
       if (!point) return;
@@ -379,9 +471,24 @@ export function createCageHandles(options: CageHandlesOptions) {
     });
   }
   function end() {
+    if (fieldDrag) { endCageDrag(fieldDrag); fieldDrag = null; }
     if (!gesture) return;
-    const ended = gesture.owner;
+    const ended = gesture.owner, left = gesture.left, join = gesture.join, base = gesture.base;
     gesture = null;
+    previewCageField(ended, null);
+    // The Field is kept, in the gesture's own Undo step (the page commits it after this): one more under the Cage,
+    // or the last one with this nudge in it.
+    if (left && tools?.fields && left.preview.data !== join?.data) {
+      const { field, data, matrix } = left.preview, joined = field && join?.field === field;
+      const now = joined ? (tools.fields.join(field, data, matrix), field) : tools.fields.leave(ended, { matrix: left.preview.matrix, data, kind: left.kind ?? 'move' });
+      if (now) {
+        now.updateWorldMatrix(true, false);
+        kept = { field: now, owner: ended, base, chosen: chosenKey(), reach: soft.reach, curve: soft.curve, data: now.userData.field as FieldData, matrix: now.matrixWorld.clone(),
+          kind: joined ? join!.kind : left.kind ?? 'move' };
+        tools.say(joined ? `${now.name || 'Field'} · This nudge joined it · Select it in the Scene list to change, hide or delete it`
+          : `${now.name || SOFT_FIELD_NAMES[left.kind ?? 'move']} · A Field under ${ended.name || 'the Cage'} holds this move: the points stay where they were · Select it in the Scene list to change, hide or delete it`);
+      }
+    }
     endCageDrag(ended);
   }
   function finish(cancelled: boolean) {
@@ -833,12 +940,13 @@ export function createCageHandles(options: CageHandlesOptions) {
       overlay.hidden = !object || !isVisible();
       if (!object || overlay.hidden) { tellTint(); return; }
       object.updateWorldMatrix(true, false);
-      const record = object.userData.cage as CageRecord, count = cagePartCount(record, part);
+      // (The form: the cage as its Fields have moved it, which is what the handles, the lines and the faces show.)
+      const record = cageForm(object), count = cagePartCount(record, part);
       // (Edges or faces chosen that the cage no longer has, its cells changed under them: let go.)
       if (owner === object && items.some(item => item >= count)) pick(object, []);
       // (A soft selection's weights go by where the points show: measured again once the cage or its grid has changed
       // and no gesture holds the points.)
-      if (owner === object && soft.on && softFor && !gesture && !drag && !slide && (softFor.record !== record || softFor.built !== cageBuilt(object))) rechoose();
+      if (owner === object && soft.on && softFor && !gesture && !drag && !slide && (softFor.record !== cageForm(object) || softFor.built !== cageBuilt(object))) rechoose();
       if (owner === object && reseat(object)) onMoved();
       while (buttons.length < count) buttons.push(makeButton(buttons.length));
       for (let i = count; i < buttons.length; i++) setProperty(buttons[i], 'hidden', true);

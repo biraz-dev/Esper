@@ -18,6 +18,7 @@ export function createCageSoftView(root: ParentNode, set: (patch: Partial<SoftSe
   const row = root.querySelector<HTMLElement>('#cage-soft');
   const on = root.querySelector<HTMLInputElement>('#cage-soft-on'), reach = root.querySelector<HTMLInputElement>('#cage-soft-reach');
   const curve = root.querySelector<HTMLSelectElement>('#cage-soft-curve'), count = root.querySelector<HTMLElement>('#cage-soft-count');
+  const leaves = root.querySelector<HTMLSelectElement>('#cage-soft-leaves');
   if (!row || !on || !reach || !curve) return () => {};
   if (!curve.options?.length) for (const name of SOFT_CURVES) {
     const option = document.createElement('option');
@@ -30,6 +31,7 @@ export function createCageSoftView(root: ParentNode, set: (patch: Partial<SoftSe
   reach.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); done(); } };
   reach.onchange = () => { const value = Number(reach.value); if (Number.isFinite(value) && value > 0) set({ reach: value, on: true }); };
   curve.onchange = () => { if ((SOFT_CURVES as readonly string[]).includes(curve.value)) set({ curve: curve.value as SoftCurve }); done(); };
+  if (leaves) leaves.onchange = () => { set({ field: leaves.value !== 'points' }); done(); };
   return (state: CageSoftState | null) => {
     setProperty(row, 'hidden', !state);
     if (!state) return;
@@ -37,6 +39,7 @@ export function createCageSoftView(root: ParentNode, set: (patch: Partial<SoftSe
     // (A reach being typed is left alone.)
     if ((root as Document).activeElement !== reach) setValue(reach, state.reach > 0 ? String(Number(state.reach.toPrecision(4))) : '');
     setValue(curve, state.curve);
+    if (leaves) setValue(leaves, state.field === false ? 'points' : 'field');
     if (count) setProperty(count, 'textContent', state.on ? state.carried ? `${state.carried} more point${state.carried === 1 ? '' : 's'}` : 'none in reach' : '');
   };
 }

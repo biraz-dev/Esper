@@ -341,6 +341,7 @@
         <label for="cage-soft-on"><input id="cage-soft-on" type="checkbox" aria-label="Soft selection" /> Soft</label>
         <label for="cage-soft-reach">Reach <input id="cage-soft-reach" type="number" min="0.01" step="any" aria-label="Soft selection reach in millimetres" /> mm</label>
         <label for="cage-soft-curve">Falloff <select id="cage-soft-curve" aria-label="Soft selection falloff"></select></label>
+        <label for="cage-soft-leaves" title="What a soft move leaves. A Field: the points stay where they were, and a Field under the Cage in the Scene list holds the move, to change, hide or delete later. Moved points: the points themselves move and nothing is left behind.">Leaves <select id="cage-soft-leaves" aria-label="What a soft move leaves"><option value="field">A Field</option><option value="points">Moved points</option></select></label>
         <small id="cage-soft-count"></small>
       </div>
       <small id="cage-hint" hidden>Cage · <span id="cage-selection">Whole cage</span> · 1, 2, 3 pick points, edges, faces · Click / Shift-click to select · W/E/R transforms selection · Shift+E, I and L are the tools' keys · B is soft selection · Escape returns to the whole cage</small>
