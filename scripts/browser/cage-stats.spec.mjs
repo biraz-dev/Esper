@@ -67,3 +67,50 @@ test('Stats has a Cages line while the scene holds a Cage, of the Cage selected,
   await expect(page.locator('#object-list button[data-object-id]')).toHaveCount(0);
   await expect(cagesLine(page), 'the line kept once the last Cage was deleted').toHaveCount(0, { timeout: within(30_000) });
 });
+
+// Edges and faces (stage 2; cage-handles.ts): in the page itself, with its own keys, handles and Undo. (The handles'
+// own tests run on a stand-in page: scripts/cage-handles.test.mjs.)
+test('2 and 3 pick a Cage\'s edges and faces: handles show, a chosen face is filled and named, and Undo puts a dragged face back with its choice', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto('./'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
+  if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  await clickControl(page, '[data-add-cage="box"]');
+  await expect(page.locator('#object-list button[data-object-id]').filter({ hasText: 'Rounded box' })).toHaveCount(1);
+  await idle(page);
+  const handles = kind => page.locator(`.cage-handles button[data-cage-${kind}]:not([hidden])`), said = page.locator('#cage-selection');
+  await expect.poll(() => handles('point').count(), { timeout: 120_000, message: 'its points, once its form has come' }).toBeGreaterThan(0);
+  await expect(page.locator('#cage-part-point')).toHaveAttribute('aria-pressed', 'true');
+  // 2: edges, drawn along the surface.
+  await key(page, '2');
+  await expect(page.locator('.cage-handles')).toHaveAttribute('data-part', 'edge');
+  await expect(page.locator('#cage-part-edge')).toHaveAttribute('aria-pressed', 'true');
+  await expect(handles('point')).toHaveCount(0);
+  expect(await handles('edge').count()).toBeGreaterThan(2);
+  // (Along the surface once the Cage's form has come: until then its handles stand between its control points.)
+  await expect.poll(() => page.locator('.cage-wires polyline[visibility="visible"]').count(), { timeout: 120_000, message: 'the outer edges drawn along the surface' }).toBeGreaterThan(2);
+  await handles('edge').first().click(); await idle(page);
+  await expect(said).toHaveText('1 edge selected');
+  await expect(page.locator('.cage-wires polyline[data-chosen="true"][visibility="visible"]')).toHaveCount(1);
+  // 3: faces. One chosen is filled, and named as a face.
+  await key(page, '3');
+  await expect(said).toHaveText('Whole cage');
+  const face = handles('face').first();
+  await face.click(); await idle(page);
+  await expect(said).toHaveText('1 face selected');
+  await expect(page.locator('.cage-wires polygon[visibility="visible"]')).toHaveCount(1);
+  await expect(page.locator('#inspector-name')).toHaveText('1 cage face');
+  // Dragged in the view's plane, the form follows; Undo puts it back, the face still chosen.
+  const box = await face.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+  for (let i = 1; i <= 6; i++) await page.mouse.move(box.x + box.width / 2 + 5 * i, box.y + box.height / 2 - 3 * i);
+  await page.mouse.up(); await idle(page);
+  await expect(page.locator('#undo')).toBeEnabled();
+  await key(page, 'Control+z');
+  await expect(page.locator('#redo'), 'the drag was a step, now undone').toBeEnabled();
+  await expect(said).toHaveText('1 face selected');
+  await expect(page.locator('.cage-handles')).toHaveAttribute('data-part', 'face');
+  await key(page, '1');
+  await expect(page.locator('.cage-handles')).toHaveAttribute('data-part', 'point');
+  expect(await handles('point').count()).toBeGreaterThan(0);
+});

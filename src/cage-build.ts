@@ -36,6 +36,13 @@ export interface CageBuilt {
    */
   points: Float32Array;
   normals: Float32Array;
+  /**
+   * Its outer edges and faces on its surface (cage-parts.ts cageOuterEdges and cageOuterFaces, in their order), in
+   * millimetres: each edge as `along` places from its lower point to its higher, three numbers each, and the way out
+   * of the form at its middle; each face as its middle, and the way out there. NaN for a place the surface does not
+   * have (an edge may lack some of its places and keep the rest).
+   */
+  parts?: { along: number; edges: Float32Array; edgeNormals: Float32Array; faces: Float32Array; faceNormals: Float32Array };
   /** Whether the engine that built it is the SIMD build; whether this is a drag's preview. */
   simd: boolean;
   preview: boolean;
@@ -63,7 +70,8 @@ export interface CageBuilt {
 
 /** A built grid's arrays, which the helper moves to the page rather than copying them. */
 export function cageTransfers(built: CageBuilt): ArrayBuffer[] {
-  return [built.grid, built.triangles, built.points, built.normals].map(array => array.buffer as ArrayBuffer);
+  const parts = built.parts ? [built.parts.edges, built.parts.edgeNormals, built.parts.faces, built.parts.faceNormals] : [];
+  return [built.grid, built.triangles, built.points, built.normals, ...parts].map(array => array.buffer as ArrayBuffer);
 }
 
 /** What the cage helper answers a request for a grid (cage-worker.ts): the grid, or why there is none. */
@@ -194,6 +202,14 @@ export async function createCageBuilder(builds: { simd?: BufferSource; plain?: B
     const surfaced = performance.now();
     // (After the grid and its surface, which they leave as they were.)
     const { points, normals } = places(cage.surfacePoints(), cage.field, sampled.spacing);
+    // Its outer edges and faces, where the surface has them (cage-parts.ts, in its order): each edge as `along`
+    // places, lower point first, with the way out at its middle; each face as its middle and the way out there.
+    const laid = cage.surfaceParts(), along = laid.edges.find(Boolean)?.length ?? 0;
+    const edges = new Float32Array(3 * along * laid.edges.length).fill(NaN);
+    laid.edges.forEach((edge, e) => edge?.forEach((at, i) => { if (at) for (let axis = 0; axis < 3; axis++) edges[3 * (along * e + i) + axis] = at[axis] * CAGE_MM_PER_UNIT; }));
+    const middles = places(laid.edges.map(edge => edge ? edge[along >> 1] : null), cage.field, sampled.spacing);
+    const faces = places(laid.faces, cage.field, sampled.spacing);
+    const parts = { along, edges, edgeNormals: middles.normals, faces: faces.points, faceNormals: faces.normals };
     const band = new DataView(grid.buffer, grid.byteOffset, grid.byteLength).getFloat32(24, true);
     const placed = performance.now();
     // (Settled, its sizes at every level for this pose, for the Inspector's refusals and export note.)
@@ -201,7 +217,7 @@ export async function createCageBuilder(builds: { simd?: BufferSource; plain?: B
     // (What the helper's two memories hold now, the engine's and Esper's geometry module's: Stats says it, and a helper
     // grown too large is replaced, cage-requests.ts.)
     const memory = { engine: cage.heap, geometry: kernel.memory.buffer.byteLength };
-    return { grid, triangles, points, normals, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, dims: sampled.dims, bounds, simd: cage.simd, preview,
+    return { grid, triangles, points, normals, parts, voxel: sampled.spacing * CAGE_MM_PER_UNIT, band, dims: sampled.dims, bounds, simd: cage.simd, preview,
       factor, ...(sizes ? { sizes, kept: (cage.kept ?? 0) * CAGE_MM_PER_UNIT } : {}),
       memory, heap: memory.engine + memory.geometry,
       ms: { build: built - start, pass: passed - built, grid: gridded - passed, surface: surfaced - gridded, points: placed - surfaced,

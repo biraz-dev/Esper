@@ -48,7 +48,7 @@ import { cageAwaited, cageBottom, cageBounds, cageDetailChanged, cageGuessBounds
 import { cageDetailKeys, cageDetailRefusalOf, cageDetailShown } from './cage-detail';
 import { CAGE_DETAIL_LEVELS } from './volume-quality';
 import { CAGE_FORMS, type CageFormName } from './cage-forms';
-import { keysFor, matches } from './hotkeys';
+import { commandFor, keysFor, matches } from './hotkeys';
 import { boxHoldsPage } from './box-presses';
 import type { Stage, Edits, Chosen, Busy, Registry, Primitive, DrawShape } from './main-context';
 import type { createProjectSession } from './project-session';
@@ -178,7 +178,7 @@ export function createMainTools(deps: ToolsDeps) {
     onStart: beginTransform, onChange: () => { modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); syncPaletteSoon(); },
     onEnd: endTransform, setNavigation: view.setNavigationEnabled,
     canEdit: () => !isSceneBusy() && !tools.interacting && !placementActive() && !getSelectionModes()?.interacting, isVisible: () => !workplane.placing,
-    onSelectionChange: syncComponentTools, onMoved: () => tools.sync() }));
+    onSelectionChange: syncComponentTools, onMoved: () => tools.sync(), isKeyFree: event => commandFor(event) === undefined }));
   setCurveEditor(createCurveEditor({
     canvas: renderer.domElement, getCamera: () => view.camera,
     getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCurve(getSelected()[0]) ? getSelected()[0] : null,
@@ -664,9 +664,9 @@ export function createMainTools(deps: ToolsDeps) {
         const next = mergeWeightedSelection(current, hits, operation);
         getLatticeHandles()!.selectPoints(next.map(point => Number(point.id)), next.map(point => point.weight));
       } else if (object && isCage(object)) {
-        const current = getCageHandles()!.targets.map(point => ({ id: String(point.userData.cagePoint), weight: point.userData.selectionWeight ?? 1 }));
+        const current = getCageHandles()!.chosen;
         const next = mergeWeightedSelection(current, hits, operation);
-        getCageHandles()!.selectPoints(next.map(point => Number(point.id)), next.map(point => point.weight));
+        getCageHandles()!.select(next.map(point => Number(point.id)), next.map(point => point.weight));
       } else if (object && isCurve(object)) {
         const current = getCurveEditor()!.targets.map(point => ({ id: String(point.userData.curvePoint), weight: point.userData.selectionWeight ?? 1 }));
         const next = mergeWeightedSelection(current, hits, operation);
@@ -710,6 +710,7 @@ export function createMainTools(deps: ToolsDeps) {
   upgradeNumberInputs(document);
   setObjectOptions(createOptions({ getSelected: () => getSelected(),
     cagePointsOnSurface: { get: () => getCageHandles()?.onSurface ?? true, set: on => { getCageHandles()?.setOnSurface(on); invalidate(); } },
+    cagePart: { get: () => getCageHandles()?.part ?? 'point', set: part => { getCageHandles()?.setPart(part); invalidate(); } },
     cageDetail: { shown: cages => cageDetailShown(cages, objects), refusal: (cages, id) => cageDetailRefusalOf(cages, id, objects), keys: cages => cageDetailKeys(cages) }, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), isBent: mesh => !!deformationDescriptor(mesh, objects)?.length, getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => beginEdit(),
     onChange: (mesh, patch) => {
       if (mesh.userData.kind === 'radial') mesh.userData.radial = normalizeRadial({ ...mesh.userData.radial, ...patch });

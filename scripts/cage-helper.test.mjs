@@ -17,6 +17,7 @@ const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder, cageTransfers } = await load('cage-build');
 const { loadCageModule } = await load('cage-module');
 const { CAGE_FORMS, cageForm } = await load('cage-forms');
+const { cageOuterEdges, cageOuterFaces } = await load('cage-parts');
 const { instantiateVolumeKernel } = await load('volume-wasi');
 const { createVolumeKernel } = await load('volume-kernel');
 const builds = { simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') };
@@ -171,9 +172,68 @@ test('each build carries its control points\' places on its surface, as the lab\
   assert.ok(xs.every(x => x > 74_000 && x < 76_000), xs.join(' '));
 });
 
+// The outer edges' and faces' places (cage-parts.ts; stage 2): sent with the grid as the points' are. An edge runs
+// from its lower point's place to its higher point's, on the surface all the way; a face's middle is on the surface
+// too, between its four points; and the way out at an edge's middle and at a face's points out of the form.
+// Seen failing on edges sent higher point first, on a face's corner sent for its middle, on places left in the lab's
+// units, on the ways out left out, and on an edge dropped whole for one place the surface lacks.
+test('each build carries its outer edges\' and faces\' places on its surface, numbered as the page numbers them', async () => {
+  const crossing = labFile('examples/crossing.esper'), curl = cageForm('curl');
+  const moved = dragged(curl, movablePoint(labScripts(), curl), [0.05, 0.02, 0]);
+  for (const [name, model, pixel] of [['box', cageForm('box'), 0], ['horns', cageForm('horns'), 0], ['crossing', crossing, 0], ['curl dragged', moved, 4 / 340]]) {
+    const built = builder.build(model, pixel), { along, edges, edgeNormals, faces, faceNormals } = built.parts;
+    const outerEdges = cageOuterEdges(model), outerFaces = cageOuterFaces(model), step = built.voxel;
+    assert.ok(along >= 3, `${name}: ${along} places an edge`);
+    assert.deepEqual([edges.length, edgeNormals.length, faces.length, faceNormals.length], [3 * along * outerEdges.length, 3 * outerEdges.length, 3 * outerFaces.length, 3 * outerFaces.length], name);
+    const at = (array, i) => [...array.subarray(3 * i, 3 * i + 3)], gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const placed = [], ways = [], middles = [];
+    let seen = 0, broken = 0;
+    outerEdges.forEach(([a, b], e) => {
+      const row = Array.from({ length: along }, (_, i) => at(edges, along * e + i)), has = row.map(place => place.every(Number.isFinite));
+      const first = row[0], last = row[along - 1], middle = row[along >> 1];
+      assert.ok(a < b);
+      // Its ends are its two points' places, each there or not as the point's is.
+      assert.deepEqual([first, last], [at(built.points, a), at(built.points, b)], `${name}: edge ${a}/${b} from its lower point's place to its higher point's`);
+      row.forEach((place, i) => { if (has[i]) placed.push(...place); else assert.ok(place.every(Number.isNaN), `${name}: edge ${e}, place ${i}`); });
+      // The way out at its middle, where the surface has its middle: an edge that lacks other places keeps it.
+      assert.equal(at(edgeNormals, e).every(Number.isFinite), has[along >> 1], `${name}: edge ${a}/${b}'s way out`);
+      if (!has[along >> 1]) { assert.ok(at(edgeNormals, e).every(Number.isNaN)); return; }
+      seen++;
+      middles.push(...middle); ways.push(...at(edgeNormals, e));
+      if (!has.every(Boolean)) { broken++; return; }
+      // Whole: its length along the surface is no less than straight across, and no more than three times it.
+      let length = 0; for (let i = 1; i < along; i++) length += gap(row[i], row[i - 1]);
+      assert.ok(length >= gap(first, last) * (1 - 1e-6) && length < 3 * gap(first, last) + 4 * step, `${name}: edge ${a}/${b} ${length} long, ${gap(first, last)} across`);
+    });
+    // (Crossing's branches run into each other: some edges lack places where they do, and keep their middles.)
+    assert.equal(broken > 0, name === 'crossing', `${name}: ${broken} edges with a middle and a place missing`);
+    let faced = 0;
+    outerFaces.forEach((ids, f) => {
+      const middle = at(faces, f);
+      if (!middle.every(Number.isFinite)) return;
+      faced++;
+      const corners = ids.map(id => at(built.points, id)).filter(corner => corner.every(Number.isFinite));
+      if (corners.length === 4) {
+        const reach = Math.max(...corners.flatMap(a => corners.map(b => gap(a, b))));
+        // (Nearer each corner than the corners' farthest two are apart, and at none of them.)
+        for (const corner of corners) assert.ok(gap(middle, corner) < reach && gap(middle, corner) > .1 * reach, `${name}: face ${ids} middle ${middle}, a corner ${corner}`);
+      }
+      placed.push(...middle); middles.push(...middle); ways.push(...at(faceNormals, f));
+    });
+    assert.ok(seen >= .8 * outerEdges.length && faced >= .8 * outerFaces.length, `${name}: ${seen} of ${outerEdges.length} edges, ${faced} of ${outerFaces.length} faces`);
+    const off = Math.max(...[...nano.sample(built.grid, new Float32Array(placed))].map(value => Math.abs(value) / step));
+    assert.ok(off < 0.01, `${name}: a place ${off} grid steps off the grid's zero`);
+    for (let i = 0; i < ways.length; i += 3) assert.ok(Math.abs(Math.hypot(ways[i], ways[i + 1], ways[i + 2]) - 1) < 1e-3, `${name}: a way out of length ${Math.hypot(ways[i], ways[i + 1], ways[i + 2])}`);
+    const out = nano.sample(built.grid, new Float32Array(middles.map((value, i) => value + step * ways[i])));
+    const inside = nano.sample(built.grid, new Float32Array(middles.map((value, i) => value - step * ways[i])));
+    assert.ok(out.every((value, i) => value > 0 && inside[i] < 0), `${name}: a way out that points in`);
+  }
+});
+
 test('a grid\'s arrays are its own, ready to be transferred, and later builds leave them alone', () => {
   const first = builder.build(cageForm('box')), grid = first.grid.slice(), triangles = first.triangles.slice();
-  const points = first.points.slice(), normals = first.normals.slice(), arrays = [first.grid, first.triangles, first.points, first.normals];
+  const points = first.points.slice(), normals = first.normals.slice();
+  const arrays = [first.grid, first.triangles, first.points, first.normals, first.parts.edges, first.parts.edgeNormals, first.parts.faces, first.parts.faceNormals];
   for (const array of arrays) assert.ok(array.byteOffset === 0 && array.buffer.byteLength === array.byteLength);
   builder.build(cageForm('horns'));
   const same = (array, kept) => array.every((value, i) => Object.is(value, kept[i]));

@@ -2,6 +2,35 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
+## 26 December: a Cage's edges and faces can be picked and moved (live time to follow)
+
+Pull request #18, on your words of 26 December ("Edges and faces", second of three). On the 24th you asked whether a Cage's faces, edges and vertices can be selected: until now, points only. This is the first piece of stage 2 of the Cage's plan (`docs/cage-in-esper.md`): picking and moving. Creases, Extrude, Inset and Loop cut are the next pieces, each a pull request of its own.
+
+- **What you should see**
+  1. Select a Cage. **1, 2 and 3** choose what is picked: points, edges or faces, as in the lab. The Inspector's Cage section has the same three buttons (**Points · Edges · Faces**).
+  2. **Edges (2)**: the cage's edges are drawn along the surface as thin lines, each with a small square handle at its middle. Click a handle to choose the edge, Shift-click to add or let go. A chosen edge is drawn in orange.
+  3. **Faces (3)**: each face has a diamond handle at its middle. A chosen face is filled in orange, out to its four edges.
+  4. **Moving them**: as points. W, E and R move, scale and turn what is chosen with the gizmo; a handle can be dragged in the view's plane; Box, Lasso and Paint (Q) pick edges and faces too; Ctrl+A, once one is chosen, takes all of them. An edge moves its two points, a face its four. One Undo step a move, and Undo brings back what was chosen, edges and faces included.
+  5. The Inspector and the selection bar name what is chosen ("1 cage face", "2 cage edges"), and the Cage's line says "2 edges selected".
+  6. With **Points on surface** off, the handles stand midway between the control points, and a chosen edge or face is marked on the control cage.
+- **What changed underneath**: the helper that makes a Cage's form now sends, with each grid, where the surface has every outer edge (a row of places along it) and every outer face's middle, as it already sent the points' places. The page and the helper number a cage's edges and faces from one shared list (`src/cage-parts.ts`), held against the lab's own count on every starting form and example file. No shape, export or saved file changes.
+- **Picks I made, all yours to change**
+  1. **A handle at the middle of each edge and face**, where the lab lets you click anywhere on the edge or face. A handle works with Box, Lasso and Paint exactly as a point does, and needs nothing new to tell what lies in front. Clicking the face itself can follow if you miss it.
+  2. **Changing what is picked lets go of what was chosen**, as the lab does.
+  3. **Only the cage's outside** has edges and faces to pick, as in the lab: nothing between two cells.
+  4. **1, 2 and 3 act only while a Cage is selected**, not while typing in a box, and not if you have given one of those keys to a command in Settings → Hotkeys.
+  5. **The three buttons sit in the Inspector's Cage section**, which shows while the whole cage is selected. Once something is chosen the Inspector shows its position instead, and the keys are the way to change over (the hint under it says so).
+  6. **What is picked is not saved in a project**, as the chosen points are not; Undo keeps it.
+  7. **Painted weights**: a point moves by the most that any of its chosen edges or faces weighs.
+- **Known limits**
+  - **No test of what lies in front.** An edge or face is offered where the surface there faces you. One half hidden behind another part of the form is still drawn whole, and its handle can be clicked through the form, as a point's can.
+  - **An edge or face buried where branches run together** has no place on the surface and so no handle there. Untick Points on surface to reach it. One only partly buried keeps its handle, and is drawn and filled as far as the surface has it.
+  - **The gizmo's axes are the Cage's own**, not the face's. Axes along a face's normal are in the plan's stage 3.
+  - **Not yet**: creases, Extrude, Inset, Loop cut and Slide.
+  - Its cost: about 10 kB more with each grid of a Curled tentacle (the form your tube began as), and the places take about 2 ms in all, points included; I did not measure the time apart from the points' places it rides with. On the page, drawing the edges takes about 0.1 ms a frame for the tentacle's 76 edges while edges or faces are picked, and nothing while points are (the reviewer's measure, in Node on this computer).
+- **How it was checked**: the whole check here, green on the final code (its first run failed in one test, rightly: with no Cage selected the Inspector asked the Cage's handles what was picked, where another test's page has none; it now asks only with a Cage selected). Ten new tests (the shared list against the lab's own count on every starting form and example file; the helper's places on four cages; the handles, keys, Box, Select all and Undo on a stand-in page; the Inspector's buttons; and one in a real browser), seen failing on 29 wrong versions in all, which their comments name. Walked through in a browser on your tube, on this computer's graphics, with no errors: edges and faces picked, a face dragged and undone, Points on surface off and on. A reviewer who had built none of it read the change: no serious defect, and one real gap, mended before the pull request (beside a junction an edge with a buried stretch had no handle and a chosen face no fill), with smaller ones (a refused key is now left wholly alone, and tested so; the new handles come at once on the key, not on its release; and three sentences of these notes). GitHub's whole run is the pull request's own.
+- **What to try** (hard refresh first): open your tube and select it. Press **3**, click a diamond on the arch, press **W** and pull the face out; press **Ctrl+Z**. Press **2**, Shift-click two edges and press **E** to scale them. Press **1** for the points again.
+
 ## 26 December: a tidy-up of words (live time to follow)
 
 Pull request #17, on your words of 26 December ("Tidy-up", then edges and faces, then more smoothness). Three places where the page said something untrue or unreadable, noted along the way and left for a small round.

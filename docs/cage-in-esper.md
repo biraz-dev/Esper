@@ -151,7 +151,7 @@ Three ways, judged against the Adreno:
 | W, E, R | Move, scale, rotate | The same, on Esper's gizmo |
 | G, S, then X, Y or Z and a number | Typed move and scale | Not in stage 1; G stays Group |
 | B | Box select | Esper's Box mode (Q); B stays the mood board |
-| 1, 2, 3 | Point, edge, face | Stage 2, cage points only |
+| 1, 2, 3 | Point, edge, face | In (pull request #18): points, edges and faces of the cage's outside |
 | Shift+E | Extrude faces; crease edges | Stage 2, cage points only |
 | I; L or Ctrl+R | Inset; loop cut | Stage 2; loop cut gets a new key |
 | D held; [ and ] | Grab the surface; its radius | Stage 3, cage points only |
@@ -634,6 +634,16 @@ Pull request #14, on the owner's word of 23 December ("Yes, go ahead with the Ca
 **The engine's needle** (`cage/volume.rs`, `band_from`). The band in which a crossing's height comes from the facet's corners is judged from each corner in turn, not from the first alone. On the engine before, the new test's 600 seeded needles gave 2,471 of 55,800 columns a crossing away from the facet and 478 a node on the wrong side; now none. No form of the census showed the fault, and none changes: of its 1,932 builds, on both engine builds at all three levels, 1,926 give the same grid to the bit and 6 are refused by both (pose 34). The facets newly held are so thin seen from above that no grid column passes through one there; where one would, the height now comes from the facet's three corners by exact turns, so the wider band can correct a height but not spoil one (the last inferred). Builds take as long as before (0.989 to 1.015 by batch), and the two engine files are 10,653 and 857 bytes smaller.
 
 **Words.** The hint of a hidden Cage begins with its hidden words for as long as it is hidden, the grid's step after them. "The Cages stay at Balanced." and "Waits for the Cages' forms" speak of several where several are meant. A command's stop says "Drop to Floor cancelled · nothing changed" for Escape, whatever it waited for, and "Drop to Floor cancelled · Something changed while it waited · nothing done" where a row was renamed meanwhile, or Stats opened, which reads the surface of every shape. Export STL says that it is meshing at every export, where the footer had kept what it said before the press, even an older stop. Two reasons in one line that are not sentences are parted by a semicolon.
+
+### Edges and faces: picking and moving (stage 2, first piece; 26 December)
+
+Pull request #18, on the owner's word. What stage 2 needs first: a Cage's edges and faces picked and moved, as its points are.
+
+- **One list for both sides** (`src/cage-parts.ts`): the outer faces (those of one cell only) and their edges, numbered in one order, as the lab counts them (`cage/cage.js` topology). The page may not bring in the lab's scripts (`scripts/cage-lazy.test.mjs`), so the list is the page's own code, held against the lab's on every starting form and example file (`scripts/cage-parts.test.mjs`). The helper reads the same file.
+- **Places on the surface** (`surfaceParts` in `src/cage-module.ts`; `CageBuilt.parts`): from the lab's charts (`cage/surface-cage.js` chartLayout), which the points' places already come from, now built once a grid for both. Each edge is a row of places from its lower point to its higher, NaN for a place the surface lacks (beside a junction an edge keeps the places it has, and is offered by its middle) (the charts' side: 17 on the Rounded box, 9 on the Curled tentacle; about 10 kB a grid for the tentacle's 76 edges and 38 faces); each face is its chart's middle. With them, the way out of the form at an edge's middle and at a face's. NaN for one the surface lacks.
+- **On the page** (`src/cage-handles.ts`): `part` is what is picked. Edges and faces chosen are kept by their numbers (`items`), and the targets the gizmo moves are those of the points they hold, so every move, the drag chain, Undo's step and Escape are the points' own code. A handle stands at each one's middle; the outer edges are drawn along the surface as SVG polylines while edges or faces are picked, and a chosen face as a polygon around its four edges. `selection` carries `part` and `items` for Undo (`restore`), and nothing for a project.
+- **Keys**: 1, 2 and 3 in the handles' own listener, under the box rule, not in a field, and only where `commandFor` finds no command on the key.
+- **Not done here**: picking by a click on the face or edge itself (the lab reads its own renderer's depth for that; in Esper it would go by the surface under the pointer, `selection.surfaceAt`, which was not tried here), axes along a face's normal, and the structural tools (creases, Extrude, Inset, Loop cut, Slide), whose engine parts are already in the build.
 
 ### The smoother surface (24 to 26 December)
 

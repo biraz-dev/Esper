@@ -273,7 +273,7 @@ async function riggedBuilder({ grow, trap = [] } = {}) {
       return real.settle(model, detail, choose && (layout => choose(factor => factor === 2 && grow ? { ...layout(factor), dims: grow } : layout(factor))));
     },
     preview: (...args) => real.preview(...args), layout: factor => factor === 2 && grow ? { ...real.layout(factor), dims: grow } : real.layout(factor),
-    grid: () => real.grid(), trueGrid: () => real.trueGrid(), surfacePoints: () => real.surfacePoints(), field: (...at) => real.field(...at), surface: () => real.surface(),
+    grid: () => real.grid(), trueGrid: () => real.trueGrid(), surfacePoints: () => real.surfacePoints(), surfaceParts: () => real.surfaceParts(), field: (...at) => real.field(...at), surface: () => real.surface(),
     restart() { rig.restarts++; return wrap(real.restart()); },
   });
   rig.builder = await createCageBuilder({ simd: generated('cage.wasm') }, generated('sphere.wasm'), cageLab(), async (...given) => wrap(await loadCageModule(...given)));
