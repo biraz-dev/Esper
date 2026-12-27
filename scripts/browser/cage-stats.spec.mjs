@@ -216,3 +216,84 @@ test('a Cage\'s tools: Extrude and Inset on a chosen face, Loop cut, Crease and 
   await facing('edge', 'both creases and the Loop cut undone').toBe(edges);
   await expect(page.locator('.cage-wires [data-creased="true"]')).toHaveCount(0);
 });
+
+// Soft selection (src/cage-soft.ts): B, though the Mood Board has the key elsewhere; the points near the chosen one are
+// tinted and move with it; the Inspector's position is the chosen point's, not Mixed over all that move; B held and
+// dragged in the view sets the reach, and the view does not turn.
+test('B switches a Cage\'s soft selection: nearby points are tinted and carried along by a drag, the reach is dragged with B held, and Undo takes the drag back', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto('./'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
+  if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  await clickControl(page, '[data-add-cage="curl"]');
+  await expect(page.locator('#object-list button[data-object-id]').filter({ hasText: 'Curled tentacle' })).toHaveCount(1);
+  await idle(page);
+  const points = page.locator('.cage-handles button[data-cage-point]:not([hidden])'), carried = page.locator('.cage-handles button[data-soft="true"]');
+  const status = page.locator('#status'), row = page.locator('#cage-soft'), said = page.locator('#cage-selection');
+  await expect.poll(() => points.count(), { timeout: 120_000, message: 'its points, once its form has come' }).toBeGreaterThan(3);
+  await expect(row).toBeVisible();
+  await expect(page.locator('#cage-soft-on')).not.toBeChecked();
+  // A point that stands clear of the others on the screen (handles within a few pixels of each other share one),
+  // once the handles have come to rest on the Cage's surface: chosen by a click.
+  const read = () => points.evaluateAll(list => list.map(button => { const box = button.getBoundingClientRect(); return { id: button.dataset.cagePoint, x: box.x + box.width / 2, y: box.y + box.height / 2 }; }));
+  let places = await read();
+  await expect.poll(async () => { const before = places; places = await read(); return JSON.stringify(before) === JSON.stringify(places); }, { timeout: 60_000, intervals: [500], message: 'the handles at rest' }).toBe(true);
+  const clear = place => Math.min(...places.filter(other => other !== place).map(other => Math.hypot(other.x - place.x, other.y - place.y)));
+  const tip = places.reduce((a, b) => clear(a) >= clear(b) ? a : b);
+  expect(clear(tip)).toBeGreaterThan(12);
+  await page.mouse.click(tip.x, tip.y); await idle(page);
+  await expect(said).toHaveText('1 point selected');
+  await expect(carried).toHaveCount(0);
+  // B: on. The Mood Board, whose key B is elsewhere, stays as it was.
+  const board = await page.locator('#board-toggle').textContent();
+  await key(page, 'b');
+  await expect(status).toHaveText(/^Soft selection · Reach [\d.]+ mm · \d+ more points move with what is chosen/);
+  await expect(page.locator('#cage-soft-on')).toBeChecked();
+  expect(await page.locator('#board-toggle').textContent()).toBe(board);
+  expect(await carried.count()).toBeGreaterThan(2);
+  await expect(said).toHaveText(/^1 point selected · soft: \d+ more points move with it$/);
+  await expect(page.locator(`.cage-handles button[data-cage-point="${tip.id}"]`)).toHaveAttribute('aria-pressed', 'true');
+  // The Inspector's position is the chosen point's own, not Mixed over all that move.
+  await expect(page.locator('#channel-px')).not.toHaveValue('');
+  const reach = Number(await page.locator('#cage-soft-reach').inputValue());
+  expect(reach).toBeGreaterThan(1);
+  // B held, a drag to the right in the view: the reach grows, and soft selection stays on when B is let go.
+  const view = await canvas(page).boundingBox();
+  await canvas(page).focus(); await page.keyboard.down('b');
+  await page.mouse.move(view.x + view.width / 2, view.y + view.height * .8); await page.mouse.down();
+  await page.mouse.move(view.x + view.width / 2 + 80, view.y + view.height * .8, { steps: 4 });
+  await expect(status).toHaveText(/^Soft selection · Reach [\d.]+ mm · \d+ more points? within it$/);
+  await expect(page.locator('.cage-soft-ring')).toBeVisible();
+  await page.mouse.up(); await page.keyboard.up('b'); await idle(page);
+  await expect(page.locator('.cage-soft-ring')).toBeHidden();
+  await expect(page.locator('#cage-soft-on')).toBeChecked();
+  expect(Number(await page.locator('#cage-soft-reach').inputValue())).toBeGreaterThan(reach);
+  // (The press and release of that drag chose nothing else and let go of nothing.)
+  await expect(said).toHaveText(/^1 point selected · soft: \d+ more points? move with it$/);
+  // A drag of the chosen point is one Undo step.
+  const where = () => Promise.all(['px', 'py', 'pz'].map(axis => page.locator(`#channel-${axis}`).inputValue())), began = await where();
+  const at = await page.locator(`.cage-handles button[data-cage-point="${tip.id}"]`).boundingBox(), from = [at.x + at.width / 2, at.y + at.height / 2];
+  await page.mouse.move(from[0], from[1]); await page.mouse.down();
+  await page.mouse.move(from[0] + 30, from[1] - 20, { steps: 5 });
+  await page.mouse.up(); await idle(page);
+  await expect.poll(where, { message: 'the chosen point has moved' }).not.toEqual(began);
+  await expect(said).toHaveText(/^1 point selected · soft: \d+ more points? move with it$/);
+  await key(page, 'Control+z');
+  await expect.poll(where, { message: 'one Undo puts it back' }).toEqual(began);
+  // The falloff, from the Inspector; then B, pressed with nothing clicked in between: off, and no point is tinted.
+  // (The list gave the keys back to the view: with the focus left on it, B would be typed at the list.)
+  await page.selectOption('#cage-soft-curve', 'sharp'); await idle(page);
+  await expect(page.locator('#cage-soft-curve')).toHaveValue('sharp');
+  await page.keyboard.press('b'); await idle(page);
+  await expect(status).toHaveText('Soft selection off · Only what is chosen moves');
+  await expect(carried).toHaveCount(0);
+  await expect(page.locator('#cage-soft-on')).not.toBeChecked();
+  // The tick, clicked: on; a reach typed and Enter; and B again at once: off.
+  await page.locator('#cage-soft-on').click(); await idle(page);
+  await expect(page.locator('#cage-soft-on')).toBeChecked();
+  await page.locator('#cage-soft-reach').fill('25'); await page.keyboard.press('Enter'); await idle(page);
+  await expect(status).toHaveText(/^Soft selection · Reach 25(\.0)? mm · /);
+  await page.keyboard.press('b'); await idle(page);
+  await expect(status).toHaveText('Soft selection off · Only what is chosen moves');
+  await expect(page.locator('#cage-soft-on')).not.toBeChecked();
+});

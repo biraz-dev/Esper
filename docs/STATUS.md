@@ -2,7 +2,49 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 27 December: the Cage's Slide: a loop slides along the cage, and merges into the next (live time to follow)
+## 27 December: soft selection on a Cage, first step: nearby points move with what you choose (live time to follow)
+
+Pull request #21, on your word of 27 December (soft selection in Maya's three modes, the result left as a Field; then "Sounds like a good plan. Let's see how this goes."). The plan is `docs/soft-selection.md`. This is its first step: **the transform tool on a Cage**, so that you can judge the feel of B, the reach and the falloff before the rest is built on it.
+
+- **What you should see**
+  1. Select a Cage and choose a point, an edge or a face (1, 2, 3). Press **B**. The points near what you chose are tinted: yellow where they will move nearly whole, through orange to a dim red where they will barely move. The footer says how many ("Soft selection · Reach 30.7 mm · 12 more points move with what is chosen").
+  2. **Drag a handle, or move, scale or turn with the gizmo** (W, E, R): the tinted points go along, each by its share, and the form follows as in any drag. In a turn each goes its share of the angle, so a limb bends round and does not thin. One Undo step.
+  3. **Hold B and drag sideways in the view**: a dashed ring grows and shrinks round what is chosen, and the tint follows. That is the reach. The view does not turn while B is held.
+  4. In the Inspector there is a **Soft** row: a tick, the **Reach** in millimetres, and the **Falloff**: Smooth, Linear, Sharp (stays close to what you chose) or Dome (carries nearly everything in reach).
+  5. **B again** switches it off, and only what is chosen moves.
+- **What it is, and is not yet**: this is the "Move points" way of the plan: the cage's own points move, as in Maya, and nothing is left behind. **The Field left behind, the gradient on the clay itself, Surface and Object modes and other shapes are not built yet.** Today the tint is on the points (and on edge and face handles), not on the surface.
+- **Picks I made, all yours to change**
+  1. **B is soft selection while a Cage's points show**, ahead of the Mood Board, which keeps B everywhere else.
+  2. **The reach starts at 35% of the Cage's longest side**, and is kept in millimetres from Cage to Cage while the page is open: after a large Cage, a small one starts with everything in reach.
+  3. **Distance is measured straight through space** (Volume mode), between the places the points show at. A chosen edge counts along its whole length; a face by its sides and diagonals.
+  4. **After each move the weights are measured again** from where the points now are, as Maya does.
+  5. **The gizmo stands at what is chosen**, not at the middle of everything that moves.
+  6. **A number typed into Position moves only what is chosen.**
+  7. **Pinned points are never carried along.**
+  8. **The tint**: yellow, orange, dim red, as Maya's, on a small square where a chosen point is a round dot.
+  9. **A carried point takes its share of a turn's angle** (the reviewer's finding, below). Paint's own weights still go the straight way, as they always have; whether Paint should turn this way too is yours to say.
+- **Known limits**
+  - **No gradient on the surface yet**, only on the handles. A Cage with few points in reach gives a blunt fade: the falloff acts on the cage's points, and the clay follows them.
+  - **Points on the far side of the form are carried too** (that is Volume mode) but their handles are not shown, so you do not see their tint. Surface mode, later in the plan, is the cure for a finger moving its neighbour.
+  - **Paint's own weights still work** and combine with it: a point painted at half strength carries its neighbours at up to half.
+  - **The ring is a circle about the middle of what is chosen**: for an edge, a face or several points the true reach runs further than it shows.
+  - **Soft selection is not in Search or Hotkeys yet**, and B cannot be given another key.
+  - The settings are not saved with the project. Nothing was measured on the Chromebook; the tool adds no work to the display.
+- **The reviewer** (the session's, before the pull request) found no fault in a plain drag or the gizmo's move, and these, all mended:
+  1. **A turn drew the carried points inward** (a point at half weight lost 29% of its distance from the axis in a quarter turn, and all of it in a half turn): each went the straight way to where the whole turn would have put it. Now each goes its share of the angle (`src/turn-share.ts`), its handle and its control point alike.
+  2. **After the Soft row was used, B did nothing** until the view was clicked: the key was typed at the tick or the list. The row gives the keys back to the view after each change, and Enter in the Reach box sets it.
+  3. **Points on surface, switched while it was on, kept the old weights** (up to 0.59 off). They are measured again.
+  4. **B with nothing chosen did not move the Inspector's tick**, and the footer spoke of "0 more points". The row is told, and the footer says to choose something.
+  5. **B let go under a box that had opened during the press** (the rename box) switched it under the box. It switches nothing.
+  6. **The click swallowed after a reach drag could stay armed** and take the next press of a button by Space or Enter. The swallow is gone: it was not needed, since the scene picks as the pointer is let go, which the reach drag already takes.
+  7. **A reach drag whose release was lost** went on following the pointer. It ends at the first move with no button held.
+  8. Smaller: the Reach box's arrows stepped to odd values; the ring was placed by the canvas alone; a tinted handle did not whiten under the pointer; a half-weight tint looked like a chosen point (hence the square).
+  9. **Tests that would have passed on wrong code**: nothing moved carried points with the gizmo's sums, and most of the B key was unguarded (17 of the reviewer's 21 wrong versions passed). The tests now hold them.
+- **GitHub's own review** then found one more, mended before the merge: **turned past half a turn in one drag, the carried points leapt to the other side of the axis**, and at a whole turn they snapped home. The share was read from the gizmo's matrix, which knows 200 degrees only as 160 the other way. A gesture now remembers the angle the hand has come to, either way round and past whole turns (`turnMemory` in `src/turn-share.ts`), for the handles and the cage's points alike.
+- **How it was checked**: `scripts/cage-soft.test.mjs` (8 tests: the four curves, the distance to an edge, what is carried and what is not, the reach dragged, the Inspector's row, a share of a turn, a turn followed through two and a quarter turns and back) and three more in `scripts/cage-handles.test.mjs` (B, the drag that carries points by their weights in one Undo step, the weights measured afresh, the reach dragged with B held, edges and faces, pinned points). A fourth there turns and scales through the gizmo's own sums. **63 wrong versions** were written and each seen to fail a test (29 of the first build, 26 of the reviewer's mends, 8 of the followed turn; listed in the two files). A browser test chooses a point with the mouse, presses B, drags the reach and the point, undoes it, and presses B straight after using the Soft row; walks on this computer's graphics card went through the same, and through the gizmo's move, scale and turn, with no browser error. **Not held by a test**: where the gizmo stands and the footer's count (seen in the walks); a turn past half a turn was tried through the gizmo's own sums in Node, not by hand in a browser. The whole check (`npm run ci:checks`) passed on the final code: 2,939 Node tests, none failing.
+- **What to try** (hard refresh first): Create → a **Curled tentacle** Cage. Click a point near its tip, press **B**, and drag the point: the end of the limb bends with it. Hold **B** and drag sideways to widen the reach, then drag the point again: more of the limb comes along. Try Falloff: Sharp and Dome. Then press **2**, choose an edge round the limb, and scale it with **E**: the limb swells and thins smoothly either side.
+
+## 27 December: the Cage's Slide: a loop slides along the cage, and merges into the next (live 16:39 UTC 27 December)
 
 Pull request #20, on your word of 27 December ("Slide, if you slide a loop to overlap another loop they merge, it's a way to remove a loop intuitively."). A loop of a Cage's edges can now be slid along the cage, and slid onto its neighbour it is merged into it: the loop is gone, and the form stays.
 

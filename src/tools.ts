@@ -97,6 +97,8 @@ export function createTools(
     const result = new THREE.Vector3();
     let total = 0;
     for (const mesh of meshes) {
+      // (A point that a soft selection only carries along has no say in where the gizmo stands: cage-soft.ts.)
+      if (mesh.userData.selectionSoft === true) continue;
       const weight = isComponent(mesh) ? THREE.MathUtils.clamp(mesh.userData.selectionWeight ?? 1, 0, 1) : 1;
       result.addScaledVector(isComponent(mesh) ? mesh.position : worldPivotPosition(mesh), weight); total += weight;
     }
@@ -201,7 +203,8 @@ export function createTools(
       : (meshes.length === 1 && !isComponent(mesh) ? worldPivotPosition(mesh) : mesh.position).toArray();
     const label = tool === 'scale' ? locator ? 'Display size' : 'Scale' : tool === 'rotate' ? 'Rotation °' : 'Position';
     const points = isComponent(meshes[0]);
-    const name = meshes.length === 1 ? mesh.name : `${meshes.length} ${points ? 'points selected' : 'selected'} · Pivot`;
+    const chosen = meshes.filter(each => each.userData.selectionSoft !== true).length, carried = meshes.length - chosen;
+    const name = meshes.length === 1 ? mesh.name : `${chosen} ${points ? `point${chosen === 1 ? '' : 's'} selected` : 'selected'}${carried ? ` (${carried} more carried along)` : ''} · Pivot`;
     info.value = `${name} · ${label}: ${numbers.map(number => number.toFixed(2)).join(', ')}`;
   }
   function attach() {

@@ -16,6 +16,7 @@ import { isCurve, type LatticeData, latticeCount, latticePoint, resizeLattice, u
 import { createLatticeHandles } from './lattice-handles';
 import { createCageHandles } from './cage-handles';
 import { createCageToolsView } from './cage-tools-view';
+import { createCageSoftView } from './cage-soft-view';
 import { createSelectionModes } from './selection-modes';
 import { installMatrixBar } from './matrix-bar';
 import { mergeWeightedSelection } from './selection-math';
@@ -186,7 +187,9 @@ export function createMainTools(deps: ToolsDeps) {
       editing: () => !!getHistory()?.editing,
       step: change => { beginEdit(); try { change(); modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); } finally { commitEdit(); } syncPaletteSoon(); },
       show: createCageToolsView(document, tool => getCageHandles()?.useTool(tool), weight => getCageHandles()?.setCrease(weight),
-        (percent, done) => getCageHandles()?.slideTo(percent, done)) } }));
+        (percent, done) => getCageHandles()?.slideTo(percent, done)),
+      showSoft: createCageSoftView(document, patch => { getCageHandles()?.setSoft(patch); invalidate(); syncPaletteSoon(); },
+        () => renderer.domElement.focus({ preventScroll: true })) } }));
   setCurveEditor(createCurveEditor({
     canvas: renderer.domElement, getCamera: () => view.camera,
     getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCurve(getSelected()[0]) ? getSelected()[0] : null,
@@ -707,7 +710,8 @@ export function createMainTools(deps: ToolsDeps) {
       boxHoldsPage()) return;
     event.preventDefault(); event.stopImmediatePropagation(); cycleSelection();
   }, true);
-  setChannels(createChannels({ getTargets: () => componentTargets().length ? componentTargets() : getSelected(),
+  // (Points that a soft selection only carries along are not typed at: a value typed moves what is chosen.)
+  setChannels(createChannels({ getTargets: () => componentTargets().length ? componentTargets().filter(target => target.userData.selectionSoft !== true) : getSelected(),
     getObjects: () => objects, onStart: beginTransform,
     onChange: () => { applyComponents(); modifiers.update(); tools.sync(); syncPaletteSoon(); }, onEnd: endTransform,
     isBusy: () => isInteracting() || placementActive(),

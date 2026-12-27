@@ -337,7 +337,13 @@
         <button type="button" id="cage-tool-extrude">Extrude</button>
         <button type="button" id="cage-tool-inset">Inset</button>
       </div>
-      <small id="cage-hint" hidden>Cage · <span id="cage-selection">Whole cage</span> · 1, 2, 3 pick points, edges, faces · Click / Shift-click to select · W/E/R transforms selection · Shift+E, I and L are the tools' keys · Escape returns to the whole cage</small>
+      <div id="cage-soft" class="cage-soft" role="group" aria-label="Soft selection" hidden>
+        <label for="cage-soft-on"><input id="cage-soft-on" type="checkbox" aria-label="Soft selection" /> Soft</label>
+        <label for="cage-soft-reach">Reach <input id="cage-soft-reach" type="number" min="0.01" step="any" aria-label="Soft selection reach in millimetres" /> mm</label>
+        <label for="cage-soft-curve">Falloff <select id="cage-soft-curve" aria-label="Soft selection falloff"></select></label>
+        <small id="cage-soft-count"></small>
+      </div>
+      <small id="cage-hint" hidden>Cage · <span id="cage-selection">Whole cage</span> · 1, 2, 3 pick points, edges, faces · Click / Shift-click to select · W/E/R transforms selection · Shift+E, I and L are the tools' keys · B is soft selection · Escape returns to the whole cage</small>
       <small id="curve-hint" hidden>Bézier · Click / Shift-click knots or handles · W/E/R edits selection · Copy count is in Inspector · Escape returns to the curve</small>
     </div>
     <dialog id="rename-dialog" aria-labelledby="rename-title">
