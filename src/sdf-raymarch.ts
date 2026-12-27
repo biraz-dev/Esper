@@ -2852,8 +2852,9 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
       heldShown.wanted = matrixLook.blocked && !!analysis?.pieces && analysis.pieces.solo >= 0;
       heldShown.drawn = heldShown.waiting = heldShown.without = 0;
       // A soft selection's gradient, on the groups that hold the shape being edited (variantMaterial, softKind):
-      // not under Analysis or Matrix, whose colours are the surface's then.
-      const tint = analysis ? null : softTint.tint;
+      // not under Analysis or Matrix, whose colours are the surface's then, and not in a render, which shows no
+      // selection (it is drawn with no outline: main.ts).
+      const tint = analysis || !(outline > 0) ? null : softTint.tint;
       softShown.wanted = !!tint;
       softShown.drawn = softShown.waiting = softShown.without = 0;
       groups.forEach((group, i) => {

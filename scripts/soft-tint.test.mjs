@@ -17,9 +17,13 @@ import { load } from './load-typescript.mjs';
 // again each time the tint comes back; the passes' programs made from the variant; one that does not link tried
 // again; the reach, the falloff's number or a stretch's weight not handed over; a stretch of an earlier tint left
 // counted; more than 32 stretches handed over, or the lightest kept; Smooth and Sharp exchanged in the shader.
+// After the review (27 December) these too: the tint kept in a render, or under Matrix; the two kinds of variant
+// sharing their tables, or their count of failures; the shader's loop reading a stretch past the count, its guard
+// dropped, or its colours run backwards (the lines are recorded below); the display taking more stretches than
+// it holds from a tint handed to it whole; hide() not telling; a stretch with a place that is no number kept.
 const root = new URL('..', import.meta.url);
 const { THREE, raymarch, kinds } = await displayKinds(root);
-const { createRaymarchPreview } = raymarch;
+const { createRaymarchPreview, matrixLook } = raymarch;
 const { softTint, softStretches, SOFT_STRETCHES, SOFT_CURVE_INDEX } = await load('soft-tint');
 const { softWeight, SOFT_CURVES } = await load('cage-soft');
 
@@ -30,7 +34,8 @@ const tintOf = (object, more = {}) => ({ object, stretches: softStretches([{ a: 
 async function withDisplay(run) {
   const scene = new THREE.Scene(), renderer = standInRenderer(), preview = createRaymarchPreview(scene, renderer);
   const boxes = () => scene.children.filter(child => child.userData.gpuPreview && child.visible);
-  try { softTint.tint = null; await run({ renderer, preview, show: (groups, analysis = null) => { preview.show(groups, 1e-3, 1.5, undefined, analysis); return boxes().map(box => box.material); } }); }
+  const boxesOf = () => boxes().map(box => box.material);
+  try { softTint.tint = null; await run({ renderer, preview, boxesOf, show: (groups, analysis = null) => { preview.show(groups, 1e-3, 1.5, undefined, analysis); return boxes().map(box => box.material); } }); }
   finally { softTint.tint = null; softTint.shown = 'off'; preview.dispose(); }
 }
 /** The lines of each stretch of `source` between `#ifdef SOFT_TINT` and its `#endif`, comments left out. */
@@ -107,7 +112,7 @@ test('a tint asked for: the variant is compiled in the background for the group 
 });
 
 test('only the group that holds the shape is tinted; a bent group has no variant; Analysis and Matrix keep their colours', async () => {
-  await withDisplay(({ renderer, show }) => {
+  await withDisplay(({ renderer, preview, show, boxesOf }) => {
     const groups = [kinds['a ball'](), kinds['five shapes, cut and kept']()];
     softTint.tint = tintOf(groups[1].shapes[0]);
     show(groups); renderer.ready = () => true; show(groups);
@@ -117,6 +122,23 @@ test('only the group that holds the shape is tinted; a bent group has no variant
     // Under Analysis the surface's colours are its own: the plain programs, and nothing asked.
     const analysis = { mode: 1, direction: new THREE.Vector3(0, 1, 0), threshold: 0 };
     assert.deepEqual(show(groups, analysis).map(holds), [false, false]); assert.equal(softTint.shown, 'off');
+    // Under Matrix too, and in a render, which shows no selection (drawn with no outline).
+    const matrix = { mode: 3, direction: new THREE.Vector3(0, 1, 0), threshold: 0, pieces: { grid: new THREE.Data3DTexture(new Uint8Array(8), 2, 2, 2),
+      origin: new THREE.Vector3(), cell: 1, dims: new THREE.Vector3(2, 4, 2), pulls: [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0)], comfortable: .05, stale: false, solo: -1, allowance: .3 } };
+    assert.deepEqual(show(groups, matrix).map(holds), [false, false]); assert.equal(softTint.shown, 'off');
+    assert.deepEqual(show(groups).map(holds), [false, true]);
+    preview.show(groups, 1e-3, 0);
+    assert.deepEqual(boxesOf(preview).map(holds), [false, false], 'a render'); assert.equal(softTint.shown, 'off');
+    assert.deepEqual(show(groups).map(holds), [false, true]);
+    // Hidden: told; with nothing asked, off.
+    let told = 0; const was = softTint.told; softTint.told = () => told++;
+    preview.hide(); assert.deepEqual([softTint.shown, told], ['unavailable', 1]);
+    softTint.tint = null; preview.hide(); assert.deepEqual([softTint.shown, told], ['off', 2]);
+    softTint.told = was;
+    softTint.tint = tintOf(groups[1].shapes[0]);
+    // A tint handed over whole with more stretches than the display holds: the first 32, and no more.
+    softTint.tint = tintOf(groups[1].shapes[0], { stretches: new Float32Array(7 * 40).fill(1) });
+    assert.deepEqual(show(groups).map(material => material.uniforms.softLook.value.x), [0, SOFT_STRETCHES]);
     // A shape in no group shown: nothing to tint.
     softTint.tint = tintOf(new THREE.Mesh());
     assert.deepEqual(show(groups).map(holds), [false, false]); assert.equal(softTint.shown, 'unavailable');
@@ -129,6 +151,43 @@ test('only the group that holds the shape is tinted; a bent group has no variant
     assert.ok(!holds(material) && 'WARPED' in material.defines); assert.equal(softTint.shown, 'unavailable');
     assert.ok(!renderer.compiled.some(holds), 'no bent program with the gradient in it is ever compiled');
   });
+});
+
+test('the gradient\'s variant and Matrix\'s are two: each program has one of each, and one kind that does not compile here does not stop the other', async () => {
+  const shading = solo => ({ mode: 3, direction: new THREE.Vector3(0, 1, 0), threshold: 0, pieces: { grid: new THREE.Data3DTexture(new Uint8Array(8), 2, 2, 2),
+    origin: new THREE.Vector3(), cell: 1, dims: new THREE.Vector3(2, 4, 2), pulls: [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0)], comfortable: .05, stale: false, solo, allowance: .3 } });
+  const held = material => 'MATRIX_HELD' in material.defines, look = { ...matrixLook };
+  try {
+    matrixLook.blocked = true; matrixLook.whole = true;
+    await withDisplay(({ renderer, show }) => {
+      const group = kinds['a ball']();
+      softTint.tint = tintOf(group.shapes[0]);
+      show([group]); renderer.ready = () => true; show([group]);
+      const [soft] = show([group]);
+      assert.ok(holds(soft) && !held(soft));
+      // Matrix with a piece out, on the same program: its own variant, another material.
+      show([group], shading(1)); show([group], shading(1));
+      const [matrix] = show([group], shading(1));
+      assert.ok(held(matrix) && !holds(matrix) && matrix !== soft, 'Matrix\'s own');
+      assert.equal(show([group])[0], soft, 'and the gradient\'s again');
+      assert.deepEqual(renderer.compiled.map(material => [holds(material), held(material)]), [[false, false], [true, false], [false, true]], 'the program, and one variant of each kind');
+    });
+    // Where the gradient does not compile (two tried, then none asked for), Matrix's look is still to be had.
+    const warn = console.warn, warned = [];
+    console.warn = message => warned.push(String(message));
+    try {
+      await withDisplay(({ renderer, show }) => {
+        const makers = [kinds['a ball'], kinds['five shapes, cut and kept'], kinds['a converted mesh']];
+        renderer.links = material => !holds(material); renderer.ready = () => true;
+        for (const make of makers) { const group = make(); softTint.tint = tintOf(group.shapes[0]); show([group]); show([group]); assert.ok(!holds(show([group])[0])); }
+        assert.equal(renderer.compiled.filter(holds).length, 2, 'two tried, the third not asked for'); assert.equal(warned.length, 1);
+        softTint.tint = null;
+        const group = kinds['a ball']();
+        show([group], shading(1)); show([group], shading(1));
+        assert.ok(held(show([group], shading(1))[0]), 'Matrix\'s variant, made and drawn');
+      });
+    } finally { console.warn = warn; }
+  } finally { Object.assign(matrixLook, look); }
 });
 
 test('a variant that does not link is not drawn or tried again: the plain program, and a warning said once', async () => {
@@ -162,7 +221,25 @@ test('the falloff in the shader is the one the points are weighed by, and a tint
   // The distance is to the stretch from end to end, and a stretch's own weight scales it.
   assert.match(tintBlocks(fragment)[1].join('\n'), /float t = clamp\(length\(from - along \* clamp\(dot\(from, along\) \/ max\(dot\(along, along\), 1e-20\), 0\.0, 1\.0\)\) \/ softLook\.y, 0\.0, 1\.0\);/);
   assert.match(tintBlocks(fragment)[1].join('\n'), /most = max\(most, softA\[i\]\.w \* w\);/);
-  // Seven numbers a stretch; past 32, the heaviest are kept.
+  // The whole of the tint's lines, as recorded: the loop stops at the count, Analysis, Matrix and the outline keep
+  // their own colours, and the colours run from a dim red through orange to yellow.
+  assert.deepEqual(tintBlocks(fragment)[1], [
+    'if (analysis == 0 && ring.a <= 0.0 && softLook.x > 0.5) {',
+    'float most = 0.0;',
+    `for (int i = 0; i < ${SOFT_STRETCHES}; i++) {`,
+    'if (float(i) >= softLook.x) break;',
+    'vec3 a = softA[i].xyz, along = softB[i].xyz - a, from = point - a;',
+    'float t = clamp(length(from - along * clamp(dot(from, along) / max(dot(along, along), 1e-20), 0.0, 1.0)) / softLook.y, 0.0, 1.0);',
+    'float w = softLook.z < 0.5 ? 1.0 - t * t * t * (10.0 - 15.0 * t + 6.0 * t * t) : softLook.z < 1.5 ? 1.0 - t : softLook.z < 2.5 ? (1.0 - t) * (1.0 - t) : sqrt(1.0 - t * t);',
+    'most = max(most, softA[i].w * w);',
+    '}',
+    'vec3 hue = most > 0.5 ? mix(vec3(0.89, 0.17, 0.01), vec3(1.0, 0.69, 0.033), 2.0 * most - 1.0) : mix(vec3(0.32, 0.01, 0.005), vec3(0.89, 0.17, 0.01), 2.0 * most);',
+    'float light = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));',
+    'gl_FragColor.rgb = mix(gl_FragColor.rgb, hue * (0.3 + 1.1 * light), softLook.w * smoothstep(0.0, 0.12, most));',
+    '}',
+  ]);
+  // Seven numbers a stretch; past 32, the heaviest are kept. One with a place that is no number is left out.
+  assert.equal(softStretches([{ a: [1, 2, NaN], b: [4, 5, 6], weight: 1 }, { a: [1, 2, 3], b: [4, 5, 6], weight: 1 }]).length, 7);
   assert.deepEqual([...softStretches([{ a: [1, 2, 3], b: [4, 5, 6], weight: .25 }])], [1, 2, 3, 4, 5, 6, .25]);
   const many = Array.from({ length: 40 }, (_, i) => ({ a: [i, 0, 0], b: [i, 1, 0], weight: i < 10 ? .5 : 1 })), kept = softStretches(many);
   assert.equal(kept.length, 7 * SOFT_STRETCHES);

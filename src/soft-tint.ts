@@ -41,7 +41,9 @@ export function softTintShown(shown: typeof softTint.shown) {
 
 /** The numbers of a tint's stretches, the heaviest first where there are more than the display holds. */
 export function softStretches(stretches: readonly { a: readonly number[]; b: readonly number[]; weight: number }[]): Float32Array {
-  const kept = stretches.length > SOFT_STRETCHES ? [...stretches].sort((one, other) => other.weight - one.weight).slice(0, SOFT_STRETCHES) : stretches;
+  // (A stretch with a place that is no number is left out: it could be drawn nowhere, and would never compare equal.)
+  const sound = stretches.filter(stretch => [...stretch.a, ...stretch.b, stretch.weight].every(Number.isFinite));
+  const kept = sound.length > SOFT_STRETCHES ? [...sound].sort((one, other) => other.weight - one.weight).slice(0, SOFT_STRETCHES) : sound;
   const out = new Float32Array(7 * kept.length);
   kept.forEach((stretch, i) => out.set([stretch.a[0], stretch.a[1], stretch.a[2], stretch.b[0], stretch.b[1], stretch.b[2], stretch.weight], 7 * i));
   return out;

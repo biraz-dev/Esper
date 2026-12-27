@@ -1361,7 +1361,8 @@ test('the gizmo turns each carried point by its share of the angle, about what i
 // The gradient on the clay (src/soft-tint.ts). Wrong versions each seen to fail this test: nothing told at a frame, or
 // none while the handles are hidden; no frame asked of the page, or one at every frame; hidden handles keeping the
 // tint; the falloff told as Smooth; the overlay not told how the display had it; a stretch left where it was chosen
-// through a move; a stretch's weight not its own; the reach as it first was; a side two faces share told twice.
+// through a move; a stretch's weight not its own (every one told whole); the reach as it first was; a side two
+// faces share told twice, at the lighter weight, or counted once only when both run it the same way.
 test('the display is told what to tint: the chosen points\' places as stretches, the reach and the falloff, following a drag, and nothing once soft selection is off', async () => {
   const { softTint, SOFT_CURVE_INDEX } = await load('soft-tint');
   const { cage, editor, shown, log, viewport, canvas } = await cagePage('curl');
@@ -1404,8 +1405,24 @@ test('the display is told what to tint: the chosen points\' places as stretches,
     editor.setPart('face'); editor.update();
     const faces = cageOuterFaces(cage().userData.cage), pair = faces.flatMap((one, i) => faces.slice(i + 1).map((other, j) => [i, i + 1 + j, one.filter(id => other.includes(id)).length])).find(([, , shared]) => shared === 2);
     assert.ok(pair && faces[pair[0]].length === 4 && faces[pair[1]].length === 4, 'two four-sided faces with a side in common');
-    editor.select([pair[0], pair[1]]); editor.update();
-    assert.equal(softTint.tint.stretches.length / 7, 11);
+    // (Every such pair of the form: the two faces run their common side one way or the other.)
+    const pairs = faces.flatMap((one, i) => faces.slice(i + 1).map((other, j) => [i, i + 1 + j, one.filter(id => other.includes(id))])).filter(([i, j, shared]) => shared.length === 2 && faces[i].length === 4 && faces[j].length === 4);
+    assert.ok(pairs.length > 8);
+    for (const [i, j, shared] of pairs) {
+      editor.select([i, j], [.5, 1]); editor.update();
+      assert.equal(softTint.tint.stretches.length / 7, 11, `faces ${i} and ${j}`);
+      // The side they share is told at the heavier face's weight; the lighter face's own sides at its own.
+      const firmAt = new Map(editor.targets.filter(target => target.userData.selectionSoft !== true).map(target => [target.userData.cagePoint, target.position.toArray()]));
+      const weightOf = (a, b) => { for (let k = 0; k < 11; k++) { const each = stretch(softTint.tint, k); if (near(each.slice(0, 6), [...firmAt.get(a), ...firmAt.get(b)]) || near(each.slice(0, 6), [...firmAt.get(b), ...firmAt.get(a)])) return each[6]; } };
+      assert.equal(weightOf(shared[0], shared[1]), 1, 'the common side, at the heavier');
+      const own = faces[i].filter(id => !shared.includes(id));
+      assert.equal(weightOf(own[0], own[1]), .5, 'the lighter face\'s own side');
+    }
+    // Paint's weights on chosen points: each stretch at its point's own.
+    editor.setPart('point'); editor.update();
+    const [first, second] = shown();
+    editor.select([first, second], [1, .25]); editor.update();
+    assert.deepEqual([...Array(2)].map((_, k) => stretch(softTint.tint, k)[6]).sort(), [.25, 1]);
     editor.setPart('edge'); editor.update(); editor.select([edge]); editor.update();
     // Nothing chosen, soft selection off, the handles hidden: nothing to tint, a frame each time it goes.
     editor.select([]); editor.update();

@@ -116,6 +116,8 @@ export function createCageHandles(options: CageHandlesOptions) {
   // points' targets now are, so the gradient follows a drag, and asks the page for a frame when they have changed.
   let softHeart: SoftCore[] = [];
   function tellTint() {
+    // (Nothing asked and nothing held: nothing to do, at every frame of every Cage shown.)
+    if (!soft.on && !softTint.tint) return;
     const object = getSelected(), on = soft.on && !!owner && owner === object && softHeart.length > 0 && !overlay.hidden;
     const at = new Map<number, THREE.Vector3>();
     if (on) for (const point of firm()) at.set(point.userData.cagePoint as number, point.position);
