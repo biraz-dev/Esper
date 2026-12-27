@@ -2,7 +2,33 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 24 to 26 December: a smoother Cage (live time to follow)
+## 26 December: no stitches along a Cage's joins at a small Junction blend (live time to follow)
+
+Pull request #16, on your words of 26 December. After the smoother Cage went live you asked "Can we continue to improve smoothness?", and of three directions put to you chose the first: joins rounded cleanly at the grid's own scale, knowing that a blend of 0 would then be a very small round and no longer a hard crease.
+
+- **What you should see**: on your tube, a Junction blend of 0 or 1 gives a clean, tight crease where the arch meets the body. It showed a row of stitches there, one for each cell of the grid that the crease crossed. A blend over 2 mm is exactly as it was. Under the box the Inspector now says what a smaller blend is drawn as: "Drawn as 2.0 mm, the smallest round this grid shows cleanly".
+- **What changed**: where a Cage's own parts meet, the fillet is never narrower than 2.8 steps of the Cage's grid, whatever Junction blend it has, 0 too, and whatever width of its own a crossing has. On your tube that is 2 mm at Balanced, 1.5 mm at Fine and 1 mm at Extra fine: a finer Detail gives a tighter crease. Two parts that only just touch still have next to no fillet, which grows as they move into each other, as before. The points on the surface are placed by the fillet that was laid.
+- **Why that size**: measured first on an exact crease, with no engine in it: read between the nodes of a grid, a bare crease stands off its true place by up to a quarter of a step, a fillet 2 steps wide by an eighth, one 3 steps wide by a thirteenth. Then through the page on your tube: plain stitches at 0 and 0.75 mm, faint ones at 1 and 1.5 mm, none at 2 mm.
+- **What it costs**: a Cage at a blend under the least round now takes the time of a Cage with a small blend: about an eighth longer than a blend of 0 took (your tube 77 ms where it took 70; of ten forms a fifth longer at most). Nothing else changes speed.
+- **Tried and dropped on the way**: holding a fillet to a least width where two parts only just touch (it changed almost nothing, and made three wild forms worse). And a finding about my own measure: its "rough" share of a join reads a tight fillet as rough even when the fillet is exact (11 to 19% for an exact fillet 4 steps wide), so the 15 to 36% I gave you for blends of 3 to 3.75 mm overstated what is there. Seen close, those are a faint mottling.
+- **Picks made for you, each yours to turn**
+  1. The least round is 2.8 steps, the smallest at which the page showed no stitches on your tube (`CAGE_LEAST_ROUND` in `src/volume-quality.ts`). Smaller brings faint stitches back; 0 gives back the bare crease.
+  2. It is reckoned in steps of the grid, not in millimetres, so that a finer Detail gives a tighter crease.
+  3. The Junction blend box still shows what you typed, 0 too. Its tooltip no longer says "0 keeps a hard edge", but: "Never by less than about three steps of the grid: a sharper crease shows the grid as a row of stitches."
+  4. While a point is dragged the Cage is drawn on a coarser grid, and its least round is wider for that moment, as its steps are.
+  5. The words under the box appear only where the blend typed is under the least round by a twentieth of a millimetre or more, and give it to a tenth: "Drawn as 2.0 mm, the smallest round this grid shows cleanly" (of several Cages selected, the span of theirs).
+- **Known limits**
+  - There is no truly hard crease where a Cage's own parts meet any more. (Crisp edges of the Cage itself are as they were.)
+  - **The least round goes by the Cage's size**, as its grid does: at Balanced about 2% of the Cage's longest side (up to 3.7% for a compact form). So it is 2 mm on your tube, but about 6 mm on a Cage 300 mm long, where the box then changes nothing from 0 to 6; and on a Cage past about 790 mm it passes the box's most, 16.25 mm, and the box changes nothing at all. The words under the box say what is drawn. Fine and Extra fine bring it down by a quarter and a half.
+  - A Cage saved at a blend under the least round opens with the small round: its join changes by that much, and so does its export.
+  - The torn folds of a Cage pushed deep through itself, and the limits of blocky forms listed below, are as they were.
+- **How it was checked**: on the final code, here: formatting, lint and TypeScript; Rust 208 tests; Node 2,879 of 2,879; the Cage engine's 237 tests (286 with the lab's project files) and the lab's own. Four new tests, each seen failing on plausible wrong versions that its comment names (five, six, three and three of them). The first run of the whole check failed in one test, rightly: I had put the setting where the page's first script would have had to bring in the Cage helper's module, which a guard forbids; it now lies with the page's other choices. Through the built page, on this computer's graphics: your tube close up at blends of 0, 1, 1.9, 2 and 6 mm, before and after, and the words under the box at each; and 14 browser tests in three files. A reviewer read the change before the pull request; its three findings are mended (the module's test did not hold the value, the points' places went by the blend asked for, and my notes gave the least round in your tube's millimetres alone). GitHub's whole run, browser suite included, is the pull request's own.
+- **What to try** (hard refresh first)
+  1. Open your tube, select it, type 0 in **Junction blend** (Inspector, under Cage) and press Enter. Look closely at the crease where the arch meets the body: no stitches.
+  2. Set **Detail** to Extra fine: the crease is tighter.
+  3. Type 6 again: as before.
+
+## 24 to 26 December: a smoother Cage (live 20:35 UTC 26 December)
 
 Pull request #15, on your words of 24 December, with two screenshots and your test tube: "there are some funky surface qualities in the mesh. Anyway you can refine this? I think this maybe a larger exploration related to the engine." It was a larger exploration, and it was worth it: five faults lay behind what you saw, four in the engine that makes a Cage's form and one in the way the page lit it. All five are mended. What goes beyond your words is a pick of mine, on your standing word of 18 December, and is listed below for you to change.
 
@@ -11,7 +37,7 @@ Pull request #15, on your words of 24 December, with two screenshots and your te
   - **A Cage's curves are smooth.** The engine measured to flat facets, and each facet's edge showed as a faint line, in an exported file too. It now measures to the smooth surface that the facets stand for.
   - **No tiles in the light.** Where a Cage curved tightly, along the edge of a shade most of all, the page lit it as flat tiles one grid step wide. That was the page's light, not the form. A Cage is now lit smoothly from the start.
   - **Junction blend grows evenly from 0 to its end (16.25 mm)**, and holds back where there is little to hold on to: two parts that only just touch have hardly any fillet, and it grows as you push them together. A Cage you saved can come out slimmer or fuller at its joins than it was; your tube's fillet holds a quarter more clay.
-  - **At a Junction blend of 0** the crease runs evenly, where it was ragged. Close up it still shows the grid's steps, as fine stitches: a blend of 1 to 2 mm hides them, and a finer Detail makes them smaller.
+  - **At a Junction blend of 0** the crease runs evenly, where it was ragged. Close up it still shows the grid's steps, as fine stitches: a blend of 1 to 2 mm hides them, and a finer Detail makes them smaller. (Since pull request #16, above, no join is rounded by less than hides them.)
   - **Shell walls hold where a Cage's parts cross.** They came out thin there, or open. So the line under Detail names one wall again for every Cage (on your tube, "Shell walls from about 1.7 mm hold"), where it named a second, thicker one "where its own branches meet".
   - Exports, bakes, cuts and Shells take the same smooth form. A Cage's crisp edges stay crisp.
   - **Every scene: the soft shade in creases (ambient occlusion) stays true while you turn and zoom.** A place that a turn brought into sight could keep the shade of whatever had stood in front of it, as a pale patch with a toothed edge. With every pause the shade grew a little lighter, so that after some small turns the creases were streaked. And a zoom stretched it. It now comes out all but as if you had just opened that view. The faults were older than the Cage; they were found while the Cage's light was looked at.

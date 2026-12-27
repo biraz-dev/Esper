@@ -103,6 +103,33 @@ function scene(meshes, update) {
   return state;
 }
 
+// The words under the Junction blend (cageLeastRoundNote; CAGE_LEAST_ROUND, 2.8 steps of the grid): on a grid of
+// 0.40 mm the least round is 1.12 mm. Nothing at the blend a new Cage has; at 0 and at 1 the words; at 1.1, which is
+// within a twentieth of a millimetre, and at 2, nothing; and at Fine, whose step is 0.30 mm and least round 0.84,
+// nothing at 1 and the words at 0.5.
+// Seen failing on a panel that never shows the note, on one that never hides it again, and on a least round
+// reckoned from Balanced's step whatever the grid made (at Fine).
+test('under the Junction blend the Inspector says what a blend below the grid\'s least round is drawn as, and nothing at or over it', async () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    setCageGridMaker({ build: (model, pixel, ask) => Promise.resolve(built({ factor: ask?.factor ?? 1 })) });
+    const at = scene([cage('Cage 1')]), list = page.element('#cage-detail'), junction = page.element('#cage-junction-blend'), note = page.element('#cage-junction-note');
+    const now = () => at.objects[0];
+    const said = async () => { await cagesSettled([now()]); cageShown(now()); await settled(); cageShown(now()); at.panel.sync(); return note.hidden ? null : note.textContent; };
+    const typed = async mm => { junction.value = String(mm); junction.onchange(); return said(); };
+    at.selected = [now()];
+    assert.equal(await said(), null, 'at a new Cage\'s own blend');
+    assert.equal(await typed(0), 'Drawn as 1.1 mm, the smallest round this grid shows cleanly');
+    assert.equal(await typed(1.1), null);
+    assert.equal(await typed(1), 'Drawn as 1.1 mm, the smallest round this grid shows cleanly');
+    assert.equal(await typed(2), null);
+    list.value = 'fine'; list.onchange();
+    assert.equal(await typed(1), null, 'at Fine');
+    assert.equal(await typed(.5), 'Drawn as 0.8 mm, the smallest round this grid shows cleanly', 'at Fine');
+  } finally { page.restore(); }
+});
+
 test('the Inspector\'s Detail list waits for a Cage\'s form, then shows its level and the grid step in the scene; a choice is one Undo step for every Cage selected', async () => {
   const page = standInPage();
   try {

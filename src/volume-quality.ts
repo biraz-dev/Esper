@@ -189,6 +189,35 @@ export const CAGE_WALL_STEPS = 2.3;
 const upToTenth = (value: number) => Math.ceil(value * 10 - 1e-9) / 10;
 
 /**
+ * The narrowest fillet the engine lays where a Cage's own parts meet, in steps of its grid, whatever Junction blend
+ * is asked for, 0 too (cage/volume.rs, set_least_round; the overlap of two parts still holds it narrower where they
+ * only just meet). A crease left bare crosses the grid's cells at every slant, and the page showed each cell it
+ * crossed as a stitch; so did a fillet under about two steps wide. Seen through the page on the owner's form at
+ * Balanced (a step of 0.72 mm): plain stitches at 0 and 0.75 mm, faint ones at 1 and 1.5 mm, none at 2 mm, which is
+ * 2.8 steps. In steps, so that a finer Detail has a finer least round: 2 mm at Balanced, 1.5 at Fine, 1 at Extra
+ * fine, for a form of that size. A grid's step goes by its Cage's size, so on a large Cage the least round is several
+ * millimetres: the Inspector says under the Junction blend what a smaller blend is drawn as (cageLeastRoundNote
+ * below). The owner's choice (26 December), made here in one place; the Cage's
+ * module sets it before every build (cage-module.ts).
+ */
+export const CAGE_LEAST_ROUND = 2.8;
+
+/**
+ * The note under a Cage's Junction blend, where the engine lays a wider fillet than was asked for: its least round
+ * (CAGE_LEAST_ROUND, so many steps of the Cage's grid). `rounds`: of each Cage selected whose form
+ * is made, the blend its box shows and its grid's least round, both in the box's millimetres. Nothing where no blend
+ * lies under its least round by a twentieth of a millimetre: the box then gives what it says. On a large Cage the
+ * least round is several millimetres, and without these words the box would seem to do nothing below it.
+ */
+export function cageLeastRoundNote(rounds: readonly { blend: number; least: number }[]): string | undefined {
+  const under = rounds.filter(({ blend, least }) => least - blend >= .05).map(({ least }) => least);
+  if (!under.length) return undefined;
+  const mm = (round: number) => round.toFixed(1), low = mm(Math.min(...under)), high = mm(Math.max(...under));
+  return low === high ? `Drawn as ${high} mm, the smallest round this grid shows cleanly`
+    : `Drawn as ${low} to ${high} mm, the smallest rounds these grids show cleanly`;
+}
+
+/**
  * The hint under a Cage's Detail, for grid steps from `least` to `most` millimetres in the scene (each Cage's grid's,
  * times its scale; one Cage's alone where they are the same): the step, and the thinnest Shell wall that holds, on every
  * Cage where several are selected, rounded up to a tenth of a millimetre. The wall is reckoned at the step the Cage

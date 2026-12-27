@@ -1283,6 +1283,13 @@ pub extern "C" fn extrude_layer(corners: usize, cells: usize, distance: f32) -> 
 pub extern "C" fn set_detail(factor: f32) {
     volume::set_detail(factor);
 }
+/// The narrowest fillet laid where a cage's own parts meet, in steps of the grid, whatever width
+/// is asked for (a host's choice: Esper's Cage). 0, none, unless set; the lab's own page never
+/// sets it.
+#[no_mangle]
+pub extern "C" fn set_least_round(steps: f32) {
+    volume::set_least_round(steps);
+}
 thread_local! {
     static LAYOUT: RefCell<[f32; 13]> = const { RefCell::new([0.; 13]) };
 }

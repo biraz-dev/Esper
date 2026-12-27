@@ -1316,6 +1316,22 @@ thread_local! {
 pub fn set_detail(factor: f32) {
     DETAIL.with(|detail| detail.set(finite_factor(factor)));
 }
+thread_local! {
+    /// The narrowest fillet laid where a cage's own parts meet, in steps of the grid
+    /// (`set_least_round`): 0, none, unless a host sets another. The lab's own page never sets it.
+    static LEAST_ROUND: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+}
+/// Holds every later fillet to at least `steps` of its grid in width, whatever Junction blend or
+/// width of its own a crossing asks for, 0 too; the overlap of two parts still holds it narrower
+/// where they only just meet. A crease left bare, or rounded by less, crosses the grid's cells at
+/// every slant, and the surface read between the nodes shows each cell it crosses as a stitch: a
+/// quarter of a step high along a bare crease, an eighth with a fillet two steps wide, and the more
+/// plainly the finer a host lights it. Anything but a finite width above zero is taken as 0: a
+/// width of 0 then leaves the crease as it is.
+pub fn set_least_round(steps: f32) {
+    let steps = if steps.is_finite() { steps.max(0.) } else { 0. };
+    LEAST_ROUND.with(|least| least.set(steps));
+}
 fn finite_factor(factor: f32) -> f32 {
     if factor.is_finite() && factor > 0. {
         factor
@@ -1535,7 +1551,8 @@ pub fn build(
     };
     let skins = match &mut bins {
         Some(bins) if meet => {
-            let width = |i: usize| widths.get(i).copied().unwrap_or(blend);
+            let least = LEAST_ROUND.with(std::cell::Cell::get) * h;
+            let width = |i: usize| widths.get(i).copied().unwrap_or(blend).max(least);
             skins::Skins::new(&vol, &tris, guides, seams, width, bins)
         }
         _ => skins::Skins::default(),
