@@ -7,7 +7,8 @@
 // its triangles, which give its distances beyond the grid's band.
 
 import { loadCageModule, type CageLabFace, type CageLabTopology, type CageLayout, type CageModel, type CageModule, type CageScripts } from './cage-module';
-import { CAGE_MOST, type CageEdit, type CageEdited } from './cage-tools';
+import { CAGE_MOST, type CageEdit, type CageEdited, type CageSlide } from './cage-tools';
+import { cageMerged, cageSlidePlan } from './cage-merge';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
 import { CAGE_DETAIL_LEVELS, cageDetailOfFactor, cageGridPast, type CageGridSize } from './volume-quality';
 import { createVolumeKernel, type VolumeKernel } from './volume-kernel';
@@ -76,7 +77,7 @@ export function cageTransfers(built: CageBuilt): ArrayBuffer[] {
 }
 
 /** What the cage helper answers a request (cage-worker.ts): the grid, or the cage after an edit, or why there is none. */
-export type CageReply = { id: number } & ({ type: 'built'; built: CageBuilt } | { type: 'edited'; edited: CageEdited } | { type: 'error'; error: string; helper?: boolean });
+export type CageReply = { id: number } & ({ type: 'built'; built: CageBuilt } | { type: 'edited'; edited: CageEdited | CageSlide } | { type: 'error'; error: string; helper?: boolean });
 
 /**
  * The helper's answer to a request for `request.model`'s grid, from its engine (`engine`: still starting, or
@@ -115,7 +116,7 @@ export interface CageBuilder {
   build(model: CageModel, pixel?: number, ask?: { factor: number; exact?: boolean }): CageBuilt;
   /** `model` after a structural edit (cage-tools.ts), by the lab's own functions. Throws, in the lab's words, where it
    * refuses. `model` itself is left as it is. */
-  edit(model: CageModel, edit: CageEdit): CageEdited;
+  edit(model: CageModel, edit: CageEdit): CageEdited | CageSlide;
 }
 
 /**
@@ -132,8 +133,17 @@ export interface CageBuilder {
  *   edges are chosen. The form stays, as with Inset.
  * A cage past the record's limits (CAGE_MOST) is refused: the lab checks some of its edits for them, not all.
  */
-export function editedCage(scripts: CageScripts, model: CageModel, edit: CageEdit): CageEdited {
+export function editedCage(scripts: CageScripts, model: CageModel, edit: CageEdit, cage?: CageModule): CageEdited | CageSlide {
   const { Cage } = scripts, had = model.verts.length;
+  if (edit.kind === 'slide' || edit.kind === 'merge') {
+    if (!cage) throw new Error('Slide needs the cage engine.');
+    try {
+      const plan = cageSlidePlan(scripts, cage, model, edit.edges);
+      if (edit.kind === 'slide') return plan;
+      const merged = cageMerged(scripts, model, plan.rails, edit.side);
+      return { model: JSON.parse(JSON.stringify(merged.model)) as CageEdited['model'], part: 'edge', chosen: merged.edges, merged: true };
+    } catch (error) { throw labFault(error); }
+  }
   let next: CageModel, top: CageLabTopology;
   try { next = Cage.checkpoint(model); top = Cage.topology(next) as CageLabTopology; } catch (error) { throw labFault(error); }
   const faces = (list: number[][], doing: string): CageLabFace[] => list.map(ids => {
@@ -280,7 +290,7 @@ export async function createCageBuilder(builds: { simd?: BufferSource; plain?: B
   }
   return {
     get simd() { return cage.simd; },
-    edit: (model, edit) => guarded(() => editedCage(scripts, model, edit)),
+    edit: (model, edit) => guarded(() => editedCage(scripts, model, edit, cage)),
     build(model, pixel = 0, ask = { factor: 1 }) {
       if (pixel > 0) return guarded(() => made(() => ({ preview: cage.preview(model, pixel, ask.factor) === 'preview', factor: ask.factor }), false));
       // A settle: at the level asked for, or below it where its grid would be past the limits there (worked out once

@@ -38,7 +38,8 @@ for (const [name, flags] of [['cage', '-C target-feature=+simd128'], ['cage-plai
 
 // The cage lab's page-free scripts, for the cage helper (src/cage-worker.ts), and
 // its four starting forms, for Add > Cage. The scripts (cage.js, subdivision.js,
-// surface-cage.js, junction-blend.js and project-file.js's project reader) are
+// surface-cage.js, junction-blend.js, edge-slide.js for the Slide tool's rails, and
+// project-file.js's project reader) are
 // wrapped word for word in a function that makes a fresh set of them, as each
 // set holds one engine at a time; src/cage-module.ts says what of them the
 // helper calls. The rest of project-file.js, the lab's checkpoints, is left out:
@@ -53,10 +54,10 @@ if (!project.startsWith('// The project stores') || !project.slice(reader).inclu
   console.error('cage/project-file.js: where its project reader ends was not found.');
   process.exit(1);
 }
-const scripts = [...['cage.js', 'subdivision.js', 'surface-cage.js', 'junction-blend.js'].map(lab), project.slice(0, reader)].join('\n;\n');
+const scripts = [...['cage.js', 'subdivision.js', 'surface-cage.js', 'junction-blend.js', 'edge-slide.js'].map(lab), project.slice(0, reader)].join('\n;\n');
 const made = '// Made by scripts/build-wasm.mjs from the cage lab (cage/): change those files, not this one.\n';
 const written = (path, text) => { if (!existsSync(path) || readFileSync(path, 'utf8') !== text) writeFileSync(path, text); };
-written('src/generated/cage-scripts.js', `${made}export function cageLab() {\n${scripts}\n;\nreturn { Cage, Subdivision, SurfaceCage, JunctionBlend, CageProject };\n}\n`);
+written('src/generated/cage-scripts.js', `${made}export function cageLab() {\n${scripts}\n;\nreturn { Cage, Subdivision, SurfaceCage, JunctionBlend, CageProject, EdgeSlideTool };\n}\n`);
 written('src/generated/cage-scripts.d.ts', `${made}import type { CageScripts } from '../cage-module';\n`
   + '/** A fresh set of the lab\'s scripts: each holds one engine at a time. */\nexport declare function cageLab(): CageScripts;\n');
 const { Cage, CageProject } = vm.runInNewContext(`${scripts}\n;({ Cage, CageProject })`);

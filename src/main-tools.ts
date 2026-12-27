@@ -45,7 +45,7 @@ import { updateSDFGuide, colorSDFGuide } from './sdf-guide';
 import { type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { isCage, isGridShape } from './grid-shape';
 import { cageDetailOf, junctionBlendOf, setCageDetail } from './cage-record';
-import { cageAwaited, cageBottom, cageBounds, cageDetailChanged, cageEdited, cageGuessBounds } from './cage-volumes';
+import { cageAwaited, cageBottom, cageBounds, cageDetailChanged, cageEdited, cageGuessBounds, cageSlide } from './cage-volumes';
 import { cageDetailKeys, cageDetailRefusalOf, cageDetailShown } from './cage-detail';
 import { CAGE_DETAIL_LEVELS } from './volume-quality';
 import { CAGE_FORMS, type CageFormName } from './cage-forms';
@@ -181,11 +181,12 @@ export function createMainTools(deps: ToolsDeps) {
     canEdit: () => !isSceneBusy() && !tools.interacting && !placementActive() && !getSelectionModes()?.interacting, isVisible: () => !workplane.placing,
     onSelectionChange: syncComponentTools, onMoved: () => tools.sync(), isKeyFree: event => commandFor(event) === undefined,
     // The Cage's tools (cage-tools.ts): each a step of its own, said in the footer, their buttons in the Inspector.
-    tools: { edit: cageEdited, say: words => { document.querySelector('#status')!.textContent = words; },
+    tools: { edit: cageEdited, slide: cageSlide, say: words => { document.querySelector('#status')!.textContent = words; },
       // (Never inside another edit: a step begun while one is open would join it, and its commit would close it early.)
       editing: () => !!getHistory()?.editing,
       step: change => { beginEdit(); try { change(); modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); } finally { commitEdit(); } syncPaletteSoon(); },
-      show: createCageToolsView(document, tool => getCageHandles()?.useTool(tool), weight => getCageHandles()?.setCrease(weight)) } }));
+      show: createCageToolsView(document, tool => getCageHandles()?.useTool(tool), weight => getCageHandles()?.setCrease(weight),
+        (percent, done) => getCageHandles()?.slideTo(percent, done)) } }));
   setCurveEditor(createCurveEditor({
     canvas: renderer.domElement, getCamera: () => view.camera,
     getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCurve(getSelected()[0]) ? getSelected()[0] : null,
