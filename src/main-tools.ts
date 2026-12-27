@@ -189,7 +189,9 @@ export function createMainTools(deps: ToolsDeps) {
       show: createCageToolsView(document, tool => getCageHandles()?.useTool(tool), weight => getCageHandles()?.setCrease(weight),
         (percent, done) => getCageHandles()?.slideTo(percent, done)),
       showSoft: createCageSoftView(document, patch => { getCageHandles()?.setSoft(patch); invalidate(); syncPaletteSoon(); },
-        () => renderer.domElement.focus({ preventScroll: true })) } }));
+        () => renderer.domElement.focus({ preventScroll: true })),
+      // (The gradient on the clay has changed, soft-tint.ts: a frame, please.)
+      tinted: invalidate } }));
   setCurveEditor(createCurveEditor({
     canvas: renderer.domElement, getCamera: () => view.camera,
     getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCurve(getSelected()[0]) ? getSelected()[0] : null,

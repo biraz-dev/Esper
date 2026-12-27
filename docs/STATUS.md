@@ -2,6 +2,27 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
+## 27 December: soft selection's gradient on the clay itself (live time to follow)
+
+Pull request #22, the next step of the plan in `docs/soft-selection.md` (your word of 27 December: "a beautiful gradient to see the effect"). With soft selection on, **the clay itself is tinted** about what you chose: yellow where it will move nearly whole, through orange to a dim red, fading into the clay's own colour where the reach ends. The form's own light and shade stay under it.
+
+- **What you should see**: choose a point, an edge or a face of a Cage and press **B**. The points' small squares show at once; a moment later (the first time for each form, while its program is made) the clay takes the gradient. Hold **B** and drag: the gradient grows and shrinks with the ring. Change the Falloff: the gradient changes shape with it. Drag the point: the gradient goes with it. **B** again: the clay as it was.
+- **How it works**: the display measures each pixel of the surface against what is chosen (points, and edges' and faces' own stretches) by the same falloff the points are weighed by, once a pixel, after the surface is found. It reads no distances and no textures for it.
+- **Nobody without a soft selection pays for it.** Its 25 lines of shader are in a variant of the group's program (`SOFT_TINT`), compiled in the background only while a soft selection asks, only for the group that holds the Cage being edited, and kept, so switching B compiles nothing twice. Without it the display's ten kinds of program are **byte for byte what `main` draws with** (`node scripts/display-sources.mjs origin/main SOFT_TINT`).
+- **Measured** on this computer (Radeon 8060S, a still frame at full size, Stats' "GPU work per frame"): 1.3 ms with the tint off, 1.3 to 1.4 ms with it on, with one point chosen and with all forty. **Nothing was measured on the Chromebook**: its Stats with B on and off is the figure that counts.
+- **Picks I made, yours to change**
+  1. **The colours**: yellow, orange, dim red, as on the points and as Maya's, laid over the clay at 80% where it is whole.
+  2. **The gradient shows the reach through space**, by the same measure the points are weighed by. On a cage with few points the clay follows the points, so what moves is a little blunter than the gradient shows.
+  3. **Under Analysis and Matrix the clay keeps their colours**, and the points' squares alone show the soft selection.
+- **Known limits**
+  - **No gradient where shapes are drawn as meshes** (Settings, Troubleshooting), in a group that a Field or a Lattice bends, or while a form's program is still being made (the general shader stands in): the points' squares show it there.
+  - **At most 32 stretches.** With more than 32 points chosen, or about eight faces, the gradient is drawn about 32 of them and is paler round the rest; the move itself takes all.
+  - **Other shapes in the Cage's group are tinted too** where they lie within the reach.
+  - If the variant does not compile on a graphics card, the clay stays plain, a warning is logged once, and it is not tried again that session.
+- **The reviewer** (the session's, before the pull request): REVIEWER
+- **How it was checked**: `scripts/soft-tint.test.mjs` (5 tests: the plain programs' sources without its lines, the variant compiled in the background and kept, only the group that holds the shape, a variant that does not link, the falloff in the shader held against the points' own) and one more in `scripts/cage-handles.test.mjs` (what the display is told, following a move, and nothing once B is off). **29 wrong versions** were written and each seen to fail a test. A browser test on the GPU display (`scripts/browser/cage-display.spec.mjs`, with every pull request) reads the picture: warm at the chosen point, the clay's own colour far from it, and the clay's own again after B; with the tint's strength set to nothing in the code it fails. The Cage pushed and turned by a Field still keeps its graphics context (the same file). The whole check: WHOLECHECK
+- **What to try** (hard refresh first): Create → a **Curled tentacle** Cage. Click a point near its tip and press **B**. Hold **B** and drag sideways and watch the gradient follow the ring. Press **2**, choose an edge near one end: the patch of red on the other tip is Volume mode reaching across the gap, which Surface mode will cure later in the plan.
+
 ## 27 December: soft selection on a Cage, first step: nearby points move with what you choose (live time to follow)
 
 Pull request #21, on your word of 27 December (soft selection in Maya's three modes, the result left as a Field; then "Sounds like a good plan. Let's see how this goes."). The plan is `docs/soft-selection.md`. This is its first step: **the transform tool on a Cage**, so that you can judge the feel of B, the reach and the falloff before the rest is built on it.

@@ -122,7 +122,7 @@ async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve
     // (`slide`: the rails a Slide asks the helper for, on pages that have the slider.)
     tools: { edit: (record, wanted) => { log.asked.push(wanted); return edit(structuredClone(record), wanted); },
       ...(slide ? { slide: (record, edges) => { log.slides.push(edges); return slide(structuredClone(record), edges); } } : {}),
-      step: change => { log.steps++; history.begin(); change(); history.commit(); }, say: words => log.said.push(words), show: state => { log.shown = state; }, showSoft: state => { log.soft = state; log.softTold = (log.softTold ?? 0) + 1; }, editing: () => editingNow } });
+      step: change => { log.steps++; history.begin(); change(); history.commit(); }, say: words => log.said.push(words), show: state => { log.shown = state; }, showSoft: state => { log.soft = state; log.softTold = (log.softTold ?? 0) + 1; }, tinted: () => { log.tinted = (log.tinted ?? 0) + 1; }, editing: () => editingNow } });
   editor.update();
   const dot = id => buttons(viewport).find(button => button.dataset.cagePoint === String(id));
   const shown = () => buttons(viewport).filter(button => !button.hidden).map(button => Number(button.dataset.cagePoint));
@@ -1356,4 +1356,74 @@ test('the gizmo turns each carried point by its share of the angle, about what i
   cage().userData.cage = { ...cage().userData.cage };
   editor.update();
   assert.equal(log.chosen, told + 1, 'a new record');
+});
+
+// The gradient on the clay (src/soft-tint.ts). Wrong versions each seen to fail this test: nothing told at a frame, or
+// none while the handles are hidden; no frame asked of the page, or one at every frame; hidden handles keeping the
+// tint; the falloff told as Smooth; the overlay not told how the display had it; a stretch left where it was chosen
+// through a move; a stretch's weight not its own; the reach as it first was; a side two faces share told twice.
+test('the display is told what to tint: the chosen points\' places as stretches, the reach and the falloff, following a drag, and nothing once soft selection is off', async () => {
+  const { softTint, SOFT_CURVE_INDEX } = await load('soft-tint');
+  const { cage, editor, shown, log, viewport, canvas } = await cagePage('curl');
+  const stretch = (tint, i = 0) => [...tint.stretches.slice(7 * i, 7 * i + 7)], near = (a, b) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) < 1e-4);
+  try {
+    // (A test before this one may have left a tint in the holder, which this page's first frame took away.)
+    const id = shown()[0];
+    editor.select([id]); editor.update();
+    const base = log.tinted ?? 0;
+    editor.update();
+    assert.deepEqual([softTint.tint, log.tinted ?? 0], [null, base], 'nothing while soft selection is off');
+    editor.setSoft({ on: true, reach: 20, curve: 'sharp' }); editor.update();
+    // One point: one stretch, both ends its place, at its weight.
+    const one = softTint.tint, place = editor.targets[0].position.toArray();
+    assert.ok(one && one.object === cage() && one.reach === 20 && one.curve === SOFT_CURVE_INDEX.sharp && one.stretches.length === 7);
+    assert.ok(near(stretch(one), [...place, ...place, 1]));
+    assert.equal(log.tinted, base + 1, 'the page draws a frame');
+    // Frames at rest tell nothing new: the same tint, and no frame asked.
+    editor.update(); editor.update();
+    assert.deepEqual([softTint.tint, log.tinted], [one, base + 1]);
+    // The reach and the falloff: told, a frame each.
+    editor.setSoft({ reach: 30 }); editor.update();
+    editor.setSoft({ curve: 'dome' }); editor.update();
+    assert.deepEqual([softTint.tint.reach, softTint.tint.curve, log.tinted], [30, SOFT_CURVE_INDEX.dome, base + 3]);
+    // Through a gizmo's move the stretch goes with the chosen point's target.
+    editor.beginTransform();
+    editor.targets[0].position.x += 5;
+    editor.update();
+    assert.ok(near(stretch(softTint.tint), [place[0] + 5, place[1], place[2], place[0] + 5, place[1], place[2], 1]), 'it follows the move');
+    assert.equal(log.tinted, base + 4);
+    editor.cancelTransform(); editor.endTransform(); editor.update();
+    // An edge: a stretch from end to end. The carried points are no part of it.
+    editor.setPart('edge'); editor.update();
+    const edge = 0;
+    editor.select([edge]); editor.update();
+    const ends = editor.targets.filter(target => target.userData.selectionSoft !== true).map(target => target.position.toArray());
+    assert.equal(ends.length, 2); assert.equal(softTint.tint.stretches.length, 7);
+    assert.ok(near(stretch(softTint.tint), [...ends[0], ...ends[1], 1]) || near(stretch(softTint.tint), [...ends[1], ...ends[0], 1]));
+    // Two faces that share a side: that side is one stretch, so eleven in all (each face four sides and two diagonals).
+    editor.setPart('face'); editor.update();
+    const faces = cageOuterFaces(cage().userData.cage), pair = faces.flatMap((one, i) => faces.slice(i + 1).map((other, j) => [i, i + 1 + j, one.filter(id => other.includes(id)).length])).find(([, , shared]) => shared === 2);
+    assert.ok(pair && faces[pair[0]].length === 4 && faces[pair[1]].length === 4, 'two four-sided faces with a side in common');
+    editor.select([pair[0], pair[1]]); editor.update();
+    assert.equal(softTint.tint.stretches.length / 7, 11);
+    editor.setPart('edge'); editor.update(); editor.select([edge]); editor.update();
+    // Nothing chosen, soft selection off, the handles hidden: nothing to tint, a frame each time it goes.
+    editor.select([]); editor.update();
+    assert.equal(softTint.tint, null);
+    editor.select([edge]); editor.update();
+    assert.ok(softTint.tint);
+    visible = false; editor.update();
+    assert.equal(softTint.tint, null, 'the handles hidden');
+    visible = true; editor.update();
+    assert.ok(softTint.tint);
+    const told = log.tinted;
+    editor.setSoft({ on: false }); editor.update();
+    assert.deepEqual([softTint.tint, log.tinted], [null, told + 1]);
+    // How the display had it is on the overlay, for a test to wait on.
+    const { softTintShown } = await load('soft-tint');
+    softTintShown('ready');
+    assert.equal(viewport.children.find(child => child !== canvas).dataset.softTint, 'ready');
+    softTintShown('off');
+    assert.equal(viewport.children.find(child => child !== canvas).dataset.softTint, 'off');
+  } finally { softTint.tint = null; softTint.shown = 'off'; visible = true; }
 });

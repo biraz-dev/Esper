@@ -5,7 +5,8 @@ import { cageBuilt, endCageDrag, startCageDrag } from './cage-volumes';
 import { cagePointWorld, movedCage, pinnedPoints, type CageGestureStart } from './cage-edit';
 import type { CageRecord } from './cage-record';
 import { CAGE_PARTS, cageFaceEdges, cageOuterEdges, cagePartCount, cagePartKey, cagePartPoints, cagePartsPoints, type CagePart } from './cage-parts';
-import { SOFT_REACH_SHARE, softCore, softPoints, softReach, softReachDragged, type SoftSettings } from './cage-soft';
+import { SOFT_REACH_SHARE, softCore, softPoints, softReach, softReachDragged, type SoftCore, type SoftSettings } from './cage-soft';
+import { SOFT_CURVE_INDEX, softStretches, softTint } from './soft-tint';
 import { CAGE_TOOLS, cageRefusalWords, cageChosenAfter, cageCreased, cageCreaseOf, cageEditOf, cageSlid, cageSlideMerges, cageSlideWords, cageToolFor, cageToolRefusal, cageToolsOf,
   type CageEdit, type CageEdited, type CageRail, type CageSlide, type CageTool } from './cage-tools';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
@@ -55,6 +56,8 @@ export type CageHandlesOptions = {
     show?: (state: CageToolsState | null) => void;
     /** Soft selection's row (cage-soft-view.ts), told its settings, or nothing while no Cage's points show. */
     showSoft?: (state: (SoftSettings & { carried: number }) | null) => void;
+    /** The gradient the display lays on the clay has changed (soft-tint.ts): the page draws a frame. */
+    tinted?: () => void;
   };
 };
 /** What the tools' buttons show: the part picked, the crease the chosen edges have (none where they differ, or none is
@@ -108,6 +111,28 @@ export function createCageHandles(options: CageHandlesOptions) {
   // weight; `softFor`: the record and the grid those weights were measured on (measured again when either changes).
   let soft: SoftSettings = { on: false, reach: 0, curve: 'smooth' };
   let softOf = new Map<number, number>(), softFor: { record: unknown; built: unknown } | null = null;
+  // `softHeart`: the stretches of what is chosen that the weights were measured from (their ends are chosen points).
+  // The display tints the clay by the same measure (soft-tint.ts): `tell` hands it the stretches where the chosen
+  // points' targets now are, so the gradient follows a drag, and asks the page for a frame when they have changed.
+  let softHeart: SoftCore[] = [];
+  function tellTint() {
+    const object = getSelected(), on = soft.on && !!owner && owner === object && softHeart.length > 0 && !overlay.hidden;
+    const at = new Map<number, THREE.Vector3>();
+    if (on) for (const point of firm()) at.set(point.userData.cagePoint as number, point.position);
+    // (A side that two chosen faces share is one stretch, at the heavier weight: the display holds only so many.)
+    const once = new Map<string, SoftCore>();
+    if (on) for (const stretch of softHeart) {
+      const key = `${Math.min(stretch.a, stretch.b)} ${Math.max(stretch.a, stretch.b)}`, had = once.get(key);
+      if (!had || had.weight < stretch.weight) once.set(key, stretch);
+    }
+    const stretches = on ? softStretches([...once.values()].flatMap(({ a, b, weight }) => at.has(a) && at.has(b) ? [{ a: at.get(a)!.toArray(), b: at.get(b)!.toArray(), weight }] : [])) : null;
+    const was = softTint.tint, now = stretches?.length ? { object: object!, stretches, reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve] } : null;
+    const same = !was || !now ? was === now : was.object === now.object && was.reach === now.reach && was.curve === now.curve
+      && was.stretches.length === now.stretches.length && was.stretches.every((value, i) => value === now.stretches[i]);
+    if (!same) { softTint.tint = now; tools?.tinted?.(); }
+  }
+  // (How the display had it in the frame drawn last, on the overlay: a browser test waits on it.)
+  softTint.told = () => { overlay.dataset.softTint = softTint.shown; };
   const isSoft = (point: THREE.Mesh) => point.userData.selectionSoft === true;
   const firm = () => points.filter(point => !isSoft(point));
   // Points on surface (the Inspector's switch): the points where the surface has them, else the control cage.
@@ -212,11 +237,12 @@ export function createCageHandles(options: CageHandlesOptions) {
     if (part === 'point' || !object) { items = []; itemWeights = []; }
     // The points carried along (soft selection): measured between the places the points show at, from the chosen
     // points themselves, or the chosen edges' and faces' own stretches.
-    softOf = new Map(); softFor = null;
+    softOf = new Map(); softFor = null; softHeart = [];
     if (object && soft.on && ids.length) {
       const record = object.userData.cage as CageRecord;
       const core = part === 'point' ? softCore(ids.map(id => [id]), points.map(point => point.userData.selectionWeight as number))
         : softCore(items.map(item => cagePartPoints(record, part, item)), itemWeights);
+      softHeart = core;
       const carried = softPoints(record.verts.map((_, id) => targetPlace(object, id, shown).toArray()), core, new Set(ids), soft, pinnedPoints(record));
       carried.ids.forEach((id, i) => { softOf.set(id, carried.weights[i]); points.push(target(id, carried.weights[i], true)); });
       softFor = { record, built: cageBuilt(object) };
@@ -803,7 +829,7 @@ export function createCageHandles(options: CageHandlesOptions) {
       if (drag && drag.object !== object) finish(true);
       if (owner && owner !== object) pick(null, []);
       overlay.hidden = !object || !isVisible();
-      if (!object || overlay.hidden) return;
+      if (!object || overlay.hidden) { tellTint(); return; }
       object.updateWorldMatrix(true, false);
       const record = object.userData.cage as CageRecord, count = cagePartCount(record, part);
       // (Edges or faces chosen that the cage no longer has, its cells changed under them: let go.)
@@ -941,6 +967,7 @@ export function createCageHandles(options: CageHandlesOptions) {
           setAttribute(button, 'aria-pressed', String(selected.has(i)));
         }
       }
+      tellTint();
     },
   };
   redraw = () => handles.update();

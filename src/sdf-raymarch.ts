@@ -34,6 +34,7 @@ import { ANALYSIS_COLORS, type AnalysisShading } from './surface-analysis';
 import { ANALYSIS_DOT_EPSILON } from './surface-analysis-math';
 import { R4_STEP, R5_START, TRACED_CONVERGED, TRACED_MIN_RAYS, TRACED_REACH, type ShadowInputs, type TracedInputs } from './occlusion-pass';
 import type { SDFDeformation } from './sdf-job';
+import { SOFT_STRETCHES, softTint, softTintShown } from './soft-tint';
 import { createWarpPass, deformerFunctions, deformerUniforms, deformerUniformValues, offsetsTexture, packDeformers, PREVIEW_WARPS,
   SDF_DISPLAY_SHADER, setDeformerUniforms, WARP_RESOLUTION, warpsSupported, type PreviewDeformers } from './sdf-warp';
 
@@ -82,6 +83,8 @@ export const PREVIEW_MIRRORS = 2;
 const MATRIX_HELD_STEPS = 20;
 /** How many of Matrix's variant programs may fail to link before none is asked for again this session (heldMaterial). */
 const HELD_TRIES = 2;
+/** How much of a soft selection's tint lies over the clay's own colour where it is whole. */
+const SOFT_TINT_STRENGTH = 0.8;
 /** Discs of light the shadow pass marches toward at most: the key, and the
  * room's lights' (a broad light is several: environment-map.ts
  * ENVIRONMENT_CONES). */
@@ -1062,6 +1065,13 @@ const fragmentShader = (run: string, crisp = 0, smooth = 0, wide = 0) => /* glsl
   uniform vec4 matrixPulls0[9];
   uniform vec2 matrixTurn;
   uniform float matrixSolo;
+#ifdef SOFT_TINT
+  // A soft selection's gradient (soft-tint.ts): what is chosen as stretches in the world (xyz; softA's w the weight
+  // each moves by), and softLook: how many, the reach, the falloff, and how strong the tint is.
+  uniform vec4 softA[${SOFT_STRETCHES}];
+  uniform vec4 softB[${SOFT_STRETCHES}];
+  uniform vec4 softLook;
+#endif
   uniform vec3 matrixShade; // (x: how much of the form's shading; y: the canvas's pixels to each pixel drawn, for the stripes and dots; z: 1 for the Thermal look of the piece that is out.)
   uniform vec4 matrixLive[${MATRIX_LIVE_POINTS}];
   uniform int matrixLiveCount;
@@ -2445,6 +2455,24 @@ ${smooth ? '' : `    vec3 gradient = surfaceGradient(point, fineStep, h, value.x
         gl_FragColor.rgb *= mix(1.0, 0.14 + 0.96 * lit, matrixShade.x);
       }
     }
+#ifdef SOFT_TINT
+    // A soft selection's gradient: each pixel of the surface by how much of the move it would take, were a point
+    // of the cage there: yellow where nearly all, through orange to a dim red, fading into the clay at the reach's
+    // end. The form's own light and shade stay under it. Once a pixel, after the march: no reading of the distances.
+    if (analysis == 0 && ring.a <= 0.0 && softLook.x > 0.5) {
+      float most = 0.0;
+      for (int i = 0; i < ${SOFT_STRETCHES}; i++) {
+        if (float(i) >= softLook.x) break;
+        vec3 a = softA[i].xyz, along = softB[i].xyz - a, from = point - a;
+        float t = clamp(length(from - along * clamp(dot(from, along) / max(dot(along, along), 1e-20), 0.0, 1.0)) / softLook.y, 0.0, 1.0);
+        float w = softLook.z < 0.5 ? 1.0 - t * t * t * (10.0 - 15.0 * t + 6.0 * t * t) : softLook.z < 1.5 ? 1.0 - t : softLook.z < 2.5 ? (1.0 - t) * (1.0 - t) : sqrt(1.0 - t * t);
+        most = max(most, softA[i].w * w);
+      }
+      vec3 hue = most > 0.5 ? mix(vec3(0.89, 0.17, 0.01), vec3(1.0, 0.69, 0.033), 2.0 * most - 1.0) : mix(vec3(0.32, 0.01, 0.005), vec3(0.89, 0.17, 0.01), 2.0 * most);
+      float light = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, hue * (0.3 + 1.1 * light), softLook.w * smoothstep(0.0, 0.12, most));
+    }
+#endif
     #include <colorspace_fragment>
     vec4 clip = projectionMatrix * view;
     gl_FragDepth = 0.5 * clip.z / clip.w + 0.5;
@@ -2508,6 +2536,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         outline: { value: 1.5 }, outlineSelected: { value: new THREE.Vector4(0.871, 0.188, 0.048, 0.8) }, outlineActive: { value: new THREE.Vector4(1, 0.62, 0.18, 0.95) },
         contour: { value: null },
         analysis: { value: 0 }, pull: { value: new THREE.Vector3(0, 0, 1) }, threshold: { value: 0 },
+        softA: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softB: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softLook: { value: new THREE.Vector4() },
         matrixGrid: { value: null }, matrixFrame: { value: new THREE.Vector4(0, 0, 0, 1) }, matrixSize: { value: new THREE.Vector4() },
         matrixPulls: { value: Array.from({ length: 9 }, () => new THREE.Vector4()) }, matrixPulls0: { value: Array.from({ length: 9 }, () => new THREE.Vector4()) }, matrixTurn: { value: new THREE.Vector2(0, 0) }, matrixSolo: { value: -1 }, matrixRay: { value: new THREE.Vector2(1, 0) }, matrixShade: { value: new THREE.Vector3(matrixLook.shade, 1, matrixLook.thermal ? 1 : 0) }, matrixLive: { value: Array.from({ length: MATRIX_LIVE_POINTS }, () => new THREE.Vector4()) }, matrixLiveCount: { value: 0 }, matrixLivePiece: { value: -1 },
         ...Object.fromEntries(Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => [
@@ -2688,28 +2717,42 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   // - One that does not link is not tried again, and a warning says so. After ${HELD_TRIES} that did not, none is asked for
   //   again this session: where the march does not compile, every new program's variant would fail alike, each
   //   another wait and another warning. The plain programs draw, and Stats says the look is not to be had here.
-  const helds = new WeakMap<THREE.ShaderMaterial, Compiled>(), heldPlains = new WeakMap<THREE.ShaderMaterial, THREE.ShaderMaterial>(), heldSeen = new WeakSet<THREE.ShaderMaterial>();
-  let heldFailures = 0;
+  const heldPlains = new WeakMap<THREE.ShaderMaterial, THREE.ShaderMaterial>();
+  /** A kind of variant: the define that sets its lines in, each program's variant, the programs that have had their
+   * first frame, how many did not link this session, the frame's tally, and what is said of the first that fails. */
+  type Variants = { define: string; made: WeakMap<THREE.ShaderMaterial, Compiled>; seen: WeakSet<THREE.ShaderMaterial>; failures: number;
+    shown: { wanted: boolean; drawn: number; waiting: number; without: number }; failed: string };
   /** The display's own material where `material` is its Matrix variant (the passes' programs are made from it). */
   const plainOf = (material: THREE.ShaderMaterial) => heldPlains.get(material) ?? material;
   // (What the shown groups' rays came to this frame: how many draw with the variant, wait for it, or cannot have it.)
   const heldShown = { wanted: false, drawn: 0, waiting: 0, without: 0 };
+  const heldKind: Variants = { define: 'MATRIX_HELD', made: new WeakMap(), seen: new WeakSet(), failures: 0, shown: heldShown,
+    failed: 'Matrix\'s look along a pull at each pixel did not compile here; the check\'s cells are drawn instead.' };
+  // A soft selection's gradient on the clay (SOFT_TINT in the shader, soft-tint.ts): a variant made and kept in the
+  // same way, asked for only for a group that holds the shape being edited, and only while a tint is asked for.
+  // Until it is linked the clay is drawn plain (the handles' own tint shows at once); bent groups have none.
+  const softShown = { wanted: false, drawn: 0, waiting: 0, without: 0 };
+  const softKind: Variants = { define: 'SOFT_TINT', made: new WeakMap(), seen: new WeakSet(), failures: 0, shown: softShown,
+    failed: 'The soft selection\'s gradient on the surface did not compile here; the points\' own tint shows it instead.' };
   /** Whether a program asked for is still being compiled (a group's own, a shadow's, another variant). */
   const compiling = () => { for (const run of pending) if (!run.programs.every(program => program.isReady())) return true; return false; };
   /** The material a box draws Matrix's piece that is out with: `base`'s variant once linked, `base` until then. */
-  function heldMaterial(base: THREE.ShaderMaterial): THREE.ShaderMaterial {
+  const heldMaterial = (base: THREE.ShaderMaterial) => variantMaterial(base, heldKind);
+  /** `base`'s variant of a kind once it is linked, `base` until then, the frame's tally kept. */
+  function variantMaterial(base: THREE.ShaderMaterial, kind: Variants): THREE.ShaderMaterial {
+    const helds = kind.made, tally = kind.shown;
     let held = helds.get(base);
     if (!held) {
-      if (heldFailures >= HELD_TRIES) { heldShown.without++; return base; }
+      if (kind.failures >= HELD_TRIES) { tally.without++; return base; }
       const ahead = !!renderer && !!compileTarget;
-      if (ahead && (!heldSeen.has(base) || compiling())) {
+      if (ahead && (!kind.seen.has(base) || compiling())) {
         // (Its first frame: one more is asked for. While something else compiles, the frame its end asks for comes back here.)
-        if (!heldSeen.has(base)) { heldSeen.add(base); if (!compiling()) { heldNudge = true; polling ??= setTimeout(poll, 30); } }
-        heldShown.waiting++;
+        if (!kind.seen.has(base)) { kind.seen.add(base); if (!compiling()) { heldNudge = true; polling ??= setTimeout(poll, 30); } }
+        tally.waiting++;
         return base;
       }
       const variant = new THREE.ShaderMaterial({ vertexShader: base.vertexShader, fragmentShader: base.fragmentShader, side: base.side, alphaToCoverage: base.alphaToCoverage,
-        defines: { ...base.defines, MATRIX_HELD: '' } });
+        defines: { ...base.defines, [kind.define]: '' } });
       variant.uniforms = base.uniforms;
       const made: Compiled = held = { material: variant, programs: [], started: performance.now() };
       heldPlains.set(variant, base);
@@ -2718,20 +2761,20 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
       if (ahead) compile(made); else made.linked = true;
       helds.set(base, held);
     }
-    if (held.failed) { heldShown.without++; return base; }
+    if (held.failed) { tally.without++; return base; }
     if (!held.linked) {
-      if (held.programs.length < 2 || !held.programs.every(program => program.isReady())) { heldShown.waiting++; return base; }
+      if (held.programs.length < 2 || !held.programs.every(program => program.isReady())) { tally.waiting++; return base; }
       const gl = renderer!.getContext();
       if (held.programs.every(program => gl.getProgramParameter(program.program, gl.LINK_STATUS))) held.linked = true;
       else {
         // (Said once a session: the next that fails is the last asked for.)
-        if (!heldFailures++) console.warn(`Matrix's look along a pull at each pixel did not compile here; the check's cells are drawn instead.\n${gl.getProgramInfoLog(held.programs[0].program) ?? ''}`);
+        if (!kind.failures++) console.warn(`${kind.failed}\n${gl.getProgramInfoLog(held.programs[0].program) ?? ''}`);
         held.failed = true; pending.delete(held); held.material.dispose();
-        heldShown.without++;
+        tally.without++;
         return base;
       }
     }
-    heldShown.drawn++;
+    tally.drawn++;
     return held.material;
   }
   // Each drawn box's contour texture, replaced only when it needs more rows,
@@ -2808,6 +2851,11 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
       // Matrix's piece that is out looks along its pull at each pixel only while its tick is on (heldMaterial).
       heldShown.wanted = matrixLook.blocked && !!analysis?.pieces && analysis.pieces.solo >= 0;
       heldShown.drawn = heldShown.waiting = heldShown.without = 0;
+      // A soft selection's gradient, on the groups that hold the shape being edited (variantMaterial, softKind):
+      // not under Analysis or Matrix, whose colours are the surface's then.
+      const tint = analysis ? null : softTint.tint;
+      softShown.wanted = !!tint;
+      softShown.drawn = softShown.waiting = softShown.without = 0;
       groups.forEach((group, i) => {
         let mesh = pool[i];
         if (!mesh) {
@@ -2826,9 +2874,18 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         const plain = chosenMaterial(mesh, group, !!deformers);
         // (No variant for an interpreter that only stands in while the group's own program is on its way: that
         // program's variant is the one wanted, and the cells answer meanwhile.)
-        const chosen = !heldShown.wanted ? plain : deformers ? (heldShown.without++, plain) : standingIn ? (heldShown.waiting++, plain) : heldMaterial(plain);
+        const tinted = !!tint && group.shapes.includes(tint.object as THREE.Mesh);
+        const chosen = heldShown.wanted ? (deformers ? (heldShown.without++, plain) : standingIn ? (heldShown.waiting++, plain) : heldMaterial(plain))
+          : !tinted ? plain : deformers ? (softShown.without++, plain) : standingIn ? (softShown.waiting++, plain) : variantMaterial(plain, softKind);
         if (mesh.material !== chosen) mesh.material = chosen;
         const u = mesh.material.uniforms;
+        // (The tint's own numbers, on the uniforms the variant shares with the program it was made from.)
+        const count = tinted ? Math.min(SOFT_STRETCHES, Math.floor(tint!.stretches.length / 7)) : 0;
+        (u.softLook.value as THREE.Vector4).set(count, tinted ? Math.max(tint!.reach, 1e-6) : 1, tinted ? tint!.curve : 0, SOFT_TINT_STRENGTH);
+        for (let k = 0; k < count; k++) {
+          const s = tint!.stretches, at = 7 * k;
+          (u.softA.value as THREE.Vector4[])[k].set(s[at], s[at + 1], s[at + 2], s[at + 6]); (u.softB.value as THREE.Vector4[])[k].set(s[at + 3], s[at + 4], s[at + 5], 0);
+        }
         (u.head.value as Float32Array).set(group.head);
         // Each inverse's three rows (its column-major elements read across).
         const rows = u.inverseRows.value as Float32Array;
@@ -2922,6 +2979,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
       });
       for (let i = groups.length; i < pool.length; i++) pool[i].visible = false;
       shown = groups.length; shownShapes = []; shownRows = [];
+      softTintShown(!softShown.wanted || !shown ? 'off' : softShown.waiting ? 'waiting' : softShown.drawn ? 'ready' : 'unavailable');
       for (const group of groups) {
         shownRows.push(shownShapes.length);
         if (group.shapes.length <= PICK_ROW) shownShapes.push(group.shapes);
@@ -2934,7 +2992,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     get warps() { return !!warpPass; },
     /** Whether this card has the uniforms for the larger programs (a group of more than PREVIEW_SHAPES shapes). */
     get roomy() { return (renderer?.capabilities?.maxFragmentUniforms ?? 0) >= ROOMY_UNIFORMS; },
-    hide() { for (const mesh of pool) mesh.visible = false; shown = 0; shownCompiled = 0; shownShapes = []; shownRows = []; },
+    hide() { for (const mesh of pool) mesh.visible = false; shown = 0; shownCompiled = 0; shownShapes = []; shownRows = []; softTintShown(softTint.tint ? 'unavailable' : 'off'); },
     /** Whether picks can read the shown groups here (float render targets). */
     get picks() { return !!renderer && typeof renderer.readRenderTargetPixels === 'function' && renderer.extensions.has('EXT_color_buffer_float'); },
     /** The shape the pixel at (x, y) (from the top left of a view `width` ×

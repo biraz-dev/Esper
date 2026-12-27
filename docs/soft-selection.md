@@ -114,6 +114,8 @@ The transform tool on a Cage, in Volume mode: `src/cage-soft.ts` (the sums), `sr
 - A drag of a handle, and the gizmo's move, turn and scale, carry them along, in one Undo step. The gizmo stands at what is chosen, not at the middle of all that moves. After each move the weights are measured again from where the points now are, as Maya does.
 - The cage's own points move: this is the "Move points" way. Nothing is left behind.
 
+**The gradient on the clay** (pull request #22): the display tints each pixel of the surface by its distance from what is chosen, by the same falloff (`src/soft-tint.ts` is the holder the handles fill and the display reads; the lines are behind `SOFT_TINT` in `src/sdf-raymarch.ts`, in a variant program made only while a soft selection asks). Not where shapes are drawn as meshes, in a bent group, or under Analysis and Matrix. At most 32 stretches.
+
 In a turn a carried point goes its weight's share of the angle round the same centre (`src/turn-share.ts`), so it keeps its distance from the axis, as in Maya (the angle is the one the hand has turned through since the gesture began, past a half turn and past whole ones: a matrix alone knows only the shorter way round); in a move or a scale, its share of the straight way. Paint's own weights go the straight way in a turn too, as they always have.
 
 How it is done: the carried points are extra targets after the chosen ones (marked `selectionSoft`, with a `selectionWeight`), so the handles' drag and the gizmo move them by the weights they already honoured for Paint; nothing in how a Cage's move is worked out changed (`src/cage-edit.ts`).
