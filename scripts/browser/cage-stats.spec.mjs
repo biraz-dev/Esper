@@ -117,7 +117,7 @@ test('2 and 3 pick a Cage\'s edges and faces: handles show, a chosen face is fil
 
 // The Cage's tools (src/cage-tools.ts; scripts/cage-tools.test.mjs and cage-handles.test.mjs hold their rules): through
 // the page's own keys and buttons, with the real cage helper.
-test('a Cage\'s tools: Extrude and Inset on a chosen face, Loop cut and Crease on an edge, each choosing what it made, and Undo takes each back', async ({ page }) => {
+test('a Cage\'s tools: Extrude and Inset on a chosen face, Loop cut, Crease and Slide on an edge, each choosing what it made, and Undo takes each back', async ({ page }) => {
   test.setTimeout(240_000);
   await page.goto('./'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
   if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
@@ -176,6 +176,29 @@ test('a Cage\'s tools: Extrude and Inset on a chosen face, Loop cut and Crease o
   await page.locator('#cage-crease').fill('0.5'); await page.locator('#cage-crease').press('Enter'); await idle(page);
   await expect(status).toHaveText('Crease · 4 edges at 0.5');
   await facing('edge', 'the ring\'s edges, and each edge it crossed now two').toBeGreaterThan(edges);
+  // Slide (the Inspector's slider): the ring slid part of the way and let go there; then slid to the end and let go,
+  // where it is merged into the loop it reached. Each a step.
+  const slider = page.locator('#cage-slide'), ringed = await handles('edge').count();
+  await expect(slider).toBeEnabled();
+  const slide = (percent, done) => slider.evaluate((node, [percent, done]) => {
+    node.value = String(percent);
+    node.dispatchEvent(new Event(done ? 'change' : 'input', { bubbles: true }));
+  }, [percent, done]);
+  await slide(40, false);
+  await expect(status).toHaveText(/^Slide · \+40% of the way to the next loop/, { timeout: 60_000 });
+  await slide(40, true);
+  await expect(status).toHaveText('Slide · 4 edges slid +40% of the way to the next loop · Ctrl+Z undoes');
+  await expect(slider, 'back at its middle').toHaveValue('0');
+  await idle(page);
+  await slide(100, false);
+  await expect(status).toHaveText('Slide · Let go here to merge the loop into the one it has reached', { timeout: 60_000 });
+  await slide(100, true);
+  await expect(status).toHaveText('Slide · The loop was merged into the one it reached: 4 points fewer, the form as it was · Ctrl+Z undoes', { timeout: 60_000 });
+  await idle(page);
+  await expect(said).toHaveText('4 edges selected');
+  await facing('edge', 'the ring is gone').toBeLessThan(ringed);
+  await key(page, 'Control+z'); await key(page, 'Control+z');
+  await facing('edge', 'the merge and the slide undone').toBe(ringed);
   for (let i = 0; i < 3; i++) await key(page, 'Control+z');
   await facing('edge', 'both creases and the Loop cut undone').toBe(edges);
   await expect(page.locator('.cage-wires [data-creased="true"]')).toHaveCount(0);

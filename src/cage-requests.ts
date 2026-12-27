@@ -1,7 +1,7 @@
 import type { CageBuilt } from './cage-build';
 import type { CageEngineBuild } from './cage-fetch';
 import type { CageModel } from './cage-module';
-import type { CageEdit, CageEdited } from './cage-tools';
+import type { CageEdit, CageEdited, CageSlide } from './cage-tools';
 import type { CageHelperSaid, CageRequest } from './cage-worker';
 import { cageHelperGone, cageHelperTrouble, cageOvertaken, type CageAsk } from './cage-volumes';
 
@@ -131,11 +131,11 @@ export function createCageRequests(geometry: Uint8Array, start: () => Worker, bu
         next();
       });
     },
-    /** `model` after a structural edit (cage-tools.ts), or the lab's refusal of it. It goes before every settle waiting,
-     * as a pose does: the hand is waiting for it. */
-    edit(model: CageModel, edit: CageEdit): Promise<CageEdited> {
-      return new Promise<CageEdited>((resolve, reject) => {
-        const job: Job = { request: { type: 'edit', id: ++serial, model, edit }, resolve, reject };
+    /** `model` after a structural edit (cage-tools.ts), the rails a Slide asks for, or the lab's refusal. It goes before
+     * every settle waiting, as a pose does: the hand is waiting for it. */
+    edit(model: CageModel, edit: CageEdit): Promise<CageEdited | CageSlide> {
+      return new Promise<CageEdited | CageSlide>((resolve, reject) => {
+        const job: Job = { request: { type: 'edit', id: ++serial, model, edit }, resolve: resolve as Job['resolve'], reject };
         const settle = queue.findIndex(settles);
         queue.splice(settle < 0 ? queue.length : settle, 0, job);
         next();

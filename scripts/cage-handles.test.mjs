@@ -55,6 +55,7 @@ const { createCageHandles, cageOuterEdges } = await load('cage-handles');
 const { cageOuterFaces } = await load('cage-parts');
 const { cagePointWorld } = await load('cage-edit');
 const { cageForm } = await load('cage-forms');
+const { cageSlid } = await load('cage-tools');
 const { newCageMesh } = await load('cage-record');
 const { isCage } = await load('grid-shape');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageBuilt, cageDragging } = await load('cage-volumes');
@@ -100,9 +101,9 @@ let live = null;
 // (Whether an edit is open on the page, a slider held: main-tools.ts hands the handles its history's `editing`.)
 let editingNow = false;
 /** A page with one Cage selected, its grid come, and its points out. `history`: Undo over the scene, as main.ts's. */
-async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve().then(() => builder.edit(record, wanted))) {
+async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve().then(() => builder.edit(record, wanted)), slide = undefined) {
   clearCageGrids();
-  const scene = { objects: [newCageMesh(typeof form === 'string' ? cageForm(form) : form, material, 'white')] }, log = { starts: 0, changes: 0, ends: 0, moved: 0, chosen: 0, said: [], asked: [], steps: 0, shown: undefined };
+  const scene = { objects: [newCageMesh(typeof form === 'string' ? cageForm(form) : form, material, 'white')] }, log = { starts: 0, changes: 0, ends: 0, moved: 0, chosen: 0, said: [], asked: [], slides: [], steps: 0, shown: undefined };
   const cage = () => scene.objects[0], mine = live = {};
   setCageGridMaker({ build: (model, pixel) => builder.build(model, pixel) }, () => cageShown(cage()));
   assert.deepEqual(await cagesSettled(scene.objects), []);
@@ -117,7 +118,9 @@ async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve
     setNavigation() {}, canEdit: () => editable, isVisible: () => visible && live === mine, onSelectionChange: () => log.chosen++, onMoved: () => log.moved++,
     isKeyFree: () => !keyTaken,
     // (The tools as main-tools.ts hands them over: the helper's edit of a copy, a step of the history, the footer, the row.)
+    // (`slide`: the rails a Slide asks the helper for, on pages that have the slider.)
     tools: { edit: (record, wanted) => { log.asked.push(wanted); return edit(structuredClone(record), wanted); },
+      ...(slide ? { slide: (record, edges) => { log.slides.push(edges); return slide(structuredClone(record), edges); } } : {}),
       step: change => { log.steps++; history.begin(); change(); history.commit(); }, say: words => log.said.push(words), show: state => { log.shown = state; }, editing: () => editingNow } });
   editor.update();
   const dot = id => buttons(viewport).find(button => button.dataset.cagePoint === String(id));
@@ -854,4 +857,148 @@ test('Shift+E creases the chosen edges, and smooths them again where all are cre
   for (const e of ring) assert.ok(cageOuterEdges(cut)[e].every(id => id >= 8), 'between the new points');
   assert.equal(log.said.at(-1), 'Loop cut · 4 new edges chosen · W moves them · Ctrl+Z undoes');
   assert.deepEqual(editor.toolsState.tools[1], { tool: 'loop', refusal: 'Loop cut cuts across one edge · Choose one edge' }, 'with the ring chosen, Loop cut waits for one edge');
+});
+
+// The Slide slider (cage-tools.ts, Slide; the helper's side is in scripts/cage-slide.test.mjs). Wrong versions each
+// seen failing here (27 December): a pose drawn from the pose before and not from the record the slide began with; a
+// step opened at each move, or never closed; the rails asked for at every move; a slide begun inside an open edit; a
+// merge asked for short of the end, or with the wrong side; a merged cage put in place of a Cage that changed while
+// it was made; a refused merge leaving the loop squeezed at the end; the slide's poses left at the sharp level.
+
+/** A Rounded box with a Loop cut across its first edge: the ring's four points are 8 to 11. */
+const cutBox = () => builder.edit(cageForm('box'), { kind: 'loop', edge: [...cageOuterEdges(cageForm('box'))[0]], at: .5 }).model;
+const railsOf = (record, edges) => Promise.resolve().then(() => builder.edit(record, { kind: 'slide', edges }));
+const ringOf = record => cageOuterEdges(record).flatMap((edge, e) => edge.every(id => id >= 8) ? [e] : []);
+
+test('the Slide slider moves the loop through the chosen edge, each pose from where the slide began, in one Undo step with the loop chosen', async () => {
+  const { cage, editor, log, history } = await cagePage(cutBox(), undefined, railsOf);
+  const record = cage().userData.cage, before = JSON.stringify(record), edges = cageOuterEdges(record), ring = ringOf(record);
+  assert.equal(ring.length, 4);
+  // Points picked: no slider, and nothing slid.
+  editor.slideTo(40);
+  assert.deepEqual([log.slides.length, log.said.length, editor.toolsState], [0, 0, null]);
+  // Edges picked, none chosen: off, and said so.
+  fire('keydown', { key: '2' });
+  assert.deepEqual(editor.toolsState.slide, { refusal: 'Slide: choose an edge first', sliding: false });
+  editor.slideTo(40);
+  assert.deepEqual([log.slides.length, log.said.at(-1)], [0, 'Slide: choose an edge first']);
+  editor.select([ring[0]]);
+  assert.deepEqual(editor.toolsState.slide, { sliding: false });
+  // Not while the page is busy, nor inside an edit that is open.
+  editable = false; editor.slideTo(40); editable = true;
+  editingNow = true; editor.slideTo(40); editingNow = false;
+  assert.deepEqual([log.slides.length, log.said.slice(-2), log.starts], [0, ['Finish the active operation first', 'Finish the active operation first'], 0]);
+  // The first move asks the helper for the rails, once; meanwhile nothing else is begun, and the newest stand counts.
+  editor.slideTo(30);
+  assert.deepEqual([log.slides, log.said.at(-1), log.starts], [[[edges[ring[0]]]], 'Slide · Working', 0]);
+  assert.deepEqual([editor.toolsState.slide, editor.toolsState.tools.map(tool => tool.refusal), log.shown.slide], [{ sliding: true }, ['A tool is at work', 'A tool is at work'], { sliding: true }]);
+  editor.slideTo(60);
+  toolKey('L'); editor.setCrease(1);
+  assert.deepEqual([cage().userData.cage, log.said.at(-1), log.asked.length, log.steps], [record, 'Loop cut · Another tool is still at work', 0, 0]);
+  await settle(); await settle();
+  const { rails } = await railsOf(record, [edges[ring[0]]]);
+  assert.deepEqual([log.starts, log.ends, log.slides.length], [1, 0, 1]);
+  assert.deepEqual(cage().userData.cage.verts, cageSlid(record, rails, 60).verts);
+  assert.deepEqual([[...editor.selection.items].sort((a, b) => a - b), cageDragging(cage())], [ring, true], 'the whole loop is chosen, and its poses are a drag\'s');
+  assert.match(log.said.at(-1), /^Slide · \+60% of the way to the next loop/);
+  // (The slide moves no handle: the gizmo's own pass over the targets, should the page make one, leaves its pose alone.)
+  editor.applyTransforms();
+  assert.deepEqual(cage().userData.cage.verts, cageSlid(record, rails, 60).verts);
+  // Each further move: a pose from the record the slide began with, with nothing more asked.
+  editor.slideTo(-40);
+  assert.deepEqual(cage().userData.cage.verts, cageSlid(record, rails, -40).verts);
+  assert.match(log.said.at(-1), /^Slide · -40% of the way/);
+  // At an end the pose stops short, and the footer says what letting go does there.
+  editor.slideTo(100);
+  assert.deepEqual([cage().userData.cage.verts, log.said.at(-1)], [cageSlid(record, rails, 95).verts, 'Slide · Let go here to merge the loop into the one it has reached']);
+  // Let go short of an end: the loop stays there. One step, nothing asked of the helper but the rails.
+  editor.slideTo(-40); editor.slideTo(-40, true);
+  assert.deepEqual([log.starts, log.ends, log.slides.length, log.asked.length, cageDragging(cage()), editor.toolsState.slide], [1, 1, 1, 0, false, { sliding: false }]);
+  assert.deepEqual([cage().userData.cage.verts, log.said.at(-1)], [cageSlid(record, rails, -40).verts, 'Slide · 4 edges slid -40% of the way to the next loop · Ctrl+Z undoes']);
+  assert.deepEqual(['frozen' in cage().userData.cage, cage().userData.cage.freeform], [false, true]);
+  history.undo();
+  assert.deepEqual([JSON.stringify(cage().userData.cage), history.canUndo], [before, false]);
+});
+
+test('a slider let go before the rails came still slides; a plan refused, or a Cage changed meanwhile, does nothing and says so', async () => {
+  const first = await cagePage(cutBox(), undefined, railsOf);
+  let record = first.cage().userData.cage;
+  fire('keydown', { key: '2' }); first.editor.select([ringOf(record)[0]]);
+  first.editor.slideTo(50, true);
+  assert.deepEqual([first.log.starts, first.cage().userData.cage], [0, record]);
+  await settle(); await settle();
+  const { rails } = await railsOf(record, [cageOuterEdges(record)[ringOf(record)[0]]]);
+  assert.deepEqual([first.log.starts, first.log.ends, first.log.said.at(-1)], [1, 1, 'Slide · 4 edges slid +50% of the way to the next loop · Ctrl+Z undoes']);
+  assert.deepEqual(first.cage().userData.cage.verts, cageSlid(record, rails, 50).verts);
+  // The helper refuses the plan: a folded cell said plainly, no step.
+  const second = await cagePage(cutBox(), undefined, () => Promise.reject(new Error('This cell would collapse.')));
+  record = second.cage().userData.cage;
+  second.editor.setPart('edge'); second.editor.select([ringOf(record)[0]]);
+  second.editor.slideTo(50);
+  await settle(); await settle();
+  assert.deepEqual([second.log.starts, second.cage().userData.cage, second.editor.toolsState.slide], [0, record, { sliding: false }]);
+  assert.match(second.log.said.at(-1), /^Slide · The cage is folded or squeezed flat here/);
+  // The Cage changed before the rails came, or the page became busy: nothing is done.
+  for (const meanwhile of [page => { page.cage().userData.cage = { ...page.cage().userData.cage }; }, () => { editable = false; }, () => { editingNow = true; }]) {
+    const page = await cagePage(cutBox(), undefined, railsOf);
+    record = page.cage().userData.cage;
+    page.editor.setPart('edge'); page.editor.select([ringOf(record)[0]]);
+    page.editor.slideTo(50);
+    meanwhile(page);
+    const held = page.cage().userData.cage;
+    await settle(); await settle();
+    editable = true; editingNow = false;
+    assert.deepEqual([page.log.starts, page.cage().userData.cage, page.editor.toolsState.slide], [0, held, { sliding: false }]);
+    assert.equal(page.log.said.at(-1), 'Slide · The Cage changed or the page was busy meanwhile, so nothing was done · Try again');
+    // (And the slider works again.)
+    page.editor.slideTo(20);
+    assert.equal(page.log.slides.length, 2);
+  }
+});
+
+test('let go at either end, the slid loop is merged into the one it reached, in the slide\'s own Undo step; a merge refused puts the loop back', async () => {
+  for (const [end, side] of [[100, 1], [-97, -1]]) {
+    const { cage, editor, log, history } = await cagePage(cutBox(), undefined, railsOf);
+    const record = cage().userData.cage, before = JSON.stringify(record), ring = ringOf(record);
+    fire('keydown', { key: '2' }); editor.select([ring[1]]);
+    editor.slideTo(end / 2);
+    await settle(); await settle();
+    // Short of the end nothing is merged; at it, the helper is asked, with the loop and the side, the step still open.
+    editor.slideTo(end); editor.slideTo(end, true);
+    assert.deepEqual([log.asked.length, log.asked[0].kind, log.asked[0].side, log.asked[0].edges.length, log.ends], [1, 'merge', side, 4, 0]);
+    assert.deepEqual([log.said.at(-1), editor.toolsState.working, editor.toolsState.slide], ['Slide · Merging the loop into the one it has reached', true, { sliding: true }]);
+    editor.slideTo(10);
+    assert.equal(log.asked.length, 1, 'a slider moved again meanwhile begins nothing');
+    await settle(); await settle();
+    const merged = cage().userData.cage;
+    assert.deepEqual([merged.verts.length, merged.cells.length, log.starts, log.ends, editor.toolsState.working, editor.toolsState.slide], [8, 1, 1, 1, false, { sliding: false }]);
+    assert.deepEqual([editor.selection.items.length, log.said.at(-1)], [4, 'Slide · The loop was merged into the one it reached: 4 points fewer, the form as it was · Ctrl+Z undoes']);
+    // One step for the slide and its merge: Undo brings the cut box back, Redo the merged one.
+    history.undo();
+    assert.deepEqual([JSON.stringify(cage().userData.cage), history.canUndo], [before, false]);
+    history.redo();
+    assert.equal(cage().userData.cage.verts.length, 8);
+  }
+  // A plain box's edge is no loop: it slides, and at the end its merge is refused and it is put back, with no step.
+  const { cage, editor, log, history } = await cagePage('box', undefined, railsOf);
+  const record = cage().userData.cage;
+  fire('keydown', { key: '2' }); editor.select([0]);
+  editor.slideTo(-100);
+  await settle(); await settle();
+  assert.notEqual(cage().userData.cage, record);
+  editor.slideTo(-100, true);
+  await settle(); await settle();
+  assert.deepEqual([cage().userData.cage, log.starts, log.ends, history.canUndo], [record, 1, 1, false]);
+  assert.equal(log.said.at(-1), 'Slide · Only a whole loop can be merged with the next · This one stops part way round the cage · The loop is back where it was');
+  // A Cage that changed while its merge was made keeps what it has: the merged cage is not put in its place.
+  const late = await cagePage(cutBox(), undefined, railsOf);
+  const cut = late.cage().userData.cage;
+  late.editor.setPart('edge'); late.editor.select([ringOf(cut)[0]]);
+  late.editor.slideTo(100);
+  await settle(); await settle();
+  late.editor.slideTo(100, true);
+  const other = { ...late.cage().userData.cage };
+  late.cage().userData.cage = other;
+  await settle(); await settle();
+  assert.deepEqual([late.cage().userData.cage, late.log.ends, late.editor.toolsState.slide, late.editor.toolsState.working], [other, 1, { sliding: false }, false]);
 });

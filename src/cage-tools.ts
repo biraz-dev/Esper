@@ -6,6 +6,11 @@ import { cageOuterEdges, cageOuterFaces, cagePartKey, type CagePart } from './ca
 // functions (cage/cage.js extrudeRegion, insetRegion, split), which need its scripts and its engine: the page asks
 // the cage helper for them (cage-worker.ts, an `edit`), and takes the record that comes back. This file is what both
 // sides share, and pure: what each tool is asked of, what it asks, and what is chosen after.
+//
+// Slide (the Inspector's slider, no key) moves the loop through the chosen edges along the cage, towards the next loop
+// on either side. The rails it moves along are the lab's (the helper is asked once, as the slider is first moved:
+// cage-merge.ts cageSlidePlan), and each pose is made here, as a drag's is. Let go at either end, the loop is merged
+// into the loop it reached (the helper again: cageMerged), which takes it out of the cage and keeps the form.
 
 export type CageTool = 'crease' | 'extrude' | 'inset' | 'loop';
 /** Each tool: its name, what it works on, and its key (the lab's own: Shift+E creases edges and extrudes faces). */
@@ -30,12 +35,41 @@ export const CAGE_MOST = { cells: 64, verts: 512 };
 export type CageEdit =
   | { kind: 'extrude'; faces: number[][] }
   | { kind: 'inset'; faces: number[][]; amount: number }
-  | { kind: 'loop'; edge: [number, number]; at: number };
+  | { kind: 'loop'; edge: [number, number]; at: number }
+  /** The rails the loop through these edges slides along (answered by a CageSlide, the cage unchanged). */
+  | { kind: 'slide'; edges: number[][] }
+  /** That loop merged into the next loop on `side` (1: where the slider's right end takes it; -1: its left). */
+  | { kind: 'merge'; edges: number[][]; side: 1 | -1 };
 /** What comes back: the cage after it, as the lab writes one, and its new faces or edges, to be chosen. */
 export type CageEdited = { model: CageRecord; part: 'edge' | 'face'; chosen: number[][];
   /** An Extrude whose new cell met the cage and was joined to it, as the lab joins them: `chosen` is then the walls of
    * the join, of points the cage had, and not new end faces (none, where two flush faces were stitched). */
-  joined?: true };
+  joined?: true;
+  /** A loop merged into the next: `chosen` is the loop it was merged into. */
+  merged?: true };
+/** A point that slides: the point it nears below zero, itself, and the point it nears above. */
+export type CageRail = [number, number, number];
+/** What a `slide` is answered with: every point that moves, with its rail, and the edges that slide (the whole loop
+ * through those chosen, where it can slide as one). */
+export type CageSlide = { rails: CageRail[]; edges: number[][] };
+/** How far along its rails a slide's pose goes at most, in percent: past it, letting go merges the loop into the
+ * next (a pose at the very end would squeeze the cells between flat). */
+export const CAGE_SLIDE_MOST = 95;
+/** The record with the rails' points slid `percent` of the way to the next (below zero: to the one before), as the
+ * lab's Slide places them and as a drag writes a record; the record itself at 0, or where no number is given. */
+export function cageSlid(record: CageRecord, rails: readonly CageRail[], percent: number): CageRecord {
+  if (!Number.isFinite(percent) || !percent || !rails.length) return record;
+  const share = Math.min(CAGE_SLIDE_MOST, Math.abs(percent)) / 100, verts = record.verts.slice() as CageRecord['verts'];
+  for (const [minus, id, plus] of rails) {
+    const from = record.verts[id], to = record.verts[percent < 0 ? minus : plus];
+    verts[id] = [0, 1, 2].map(axis => from[axis] + share * (to[axis] - from[axis])) as CageRecord['verts'][number];
+  }
+  const next: CageRecord = { ...record, verts, freeform: true };
+  delete next.frozen;
+  return next;
+}
+/** Whether letting go at `percent` merges the loop into the next. */
+export const cageSlideMerges = (percent: number): boolean => Math.abs(percent) >= CAGE_SLIDE_MOST;
 
 /** Why `tool` cannot be used on `count` chosen of `part`, in the footer's words; nothing where it can. */
 export function cageToolRefusal(tool: CageTool, part: CagePart, count: number): string | undefined {
@@ -82,7 +116,7 @@ export function cageCreased(record: CageRecord, items: readonly number[], weight
 }
 
 /** What `tool` asks of the helper for the chosen `items` of `part`. (Crease asks nothing of it: cageCreased.) */
-export function cageEditOf(record: CageRecord, tool: Exclude<CageTool, 'crease'>, items: readonly number[]): CageEdit {
+export function cageEditOf(record: CageRecord, tool: Exclude<CageTool, 'crease'>, items: readonly number[]): Exclude<CageEdit, { kind: 'slide' | 'merge' }> {
   if (tool === 'loop') return { kind: 'loop', edge: [...cageOuterEdges(record)[items[0]]] as [number, number], at: 0.5 };
   const faces = items.map(item => [...cageOuterFaces(record)[item]]);
   return tool === 'inset' ? { kind: 'inset', faces, amount: CAGE_INSET } : { kind: 'extrude', faces };

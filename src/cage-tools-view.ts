@@ -3,7 +3,7 @@ import type { CageToolsState } from './cage-handles';
 import type { CageTool } from './cage-tools';
 
 // The Cage's tools in the Inspector (cage-tools.ts): a row that shows while a Cage's edges or faces are picked,
-// with Crease (a number from 0 to 1) and Loop cut for edges, Extrude and Inset for faces. The handles
+// with Crease (a number from 0 to 1), Loop cut and Slide (a slider) for edges, Extrude and Inset for faces. The handles
 // (cage-handles.ts) say what each may do now; this file only shows it and passes the presses on.
 
 /** What each button says of itself when it can be used. */
@@ -14,16 +14,27 @@ const TITLES: Record<CageTool, string> = {
   inset: 'Puts a border inside each chosen face, a quarter of its width, and chooses the faces within. The form stays as it is until a point moves. I',
 };
 
+/** What the Slide slider says of itself when it can be used. */
+const SLIDE = 'Slides the loop through the chosen edges along the cage, towards the next loop on either side. Let go at either end and the loop is merged into the one it reached: the loop is gone, and the form stays as it was. Ctrl+Z undoes.';
+
 /**
  * The tools' row. `root` holds `#cage-tools` (src/index.html.in). `use`: a tool's button was pressed. `crease`: a crease
- * was typed. Returns what the handles call with each change (cage-handles.ts, tools.show).
+ * was typed. `slide`: the Slide slider stands at so many percent (`done`: it was let go). Returns what the handles call
+ * with each change (cage-handles.ts, tools.show).
  */
-export function createCageToolsView(root: ParentNode, use: (tool: CageTool) => void, crease: (weight: number) => void) {
+export function createCageToolsView(root: ParentNode, use: (tool: CageTool) => void, crease: (weight: number) => void,
+  slide?: (percent: number, done: boolean) => void) {
   const row = root.querySelector<HTMLElement>('#cage-tools')!;
   const field = root.querySelector<HTMLElement>('#cage-crease-field')!, box = root.querySelector<HTMLInputElement>('#cage-crease')!;
   const buttons = (['loop', 'extrude', 'inset'] as const).map(tool => ({ tool, button: root.querySelector<HTMLButtonElement>(`#cage-tool-${tool}`)! }));
   for (const { tool, button } of buttons) button.onclick = () => use(tool);
+  const slideField = root.querySelector<HTMLElement>('#cage-slide-field'), slider = root.querySelector<HTMLInputElement>('#cage-slide');
   let shown: CageToolsState | null = null;
+  if (slider) {
+    slider.oninput = () => slide?.(Number(slider.value), false);
+    // (Let go: the slider goes back to its middle, ready for the next slide, whatever became of this one.)
+    slider.onchange = () => { const percent = Number(slider.value); setValue(slider, '0'); slide?.(percent, true); };
+  }
   box.onchange = () => {
     const typed = Number(box.value);
     // (Nothing typed, or no number from 0 to 1: the box says again what the edges have.)
@@ -44,6 +55,13 @@ export function createCageToolsView(root: ParentNode, use: (tool: CageTool) => v
     if (document.activeElement !== box) {
       setValue(box, state.crease === undefined ? '' : String(Number(state.crease.toFixed(3))));
       setProperty(box, 'placeholder', state.chosen && state.crease === undefined ? 'Mixed' : '');
+    }
+    if (slideField && slider) {
+      setProperty(slideField, 'hidden', !state.slide || !slide);
+      setProperty(slider, 'disabled', !!state.slide?.refusal);
+      setProperty(slideField, 'title', state.slide?.refusal ?? SLIDE);
+      // (No slide under way: the slider rests at its middle.)
+      if (!state.slide?.sliding && slider.value !== '0') setValue(slider, '0');
     }
     for (const { tool, button } of buttons) {
       const offered = refusals.has(tool), refusal = refusals.get(tool);

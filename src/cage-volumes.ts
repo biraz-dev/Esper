@@ -3,7 +3,7 @@ import type { CageBuilt } from './cage-build';
 import { cageTriesAgain } from './cage-fetch';
 import type { CageModel } from './cage-module';
 import type { CageRecord } from './cage-record';
-import type { CageEdit, CageEdited } from './cage-tools';
+import type { CageEdit, CageEdited, CageSlide } from './cage-tools';
 import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
 import { CAGE_DETAIL_UNNAMED, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailOfFactor, type CageDetailId, type CageDetailLevel } from './volume-quality';
 
@@ -66,7 +66,7 @@ export type CageAsk = { factor: number; exact?: boolean; owner?: string };
  * page's Cages have changed (cagesChanged), where the maker keeps something for them (cage-requests.ts). */
 export type CageGridMaker = { build(model: CageModel, pixel?: number, ask?: CageAsk): Promise<CageBuilt> | CageBuilt; tidy?(): void;
   /** A cage after a structural edit (cage-tools.ts), where the maker has the lab's functions. */
-  edit?(model: CageModel, edit: CageEdit): Promise<CageEdited> | CageEdited };
+  edit?(model: CageModel, edit: CageEdit): Promise<CageEdited | CageSlide> | CageEdited | CageSlide };
 /** A Cage's grid as it is drawn, meshed and exported, and the key it is kept under (its record's and its level's). */
 export type CageShown = { key: string; built: CageBuilt };
 /** `used`: when it was last asked for, by a count (the least recently used make way first). */
@@ -177,9 +177,19 @@ export function lazyCageGridMaker(load: () => Promise<CageGridMaker>, words: (er
 export function cagesChanged() { maker?.tidy?.(); pageCagesChanged(); }
 /** `record` after a structural edit (cage-tools.ts), asked of the cage helper: the lab's own Extrude, Inset or Loop cut.
  * Refused in the lab's words where it refuses, and in the helper's where the helper is in trouble. */
-export async function cageEdited(record: CageRecord, edit: CageEdit): Promise<CageEdited> {
+export async function cageEdited(record: CageRecord, edit: Exclude<CageEdit, { kind: 'slide' }>): Promise<CageEdited> {
   if (!maker?.edit) throw new Error('The Cage\'s tools are not here.');
-  return maker.edit(structuredClone(record) as unknown as CageModel, edit);
+  const edited = await maker.edit(structuredClone(record) as unknown as CageModel, edit);
+  if (!('model' in edited)) throw new Error('The Cage\'s tools gave no cage back.');
+  return edited;
+}
+/** The rails the loop through `edges` of `record` slides along, and the edges of that loop (cage-tools.ts, Slide):
+ * asked of the cage helper once, as a slide begins. Refused as an edit is. */
+export async function cageSlide(record: CageRecord, edges: number[][]): Promise<CageSlide> {
+  if (!maker?.edit) throw new Error('The Cage\'s tools are not here.');
+  const planned = await maker.edit(structuredClone(record) as unknown as CageModel, { kind: 'slide', edges });
+  if (!('rails' in planned)) throw new Error('The Cage\'s tools gave no rails back.');
+  return planned;
 }
 /** The first wait before a Cage whose helper was in trouble asks again, and the longest, in milliseconds. */
 const FIRST_WAIT = 1000, LONGEST_WAIT = 60_000;

@@ -333,6 +333,7 @@
       <div id="cage-tools" class="cage-tools" role="group" aria-label="Cage tools" hidden>
         <label id="cage-crease-field" for="cage-crease">Crease <input id="cage-crease" type="number" min="0" max="1" step="0.1" aria-label="Crease of the chosen edges" /></label>
         <button type="button" id="cage-tool-loop">Loop cut</button>
+        <label id="cage-slide-field" for="cage-slide">Slide <input id="cage-slide" type="range" min="-100" max="100" step="1" value="0" aria-label="Slide the loop through the chosen edges towards the next loop" /></label>
         <button type="button" id="cage-tool-extrude">Extrude</button>
         <button type="button" id="cage-tool-inset">Inset</button>
       </div>

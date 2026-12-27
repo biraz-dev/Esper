@@ -47,11 +47,13 @@ export interface CageSamples {
 export type CageLabFace = { ci: number; fi: number; ids: number[] };
 /** The lab's topology of a cage, as far as Esper reads it: every face by its key (`count`: how many cells have it; one,
  * for a face of the outside) and every edge. */
-export type CageLabTopology = { all: Map<string, CageLabFace & { count: number }>; edges: { ids: number[] }[] };
+export type CageLabTopology = { all: Map<string, CageLabFace & { count: number }>; surface: CageLabFace[]; edges: { ids: number[] }[] };
 export interface CageScripts {
   Cage: {
     setKernel(engine: CageEngine): void;
     topology(model: CageModel): unknown;
+    /** The pose as the surface is made from it, or the frozen guide where the model has one: it throws where a cell
+     * is spoilt. */
     pack(model: CageModel, top: unknown): { contacts: ArrayLike<unknown>; creases: Record<string, number> };
     /** A part's key: its point numbers, ascending, joined by "/". */
     key(ids: readonly number[]): string;
@@ -62,10 +64,14 @@ export interface CageScripts {
     extrudeRegion(model: CageModel, faces: CageLabFace[], distance?: number): CageLabFace[];
     insetRegion(model: CageModel, faces: CageLabFace[], amount?: number): CageLabFace[];
     split(model: CageModel, edge: { ids: number[] }, at?: number): number;
+    /** `base`'s local junction widths and welds carried to `next`, by the engine. */
+    transferJunctions(base: CageModel, next: CageModel): void;
   };
   Subdivision: {
     setKernel(engine: CageEngine): void;
     samples(packed: unknown): CageSamples;
+    /** The surface's places (`vertices`), and each outer face's chart of them: `n` + 1 a side, row by row. */
+    patches(packed: unknown): { vertices: number[][]; grids: ArrayLike<number>[]; n: number };
   };
   SurfaceCage: {
     build(
@@ -76,7 +82,15 @@ export interface CageScripts {
     resolved(model: CageModel, origin: ArrayLike<number>): Float32Array;
     configure(engine: CageEngine, bindings: Float32Array): void;
   };
+  /** The lab's Slide (cage/edge-slide.js): the rails of a chain or loop of edges, and the cage with it slid. */
+  EdgeSlideTool: {
+    plan(engine: CageEngine, model: CageModel, edges: { ids: number[] }[], pins?: number[], allowCrossing?: boolean): CageSlide;
+  };
 }
+/** A slide the engine has planned. `rails`: for each point that moves, the point it nears below zero, itself, and
+ * the point it nears above. `at`: the cage with the edges slid by a percentage of the way to those points (the model
+ * itself at 0); it throws, in the lab's words, where a cell would be spoilt. */
+export type CageSlide = { rails: [number, number, number][]; at(percent: number): CageModel };
 
 /** The engine's calls this module makes (the lab's scripts make more). */
 export interface CageEngine {
@@ -206,6 +220,9 @@ export interface CageModule {
    * trusted after; and an engine's memory never shrinks.)
    */
   restart(): CageModule;
+  /** The lab's Slide planned for `edges` of `model` (each by its two points); folds allowed, as Esper's drags are
+   * free. It throws, in the lab's words, where the edges are no chain or loop that can slide. */
+  slide(model: CageModel, edges: number[][]): CageSlide;
   /** The latest build's field at a point in the lab's units, the frame included: below zero inside. */
   field(x: number, y: number, z: number): number;
   /**
@@ -342,6 +359,7 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
       return layoutOf(sampled.triangles, pairs, detail);
     },
     restart: () => startCageModule(compiled, simd, scripts),
+    slide: (model, edges) => scripts.EdgeSlideTool.plan(engine, model, edges.map(ids => ({ ids: [...ids] })), model.pins as number[] | undefined, true),
     grid: () => read(() => engine.orbit_distances()),
     trueGrid: () => read(() => engine.true_distances()),
     // cage/editor.js, buildSurfaceCage: the engine places each corner of the surface's charts.
