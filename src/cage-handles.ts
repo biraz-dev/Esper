@@ -5,7 +5,7 @@ import { cageBuilt, endCageDrag, startCageDrag } from './cage-volumes';
 import { cagePointWorld, movedCage, pinnedPoints, type CageGestureStart } from './cage-edit';
 import type { CageRecord } from './cage-record';
 import { CAGE_PARTS, cageFaceEdges, cageOuterEdges, cagePartCount, cagePartKey, cagePartPoints, cagePartsPoints, type CagePart } from './cage-parts';
-import { CAGE_TOOLS, cageRefusalWords, cageChosenAfter, cageCreased, cageCreaseOf, cageEditOf, cageSlid, cageSlideMerges, cageToolFor, cageToolRefusal, cageToolsOf,
+import { CAGE_TOOLS, cageRefusalWords, cageChosenAfter, cageCreased, cageCreaseOf, cageEditOf, cageSlid, cageSlideMerges, cageSlideWords, cageToolFor, cageToolRefusal, cageToolsOf,
   type CageEdit, type CageEdited, type CageRail, type CageSlide, type CageTool } from './cage-tools';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
 
@@ -305,7 +305,7 @@ export function createCageHandles(options: CageHandlesOptions) {
     button.onpointerdown = event => {
       const object = getSelected();
       // (A finger that lands while another is down, as a pinch's second does, takes no point.)
-      if (!object || drag || event.button !== 0 || !event.isPrimary || !canEdit()) return;
+      if (!object || drag || slide || event.button !== 0 || !event.isPrimary || !canEdit()) return;
       object.updateWorldMatrix(true, false);
       if (Math.abs(object.matrixWorld.determinant()) < 1e-12) return;
       event.preventDefault(); event.stopPropagation();
@@ -364,6 +364,10 @@ export function createCageHandles(options: CageHandlesOptions) {
     if (drag) {
       event.preventDefault(); event.stopImmediatePropagation();
       if (event.key === 'Escape') finish(true);
+    } else if (slide && event.key === 'Escape' && !boxHoldsPage()) {
+      // Escape during a slide puts the loop back where it was, wherever the focus is (on the slider, as a rule).
+      event.preventDefault(); event.stopImmediatePropagation();
+      slideTo(0, true);
     } else if (event.key === 'Escape' && points.length && canEdit() &&
       !(event.target as HTMLElement).closest('input, select, textarea, dialog, [contenteditable="true"]') &&
       // (Nor while a box that holds the page is open: its Escape, though the focus has fallen from it to the page.)
@@ -372,7 +376,7 @@ export function createCageHandles(options: CageHandlesOptions) {
     } else if ((event.key === '1' || event.key === '2' || event.key === '3') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
       // 1, 2 and 3, as in the lab: points, edges, faces, while a Cage's handles show. (Not typed in a field, nor
       // under a box that holds the page, nor where a command of the owner's has the key.)
-      && getSelected() && isVisible() && canEdit() && !(event.target as HTMLElement).closest('input, select, textarea, dialog, [contenteditable="true"]')
+      && getSelected() && isVisible() && canEdit() && !slide && !(event.target as HTMLElement).closest('input, select, textarea, dialog, [contenteditable="true"]')
       && !boxHoldsPage() && (isKeyFree?.(event) ?? true)) {
       event.preventDefault(); event.stopImmediatePropagation();
       setPart(CAGE_PARTS[Number(event.key) - 1]);
@@ -408,7 +412,7 @@ export function createCageHandles(options: CageHandlesOptions) {
         return refusal ? { tool, refusal } : { tool };
       }), working,
       // (A slide under way is not refused by the work it makes itself.)
-      ...(part === 'edge' && tools.slide ? { slide: { sliding: !!slide, ...(slide ? {} : slideRefusal(mine.length, busy) ? { refusal: slideRefusal(mine.length, busy) } : {}) } } : {}) };
+      ...(part === 'edge' && tools.slide ? { slide: { sliding: !!slide, ...(slide ? (working ? { refusal: 'A tool is at work' } : {}) : slideRefusal(mine.length, busy) ? { refusal: slideRefusal(mine.length, busy) } : {}) } } : {}) };
   }
   /** Creases the chosen edges by `weight` (0 to 1), in one Undo step. */
   function crease(weight: number) {
@@ -466,9 +470,9 @@ export function createCageHandles(options: CageHandlesOptions) {
   /** Why Slide cannot be begun now, or nothing. */
   const slideRefusal = (count: number, busy: boolean) => !count ? 'Slide: choose an edge first' : working ? 'A tool is at work' : busy ? 'Finish the active operation first' : undefined;
   /** A slide under way (cage-tools.ts, Slide): the Cage and its record as the slide began, how far the slider stands,
-   * and, once the helper has answered, the rails. `open`: its Undo step is open, as a drag's is. `let`: the slider was
+   * and, once the helper has answered, the rails and the edges that slide. `open`: its Undo step is open, as a drag's is. `let`: the slider was
    * let go before the rails came. */
-  type Slide = { object: THREE.Mesh; record: CageRecord; percent: number; rails?: CageRail[]; open?: true; let?: true; shown?: CageRecord };
+  type Slide = { object: THREE.Mesh; record: CageRecord; percent: number; rails?: CageRail[]; edges?: number[][]; open?: true; let?: true; shown?: CageRecord };
   let slide: Slide | null = null;
   const signed = (percent: number) => `${percent > 0 ? '+' : ''}${Math.round(percent)}%`;
   /** The slide's pose at `percent`, drawn. */
@@ -478,16 +482,18 @@ export function createCageHandles(options: CageHandlesOptions) {
     slide.shown = next;
     if (slide.object.userData.cage !== next) { slide.object.userData.cage = next; onChange(); }
   }
-  /** The slide is over: its step closed, the slider free again. */
-  function slideOver(words?: string) {
+  /** The slide is over: its step closed, the slider free again. `back`: the Cage, where it still shows the slide's
+   * pose, is first put back as it was before the slide (the slide was dropped, not let go). */
+  function slideOver(words?: string, back = false) {
     const ended = slide;
     slide = null;
+    if (back && ended?.shown && ended.object.userData.cage === ended.shown) { ended.object.userData.cage = ended.record; onChange(); }
     if (ended?.open) { endCageDrag(ended.object); onEnd(); }
     if (words) tools?.say(words);
     redraw(); tools?.show?.(toolsState());
   }
   /** Whether the slide's Cage is still as the slide left it: selected, on show, its record the one last drawn. */
-  const slideHolds = () => !!slide && getSelected() === slide.object && owner === slide.object && slide.object.userData.cage === (slide.shown ?? slide.record);
+  const slideHolds = () => !!slide && part === 'edge' && getSelected() === slide.object && owner === slide.object && slide.object.userData.cage === (slide.shown ?? slide.record);
   /**
    * The Inspector's Slide slider stands at `percent` (-100 to 100; `done`: it was let go). The first move asks the
    * helper for the rails of the loop through the chosen edges, and chooses that loop; from then each move draws the
@@ -513,7 +519,7 @@ export function createCageHandles(options: CageHandlesOptions) {
           slideOver(getSelected() === mine.object ? 'Slide · The Cage changed or the page was busy meanwhile, so nothing was done · Try again' : undefined);
           return;
         }
-        mine.rails = planned.rails;
+        mine.rails = planned.rails; mine.edges = planned.edges;
         pick(mine.object, cageChosenAfter(mine.record, { part: 'edge', chosen: planned.edges }), true);
         onStart(); mine.open = true;
         // (Its poses are drawn at the level a drag's are, and sharpen when it is over.)
@@ -522,15 +528,18 @@ export function createCageHandles(options: CageHandlesOptions) {
         if (mine.let) slideEnd(); else { slidTo(mine.percent); slideSaid(); }
       }, error => {
         if (slide !== mine) return;
-        slideOver(`Slide · ${cageRefusalWords(error instanceof Error ? error.message : String(error))}`);
+        slideOver(`Slide · ${cageSlideWords(error instanceof Error ? error.message : String(error))}`);
       });
       tools.show?.(toolsState());
       return;
     }
+    // (While its merge is being made the slider is deaf: the merge is not asked twice, nor dropped by a move.)
+    if (working) return;
     slide.percent = percent;
     if (done) slide.let = true;
     if (!slide.rails) return;
-    if (!slideHolds()) { slideOver(); return; }
+    // (The Cage is no longer the slide's, another shape selected, say: the slide is dropped, its pose taken back.)
+    if (!slideHolds()) { slideOver(undefined, true); return; }
     if (done) slideEnd(); else { slidTo(percent); slideSaid(); }
   }
   function slideSaid() {
@@ -541,21 +550,22 @@ export function createCageHandles(options: CageHandlesOptions) {
   /** The slider was let go: the loop stays, or is merged into the next. */
   function slideEnd() {
     const mine = slide;
-    if (!mine?.rails || !tools) return;
-    const count = items.length, loop = `${count} edge${count === 1 ? '' : 's'}`;
+    if (!mine?.rails || !mine.edges || !tools) return;
+    const count = mine.edges.length, loop = `${count} edge${count === 1 ? '' : 's'}`;
     if (!cageSlideMerges(mine.percent)) {
       slidTo(mine.percent);
-      slideOver(mine.percent ? `Slide · ${loop} slid ${signed(mine.percent)} of the way to the next loop · Ctrl+Z undoes` : undefined);
+      slideOver(mine.percent ? `Slide · ${loop} slid ${signed(mine.percent)} of the way to the next loop · Ctrl+Z undoes` : 'Slide · The loop is back where it was');
       return;
     }
     slidTo(mine.percent);
     working = true;
     tools.say('Slide · Merging the loop into the one it has reached');
-    const edges = cageOuterEdges(mine.record), asked = items.map(item => [...edges[item]]);
-    tools.edit(mine.record, { kind: 'merge', edges: asked, side: mine.percent > 0 ? 1 : -1 }).then(edited => {
+    // (The edges the helper planned for, whatever is chosen by now.)
+    tools.edit(mine.record, { kind: 'merge', edges: mine.edges.map(edge => [...edge]), side: mine.percent > 0 ? 1 : -1 }).then(edited => {
       working = false;
       if (slide !== mine) return;
-      if (!slideHolds()) { slideOver(); return; }
+      // (The Cage is no longer the slide's: the merged cage is not put in its place, and the pose is taken back.)
+      if (!slideHolds()) { slideOver(undefined, true); return; }
       mine.object.userData.cage = edited.model;
       pick(mine.object, cageChosenAfter(edited.model, edited), true);
       onChange();
@@ -564,13 +574,13 @@ export function createCageHandles(options: CageHandlesOptions) {
     }, error => {
       working = false;
       if (slide !== mine) return;
-      if (slideHolds()) { mine.object.userData.cage = mine.record; onChange(); }
-      slideOver(`Slide · ${cageRefusalWords(error instanceof Error ? error.message : String(error))} · The loop is back where it was`);
+      slideOver(`Slide · ${cageSlideWords(error instanceof Error ? error.message : String(error))} · The loop is back where it was`, true);
     });
     tools.show?.(toolsState());
   }
   const handles = {
-    get interacting() { return !!drag; },
+    // (A slide whose step is open is a gesture too: the page draws it as one, and begins nothing else under it.)
+    get interacting() { return !!drag || !!slide?.open; },
     get targets() { return owner === getSelected() ? points : []; },
     /** What Undo keeps of the choice: the points that move and their weights; and, where edges or faces are picked,
      * which, with theirs. */

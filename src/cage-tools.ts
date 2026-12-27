@@ -68,6 +68,13 @@ export function cageSlid(record: CageRecord, rails: readonly CageRail[], percent
   delete next.frozen;
   return next;
 }
+/** A Slide's refusal as the footer says it: the engine's two that speak of things Esper has no word or control for,
+ * said in Esper's; the rest as any tool's (cageRefusalWords). */
+export function cageSlideWords(said: string): string {
+  if (said === 'Unpin a selected control to slide it.') return 'These points are pinned, and stay where they are';
+  if (said.startsWith('The side rails change at a corner or pole.')) return 'This loop cannot slide: at one of its corners the cage\'s edges part ways · Choose a loop that runs round a limb';
+  return cageRefusalWords(said);
+}
 /** Whether letting go at `percent` merges the loop into the next. */
 export const cageSlideMerges = (percent: number): boolean => Math.abs(percent) >= CAGE_SLIDE_MOST;
 

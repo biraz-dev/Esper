@@ -199,6 +199,19 @@ test('a Cage\'s tools: Extrude and Inset on a chosen face, Loop cut, Crease and 
   await facing('edge', 'the ring is gone').toBeLessThan(ringed);
   await key(page, 'Control+z'); await key(page, 'Control+z');
   await facing('edge', 'the merge and the slide undone').toBe(ringed);
+  // By the mouse itself: dragged out and back to the middle, where the browser tells of no change, and let go. The
+  // loop is back where it was, the slide is over, and the Cage's keys work again (Shift+E creases the ring).
+  const thumb = await slider.boundingBox(), mid = [thumb.x + thumb.width / 2, thumb.y + thumb.height / 2];
+  await page.mouse.move(mid[0], mid[1]); await page.mouse.down();
+  await page.mouse.move(mid[0] + 30, mid[1], { steps: 4 });
+  await expect(status).toHaveText(/^Slide · \+\d+% of the way to the next loop/, { timeout: 60_000 });
+  await page.mouse.move(mid[0], mid[1], { steps: 4 });
+  await page.mouse.up();
+  await expect(status).toHaveText('Slide · The loop is back where it was');
+  await idle(page);
+  await key(page, 'Shift+E');
+  await expect(status).toHaveText('Crease · 4 edges at 1');
+  await key(page, 'Control+z');
   for (let i = 0; i < 3; i++) await key(page, 'Control+z');
   await facing('edge', 'both creases and the Loop cut undone').toBe(edges);
   await expect(page.locator('.cage-wires [data-creased="true"]')).toHaveCount(0);

@@ -27,7 +27,7 @@ const generated = name => readFileSync(new URL(`../src/generated/${name}`, impor
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder, cageAnswer } = await load('cage-build');
 const { loadCageModule } = await load('cage-module');
-const { CAGE_SLIDE_MOST, cageSlid, cageSlideMerges, cageEditOf, cageChosenAfter } = await load('cage-tools');
+const { CAGE_SLIDE_MOST, cageSlid, cageSlideMerges, cageSlideWords, cageRefusalWords, cageEditOf, cageChosenAfter } = await load('cage-tools');
 const { CAGE_MERGE_PART, cageLoopThrough, cageCollapsed, cageSlidePlan } = await load('cage-merge');
 const { cageOuterEdges, cagePartKey } = await load('cage-parts');
 const { cageForm } = await load('cage-forms');
@@ -281,6 +281,32 @@ test('every loop of the starting forms that can be merged keeps the form to a fr
   assert.deepEqual(found, { curl: [8, 8], handle: [14, 6], horns: [10, 8] }, 'how many merges were judged, and how many of them lie within a quarter of a step');
 });
 
+test('merged twice, or slid part of the way and let go before it is merged, a loop round the Curled tentacle still leaves the form within a step or two', () => {
+  const curl = cageForm('curl'), rings = [[4, 6], [12, 14], [20, 22], [28, 30]];
+  let twiceJudged = 0, slidJudged = 0;
+  for (const ring of rings) {
+    // A second merge on the merged cage, the next loop along, either way.
+    const first = builder.edit(curl, { kind: 'merge', edges: [ring], side: 1 }), before = builder.build(first.model);
+    for (const side of [1, -1]) {
+      let second;
+      try { second = builder.edit(first.model, { kind: 'merge', edges: [first.chosen[0]], side }); } catch (error) { assert.equal(error.message, CAGE_MERGE_PART); continue; }
+      const held = apart(before, builder.build(second.model));
+      assert.ok(held.most < .8 && held.mean < .12, `second merge of ${ring}: ${held.most.toFixed(2)} at most, ${held.mean.toFixed(3)} on average`);
+      twiceJudged++;
+    }
+    // Slid 60% and let go, then merged from there: the two loops stood close, so the form is tight there, and a
+    // merged face keeps it at half the fineness.
+    const plan = builder.edit(curl, { kind: 'slide', edges: [ring] }), slid = cageSlid(curl, plan.rails, 60), slidForm = builder.build(slid);
+    for (const side of [1, -1]) {
+      const merged = builder.edit(slid, { kind: 'merge', edges: [ring], side });
+      const held = apart(slidForm, builder.build(merged.model));
+      assert.ok(held.most < 1.8 && held.mean < .12, `${ring} slid then merged ${side}: ${held.most.toFixed(2)} at most, ${held.mean.toFixed(3)} on average`);
+      slidJudged++;
+    }
+  }
+  assert.deepEqual([twiceJudged >= 6, slidJudged], [true, 8], `${twiceJudged} second merges and ${slidJudged} slid ones judged`);
+});
+
 test('a merged cage is written into a project and read again as it was; edges that are no whole loop are refused, and the plain box has none', () => {
   const merged = builder.edit(twice.model, { kind: 'merge', edges: [twice.chosen[0]], side: 1 }).model;
   const material = new THREE.MeshMatcapMaterial(), meshes = [newCageMesh(merged, material, 'white')], objects = captureSceneObjects(meshes);
@@ -319,11 +345,13 @@ test('the helper answers a slide with its rails and a merge with the cage; the p
   clearCageGrids();
 });
 
-// The Inspector's slider (cage-tools-view.ts), on stand-ins for its elements.
+// The Inspector's slider (cage-tools-view.ts), on stand-ins for its elements and for the window's pointer events.
 test('the Inspector\'s Slide slider shows while edges are picked, tells each move and the letting go, and rests at its middle', async () => {
-  const element = id => ({ id, hidden: false, disabled: false, title: '', value: id === 'cage-slide' ? '0' : '', placeholder: '', textContent: '', blur() {} });
+  const element = id => ({ id, hidden: false, disabled: false, title: '', value: id === 'cage-slide' ? '0' : '', placeholder: '', textContent: '', blurred: 0, blur() { this.blurred++; this.onblur?.(); } });
   const parts = Object.fromEntries(['cage-tools', 'cage-crease-field', 'cage-crease', 'cage-tool-loop', 'cage-tool-extrude', 'cage-tool-inset', 'cage-slide-field', 'cage-slide'].map(id => [`#${id}`, element(id)]));
+  const heard = {};
   globalThis.document = { activeElement: null };
+  globalThis.window = { addEventListener(type, listener) { (heard[type] ??= []).push(listener); } };
   const { createCageToolsView } = await load('cage-tools-view');
   const slides = [];
   const show = createCageToolsView({ querySelector: selector => parts[selector] }, () => {}, () => {}, (percent, done) => slides.push([percent, done]));
@@ -343,15 +371,51 @@ test('the Inspector\'s Slide slider shows while edges are picked, tells each mov
   slider.value = '62'; slider.oninput();
   show(edges({ sliding: true }));
   assert.deepEqual([slides, slider.value], [[[30, false], [62, false]], '62']);
-  // Let go: told, done, and the slider back at its middle before the handles hear of it.
+  // Let go: told, done, once; the slider back at its middle before the handles hear of it, and the focus given up.
   slider.value = '100'; slider.onchange();
-  assert.deepEqual([slides.at(-1), slider.value], [[100, true], '0']);
-  // A slide refused as it began: the slider goes back by itself.
-  slider.value = '-40';
+  assert.deepEqual([slides.at(-1), slides.length, slider.value, slider.blurred], [[100, true], 3, '0', 1]);
+  // Dragged out and back to the middle, the browser tells of no change: the pointer let go anywhere ends the slide,
+  // and a change told after it is not a second letting go. A pointer let go while no slide is held is nothing.
+  for (const listener of heard.pointerup) listener();
+  assert.equal(slides.length, 3);
+  slider.value = '40'; slider.oninput(); show(edges({ sliding: true }));
+  slider.value = '0'; slider.oninput(); show(edges({ sliding: true }));
+  for (const listener of heard.pointerup) listener();
+  assert.deepEqual([slides.slice(3), slider.value], [[[40, false], [0, false], [0, true]], '0']);
+  slider.onchange();
+  assert.equal(slides.length, 6);
+  // A pointer taken away by the system, or the focus lost, ends it likewise.
+  slider.value = '20'; slider.oninput(); show(edges({ sliding: true }));
+  for (const listener of heard.pointercancel) listener();
+  slider.value = '25'; slider.oninput(); show(edges({ sliding: true }));
+  slider.onblur();
+  assert.deepEqual(slides.slice(6), [[20, false], [20, true], [25, false], [25, true]]);
+  // A slide that ended under the hand (refused as it began, or put back by Escape): the rest of that hold moves
+  // nothing and tells nothing, the slider back at its middle; the next hold slides again.
+  slider.value = '-40'; slider.oninput();
   show(edges({ sliding: false }));
   assert.equal(slider.value, '0');
+  slider.value = '-55'; slider.oninput();
+  for (const listener of heard.pointerup) listener();
+  assert.deepEqual([slides.slice(10), slider.value], [[[-40, false]], '0']);
+  slider.value = '15'; slider.oninput();
+  assert.deepEqual(slides.at(-1), [15, false]);
+  show(edges({ sliding: true })); slider.onchange();
+  // Home, End and the page keys, which would send it to an end at one press, are not taken; the arrows are.
+  const pressed = key => { let prevented = false; slider.onkeydown({ key, preventDefault() { prevented = true; } }); return prevented; };
+  assert.deepEqual(['Home', 'End', 'PageUp', 'PageDown', 'ArrowLeft', 'ArrowRight'].map(pressed), [true, true, true, true, false, false]);
+  // While its merge is made the slider is off.
+  show(edges({ sliding: true, refusal: 'A tool is at work' }));
+  assert.deepEqual([slider.disabled, field.title], [true, 'A tool is at work']);
   // Where the page has no Slide (no call given), no slider.
   const bare = createCageToolsView({ querySelector: selector => parts[selector] }, () => {}, () => {});
   bare(edges({ sliding: false }));
   assert.equal(field.hidden, true);
+  delete globalThis.window;
+});
+
+test('a slide\'s refusals in Esper\'s words: pinned points, and a loop whose rails part at a corner; the rest as any tool\'s', () => {
+  assert.equal(cageSlideWords('Unpin a selected control to slide it.'), 'These points are pinned, and stay where they are');
+  assert.match(cageSlideWords('The side rails change at a corner or pole. End the selection there or choose a regular loop.'), /^This loop cannot slide: at one of its corners the cage's edges part ways/);
+  for (const said of ['This cell would collapse.', 'The selection branches. Select one continuous edge chain or loop.', CAGE_MERGE_PART]) assert.equal(cageSlideWords(said), cageRefusalWords(said));
 });

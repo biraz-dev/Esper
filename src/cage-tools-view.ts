@@ -30,10 +30,28 @@ export function createCageToolsView(root: ParentNode, use: (tool: CageTool) => v
   for (const { tool, button } of buttons) button.onclick = () => use(tool);
   const slideField = root.querySelector<HTMLElement>('#cage-slide-field'), slider = root.querySelector<HTMLInputElement>('#cage-slide');
   let shown: CageToolsState | null = null;
+  // `held`: the slider is being moved, from its first move until it is let go. `spent`: the slide ended under the hand
+  // (it was refused, or Escape put the loop back), so the rest of this hold moves nothing.
+  let held = false, spent = false;
   if (slider) {
-    slider.oninput = () => slide?.(Number(slider.value), false);
-    // (Let go: the slider goes back to its middle, ready for the next slide, whatever became of this one.)
-    slider.onchange = () => { const percent = Number(slider.value); setValue(slider, '0'); slide?.(percent, true); };
+    // Let go: the handles are told where, the slider goes back to its middle, ready for the next slide, and gives
+    // up the focus, so that the Cage's keys work again.
+    const letGo = () => {
+      if (!held) return;
+      const percent = Number(slider.value), tell = !spent;
+      held = false; spent = false;
+      setValue(slider, '0');
+      if (tell) slide?.(percent, true);
+      slider.blur?.();
+    };
+    slider.oninput = () => { if (spent) return; held = true; slide?.(Number(slider.value), false); };
+    slider.onchange = letGo;
+    slider.onblur = letGo;
+    // (A key that would send the slider to an end at one press, and so merge a loop, is not taken.)
+    slider.onkeydown = event => { if (['Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) event.preventDefault(); };
+    // A thumb dragged out and back to where it began tells of no change when let go: the pointer let go anywhere
+    // ends the slide, as it ends the Scale slider's (main.ts).
+    if (typeof window !== 'undefined') for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, letGo, true);
   }
   box.onchange = () => {
     const typed = Number(box.value);
@@ -44,6 +62,7 @@ export function createCageToolsView(root: ParentNode, use: (tool: CageTool) => v
   box.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); box.blur(); } };
   return (state: CageToolsState | null) => {
     shown = state;
+    if (held && !state?.slide?.sliding) spent = true;
     setProperty(row, 'hidden', !state);
     if (!state) return;
     const refusals = new Map(state.tools.map(({ tool, refusal }) => [tool, refusal]));
