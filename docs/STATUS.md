@@ -2,6 +2,35 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
+## 27 December: soft selection on a Cage, first step: nearby points move with what you choose (live time to follow)
+
+Pull request #21, on your word of 27 December (soft selection in Maya's three modes, the result left as a Field; then "Sounds like a good plan. Let's see how this goes."). The plan is `docs/soft-selection.md`. This is its first step: **the transform tool on a Cage**, so that you can judge the feel of B, the reach and the falloff before the rest is built on it.
+
+- **What you should see**
+  1. Select a Cage and choose a point, an edge or a face (1, 2, 3). Press **B**. The points near what you chose are tinted: yellow where they will move nearly whole, through orange to a dim red where they will barely move. The footer says how many ("Soft selection · Reach 30.7 mm · 12 more points move with what is chosen").
+  2. **Drag a handle, or move, turn or scale with the gizmo** (W, E, R): the tinted points go along, each by its share, and the form follows as in any drag. One Undo step.
+  3. **Hold B and drag sideways in the view**: a dashed ring grows and shrinks round what is chosen, and the tint follows. That is the reach. The view does not turn while B is held.
+  4. In the Inspector there is a **Soft** row: a tick, the **Reach** in millimetres, and the **Falloff**: Smooth, Linear, Sharp (stays close to what you chose) or Dome (carries nearly everything in reach).
+  5. **B again** switches it off, and only what is chosen moves.
+- **What it is, and is not yet**: this is the "Move points" way of the plan: the cage's own points move, as in Maya, and nothing is left behind. **The Field left behind, the gradient on the clay itself, Surface and Object modes and other shapes are not built yet.** Today the tint is on the points (and on edge and face handles), not on the surface.
+- **Picks I made, all yours to change**
+  1. **B is soft selection while a Cage's points show**, ahead of the Mood Board, which keeps B everywhere else.
+  2. **The reach starts at 35% of the Cage's longest side.**
+  3. **Distance is measured straight through space** (Volume mode), between the places the points show at. A chosen edge counts along its whole length; a face by its sides and diagonals.
+  4. **After each move the weights are measured again** from where the points now are, as Maya does.
+  5. **The gizmo stands at what is chosen**, not at the middle of everything that moves.
+  6. **A number typed into Position moves only what is chosen.**
+  7. **Pinned points are never carried along.**
+  8. **The tint**: yellow, orange, dim red, as Maya's.
+- **Known limits**
+  - **No gradient on the surface yet**, only on the handles. A Cage with few points in reach gives a blunt fade: the falloff acts on the cage's points, and the clay follows them.
+  - **Points on the far side of the form are carried too** (that is Volume mode) but their handles are not shown, so you do not see their tint. Surface mode, later in the plan, is the cure for a finger moving its neighbour.
+  - **Paint's own weights still work** and combine with it: a point painted at half strength carries its neighbours at up to half.
+  - The settings are not saved with the project. Nothing was measured on the Chromebook; the tool adds no work to the display.
+- **The reviewer** (the session's, before the pull request): to follow.
+- **How it was checked**: `scripts/cage-soft.test.mjs` (6 tests: the four curves, the distance to an edge, what is carried and what is not, the reach dragged, the Inspector's row) and three more in `scripts/cage-handles.test.mjs` (B, the drag that carries points by their weights in one Undo step, the weights measured afresh, the reach dragged with B held, edges and faces, pinned points). **29 wrong versions** were written and each seen to fail a test (listed in the two files). A browser test chooses a point with the mouse, presses B, drags the reach and the point, and undoes it; a walk on this computer's graphics card went through the same with no browser error. The whole check: to follow.
+- **What to try** (hard refresh first): Create → a **Curled tentacle** Cage. Click a point near its tip, press **B**, and drag the point: the end of the limb bends with it. Hold **B** and drag sideways to widen the reach, then drag the point again: more of the limb comes along. Try Falloff: Sharp and Dome. Then press **2**, choose an edge round the limb, and scale it with **E**: the limb swells and thins smoothly either side.
+
 ## 27 December: the Cage's Slide: a loop slides along the cage, and merges into the next (live time to follow)
 
 Pull request #20, on your word of 27 December ("Slide, if you slide a loop to overlap another loop they merge, it's a way to remove a loop intuitively."). A loop of a Cage's edges can now be slid along the cage, and slid onto its neighbour it is merged into it: the loop is gone, and the form stays.

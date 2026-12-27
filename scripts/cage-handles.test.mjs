@@ -29,6 +29,7 @@ class Element {
   addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener); }
   cloneNode() { return new Element(this.tagName.toLowerCase()); }
   closest() { return null; }
+  contains(node) { for (let each = node; each; each = each.parentElement) if (each === this) return true; return false; }
   getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; }
   focus() {}
 }
@@ -1043,4 +1044,168 @@ test('let go at either end, the slid loop is merged into the one it reached, in 
   left.editor.setPart('face');
   await settle(); await settle();
   assert.deepEqual([left.cage().userData.cage, left.log.ends, left.history.canUndo, left.editor.interacting], [began, 1, false, false]);
+});
+
+// Soft selection (src/cage-soft.ts, docs/soft-selection.md, stage 1: the transform tool). Wrong versions each seen
+// failing here (27 December): the carried points counted as chosen (in what Undo keeps, in what Box and Paint add
+// to, in the palette's count); weights measured between control points and not the places shown; a drag that moves
+// the carried points whole, or not at all; weights not measured again after a move; pinned points carried; B taken
+// in a field; B's drag also switching soft selection off as the key is let go; a reach dragged that the gizmo is
+// never told of, its click left to pick in the scene, or measured from the last move and not from where the drag began; any pointer dragging the reach,
+// or a press outside the view beginning it; B standing aside for a command that has the key elsewhere, or working
+// while nothing may be edited; the Inspector's name counting all that move; an edge's reach measured from its ends alone.
+const { softWeight, softPoints, softCore, distanceToStretch, SOFT_REACH_SHARE } = await load('cage-soft');
+const softKey = (type, extra = {}) => fire(type, { key: 'b', shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, repeat: false, ...extra });
+const tapB = () => { const down = softKey('keydown'); softKey('keyup'); return down; };
+
+test('B switches soft selection: the points within the reach of what is chosen are carried along by their weights, a drag moves them so in one Undo step, and the weights are then measured afresh', async () => {
+  const { cage, editor, dot, shown, log, history } = await cagePage('curl');
+  const record = cage().userData.cage, id = shown()[0];
+  editor.select([id]);
+  assert.deepEqual([editor.soft, editor.targets.length], [{ on: false, reach: 0, curve: 'smooth', carried: 0 }, 1]);
+  // B, though a command has the key elsewhere (the Mood Board's): while a Cage's points show it is theirs.
+  keyTaken = true;
+  assert.equal(taken(tapB()), true);
+  keyTaken = false;
+  const box = new THREE.Box3(); record.verts.forEach((_, i) => box.expandByPoint(cagePointWorld(cage(), record, i)));
+  const size = box.getSize(new THREE.Vector3()), reach = SOFT_REACH_SHARE * Math.max(size.x, size.y, size.z);
+  assert.ok(editor.soft.on && Math.abs(editor.soft.reach - reach) < 1e-9 && editor.soft.carried > 3, JSON.stringify(editor.soft));
+  assert.match(log.said.at(-1), /^Soft selection · Reach [\d.]+ mm · \d+ more points move with what is chosen/);
+  // The targets: the chosen point first, then those carried, each marked and weighed by its distance from the chosen
+  // point's place (the places the handles show at), by the Smooth curve.
+  const weighed = () => { const [first, ...rest] = editor.targets; return rest.map(point => [point.userData.cagePoint, point.userData.selectionWeight, softWeight(point.position.distanceTo(first.position), editor.soft.reach, editor.soft.curve)]); };
+  const targets = editor.targets, carried = targets.slice(1);
+  assert.deepEqual([targets.length, targets[0].userData.cagePoint, targets[0].userData.selectionSoft, carried.every(point => point.userData.selectionSoft === true)], [1 + editor.soft.carried, id, undefined, true]);
+  for (const [, weight, expected] of weighed()) assert.ok(weight > 0 && weight < 1 && Math.abs(weight - expected) < 1e-9, `${weight} against ${expected}`);
+  // (Not measured between the control points, which lie off the surface.)
+  assert.ok(carried.some(point => Math.abs(point.userData.selectionWeight - softWeight(cagePointWorld(cage(), record, point.userData.cagePoint).distanceTo(cagePointWorld(cage(), record, id)), reach)) > .01));
+  // What is chosen is still the one point: to Box and Paint, to Undo, to the palette and to the Inspector's name.
+  assert.deepEqual(editor.chosen, [{ id: String(id), weight: 1 }]);
+  assert.deepEqual([editor.selection.indices, editor.selection.weights], [[id], [1]]);
+  assert.equal(editor.summary, `1 point selected · soft: ${carried.length} more points move with it`);
+  assert.deepEqual(targets[0].userData.cageChosen, { part: 'point', count: 1 });
+  // Their handles are tinted by their weights, and are not shown as chosen.
+  const one = carried.find(point => !dot(point.userData.cagePoint).hidden) ?? carried[0], handle = dot(one.userData.cagePoint);
+  assert.deepEqual([handle.dataset.soft, handle.getAttribute?.('aria-pressed') ?? handle.attributes['aria-pressed'], Number(handle.style.getPropertyValue?.('--selection-weight') ?? handle.style['--selection-weight'])],
+    ['true', 'false', one.userData.selectionWeight]);
+  assert.equal(dot(id).dataset.soft, 'false');
+  // A drag of the chosen point: each carried point goes its weight's share of the way, the rest stay.
+  const weights = new Map(carried.map(point => [point.userData.cagePoint, point.userData.selectionWeight]));
+  const from = press(dot(id));
+  dot(id).onpointerdown(from);
+  fire('pointermove', { pointerId: 1, clientX: from.clientX + 30, clientY: from.clientY });
+  await settle();
+  fire('pointerup', { pointerId: 1, clientX: from.clientX + 30, clientY: from.clientY });
+  const after = cage().userData.cage, move = i => cagePointWorld(cage(), after, i).sub(cagePointWorld(cage(), record, i));
+  const whole = move(id);
+  assert.ok(whole.length() > 1);
+  record.verts.forEach((_, i) => {
+    if (i === id) return;
+    const share = weights.get(i);
+    if (share === undefined) assert.equal(after.verts[i], record.verts[i], `point ${i} stays`);
+    else assert.ok(move(i).distanceTo(whole.clone().multiplyScalar(share)) < 1e-9, `point ${i} by ${share}`);
+  });
+  assert.deepEqual([log.starts, log.ends, history.canUndo], [1, 1, true]);
+  // Once the new form has come, the weights go by the new places.
+  assert.deepEqual(await cagesSettled([cage()]), []);
+  editor.update();
+  const again = weighed();
+  assert.ok(again.length > 0 && again.some(([i, weight]) => Math.abs(weight - (weights.get(i) ?? 0)) > 1e-6), 'measured afresh');
+  for (const [, weight, expected] of again) assert.ok(Math.abs(weight - expected) < 1e-9);
+  assert.deepEqual(editor.chosen, [{ id: String(id), weight: 1 }]);
+  history.undo();
+  assert.deepEqual([JSON.stringify(cage().userData.cage) === JSON.stringify(record), history.canUndo], [true, false]);
+  // B again: off, and only what is chosen moves.
+  editor.select([id]);
+  tapB();
+  assert.deepEqual([editor.soft.on, editor.soft.carried, editor.targets.length, log.said.at(-1)], [false, 0, 1, 'Soft selection off · Only what is chosen moves']);
+  assert.equal(editor.summary, '1 point selected');
+});
+
+test('B held and dragged in the view sets the reach, the gizmo told when it is let go; the Inspector sets reach and curve; B is left alone in a field', async () => {
+  const { cage, editor, shown, log, canvas } = await cagePage('curl');
+  const id = shown()[0];
+  editor.select([id]);
+  editor.setSoft({ on: true, reach: 20 });
+  const narrow = editor.soft.carried, told = log.chosen;
+  // B down, the pointer pressed in the view and dragged to the right: the reach grows by what the hand travels.
+  softKey('keydown');
+  const down = fire('pointerdown', { target: canvas, pointerId: 7, clientX: 300, clientY: 200 });
+  assert.equal(taken(down), true, 'the view does not turn');
+  const moved = fire('pointermove', { pointerId: 7, clientX: 400, clientY: 200 });
+  assert.ok(taken(moved) && editor.soft.reach > 20 && editor.soft.carried >= narrow, JSON.stringify(editor.soft));
+  const wide = editor.soft.reach;
+  assert.match(log.said.at(-1), /^Soft selection · Reach [\d.]+ mm · \d+ more points? within it$/);
+  assert.equal(log.chosen, told, 'the gizmo is not told at every move');
+  fire('pointermove', { pointerId: 7, clientX: 350, clientY: 200 });
+  assert.ok(editor.soft.reach < wide && editor.soft.reach > 20, 'from where the drag began, not from the last move');
+  assert.ok(Math.abs((wide - 20) - 2 * (editor.soft.reach - 20)) < 1e-9, 'by the pixels travelled');
+  // Another pointer is not the drag's.
+  const at = editor.soft.reach;
+  fire('pointermove', { pointerId: 9, clientX: 900, clientY: 200 });
+  assert.equal(editor.soft.reach, at);
+  fire('pointerup', { pointerId: 7, clientX: 350, clientY: 200 });
+  assert.equal(log.chosen, told + 1, 'told once, as the pointer is let go');
+  // The click the browser makes of that press and release is swallowed, once: it is no click on the scene.
+  assert.deepEqual([taken(fire('click', { target: canvas })), taken(fire('click', { target: canvas }))], [true, false]);
+  softKey('keyup');
+  assert.equal(editor.soft.on, true, 'a drag is no tap: soft selection stays on');
+  assert.equal(editor.targets.length, 1 + editor.soft.carried);
+  // With soft selection off, B's drag switches it on.
+  editor.setSoft({ on: false });
+  softKey('keydown'); fire('pointerdown', { target: canvas, pointerId: 7, clientX: 300, clientY: 200 }); fire('pointerup', { pointerId: 7 }); softKey('keyup');
+  assert.equal(editor.soft.on, true);
+  // A press that is not in the view (the Inspector, say) is left alone.
+  softKey('keydown');
+  assert.equal(taken(fire('pointerdown', { target: { closest: () => null }, pointerId: 7, clientX: 300, clientY: 200 })), false);
+  softKey('keyup');
+  assert.equal(editor.soft.on, false, 'a tap after all');
+  // The Inspector's row: reach and curve.
+  editor.setSoft({ on: true, reach: 15, curve: 'linear' });
+  const first = editor.targets[0], linear = editor.targets.slice(1).map(point => [point.userData.selectionWeight, softWeight(point.position.distanceTo(first.position), 15, 'linear')]);
+  assert.ok(linear.length > 0 && linear.every(([weight, expected]) => Math.abs(weight - expected) < 1e-9));
+  assert.equal(editor.setSoft({ reach: 15 }), false, 'nothing changed');
+  // B typed in a field is the field's; and while nothing may be edited it is left alone.
+  assert.equal(taken(softKey('keydown', { target: { closest: selector => selector.includes('input') ? {} : null } })), false);
+  softKey('keyup');
+  assert.equal(editor.soft.on, true);
+  editable = false;
+  assert.equal(taken(softKey('keydown')), false);
+  softKey('keyup');
+  editable = true;
+  assert.equal(editor.soft.on, true);
+});
+
+test('soft selection from edges and faces is measured from their own stretches; pinned points are never carried', async () => {
+  const { cage, editor } = await cagePage('horns');
+  const record = cage().userData.cage, pins = new Set((record.pins ?? []).map(Number));
+  assert.ok(pins.size > 0);
+  editor.setPart('edge');
+  // An edge that touches no pinned point, with a reach that takes in the whole cage.
+  const edges = cageOuterEdges(record), edge = edges.findIndex(ids => ids.every(i => !pins.has(i)));
+  editor.select([edge]);
+  editor.setSoft({ on: true, reach: 10_000 });
+  const targets = editor.targets, firm = targets.filter(point => !point.userData.selectionSoft), carried = targets.filter(point => point.userData.selectionSoft);
+  assert.deepEqual(firm.map(point => point.userData.cagePoint).sort((a, b) => a - b), [...edges[edge]].sort((a, b) => a - b));
+  assert.equal(carried.length, record.verts.length - 2 - pins.size, 'every point but the edge\'s own and the pinned');
+  assert.ok(carried.every(point => !pins.has(point.userData.cagePoint)));
+  assert.deepEqual(firm[0].userData.cageChosen, { part: 'edge', count: 1 });
+  assert.match(editor.summary, /^1 edge selected · soft: \d+ more points move with it$/);
+  // A smaller reach: each carried point's weight is by its distance from the edge's stretch, not from its ends.
+  editor.setSoft({ reach: 30, curve: 'linear' });
+  const [a, b] = editor.targets.filter(point => !point.userData.selectionSoft).map(point => point.position.toArray());
+  let beside = 0;
+  for (const point of editor.targets.filter(point => point.userData.selectionSoft)) {
+    const at = point.position.toArray(), expected = softWeight(distanceToStretch(at, a, b), 30, 'linear');
+    assert.ok(Math.abs(point.userData.selectionWeight - expected) < 1e-9);
+    if (softWeight(Math.min(Math.hypot(at[0] - a[0], at[1] - a[1], at[2] - a[2]), Math.hypot(at[0] - b[0], at[1] - b[1], at[2] - b[2])), 30, 'linear') < expected - 1e-6) beside++;
+  }
+  assert.ok(beside > 0, 'some point lies nearer the edge\'s middle than either of its ends');
+  // Faces: the points of a chosen face move whole, and the rest go by the face's stretches.
+  editor.setPart('face');
+  const faces = cageOuterFaces(record), face = faces.findIndex(ids => ids.every(i => !pins.has(i)));
+  editor.select([face]);
+  const whole = editor.targets.filter(point => !point.userData.selectionSoft).map(point => point.userData.cagePoint);
+  assert.deepEqual([...whole].sort((x, y) => x - y), [...faces[face]].sort((x, y) => x - y));
+  assert.ok(editor.soft.on && editor.soft.carried > 0, 'soft selection stays on from part to part');
 });

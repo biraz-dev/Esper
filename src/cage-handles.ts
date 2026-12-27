@@ -5,6 +5,7 @@ import { cageBuilt, endCageDrag, startCageDrag } from './cage-volumes';
 import { cagePointWorld, movedCage, pinnedPoints, type CageGestureStart } from './cage-edit';
 import type { CageRecord } from './cage-record';
 import { CAGE_PARTS, cageFaceEdges, cageOuterEdges, cagePartCount, cagePartKey, cagePartPoints, cagePartsPoints, type CagePart } from './cage-parts';
+import { SOFT_REACH_SHARE, softCore, softPoints, softReach, softReachDragged, type SoftSettings } from './cage-soft';
 import { CAGE_TOOLS, cageRefusalWords, cageChosenAfter, cageCreased, cageCreaseOf, cageEditOf, cageSlid, cageSlideMerges, cageSlideWords, cageToolFor, cageToolRefusal, cageToolsOf,
   type CageEdit, type CageEdited, type CageRail, type CageSlide, type CageTool } from './cage-tools';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
@@ -52,6 +53,8 @@ export type CageHandlesOptions = {
     editing?: () => boolean;
     say: (words: string) => void;
     show?: (state: CageToolsState | null) => void;
+    /** Soft selection's row (cage-soft-view.ts), told its settings, or nothing while no Cage's points show. */
+    showSoft?: (state: (SoftSettings & { carried: number }) | null) => void;
   };
 };
 /** What the tools' buttons show: the part picked, the crease the chosen edges have (none where they differ, or none is
@@ -100,6 +103,13 @@ export function createCageHandles(options: CageHandlesOptions) {
   // What is picked: points, or the outer edges or faces (cage-parts.ts). With edges or faces, those chosen, by their
   // numbers there, and each one's weight (Paint's); `points` are then the targets of the points they move.
   let part: CagePart = 'point', items: number[] = [], itemWeights: number[] = [];
+  // Soft selection (cage-soft.ts): on, the points within the reach of what is chosen move with it, by their weights.
+  // Their targets come after the chosen points' in `points`, marked `selectionSoft`. `softOf`: each such point's
+  // weight; `softFor`: the record and the grid those weights were measured on (measured again when either changes).
+  let soft: SoftSettings = { on: false, reach: 0, curve: 'smooth' };
+  let softOf = new Map<number, number>(), softFor: { record: unknown; built: unknown } | null = null;
+  const isSoft = (point: THREE.Mesh) => point.userData.selectionSoft === true;
+  const firm = () => points.filter(point => !isSoft(point));
   // Points on surface (the Inspector's switch): the points where the surface has them, else the control cage.
   let onSurface = true;
   // A gesture under way on the points (the gizmo's, or a point dragged): where it began.
@@ -172,8 +182,8 @@ export function createCageHandles(options: CageHandlesOptions) {
     });
   }
   /** What is chosen of the part picked, and each one's weight: points by their numbers, edges and faces by theirs. */
-  const chosen = () => part === 'point' ? points.map(point => point.userData.cagePoint as number) : [...items];
-  const chosenWeights = () => part === 'point' ? points.map(point => (point.userData.selectionWeight ?? 1) as number) : [...itemWeights];
+  const chosen = () => part === 'point' ? firm().map(point => point.userData.cagePoint as number) : [...items];
+  const chosenWeights = () => part === 'point' ? firm().map(point => (point.userData.selectionWeight ?? 1) as number) : [...itemWeights];
   /** Where a selected point's target goes: its place on the surface, or else its control point. */
   function targetPlace(object: THREE.Mesh, id: number, shown = places(object)) {
     return shown[id]?.at ?? cagePointWorld(object, object.userData.cage as CageRecord, id);
@@ -184,26 +194,52 @@ export function createCageHandles(options: CageHandlesOptions) {
     const ids = [...new Set(indices)].filter(i => Number.isInteger(i) && i >= 0 && i < count);
     const shown = object ? places(object) : [];
     const orientation = object ? object.getWorldQuaternion(new THREE.Quaternion()).toArray() : [0, 0, 0, 1];
-    points = object ? ids.map(id => {
+    const target = (id: number, weight: number, carried: boolean) => {
       const point = new THREE.Mesh(geometry, material);
       point.name = `Cage point ${id + 1}`;
       point.userData.cagePoint = id;
       point.userData.componentOrientation = orientation;
-      // (Edges or faces chosen: what the Inspector and the selection bar call them, cage-parts.ts cageChosenLabel.)
+      // (What the Inspector and the selection bar call what is chosen, cage-parts.ts cageChosenLabel: edges or faces;
+      // and, under a soft selection, the points chosen, not all that move.)
       if (part !== 'point') point.userData.cageChosen = { part, count: items.length };
-      point.userData.selectionWeight = weights?.[indices.indexOf(id)] ?? 1;
-      point.position.copy(targetPlace(object, id, shown));
+      else if (soft.on) point.userData.cageChosen = { part, count: ids.length };
+      point.userData.selectionWeight = weight;
+      if (carried) point.userData.selectionSoft = true;
+      point.position.copy(targetPlace(object!, id, shown));
       return point;
-    }) : [];
+    };
+    points = object ? ids.map(id => target(id, weights?.[indices.indexOf(id)] ?? 1, false)) : [];
     if (part === 'point' || !object) { items = []; itemWeights = []; }
+    // The points carried along (soft selection): measured between the places the points show at, from the chosen
+    // points themselves, or the chosen edges' and faces' own stretches.
+    softOf = new Map(); softFor = null;
+    if (object && soft.on && ids.length) {
+      const record = object.userData.cage as CageRecord;
+      const core = part === 'point' ? softCore(ids.map(id => [id]), points.map(point => point.userData.selectionWeight as number))
+        : softCore(items.map(item => cagePartPoints(record, part, item)), itemWeights);
+      const carried = softPoints(record.verts.map((_, id) => targetPlace(object, id, shown).toArray()), core, new Set(ids), soft, pinnedPoints(record));
+      carried.ids.forEach((id, i) => { softOf.set(id, carried.weights[i]); points.push(target(id, carried.weights[i], true)); });
+      softFor = { record, built: cageBuilt(object) };
+    }
     const picked = chosen(), weights_ = chosenWeights(), active = picked[picked.length - 1];
     const weighed = new Map(picked.map((index, i) => [index, weights_[i]]));
+    // (A handle that is carried along is tinted by its weight: a point's own, an edge's or a face's the mean of its
+    // points', those chosen counting whole.)
+    const whole = new Set(ids), record = object?.userData.cage as CageRecord | undefined;
+    const carriedAt = (index: number) => {
+      if (!softOf.size || !record || weighed.has(index)) return 0;
+      const of = cagePartPoints(record, part, index);
+      return of.length ? of.reduce((sum, id) => sum + (whole.has(id) ? 1 : softOf.get(id) ?? 0), 0) / of.length : 0;
+    };
     buttons.forEach((button, index) => {
+      const carried = carriedAt(index);
       setAttribute(button, 'aria-pressed', String(weighed.has(index)));
       setProperty(button.dataset, 'active', String(index === active));
-      button.style.setProperty('--selection-weight', String(weighed.get(index) ?? 0));
+      setProperty(button.dataset, 'soft', String(carried > 0));
+      button.style.setProperty('--selection-weight', String(weighed.get(index) ?? carried));
     });
-    overlay.dataset.selectedPoints = String(points.length);
+    overlay.dataset.selectedPoints = String(points.length - softOf.size);
+    overlay.dataset.softPoints = String(softOf.size);
     overlay.dataset.selectedParts = String(picked.length);
     if (notify) onSelectionChange();
   }
@@ -217,6 +253,35 @@ export function createCageHandles(options: CageHandlesOptions) {
     const moved = cagePartsPoints(record, part, items, itemWeights);
     choose(object, moved.ids, notify, moved.weights);
   }
+  /** The choice made again as it stands: the points a soft selection carries along are measured afresh. */
+  function rechoose(notify = true) {
+    if (!owner) return;
+    const weights = chosenWeights();
+    if (part === 'point') choose(owner, chosen(), notify, weights); else pick(owner, [...items], notify, weights);
+  }
+  /** The reach a soft selection starts with on `object`: a share of the longest side of the box of its points. */
+  function startingReach(object: THREE.Mesh | null): number {
+    if (!object) return 10;
+    const box = new THREE.Box3();
+    (object.userData.cage as CageRecord).verts.forEach((_, id) => box.expandByPoint(cagePointWorld(object, object.userData.cage as CageRecord, id)));
+    const size = box.getSize(new THREE.Vector3());
+    return softReach(SOFT_REACH_SHARE * Math.max(size.x, size.y, size.z), 10);
+  }
+  /** Soft selection switched, or its reach or curve set (the Inspector, B): what is chosen then carries the points
+   * within its reach. Not while a gesture is under way. True if anything changed. */
+  function setSoft(patch: Partial<SoftSettings>, notify = true): boolean {
+    if (gesture || drag || slide) return false;
+    const next: SoftSettings = { ...soft, ...patch };
+    next.reach = next.reach > 0 ? softReach(next.reach, soft.reach) : 0;
+    if (next.on && !(next.reach > 0)) next.reach = startingReach(getSelected());
+    if (next.on === soft.on && next.reach === soft.reach && next.curve === soft.curve) return false;
+    soft = next;
+    if (owner && owner === getSelected()) rechoose(notify);
+    tools?.say(soft.on ? `Soft selection · Reach ${softSaid(soft.reach)} mm · ${softOf.size} more point${softOf.size === 1 ? '' : 's'} move${softOf.size === 1 ? 's' : ''} with what is chosen · B switches it off, B held and dragged sets the reach`
+      : 'Soft selection off · Only what is chosen moves');
+    return true;
+  }
+  const softSaid = (reach: number) => reach >= 100 ? reach.toFixed(0) : reach >= 10 ? reach.toFixed(1) : reach.toFixed(2);
   /** Points, edges or faces picked from now: what was chosen is let go, as the lab lets it go. */
   function setPart(next: CagePart, notify = true) {
     if (next === part || !CAGE_PARTS.includes(next)) return;
@@ -360,10 +425,90 @@ export function createCageHandles(options: CageHandlesOptions) {
   }, true);
   window.addEventListener('pointercancel', event => { if (event.pointerId === drag?.id) finish(true); }, true);
   window.addEventListener('blur', () => finish(true));
+  // B, as Maya's: pressed and let go, it switches soft selection; held while the pointer is dragged sideways in the
+  // view, it sets the reach, a ring round what is chosen showing how far.
+  let softKey: { dragged: boolean } | null = null;
+  let reaching: { id: number; x: number; reach: number; perPixel: number } | null = null;
+  const isSoftKey = (event: KeyboardEvent) => (event.key === 'b' || event.key === 'B') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+  const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  ring.setAttribute('class', 'cage-soft-ring'); ring.style.display = 'none';
+  wires.append(ring);
+  function showRing() {
+    const chosen = firm(), object = owner;
+    if (!reaching || !object || !chosen.length) { ring.style.display = 'none'; return; }
+    const camera = getCamera(), rect = canvas.getBoundingClientRect(), middle = new THREE.Vector3();
+    camera.updateMatrixWorld();
+    for (const point of chosen) middle.add(point.position);
+    const p = middle.divideScalar(chosen.length).project(camera);
+    ring.setAttribute('cx', String((p.x + 1) / 2 * rect.width)); ring.setAttribute('cy', String((1 - p.y) / 2 * rect.height));
+    ring.setAttribute('r', String(Math.max(1, soft.reach / reaching.perPixel)));
+    ring.style.display = '';
+  }
+  /** How many millimetres a pixel of the screen spans at what is chosen (at the Cage's middle, with nothing chosen). */
+  function screenPixel(object: THREE.Mesh, height: number): number {
+    const camera = getCamera(), chosen = firm(), middle = new THREE.Vector3();
+    camera.updateMatrixWorld();
+    if (chosen.length) { for (const point of chosen) middle.add(point.position); middle.divideScalar(chosen.length); }
+    else middle.setFromMatrixPosition(object.matrixWorld);
+    const view = camera as THREE.PerspectiveCamera & THREE.OrthographicCamera;
+    const across = view.isPerspectiveCamera ? 2 * Math.max(1e-6, -middle.applyMatrix4(view.matrixWorldInverse).z) * Math.tan(THREE.MathUtils.degToRad(view.fov) / 2) / view.zoom
+      : (view.top - view.bottom) / view.zoom;
+    return Math.max(1e-9, across / Math.max(1, height));
+  }
+  function endReach() {
+    if (!reaching) return;
+    reaching = null;
+    ring.style.display = 'none';
+    setNavigation(true);
+    // (Now the gizmo is told of the points that move.)
+    rechoose();
+    redraw();
+  }
+  // (The click that the browser makes of the reach drag's press and release is not a click on the scene: it would
+  // pick whatever lies under the pointer, or let go of the Cage over empty space.)
+  let reachClick = false;
+  window.addEventListener('click', event => { if (reachClick) { reachClick = false; event.preventDefault(); event.stopImmediatePropagation(); } }, true);
+  window.addEventListener('pointerdown', event => {
+    const object = getSelected(), target = event.target as Node | null;
+    reachClick = false;
+    if (!softKey || reaching || !object || event.button !== 0 || !event.isPrimary || gesture || drag || slide || !canEdit() || !isVisible()
+      || !(target === canvas || target && overlay.contains(target))) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    softKey.dragged = true; reachClick = true;
+    const rect = canvas.getBoundingClientRect();
+    if (!soft.on) soft = { ...soft, on: true, reach: soft.reach > 0 ? soft.reach : startingReach(object) };
+    reaching = { id: event.pointerId, x: event.clientX, reach: soft.reach, perPixel: screenPixel(object, rect.height) };
+    setNavigation(false);
+    rechoose(false); showRing(); redraw();
+  }, true);
+  window.addEventListener('pointermove', event => {
+    if (!reaching || event.pointerId !== reaching.id) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    soft = { ...soft, reach: softReachDragged(reaching.reach, event.clientX - reaching.x, reaching.perPixel) };
+    rechoose(false); showRing();
+    tools?.say(`Soft selection · Reach ${softSaid(soft.reach)} mm · ${softOf.size} more point${softOf.size === 1 ? '' : 's'} within it`);
+    tools?.showSoft?.({ ...soft, carried: softOf.size });
+    redraw();
+  }, true);
+  for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, event => { if (reaching && event.pointerId === reaching.id) { event.stopImmediatePropagation(); endReach(); } }, true);
+  window.addEventListener('keyup', event => {
+    if (!softKey || !(event.key === 'b' || event.key === 'B')) return;
+    const tapped = !softKey.dragged;
+    softKey = null;
+    endReach();
+    if (tapped && getSelected() && canEdit() && isVisible()) { setSoft({ on: !soft.on }); redraw(); }
+  }, true);
+  window.addEventListener('blur', () => { softKey = null; endReach(); });
   window.addEventListener('keydown', event => {
     if (drag) {
       event.preventDefault(); event.stopImmediatePropagation();
       if (event.key === 'Escape') finish(true);
+    } else if (isSoftKey(event) && getSelected() && isVisible() && canEdit() && !slide
+      && !(event.target as HTMLElement).closest('input, select, textarea, dialog, [contenteditable="true"]') && !boxHoldsPage()) {
+      // (Held: the pointer's drag sets the reach. What the key does is decided as it is let go. While a Cage's
+      // points show, B is theirs, ahead of a command that has the key elsewhere: the Mood Board's, as shipped.)
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (!event.repeat && !softKey) softKey = { dragged: false };
     } else if (slide && event.key === 'Escape' && !boxHoldsPage()) {
       // Escape during a slide puts the loop back where it was, wherever the focus is (on the slider, as a rule).
       event.preventDefault(); event.stopImmediatePropagation();
@@ -586,7 +731,8 @@ export function createCageHandles(options: CageHandlesOptions) {
      * which, with theirs. */
     get selection(): { id: string; indices: number[]; weights: number[]; part?: CagePart; items?: number[]; itemWeights?: number[] } | null {
       if (!owner || !points.length) return null;
-      const moved = { id: owner.uuid, indices: points.map(point => point.userData.cagePoint as number), weights: points.map(point => (point.userData.selectionWeight ?? 1) as number) };
+      // (Those chosen, not those a soft selection carries along: these are measured again when the choice is put back.)
+      const moved = { id: owner.uuid, indices: firm().map(point => point.userData.cagePoint as number), weights: firm().map(point => (point.userData.selectionWeight ?? 1) as number) };
       return part === 'point' ? moved : { ...moved, part, items: [...items], itemWeights: [...itemWeights] };
     },
     /** A choice Undo kept, put back: its part picked again where it differs. */
@@ -599,7 +745,7 @@ export function createCageHandles(options: CageHandlesOptions) {
     /** The tools (cage-tools.ts): one used, as its button or its key asks; the chosen edges' crease set; and the
      * buttons told what they may do now (the page's palette asks, as the selection or the scene changes). */
     useTool, setCrease: crease, slideTo,
-    syncTools() { tools?.show?.(toolsState()); },
+    syncTools() { tools?.show?.(toolsState()); tools?.showSoft?.(getSelected() ? { ...soft, carried: owner === getSelected() ? softOf.size : 0 } : null); },
     get toolsState() { return toolsState(); },
     /** Points, edges or faces: what is picked (1, 2, 3; the Inspector). */
     get part() { return part; },
@@ -633,13 +779,17 @@ export function createCageHandles(options: CageHandlesOptions) {
     beginTransform: begin,
     cancelTransform: cancel,
     endTransform: end,
+    /** Soft selection (cage-soft.ts): its settings, how many points it carries along now, and its switches. */
+    get soft(): SoftSettings & { carried: number } { return { ...soft, carried: owner === getSelected() ? softOf.size : 0 }; },
+    setSoft(patch: Partial<SoftSettings>) { return setSoft(patch); },
     /** What the palette says of the points chosen: how many, and how many of those are pinned, which stay put. */
     get summary() {
-      const object = getSelected(), chosen = owner && owner === object ? points : [];
+      const object = getSelected(), chosen = owner && owner === object ? firm() : [];
       if (!chosen.length) return 'Whole cage';
       const pins = pinnedPoints(owner!.userData.cage as CageRecord), held = chosen.filter(point => pins.has(point.userData.cagePoint as number)).length;
-      if (part === 'point') return `${chosen.length} point${chosen.length === 1 ? '' : 's'} selected${held ? ` (${held} pinned, which stay${held === 1 ? 's' : ''} put)` : ''}`;
-      return `${items.length} ${part}${items.length === 1 ? '' : 's'} selected${held ? ` (${held} of ${items.length === 1 ? 'its' : 'their'} points pinned, which stay${held === 1 ? 's' : ''} put)` : ''}`;
+      const more = softOf.size ? ` · soft: ${softOf.size} more point${softOf.size === 1 ? '' : 's'} move${softOf.size === 1 ? 's' : ''} with ${part === 'point' && chosen.length === 1 || part !== 'point' && items.length === 1 ? 'it' : 'them'}` : '';
+      if (part === 'point') return `${chosen.length} point${chosen.length === 1 ? '' : 's'} selected${held ? ` (${held} pinned, which stay${held === 1 ? 's' : ''} put)` : ''}${more}`;
+      return `${items.length} ${part}${items.length === 1 ? '' : 's'} selected${held ? ` (${held} of ${items.length === 1 ? 'its' : 'their'} points pinned, which stay${held === 1 ? 's' : ''} put)` : ''}${more}`;
     },
     update() {
       const object = getSelected();
@@ -651,6 +801,9 @@ export function createCageHandles(options: CageHandlesOptions) {
       const record = object.userData.cage as CageRecord, count = cagePartCount(record, part);
       // (Edges or faces chosen that the cage no longer has, its cells changed under them: let go.)
       if (owner === object && items.some(item => item >= count)) pick(object, []);
+      // (A soft selection's weights go by where the points show: measured again once the cage or its grid has changed
+      // and no gesture holds the points.)
+      if (owner === object && soft.on && softFor && !gesture && !drag && !slide && (softFor.record !== record || softFor.built !== cageBuilt(object))) rechoose();
       if (owner === object && reseat(object)) onMoved();
       while (buttons.length < count) buttons.push(makeButton(buttons.length));
       for (let i = count; i < buttons.length; i++) setProperty(buttons[i], 'hidden', true);
