@@ -1,3 +1,4 @@
+import { cageChosenLabel } from './cage-parts';
 import type { Mesh } from 'three';
 import './inspector.css';
 import { CAGE_KIND } from './grid-shape';
@@ -89,7 +90,7 @@ export function createInspector(options: Options) {
     transforms.hidden = !selected.length;
     if (channels) channels.hidden = !targets.length;
     // One point reads "1 lattice point", not "points".
-    name.textContent = components ? `${targets.length} ${targets.length === 1 ? pointKind.slice(0, -1) : pointKind}` : pivot ? `${single?.name ?? 'Object'} · Pivot`
+    name.textContent = components ? cageChosenLabel(targets) ?? `${targets.length} ${targets.length === 1 ? pointKind.slice(0, -1) : pointKind}` : pivot ? `${single?.name ?? 'Object'} · Pivot`
       : single?.name ?? `${selected.length} objects selected`;
     name.disabled = options.isBusy() || !single || components || pivot;
     name.title = options.isBusy() ? 'Finish the active operation before renaming'

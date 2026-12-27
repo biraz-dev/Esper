@@ -91,6 +91,7 @@ import { cageCodeFailed, cageTeller } from './cage-fetch';
 import { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } from './volume-quality';
 import { openedCage } from './cage-file';
 import { cageDetailOf, newCageMesh, setCageDetail, type CageRecord } from './cage-record';
+import { cageChosenLabel, type CagePart } from './cage-parts';
 import type { createCageHandles } from './cage-handles';
 import { cageForm, type CageFormName } from './cage-forms';
 import { createGeometryResources } from './geometry-resources';
@@ -900,7 +901,7 @@ async function main() {
   // the scene is: `project`, below.)
   // (`cagePoints`: a Cage's points chosen, kept by Undo alone, as a project keeps none: cage-handles.ts.)
   type HistoryState = SceneState & { board: BoardHistory | null; references: Readonly<References> | null; matrix: MatrixPins; project: number;
-    cagePoints?: { id: string; indices: number[]; weights: number[] } | null };
+    cagePoints?: { id: string; indices: number[]; weights: number[]; part?: CagePart; items?: number[]; itemWeights?: number[] } | null };
   let history: ReturnType<typeof createHistory<HistoryState>> | null = null;
   // The mesh detail and the workplane are settings, not edits: an undo leaves them as they were last set.
   // But opening a project (Open, Restore, an earlier version) brings the file's with its scene, in one undo step: an
@@ -1218,7 +1219,7 @@ async function main() {
   }, true);
   function selectAll(fromOutliner = false) {
     if (latticeHandles?.targets.length) latticeHandles.selectPoints(Array.from({ length: latticeCount(selected[0]) }, (_, i) => i));
-    else if (cageHandles?.targets.length) cageHandles.selectPoints(Array.from({ length: (selected[0].userData.cage as CageRecord).verts.length }, (_, i) => i));
+    else if (cageHandles?.targets.length) cageHandles.selectAll();
     else if (polygonEditor?.targets.length) polygonEditor.selectPoints(polygonEditor.candidates().map(point => point.id));
     else if (curveEditor?.targets.length) curveEditor.selectPoints(curveEditor.candidates().map(point => point.id));
     else selection.select(fromOutliner ? objects : objects.filter(mesh => mesh.visible));
@@ -1349,7 +1350,7 @@ async function main() {
       if (state.project !== project) enterProject(state.project);
       restoreScene(state); boards?.restoreHistory(state.board, state.references); matrixPins = state.matrix ?? NO_PINS; matrixPinsChanged();
       const cagePoints = state.cagePoints;
-      if (cagePoints && selected.length === 1 && selected[0].uuid === cagePoints.id) cageHandles?.selectPoints(cagePoints.indices, cagePoints.weights);
+      if (cagePoints && selected.length === 1 && selected[0].uuid === cagePoints.id) cageHandles?.restore(cagePoints);
     },
     state => sceneHistoryKey(state) + boardHistoryKey(state.board, state.references) + pinsKey(state.matrix ?? NO_PINS), boardHistoryMemory);
   document.querySelector<HTMLButtonElement>('#reset')!.onclick = () => { view.reset(); frameDisplayed(framedAll()); };
@@ -1500,7 +1501,7 @@ async function main() {
       if (points.length) {
         const label = points[0].userData.latticePoint !== undefined ? 'lattice points' : points[0].userData.cagePoint !== undefined ? 'cage points'
           : points[0].userData.polygonPoint !== undefined ? 'contour points' : 'curve points';
-        return `${points.length} ${points.length === 1 ? label.slice(0, -1) : label}`;
+        return cageChosenLabel(points) ?? `${points.length} ${points.length === 1 ? label.slice(0, -1) : label}`;
       }
       return selected.length > 1 ? `${selected.length} objects` : 'Object';
     },

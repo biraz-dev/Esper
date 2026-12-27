@@ -11,6 +11,7 @@ import type { ArrayCost } from './array-geometry';
 import { formatCount, setAttribute, setProperty, setText, setValue } from './dom-sync';
 import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
 import { CAGE_BLEND_LIMIT, junctionBlendMM, type CageRecord } from './cage-record';
+import { CAGE_PARTS, type CagePart } from './cage-parts';
 
 type Options = {
   getSelected: () => Mesh[];
@@ -50,6 +51,8 @@ type Options = {
   /** Points on surface (cage-handles.ts): a Cage's points shown on its surface (the default), or as its control cage.
    * A way of viewing, the same for every Cage: neither undone nor saved. */
   cagePointsOnSurface?: { get: () => boolean; set: (on: boolean) => void };
+  /** What is picked on a Cage: its points, or the edges or faces of its outside (cage-handles.ts; 1, 2 and 3). */
+  cagePart?: { get: () => CagePart; set: (part: CagePart) => void };
   /** A Cage's Detail as the Inspector shows it (cage-detail.ts), for the Cages selected: their level ('mixed' where they
    * differ), whether the list waits for their forms, its hint and its note; why a level would be refused; and the key of
    * the grid each is made at, which words said under Detail are kept with. */
@@ -176,6 +179,9 @@ export function createOptions(options: Options) {
           <small id="cage-detail-note" aria-live="polite" hidden></small>
           <label title="Softens where the cage's own branches meet, as Blend softens where shapes meet. Never by less than about three steps of the grid: a sharper crease shows the grid as a row of stitches.">Junction blend <input id="cage-junction-blend" type="number" min="0" max="${CAGE_BLEND_LIMIT * CAGE_MM_PER_UNIT}" step="any" data-quantity="length" aria-label="Cage junction blend"></label>
           <small id="cage-junction-note" aria-live="polite" hidden></small>
+          <div id="cage-parts" class="cage-parts" role="group" aria-label="What is picked on the cage" title="What a click, a box or a lasso picks on the cage. An edge moves its two points, a face its four. Keys 1, 2 and 3.">
+            <button type="button" id="cage-part-point" aria-pressed="true">Points</button><button type="button" id="cage-part-edge" aria-pressed="false">Edges</button><button type="button" id="cage-part-face" aria-pressed="false">Faces</button>
+          </div>
           <label class="check" title="Shows the cage's points on its surface, where they are easiest to reach. Off, the control cage around the form, which reaches points buried inside it. A way of viewing: neither undone nor saved."><input id="cage-points-on-surface" type="checkbox" checked aria-label="Cage points on surface"> Points on surface</label>
         </div>
         <div id="sdf-primitive-options" class="option-fields" hidden>
@@ -237,6 +243,7 @@ export function createOptions(options: Options) {
   const cageOptions = panel.querySelector<HTMLElement>('#cage-options')!;
   const junctionBlend = panel.querySelector<HTMLInputElement>('#cage-junction-blend')!;
   const pointsOnSurface = panel.querySelector<HTMLInputElement>('#cage-points-on-surface')!;
+  const partButtons = CAGE_PARTS.map(part => ({ part, button: panel.querySelector<HTMLButtonElement>(`#cage-part-${part}`)! }));
   const sdfSlider = panel.querySelector<HTMLInputElement>('#sdf-blend-slider')!;
   const sdfOperationButtons = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-sdf-operation]'));
   const scopeHint = panel.querySelector<HTMLElement>('#sdf-scope-hint')!;
@@ -458,6 +465,7 @@ export function createOptions(options: Options) {
     sync();
   };
   pointsOnSurface.onchange = () => { options.cagePointsOnSurface?.set(pointsOnSurface.checked); sync(); };
+  for (const { part, button } of partButtons) button.onclick = () => { options.cagePart?.set(part); sync(); };
   sdfSlider.onblur = finishBlend;
   // Hard edge: a cutter set to Intersect keeps what is inside it with no
   // blend at the cut (src/sdf.ts, docs/hard-edge-cutter.md). One edit for
@@ -666,6 +674,12 @@ export function createOptions(options: Options) {
     // (Asked of the Cage's points only while a Cage is selected: hidden, the tick shows nothing.)
     if (cages.length) setProperty(pointsOnSurface, 'checked', options.cagePointsOnSurface?.get() ?? true);
     setProperty(pointsOnSurface, 'disabled', !cages.length || !options.cagePointsOnSurface);
+    // (One Cage's parts are picked at a time: with several selected, or none, the choice waits.)
+    const picked = cages.length ? options.cagePart?.get() ?? 'point' : 'point';
+    for (const { part, button } of partButtons) {
+      setAttribute(button, 'aria-pressed', String(part === picked));
+      setProperty(button, 'disabled', options.isBusy() || cages.length !== 1 || !options.cagePart);
+    }
     const detailShown = cages.length ? options.cageDetail?.shown(cages) : undefined;
     setProperty(cageDetail, 'disabled', options.isBusy() || !detailShown || detailShown.waits);
     if (detailShown) setValue(cageDetail, detailShown.value);

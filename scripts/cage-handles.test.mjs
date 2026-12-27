@@ -24,6 +24,7 @@ class Element {
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return this.attributes[name] ?? null; }
   append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+  prepend(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.unshift(node); } }
   remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this); }
   addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener); }
   cloneNode() { return new Element(this.tagName.toLowerCase()); }
@@ -51,6 +52,7 @@ const generated = name => readFileSync(new URL(`../src/generated/${name}`, impor
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
 const { createCageHandles, cageOuterEdges } = await load('cage-handles');
+const { cageOuterFaces } = await load('cage-parts');
 const { cagePointWorld } = await load('cage-edit');
 const { cageForm } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
@@ -89,10 +91,14 @@ function passage(file, from, to) {
   return js(source.slice(start, end));
 }
 
+// (Whether a command of the owner's has the key pressed: hotkeys.ts commandFor, as main-tools.ts asks it.)
+let keyTaken = false;
+// (Whether the page lets the handles be edited and shows them: main-tools.ts canEdit and isVisible.)
+let editable = true, visible = true;
 /** A page with one Cage selected, its grid come, and its points out. `history`: Undo over the scene, as main.ts's. */
 async function cagePage(form = 'box') {
   clearCageGrids();
-  const scene = { objects: [newCageMesh(cageForm(form), material, 'white')] }, log = { starts: 0, changes: 0, ends: 0, moved: 0, chosen: 0 };
+  const scene = { objects: [newCageMesh(typeof form === 'string' ? cageForm(form) : form, material, 'white')] }, log = { starts: 0, changes: 0, ends: 0, moved: 0, chosen: 0 };
   const cage = () => scene.objects[0];
   setCageGridMaker({ build: (model, pixel) => builder.build(model, pixel) }, () => cageShown(cage()));
   assert.deepEqual(await cagesSettled(scene.objects), []);
@@ -104,7 +110,8 @@ async function cagePage(form = 'box') {
     onStart: () => { log.starts++; editor.beginTransform(); history.begin(); },
     onChange: () => { log.changes++; cageShown(cage()); },
     onEnd: () => { log.ends++; editor.endTransform(); history.commit(); },
-    setNavigation() {}, canEdit: () => true, isVisible: () => true, onSelectionChange: () => log.chosen++, onMoved: () => log.moved++ });
+    setNavigation() {}, canEdit: () => editable, isVisible: () => visible, onSelectionChange: () => log.chosen++, onMoved: () => log.moved++,
+    isKeyFree: () => !keyTaken });
   editor.update();
   const dot = id => buttons(viewport).find(button => button.dataset.cagePoint === String(id));
   const shown = () => buttons(viewport).filter(button => !button.hidden).map(button => Number(button.dataset.cagePoint));
@@ -291,6 +298,13 @@ test('the Inspector names a Cage\'s chosen points as it names a Lattice\'s', asy
     assert.deepEqual([name.textContent, name.disabled], [cage.name, false]);
     targets = [point, point]; inspector.sync();
     assert.deepEqual([name.textContent, name.disabled], ['2 cage points', true]);
+    // Edges or faces chosen (stage 2): named as what was picked, not as the points that move.
+    for (const target of [point]) target.userData.cageChosen = { part: 'face', count: 1 };
+    targets = [point, point, point, point]; inspector.sync();
+    assert.equal(name.textContent, '1 cage face');
+    point.userData.cageChosen = { part: 'edge', count: 3 }; inspector.sync();
+    assert.equal(name.textContent, '3 cage edges');
+    delete point.userData.cageChosen;
     targets = [point]; inspector.sync();
     assert.equal(name.textContent, '1 cage point');
   } finally { globalThis.document = saved; }
@@ -359,6 +373,262 @@ test('Box, Lasso and Paint pick a Cage\'s points as they pick a Lattice\'s; Pain
 // for its newest pose only, one at a time, and each pose that comes is shown while the point still moves. Seen
 // failing on a wrong editor that starts the drag again with each move (startCageDrag in apply, a reviewer's
 // mutant): 18 of 20 poses asked for and none shown before the release, where the editor asks for 5 and shows 4.
+// Edges and faces (stage 2; cage-parts.ts). 1, 2 and 3 choose what is picked, as in the lab; an edge's and a face's
+// handle is at its middle on the surface; what is chosen moves its points.
+// Seen failing on: handles at an edge's first place instead of its middle; a face moving only its first point; the
+// keys taken in a field, under a box, with Ctrl held and where a command has them; a part's choice kept when another
+// part is picked; edges drawn that face away; a chosen face's outline missing a side; Undo's choice put back as points;
+// a refused key swallowed all the same; the keys taken with Alt, Meta or Shift held, while the page is busy or the
+// handles out of sight; an edge with a place missing left undrawn, and a face beside it unfilled; a choice kept of
+// edges the cage no longer has.
+/** The handles of a kind that show ('cageEdge', 'cageFace'), by number, and one of them. */
+const partsShown = (viewport, kind) => buttons(viewport).filter(button => !button.hidden && button.dataset[kind] !== undefined).map(button => Number(button.dataset[kind]));
+const partHandle = (viewport, kind, id) => buttons(viewport).find(button => button.dataset[kind] === String(id));
+const drawn = (parent, tag) => parent.children.flatMap(child => [...(child.tagName === tag && child.attributes.visibility === 'visible' ? [child] : []), ...drawn(child, tag)]);
+const spot = at => { const [x, y] = onScreen(at); return `${x.toFixed(1)},${y.toFixed(1)}`; };
+
+test('2 and 3 pick a Cage\'s edges and faces, 1 its points again: each has a handle at its middle on the surface, and what is chosen moves its points', async () => {
+  const { cage, editor, shown, viewport, log } = await cagePage();
+  const built = cageBuilt(cage()), record = cage().userData.cage, { along } = built.parts;
+  const upper = record.verts.flatMap((point, id) => point[1] > 0 ? [id] : []);
+  const edges = cageOuterEdges(record), faces = cageOuterFaces(record);
+  const topEdges = edges.flatMap((edge, e) => edge.every(id => upper.includes(id)) ? [e] : []), topFace = faces.findIndex(ids => ids.every(id => upper.includes(id)));
+  assert.deepEqual([edges.length, faces.length, topEdges.length, topFace >= 0], [12, 6, 4, true]);
+  const world = (array, i) => new THREE.Vector3(...array.subarray(3 * i, 3 * i + 3)).applyMatrix4(cage().matrixWorld);
+  assert.equal(editor.part, 'point');
+  // Not typed in a field, nor under a box that holds the page, nor with Ctrl, nor where a command has the key.
+  // The key is then left alone, for whoever it belongs to: neither taken nor stopped. Nor while the page is busy, nor
+  // while the handles are out of sight.
+  const refused = [];
+  refused.push(fire('keydown', { key: '2', target: { closest: selector => selector.includes('input') ? {} : null } }));
+  holding = { open: true }; refused.push(fire('keydown', { key: '2' })); holding = null;
+  for (const held of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey']) refused.push(fire('keydown', { key: '2', [held]: true }));
+  keyTaken = true; refused.push(fire('keydown', { key: '2' })); keyTaken = false;
+  editable = false; refused.push(fire('keydown', { key: '2' })); editable = true;
+  visible = false; refused.push(fire('keydown', { key: '2' })); visible = true;
+  assert.equal(editor.part, 'point');
+  assert.deepEqual(refused.map(calls => calls.prevented + calls.stopped), refused.map(() => 0));
+  // 2: edges. The four upper edges face the view; each handle at its edge's middle place.
+  editor.selectPoints([upper[0]]);
+  const taken = fire('keydown', { key: '2' });
+  assert.deepEqual([editor.part, editor.selection, taken.prevented > 0], ['edge', null, true], 'the points chosen are let go');
+  editor.update();
+  assert.deepEqual([partsShown(viewport, 'cagePoint'), partsShown(viewport, 'cageEdge')], [[], topEdges]);
+  const edgeHandle = e => partHandle(viewport, 'cageEdge', e);
+  for (const e of topEdges) {
+    const [x, y] = onScreen(world(built.parts.edges, along * e + (along >> 1)));
+    assert.ok(Math.hypot(parseFloat(edgeHandle(e).style.left) - x, parseFloat(edgeHandle(e).style.top) - y) < 1e-6, `edge ${e}`);
+    assert.equal(edgeHandle(e).attributes['aria-label'], `Cage edge ${e + 1}`);
+  }
+  const [a, b] = topEdges;
+  edgeHandle(a).onpointerdown(press(edgeHandle(a))); fire('pointerup', { pointerId: 1 });
+  assert.deepEqual([editor.selection.part, editor.selection.items, [...editor.selection.indices].sort(), editor.summary], ['edge', [a], [...edges[a]].sort(), '1 edge selected']);
+  assert.equal(editor.targets.length, 2);
+  assert.deepEqual(editor.targets.map(point => point.userData.cageChosen), [{ part: 'edge', count: 1 }, { part: 'edge', count: 1 }]);
+  edgeHandle(b).onpointerdown(press(edgeHandle(b), { shiftKey: true }));
+  const two = [...new Set([...edges[a], ...edges[b]])].sort();
+  assert.deepEqual([editor.selection.items, [...editor.selection.indices].sort(), editor.summary, editor.targets.length], [[a, b], two, '2 edges selected', two.length]);
+  // The outer edges drawn along the surface, those facing the view, each from its lower point's place to its higher's; the two chosen marked.
+  editor.update();
+  const curves = drawn(viewport, 'POLYLINE');
+  assert.equal(curves.length, 4);
+  assert.deepEqual(curves.map(curve => curve.attributes.points.split(' ').length), [along, along, along, along]);
+  assert.deepEqual(curves.map(curve => [curve.attributes.points.split(' ')[0], curve.attributes.points.split(' ')[along - 1]].join(' ')).sort(),
+    topEdges.map(e => `${spot(world(built.points, edges[e][0]))} ${spot(world(built.points, edges[e][1]))}`).sort());
+  assert.equal(curves.filter(curve => curve.attributes['data-chosen'] === 'true').length, 2);
+  edgeHandle(a).onpointerdown(press(edgeHandle(a), { shiftKey: true }));
+  assert.deepEqual(editor.selection.items, [b], 'Shift-click again lets it go');
+  // 3: faces. The upper face alone faces the view; chosen, it is filled, around its four edges on the surface.
+  fire('keydown', { key: '3' });
+  assert.deepEqual([editor.part, editor.selection], ['face', null]);
+  editor.update();
+  assert.deepEqual([partsShown(viewport, 'cageEdge'), partsShown(viewport, 'cageFace')], [[], [topFace]]);
+  const faceHandle = partHandle(viewport, 'cageFace', topFace), [fx, fy] = onScreen(world(built.parts.faces, topFace));
+  assert.ok(Math.hypot(parseFloat(faceHandle.style.left) - fx, parseFloat(faceHandle.style.top) - fy) < 1e-6);
+  assert.ok(Math.hypot(fx - 400, fy - 300) < 2, 'the upper face\'s middle, at the middle of the view');
+  assert.equal(drawn(viewport, 'POLYGON').length, 0);
+  faceHandle.onpointerdown(press(faceHandle)); fire('pointerup', { pointerId: 1 });
+  assert.deepEqual([editor.selection.items, [...editor.selection.indices].sort(), editor.summary, editor.targets.length], [[topFace], [...upper].sort(), '1 face selected', 4]);
+  editor.update();
+  const fills = drawn(viewport, 'POLYGON');
+  assert.equal(fills.length, 1);
+  const outline = fills[0].attributes.points.split(' ');
+  assert.equal(outline.length, 4 * (along - 1));
+  for (const id of upper) assert.ok(outline.includes(spot(world(built.points, id))), `corner ${id}`);
+  // (In order around it: no two places in a row far apart, as a side left out or run backwards would leave them.)
+  const xy = outline.map(text => text.split(',').map(Number)), side = Math.hypot(xy[0][0] - xy[along - 1][0], xy[0][1] - xy[along - 1][1]);
+  xy.forEach((at, i) => { const next = xy[(i + 1) % xy.length]; assert.ok(Math.hypot(at[0] - next[0], at[1] - next[1]) < .6 * side, `the outline jumps at ${i}`); });
+  assert.deepEqual([drawn(viewport, 'POLYLINE').length, drawn(viewport, 'POLYLINE').filter(curve => curve.attributes['data-chosen'] === 'true').length], [4, 0]);
+  assert.equal(log.starts, 0, 'clicks change nothing of the Cage');
+  // Escape returns to the whole cage; 1 to its points.
+  fire('keydown', { key: 'Escape' });
+  assert.deepEqual([editor.selection, editor.summary, editor.part], [null, 'Whole cage', 'face']);
+  fire('keydown', { key: '1' });
+  editor.update();
+  editor.selectPoints([upper[0]]);
+  assert.equal(editor.targets[0].userData.cageChosen, undefined, 'points chosen are named as points');
+  editor.clearSelection(); editor.update();
+  assert.deepEqual([editor.part, shown(), partsShown(viewport, 'cagePoint'), partsShown(viewport, 'cageFace'), drawn(viewport, 'POLYLINE').length], ['point', upper, upper, [], 0]);
+});
+
+test('a face dragged moves its four points and an edge its two, each drag one Undo step', async () => {
+  const { cage, editor, viewport, log, history } = await cagePage();
+  const record = cage().userData.cage, upper = record.verts.flatMap((point, id) => point[1] > 0 ? [id] : []);
+  const edges = cageOuterEdges(record), faces = cageOuterFaces(record);
+  const pull = async (kind, id) => {
+    editor.update();
+    const handle = partHandle(viewport, kind, id), from = press(handle), before = cage().userData.cage;
+    handle.onpointerdown(from);
+    for (const step of [10, 20, 30]) { fire('pointermove', { pointerId: 1, clientX: from.clientX + step, clientY: from.clientY }); await settle(); }
+    fire('pointerup', { pointerId: 1, clientX: from.clientX + 30, clientY: from.clientY });
+    const after = cage().userData.cage;
+    return before.verts.map((point, i) => after.verts[i].map((value, axis) => value - point[axis]));
+  };
+  editor.setPart('face');
+  const top = faces.findIndex(ids => ids.every(id => upper.includes(id)));
+  const moved = await pull('cageFace', top), dx = moved[upper[0]][0];
+  assert.ok(dx > 1e-3, `${dx}`);
+  moved.forEach((delta, id) => assert.ok(delta.every((value, axis) => Math.abs(value - (upper.includes(id) && axis === 0 ? dx : 0)) < 1e-9), `point ${id} moved ${delta}`));
+  assert.deepEqual([log.starts, log.ends], [1, 1]);
+  history.undo(); await cagesSettled([cage()]); cageShown(cage());
+  assert.deepEqual(cage().userData.cage.verts, record.verts);
+  editor.setPart('edge'); editor.update();
+  const edge = edges.findIndex(ids => ids.every(id => upper.includes(id)));
+  const pulled = await pull('cageEdge', edge), ex = pulled[edges[edge][0]][0];
+  assert.ok(ex > 1e-3);
+  pulled.forEach((delta, id) => assert.ok(delta.every((value, axis) => Math.abs(value - (edges[edge].includes(id) && axis === 0 ? ex : 0)) < 1e-9), `point ${id} moved ${delta}`));
+  assert.deepEqual([log.starts, log.ends], [2, 2]);
+});
+
+test('Points on surface off, an edge\'s and a face\'s handle is midway between its control points, a chosen edge\'s line marked and a chosen face filled', async () => {
+  const { cage, editor, viewport } = await cagePage();
+  const record = cage().userData.cage, edges = cageOuterEdges(record), faces = cageOuterFaces(record);
+  const middle = ids => ids.reduce((sum, id) => sum.add(cagePointWorld(cage(), record, id)), new THREE.Vector3()).divideScalar(ids.length);
+  editor.setOnSurface(false); editor.setPart('edge'); editor.update();
+  assert.deepEqual(partsShown(viewport, 'cageEdge'), edges.map((_, e) => e));
+  edges.forEach((ids, e) => {
+    const handle = partHandle(viewport, 'cageEdge', e), [x, y] = onScreen(middle(ids));
+    assert.ok(Math.hypot(parseFloat(handle.style.left) - x, parseFloat(handle.style.top) - y) < 1e-6, `edge ${e}`);
+  });
+  editor.select([5]); editor.update();
+  const lines = drawn(viewport, 'LINE');
+  assert.deepEqual([lines.length, lines.map(line => line.attributes['data-chosen']).filter(mark => mark === 'true').length, lines[5].attributes['data-chosen']], [12, 1, 'true']);
+  assert.equal(drawn(viewport, 'POLYLINE').length, 0, 'the control cage\'s own lines stand for the edges');
+  // Faces: the upper and the lower one's middles are one spot on the screen, and share the nearer one's handle.
+  editor.setPart('face'); editor.update();
+  const top = faces.findIndex(ids => ids.every(id => record.verts[id][1] > 0)), bottom = faces.findIndex(ids => ids.every(id => record.verts[id][1] < 0));
+  assert.deepEqual(partsShown(viewport, 'cageFace'), faces.map((_, f) => f).filter(f => f !== bottom));
+  const shared = partHandle(viewport, 'cageFace', top);
+  assert.deepEqual([shared.dataset.stack, shared.attributes['aria-label']], ['2', `Cage faces ${[bottom, top].map(f => f + 1).join(', ')}`]);
+  const side = faces.findIndex((_, f) => f !== top && f !== bottom), handle = partHandle(viewport, 'cageFace', side);
+  handle.onpointerdown(press(handle)); fire('pointerup', { pointerId: 1 });
+  editor.update();
+  const fills = drawn(viewport, 'POLYGON');
+  assert.equal(fills.length, 1);
+  assert.deepEqual(fills[0].attributes.points.split(' '), faces[side].map(id => spot(cagePointWorld(cage(), record, id))));
+  assert.equal(drawn(viewport, 'LINE').filter(line => line.attributes['data-chosen'] === 'true').length, 0);
+});
+
+test('Box, Select all and Undo take a Cage\'s edges and faces as its points: by their numbers, each point weighed by the most its parts weigh', async () => {
+  const { cage, editor, canvas, viewport } = await cagePage();
+  const record = cage().userData.cage, edges = cageOuterEdges(record), faces = cageOuterFaces(record), objects = [cage()];
+  let modes;
+  const scope = {
+    THREE, createSelectionModes, mergeWeightedSelection, isCage, objects,
+    setSelectionModes: value => { modes = value; }, getSelectionModes: () => modes,
+    renderer: { domElement: canvas }, view: { camera, setNavigationEnabled() {} },
+    getSelected: () => [cage()], visibleSelected: () => [cage()], getCageHandles: () => editor,
+    getLatticeHandles: () => null, getCurveEditor: () => null, getPolygonEditor: () => null, isCurve: () => false,
+    latticeCount: () => 0, latticePoint: () => new THREE.Vector3(), worldBounds: () => new THREE.Box3(),
+    sdf: { drawn: new Set() }, display: { selectionCandidate: mesh => ({ id: mesh.uuid, position: new THREE.Vector3() }) },
+    selection: { select() {} }, tools: { tool: 'select' },
+    isSceneBusy: () => false, isInteracting: () => false, placementActive: () => false,
+  };
+  new Function(...Object.keys(scope), passage('main-tools.ts', '  setSelectionModes(createSelectionModes(renderer.domElement', '\n  function cycleSelection()'))(...Object.values(scope));
+  const drag = (path, more = {}) => {
+    const [first, ...rest] = path;
+    for (const listener of viewport.listeners.pointerdown ?? []) {
+      listener({ pointerId: 7, clientX: first[0], clientY: first[1], button: 0, isPrimary: true, altKey: false, target: canvas, preventDefault() {}, stopImmediatePropagation() {}, ...more });
+    }
+    for (const [x, y] of rest) fire('pointermove', { pointerId: 7, clientX: x, clientY: y, target: canvas, ...more });
+    const [x, y] = path[path.length - 1];
+    fire('pointerup', { pointerId: 7, clientX: x, clientY: y, target: canvas, ...more });
+  };
+  editor.setPart('edge'); editor.update();
+  const x = e => parseFloat(partHandle(viewport, 'cageEdge', e).style.left), shownEdges = partsShown(viewport, 'cageEdge');
+  const left = shownEdges.filter(e => x(e) < 390), right = shownEdges.filter(e => x(e) > 410);
+  assert.deepEqual([shownEdges.length, left.length, right.length], [4, 1, 1]);
+  modes.setMode('marquee');
+  drag([[1, 1], [390, 599]]);
+  assert.deepEqual([editor.selection.items, [...editor.selection.indices].sort()], [left, [...edges[left[0]]].sort()]);
+  drag([[410, 1], [799, 599]], { shiftKey: true });
+  assert.deepEqual([[...editor.selection.items].sort(), editor.selection.indices.length, editor.chosen.map(({ id }) => id).sort()], [[...left, ...right].sort(), 4, [...left, ...right].map(String).sort()]);
+  // Every edge; and weights, each point's the most its edges have.
+  editor.selectAll();
+  assert.deepEqual([editor.selection.items.length, editor.selection.indices.length, editor.summary], [12, 8, '12 edges selected']);
+  const first = 0, second = edges.findIndex((edge, e) => e !== first && edge.some(id => edges[first].includes(id)));
+  editor.select([first, second], [.25, 1]);
+  const weights = Object.fromEntries(editor.targets.map(point => [point.userData.cagePoint, point.userData.selectionWeight]));
+  assert.deepEqual(weights, Object.fromEntries([...new Set([...edges[first], ...edges[second]])].map(id => [id, edges[second].includes(id) ? 1 : .25])));
+  assert.deepEqual([editor.selection.itemWeights, editor.chosen], [[.25, 1], [{ id: String(first), weight: .25 }, { id: String(second), weight: 1 }]]);
+  // What Undo keeps, put back: the part picked with it. A choice of points kept from before edges and faces, as points.
+  const kept = editor.selection;
+  editor.setPart('face'); editor.selectAll();
+  assert.deepEqual([editor.selection.part, editor.selection.items.length, editor.summary], ['face', 6, '6 faces selected']);
+  editor.restore(kept);
+  assert.deepEqual([editor.part, editor.selection], ['edge', kept]);
+  editor.restore({ id: cage().uuid, indices: [2, 3], weights: [1, .5] });
+  assert.deepEqual([editor.part, editor.selection], ['point', { id: cage().uuid, indices: [2, 3], weights: [1, .5] }]);
+  editor.restore({ ...kept, part: 'face', items: [1], itemWeights: [.5] });
+  assert.deepEqual([editor.part, editor.selection.items, [...editor.selection.indices].sort(), editor.selection.weights], ['face', [1], [...faces[1]].sort(), [.5, .5, .5, .5]]);
+  editor.selectPoints([0]);
+  assert.deepEqual([editor.part, editor.selection], ['point', { id: cage().uuid, indices: [0], weights: [1] }]);
+});
+
+// Beside a junction (the lab's Crossing, whose branches run into each other) the surface lacks some places of some
+// edges. Such an edge still has its handle where its middle is, and is drawn about its middle as far as the surface has
+// it; a face with such a side is filled by the places its sides have.
+test('an edge that lacks places where branches run together is drawn about its middle, and a face beside it is filled; edges a cage no longer has are let go', async () => {
+  const crossing = JSON.parse(readFileSync(new URL('../cage/examples/crossing.esper', import.meta.url), 'utf8')).model;
+  const { cage, editor, viewport } = await cagePage(crossing);
+  const record = cage().userData.cage, { along, edges: rows } = cageBuilt(cage()).parts, middle = along >> 1;
+  const has = (e, i) => Number.isFinite(rows[3 * (along * e + i)]);
+  const broken = cageOuterEdges(record).flatMap((_, e) => has(e, middle) && !Array.from({ length: along }, (_, i) => has(e, i)).every(Boolean) ? [e] : []);
+  assert.ok(broken.length > 0, 'Crossing has such edges');
+  const every = (parent, tag) => parent.children.flatMap(child => [...(child.tagName === tag ? [child] : []), ...every(child, tag)]);
+  editor.setPart('edge');
+  // Turned each way in turn, until one of them faces the view.
+  const turns = [[0, 0, 0], [Math.PI, 0, 0], [Math.PI / 2, 0, 0], [-Math.PI / 2, 0, 0], [0, 0, Math.PI / 2], [0, 0, -Math.PI / 2]];
+  let seen = 0, filled = 0;
+  for (const turn of turns) {
+    cage().rotation.set(...turn); cage().updateMatrixWorld(); editor.setPart('edge'); editor.update();
+    const shown = partsShown(viewport, 'cageEdge'), curves = every(viewport, 'POLYLINE');
+    for (const e of broken.filter(edge => shown.includes(edge))) {
+      let run = 1; for (let i = middle - 1; i >= 0 && has(e, i); i--) run++; for (let i = middle + 1; i < along && has(e, i); i++) run++;
+      assert.deepEqual([curves[e].attributes.visibility, curves[e].attributes.points.split(' ').length], ['visible', run], `edge ${e}`);
+      assert.ok(run < along);
+      seen++;
+    }
+    // A face with a broken side, its handle showing: chosen, it is filled.
+    editor.setPart('face'); editor.update();
+    const faces = cageOuterFaces(record), offered = partsShown(viewport, 'cageFace');
+    const beside = offered.find(f => faces[f].some((a, i) => { const b = faces[f][(i + 1) % 4]; return broken.includes(cageOuterEdges(record).findIndex(([x, y]) => x === Math.min(a, b) && y === Math.max(a, b))); }));
+    if (beside === undefined) continue;
+    editor.select([beside]); editor.update();
+    const fills = drawn(viewport, 'POLYGON');
+    assert.equal(fills.length, 1, `face ${beside}`);
+    assert.ok(fills[0].attributes.points.split(' ').length >= 3);
+    filled++;
+  }
+  assert.ok(seen > 0 && filled > 0, `${seen} such edges seen, ${filled} such faces filled`);
+  // The cage's cells changed under a choice of faces (an Undo of another kind of edit, say): let go, not left
+  // pointing at faces it no longer has.
+  editor.setPart('face'); editor.selectAll();
+  assert.ok(editor.selection.items.length > 6);
+  cage().userData.cage = cageForm('box'); editor.update();
+  assert.deepEqual([editor.selection, editor.part], [null, 'face']);
+});
+
 test('dragged against a slow helper, a Cage asks for its newest pose one at a time and shows each as it comes', async () => {
   const { cage, dot, shown } = await cagePage('curl');
   let asked = 0;

@@ -18,6 +18,7 @@
 // (The least round a Cage's joins have is the page's choice, made with its others in volume-quality.ts; the page
 // itself may not bring this module in: scripts/cage-lazy.test.mjs.)
 import { CAGE_LEAST_ROUND } from './volume-quality';
+import { cageOuterEdges, cageOuterFaces, cagePartKey } from './cage-parts';
 
 /** A cage as the lab writes it (the model in its files), in the lab's units. */
 export interface CageModel {
@@ -55,7 +56,7 @@ export interface CageScripts {
   SurfaceCage: {
     build(
       model: CageModel, top: unknown, field: CageEngine['field'], sampled: CageSamples, engine: CageEngine,
-    ): { points: (ArrayLike<number> | null)[]; vertices: Map<number, number> };
+    ): { points: (ArrayLike<number> | null)[]; vertices: Map<number, number>; edges: Map<string, ArrayLike<number>>; faces: Map<string, ArrayLike<number>>; n: number };
   };
   JunctionBlend: {
     resolved(model: CageModel, origin: ArrayLike<number>): Float32Array;
@@ -179,6 +180,13 @@ export interface CageModule {
    */
   surfacePoints(): ([number, number, number] | null)[];
   /**
+   * Where the latest build's surface has the cage's outer edges and faces (cage-parts.ts, in its order), in the
+   * lab's units: each edge as the places along it, from its lower point to its higher, the same number for every
+   * edge, null for a place the surface does not have (one buried where branches run together); each face as its
+   * middle, or null.
+   */
+  surfaceParts(): { edges: (([number, number, number] | null)[] | null)[]; faces: ([number, number, number] | null)[] };
+  /**
    * A fresh engine of the same build in place of this one, which is not used again: the lab's
    * scripts are given to it. (An engine whose run stopped part way, out of memory, say, cannot be
    * trusted after; and an engine's memory never shrinks.)
@@ -273,6 +281,24 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
     if (!latest) throw new Error('The cage has not been built yet.');
     return latest;
   }
+  // cage/editor.js, buildSurfaceCage: the engine places each corner of the latest build's charts. (Once a build:
+  // its points' places and its edges' and faces' are read from the same charts.)
+  type Charted = ReturnType<CageScripts['SurfaceCage']['build']>;
+  let chartedOf: typeof latest, chartedAs: Charted | undefined;
+  function charted(): Charted {
+    const now = built();
+    if (chartedOf === now && chartedAs) return chartedAs;
+    const { model, top, sampled } = now;
+    // (The lab looks for a point's place as far from its chart as the Junction blend reaches; the fillet laid is
+    // no narrower than the least round of the grid just built, and a point is placed by what was laid.)
+    const laid = { ...model, blend: Math.max(model.blend, CAGE_LEAST_ROUND * engine.grid_spacing()) };
+    chartedAs = scripts.SurfaceCage.build(laid, top, engine.field, sampled, engine); chartedOf = now;
+    return chartedAs;
+  }
+  const place = (surface: Charted, index: number | undefined): [number, number, number] | null => {
+    const point = index === undefined ? null : surface.points[index];
+    return point ? [point[0], point[1], point[2]] : null;
+  };
   function read(values: () => number): CageGrid {
     const { sampled } = built();
     const dims = [0, 1, 2].map(axis => engine.grid_size(axis)) as [number, number, number];
@@ -306,16 +332,27 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
     trueGrid: () => read(() => engine.true_distances()),
     // cage/editor.js, buildSurfaceCage: the engine places each corner of the surface's charts.
     surfacePoints: () => {
-      const { model, top, sampled } = built();
-      // (The lab looks for a point's place as far from its chart as the Junction blend reaches; the fillet laid is
-      // no narrower than the least round of the grid just built, and a point is placed by what was laid.)
-      const laid = { ...model, blend: Math.max(model.blend, CAGE_LEAST_ROUND * engine.grid_spacing()) };
-      const surface = scripts.SurfaceCage.build(laid, top, engine.field, sampled, engine);
-      return model.verts.map((_, id) => {
-        const index = surface.vertices.get(id);
-        const point = index === undefined ? null : surface.points[index];
-        return point ? [point[0], point[1], point[2]] : null;
+      const { model } = built(), surface = charted();
+      return model.verts.map((_, id) => place(surface, surface.vertices.get(id)));
+    },
+    // The lab's charts again (cage/surface-cage.js chartLayout): an edge is a row of its face's chart, a face's
+    // middle the middle of its chart (of the four about it, where the chart has an even number of places a side).
+    surfaceParts: () => {
+      const { model } = built(), surface = charted(), side = surface.n + 1, half = surface.n >> 1;
+      const edges = cageOuterEdges(model).map(edge => {
+        const row = surface.edges.get(cagePartKey(edge));
+        const along = row ? Array.from(row, index => place(surface, index)) : [];
+        return along.length === side ? along : null;
       });
+      const faces = cageOuterFaces(model).map(ids => {
+        const chart = surface.faces.get(cagePartKey(ids));
+        if (!chart || chart.length !== side * side) return null;
+        const about = surface.n % 2 ? [half * side + half, half * side + half + 1, (half + 1) * side + half, (half + 1) * side + half + 1] : [half * side + half];
+        const places = about.map(index => place(surface, chart[index]));
+        if (!places.every(Boolean)) return null;
+        return [0, 1, 2].map(axis => places.reduce((sum, at) => sum + at![axis], 0) / places.length) as [number, number, number];
+      });
+      return { edges, faces };
     },
     field: (x, y, z) => {
       const { origin } = built().sampled;

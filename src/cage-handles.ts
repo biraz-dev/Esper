@@ -4,7 +4,10 @@ import { boxHoldsPage } from './box-presses';
 import { cageBuilt, endCageDrag, startCageDrag } from './cage-volumes';
 import { cagePointWorld, movedCage, pinnedPoints, type CageGestureStart } from './cage-edit';
 import type { CageRecord } from './cage-record';
+import { CAGE_PARTS, cageFaceEdges, cageOuterEdges, cagePartCount, cagePartPoints, cagePartsPoints, type CagePart } from './cage-parts';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
+
+export { cageOuterEdges } from './cage-parts';
 
 // A Cage's points (docs/cage-in-esper.md, section 4), edited as Esper edits a Lattice's (lattice-handles.ts): select
 // the Cage and its points show, on its surface where the cage helper found their places (cage-build.ts, with every
@@ -13,6 +16,12 @@ import { CAGE_MM_PER_UNIT } from './grid-shape';
 // a soft selection; W, E and R move, scale and turn them with the gizmo, through invisible targets (`cagePoint`), and
 // a point can be dragged in the view's plane. While they move, the Cage is drawn by the drag chain of
 // cage-volumes.ts; Escape cancels the gesture, then returns to the whole cage.
+//
+// Its edges and faces (stage 2; cage-parts.ts: those of its outside, as the lab chooses from): 1, 2 and 3 choose what
+// is picked, points, edges or faces, as in the lab, and so does the Inspector. An edge or a face has a handle at its
+// middle, on the surface where the helper found it, and is picked, boxed, lassoed, painted and dragged as a point is;
+// what moves is its points (an edge's two, a face's four), through the same targets. The outer edges are drawn along
+// the surface while edges or faces are picked, those chosen in the accent colour, a chosen face filled.
 
 export type CageHandlesOptions = {
   canvas: HTMLCanvasElement;
@@ -26,38 +35,13 @@ export type CageHandlesOptions = {
   /** The selected points' targets were put where the points now are (the Cage's new form came, the switch was
    * turned): the gizmo goes with them. */
   onMoved: () => void;
+  /** Whether no command has this key (hotkeys.ts): 1, 2 and 3 choose points, edges and faces only where none has. */
+  isKeyFree?: (event: KeyboardEvent) => boolean;
 };
 
 const geometry = new THREE.BufferGeometry();
 geometry.boundingBox = new THREE.Box3(new THREE.Vector3(), new THREE.Vector3());
 const material = new THREE.MeshBasicMaterial();
-// cage/cage.js: a cell's six faces by its corners (one bit per local axis).
-const FACES = [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]];
-const faceKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join('/');
-
-/** The edges of a record's outer faces (those of one cell only), each as two point ids: the control cage drawn. */
-const outerEdges = new WeakMap<CageRecord, [number, number][]>();
-export function cageOuterEdges(record: CageRecord): [number, number][] {
-  let edges = outerEdges.get(record);
-  if (edges) return edges;
-  const faces = new Map<string, { ids: number[]; count: number }>();
-  for (const cell of record.cells) for (const slots of FACES) {
-    const ids = slots.map(slot => cell[slot]), key = faceKey(ids), face = faces.get(key);
-    if (face) face.count++; else faces.set(key, { ids, count: 1 });
-  }
-  const seen = new Map<string, [number, number]>();
-  for (const { ids, count } of faces.values()) {
-    if (count !== 1) continue;
-    ids.forEach((a, i) => {
-      const b = ids[(i + 1) % 4], key = a < b ? `${a}/${b}` : `${b}/${a}`;
-      if (!seen.has(key)) seen.set(key, a < b ? [a, b] : [b, a]);
-    });
-  }
-  edges = [...seen.values()];
-  outerEdges.set(record, edges);
-  return edges;
-}
-
 /** How large a pixel at the Cage's middle is in its own units, as the lab asks its preview for one while a point is
  * dragged (cage/editor.js: the view's height at the form over its editing rows, 340 at most along its longer side). */
 export function cagePreviewPixel(mesh: THREE.Mesh, camera: THREE.Camera, width: number, height: number): number {
@@ -80,7 +64,7 @@ export function cagePreviewPixel(mesh: THREE.Mesh, camera: THREE.Camera, width: 
 }
 
 export function createCageHandles(options: CageHandlesOptions) {
-  const { canvas, getCamera, getSelected, onStart, onChange, onEnd, setNavigation, canEdit, isVisible, onSelectionChange, onMoved } = options;
+  const { canvas, getCamera, getSelected, onStart, onChange, onEnd, setNavigation, canEdit, isVisible, onSelectionChange, onMoved, isKeyFree } = options;
   const overlay = document.createElement('div');
   overlay.className = 'cage-handles';
   overlay.setAttribute('role', 'group');
@@ -92,22 +76,29 @@ export function createCageHandles(options: CageHandlesOptions) {
   overlay.append(wires);
   canvas.parentElement!.append(overlay);
   let owner: THREE.Mesh | null = null, points: THREE.Mesh[] = [];
+  // What is picked: points, or the outer edges or faces (cage-parts.ts). With edges or faces, those chosen, by their
+  // numbers there, and each one's weight (Paint's); `points` are then the targets of the points they move.
+  let part: CagePart = 'point', items: number[] = [], itemWeights: number[] = [];
   // Points on surface (the Inspector's switch): the points where the surface has them, else the control cage.
   let onSurface = true;
   // A gesture under way on the points (the gizmo's, or a point dragged): where it began.
   let gesture: (CageGestureStart & { owner: THREE.Mesh }) | null = null;
   const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
+  let redraw = () => {};
   type Drag = { object: THREE.Mesh; id: number; button: HTMLButtonElement; plane: THREE.Plane; start: THREE.Vector3; positions: THREE.Vector3[];
     x: number; y: number; started: boolean };
   let drag: Drag | null = null;
   // Points on one spot share the nearest one's handle (as a Lattice's do): keyed by that handle's point.
   let stacks = new Map<number, number[]>();
-  const buttons: HTMLButtonElement[] = [];
-  const lines: SVGLineElement[] = [];
+  // (A handle for each point, edge and face, made as first shown: those of the part picked show.)
+  const pools: Record<CagePart, HTMLButtonElement[]> = { point: [], edge: [], face: [] };
+  let buttons = pools.point;
+  const lines: SVGLineElement[] = [], curves: SVGPolylineElement[] = [], fills: SVGPolygonElement[] = [];
 
   /** Where each of the Cage's points shows, in the world, as the grid it shows has them; and whether it faces the
    * view there (a point on the far side of the form is not offered). Null for a point with no place on the surface. */
-  function places(object: THREE.Mesh): { at: THREE.Vector3 | null; facing: boolean }[] {
+  type Place = { at: THREE.Vector3 | null; facing: boolean };
+  function places(object: THREE.Mesh): Place[] {
     object.updateWorldMatrix(true, false);
     const record = object.userData.cage as CageRecord, count = record.verts.length, built = onSurface ? cageBuilt(object) : undefined;
     const controls = () => record.verts.map((_, id) => ({ at: cagePointWorld(object, record, id), facing: true }));
@@ -115,18 +106,53 @@ export function createCageHandles(options: CageHandlesOptions) {
     const { points: surface, normals } = built;
     // (A cage folded flat has no surface: its control points stay editable, as the lab keeps them.)
     if (!surface.some(Number.isFinite)) return controls();
+    const placed = seat(object);
+    return record.verts.map((_, id) => placed(surface, 3 * id, normals, 3 * id));
+  }
+  /** A place on `object`'s surface, from the helper's millimetres to the world, and whether the form faces the view
+   * there, by the way out of it: none for a place the surface does not have. */
+  function seat(object: THREE.Mesh) {
     const camera = getCamera(); camera.updateMatrixWorld();
     const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld), look = camera.getWorldDirection(new THREE.Vector3());
     const perspective = (camera as THREE.PerspectiveCamera).isPerspectiveCamera;
     const turn = new THREE.Matrix3().getNormalMatrix(object.matrixWorld);
-    return record.verts.map((_, id) => {
-      if (!Number.isFinite(surface[3 * id])) return { at: null, facing: false };
-      const at = new THREE.Vector3(surface[3 * id], surface[3 * id + 1], surface[3 * id + 2]).applyMatrix4(object.matrixWorld);
-      const way = new THREE.Vector3(normals[3 * id], normals[3 * id + 1], normals[3 * id + 2]).applyMatrix3(turn);
+    return (surface: Float32Array, i: number, normals: Float32Array, n: number): Place => {
+      if (!Number.isFinite(surface[i])) return { at: null, facing: false };
+      const at = new THREE.Vector3(surface[i], surface[i + 1], surface[i + 2]).applyMatrix4(object.matrixWorld);
+      const way = new THREE.Vector3(normals[n], normals[n + 1], normals[n + 2]).applyMatrix3(turn);
       const toward = perspective ? eye.clone().sub(at) : look.clone().negate();
       return { at, facing: !(way.lengthSq() > 0) || way.dot(toward) > 0 };
+    };
+  }
+  /** The outer edges' and faces' places the grid `object` shows carries, where the points show on the surface and it
+   * carries them for this cage (a grid from before an edit of its cells, or a stand-in's, carries none). */
+  function laidParts(object: THREE.Mesh) {
+    const record = object.userData.cage as CageRecord, built = onSurface ? cageBuilt(object) : undefined, laid = built?.parts;
+    if (!built || !laid || built.points.length !== 3 * record.verts.length || !built.points.some(Number.isFinite)) return undefined;
+    const edges = cageOuterEdges(record).length, faces = cagePartCount(record, 'face');
+    return laid.along >= 2 && laid.edges.length === 3 * laid.along * edges && laid.edgeNormals.length === 3 * edges && laid.faces.length === 3 * faces
+      && laid.faceNormals.length === 3 * faces ? laid : undefined;
+  }
+  /** Where each handle of the part picked shows, as `places` says it for points: an edge's and a face's at its middle,
+   * on the surface where the grid has it, else midway between its control points. */
+  function handlePlaces(object: THREE.Mesh): Place[] {
+    if (part === 'point') return places(object);
+    object.updateWorldMatrix(true, false);
+    const record = object.userData.cage as CageRecord, count = cagePartCount(record, part), laid = laidParts(object);
+    if (laid) {
+      const placed = seat(object), middle = laid.along >> 1;
+      return Array.from({ length: count }, (_, item) => part === 'edge' ? placed(laid.edges, 3 * (laid.along * item + middle), laid.edgeNormals, 3 * item)
+        : placed(laid.faces, 3 * item, laid.faceNormals, 3 * item));
+    }
+    return Array.from({ length: count }, (_, item) => {
+      const ids = cagePartPoints(record, part, item), at = new THREE.Vector3();
+      for (const id of ids) at.add(cagePointWorld(object, record, id));
+      return { at: at.divideScalar(ids.length), facing: true };
     });
   }
+  /** What is chosen of the part picked, and each one's weight: points by their numbers, edges and faces by theirs. */
+  const chosen = () => part === 'point' ? points.map(point => point.userData.cagePoint as number) : [...items];
+  const chosenWeights = () => part === 'point' ? points.map(point => (point.userData.selectionWeight ?? 1) as number) : [...itemWeights];
   /** Where a selected point's target goes: its place on the surface, or else its control point. */
   function targetPlace(object: THREE.Mesh, id: number, shown = places(object)) {
     return shown[id]?.at ?? cagePointWorld(object, object.userData.cage as CageRecord, id);
@@ -142,19 +168,45 @@ export function createCageHandles(options: CageHandlesOptions) {
       point.name = `Cage point ${id + 1}`;
       point.userData.cagePoint = id;
       point.userData.componentOrientation = orientation;
+      // (Edges or faces chosen: what the Inspector and the selection bar call them, cage-parts.ts cageChosenLabel.)
+      if (part !== 'point') point.userData.cageChosen = { part, count: items.length };
       point.userData.selectionWeight = weights?.[indices.indexOf(id)] ?? 1;
       point.position.copy(targetPlace(object, id, shown));
       return point;
     }) : [];
-    const selected = new Set(ids), active = ids[ids.length - 1];
-    const weighed = new Map(points.map(point => [point.userData.cagePoint as number, point.userData.selectionWeight ?? 1]));
+    if (part === 'point' || !object) { items = []; itemWeights = []; }
+    const picked = chosen(), weights_ = chosenWeights(), active = picked[picked.length - 1];
+    const weighed = new Map(picked.map((index, i) => [index, weights_[i]]));
     buttons.forEach((button, index) => {
-      setAttribute(button, 'aria-pressed', String(selected.has(index)));
+      setAttribute(button, 'aria-pressed', String(weighed.has(index)));
       setProperty(button.dataset, 'active', String(index === active));
       button.style.setProperty('--selection-weight', String(weighed.get(index) ?? 0));
     });
     overlay.dataset.selectedPoints = String(points.length);
+    overlay.dataset.selectedParts = String(picked.length);
     if (notify) onSelectionChange();
+  }
+  /** Chooses `list` of the part picked: points themselves, or edges or faces, whose points then move (each point's
+   * weight the most any of its parts has). */
+  function pick(object: THREE.Mesh | null, list: number[], notify = true, weights?: number[]) {
+    if (part === 'point' || !object) { choose(object, object ? list : [], notify, weights); return; }
+    const record = object.userData.cage as CageRecord, count = cagePartCount(record, part);
+    items = [...new Set(list)].filter(item => Number.isInteger(item) && item >= 0 && item < count);
+    itemWeights = items.map(item => weights?.[list.indexOf(item)] ?? 1);
+    const moved = cagePartsPoints(record, part, items, itemWeights);
+    choose(object, moved.ids, notify, moved.weights);
+  }
+  /** Points, edges or faces picked from now: what was chosen is let go, as the lab lets it go. */
+  function setPart(next: CagePart, notify = true) {
+    if (next === part || !CAGE_PARTS.includes(next)) return;
+    finish(true);
+    for (const button of buttons) setProperty(button, 'hidden', true);
+    items = []; itemWeights = [];
+    part = next; buttons = pools[next];
+    overlay.dataset.part = next;
+    overlay.setAttribute('aria-label', `Cage ${next}s`);
+    // (Of the Cage selected now: after an Undo the one that owned the choice is the scene's no longer.)
+    choose(owner && owner === getSelected() ? owner : null, [], notify);
   }
   /** Puts the targets where their points now show, when no gesture holds them: true if any moved. */
   function reseat(object: THREE.Mesh): boolean {
@@ -222,12 +274,12 @@ export function createCageHandles(options: CageHandlesOptions) {
     if (current.started) { onChange(); onEnd(); }
   }
   function makeButton(index: number) {
-    const button = document.createElement('button');
+    const button = document.createElement('button'), made = part;
     button.type = 'button';
-    button.dataset.cagePoint = String(index);
-    button.setAttribute('aria-label', `Cage point ${index + 1}`);
+    button.dataset[made === 'point' ? 'cagePoint' : made === 'edge' ? 'cageEdge' : 'cageFace'] = String(index);
+    button.setAttribute('aria-label', `Cage ${made} ${index + 1}`);
     button.setAttribute('aria-pressed', 'false');
-    button.title = 'Click to select · Shift-click to toggle · W/E/R moves, scales and turns selected points · Drag to move in the view plane';
+    button.title = `Click to select · Shift-click to toggle · W/E/R moves, scales and turns selected ${made}s · Drag to move in the view plane`;
     button.onpointerdown = event => {
       const object = getSelected();
       // (A finger that lands while another is down, as a pinch's second does, takes no point.)
@@ -236,8 +288,9 @@ export function createCageHandles(options: CageHandlesOptions) {
       if (Math.abs(object.matrixWorld.determinant()) < 1e-12) return;
       event.preventDefault(); event.stopPropagation();
       canvas.focus({ preventScroll: true });
-      const indices = owner === object ? points.map(point => point.userData.cagePoint as number) : [];
-      const weights = owner === object ? points.map(point => point.userData.selectionWeight ?? 1) : [];
+      if (made !== part) return;
+      const indices = owner === object ? chosen() : [];
+      const weights = owner === object ? chosenWeights() : [];
       const stack = stacks.get(index) ?? [index], all = stack.every(i => indices.includes(i));
       if (event.shiftKey) {
         for (const i of stack) {
@@ -245,13 +298,13 @@ export function createCageHandles(options: CageHandlesOptions) {
           if (all) { indices.splice(previous, 1); weights.splice(previous, 1); }
           else if (previous < 0) { indices.push(i); weights.push(1); }
         }
-        choose(object, indices, true, weights);
+        pick(object, indices, true, weights);
         return;
       }
       // Grabbing an already selected point moves the whole point selection.
-      if (!all) choose(object, stack);
+      if (!all) pick(object, stack);
       setNavigation(false);
-      const anchor = targetPlace(object, index);
+      const anchor = part === 'point' ? targetPlace(object, index) : handlePlaces(object)[index]?.at ?? targetPlace(object, cagePartPoints(object.userData.cage as CageRecord, part, index)[0]);
       const normal = getCamera().getWorldDirection(new THREE.Vector3());
       const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, anchor);
       const start = ray(event).intersectPlane(plane, new THREE.Vector3());
@@ -293,14 +346,46 @@ export function createCageHandles(options: CageHandlesOptions) {
       !(event.target as HTMLElement).closest('input, select, textarea, dialog, [contenteditable="true"]') &&
       // (Nor while a box that holds the page is open: its Escape, though the focus has fallen from it to the page.)
       !boxHoldsPage()) {
-      event.preventDefault(); event.stopImmediatePropagation(); choose(owner, []);
+      event.preventDefault(); event.stopImmediatePropagation(); pick(owner, []);
+    } else if ((event.key === '1' || event.key === '2' || event.key === '3') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+      // 1, 2 and 3, as in the lab: points, edges, faces, while a Cage's handles show. (Not typed in a field, nor
+      // under a box that holds the page, nor where a command of the owner's has the key.)
+      && getSelected() && isVisible() && canEdit() && !(event.target as HTMLElement).closest('input, select, textarea, dialog, [contenteditable="true"]')
+      && !boxHoldsPage() && (isKeyFree?.(event) ?? true)) {
+      event.preventDefault(); event.stopImmediatePropagation();
+      setPart(CAGE_PARTS[Number(event.key) - 1]);
+      // (The new handles at once, not with the frame the key's release asks for.)
+      redraw();
     }
   }, true);
-  return {
+  const handles = {
     get interacting() { return !!drag; },
     get targets() { return owner === getSelected() ? points : []; },
-    get selection() {
-      return owner && points.length ? { id: owner.uuid, indices: points.map(point => point.userData.cagePoint as number), weights: points.map(point => point.userData.selectionWeight ?? 1) } : null;
+    /** What Undo keeps of the choice: the points that move and their weights; and, where edges or faces are picked,
+     * which, with theirs. */
+    get selection(): { id: string; indices: number[]; weights: number[]; part?: CagePart; items?: number[]; itemWeights?: number[] } | null {
+      if (!owner || !points.length) return null;
+      const moved = { id: owner.uuid, indices: points.map(point => point.userData.cagePoint as number), weights: points.map(point => (point.userData.selectionWeight ?? 1) as number) };
+      return part === 'point' ? moved : { ...moved, part, items: [...items], itemWeights: [...itemWeights] };
+    },
+    /** A choice Undo kept, put back: its part picked again where it differs. */
+    restore(kept: { indices: number[]; weights?: number[]; part?: CagePart; items?: number[]; itemWeights?: number[] }) {
+      const object = getSelected();
+      if (!object) return;
+      setPart(kept.part && kept.items ? kept.part : 'point', false);
+      if (part === 'point') choose(object, kept.indices, true, kept.weights); else pick(object, kept.items!, true, kept.itemWeights);
+    },
+    /** Points, edges or faces: what is picked (1, 2, 3; the Inspector). */
+    get part() { return part; },
+    setPart(next: CagePart) { setPart(next); },
+    /** What is chosen of the part picked, by number, with its weight, as Box, Lasso and Paint take it. */
+    get chosen() { const weights = chosenWeights(); return owner === getSelected() ? chosen().map((index, i) => ({ id: String(index), weight: weights[i] })) : []; },
+    /** Chooses of the part picked: points, edges or faces by their numbers (Box, Lasso, Paint). */
+    select(list: number[], weights?: number[]) { const object = getSelected(); if (object) pick(object, list, true, weights); },
+    /** Every point, edge or face, as picked. */
+    selectAll() {
+      const object = getSelected();
+      if (object) pick(object, Array.from({ length: cagePartCount(object.userData.cage as CageRecord, part) }, (_, i) => i));
     },
     /** Points on surface: whether the points show on the surface (the default) or as the control cage. */
     get onSurface() { return onSurface; },
@@ -309,13 +394,14 @@ export function createCageHandles(options: CageHandlesOptions) {
       onSurface = on;
       if (owner && reseat(owner)) onMoved();
     },
-    clearSelection(notify = true) { finish(true); choose(null, [], notify); },
-    selectPoints(indices: number[], weights?: number[]) { const object = getSelected(); if (object) choose(object, indices, true, weights); },
+    clearSelection(notify = true) { finish(true); pick(null, [], notify); },
+    /** Chooses points, by their numbers: points are picked from then. */
+    selectPoints(indices: number[], weights?: number[]) { const object = getSelected(); if (!object) return; setPart('point', false); choose(object, indices, true, weights); },
     /** The points Box, Lasso and Paint choose from: those shown (selection-modes.ts). */
     candidates() {
       const object = getSelected();
       if (!object) return [];
-      return places(object).flatMap(({ at, facing }, id) => at && facing ? [{ id: String(id), position: at }] : []);
+      return handlePlaces(object).flatMap(({ at, facing }, id) => at && facing ? [{ id: String(id), position: at }] : []);
     },
     applyTransforms: apply,
     beginTransform: begin,
@@ -326,22 +412,25 @@ export function createCageHandles(options: CageHandlesOptions) {
       const object = getSelected(), chosen = owner && owner === object ? points : [];
       if (!chosen.length) return 'Whole cage';
       const pins = pinnedPoints(owner!.userData.cage as CageRecord), held = chosen.filter(point => pins.has(point.userData.cagePoint as number)).length;
-      return `${chosen.length} point${chosen.length === 1 ? '' : 's'} selected${held ? ` (${held} pinned, which stay${held === 1 ? 's' : ''} put)` : ''}`;
+      if (part === 'point') return `${chosen.length} point${chosen.length === 1 ? '' : 's'} selected${held ? ` (${held} pinned, which stay${held === 1 ? 's' : ''} put)` : ''}`;
+      return `${items.length} ${part}${items.length === 1 ? '' : 's'} selected${held ? ` (${held} of ${items.length === 1 ? 'its' : 'their'} points pinned, which stay${held === 1 ? 's' : ''} put)` : ''}`;
     },
     update() {
       const object = getSelected();
       if (drag && drag.object !== object) finish(true);
-      if (owner && owner !== object) choose(null, []);
+      if (owner && owner !== object) pick(null, []);
       overlay.hidden = !object || !isVisible();
       if (!object || overlay.hidden) return;
       object.updateWorldMatrix(true, false);
-      const record = object.userData.cage as CageRecord, count = record.verts.length;
+      const record = object.userData.cage as CageRecord, count = cagePartCount(record, part);
+      // (Edges or faces chosen that the cage no longer has, its cells changed under them: let go.)
+      if (owner === object && items.some(item => item >= count)) pick(object, []);
       if (owner === object && reseat(object)) onMoved();
       while (buttons.length < count) buttons.push(makeButton(buttons.length));
       for (let i = count; i < buttons.length; i++) setProperty(buttons[i], 'hidden', true);
       const camera = getCamera(); camera.updateMatrixWorld();
       const rect = canvas.getBoundingClientRect(), bounds = canvas.parentElement!.getBoundingClientRect();
-      const shown = places(object), pinned = pinnedPoints(record);
+      const shown = handlePlaces(object), pinned = part === 'point' ? pinnedPoints(record) : new Set<number>();
       const projected = shown.map(({ at, facing }) => {
         if (!at) return { depth: 0, hidden: true, point: new THREE.Vector2() };
         const depth = at.clone().applyMatrix4(camera.matrixWorldInverse).z, p = at.clone().project(camera);
@@ -365,9 +454,62 @@ export function createCageHandles(options: CageHandlesOptions) {
         setAttribute(line, 'x1', a.x.toFixed(1)); setAttribute(line, 'y1', a.y.toFixed(1));
         setAttribute(line, 'x2', b.x.toFixed(1)); setAttribute(line, 'y2', b.y.toFixed(1));
       });
+      // Edges or faces picked: the outer edges drawn along the surface (the control cage's own lines stand for them
+      // with Points on surface off), those chosen marked, and a chosen face filled.
+      const laid = part === 'point' || edges.length ? undefined : laidParts(object), outer = cageOuterEdges(record);
+      const marked = new Set(part === 'edge' ? items : []);
+      lines.forEach((line, i) => setAttribute(line, 'data-chosen', String(marked.has(i) && i < edges.length)));
+      const screen = (at: THREE.Vector3) => {
+        const behind = at.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0, p = at.project(camera);
+        return behind ? null : `${(rect.left - bounds.left + (p.x + 1) / 2 * rect.width).toFixed(1)},${(rect.top - bounds.top + (1 - p.y) / 2 * rect.height).toFixed(1)}`;
+      };
+      // (Each edge's places on the screen, lower point first: none for a place the surface lacks, one buried where
+      // branches run together, or behind the view.)
+      const placed = laid ? seat(object) : undefined, at = new THREE.Vector3();
+      const along = laid ? outer.map((_, e) => Array.from({ length: laid.along }, (_, i) => {
+        const from = 3 * (laid.along * e + i);
+        return Number.isFinite(laid.edges[from]) ? screen(at.set(laid.edges[from], laid.edges[from + 1], laid.edges[from + 2]).applyMatrix4(object.matrixWorld)) : null;
+      })) : [];
+      const faces = laid ? placed! : undefined;
+      while (curves.length < along.length) {
+        const curve = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+        wires.append(curve); curves.push(curve);
+      }
+      curves.forEach((curve, e) => {
+        // An edge is drawn where its handle stands: about its middle, as far each way as the surface has it.
+        const row = along[e], middle = laid ? laid.along >> 1 : 0;
+        const hidden = !row || !row[middle] || !placed!(laid!.edges, 3 * (laid!.along * e + middle), laid!.edgeNormals, 3 * e).facing;
+        setAttribute(curve, 'visibility', hidden ? 'hidden' : 'visible');
+        if (hidden) return;
+        let first = middle, last = middle;
+        while (first > 0 && row[first - 1]) first--;
+        while (last < row.length - 1 && row[last + 1]) last++;
+        setAttribute(curve, 'points', row.slice(first, last + 1).join(' '));
+        setAttribute(curve, 'data-chosen', String(marked.has(e)));
+      });
+      const filled = part === 'face' ? items : [], sides = cageFaceEdges(record);
+      while (fills.length < filled.length) {
+        const fill = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+        wires.prepend(fill); fills.push(fill);
+      }
+      fills.forEach((fill, i) => {
+        const face = filled[i];
+        let corners: (string | null)[] = [];
+        if (face !== undefined && laid) {
+          // (Around the face along its four edges on the surface, by the places the surface has of them, so that a
+          // face beside a junction is filled as far as it shows; not drawn where it faces away.)
+          if (faces!(laid.faces, 3 * face, laid.faceNormals, 3 * face).facing) corners = sides[face].flatMap(({ edge, back }) => {
+            const row = along[edge];
+            return (back ? [...row].reverse() : row).slice(0, -1).filter(Boolean);
+          });
+        } else if (face !== undefined) corners = cagePartPoints(record, 'face', face).map(id => screen(cagePointWorld(object, record, id)));
+        const hidden = corners.length < 3 || corners.includes(null);
+        setAttribute(fill, 'visibility', hidden ? 'hidden' : 'visible');
+        if (!hidden) setAttribute(fill, 'points', corners.join(' '));
+      });
       // Nearest first, so each spot's handle is its front point (as a Lattice's).
       const dragged = drag ? buttons.indexOf(drag.button) : -1;
-      const moving = new Set(drag ? points.map(point => point.userData.cagePoint as number) : []);
+      const moving = new Set(drag ? chosen() : []);
       const order = projected.map((_, i) => i).sort((a, b) => Number(b === dragged) - Number(a === dragged) || projected[b].depth - projected[a].depth);
       stacks = new Map();
       const cells = new Map<string, number[]>(), cell = (x: number, y: number) => `${x},${y}`, rank = new Map<number, number>();
@@ -396,19 +538,21 @@ export function createCageHandles(options: CageHandlesOptions) {
         setProperty(button.style, 'top', `${rect.top - bounds.top + point.y}px`);
         setProperty(button.dataset, 'dragging', String(drag?.button === button && drag.started));
       }
-      const selected = new Set(points.map(point => point.userData.cagePoint as number));
+      const selected = new Set(chosen());
       for (let i = 0; i < count; i++) {
         const button = buttons[i], stack = stacks.get(i);
         if (stack && stack.length > 1) {
           setProperty(button.dataset, 'stack', String(stack.length));
-          setAttribute(button, 'aria-label', `Cage points ${stack.map(index => index + 1).join(', ')}`);
+          setAttribute(button, 'aria-label', `Cage ${part}s ${stack.map(index => index + 1).join(', ')}`);
           setAttribute(button, 'aria-pressed', String(stack.every(index => selected.has(index))));
         } else {
           if (button.dataset.stack !== undefined) delete button.dataset.stack;
-          setAttribute(button, 'aria-label', `Cage point ${i + 1}`);
+          setAttribute(button, 'aria-label', `Cage ${part} ${i + 1}`);
           setAttribute(button, 'aria-pressed', String(selected.has(i)));
         }
       }
     },
   };
+  redraw = () => handles.update();
+  return handles;
 }

@@ -105,6 +105,34 @@ function scene(meshes, update) {
   return state;
 }
 
+// Points, Edges, Faces (stage 2): what is picked on the one Cage selected, as 1, 2 and 3 choose it (cage-handles.ts).
+// Seen failing on a control that never shows the choice made by a key, on one free with two Cages selected, and on
+// buttons that all set points.
+test('the Inspector\'s Points, Edges and Faces show what is picked on the one Cage selected, and choose it', () => {
+  const page = standInPage();
+  try {
+    const one = cage('Cage 1'), two = cage('Cage 2');
+    let selected = [one], part = 'point';
+    const panel = createOptions({ getSelected: () => selected, isBusy: () => false, onStart() {}, onChange() {}, onEnd() {},
+      cagePart: { get: () => part, set: next => { part = next; } } });
+    const button = name => page.element(`#cage-part-${name}`), pressed = () => ['point', 'edge', 'face'].map(name => button(name).attributes['aria-pressed']).join(' ');
+    panel.sync();
+    assert.deepEqual([pressed(), button('edge').disabled], ['true false false', false]);
+    button('edge').onclick();
+    assert.deepEqual([part, pressed()], ['edge', 'false true false']);
+    button('face').onclick();
+    assert.deepEqual([part, pressed()], ['face', 'false false true']);
+    // Chosen by a key: shown at the next sync.
+    part = 'point'; panel.sync();
+    assert.equal(pressed(), 'true false false');
+    // Several Cages, or none: one Cage's parts are picked at a time.
+    selected = [one, two]; panel.sync();
+    assert.deepEqual(['point', 'edge', 'face'].map(name => button(name).disabled), [true, true, true]);
+    selected = [one]; panel.sync();
+    assert.deepEqual(['point', 'edge', 'face'].map(name => button(name).disabled), [false, false, false]);
+  } finally { page.restore(); }
+});
+
 // An arrow key steps the box while it keeps the focus, and the panel leaves a focused box's text alone: at its most the
 // Cage's blend stopped and the box counted on (17.25, 18.25).
 // Seen failing on a box left as typed (above its most, and below nothing), and on one set to its most whatever was typed.
