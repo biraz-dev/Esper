@@ -26,6 +26,8 @@ type Options = {
   getStoredBand?: (object: Mesh) => number;
   /** The pieces Smooth splits each side of a converted mesh's triangles into (smooth-source.ts): 1 where it leaves the mesh as it is. */
   getSmoothPieces?: (object: Mesh) => number;
+  /** Whether a Field bends `object` as it is drawn: the display then lights its curves as before, whatever its Smooth shading. */
+  isBent?: (object: Mesh) => boolean;
   onSlice?: () => void;
   /** Cuts the form into pieces along the Panel cuts (panel-cuts.ts). */
   onMakePanels?: () => void;
@@ -413,8 +415,10 @@ export function createOptions(options: Options) {
   };
   const junctionOf = (object: Mesh) => object.userData.cage ? junctionBlendMM(object.userData.cage as CageRecord) : NaN;
   junctionBlend.onchange = () => {
-    const targets = cageTargets(), value = Number(junctionBlend.value);
+    // (Past its most the box says its most, as the Cage takes it: an arrow key in a box that keeps the focus counted on.)
+    const targets = cageTargets(), most = CAGE_BLEND_LIMIT * CAGE_MM_PER_UNIT, asked = Number(junctionBlend.value), value = Math.min(asked, most);
     if (options.isBusy() || !targets.length || !junctionBlend.value.trim() || !(value >= 0)) { sync(); return; }
+    if (asked > most) setValue(junctionBlend, String(most));
     options.onStart();
     for (const object of targets) options.onChange(object, { junctionBlend: value });
     options.onEnd(); sync();
@@ -625,7 +629,8 @@ export function createOptions(options: Options) {
       finer.checked = settings.finer === true;
       finerHint.textContent = settings.finer ? 'Export STL meshes creases and fine detail twice as finely · The view is as before · Off exports as before'
         : 'Export STL meshes it evenly, a grid cell at a time · On meshes creases and fine detail twice as finely';
-      shadingHint.textContent = settings.smoothShading ? 'Curves are lit smoothly · The surface is where it was · Off lights them as before'
+      shadingHint.textContent = settings.smoothShading ? options.isBent?.(object!) ? 'A Field bends it, and what a Field bends is lit as flat facets · Its curves are lit smoothly once no Field does'
+        : 'Curves are lit smoothly · The surface is where it was · Off lights them as before'
         : 'Curves are lit as flat facets, a grid cell at a time · On lights them smoothly, on screen only';
       crispHint.textContent = settings.crisp ? 'Sharp edges are drawn sharp · On screen only: exports are as before · Off draws them as before'
         : 'Sharp edges are drawn stepped, a grid cell at a time · On draws them sharp, on screen only';

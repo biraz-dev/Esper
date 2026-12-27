@@ -13,7 +13,7 @@ const { instance } = await WebAssembly.instantiate(readFileSync(new URL('../src/
 const rust = instance.exports;
 const { instantiateVolumeKernel } = await load('volume-wasi');
 const { createVolumeKernel } = await load('volume-kernel');
-const { executeVolumeJob } = await load('volume');
+const { executeVolumeJob, volumeUntakenWords } = await load('volume');
 const { sdfGeometry } = await load('sdf-buffers');
 const { exportSTL } = await load('stl');
 const nano = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
@@ -80,7 +80,8 @@ test('CPU experiment rejects impossible resolution and unsupported deformation r
   assert.throws(() => executeVolumeJob(rust, nano, job([source])), /memory|budget|limit|larger|voxels/i);
   assert.deepEqual(source.volume.source.positions, boxTriangles());
   const unsupported = specimen(); unsupported.volume.unsupported = ['Lattice 1'];
-  assert.throws(() => executeVolumeJob(rust, nano, job([unsupported])), /Field deformers only/i);
+  assert.throws(() => executeVolumeJob(rust, nano, job([unsupported])), { message: 'A Cage or a converted mesh takes Fields only, and is not made while Lattice 1 acts on it. Take Lattice 1 off it, or delete it.' });
+  assert.equal(volumeUntakenWords(['Curve 1', 'Lattice 1', 'Symmetry 1']), 'A Cage or a converted mesh takes Fields only, and is not made while Curve 1, Lattice 1 and Symmetry 1 act on it. Take them off it, or delete them.');
 });
 
 test('CPU volume export respects translated, rotated, mirrored and nonuniform parent transforms', () => {

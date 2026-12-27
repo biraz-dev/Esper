@@ -161,8 +161,9 @@ export function volumeDescriptor(mesh: Mesh, objects: Mesh[], walls?: number[]):
       id: modifier.uuid, matrix: [...modifier.matrixWorld.elements], data: normalizeField(modifier.userData.field),
     })).filter(({ data }) => !(!data.strength || data.translation.every(value => value === 0) && data.rotation.every(value => value === 0)
       && data.scale.every(value => value === 1))),
+    // (By the names the Scene list shows: the mesher's refusal is read in the footer, volumeUntakenWords.)
     unsupported: modifiers.filter(modifier => modifier.userData.kind !== 'field')
-      .map(modifier => `${modifier.name || modifier.userData.kind} (${modifier.uuid})`),
+      .map(modifier => String(modifier.name || modifier.userData.kind)),
   };
 }
 

@@ -208,12 +208,14 @@ test('unsupported modifier diagnostics match lattice, curve, and ancestor array 
   const lattice = helper('lattice', mesh), curve = helper('curve', mesh), unrelated = helper('lattice');
   const helperDisplay = helper('curve'); mesh.add(helperDisplay);
   const objects = [mesh, symmetry, radial, lattice, curve, unrelated];
+  // (Each is named as the Scene list names it, and by no id: the footer says these words, volume.ts volumeUntakenWords.)
+  Object.entries({ symmetry, radial, lattice, curve, unrelated, helperDisplay }).forEach(([name, object]) => { object.name = `The ${name}`; });
   const descriptor = volumeDescriptor(mesh, objects);
-  assert.equal(descriptor.unsupported.length, 4);
-  for (const object of [lattice, curve, radial, symmetry]) {
-    assert(descriptor.unsupported.some(message => message.includes(object.uuid)));
-  }
-  assert(!descriptor.unsupported.some(message => message.includes(unrelated.uuid) || message.includes(helperDisplay.uuid)));
+  assert.deepEqual([...descriptor.unsupported].sort(), ['The curve', 'The lattice', 'The radial', 'The symmetry']);
+  // One without a name is called by its kind.
+  curve.name = '';
+  assert.deepEqual([...volumeDescriptor(mesh, objects).unsupported].sort(), ['The lattice', 'The radial', 'The symmetry', 'curve']);
+  curve.name = 'The curve';
   lattice.userData.parentId = null;
   assert.equal(volumeDescriptor(mesh, objects).unsupported.length, 3);
 });

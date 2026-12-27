@@ -304,6 +304,13 @@ function* deformPrimitive(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: D
   } finally { geometry.dispose(); }
 }
 
+/** What the footer says where a path, a Lattice, a Symmetry or a Radial array is on a Cage or a converted mesh, which
+ * take Fields alone (volume-source.ts `unsupported`, the names the Scene list shows). */
+export function volumeUntakenWords(names: readonly string[]): string {
+  const one = names.length === 1, listed = one ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `A Cage or a converted mesh takes Fields only, and is not made while ${listed} ${one ? 'acts' : 'act'} on it. Take ${one ? names[0] : 'them'} off it, or delete ${one ? 'it' : 'them'}.`;
+}
+
 // `coarsening` > 1 for a drag preview: a Field-deformed volume then meshes its
 // source surface and revoxelizes the deformed one that many times coarser.
 function* prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descriptor, quality: 'preview' | 'export', retained: Retained,
@@ -314,7 +321,7 @@ function* prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descripto
   let localBounds: THREE.Box3, grid: Uint8Array | undefined, settings: VolumeSettings | undefined, result: VolumeResult | undefined, triangles: Float32Array | undefined;
   if (descriptor.volume) {
     const volume = descriptor.volume;
-    if (volume.unsupported?.length) throw new Error(`NanoVDB experiment supports Field deformers only. Remove or disable: ${volume.unsupported.join(', ')}.`);
+    if (volume.unsupported?.length) throw new Error(volumeUntakenWords(volume.unsupported));
     settings = normalizeVolumeSettings(volume.settings);
     const metrics: VolumeMetrics = { quality, importMs: 0, deformationMs: 0, samplingMs: 0, meshingMs: 0, totalMs: 0,
       sourceBytes: 0, evaluatedBytes: 0, kernelPeakBytes: 0, estimatedPeakBytes: 0, cells: 0, triangles: 0,
