@@ -2,7 +2,23 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 26 December: no stitches along a Cage's joins at a small Junction blend (live time to follow)
+## 26 December: a tidy-up of words (live time to follow)
+
+Pull request #17, on your words of 26 December ("Tidy-up", then edges and faces, then more smoothness). Three places where the page said something untrue or unreadable, noted along the way and left for a small round.
+
+- **What you should see**
+  1. **A path, a Lattice, a Symmetry or a Radial array on a Cage or a converted mesh.** These take Fields only, and the shape is not made while one of the others acts on it. The footer said "NanoVDB experiment supports Field deformers only. Remove or disable: Curve 1" and a long id. It now says, after the footer's own "SDF:", "A Cage or a converted mesh takes Fields only, so Curve 1 cannot act on it. Take Curve 1 off it, or delete Curve 1." Export STL's refusal says the same. One with no name (only an old or outside file can hold one) is called "the path", "the Lattice" and so on, and two of one name are said once.
+  2. **Smooth shading on a converted mesh that a Field bends.** The display lights what a Field bends as before, tick or no tick, but the words under the tick said "Curves are lit smoothly". They now say "A Field bends it, and what a Field bends is lit as flat facets · Its curves are lit smoothly once no Field does". (Only a Field counts here. A Lattice bends other shapes, but a converted mesh takes none, and the footer says so.)
+  3. **Junction blend past its ends.** With the up arrow key held in the box, the Cage stopped at 16.25 mm and the box counted on (17.25, 18.25); with the down arrow it stopped at 0 and the box counted on below it (-1, -2). The box now stops at 16.25 and at 0 too. (A negative number typed in is not taken, as before, and the box goes back to what the Cage has.)
+- **Nothing else changes**: no shape, export or saved file is different. The limit itself stands: a Cage or a converted mesh still takes no path, Lattice, Symmetry or Radial array.
+- **Picks, yours to change**: the wordings above.
+- **Known limit**: the words under Smooth shading go by a Field on the mesh itself. Where a Field bends another shape that blends with it, the display lights the whole group as before and the words still say "Curves are lit smoothly".
+- **Also in these notes**: the live time of the update before this one, and your answer on a wall's foot over a flush top ("Fillet": it stays).
+- **How it was checked**: the whole check here, green on the final code (formatting, lint, TypeScript, Rust 208, Node 2,881 of 2,881, the Cage engine's own). Three new tests and four brought up to the new words, each seen failing on wrong versions (twelve in all: the box left as typed above its most, the box always at its most, the box left as typed below nothing, the box set to 0 below nothing whatever the Cage has, the Field's words never said, said of an unticked mesh, a Field at rest counted as bending, a Lattice counted as a Field, the id still in the words, the old internal words, a nameless one called by a bare word, and a name said twice). The whole check failed twice in one test each, rightly. The first looked for the long id in the words, which is the thing taken out; it now holds the names. The second came with the reviewer's mends: I had made a negative Junction blend count as 0, where an older test holds that it is not taken at all; the mend now keeps that and only puts the box right. Not looked at in a browser by me; GitHub's browser suite is the pull request's own.
+- **The reviewer**: I first sent this without the session's reviewer, as too small for one. GitHub's automatic review said, rightly, that the rule has no such exception (and that I had written "eight" over a list of seven). A reviewer then read it and found no blocker and four things, all mended here: the box counted on downwards past 0 as it had upwards (older than this change); a Lattice with moved points made the words under Smooth shading name a Field that was not there; "is not made" stood beside the footer's "Keeping the last successful mesh", and "delete it" could be read as the Cage; and a nameless modifier came out as a bare word ("radial"). Found sound: nothing else reads those names or needs the id; the box at its most with several Cages, an empty or Mixed box, "+10"; one Undo step.
+- **What to try** (hard refresh first): add a Cage, select it, and press the up arrow in Junction blend until it stops at 16.25. Then, with the Cage selected, draw a path: the footer's sentence is the new one. Delete the path and the Cage comes back.
+
+## 26 December: no stitches along a Cage's joins at a small Junction blend (live 01:06 UTC 27 December)
 
 Pull request #16, on your words of 26 December. After the smoother Cage went live you asked "Can we continue to improve smoothness?", and of three directions put to you chose the first: joins rounded cleanly at the grid's own scale, knowing that a blend of 0 would then be a very small round and no longer a hard crease.
 
@@ -69,7 +85,7 @@ Pull request #15, on your words of 24 December, with two screenshots and your te
   6. The dents left where one part runs on, unseen, inside another are healed at a Junction blend of 0 too, which costs about 11 ms more there.
   7. One Shell wall named for every Cage. It replaces the second wall, pick 2 of 20 to 22 December.
   8. A fillet stands no higher over a flat face than the parts themselves do where it lies, so that a top two parts share stays flat.
-  9. **A wall that stands on another part's flush top has a fillet at its foot**, as the old engine gave it. The other way would be a crisp corner there, since the wall and the floor it stands on are one part. I kept the old look, and it is yours to turn.
+  9. **A wall that stands on another part's flush top has a fillet at its foot**, as the old engine gave it. The other way would be a crisp corner there, since the wall and the floor it stands on are one part. I kept the old look, and it is yours to turn. **Settled by you on 26 December: "Fillet".** It stays as it is.
   10. The mend of the soft shade rides along, though you had not reported it.
 - **Question for one day**: should a Bake SDF of a Cage start with Smooth shading ticked? It does not now.
 - **How it was found**: three trial engines were built side by side, judged on 49 forms, and attacked by a helper who had built none of them. The best went on, and its faults were mended in rounds, each judged again. On the way the tries showed that a rule that mends the form at hand can spoil others, so every change was tried on hundreds of forms with the old engine beside it.

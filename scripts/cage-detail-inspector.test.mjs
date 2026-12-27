@@ -26,7 +26,9 @@ const { cageForm } = await load('cage-forms');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageBuilt, cageDetailChanged, startCageDrag, endCageDrag } = await load('cage-volumes');
 const { cageDetailShown, cageDetailRefusalOf, cageDetailKeys } = await load('cage-detail');
 const { CAGE_DETAIL_LEVELS, cageDetailPutBackSaid } = await load('volume-quality');
-const { isSDF, normalizeSDF, SDF_OPERATIONS } = await load('sdf');
+const { isSDF, normalizeSDF, SDF_OPERATIONS, NEW_SDF } = await load('sdf');
+const { defaultVolumeSettings } = await load('volume-types');
+const { deformationDescriptor } = await load('sdf-deformation');
 const { isCage } = await load('grid-shape');
 const { junctionBlendOf } = await load('cage-record');
 const { captureSceneObjects, restoreSceneObject, sceneHistoryKey } = await load('scene-state');
@@ -76,7 +78,7 @@ function inspector(objects, history, update = () => {}) {
     setPickingInstance = value => { pickingInstance = value; }, getProjectSession = () => projectSession;\n`;
   const js = handed + ts.transpileModule(toolsSource.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   let options = null;
-  const scope = { objects, selected: [], history, objectOptions: null, createOptions: given => { options = given; return {}; }, isSDF, isCage, junctionBlendOf, normalizeSDF,
+  const scope = { objects, selected: [], history, objectOptions: null, createOptions: given => { options = given; return {}; }, deformationDescriptor, isSDF, isCage, junctionBlendOf, normalizeSDF,
     SDF_OPERATIONS, THREE, CAGE_DETAIL_LEVELS, cageDetailOf, setCageDetail, cageDetailChanged, cageDetailShown, cageDetailRefusalOf, cageDetailKeys,
     isLocator: () => false, updateSDFGuide() {}, colorSDFGuide() {}, outliner: { sync() {} }, modifiers: { update }, syncPalette() {}, commitEdit: () => history?.commit(),
     cutSDF() {}, makePanelsReady: () => false, updateModifierDisplay() {} };
@@ -102,6 +104,66 @@ function scene(meshes, update) {
   state.panel = createOptions({ getSelected: () => state.selected, isBusy: () => false, onStart, onChange, onEnd, cageDetail });
   return state;
 }
+
+// An arrow key steps the box while it keeps the focus, and the panel leaves a focused box's text alone: at its most the
+// Cage's blend stopped and the box counted on (17.25, 18.25).
+// Seen failing on a box left as typed (above its most, and below nothing), and on one set to its most whatever was typed.
+test('past its most the Junction blend box says its most, as the Cage takes it', () => {
+  const page = standInPage();
+  try {
+    clearCageGrids();
+    setCageGridMaker({ build: (model, pixel, ask) => Promise.resolve(built({ factor: ask?.factor ?? 1 })) });
+    const at = scene([cage('Cage 1')]), junction = page.element('#cage-junction-blend');
+    at.selected = [at.objects[0]]; at.panel.sync();
+    const typed = text => { globalThis.document.activeElement = junction; junction.value = text; junction.onchange(); return [junction.value, at.objects[0].userData.cage.blend]; };
+    assert.deepEqual(typed('15.25'), ['15.25', junctionBlendOf(15.25)]);
+    assert.deepEqual(typed('16.25'), ['16.25', .65]);
+    assert.deepEqual(typed('17.25'), ['16.25', .65]);
+    assert.deepEqual(typed('400'), ['16.25', .65]);
+    // Under nothing is no blend and is not taken (cage-record.test.mjs): the box says again what the Cage has, where
+    // the down arrow, held at 0, counted on below it.
+    typed('0'); assert.deepEqual(typed('-1'), ['0', 0]);
+    typed('5'); assert.deepEqual(typed('-250'), ['5', .2]);
+    assert.deepEqual(typed('3'), ['3', junctionBlendOf(3)]);
+  } finally { page.restore(); }
+});
+
+// A converted mesh's Smooth shading where a Field bends it: the display lights what a Field bends as before
+// (grid-shape.ts smoothLight), and the words under the tick said "Curves are lit smoothly" all the same.
+// Seen failing on the words said whatever bends it, and on the Field's words said of an unticked mesh.
+test('under a ticked Smooth shading the Inspector says that a Field bends the mesh, where one does, and not that its curves are lit smoothly', () => {
+  const page = standInPage();
+  try {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(20, 20, 20).toNonIndexed(), material());
+    mesh.userData = { kind: 'sdf-volume', shading: 'white', parentId: null, volume: { ...defaultVolumeSettings(31), smoothShading: true }, sdf: { ...NEW_SDF } };
+    let bent = false;
+    const panel = createOptions({ getSelected: () => [mesh], isBusy: () => false, isBent: () => bent, onStart() {}, onChange() {}, onEnd() {} });
+    const hint = page.element('#volume-smooth-shading-hint'), said = () => { panel.sync(); return hint.textContent; };
+    assert.equal(said(), 'Curves are lit smoothly · The surface is where it was · Off lights them as before');
+    bent = true;
+    assert.equal(said(), 'A Field bends it, and what a Field bends is lit as flat facets · Its curves are lit smoothly once no Field does');
+    mesh.userData.volume = { ...mesh.userData.volume, smoothShading: false };
+    assert.equal(said(), 'Curves are lit as flat facets, a grid cell at a time · On lights them smoothly, on screen only');
+    // What the page hands the panel (main-tools.ts isBent): a Field under the mesh that moves something bends it; one
+    // at rest bends nothing, as none does. (Seen failing on a Field at rest counted, and on none ever counted.)
+    const field = new THREE.Mesh(new THREE.BufferGeometry(), material());
+    field.userData = { kind: 'field', shading: 'white', parentId: mesh.uuid, field: { translation: [0, 0, .3], radius: 1.25 } };
+    field.scale.setScalar(12); field.updateMatrixWorld(); mesh.updateMatrixWorld();
+    const objects = [mesh, field], handed = inspector(objects, null);
+    assert.equal(handed.isBent(mesh), true);
+    field.userData.field = { translation: [0, 0, 0], radius: 1.25 };
+    assert.equal(handed.isBent(mesh), false);
+    assert.equal(inspector([mesh], null).isBent(mesh), false);
+    // A Lattice whose points have moved bends other shapes, but a converted mesh does not take one, and the words
+    // name a Field: not counted. (Seen failing on any bend counted.)
+    const lattice = new THREE.Mesh(new THREE.BufferGeometry(), material());
+    lattice.userData = { kind: 'lattice', shading: 'white', parentId: null, lattice: { offsets: Array.from({ length: 27 }, () => [0, 2, 0]).flat(), targets: [mesh.uuid] } };
+    lattice.updateMatrixWorld();
+    const latticed = [mesh, lattice];
+    assert.equal(deformationDescriptor(mesh, latticed)?.length, 1, 'the Lattice does bend it, as the page reckons bends');
+    assert.equal(inspector(latticed, null).isBent(mesh), false);
+  } finally { page.restore(); }
+});
 
 // The words under the Junction blend (cageLeastRoundNote; CAGE_LEAST_ROUND, 2.8 steps of the grid): on a grid of
 // 0.40 mm the least round is 1.12 mm. Nothing at the blend a new Cage has; at 0 and at 1 the words; at 1.1, which is
