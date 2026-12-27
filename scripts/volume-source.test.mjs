@@ -212,9 +212,11 @@ test('unsupported modifier diagnostics match lattice, curve, and ancestor array 
   Object.entries({ symmetry, radial, lattice, curve, unrelated, helperDisplay }).forEach(([name, object]) => { object.name = `The ${name}`; });
   const descriptor = volumeDescriptor(mesh, objects);
   assert.deepEqual([...descriptor.unsupported].sort(), ['The curve', 'The lattice', 'The radial', 'The symmetry']);
-  // One without a name is called by its kind.
-  curve.name = '';
-  assert.deepEqual([...volumeDescriptor(mesh, objects).unsupported].sort(), ['The lattice', 'The radial', 'The symmetry', 'curve']);
+  // One without a name is called by what it is; and two of one name are said once.
+  curve.name = ''; radial.name = '';
+  assert.deepEqual([...volumeDescriptor(mesh, objects).unsupported].sort(), ['The lattice', 'The symmetry', 'the Radial array', 'the path']);
+  curve.name = 'The lattice'; radial.name = 'The radial';
+  assert.deepEqual([...volumeDescriptor(mesh, objects).unsupported].sort(), ['The lattice', 'The radial', 'The symmetry']);
   curve.name = 'The curve';
   lattice.userData.parentId = null;
   assert.equal(volumeDescriptor(mesh, objects).unsupported.length, 3);

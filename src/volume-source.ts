@@ -125,6 +125,8 @@ export function volumeSourcePositions(mesh: Mesh, smooth = normalizeVolumeSettin
   return sourcePositions(sourceCache(sourceGeometry(mesh)), { smooth });
 }
 
+/** What a modifier with no name is called where a converted mesh or a Cage cannot take it. */
+const UNNAMED: Record<string, string> = { lattice: 'the Lattice', symmetry: 'the Symmetry', radial: 'the Radial array', curve: 'the path', circle: 'the path' };
 /** A Cage's settings, from the grid it shows (cage-volumes.ts): shown, meshed and exported at its grid's own spacing,
  * as a converted mesh is at its Detail; its band its grid's whatever its walls (deeper ones are measured to its
  * triangles, as deep blends are). Its triangles are its surface alone, none buried in another to leave out
@@ -162,8 +164,9 @@ export function volumeDescriptor(mesh: Mesh, objects: Mesh[], walls?: number[]):
     })).filter(({ data }) => !(!data.strength || data.translation.every(value => value === 0) && data.rotation.every(value => value === 0)
       && data.scale.every(value => value === 1))),
     // (By the names the Scene list shows: the mesher's refusal is read in the footer, volumeUntakenWords.)
-    unsupported: modifiers.filter(modifier => modifier.userData.kind !== 'field')
-      .map(modifier => String(modifier.name || modifier.userData.kind)),
+    // One without a name (an old or outside file may hold one) is called by what it is; a name is said once.
+    unsupported: [...new Set(modifiers.filter(modifier => modifier.userData.kind !== 'field')
+      .map(modifier => String(modifier.name || UNNAMED[String(modifier.userData.kind)] || modifier.userData.kind)))],
   };
 }
 
