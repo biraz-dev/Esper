@@ -53,6 +53,9 @@ type Options = {
   cagePointsOnSurface?: { get: () => boolean; set: (on: boolean) => void };
   /** What is picked on a Cage: its points, or the edges or faces of its outside (cage-handles.ts; 1, 2 and 3). */
   cagePart?: { get: () => CagePart; set: (part: CagePart) => void };
+  /** Whether points of the selection are chosen (a Cage's points, edges or faces, a Lattice's points, a curve's
+   * knots): the Inspector then shows the chosen points' controls, and no Combine. */
+  pointsChosen?: () => boolean;
   /** A Cage's Detail as the Inspector shows it (cage-detail.ts), for the Cages selected: their level ('mixed' where they
    * differ), whether the list waits for their forms, its hint and its note; why a level would be refused; and the key of
    * the grid each is made at, which words said under Detail are kept with. */
@@ -667,7 +670,9 @@ export function createOptions(options: Options) {
       : 'Waiting for the first completed result.';
     const sdfObjects = sdfTargets(), combined = combineTargets(), nulls = combined.length > 0 && combined.every(isNull);
     sdf.hidden = !combined.length;
-    combine.hidden = !combined.length;
+    // (Not under chosen points, edges or faces, where the Inspector hides it (inspector.ts): this panel is also
+    // synced alone, as a Cage's new grid comes, and would show it again.)
+    combine.hidden = !combined.length || !!options.pointsChosen?.();
     const cages = cageTargets(), junction = cages.length ? junctionOf(cages[0]) : NaN;
     setProperty(cageOptions, 'hidden', !cages.length);
     setProperty(junctionBlend, 'disabled', options.isBusy() || !cages.length);

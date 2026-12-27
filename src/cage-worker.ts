@@ -13,13 +13,15 @@ import { cageLab } from './generated/cage-scripts';
 import { cageAnswer, cageTransfers, createCageBuilder, type CageBuilder, type CageReply } from './cage-build';
 import { cageHelperEngine, type CageEngineBuild } from './cage-fetch';
 import type { CageModel } from './cage-module';
+import type { CageEdit } from './cage-tools';
 
 export type { CageReply };
 /** What the page sends the helper: where the engine's builds are, or the build itself (`engine`), with Esper's geometry
- * module; then each grid wanted. */
+ * module; then each grid wanted, and each structural edit of a cage (cage-tools.ts). */
 export type CageRequest =
   | { type: 'init'; simd: string; plain: string; geometry: ArrayBuffer; engine?: CageEngineBuild }
-  | { type: 'build'; id: number; model: CageModel; pixel?: number; factor?: number; exact?: boolean };
+  | { type: 'build'; id: number; model: CageModel; pixel?: number; factor?: number; exact?: boolean }
+  | { type: 'edit'; id: number; model: CageModel; edit: CageEdit };
 /** What the helper sends the page: each grid, or why it was not made (CageReply); and once, the engine's build it
  * fetched, its engine started, for the page to hand to the helpers it starts later. */
 export type CageHelperSaid = CageReply | { type: 'engine'; engine: CageEngineBuild };

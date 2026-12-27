@@ -95,11 +95,13 @@ function passage(file, from, to) {
 let keyTaken = false;
 // (Whether the page lets the handles be edited and shows them: main-tools.ts canEdit and isVisible.)
 let editable = true, visible = true;
+// (The page made last: the handles of the pages before it are out of sight, and so hear no key.)
+let live = null;
 /** A page with one Cage selected, its grid come, and its points out. `history`: Undo over the scene, as main.ts's. */
-async function cagePage(form = 'box') {
+async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve().then(() => builder.edit(record, wanted))) {
   clearCageGrids();
-  const scene = { objects: [newCageMesh(typeof form === 'string' ? cageForm(form) : form, material, 'white')] }, log = { starts: 0, changes: 0, ends: 0, moved: 0, chosen: 0 };
-  const cage = () => scene.objects[0];
+  const scene = { objects: [newCageMesh(typeof form === 'string' ? cageForm(form) : form, material, 'white')] }, log = { starts: 0, changes: 0, ends: 0, moved: 0, chosen: 0, said: [], asked: [], steps: 0, shown: undefined };
+  const cage = () => scene.objects[0], mine = live = {};
   setCageGridMaker({ build: (model, pixel) => builder.build(model, pixel) }, () => cageShown(cage()));
   assert.deepEqual(await cagesSettled(scene.objects), []);
   const viewport = new Element('div'), canvas = new Element('canvas'); viewport.append(canvas);
@@ -110,8 +112,11 @@ async function cagePage(form = 'box') {
     onStart: () => { log.starts++; editor.beginTransform(); history.begin(); },
     onChange: () => { log.changes++; cageShown(cage()); },
     onEnd: () => { log.ends++; editor.endTransform(); history.commit(); },
-    setNavigation() {}, canEdit: () => editable, isVisible: () => visible, onSelectionChange: () => log.chosen++, onMoved: () => log.moved++,
-    isKeyFree: () => !keyTaken });
+    setNavigation() {}, canEdit: () => editable, isVisible: () => visible && live === mine, onSelectionChange: () => log.chosen++, onMoved: () => log.moved++,
+    isKeyFree: () => !keyTaken,
+    // (The tools as main-tools.ts hands them over: the helper's edit of a copy, a step of the history, the footer, the row.)
+    tools: { edit: (record, wanted) => { log.asked.push(wanted); return edit(structuredClone(record), wanted); },
+      step: change => { log.steps++; history.begin(); change(); history.commit(); }, say: words => log.said.push(words), show: state => { log.shown = state; } } });
   editor.update();
   const dot = id => buttons(viewport).find(button => button.dataset.cagePoint === String(id));
   const shown = () => buttons(viewport).filter(button => !button.hidden).map(button => Number(button.dataset.cagePoint));
@@ -649,4 +654,159 @@ test('dragged against a slow helper, a Cage asks for its newest pose one at a ti
   fire('pointerup', { pointerId: 1, clientX: from.clientX + 40, clientY: from.clientY });
   assert.deepEqual(await cagesSettled([cage()]), []);
   assert.ok(moving.asked <= 10 && moving.shown >= 2, `${moving.asked} of 20 poses asked for while the point moved, ${moving.shown} shown`);
+});
+
+// The Cage's tools (src/cage-tools.ts; the tools themselves in scripts/cage-tools.test.mjs): their keys, their steps
+// and what is chosen after. Wrong versions each seen failing here: the keys heard while points are picked; a key
+// heard though a command has it, in a field, or while the page is busy; a tool's key swallowed where the part has no
+// such tool; a second tool begun while one is at work; the cage that comes back put in place though the Cage changed
+// meanwhile; the step left out (no Undo), or two steps for one tool; the old faces left chosen; a crease that also
+// kept the guide; Shift+E that only ever creased, never smoothed again.
+const toolKey = (key, extra = {}) => fire('keydown', { key: key.at(-1), shiftKey: key.startsWith('Shift+'), ctrlKey: false, metaKey: false, altKey: false, repeat: false, ...extra });
+const taken = calls => calls.prevented > 0 && calls.stopped > 0;
+
+test('Shift+E extrudes the chosen faces and I insets them, each one Undo step with its new faces chosen; the keys are left alone where they are not the tools\'', async () => {
+  const { cage, editor, log, history } = await cagePage();
+  const record = cage().userData.cage, before = JSON.stringify(record), upper = record.verts.flatMap((point, id) => point[1] > 0 ? [id] : []);
+  const top = cageOuterFaces(record).findIndex(ids => ids.every(id => upper.includes(id)));
+  // Points picked: the keys are no tool's.
+  editor.selectPoints([upper[0]]);
+  assert.equal(editor.toolsState, null);
+  for (const key of ['Shift+E', 'I', 'L']) assert.equal(taken(toolKey(key)), false, `${key} while points are picked`);
+  // Faces picked, one chosen.
+  fire('keydown', { key: '3' }); editor.select([top]);
+  assert.deepEqual(editor.toolsState, { part: 'face', chosen: 1, tools: [{ tool: 'extrude' }, { tool: 'inset' }], working: false });
+  // Left alone, for whoever they belong to: a key that is no tool of faces; E without Shift (Scale); with Ctrl, Alt or Meta; a key
+  // held down; typed in a field; under a box that holds the page; where a command has the key; while the page is busy or the
+  // handles are out of sight.
+  const refused = [toolKey('L'), toolKey('E'), toolKey('Shift+L')];
+  for (const held of ['ctrlKey', 'metaKey', 'altKey']) refused.push(toolKey('Shift+E', { [held]: true }), toolKey('I', { [held]: true }));
+  refused.push(toolKey('I', { repeat: true }), toolKey('I', { target: { closest: selector => selector.includes('input') ? {} : null } }));
+  holding = { open: true }; refused.push(toolKey('I')); holding = null;
+  keyTaken = true; refused.push(toolKey('I'), toolKey('Shift+E')); keyTaken = false;
+  editable = false; refused.push(toolKey('I')); editable = true;
+  visible = false; refused.push(toolKey('I')); visible = true;
+  assert.deepEqual(refused.map(calls => calls.prevented + calls.stopped), refused.map(() => 0));
+  assert.deepEqual([log.asked.length, log.said.length, log.steps], [0, 0, 0]);
+  // Shift+E: asked of the helper, by the face's points. While it is at work nothing else is begun.
+  assert.equal(taken(toolKey('Shift+E')), true);
+  assert.deepEqual([log.asked, log.said], [[{ kind: 'extrude', faces: [cageOuterFaces(record)[top]] }], ['Extrude · Working']]);
+  assert.deepEqual([editor.toolsState.working, editor.toolsState.tools.map(tool => tool.refusal)], [true, ['A tool is at work', 'A tool is at work']]);
+  assert.equal(log.shown.working, true, 'the row is told');
+  assert.equal(taken(toolKey('I')), true, 'the key is the tools\' still');
+  editor.useTool('extrude'); editor.setCrease(1);
+  assert.equal(log.asked.length, 1);
+  assert.equal(cage().userData.cage, record, 'nothing is changed until the cage comes back');
+  await settle(); await settle();
+  // The cage that came back, in one step; its new face chosen, ready to move.
+  const extruded = cage().userData.cage;
+  assert.deepEqual([extruded.cells.length, extruded.verts.length, log.steps, log.shown.working], [2, 12, 1, false]);
+  assert.deepEqual([editor.part, editor.selection.items.length, editor.summary], ['face', 1, '1 face selected']);
+  assert.ok(cageOuterFaces(extruded)[editor.selection.items[0]].every(id => id >= 8), 'the cap, of the new points');
+  assert.equal(log.said.at(-1), 'Extrude · 1 new face chosen · W moves it · Ctrl+Z undoes');
+  // I: the new face inset, its face within chosen.
+  assert.equal(taken(toolKey('I')), true);
+  assert.deepEqual(log.asked[1], { kind: 'inset', faces: [cageOuterFaces(extruded)[editor.selection.items[0]]], amount: .25 });
+  await settle(); await settle();
+  const inset = cage().userData.cage;
+  assert.ok(inset.cells.length > 2 && inset.verts.length > 12);
+  assert.deepEqual([log.steps, editor.selection.items.length, log.said.at(-1)], [2, 1, 'Inset · 1 new face chosen · W moves it · Ctrl+Z undoes']);
+  assert.ok(cageOuterFaces(inset)[editor.selection.items[0]].every(id => id >= 12), 'the face within');
+  // Undo, twice: the extruded cage, then the box as it was. No third step.
+  history.undo();
+  assert.equal(JSON.stringify(cage().userData.cage), JSON.stringify(extruded));
+  history.undo();
+  assert.equal(JSON.stringify(cage().userData.cage), before);
+  assert.equal(history.canUndo, false);
+  // With none chosen the key is the tool's, and the footer says what it lacks.
+  editor.clearSelection();
+  assert.equal(taken(toolKey('I')), true);
+  assert.deepEqual([log.said.at(-1), log.asked.length], ['Inset: choose one or more faces first', 2]);
+});
+
+test('a cage that comes back after the Cage has changed is not put in place, and a refusal is said: a folded cell plainly, the rest in the lab\'s words', async () => {
+  let answer;
+  const { cage, editor, log, history } = await cagePage('box', () => new Promise((resolve, reject) => { answer = { resolve, reject }; }));
+  const record = cage().userData.cage;
+  editor.setPart('face'); editor.select([0]);
+  const made = builder.edit(record, { kind: 'extrude', faces: [cageOuterFaces(record)[0]] });
+  // The Cage's record changed while the helper worked (an Undo, a Junction blend typed): nothing is done.
+  editor.useTool('extrude');
+  const changed = { ...record, blend: .5 }; cage().userData.cage = changed;
+  answer.resolve(made); await settle();
+  assert.equal(cage().userData.cage, changed);
+  assert.deepEqual([log.steps, history.canUndo, log.said.at(-1), editor.toolsState.working], [0, false, 'Extrude · The Cage changed meanwhile, so nothing was done · Try again', false]);
+  // The page busy when it comes (a command at work): nothing is done either.
+  editor.useTool('extrude'); editable = false;
+  answer.resolve(made); await settle(); editable = true;
+  assert.deepEqual([cage().userData.cage, log.steps], [changed, 0]);
+  assert.match(log.said.at(-1), /changed meanwhile/);
+  // Refused by the helper: said, the Cage as it was, and the tools free again.
+  editor.useTool('inset');
+  answer.reject(new Error('This cell would collapse.')); await settle();
+  assert.equal(log.said.at(-1), 'Inset · The cage is folded or squeezed flat here, and the tool cannot follow it · Pull its points apart a little, or choose elsewhere');
+  editor.useTool('extrude');
+  answer.reject(new Error('A cage can have at most 64 cells.')); await settle();
+  assert.equal(log.said.at(-1), 'Extrude · A cage can have at most 64 cells.');
+  assert.deepEqual([cage().userData.cage, log.steps, editor.toolsState.working, log.asked.length], [changed, 0, false, 4]);
+  // And when it does come to the Cage as asked: in place.
+  editor.useTool('extrude');
+  answer.resolve(builder.edit(changed, { kind: 'extrude', faces: [cageOuterFaces(changed)[0]] })); await settle();
+  assert.deepEqual([cage().userData.cage.cells.length, cage().userData.cage.blend, log.steps], [2, .5, 1]);
+});
+
+test('Shift+E creases the chosen edges, and smooths them again where all are creased; the box sets a crease between; L cuts a loop across one edge and chooses the ring', async () => {
+  const { scene, cage, editor, log, history, viewport } = await cagePage();
+  const record = cage().userData.cage, upper = record.verts.flatMap((point, id) => point[1] > 0 ? [id] : []);
+  const edges = cageOuterEdges(record), topEdges = edges.flatMap((edge, e) => edge.every(id => upper.includes(id)) ? [e] : []);
+  const key = e => [...edges[e]].sort((a, b) => a - b).join('/'), [a, b] = topEdges;
+  fire('keydown', { key: '2' });
+  assert.deepEqual(editor.toolsState.tools, [{ tool: 'crease', refusal: 'Crease: choose one or more edges first' }, { tool: 'loop', refusal: 'Loop cut cuts across one edge · Choose one edge' }]);
+  editor.select([a, b]);
+  assert.deepEqual(editor.toolsState, { part: 'edge', chosen: 2, crease: 0, tools: [{ tool: 'crease' }, { tool: 'loop', refusal: 'Loop cut cuts across one edge · Choose one edge' }], working: false });
+  // Shift+E: both creased, in one step, with nothing asked of the helper; the record is a new one, its guide dropped.
+  cage().userData.cage = { ...record, frozen: { verts: record.verts } };
+  const guided = cage().userData.cage;
+  assert.equal(taken(toolKey('Shift+E')), true);
+  const creased = cage().userData.cage;
+  assert.deepEqual([creased.creases[key(a)], creased.creases[key(b)], Object.keys(creased.creases).length, 'frozen' in creased, 'frozen' in guided], [1, 1, Object.keys(record.creases).length + 2, false, true]);
+  assert.deepEqual([log.steps, log.asked.length, log.said.at(-1), editor.toolsState.crease], [1, 0, 'Crease · 2 edges at 1', 1]);
+  assert.deepEqual(editor.selection.items, [a, b], 'the edges stay chosen');
+  // The creased edges are marked where they are drawn: two of the four that face the view.
+  cageShown(cage()); await cagesSettled(scene.objects); editor.update();
+  const curves = drawn(viewport, 'POLYLINE');
+  assert.deepEqual([curves.length, curves.filter(curve => curve.attributes['data-creased'] === 'true').length, curves.filter(curve => curve.attributes['data-creased'] === 'true' && curve.attributes['data-chosen'] === 'true').length], [4, 2, 2]);
+  // One let go: the box is asked for a half on the other alone; then the two differ, and Shift+E creases both fully.
+  editor.select([a]); editor.setCrease(.5);
+  assert.deepEqual([cage().userData.cage.creases[key(a)], cage().userData.cage.creases[key(b)], log.steps, log.said.at(-1)], [.5, 1, 2, 'Crease · 1 edge at 0.5']);
+  editor.setCrease(.5);
+  assert.equal(log.steps, 2, 'the crease it has is no step');
+  editor.select([a, b]);
+  assert.equal('crease' in editor.toolsState, false, 'they differ');
+  toolKey('Shift+E');
+  assert.deepEqual([cage().userData.cage.creases[key(a)], cage().userData.cage.creases[key(b)], log.steps], [1, 1, 3]);
+  // All creased: Shift+E smooths them again, written as no crease at all.
+  toolKey('Shift+E');
+  assert.deepEqual([key(a) in cage().userData.cage.creases, key(b) in cage().userData.cage.creases, log.steps, log.said.at(-1)], [false, false, 4, 'Crease · 2 edges at 0, smooth again']);
+  // Each a step: four Undos bring the guided cage back.
+  for (let i = 0; i < 4; i++) history.undo();
+  assert.deepEqual([JSON.stringify(cage().userData.cage), history.canUndo], [JSON.stringify(guided), false]);
+  // L with two chosen says why not; with one, the ring comes back chosen, in one step. (On the box itself: the guide
+  // above was a stand-in, which the lab would not read.)
+  cage().userData.cage = structuredClone(record);
+  editor.setPart('edge'); editor.select([a, b]);
+  assert.equal(taken(toolKey('L')), true);
+  assert.deepEqual([log.said.at(-1), log.asked.length], ['Loop cut cuts across one edge · Choose one edge', 0]);
+  assert.equal(taken(toolKey('I')), false, 'Inset is no tool of edges');
+  editor.select([a]);
+  const stepsBefore = log.steps;
+  assert.equal(taken(toolKey('L')), true);
+  assert.deepEqual(log.asked, [{ kind: 'loop', edge: edges[a], at: .5 }]);
+  await settle(); await settle();
+  const cut = cage().userData.cage, ring = editor.selection.items;
+  assert.deepEqual([cut.cells.length, cut.verts.length, log.steps - stepsBefore, editor.part], [2, 12, 1, 'edge']);
+  assert.equal(ring.length, 4);
+  for (const e of ring) assert.ok(cageOuterEdges(cut)[e].every(id => id >= 8), 'between the new points');
+  assert.equal(log.said.at(-1), 'Loop cut · 4 new edges chosen · W moves them · Ctrl+Z undoes');
+  assert.deepEqual(editor.toolsState.tools[1], { tool: 'loop', refusal: 'Loop cut cuts across one edge · Choose one edge' }, 'with the ring chosen, Loop cut waits for one edge');
 });

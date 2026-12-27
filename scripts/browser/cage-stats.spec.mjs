@@ -114,3 +114,63 @@ test('2 and 3 pick a Cage\'s edges and faces: handles show, a chosen face is fil
   await expect(page.locator('.cage-handles')).toHaveAttribute('data-part', 'point');
   expect(await handles('point').count()).toBeGreaterThan(0);
 });
+
+// The Cage's tools (src/cage-tools.ts; scripts/cage-tools.test.mjs and cage-handles.test.mjs hold their rules): through
+// the page's own keys and buttons, with the real cage helper.
+test('a Cage\'s tools: Extrude and Inset on a chosen face, Loop cut and Crease on an edge, each choosing what it made, and Undo takes each back', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto('./'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
+  if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  await clickControl(page, '[data-add-cage="box"]');
+  await expect(page.locator('#object-list button[data-object-id]').filter({ hasText: 'Rounded box' })).toHaveCount(1);
+  await idle(page);
+  const handles = kind => page.locator(`.cage-handles button[data-cage-${kind}]:not([hidden])`), said = page.locator('#cage-selection');
+  const row = page.locator('#cage-tools'), status = page.locator('#status');
+  // (The faces or edges that face the view, each with its handle: more after a tool, and as before once it is undone.)
+  const facing = (kind, message) => expect.poll(() => handles(kind).count(), { timeout: 120_000, message });
+  await expect.poll(() => handles('point').count(), { timeout: 120_000, message: 'its points, once its form has come' }).toBeGreaterThan(0);
+  await expect(row, 'no tools while points are picked').toBeHidden();
+  // Faces: Extrude and Inset, off until one is chosen.
+  await key(page, '3');
+  await expect(row).toBeVisible();
+  await expect(page.locator('#cage-tool-extrude')).toBeDisabled();
+  await expect(page.locator('#cage-tool-loop')).toBeHidden();
+  const faces = await handles('face').count();
+  expect(faces).toBeGreaterThan(0);
+  await handles('face').first().click(); await idle(page);
+  await expect(page.locator('#cage-tool-extrude')).toBeEnabled();
+  await expect(page.locator('#sdf-combine'), 'Combine stays out of the way of the chosen face').toBeHidden();
+  await key(page, 'Shift+E');
+  await expect(status).toHaveText('Extrude · 1 new face chosen · W moves it · Ctrl+Z undoes', { timeout: 60_000 });
+  await idle(page);
+  await expect(said).toHaveText('1 face selected');
+  await expect(page.locator('#sdf-combine'), 'also once the new form has come').toBeHidden();
+  await clickControl(page, '#cage-tool-inset');
+  await expect(status).toHaveText('Inset · 1 new face chosen · W moves it · Ctrl+Z undoes', { timeout: 60_000 });
+  await idle(page);
+  await facing('face', 'a cell on the face, and five faces where its cap was').toBeGreaterThan(faces);
+  await key(page, 'Control+z'); await key(page, 'Control+z');
+  await facing('face', 'the Inset and the Extrude undone').toBe(faces);
+  // Edges: Loop cut across one, then its ring creased by the key and by the box.
+  await key(page, '2');
+  await expect(page.locator('#cage-tool-extrude')).toBeHidden();
+  await expect(page.locator('#cage-tool-loop')).toBeDisabled();
+  const edges = await handles('edge').count();
+  await handles('edge').first().click(); await idle(page);
+  await expect(page.locator('#cage-crease')).toHaveValue('0');
+  await clickControl(page, '#cage-tool-loop');
+  await expect(status).toHaveText('Loop cut · 4 new edges chosen · W moves them · Ctrl+Z undoes', { timeout: 60_000 });
+  await idle(page);
+  await expect(said).toHaveText('4 edges selected');
+  await key(page, 'Shift+E');
+  await expect(status).toHaveText('Crease · 4 edges at 1');
+  await expect(page.locator('#cage-crease')).toHaveValue('1');
+  await expect.poll(() => page.locator('.cage-wires [data-creased="true"]').count(), { timeout: 120_000, message: 'the creased edges marked' }).toBeGreaterThan(0);
+  await page.locator('#cage-crease').fill('0.5'); await page.locator('#cage-crease').press('Enter'); await idle(page);
+  await expect(status).toHaveText('Crease · 4 edges at 0.5');
+  await facing('edge', 'the ring\'s edges, and each edge it crossed now two').toBeGreaterThan(edges);
+  for (let i = 0; i < 3; i++) await key(page, 'Control+z');
+  await facing('edge', 'both creases and the Loop cut undone').toBe(edges);
+  await expect(page.locator('.cage-wires [data-creased="true"]')).toHaveCount(0);
+});

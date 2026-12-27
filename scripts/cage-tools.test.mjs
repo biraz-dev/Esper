@@ -1,0 +1,355 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { load } from './load-typescript.mjs';
+
+// The Cage's tools (src/cage-tools.ts, docs/cage-in-esper.md "The tools"): Crease on its edges, and Extrude, Inset
+// and Loop cut, which the cage helper makes with the lab's own functions (cage-build.ts editedCage). Here: what each
+// tool is asked of and asks; the cages the helper gives back on the four starting forms, each of which makes a form,
+// saves and opens again; what it refuses, in the lab's words; the helper's queue (cage-requests.ts); and the
+// Inspector's row (cage-tools-view.ts). The keys and the Undo steps are in scripts/cage-handles.test.mjs.
+//
+// Wrong versions each seen failing here (27 December): a crease that keeps the guide, is not held to 0..1, writes a 0,
+// or changes the record handed over; Loop cut taken with several edges; an Inset of another share; a key that finds a
+// tool of another part; the helper changing the cage handed to it, taking a face between two cells, refusing at 64
+// cells where 64 is allowed, or with no limit on points; a Loop cut giving back every edge its ring touches; an edit
+// queued behind the settles; the page's own record handed to the maker; a 0 typed in the box read as nothing; a box
+// being typed in overwritten; Loop cut shown among a face's tools.
+
+const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
+const { cageLab } = await import('../src/generated/cage-scripts.js');
+const { createCageBuilder, cageAnswer, editedCage } = await load('cage-build');
+const { CAGE_TOOLS, CAGE_INSET, CAGE_MOST, cageToolsOf, cageToolFor, cageToolRefusal, cageRefusalWords, cageCreaseOf, cageCreased, cageEditOf, cageChosenAfter } = await load('cage-tools');
+const { cageOuterEdges, cageOuterFaces, cagePartKey } = await load('cage-parts');
+const { cageForm, CAGE_FORMS } = await load('cage-forms');
+const { newCageMesh } = await load('cage-record');
+const { createCageRequests } = await load('cage-requests');
+const { setCageGridMaker, clearCageGrids, cageEdited } = await load('cage-volumes');
+const { encodeProject, decodeProject } = await load('project');
+const { captureSceneObjects } = await load('scene-state');
+const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
+const refusal = run => { try { run(); return null; } catch (error) { return error.message; } };
+const text = value => JSON.stringify(value);
+const FORMS = CAGE_FORMS.map(form => form.name);
+
+test('each tool has its part and the lab\'s key: Shift+E creases edges and extrudes faces, L cuts a loop, I insets; points have none', () => {
+  assert.deepEqual(FORMS, ['curl', 'box', 'handle', 'horns']);
+  assert.deepEqual([cageToolsOf('point'), cageToolsOf('edge'), cageToolsOf('face')], [[], ['crease', 'loop'], ['extrude', 'inset']]);
+  const keys = ['Shift+E', 'E', 'L', 'Shift+L', 'I', 'Shift+I', null];
+  assert.deepEqual(keys.map(key => cageToolFor('edge', key) ?? '-'), ['crease', '-', 'loop', '-', '-', '-', '-']);
+  assert.deepEqual(keys.map(key => cageToolFor('face', key) ?? '-'), ['extrude', '-', '-', '-', 'inset', '-', '-']);
+  assert.deepEqual(keys.map(key => cageToolFor('point', key) ?? '-'), keys.map(() => '-'));
+  assert.deepEqual(Object.values(CAGE_TOOLS).map(tool => tool.name), ['Crease', 'Loop cut', 'Extrude', 'Inset']);
+});
+
+test('a tool says what it lacks: its part, something chosen, and for Loop cut one edge alone', () => {
+  assert.equal(cageToolRefusal('extrude', 'face', 1), undefined);
+  assert.equal(cageToolRefusal('inset', 'face', 3), undefined);
+  assert.equal(cageToolRefusal('crease', 'edge', 5), undefined);
+  assert.equal(cageToolRefusal('loop', 'edge', 1), undefined);
+  assert.equal(cageToolRefusal('loop', 'edge', 2), 'Loop cut cuts across one edge · Choose one edge');
+  assert.equal(cageToolRefusal('loop', 'edge', 0), 'Loop cut cuts across one edge · Choose one edge');
+  assert.equal(cageToolRefusal('extrude', 'face', 0), 'Extrude: choose one or more faces first');
+  assert.equal(cageToolRefusal('crease', 'edge', 0), 'Crease: choose one or more edges first');
+  assert.equal(cageToolRefusal('inset', 'edge', 2), 'Inset works on a Cage\'s faces · Press 3 and choose one or more');
+  assert.equal(cageToolRefusal('loop', 'point', 1), 'Loop cut works on a Cage\'s edges · Press 2 and choose one');
+});
+
+test('a folded cell is said plainly, whatever the lab called it; its other refusals in its own words', () => {
+  const plain = 'The cage is folded or squeezed flat here, and the tool cannot follow it · Pull its points apart a little, or choose elsewhere';
+  for (const said of ['This cell would fold over.', 'This move would invert a cage corner.', 'This cell would flatten.', 'This cell would collapse.',
+    'This move would fold the interior of a cage cell.', 'The new layer would fold. Try a smaller or flatter face region.']) assert.equal(cageRefusalWords(said), plain, said);
+  for (const said of ['A cage can have at most 64 cells.', 'Choose faces of the cage\'s outside to extrude.', '']) assert.equal(cageRefusalWords(said), said);
+  // (The lab's own list of a cell's faults, which the first four above are: none of them added to or renamed.)
+  const source = readFileSync(new URL('../cage/cage.js', import.meta.url), 'utf8');
+  for (const said of ['This cell would fold over.', 'This move would invert a cage corner.', 'This cell would flatten.', 'This cell would collapse.',
+    'The new layer would fold. Try a smaller or flatter face region.']) assert.ok(source.includes(said) || readFileSync(new URL('../cage/volume.rs', import.meta.url), 'utf8').includes(said), `the lab still says: ${said}`);
+});
+
+test('Crease: the chosen edges take a weight from 0 to 1 in a new record, 0 written as none, a frozen guide dropped; nothing changed, the record itself', () => {
+  const record = { ...cageForm('box'), frozen: { verts: [[0, 0, 0]] }, detail: { kept: true } }, edges = cageOuterEdges(record);
+  const before = text(record), key = e => cagePartKey(edges[e]);
+  assert.equal(cageCreaseOf(record, [0, 1]), 0);
+  assert.equal(cageCreaseOf(record, []), undefined, 'none chosen');
+  const creased = cageCreased(record, [0, 3], 1);
+  assert.notEqual(creased, record);
+  assert.equal(text(record), before, 'the record handed over is not changed');
+  assert.deepEqual(creased.creases, { ...record.creases, [key(0)]: 1, [key(3)]: 1 });
+  assert.deepEqual(['frozen' in creased, creased.detail, creased.verts === record.verts], [false, { kept: true }, true], 'the guide dropped, the rest as it was');
+  assert.deepEqual([cageCreaseOf(creased, [0, 3]), cageCreaseOf(creased, [0, 1]), cageCreaseOf(creased, [1])], [1, undefined, 0]);
+  // Between, and past the ends.
+  assert.equal(cageCreased(creased, [0], .5).creases[key(0)], .5);
+  assert.equal(cageCreased(record, [0], 7).creases[key(0)], 1);
+  assert.equal(cageCreased(record, [0], -3), record, 'below 0 is 0, which it has');
+  // 0 takes the crease away, written as none.
+  const smooth = cageCreased(creased, [0], 0);
+  assert.deepEqual([key(0) in smooth.creases, smooth.creases[key(3)]], [false, 1]);
+  // Nothing changed: the record itself, its guide kept.
+  assert.equal(cageCreased(creased, [0, 3], 1), creased);
+  assert.equal(cageCreased(record, [], 1), record);
+  assert.equal(cageCreased(record, [99], 1), record, 'an edge it has not');
+  assert.equal(cageCreased(record, [0], NaN), record);
+});
+
+test('what a tool asks of the helper: its faces or its edge by their points, an Inset a quarter of the face, a Loop cut half way', () => {
+  const record = cageForm('box'), faces = cageOuterFaces(record), edges = cageOuterEdges(record);
+  assert.deepEqual(cageEditOf(record, 'extrude', [2, 4]), { kind: 'extrude', faces: [faces[2], faces[4]] });
+  assert.deepEqual(cageEditOf(record, 'inset', [1]), { kind: 'inset', faces: [faces[1]], amount: .25 });
+  assert.deepEqual(cageEditOf(record, 'loop', [5]), { kind: 'loop', edge: edges[5], at: .5 });
+  assert.equal(CAGE_INSET, .25);
+  assert.notEqual(cageEditOf(record, 'extrude', [2]).faces[0], faces[2], 'a copy, not the numbering\'s own list');
+});
+
+test('Extrude grows a cell out of each chosen face on every starting form, and gives back the new faces; the cage handed over is not touched', () => {
+  let judged = 0;
+  for (const form of FORMS) {
+    const record = cageForm(form), before = text(record), faces = cageOuterFaces(record);
+    for (const chosen of [[0], [faces.length - 1], [0, faces.length - 1]]) {
+      let edited;
+      try { edited = builder.edit(record, cageEditOf(record, 'extrude', chosen)); } catch (error) { assert.fail(`${form} ${chosen}: ${error.message}`); }
+      const { model } = edited;
+      assert.equal(text(record), before, `${form}: the cage handed over`);
+      // (A cell for each; four new points for one face, and for two as few as six, where they share an edge and rise as one.)
+      const added = model.verts.length - record.verts.length;
+      assert.equal(model.cells.length, record.cells.length + chosen.length, `${form} ${chosen}`);
+      assert.ok(chosen.length === 1 ? added === 4 : added >= 6 && added <= 8, `${form} ${chosen}: ${added} new points`);
+      assert.deepEqual(['detail' in model, 'frozen' in model], [false, false], 'a plain cage after it');
+      // The new faces: as many as were chosen, each of four new points, each of the new cage's outside; the old points where they were.
+      assert.equal(edited.part, 'face');
+      const after = cageChosenAfter(model, edited), outer = cageOuterFaces(model);
+      assert.equal(after.length, chosen.length, `${form} ${chosen}: every new face is of the outside`);
+      for (const face of after) assert.ok(outer[face].every(id => id >= record.verts.length), `${form}: a cap of new points`);
+      assert.equal(text(model.verts.slice(0, record.verts.length)), text(record.verts));
+      // The faces chosen are no longer of the outside: a cell stands on each.
+      const keys = new Set(outer.map(cagePartKey));
+      for (const face of chosen) assert.equal(keys.has(cagePartKey(faces[face])), false, `${form}: face ${face} is covered`);
+      // And it makes a form, with places for its parts.
+      const built = builder.build(model);
+      assert.ok(built.grid.length > 1000 && built.parts.faces.length > 0, `${form}: a form`);
+      judged++;
+    }
+  }
+  assert.equal(judged, 12);
+});
+
+test('Inset puts a border inside each chosen face and Loop cut a ring across the chosen edge; the form is held as it was by the pose kept', () => {
+  let judged = 0;
+  for (const form of FORMS) {
+    const record = cageForm(form), before = text(record);
+    // Inset: five cells where one face was; the faces within given back.
+    const faces = cageOuterFaces(record), inset = builder.edit(record, cageEditOf(record, 'inset', [0, faces.length - 1]));
+    assert.equal(text(record), before, form);
+    assert.equal(inset.part, 'face');
+    assert.ok(inset.model.cells.length > record.cells.length && inset.model.verts.length > record.verts.length, `${form}: cells and points added`);
+    const within = cageChosenAfter(inset.model, inset);
+    assert.equal(within.length, 2, `${form}: one face within each`);
+    for (const face of within) assert.ok(cageOuterFaces(inset.model)[face].every(id => id >= record.verts.length), `${form}: of new points`);
+    assert.deepEqual([typeof inset.model.detail, typeof inset.model.frozen], ['object', 'object'], `${form}: the pose before is kept, to hold the form`);
+    // Loop cut: a ring of new edges, each between two new points; one more cell at least.
+    const edges = cageOuterEdges(record), loop = builder.edit(record, cageEditOf(record, 'loop', [0]));
+    assert.equal(text(record), before, form);
+    assert.equal(loop.part, 'edge');
+    assert.ok(loop.model.cells.length > record.cells.length, `${form}: cells added`);
+    const ring = cageChosenAfter(loop.model, loop), after = cageOuterEdges(loop.model);
+    assert.ok(ring.length >= 4, `${form}: a ring of ${ring.length}`);
+    for (const edge of ring) assert.ok(after[edge].every(id => id >= record.verts.length), `${form}: between new points`);
+    // The edge cut is two now: neither end pair is an edge any more.
+    assert.equal(after.some(edge => cagePartKey(edge) === cagePartKey(edges[0])), false, `${form}: the edge is cut`);
+    for (const { model } of [inset, loop]) {
+      assert.ok(model.cells.length <= CAGE_MOST.cells && model.verts.length <= CAGE_MOST.verts);
+      assert.ok(builder.build(model).grid.length > 1000, `${form}: a form`);
+      // A crease after it drops the pose kept, as the lab's does.
+      assert.equal('frozen' in cageCreased(model, [0], 1), false);
+    }
+    judged++;
+  }
+  assert.equal(judged, 4);
+});
+
+test('every face and edge of every starting form takes its tools: none is refused on a cage as it was made', () => {
+  const taken = {};
+  for (const form of FORMS) {
+    const record = cageForm(form), faces = cageOuterFaces(record), edges = cageOuterEdges(record), refused = [];
+    const tries = (tool, count) => { for (let i = 0; i < count; i++) { try { builder.edit(record, cageEditOf(record, tool, [i])); } catch (error) { refused.push(`${tool} ${i}: ${error.message}`); } } };
+    tries('extrude', faces.length); tries('inset', faces.length); tries('loop', edges.length);
+    assert.deepEqual(refused, [], form);
+    taken[form] = [faces.length, edges.length];
+  }
+  assert.deepEqual(taken, { curl: [38, 76], box: [6, 12], handle: [54, 108], horns: [50, 100] });
+});
+
+test('an edited cage is written into a project and read again as it was, checked in Rust as every Cage is', () => {
+  const material = new THREE.MeshMatcapMaterial(), record = cageForm('handle');
+  const models = [builder.edit(record, cageEditOf(record, 'extrude', [0])).model, builder.edit(record, cageEditOf(record, 'inset', [0])).model,
+    builder.edit(record, cageEditOf(record, 'loop', [0])).model];
+  // (And one creased after its Loop cut.)
+  models.push(cageCreased(models[2], [0, 1], .5));
+  const meshes = models.map(model => newCageMesh(model, material, 'white')), objects = captureSceneObjects(meshes);
+  const saved = encodeProject({ objects, selected: [objects[0].id], points: null, curvePoints: null, polygonPoints: null, editingPivot: null,
+    defaults: { activeShading: 'white', defaultWireframe: false, spawnScale: 1 } });
+  const rows = decodeProject(saved).scene.objects;
+  assert.equal(rows.length, 4);
+  // (Compared by their text's length and first difference: the records run to hundreds of kilobytes.)
+  for (const [i, model] of models.entries()) {
+    const a = text(rows[i].cage), b = text(model);
+    let at = a === b ? -1 : 0;
+    while (at >= 0 && at < a.length && a[at] === b[at]) at++;
+    assert.deepEqual([a.length, at], [b.length, -1], `cage ${i}`);
+  }
+});
+
+test('the helper refuses in the lab\'s words: a face that is not of the outside, a folded cell, and a cage past 64 cells or 512 points', () => {
+  // The Open handle's cells share faces, which are inside it.
+  const record = cageForm('handle'), outer = new Set(cageOuterFaces(record).map(cagePartKey));
+  const slots = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
+  const inner = record.cells.flatMap(cell => slots.map(slot => slot.map(i => cell[i]))).find(ids => !outer.has(cagePartKey(ids)));
+  assert.ok(inner, 'the handle has a face between two cells');
+  assert.equal(refusal(() => builder.edit(record, { kind: 'extrude', faces: [inner] })), 'Choose faces of the cage\'s outside to extrude.');
+  assert.equal(refusal(() => builder.edit(record, { kind: 'inset', faces: [inner], amount: .25 })), 'Choose faces of the cage\'s outside to inset.');
+  assert.equal(refusal(() => builder.edit(record, { kind: 'extrude', faces: [[0, 1, 2, 999]] })), 'Choose faces of the cage\'s outside to extrude.');
+  // A cell squeezed flat: the lab's word for it, which the footer says plainly (cageRefusalWords).
+  const flat = structuredClone(cageForm('box'));
+  for (const point of flat.verts) point[1] = 0;
+  const said = refusal(() => builder.edit(flat, cageEditOf(flat, 'extrude', [0])));
+  assert.notEqual(cageRefusalWords(said), said, `"${said}" is one of the lab's words for a folded cell`);
+  // Loop cuts until the cage is full: the last is refused, and the cage before it is as it was.
+  let cage = cageForm('box'), stopped = null, cuts = 0;
+  while (!stopped && cuts < 40) {
+    // (Along the box's length each time: the newest ring's first edge, else the box's first.)
+    try { cage = builder.edit(cage, cageEditOf(cage, 'loop', [cuts % cageOuterEdges(cage).length])).model; cuts++; } catch (error) { stopped = error.message; }
+  }
+  assert.ok(stopped, `stopped after ${cuts} cuts`);
+  assert.equal(stopped, 'This loop exceeds the 64-cell limit.');
+  assert.ok(cage.cells.length <= CAGE_MOST.cells && cage.verts.length <= CAGE_MOST.verts, `${cage.cells.length} cells, ${cage.verts.length} points`);
+});
+
+test('a cage that a tool would take past 64 cells or 512 points is refused, whatever the lab let through', () => {
+  // (The lab's functions refuse most themselves; this is Esper's own limit, the record's, tried on stand-ins for them.)
+  const lab = cageLab().Cage, model = cageForm('box'), face = cageOuterFaces(model)[0];
+  const scripts = grow => ({ Cage: { ...lab, extrudeRegion(m, faces) { const caps = lab.extrudeRegion(m, faces); grow(m); return caps; } } });
+  const words = 'This would take the cage past 64 cells or 512 points, the most a cage holds.';
+  const ask = grow => refusal(() => editedCage(scripts(grow), model, { kind: 'extrude', faces: [face] }));
+  assert.equal(ask(() => {}), null);
+  // The box extruded has 2 cells: with 62 more 64, the most. One more than that is refused.
+  const far = n => Array.from({ length: n }, (_, i) => Array.from({ length: 8 }, (_, k) => 1000 + 8 * i + k));
+  assert.equal(ask(m => { m.cells.push(...far(62)); }), null, '64 cells in all');
+  assert.equal(ask(m => { m.cells.push(...far(63)); }), words, '65 cells');
+  // Points likewise: its 8 and 4 new, with 500 more 512; with 501, 513.
+  assert.equal(ask(m => { for (let i = 0; i < 500; i++) m.verts.push([i, 50, 0]); }), null, '512 points in all');
+  assert.equal(ask(m => { for (let i = 0; i < 501; i++) m.verts.push([i, 50, 0]); }), words, '513 points');
+  assert.equal(model.cells.length, 1, 'the cage handed over is not touched');
+});
+
+test('the helper answers an edit as it answers a grid: the cage and its new parts, or the refusal as the cage\'s own fault', async () => {
+  const record = cageForm('box'), edit = cageEditOf(record, 'extrude', [0]);
+  const answer = await cageAnswer(builder, { id: 7, type: 'edit', model: record, edit });
+  assert.deepEqual([answer.id, answer.type, answer.edited.part, answer.edited.model.cells.length], [7, 'edited', 'face', 2]);
+  const refused = await cageAnswer(builder, { id: 8, type: 'edit', model: record, edit: { kind: 'extrude', faces: [[0, 1, 2, 999]] } });
+  assert.deepEqual(refused, { id: 8, type: 'error', error: 'Choose faces of the cage\'s outside to extrude.' }, 'not the helper\'s trouble');
+  assert.deepEqual(await cageAnswer(undefined, { id: 9, type: 'edit', model: record, edit }), { id: 9, type: 'error', error: 'The cage helper was not started.', helper: true });
+});
+
+test('an edit waits its turn in the helper\'s queue, ahead of a settle not yet begun; a helper in trouble refuses it as its trouble, and one whose start throws likewise', async () => {
+  const helpers = [];
+  let failStart = false;
+  const start = () => {
+    if (failStart) throw new Error('no worker');
+    const helper = { sent: [], stopped: false, postMessage(message) { this.sent.push(message); }, terminate() { this.stopped = true; } };
+    helpers.push(helper); return helper;
+  };
+  const requests = createCageRequests(new Uint8Array(8), start, { simd: 'simd.wasm', plain: 'plain.wasm' });
+  const model = cageForm('box'), edit = cageEditOf(model, 'extrude', [0]);
+  const grid = { grid: new Uint8Array(64), triangles: new Float32Array(9), points: new Float32Array(0), normals: new Float32Array(0), voxel: 1, band: 13, bounds: [0, 0, 0, 1, 1, 1] };
+  // One under way, a settle waiting: the edit goes ahead of the settle.
+  const first = requests.build(model), second = requests.build(model), edited = requests.edit(model, edit);
+  assert.deepEqual(helpers[0].sent.map(message => message.type), ['init', 'build']);
+  helpers[0].onmessage({ data: { id: helpers[0].sent[1].id, type: 'built', built: grid } });
+  await first;
+  assert.deepEqual(helpers[0].sent.map(message => message.type), ['init', 'build', 'edit'], 'the edit before the settle that waited');
+  assert.deepEqual(helpers[0].sent[2].edit, edit);
+  const made = { model: { ...model, cells: [...model.cells, model.cells[0]] }, part: 'face', chosen: [[8, 9, 10, 11]] };
+  helpers[0].onmessage({ data: { id: helpers[0].sent[2].id, type: 'edited', edited: made } });
+  assert.deepEqual(await edited, made);
+  assert.deepEqual(helpers[0].sent.map(message => message.type), ['init', 'build', 'edit', 'build']);
+  helpers[0].onmessage({ data: { id: helpers[0].sent[3].id, type: 'built', built: grid } });
+  await second;
+  // Refused as the cage's own fault: the helper stays.
+  const refused = requests.edit(model, edit);
+  helpers[0].onmessage({ data: { id: helpers[0].sent[4].id, type: 'error', error: 'This cell would collapse.' } });
+  await assert.rejects(refused, error => error.name !== 'CageHelperTrouble' && error.message === 'This cell would collapse.');
+  assert.equal(helpers[0].stopped, false);
+  // The helper stops under an edit: its trouble, and it is put away.
+  const lost = requests.edit(model, edit);
+  helpers[0].onerror({ preventDefault() {}, message: '' });
+  await assert.rejects(lost, error => error.name === 'CageHelperTrouble' && error.message === 'The cage helper stopped.');
+  assert.equal(helpers[0].stopped, true);
+  // A helper that cannot be started: the edit is refused as its trouble, and the next asks another.
+  failStart = true;
+  await assert.rejects(requests.edit(model, edit), error => error.name === 'CageHelperTrouble');
+  failStart = false;
+  const again = requests.edit(model, edit);
+  assert.equal(helpers.length, 2, 'another helper for the next');
+  helpers[1].onmessage({ data: { id: helpers[1].sent[1].id, type: 'edited', edited: made } });
+  assert.deepEqual(await again, made);
+});
+
+test('the page asks its maker for an edit with a copy of the record, and says so where the maker has no tools', async () => {
+  clearCageGrids();
+  const record = cageForm('box'), edit = cageEditOf(record, 'inset', [0]), asked = [];
+  setCageGridMaker({ build: async () => { throw new Error('not asked'); }, edit: async (model, wanted) => { asked.push([model, wanted]); model.verts[0][0] = 99; return builder.edit(cageForm('box'), wanted); } }, () => {});
+  const edited = await cageEdited(record, edit);
+  assert.equal(edited.part, 'face');
+  assert.deepEqual([asked.length, asked[0][0] !== record, asked[0][1]], [1, true, edit]);
+  assert.equal(record.verts[0][0], cageForm('box').verts[0][0], 'the record on the page is not the one handed over');
+  setCageGridMaker({ build: async () => { throw new Error('not asked'); } }, () => {});
+  await assert.rejects(cageEdited(record, edit), /The Cage's tools are not here\./);
+  clearCageGrids();
+});
+
+// The Inspector's row (cage-tools-view.ts), on stand-ins for its elements.
+test('the Inspector\'s row shows the tools of the part picked: Crease and Loop cut for edges, Extrude and Inset for faces, each off with its reason', async () => {
+  const element = id => ({ id, hidden: false, disabled: false, title: '', value: '', placeholder: '', textContent: '', blur() {} });
+  const parts = Object.fromEntries(['cage-tools', 'cage-crease-field', 'cage-crease', 'cage-tool-loop', 'cage-tool-extrude', 'cage-tool-inset'].map(id => [`#${id}`, element(id)]));
+  globalThis.document = { activeElement: null };
+  const { createCageToolsView } = await load('cage-tools-view');
+  const used = [], creases = [];
+  const show = createCageToolsView({ querySelector: selector => parts[selector] }, tool => used.push(tool), weight => creases.push(weight));
+  const row = parts['#cage-tools'], field = parts['#cage-crease-field'], box = parts['#cage-crease'];
+  const button = tool => parts[`#cage-tool-${tool}`];
+  // Points picked, or no Cage: no row.
+  show(null);
+  assert.equal(row.hidden, true);
+  // Faces, none chosen: Extrude and Inset, off, each saying why; no crease box, no Loop cut.
+  show({ part: 'face', chosen: 0, working: false, tools: [{ tool: 'extrude', refusal: 'Extrude: choose one or more faces first' }, { tool: 'inset', refusal: 'Inset: choose one or more faces first' }] });
+  assert.deepEqual([row.hidden, field.hidden, button('loop').hidden, button('extrude').hidden, button('inset').hidden], [false, true, true, false, false]);
+  assert.deepEqual([button('extrude').disabled, button('extrude').title, button('inset').disabled], [true, 'Extrude: choose one or more faces first', true]);
+  // One chosen: both on, saying what they do and their key.
+  show({ part: 'face', chosen: 1, working: false, tools: [{ tool: 'extrude' }, { tool: 'inset' }] });
+  assert.deepEqual([button('extrude').disabled, button('inset').disabled], [false, false]);
+  assert.match(button('extrude').title, /Shift\+E$/); assert.match(button('inset').title, / I$/);
+  button('extrude').onclick(); button('inset').onclick();
+  assert.deepEqual(used, ['extrude', 'inset']);
+  // Edges: the crease they have in the box, Mixed where they differ, and Loop cut off with more than one chosen.
+  show({ part: 'edge', chosen: 2, crease: .5, working: false, tools: [{ tool: 'crease' }, { tool: 'loop', refusal: 'Loop cut cuts across one edge · Choose one edge' }] });
+  assert.deepEqual([field.hidden, box.disabled, box.value, box.placeholder, button('loop').hidden, button('loop').disabled, button('extrude').hidden, button('inset').hidden],
+    [false, false, '0.5', '', false, true, true, true]);
+  show({ part: 'edge', chosen: 2, working: false, tools: [{ tool: 'crease' }, { tool: 'loop', refusal: 'x' }] });
+  assert.deepEqual([box.value, box.placeholder], ['', 'Mixed']);
+  show({ part: 'edge', chosen: 0, working: false, tools: [{ tool: 'crease', refusal: 'Crease: choose one or more edges first' }, { tool: 'loop', refusal: 'x' }] });
+  assert.deepEqual([box.disabled, box.value, box.placeholder, field.title], [true, '', '', 'Crease: choose one or more edges first']);
+  // A crease typed is passed on; what is no number from 0 to 1 is not, and the box says again what the edges have.
+  show({ part: 'edge', chosen: 1, crease: 1, working: false, tools: [{ tool: 'crease' }, { tool: 'loop' }] });
+  box.value = '0.25'; box.onchange();
+  assert.deepEqual(creases, [.25]);
+  for (const typed of ['2', '-1', 'abc', '', '  ']) { box.value = typed; box.onchange(); assert.equal(box.value, '1', `"${typed}" is put back`); }
+  assert.deepEqual(creases, [.25]);
+  box.value = '0'; box.onchange();
+  assert.deepEqual(creases, [.25, 0], 'a 0 typed is a crease taken away, not nothing typed');
+  // A box being typed in is left alone as the scene is shown again.
+  globalThis.document.activeElement = box; box.value = '0.';
+  show({ part: 'edge', chosen: 1, crease: 1, working: false, tools: [{ tool: 'crease' }, { tool: 'loop' }] });
+  assert.equal(box.value, '0.');
+  button('loop').onclick();
+  assert.deepEqual(used, ['extrude', 'inset', 'loop']);
+});

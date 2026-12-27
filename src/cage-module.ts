@@ -43,11 +43,25 @@ export interface CageSamples {
  * surface-cage.js and junction-blend.js). Each set of scripts holds one engine at a time,
  * so each module needs a set of its own.
  */
+/** A face as the lab's topology names it: its cell, which of the cell's six faces, and its four points. */
+export type CageLabFace = { ci: number; fi: number; ids: number[] };
+/** The lab's topology of a cage, as far as Esper reads it: every face by its key (`count`: how many cells have it; one,
+ * for a face of the outside) and every edge. */
+export type CageLabTopology = { all: Map<string, CageLabFace & { count: number }>; edges: { ids: number[] }[] };
 export interface CageScripts {
   Cage: {
     setKernel(engine: CageEngine): void;
     topology(model: CageModel): unknown;
     pack(model: CageModel, top: unknown): { contacts: ArrayLike<unknown>; creases: Record<string, number> };
+    /** A part's key: its point numbers, ascending, joined by "/". */
+    key(ids: readonly number[]): string;
+    /** A copy of `model` that an edit may change: its own points, cells and creases. */
+    checkpoint(model: CageModel): CageModel;
+    /** The structural edits (cage-build.ts editedCage): each changes `model` itself, and throws, in the lab's words,
+     * where it refuses. Faces as the topology names them (`ci`, `fi`: the cell and which of its faces). */
+    extrudeRegion(model: CageModel, faces: CageLabFace[], distance?: number): CageLabFace[];
+    insetRegion(model: CageModel, faces: CageLabFace[], amount?: number): CageLabFace[];
+    split(model: CageModel, edge: { ids: number[] }, at?: number): number;
   };
   Subdivision: {
     setKernel(engine: CageEngine): void;

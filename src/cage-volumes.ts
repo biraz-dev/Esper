@@ -3,6 +3,7 @@ import type { CageBuilt } from './cage-build';
 import { cageTriesAgain } from './cage-fetch';
 import type { CageModel } from './cage-module';
 import type { CageRecord } from './cage-record';
+import type { CageEdit, CageEdited } from './cage-tools';
 import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
 import { CAGE_DETAIL_UNNAMED, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailOfFactor, type CageDetailId, type CageDetailLevel } from './volume-quality';
 
@@ -63,7 +64,9 @@ import { CAGE_DETAIL_UNNAMED, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailOfFac
 export type CageAsk = { factor: number; exact?: boolean; owner?: string };
 /** What makes Cages' grids: the cage helper on the page (cage-client.ts), the helper's own work in tests. `tidy`: the
  * page's Cages have changed (cagesChanged), where the maker keeps something for them (cage-requests.ts). */
-export type CageGridMaker = { build(model: CageModel, pixel?: number, ask?: CageAsk): Promise<CageBuilt> | CageBuilt; tidy?(): void };
+export type CageGridMaker = { build(model: CageModel, pixel?: number, ask?: CageAsk): Promise<CageBuilt> | CageBuilt; tidy?(): void;
+  /** A cage after a structural edit (cage-tools.ts), where the maker has the lab's functions. */
+  edit?(model: CageModel, edit: CageEdit): Promise<CageEdited> | CageEdited };
 /** A Cage's grid as it is drawn, meshed and exported, and the key it is kept under (its record's and its level's). */
 export type CageShown = { key: string; built: CageBuilt };
 /** `used`: when it was last asked for, by a count (the least recently used make way first). */
@@ -152,12 +155,15 @@ const refusedLevel = (error: unknown) => error instanceof Error && error.name ==
  * itself refuses stays the cage's refusal, as without the wait for the code. */
 export function lazyCageGridMaker(load: () => Promise<CageGridMaker>, words: (error: unknown) => string | Promise<string>): CageGridMaker {
   let made: Promise<CageGridMaker> | undefined;
+  // (The words are worked out before the code may be fetched again: Cages that ask meanwhile share them, and the fetch.)
+  const coming = () => made ??= load().catch(async error => {
+    const said = await Promise.resolve().then(() => words(error)).catch(() => reason(error));
+    made = undefined; throw cageHelperTrouble(said);
+  });
   return {
-    // (The words are worked out before the code may be fetched again: Cages that ask meanwhile share them, and the fetch.)
-    build: (...asked) => (made ??= load().catch(async error => {
-      const said = await Promise.resolve().then(() => words(error)).catch(() => reason(error));
-      made = undefined; throw cageHelperTrouble(said);
-    })).then(maker => maker.build(...asked)),
+    build: (...asked) => coming().then(maker => maker.build(...asked)),
+    // (An edit is asked of a Cage on show, whose grid has come: the code is here, or is fetched as for a grid.)
+    edit: (...asked) => coming().then(maker => { if (!maker.edit) throw new Error('The Cage\'s tools are not here.'); return maker.edit(...asked); }),
     // (Only where the code has come, or is coming: it is never fetched for this.)
     tidy: () => { made?.then(maker => maker.tidy?.(), () => {}); },
   };
@@ -169,6 +175,12 @@ export function lazyCageGridMaker(load: () => Promise<CageGridMaker>, words: (er
  * page is told (setCageGridMaker's `changed`): what its footer says of the helper's trouble goes once it is true of no
  * Cage of the scene. */
 export function cagesChanged() { maker?.tidy?.(); pageCagesChanged(); }
+/** `record` after a structural edit (cage-tools.ts), asked of the cage helper: the lab's own Extrude, Inset or Loop cut.
+ * Refused in the lab's words where it refuses, and in the helper's where the helper is in trouble. */
+export async function cageEdited(record: CageRecord, edit: CageEdit): Promise<CageEdited> {
+  if (!maker?.edit) throw new Error('The Cage\'s tools are not here.');
+  return maker.edit(structuredClone(record) as unknown as CageModel, edit);
+}
 /** The first wait before a Cage whose helper was in trouble asks again, and the longest, in milliseconds. */
 const FIRST_WAIT = 1000, LONGEST_WAIT = 60_000;
 /** For each key whose grid did not come for the helper's trouble: when it may be asked for again, the wait, and what the

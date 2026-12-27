@@ -873,6 +873,8 @@ async function main() {
     const cage = selected.length === 1 && isCage(selected[0]);
     paletteElement('cage-hint').hidden = !cage;
     if (cage) paletteElement('cage-selection').textContent = cageHandles?.summary ?? 'Whole cage';
+    // (Its tools' buttons, cage-tools-view.ts: what each may do now.)
+    cageHandles?.syncTools?.();
     paletteElement('add-lattice').disabled = sceneBusy || !withDescendants(selected, objects)
       .some(mesh => !isModifier(mesh) && !isLocator(mesh));
     for (const button of palette().addButtons) button.disabled = sceneBusy;

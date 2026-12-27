@@ -2,7 +2,39 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 26 December: a Cage's edges and faces can be picked and moved (live time to follow)
+## 27 December: the Cage's tools: Crease, Extrude, Inset and Loop cut (live time to follow)
+
+Pull request #19, on your word of 27 December ("Cage tools please."). The rest of stage 2 of the Cage's plan (`docs/cage-in-esper.md`), but for Slide and cutting inward: a Cage can now grow, be divided and be given crisp edges inside Esper, where until now it kept the cells it came with.
+
+- **What you should see**
+  1. Select a Cage and press **3** (faces) or **2** (edges). A row of tools appears in the Inspector, above the Cage's hint: **Extrude** and **Inset** for faces, **Crease** and **Loop cut** for edges. They are greyed until something is chosen, and each says why when you hover.
+  2. **Extrude (Shift+E, or the button)**: a new cell grows out of each chosen face, and the new end faces are chosen, so **W** pulls them further at once. Two chosen faces that share an edge rise together as one piece.
+  3. **Inset (I)**: a border is put inside each chosen face, a quarter of its width, and the face within is chosen. The form does not change until you move something: Inset only gives you more to hold. Then Extrude that inner face for a spout or a foot narrower than the face it stands on.
+  4. **Loop cut (L)**, with one edge chosen: a ring of new edges is cut across it, half way along, round every cell it passes. The ring is chosen, ready to move or scale. Again the form stays as it was until something moves.
+  5. **Crease**, with edges chosen: **Shift+E** turns them crisp, and smooth again when all of them already are. The **Crease** box in the row sets anything between 0 (smooth) and 1 (a sharp edge), and says "Mixed" where the chosen edges differ. Creased edges are drawn in a warm, thicker line.
+  6. Each tool is **one Undo step**, the footer says what it did ("Extrude · 1 new face chosen · W moves it · Ctrl+Z undoes"), and the result saves, opens, blends, cuts and exports as any Cage does.
+- **What changed underneath**: these are the cage lab's own tools, not copies (`cage/cage.js` extrudeRegion, insetRegion and split). They need the lab's scripts, which the page itself may not load, so the page asks the helper that makes a Cage's form (`src/cage-build.ts` `editedCage`), and puts the cage that comes back in the Cage's place. A crease is a change of the record alone and is made on the page. No shape without a Cage is touched.
+- **Picks I made, all yours to change**
+  1. **The lab's keys**: Shift+E, I and L. They act only while a Cage's edges or faces are picked, not while typing in a box, and not if you have given the key to a command in Settings → Hotkeys.
+  2. **Extrude goes out by the lab's own first depth**, and then W moves the new face. There is no drag-to-set-the-depth yet.
+  3. **Inset is a quarter of the face**, the lab's own, with no box for it yet.
+  4. **Loop cut is half way along** the chosen edge. Sliding it along afterwards (the lab's Slide) is not built: move or scale the ring with W and E.
+  5. **Shift+E on edges is all or nothing** (a full crease, or none); the box is for what lies between.
+  6. **The tools sit in the Inspector's hints**, above the Cage's line, because the Cage section with Points · Edges · Faces is hidden while something is chosen.
+  7. **A tool that comes back to a Cage that has changed meanwhile does nothing** and says so ("The Cage changed meanwhile, so nothing was done · Try again"), where it could have overwritten what you had just done.
+  8. **A folded cell is said plainly**: the lab has six different wordings ("This cell would collapse." and so on); the footer says "The cage is folded or squeezed flat here, and the tool cannot follow it · Pull its points apart a little, or choose elsewhere".
+- **Known limits**
+  - **On a cage bent hard, the tools are often refused.** The lab's tools need the cells they touch to be sound (not folded, not squeezed flat), where a drag in Esper may fold them freely. On the four starting forms as they are made, every face and every edge takes every tool (148 faces, 296 edges, held by a test). On your tube, which you have pulled about, two of its nine cells are past that: **Extrude is taken on 29 of its 38 faces, Inset on 14, and Loop cut on 28 of its 76 edges**. The rule is the lab's own and I have not loosened it. If it gets in your way, say so: it is the first thing I would look at next.
+  - **No cutting inward.** Extrude only grows outwards. The lab's pockets and cutting through need two calls that Esper's build of the engine does not carry yet.
+  - **No Slide**, no depth or width while dragging, no bridge or tunnel between faces.
+  - **After an Inset or a Loop cut the Cage's record is much larger** (a starting form is 0.2 to 3 kB; after one of them 100 to 540 kB, and 750 kB after a second Loop cut on the Twin horns), because the lab stores the surface's layout with the cage from then on. It stays that large when points move. Every Undo step and every saved project carries it; I did not measure what that does to Undo's memory over a long session. Extrude adds almost nothing.
+  - **A tool waits its turn** behind a form the helper is already making: at most one form, so a moment at Extra fine. The tools themselves take 1 to 40 ms there (Node, this computer).
+  - **The Crease box and the buttons are in the Inspector only**; nothing new in the marking menu or Search.
+- **How it was checked**: the whole check here (see the end of this entry once it has run). Two new test files' worth: `scripts/cage-tools.test.mjs` (15 tests: the rules of each tool; the helper's results on all four starting forms, each making a form; every face and edge of every starting form; a project written and read again; the refusals; the helper's queue with a helper that stops and one that cannot be started; the Inspector's row) and three more in `scripts/cage-handles.test.mjs` (the keys, the steps, what is chosen after, a late answer). **37 wrong versions** were written and each was seen to fail a test (listed in the two files' comments). One browser test through the page's own keys and buttons with the real helper (`scripts/browser/cage-stats.spec.mjs`), and a walk on this computer's graphics card on your tube (not in the repository).
+- **Found on the way, and mended**: with a Cage's face chosen, the Combine section (Add · Subtract · Intersect) came back into the Inspector as soon as the Cage's new form arrived, because the panel is also shown again by itself then. It now stays away while points, edges or faces are chosen. By the code it has done so after any drag of a Cage's chosen points too; I saw it only after a tool.
+- **What to try** (hard refresh first): Create → a **Rounded box** Cage. Press **3**, click the diamond on top, press **Shift+E**, then **W** and pull the new face up. Press **I**, then **Shift+E** again: a narrower neck. Press **2**, click an edge of the neck, press **L**, then **E** to scale the ring. With the ring still chosen press **Shift+E** for a crisp edge, and type 0.5 in the Crease box. Ctrl+Z walks back through each.
+
+## 26 December: a Cage's edges and faces can be picked and moved (live 06:44 UTC 27 December)
 
 Pull request #18, on your words of 26 December ("Edges and faces", second of three). On the 24th you asked whether a Cage's faces, edges and vertices can be selected: until now, points only. This is the first piece of stage 2 of the Cage's plan (`docs/cage-in-esper.md`): picking and moving. Creases, Extrude, Inset and Loop cut are the next pieces, each a pull request of its own.
 

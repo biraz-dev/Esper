@@ -330,7 +330,13 @@
       </div>
 
       <small id="lattice-hint" hidden>Lattice <span id="lattice-size">3×3×3</span> · <span id="lattice-selection">Whole lattice</span> · Click / Shift-click points · W/E/R transforms selection · Escape returns to the lattice</small>
-      <small id="cage-hint" hidden>Cage · <span id="cage-selection">Whole cage</span> · 1, 2, 3 pick points, edges, faces · Click / Shift-click to select · W/E/R transforms selection · Escape returns to the whole cage</small>
+      <div id="cage-tools" class="cage-tools" role="group" aria-label="Cage tools" hidden>
+        <label id="cage-crease-field" for="cage-crease">Crease <input id="cage-crease" type="number" min="0" max="1" step="0.1" aria-label="Crease of the chosen edges" /></label>
+        <button type="button" id="cage-tool-loop">Loop cut</button>
+        <button type="button" id="cage-tool-extrude">Extrude</button>
+        <button type="button" id="cage-tool-inset">Inset</button>
+      </div>
+      <small id="cage-hint" hidden>Cage · <span id="cage-selection">Whole cage</span> · 1, 2, 3 pick points, edges, faces · Click / Shift-click to select · W/E/R transforms selection · Shift+E, I and L are the tools' keys · Escape returns to the whole cage</small>
       <small id="curve-hint" hidden>Bézier · Click / Shift-click knots or handles · W/E/R edits selection · Copy count is in Inspector · Escape returns to the curve</small>
     </div>
     <dialog id="rename-dialog" aria-labelledby="rename-title">
