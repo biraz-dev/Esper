@@ -15,6 +15,7 @@ import { sourceGeometry, type createModifiers } from './modifiers';
 import { isCurve, type LatticeData, latticeCount, latticePoint, resizeLattice, updateModifierDisplay } from './modifier-objects';
 import { createLatticeHandles } from './lattice-handles';
 import { createCageHandles } from './cage-handles';
+import { createCageToolsView } from './cage-tools-view';
 import { createSelectionModes } from './selection-modes';
 import { installMatrixBar } from './matrix-bar';
 import { mergeWeightedSelection } from './selection-math';
@@ -44,7 +45,7 @@ import { updateSDFGuide, colorSDFGuide } from './sdf-guide';
 import { type ModelKind, type ModelMesh, type Shading } from './scene-state';
 import { isCage, isGridShape } from './grid-shape';
 import { cageDetailOf, junctionBlendOf, setCageDetail } from './cage-record';
-import { cageAwaited, cageBottom, cageBounds, cageDetailChanged, cageGuessBounds } from './cage-volumes';
+import { cageAwaited, cageBottom, cageBounds, cageDetailChanged, cageEdited, cageGuessBounds } from './cage-volumes';
 import { cageDetailKeys, cageDetailRefusalOf, cageDetailShown } from './cage-detail';
 import { CAGE_DETAIL_LEVELS } from './volume-quality';
 import { CAGE_FORMS, type CageFormName } from './cage-forms';
@@ -178,7 +179,13 @@ export function createMainTools(deps: ToolsDeps) {
     onStart: beginTransform, onChange: () => { modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); syncPaletteSoon(); },
     onEnd: endTransform, setNavigation: view.setNavigationEnabled,
     canEdit: () => !isSceneBusy() && !tools.interacting && !placementActive() && !getSelectionModes()?.interacting, isVisible: () => !workplane.placing,
-    onSelectionChange: syncComponentTools, onMoved: () => tools.sync(), isKeyFree: event => commandFor(event) === undefined }));
+    onSelectionChange: syncComponentTools, onMoved: () => tools.sync(), isKeyFree: event => commandFor(event) === undefined,
+    // The Cage's tools (cage-tools.ts): each a step of its own, said in the footer, their buttons in the Inspector.
+    tools: { edit: cageEdited, say: words => { document.querySelector('#status')!.textContent = words; },
+      // (Never inside another edit: a step begun while one is open would join it, and its commit would close it early.)
+      editing: () => !!getHistory()?.editing,
+      step: change => { beginEdit(); try { change(); modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); } finally { commitEdit(); } syncPaletteSoon(); },
+      show: createCageToolsView(document, tool => getCageHandles()?.useTool(tool), weight => getCageHandles()?.setCrease(weight)) } }));
   setCurveEditor(createCurveEditor({
     canvas: renderer.domElement, getCamera: () => view.camera,
     getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCurve(getSelected()[0]) ? getSelected()[0] : null,
@@ -711,6 +718,7 @@ export function createMainTools(deps: ToolsDeps) {
   setObjectOptions(createOptions({ getSelected: () => getSelected(),
     cagePointsOnSurface: { get: () => getCageHandles()?.onSurface ?? true, set: on => { getCageHandles()?.setOnSurface(on); invalidate(); } },
     cagePart: { get: () => getCageHandles()?.part ?? 'point', set: part => { getCageHandles()?.setPart(part); invalidate(); } },
+    pointsChosen: () => componentTargets().length > 0,
     cageDetail: { shown: cages => cageDetailShown(cages, objects), refusal: (cages, id) => cageDetailRefusalOf(cages, id, objects), keys: cages => cageDetailKeys(cages) }, getArrayCost: mesh => meshModifiers.arrayCost(mesh), getSmoothPieces: mesh => sourceSmoothPieces(mesh), isBent: mesh => !!deformationDescriptor(mesh, objects)?.some(bend => bend.kind === 'field'), getVolumeStride: mesh => { const shown = volumesShown.get(mesh.uuid); return shown?.own ? shown.volume.stride : undefined; }, getStoredBand: mesh => storedVolumeSettings(mesh, objects).bandVoxels, onStart: () => beginEdit(),
     onChange: (mesh, patch) => {
       if (mesh.userData.kind === 'radial') mesh.userData.radial = normalizeRadial({ ...mesh.userData.radial, ...patch });

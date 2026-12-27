@@ -6,7 +6,8 @@
 // millimetres (rust/src/volume/samples.rs), with the surface the lab exports as
 // its triangles, which give its distances beyond the grid's band.
 
-import { loadCageModule, type CageLayout, type CageModel, type CageModule, type CageScripts } from './cage-module';
+import { loadCageModule, type CageLabFace, type CageLabTopology, type CageLayout, type CageModel, type CageModule, type CageScripts } from './cage-module';
+import { CAGE_MOST, type CageEdit, type CageEdited } from './cage-tools';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
 import { CAGE_DETAIL_LEVELS, cageDetailOfFactor, cageGridPast, type CageGridSize } from './volume-quality';
 import { createVolumeKernel, type VolumeKernel } from './volume-kernel';
@@ -74,8 +75,8 @@ export function cageTransfers(built: CageBuilt): ArrayBuffer[] {
   return [built.grid, built.triangles, built.points, built.normals, ...parts].map(array => array.buffer as ArrayBuffer);
 }
 
-/** What the cage helper answers a request for a grid (cage-worker.ts): the grid, or why there is none. */
-export type CageReply = { id: number } & ({ type: 'built'; built: CageBuilt } | { type: 'error'; error: string; helper?: boolean });
+/** What the cage helper answers a request (cage-worker.ts): the grid, or the cage after an edit, or why there is none. */
+export type CageReply = { id: number } & ({ type: 'built'; built: CageBuilt } | { type: 'edited'; edited: CageEdited } | { type: 'error'; error: string; helper?: boolean });
 
 /**
  * The helper's answer to a request for `request.model`'s grid, from its engine (`engine`: still starting, or
@@ -84,7 +85,7 @@ export type CageReply = { id: number } & ({ type: 'built'; built: CageBuilt } | 
  * starts another (cage-requests.ts).
  */
 export async function cageAnswer(engine: Promise<CageBuilder> | undefined,
-  request: { id: number; model: CageModel; pixel?: number; factor?: number; exact?: boolean }): Promise<CageReply> {
+  request: { id: number; model: CageModel; pixel?: number; factor?: number; exact?: boolean; edit?: CageEdit }): Promise<CageReply> {
   const said = (error: unknown) => error instanceof Error ? error.message : String(error);
   let builder: CageBuilder;
   try {
@@ -94,6 +95,7 @@ export async function cageAnswer(engine: Promise<CageBuilder> | undefined,
     return { id: request.id, type: 'error', error: said(error), helper: true };
   }
   try {
+    if (request.edit) return { id: request.id, type: 'edited', edited: builder.edit(request.model, request.edit) };
     return { id: request.id, type: 'built', built: builder.build(request.model, request.pixel, { factor: request.factor ?? 1, ...(request.exact ? { exact: true } : {}) }) };
   } catch (error) {
     return { id: request.id, type: 'error', error: said(error) };
@@ -111,6 +113,59 @@ export interface CageBuilder {
    * not at all, and the error says why.
    */
   build(model: CageModel, pixel?: number, ask?: { factor: number; exact?: boolean }): CageBuilt;
+  /** `model` after a structural edit (cage-tools.ts), by the lab's own functions. Throws, in the lab's words, where it
+   * refuses. `model` itself is left as it is. */
+  edit(model: CageModel, edit: CageEdit): CageEdited;
+}
+
+/**
+ * `model` after `edit`, as the lab makes it (cage/cage.js extrudeRegion, insetRegion and split), with the faces or
+ * edges that are new, for the page to choose. The lab's functions change the model they are given, so they are given a
+ * copy; what comes back is the model as the lab writes one to a file (JSON), which is what a Cage's record is.
+ * - Extrude: the faces grow a cell each, by the depth the lab picks (its own first step, shortened where that would
+ *   fold); the new caps are chosen. Where the new cell reaches a facing part of the cage, the lab joins the two
+ *   (`joined`), and gives back the join's walls or nothing. Inward, a pocket, needs calls this build of the engine
+ *   does not have: not offered.
+ * - Inset: each face, or each island of faces, gets a border of `amount` of its width; the faces within are chosen. The
+ *   form stays as it was: the lab keeps the surface from before (a frozen guide and its charts) until a point moves.
+ * - Loop cut: a ring of new edges across `edge`, at `at` of the way along it, round every cell the loop passes; the new
+ *   edges are chosen. The form stays, as with Inset.
+ * A cage past the record's limits (CAGE_MOST) is refused: the lab checks some of its edits for them, not all.
+ */
+export function editedCage(scripts: CageScripts, model: CageModel, edit: CageEdit): CageEdited {
+  const { Cage } = scripts, had = model.verts.length;
+  let next: CageModel, top: CageLabTopology;
+  try { next = Cage.checkpoint(model); top = Cage.topology(next) as CageLabTopology; } catch (error) { throw labFault(error); }
+  const faces = (list: number[][], doing: string): CageLabFace[] => list.map(ids => {
+    const face = top.all.get(Cage.key(ids));
+    if (!face || face.count !== 1) throw new Error(`Choose faces of the cage's outside to ${doing}.`);
+    return { ci: face.ci, fi: face.fi, ids: face.ids };
+  });
+  let part: CageEdited['part'], chosen: number[][], joined = false;
+  try {
+    if (edit.kind === 'extrude') {
+      part = 'face'; chosen = Cage.extrudeRegion(next, faces(edit.faces, 'extrude')).map(face => [...face.ids]);
+      // (Where the new cell reaches a facing part of the cage, the lab joins the two: what it gives back is then the
+      // join's walls, of points the cage had, or nothing.)
+      joined = !chosen.length || chosen.some(ids => ids.some(id => id < had));
+    } else if (edit.kind === 'inset') { part = 'face'; chosen = Cage.insetRegion(next, faces(edit.faces, 'inset'), edit.amount).map(face => [...face.ids]); }
+    else {
+      const first = Cage.split(next, { ids: [...edit.edge] }, edit.at);
+      part = 'edge';
+      chosen = (Cage.topology(next) as CageLabTopology).edges.filter(({ ids }) => ids.every(id => id >= first)).map(({ ids }) => [...ids]);
+    }
+  } catch (error) { throw labFault(error); }
+  if (next.cells.length > CAGE_MOST.cells || next.verts.length > CAGE_MOST.verts) {
+    throw new Error(`This would take the cage past ${CAGE_MOST.cells} cells or ${CAGE_MOST.verts} points, the most a cage holds.`);
+  }
+  return { model: JSON.parse(JSON.stringify(next)) as CageEdited['model'], part, chosen, ...(joined ? { joined: true as const } : {}) };
+}
+/** What the lab threw, as it is said: its own refusal as it worded it; a fault of the code itself (a TypeError and the
+ * like, which is no refusal) in a line that says so. */
+function labFault(error: unknown): unknown {
+  const name = (error as { name?: unknown } | null)?.name;
+  if (name !== 'TypeError' && name !== 'RangeError' && name !== 'ReferenceError') return error;
+  return new Error(`The tool failed inside the cage's own code, and nothing was changed (${(error as Error).message}).`);
 }
 
 /** A grid's size in millimetres, from the engine's layout. */
@@ -225,6 +280,7 @@ export async function createCageBuilder(builds: { simd?: BufferSource; plain?: B
   }
   return {
     get simd() { return cage.simd; },
+    edit: (model, edit) => guarded(() => editedCage(scripts, model, edit)),
     build(model, pixel = 0, ask = { factor: 1 }) {
       if (pixel > 0) return guarded(() => made(() => ({ preview: cage.preview(model, pixel, ask.factor) === 'preview', factor: ask.factor }), false));
       // A settle: at the level asked for, or below it where its grid would be past the limits there (worked out once

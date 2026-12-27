@@ -183,6 +183,13 @@ dialog .rename-fields { display: grid; gap: 12px; }
 .cage-wires polyline { fill: none; stroke: var(--sj-icon); stroke-width: 1; stroke-opacity: .55; vector-effect: non-scaling-stroke; }
 .cage-wires polyline[data-chosen="true"], .cage-wires line[data-chosen="true"] { stroke: var(--sj-accent); stroke-width: 2.5; stroke-opacity: 1; }
 .cage-wires polygon { fill: var(--sj-accent); fill-opacity: .28; stroke: var(--sj-accent); stroke-width: 1.5; }
+.cage-wires polyline[data-creased="true"], .cage-wires line[data-creased="true"] { stroke: #ffb788; stroke-width: 2; stroke-opacity: 1; }
+.cage-wires polyline[data-chosen="true"][data-creased="true"], .cage-wires line[data-chosen="true"][data-creased="true"] { stroke: var(--sj-accent); stroke-width: 3; }
+.cage-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; margin: 2px 0 6px; }
+.cage-tools[hidden], .cage-tools [hidden] { display: none; }
+.cage-tools button { flex: 1; min-height: 26px; padding: 2px 8px; }
+.cage-tools label { display: flex; align-items: center; gap: 6px; }
+.cage-tools input { width: 5em; }
 .cage-parts { display: flex; gap: 0; margin: 2px 0 6px; }
 .cage-parts button { flex: 1; min-height: 26px; padding: 2px 6px; border-radius: 0; }
 .cage-parts button:first-child { border-radius: 6px 0 0 6px; }

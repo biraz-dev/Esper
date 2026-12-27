@@ -1,6 +1,7 @@
 import type { CageBuilt } from './cage-build';
 import type { CageEngineBuild } from './cage-fetch';
 import type { CageModel } from './cage-module';
+import type { CageEdit, CageEdited } from './cage-tools';
 import type { CageHelperSaid, CageRequest } from './cage-worker';
 import { cageHelperGone, cageHelperTrouble, cageOvertaken, type CageAsk } from './cage-volumes';
 
@@ -37,7 +38,9 @@ export function createCageRequests(geometry: Uint8Array, start: () => Worker, bu
   fresh: () => boolean = () => false,
   later: (run: () => void, ms: number) => () => void = (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); },
   wanted: () => boolean = () => true) {
-  type Job = { request: Extract<CageRequest, { type: 'build' }>; owner?: string; resolve: (built: CageBuilt) => void; reject: (error: Error) => void };
+  type Job = { request: Exclude<CageRequest, { type: 'init' }>; owner?: string; resolve: (made: CageBuilt & CageEdited) => void; reject: (error: Error) => void };
+  /** Whether a job is a settle: a grid made for good, which a drag's poses and a tool's edit go before. */
+  const settles = ({ request }: Job) => request.type === 'build' && !request.pixel;
   let worker: Worker | null = null, serial = 0, running: Job | null = null, heap = 0;
   /** The engine's build the first helper to fetch it sent, its engine started: handed to every helper started after. */
   let engine: CageEngineBuild | undefined;
@@ -61,8 +64,10 @@ export function createCageRequests(geometry: Uint8Array, start: () => Worker, bu
       const job = running;
       if (worker !== made || !job || job.request.id !== data.id) return;
       running = null;
-      if (data.type === 'built') { heap = data.built.heap ?? heap; job.resolve(data.built); } else job.reject(new Error(data.error));
-      next(!job.request.pixel);
+      if (data.type === 'built') { heap = data.built.heap ?? heap; job.resolve(data.built as CageBuilt & CageEdited); }
+      else if (data.type === 'edited') job.resolve(data.edited as CageBuilt & CageEdited);
+      else job.reject(new Error(data.error));
+      next(settles(job));
     };
     made.onerror = event => { event.preventDefault(); putAway(made, cageHelperTrouble(event.message || 'The cage helper stopped.')); };
     made.postMessage({ type: 'init', simd: builds.simd, plain: builds.plain, geometry: geometry.slice().buffer, ...(engine ? { engine } : {}) } satisfies CageRequest);
@@ -117,12 +122,22 @@ export function createCageRequests(geometry: Uint8Array, start: () => Worker, bu
         const job: Job = { request, ...(ask?.owner ? { owner: ask.owner } : {}), resolve, reject };
         if (pixel) {
           // (A pose of a Cage overtakes that Cage's settles not yet begun, and goes before every settle waiting.)
-          for (const waiting of queue.filter(other => !other.request.pixel && job.owner !== undefined && other.owner === job.owner)) {
+          for (const waiting of queue.filter(other => settles(other) && job.owner !== undefined && other.owner === job.owner)) {
             queue.splice(queue.indexOf(waiting), 1); waiting.reject(cageOvertaken());
           }
-          const settle = queue.findIndex(other => !other.request.pixel);
+          const settle = queue.findIndex(settles);
           queue.splice(settle < 0 ? queue.length : settle, 0, job);
         } else queue.push(job);
+        next();
+      });
+    },
+    /** `model` after a structural edit (cage-tools.ts), or the lab's refusal of it. It goes before every settle waiting,
+     * as a pose does: the hand is waiting for it. */
+    edit(model: CageModel, edit: CageEdit): Promise<CageEdited> {
+      return new Promise<CageEdited>((resolve, reject) => {
+        const job: Job = { request: { type: 'edit', id: ++serial, model, edit }, resolve, reject };
+        const settle = queue.findIndex(settles);
+        queue.splice(settle < 0 ? queue.length : settle, 0, job);
         next();
       });
     },

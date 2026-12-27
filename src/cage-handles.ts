@@ -4,7 +4,8 @@ import { boxHoldsPage } from './box-presses';
 import { cageBuilt, endCageDrag, startCageDrag } from './cage-volumes';
 import { cagePointWorld, movedCage, pinnedPoints, type CageGestureStart } from './cage-edit';
 import type { CageRecord } from './cage-record';
-import { CAGE_PARTS, cageFaceEdges, cageOuterEdges, cagePartCount, cagePartPoints, cagePartsPoints, type CagePart } from './cage-parts';
+import { CAGE_PARTS, cageFaceEdges, cageOuterEdges, cagePartCount, cagePartKey, cagePartPoints, cagePartsPoints, type CagePart } from './cage-parts';
+import { CAGE_TOOLS, cageRefusalWords, cageChosenAfter, cageCreased, cageCreaseOf, cageEditOf, cageToolFor, cageToolRefusal, cageToolsOf, type CageEdit, type CageEdited, type CageTool } from './cage-tools';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
 
 export { cageOuterEdges } from './cage-parts';
@@ -35,9 +36,24 @@ export type CageHandlesOptions = {
   /** The selected points' targets were put where the points now are (the Cage's new form came, the switch was
    * turned): the gizmo goes with them. */
   onMoved: () => void;
-  /** Whether no command has this key (hotkeys.ts): 1, 2 and 3 choose points, edges and faces only where none has. */
+  /** Whether no command has this key (hotkeys.ts): 1, 2 and 3 choose points, edges and faces only where none has, and
+   * the tools' keys work only where none has. */
   isKeyFree?: (event: KeyboardEvent) => boolean;
+  /** The Cage's structural tools (cage-tools.ts). `edit`: a cage after Extrude, Inset or Loop cut, asked of the cage
+   * helper (cage-volumes.ts cageEdited). `step`: one Undo step around `change`. `say`: the footer. `show`: the tools'
+   * buttons (cage-tools-view.ts), told what they may do now, or nothing while no edges or faces are picked. */
+  tools?: {
+    edit: (record: CageRecord, edit: CageEdit) => Promise<CageEdited>;
+    step: (change: () => void) => void;
+    /** Whether an edit is open (a slider held, a value being scrubbed): a step now would close it early. */
+    editing?: () => boolean;
+    say: (words: string) => void;
+    show?: (state: CageToolsState | null) => void;
+  };
 };
+/** What the tools' buttons show: the part picked, the crease the chosen edges have (none where they differ, or none is
+ * chosen), each tool of that part with why it cannot be used now, if it cannot, and whether one is at work. */
+export type CageToolsState = { part: 'edge' | 'face'; chosen: number; crease?: number; tools: { tool: CageTool; refusal?: string }[]; working: boolean };
 
 const geometry = new THREE.BufferGeometry();
 geometry.boundingBox = new THREE.Box3(new THREE.Vector3(), new THREE.Vector3());
@@ -64,7 +80,7 @@ export function cagePreviewPixel(mesh: THREE.Mesh, camera: THREE.Camera, width: 
 }
 
 export function createCageHandles(options: CageHandlesOptions) {
-  const { canvas, getCamera, getSelected, onStart, onChange, onEnd, setNavigation, canEdit, isVisible, onSelectionChange, onMoved, isKeyFree } = options;
+  const { canvas, getCamera, getSelected, onStart, onChange, onEnd, setNavigation, canEdit, isVisible, onSelectionChange, onMoved, isKeyFree, tools } = options;
   const overlay = document.createElement('div');
   overlay.className = 'cage-handles';
   overlay.setAttribute('role', 'group');
@@ -356,8 +372,89 @@ export function createCageHandles(options: CageHandlesOptions) {
       setPart(CAGE_PARTS[Number(event.key) - 1]);
       // (The new handles at once, not with the frame the key's release asks for.)
       redraw();
+    } else {
+      // The tools' keys (cage-tools.ts), while edges or faces are picked: Shift+E, I and L, as in the lab. Under the
+      // same rules as 1, 2 and 3; a key that is no tool's here is left alone.
+      const tool = !event.repeat && tools && getSelected() ? cageToolFor(part, toolCombo(event)) : undefined;
+      if (tool && isVisible() && canEdit() && !(event.target as HTMLElement).closest('input, select, textarea, dialog, [contenteditable="true"]')
+        && !boxHoldsPage() && (isKeyFree?.(event) ?? true)) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        useTool(tool);
+        redraw();
+      }
     }
   }, true);
+  /** A key as the tools name theirs (CAGE_TOOLS): a letter, with Shift where it is held; none with Ctrl, Alt or Meta. */
+  function toolCombo(event: KeyboardEvent): string | null {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return null;
+    return `${event.shiftKey ? 'Shift+' : ''}${event.key.toUpperCase()}`;
+  }
+  /** A tool asked of the helper and not yet answered: nothing else is begun meanwhile. */
+  let working = false;
+  /** What the tools' buttons may do now (CageToolsState), or nothing while no edges or faces are picked. */
+  function toolsState(): CageToolsState | null {
+    const object = getSelected();
+    if (!tools || !object || part === 'point') return null;
+    const record = object.userData.cage as CageRecord, mine = owner === object ? items : [], busy = !canEdit() || !isVisible();
+    return { part, chosen: mine.length, ...(part === 'edge' && cageCreaseOf(record, mine) !== undefined ? { crease: cageCreaseOf(record, mine) } : {}),
+      tools: cageToolsOf(part).map(tool => {
+        const refusal = cageToolRefusal(tool, part, mine.length) ?? (working ? 'A tool is at work' : busy ? 'Finish the active operation first' : undefined);
+        return refusal ? { tool, refusal } : { tool };
+      }), working };
+  }
+  /** Creases the chosen edges by `weight` (0 to 1), in one Undo step. */
+  function crease(weight: number) {
+    const object = getSelected();
+    if (!tools || !object || object !== owner || part !== 'edge' || working || !canEdit() || tools.editing?.()) return;
+    const record = object.userData.cage as CageRecord, next = cageCreased(record, items, weight);
+    if (next === record) return;
+    tools.step(() => { object.userData.cage = next; });
+    const now = cageCreaseOf(next, items) ?? 0;
+    tools.say(`Crease · ${items.length} edge${items.length === 1 ? '' : 's'} at ${Number(now.toFixed(2))}${now ? '' : ', smooth again'}`);
+  }
+  /** Uses `tool` on what is chosen. Crease turns the chosen edges crisp, or smooth again where all are crisp. The
+   * others are asked of the cage helper: when the cage comes back it takes the Cage's place in one Undo step and its
+   * new faces or edges are chosen, unless the Cage has changed meanwhile, when nothing is done and the footer says so. */
+  function useTool(tool: CageTool) {
+    const object = getSelected();
+    if (!tools || !object) return;
+    const { name } = CAGE_TOOLS[tool];
+    if (working) { tools.say(`${name} · Another tool is still at work`); return; }
+    const mine = owner === object ? items : [];
+    const refusal = !canEdit() || tools.editing?.() ? 'Finish the active operation first' : cageToolRefusal(tool, part, mine.length);
+    if (refusal) { tools.say(refusal); return; }
+    const record = object.userData.cage as CageRecord;
+    if (tool === 'crease') { crease(cageCreaseOf(record, mine) === 1 ? 0 : 1); return; }
+    // (What is asked, worked out before anything is marked as at work.)
+    const asked = cageEditOf(record, tool, mine);
+    working = true;
+    tools.say(`${name} · Working`);
+    tools.edit(record, asked).then(edited => {
+      working = false;
+      // Another shape is selected by now, or this one was made anew (Undo, a project opened): nothing is done, and
+      // nothing said over what the footer says of that.
+      if (getSelected() !== object) { /* dropped */ }
+      else if (object.userData.cage !== record) tools.say(`${name} · The Cage changed meanwhile, so nothing was done · Try again`);
+      else if (gesture || drag || !canEdit() || tools.editing?.()) tools.say(`${name} · The page was busy when the new cage came, so nothing was done · Try again`);
+      else {
+        tools.step(() => {
+          object.userData.cage = edited.model;
+          if (part !== edited.part) setPart(edited.part, false);
+          pick(object, cageChosenAfter(edited.model, edited), true);
+        });
+        const count = items.length, what = `${edited.part}${count === 1 ? '' : 's'}`;
+        tools.say(edited.joined
+          ? `${name} · The new cell met the cage and was joined to it${count ? ` · ${count} ${what} of the join chosen` : ''} · Ctrl+Z undoes`
+          : `${name} · ${count} new ${what} chosen · W moves ${count === 1 ? 'it' : 'them'} · Ctrl+Z undoes`);
+      }
+      redraw(); tools.show?.(toolsState());
+    }, error => {
+      working = false;
+      tools.say(`${name} · ${cageRefusalWords(error instanceof Error ? error.message : String(error))}`);
+      redraw(); tools.show?.(toolsState());
+    });
+    tools.show?.(toolsState());
+  }
   const handles = {
     get interacting() { return !!drag; },
     get targets() { return owner === getSelected() ? points : []; },
@@ -375,6 +472,11 @@ export function createCageHandles(options: CageHandlesOptions) {
       setPart(kept.part && kept.items ? kept.part : 'point', false);
       if (part === 'point') choose(object, kept.indices, true, kept.weights); else pick(object, kept.items!, true, kept.itemWeights);
     },
+    /** The tools (cage-tools.ts): one used, as its button or its key asks; the chosen edges' crease set; and the
+     * buttons told what they may do now (the page's palette asks, as the selection or the scene changes). */
+    useTool, setCrease: crease,
+    syncTools() { tools?.show?.(toolsState()); },
+    get toolsState() { return toolsState(); },
     /** Points, edges or faces: what is picked (1, 2, 3; the Inspector). */
     get part() { return part; },
     setPart(next: CagePart) { setPart(next); },
@@ -458,7 +560,10 @@ export function createCageHandles(options: CageHandlesOptions) {
       // with Points on surface off), those chosen marked, and a chosen face filled.
       const laid = part === 'point' || edges.length ? undefined : laidParts(object), outer = cageOuterEdges(record);
       const marked = new Set(part === 'edge' ? items : []);
-      lines.forEach((line, i) => setAttribute(line, 'data-chosen', String(marked.has(i) && i < edges.length)));
+      lines.forEach((line, i) => {
+        setAttribute(line, 'data-chosen', String(marked.has(i) && i < edges.length));
+        setAttribute(line, 'data-creased', String(i < edges.length && (record.creases[cagePartKey(edges[i])] ?? 0) > 0));
+      });
       const screen = (at: THREE.Vector3) => {
         const behind = at.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0, p = at.project(camera);
         return behind ? null : `${(rect.left - bounds.left + (p.x + 1) / 2 * rect.width).toFixed(1)},${(rect.top - bounds.top + (1 - p.y) / 2 * rect.height).toFixed(1)}`;
@@ -480,12 +585,13 @@ export function createCageHandles(options: CageHandlesOptions) {
         const row = along[e], middle = laid ? laid.along >> 1 : 0;
         const hidden = !row || !row[middle] || !placed!(laid!.edges, 3 * (laid!.along * e + middle), laid!.edgeNormals, 3 * e).facing;
         setAttribute(curve, 'visibility', hidden ? 'hidden' : 'visible');
+        setAttribute(curve, 'data-chosen', String(!hidden && marked.has(e)));
+        setAttribute(curve, 'data-creased', String(!hidden && (record.creases[cagePartKey(outer[e])] ?? 0) > 0));
         if (hidden) return;
         let first = middle, last = middle;
         while (first > 0 && row[first - 1]) first--;
         while (last < row.length - 1 && row[last + 1]) last++;
         setAttribute(curve, 'points', row.slice(first, last + 1).join(' '));
-        setAttribute(curve, 'data-chosen', String(marked.has(e)));
       });
       const filled = part === 'face' ? items : [], sides = cageFaceEdges(record);
       while (fills.length < filled.length) {
