@@ -415,8 +415,13 @@ export function createOptions(options: Options) {
   };
   const junctionOf = (object: Mesh) => object.userData.cage ? junctionBlendMM(object.userData.cage as CageRecord) : NaN;
   junctionBlend.onchange = () => {
-    // (Past its most the box says its most, as the Cage takes it: an arrow key in a box that keeps the focus counted on.)
+    // (Past its most the box says its most, as the Cage takes it; and a blend under nothing is not taken, so the box
+    // says again what the Cages have. An arrow key in a box that keeps the focus counted on, up and down.)
     const targets = cageTargets(), most = CAGE_BLEND_LIMIT * CAGE_MM_PER_UNIT, asked = Number(junctionBlend.value), value = Math.min(asked, most);
+    if (!options.isBusy() && targets.length && asked < 0) {
+      const had = junctionOf(targets[0]), same = targets.every(object => junctionOf(object) === had);
+      setValue(junctionBlend, same && Number.isFinite(had) ? String(had) : '');
+    }
     if (options.isBusy() || !targets.length || !junctionBlend.value.trim() || !(value >= 0)) { sync(); return; }
     if (asked > most) setValue(junctionBlend, String(most));
     options.onStart();

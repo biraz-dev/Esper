@@ -107,7 +107,7 @@ function scene(meshes, update) {
 
 // An arrow key steps the box while it keeps the focus, and the panel leaves a focused box's text alone: at its most the
 // Cage's blend stopped and the box counted on (17.25, 18.25).
-// Seen failing on a box left as typed, and on one set to its most whatever was typed.
+// Seen failing on a box left as typed (above its most, and below nothing), and on one set to its most whatever was typed.
 test('past its most the Junction blend box says its most, as the Cage takes it', () => {
   const page = standInPage();
   try {
@@ -120,6 +120,10 @@ test('past its most the Junction blend box says its most, as the Cage takes it',
     assert.deepEqual(typed('16.25'), ['16.25', .65]);
     assert.deepEqual(typed('17.25'), ['16.25', .65]);
     assert.deepEqual(typed('400'), ['16.25', .65]);
+    // Under nothing is no blend and is not taken (cage-record.test.mjs): the box says again what the Cage has, where
+    // the down arrow, held at 0, counted on below it.
+    typed('0'); assert.deepEqual(typed('-1'), ['0', 0]);
+    typed('5'); assert.deepEqual(typed('-250'), ['5', .2]);
     assert.deepEqual(typed('3'), ['3', junctionBlendOf(3)]);
   } finally { page.restore(); }
 });
@@ -150,6 +154,14 @@ test('under a ticked Smooth shading the Inspector says that a Field bends the me
     field.userData.field = { translation: [0, 0, 0], radius: 1.25 };
     assert.equal(handed.isBent(mesh), false);
     assert.equal(inspector([mesh], null).isBent(mesh), false);
+    // A Lattice whose points have moved bends other shapes, but a converted mesh does not take one, and the words
+    // name a Field: not counted. (Seen failing on any bend counted.)
+    const lattice = new THREE.Mesh(new THREE.BufferGeometry(), material());
+    lattice.userData = { kind: 'lattice', shading: 'white', parentId: null, lattice: { offsets: Array.from({ length: 27 }, () => [0, 2, 0]).flat(), targets: [mesh.uuid] } };
+    lattice.updateMatrixWorld();
+    const latticed = [mesh, lattice];
+    assert.equal(deformationDescriptor(mesh, latticed)?.length, 1, 'the Lattice does bend it, as the page reckons bends');
+    assert.equal(inspector(latticed, null).isBent(mesh), false);
   } finally { page.restore(); }
 });
 

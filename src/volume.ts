@@ -308,7 +308,7 @@ function* deformPrimitive(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: D
  * take Fields alone (volume-source.ts `unsupported`, the names the Scene list shows). */
 export function volumeUntakenWords(names: readonly string[]): string {
   const one = names.length === 1, listed = one ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-  return `A Cage or a converted mesh takes Fields only, and is not made while ${listed} ${one ? 'acts' : 'act'} on it. Take ${one ? names[0] : 'them'} off it, or delete ${one ? 'it' : 'them'}.`;
+  return `A Cage or a converted mesh takes Fields only, so ${listed} cannot act on it. Take ${one ? names[0] : 'them'} off it, or delete ${one ? names[0] : 'them'}.`;
 }
 
 // `coarsening` > 1 for a drag preview: a Field-deformed volume then meshes its

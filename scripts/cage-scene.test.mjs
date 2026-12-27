@@ -240,7 +240,7 @@ test('a Lattice, a Symmetry and a Radial array take a Cage as they take a conver
   // (Not vacuously: the Field bends both, and each of the others is refused, by the name the Scene list shows and no
   // id: the refusal is read in the footer. Seen failing with the id in it, and on the mesher's older internal words.)
   assert.match(answers[0], /\[1,\[\],"print ready"\]/);
-  for (const [i, kind] of [[1, 'lattice'], [2, 'symmetry'], [3, 'radial']]) assert.match(answers[i], new RegExp(`\\["${kind}"\\].*refused: A Cage or a converted mesh takes Fields only, and is not made while ${kind} acts on it\\. Take ${kind} off it, or delete it\\.`), answers[i]);
+  for (const [i, kind] of [[1, 'lattice'], [2, 'symmetry'], [3, 'radial']]) assert.match(answers[i], new RegExp(`\\["${kind}"\\].*refused: A Cage or a converted mesh takes Fields only, so ${kind} cannot act on it\\. Take ${kind} off it, or delete ${kind}\\.`), answers[i]);
 });
 
 // The page's own meshing (progressive-sdf.ts, the meshes drawn while Troubleshooting's "Draw SDF shapes as meshes" is
