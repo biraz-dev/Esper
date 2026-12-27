@@ -277,8 +277,12 @@ export function createCageHandles(options: CageHandlesOptions) {
     if (next.on === soft.on && next.reach === soft.reach && next.curve === soft.curve) return false;
     soft = next;
     if (owner && owner === getSelected()) rechoose(notify);
-    tools?.say(soft.on ? `Soft selection · Reach ${softSaid(soft.reach)} mm · ${softOf.size} more point${softOf.size === 1 ? '' : 's'} move${softOf.size === 1 ? 's' : ''} with what is chosen · B switches it off, B held and dragged sets the reach`
-      : 'Soft selection off · Only what is chosen moves');
+    const any = owner === getSelected() && points.length > 0;
+    tools?.say(!soft.on ? 'Soft selection off · Only what is chosen moves'
+      : any ? `Soft selection · Reach ${softSaid(soft.reach)} mm · ${softOf.size} more point${softOf.size === 1 ? '' : 's'} move${softOf.size === 1 ? 's' : ''} with what is chosen · B switches it off, B held and dragged sets the reach`
+      : `Soft selection · Reach ${softSaid(soft.reach)} mm · Choose points, edges or faces: those near them will move too · B switches it off`);
+    // (The Inspector's row, whatever is chosen: with nothing chosen the page is not told of a new choice.)
+    tools?.showSoft?.({ ...soft, carried: owner === getSelected() ? softOf.size : 0 });
     return true;
   }
   const softSaid = (reach: number) => reach >= 100 ? reach.toFixed(0) : reach >= 10 ? reach.toFixed(1) : reach.toFixed(2);
@@ -326,7 +330,7 @@ export function createCageHandles(options: CageHandlesOptions) {
     for (const point of points) { point.quaternion.identity(); point.scale.setScalar(1); point.matrixAutoUpdate = true; point.updateMatrix(); }
     gesture = { owner: object, record, handles: points.map(point => {
       const id = point.userData.cagePoint as number;
-      return { id, handle: point.position.clone(), point: cagePointWorld(object, record, id), weight: THREE.MathUtils.clamp(point.userData.selectionWeight ?? 1, 0, 1) };
+      return { id, handle: point.position.clone(), point: cagePointWorld(object, record, id), weight: THREE.MathUtils.clamp(point.userData.selectionWeight ?? 1, 0, 1), soft: isSoft(point) };
     }) };
     const rect = canvas.getBoundingClientRect();
     startCageDrag(object, cagePreviewPixel(object, getCamera(), rect.width, rect.height));
@@ -436,11 +440,12 @@ export function createCageHandles(options: CageHandlesOptions) {
   function showRing() {
     const chosen = firm(), object = owner;
     if (!reaching || !object || !chosen.length) { ring.style.display = 'none'; return; }
-    const camera = getCamera(), rect = canvas.getBoundingClientRect(), middle = new THREE.Vector3();
+    const camera = getCamera(), rect = canvas.getBoundingClientRect(), bounds = canvas.parentElement!.getBoundingClientRect(), middle = new THREE.Vector3();
     camera.updateMatrixWorld();
     for (const point of chosen) middle.add(point.position);
     const p = middle.divideScalar(chosen.length).project(camera);
-    ring.setAttribute('cx', String((p.x + 1) / 2 * rect.width)); ring.setAttribute('cy', String((1 - p.y) / 2 * rect.height));
+    // (Placed as the handles are: by the canvas, within the view that holds it.)
+    ring.setAttribute('cx', String(rect.left - bounds.left + (p.x + 1) / 2 * rect.width)); ring.setAttribute('cy', String(rect.top - bounds.top + (1 - p.y) / 2 * rect.height));
     ring.setAttribute('r', String(Math.max(1, soft.reach / reaching.perPixel)));
     ring.style.display = '';
   }
@@ -460,21 +465,17 @@ export function createCageHandles(options: CageHandlesOptions) {
     reaching = null;
     ring.style.display = 'none';
     setNavigation(true);
-    // (Now the gizmo is told of the points that move.)
+    // (Now the gizmo is told of the points that move, and the Inspector's row of the reach.)
     rechoose();
+    tools?.showSoft?.({ ...soft, carried: owner === getSelected() ? softOf.size : 0 });
     redraw();
   }
-  // (The click that the browser makes of the reach drag's press and release is not a click on the scene: it would
-  // pick whatever lies under the pointer, or let go of the Cage over empty space.)
-  let reachClick = false;
-  window.addEventListener('click', event => { if (reachClick) { reachClick = false; event.preventDefault(); event.stopImmediatePropagation(); } }, true);
   window.addEventListener('pointerdown', event => {
     const object = getSelected(), target = event.target as Node | null;
-    reachClick = false;
     if (!softKey || reaching || !object || event.button !== 0 || !event.isPrimary || gesture || drag || slide || !canEdit() || !isVisible()
       || !(target === canvas || target && overlay.contains(target))) return;
     event.preventDefault(); event.stopImmediatePropagation();
-    softKey.dragged = true; reachClick = true;
+    softKey.dragged = true;
     const rect = canvas.getBoundingClientRect();
     if (!soft.on) soft = { ...soft, on: true, reach: soft.reach > 0 ? soft.reach : startingReach(object) };
     reaching = { id: event.pointerId, x: event.clientX, reach: soft.reach, perPixel: screenPixel(object, rect.height) };
@@ -483,6 +484,8 @@ export function createCageHandles(options: CageHandlesOptions) {
   }, true);
   window.addEventListener('pointermove', event => {
     if (!reaching || event.pointerId !== reaching.id) return;
+    // (Its button let go where the page did not hear of it: the reach is set, and follows the pointer no further.)
+    if (event.buttons === 0) { endReach(); return; }
     event.preventDefault(); event.stopImmediatePropagation();
     soft = { ...soft, reach: softReachDragged(reaching.reach, event.clientX - reaching.x, reaching.perPixel) };
     rechoose(false); showRing();
@@ -496,6 +499,8 @@ export function createCageHandles(options: CageHandlesOptions) {
     const tapped = !softKey.dragged;
     softKey = null;
     endReach();
+    // (A box that holds the page opened during the press: its keys are its own, and nothing is switched under it.)
+    if (boxHoldsPage()) return;
     if (tapped && getSelected() && canEdit() && isVisible()) { setSoft({ on: !soft.on }); redraw(); }
   }, true);
   window.addEventListener('blur', () => { softKey = null; endReach(); });
@@ -764,7 +769,9 @@ export function createCageHandles(options: CageHandlesOptions) {
     setOnSurface(on: boolean) {
       if (onSurface === on) return;
       onSurface = on;
-      if (owner && reseat(owner)) onMoved();
+      // (A soft selection's weights go by where the points show: measured again there.)
+      if (owner && soft.on && points.length && !gesture && !drag && !slide) rechoose();
+      else if (owner && reseat(owner)) onMoved();
     },
     clearSelection(notify = true) { finish(true); pick(null, [], notify); },
     /** Chooses points, by their numbers: points are picked from then. */

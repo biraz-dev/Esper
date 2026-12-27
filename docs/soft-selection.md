@@ -87,8 +87,8 @@ Undo steps back one nudge at a time either way.
 4. On a Cage, the Field moves the cage's points (the table above).
 5. Falloff curves: smooth (today's), linear, sharp, dome. No curve editor yet.
 6. A **Collapse** command: a Cage takes a Field into its own points (with stage 1, since it is the same sums); other shapes use Bake SDF.
-8. On a Cage the switch starts at **Leave a Field** (their first answer) and is remembered while the page is open.
 7. Paint's weights stay as they are for now; once Surface mode is in, Paint could become a way to draw the soft selection by hand.
+8. On a Cage the switch starts at **Leave a Field** (their first answer) and is remembered while the page is open.
 
 ## Stages
 
@@ -113,6 +113,8 @@ The transform tool on a Cage, in Volume mode: `src/cage-soft.ts` (the sums), `sr
 - The carried points' handles are tinted: yellow where they move nearly whole, through orange to a dim red where they barely move. With edges or faces picked, each handle shows the mean of its points.
 - A drag of a handle, and the gizmo's move, turn and scale, carry them along, in one Undo step. The gizmo stands at what is chosen, not at the middle of all that moves. After each move the weights are measured again from where the points now are, as Maya does.
 - The cage's own points move: this is the "Move points" way. Nothing is left behind.
+
+In a turn a carried point goes its weight's share of the angle round the same centre (`src/turn-share.ts`), so it keeps its distance from the axis, as in Maya; in a move or a scale, its share of the straight way. Paint's own weights go the straight way in a turn too, as they always have.
 
 How it is done: the carried points are extra targets after the chosen ones (marked `selectionSoft`, with a `selectionWeight`), so the handles' drag and the gizmo move them by the weights they already honoured for Paint; nothing in how a Cage's move is worked out changed (`src/cage-edit.ts`).
 

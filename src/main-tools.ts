@@ -188,7 +188,8 @@ export function createMainTools(deps: ToolsDeps) {
       step: change => { beginEdit(); try { change(); modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); } finally { commitEdit(); } syncPaletteSoon(); },
       show: createCageToolsView(document, tool => getCageHandles()?.useTool(tool), weight => getCageHandles()?.setCrease(weight),
         (percent, done) => getCageHandles()?.slideTo(percent, done)),
-      showSoft: createCageSoftView(document, patch => { getCageHandles()?.setSoft(patch); invalidate(); syncPaletteSoon(); }) } }));
+      showSoft: createCageSoftView(document, patch => { getCageHandles()?.setSoft(patch); invalidate(); syncPaletteSoon(); },
+        () => renderer.domElement.focus({ preventScroll: true })) } }));
   setCurveEditor(createCurveEditor({
     canvas: renderer.domElement, getCamera: () => view.camera,
     getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCurve(getSelected()[0]) ? getSelected()[0] : null,

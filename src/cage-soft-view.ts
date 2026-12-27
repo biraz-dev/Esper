@@ -11,8 +11,10 @@ export type CageSoftState = SoftSettings & { carried: number };
 const TITLE = 'Soft selection: the points near what you choose move with it, less the farther they lie. B switches it; B held and dragged in the view sets the reach.';
 
 /** The row. `root` holds `#cage-soft` (src/index.html.in). `set`: a setting was changed. Returns what the handles
- * call with each change (cage-handles.ts, tools.showSoft): the state, or nothing while no Cage's points show. */
-export function createCageSoftView(root: ParentNode, set: (patch: Partial<SoftSettings>) => void) {
+ * call with each change (cage-handles.ts, tools.showSoft): the state, or nothing while no Cage's points show.
+ * `done`: a change was made and passed on (the page gives the focus back to the view, so that B and the Cage's other
+ * keys work at once: a key pressed with the focus on the tick or the list would be typed at it). */
+export function createCageSoftView(root: ParentNode, set: (patch: Partial<SoftSettings>) => void, done: () => void = () => {}) {
   const row = root.querySelector<HTMLElement>('#cage-soft');
   const on = root.querySelector<HTMLInputElement>('#cage-soft-on'), reach = root.querySelector<HTMLInputElement>('#cage-soft-reach');
   const curve = root.querySelector<HTMLSelectElement>('#cage-soft-curve'), count = root.querySelector<HTMLElement>('#cage-soft-count');
@@ -23,9 +25,11 @@ export function createCageSoftView(root: ParentNode, set: (patch: Partial<SoftSe
     curve.append(option);
   }
   row.title = TITLE;
-  on.onchange = () => set({ on: on.checked });
+  on.onchange = () => { set({ on: on.checked }); done(); };
+  // (Enter in the box sets the reach, as it lets go of the page's other boxes: the change is told as the focus leaves.)
+  reach.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); done(); } };
   reach.onchange = () => { const value = Number(reach.value); if (Number.isFinite(value) && value > 0) set({ reach: value, on: true }); };
-  curve.onchange = () => { if ((SOFT_CURVES as readonly string[]).includes(curve.value)) set({ curve: curve.value as SoftCurve }); };
+  curve.onchange = () => { if ((SOFT_CURVES as readonly string[]).includes(curve.value)) set({ curve: curve.value as SoftCurve }); done(); };
   return (state: CageSoftState | null) => {
     setProperty(row, 'hidden', !state);
     if (!state) return;

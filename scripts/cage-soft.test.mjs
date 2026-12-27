@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
 
 // Soft selection on a Cage (src/cage-soft.ts, docs/soft-selection.md): the weight a point near what is chosen moves
@@ -85,7 +86,7 @@ test('the Inspector\'s Soft row shows the settings, leaves a reach being typed a
   const parts = Object.fromEntries(['cage-soft', 'cage-soft-on', 'cage-soft-reach', 'cage-soft-curve', 'cage-soft-count'].map(id => [`#${id}`, element(id)]));
   const root = { querySelector: selector => parts[selector], activeElement: null };
   const { createCageSoftView } = await load('cage-soft-view');
-  const set = [], show = createCageSoftView(root, patch => set.push(patch));
+  const set = [], show = createCageSoftView(root, patch => set.push(patch), () => set.push('done'));
   const row = parts['#cage-soft'], on = parts['#cage-soft-on'], reach = parts['#cage-soft-reach'], curve = parts['#cage-soft-curve'], count = parts['#cage-soft-count'];
   show(null);
   assert.equal(row.hidden, true);
@@ -103,11 +104,44 @@ test('the Inspector\'s Soft row shows the settings, leaves a reach being typed a
   assert.equal(reach.value, '4');
   root.activeElement = null;
   // The changes: the tick; a reach typed, which switches soft selection on; a reach that is none, ignored; the curve.
+  // After the tick and the list the page is told it is done (it gives the focus back to the view, so that B works
+  // at once); Enter in the reach's box likewise, and the browser then tells the change as the focus leaves.
   on.checked = false; on.onchange();
   reach.value = '45'; reach.onchange();
   reach.value = '-3'; reach.onchange(); reach.value = 'x'; reach.onchange();
   curve.value = 'dome'; curve.onchange(); curve.value = 'wobbly'; curve.onchange();
-  assert.deepEqual(set, [{ on: false }, { reach: 45, on: true }, { curve: 'dome' }]);
+  let prevented = 0;
+  reach.onkeydown({ key: 'Enter', preventDefault() { prevented++; } }); reach.onkeydown({ key: '4', preventDefault() { prevented++; } });
+  assert.deepEqual([set, prevented], [[{ on: false }, 'done', { reach: 45, on: true }, { curve: 'dome' }, 'done', 'done', 'done'], 1]);
   // Without the row (a page that has none), nothing is shown and nothing breaks.
   createCageSoftView({ querySelector: () => null }, () => {})({ on: true, reach: 1, curve: 'smooth', carried: 0 });
+});
+
+test('a share of a turn: the same axis and centre, the angle times the weight, the distance from the axis kept; a scale or a move has no share', async () => {
+  const { turnOf, turnShare, turnShareAbout } = await load('turn-share');
+  const axis = new THREE.Vector3(1, 2, -1).normalize(), angle = 2.2, centre = new THREE.Vector3(3, -4, 5);
+  const linear = new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationAxis(axis, angle));
+  const read = turnOf(linear);
+  assert.ok(read && read.axis.distanceTo(axis) < 1e-9 && Math.abs(read.angle - angle) < 1e-9);
+  // (An angle past a half turn is read as the shorter way round the other way.)
+  const long = turnOf(new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationAxis(axis, 4)));
+  assert.ok(long.axis.distanceTo(axis.clone().negate()) < 1e-9 && Math.abs(long.angle - (2 * Math.PI - 4)) < 1e-9);
+  const identity = new THREE.Matrix3(), scale = new THREE.Matrix3().set(2, 0, 0, 0, 2, 0, 0, 0, 2), mirror = new THREE.Matrix3().set(-1, 0, 0, 0, 1, 0, 0, 0, 1);
+  assert.deepEqual([turnOf(identity), turnOf(scale), turnOf(mirror), turnShare(scale, .5)], [null, null, null, null]);
+  const partOf = share => new THREE.Matrix4().setFromMatrix3(share);
+  assert.ok(partOf(turnShare(linear, .25)).elements.every((value, i) => Math.abs(value - new THREE.Matrix4().makeRotationAxis(axis, angle / 4).elements[i]) < 1e-9));
+  // About a centre, with a slide along the axis as well.
+  const about = (turn, slide) => new THREE.Matrix4().makeTranslation(...centre.clone().addScaledVector(axis, slide).toArray()).multiply(new THREE.Matrix4().makeRotationAxis(axis, turn))
+    .multiply(new THREE.Matrix4().makeTranslation(-centre.x, -centre.y, -centre.z));
+  const point = new THREE.Vector3(7, 1, -2), fromAxis = at => at.clone().sub(centre).projectOnPlane(axis).length();
+  for (const weight of [0, .3, .5, 1]) {
+    const share = turnShareAbout(about(angle, 1.5), weight), moved = point.clone().applyMatrix4(share);
+    assert.ok(moved.distanceTo(point.clone().applyMatrix4(about(angle * weight, 1.5 * weight))) < 1e-9, `at ${weight}`);
+    assert.ok(Math.abs(fromAxis(moved) - fromAxis(point)) < 1e-9);
+  }
+  // (The straight way would have drawn it inward: this is what the share is for.)
+  assert.ok(fromAxis(point.clone().lerp(point.clone().applyMatrix4(about(angle, 0)), .5)) < .6 * fromAxis(point));
+  // A half turn (no cotangent to speak of) and a tiny one.
+  for (const turn of [Math.PI, 1e-4]) assert.ok(point.clone().applyMatrix4(turnShareAbout(about(turn, 0), .5)).distanceTo(point.clone().applyMatrix4(about(turn / 2, 0))) < 1e-7, String(turn));
+  assert.deepEqual([turnShareAbout(new THREE.Matrix4().makeTranslation(1, 2, 3), .5), turnShareAbout(new THREE.Matrix4().makeScale(2, 2, 2), .5)], [null, null]);
 });

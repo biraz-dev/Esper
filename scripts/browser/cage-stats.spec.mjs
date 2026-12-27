@@ -218,7 +218,7 @@ test('a Cage\'s tools: Extrude and Inset on a chosen face, Loop cut, Crease and 
 });
 
 // Soft selection (src/cage-soft.ts): B, though the Mood Board has the key elsewhere; the points near the chosen one are
-// tinted and move with it; the gizmo stands at the chosen point, not at the middle of all that move; B held and
+// tinted and move with it; the Inspector's position is the chosen point's, not Mixed over all that move; B held and
 // dragged in the view sets the reach, and the view does not turn.
 test('B switches a Cage\'s soft selection: nearby points are tinted and carried along by a drag, the reach is dragged with B held, and Undo takes the drag back', async ({ page }) => {
   test.setTimeout(240_000);
@@ -268,6 +268,8 @@ test('B switches a Cage\'s soft selection: nearby points are tinted and carried 
   await expect(page.locator('.cage-soft-ring')).toBeHidden();
   await expect(page.locator('#cage-soft-on')).toBeChecked();
   expect(Number(await page.locator('#cage-soft-reach').inputValue())).toBeGreaterThan(reach);
+  // (The press and release of that drag chose nothing else and let go of nothing.)
+  await expect(said).toHaveText(/^1 point selected · soft: \d+ more points? move with it$/);
   // A drag of the chosen point is one Undo step.
   const where = () => Promise.all(['px', 'py', 'pz'].map(axis => page.locator(`#channel-${axis}`).inputValue())), began = await where();
   const at = await page.locator(`.cage-handles button[data-cage-point="${tip.id}"]`).boundingBox(), from = [at.x + at.width / 2, at.y + at.height / 2];
@@ -278,11 +280,20 @@ test('B switches a Cage\'s soft selection: nearby points are tinted and carried 
   await expect(said).toHaveText(/^1 point selected · soft: \d+ more points? move with it$/);
   await key(page, 'Control+z');
   await expect.poll(where, { message: 'one Undo puts it back' }).toEqual(began);
-  // The falloff, from the Inspector; then B again: off, and no point is tinted.
+  // The falloff, from the Inspector; then B, pressed with nothing clicked in between: off, and no point is tinted.
+  // (The list gave the keys back to the view: with the focus left on it, B would be typed at the list.)
   await page.selectOption('#cage-soft-curve', 'sharp'); await idle(page);
   await expect(page.locator('#cage-soft-curve')).toHaveValue('sharp');
-  await key(page, 'b');
+  await page.keyboard.press('b'); await idle(page);
   await expect(status).toHaveText('Soft selection off · Only what is chosen moves');
   await expect(carried).toHaveCount(0);
+  await expect(page.locator('#cage-soft-on')).not.toBeChecked();
+  // The tick, clicked: on; a reach typed and Enter; and B again at once: off.
+  await page.locator('#cage-soft-on').click(); await idle(page);
+  await expect(page.locator('#cage-soft-on')).toBeChecked();
+  await page.locator('#cage-soft-reach').fill('25'); await page.keyboard.press('Enter'); await idle(page);
+  await expect(status).toHaveText(/^Soft selection · Reach 25(\.0)? mm · /);
+  await page.keyboard.press('b'); await idle(page);
+  await expect(status).toHaveText('Soft selection off · Only what is chosen moves');
   await expect(page.locator('#cage-soft-on')).not.toBeChecked();
 });

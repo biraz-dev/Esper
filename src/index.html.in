@@ -339,7 +339,7 @@
       </div>
       <div id="cage-soft" class="cage-soft" role="group" aria-label="Soft selection" hidden>
         <label for="cage-soft-on"><input id="cage-soft-on" type="checkbox" aria-label="Soft selection" /> Soft</label>
-        <label for="cage-soft-reach">Reach <input id="cage-soft-reach" type="number" min="0.01" step="1" aria-label="Soft selection reach in millimetres" /> mm</label>
+        <label for="cage-soft-reach">Reach <input id="cage-soft-reach" type="number" min="0.01" step="any" aria-label="Soft selection reach in millimetres" /> mm</label>
         <label for="cage-soft-curve">Falloff <select id="cage-soft-curve" aria-label="Soft selection falloff"></select></label>
         <small id="cage-soft-count"></small>
       </div>

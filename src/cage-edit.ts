@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CageRecord } from './cage-record';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
+import { turnShare } from './turn-share';
 
 // Moving a Cage's points (docs/cage-in-esper.md, section 4): the record a gesture on its handles makes, worked out
 // from where the handles began and where they are, as the lab's own transform moves its points
@@ -16,7 +17,7 @@ export function cagePointWorld(mesh: THREE.Object3D, record: CageRecord, id: num
  * the point was (both in the world), and its selection weight. */
 export type CageGestureStart = {
   record: CageRecord;
-  handles: { id: number; handle: THREE.Vector3; point: THREE.Vector3; weight: number }[];
+  handles: { id: number; handle: THREE.Vector3; point: THREE.Vector3; weight: number; soft?: boolean }[];
 };
 
 /** The ids of a record's points that stay where they are: its pins (cage/editor.js, movableIds). */
@@ -28,7 +29,9 @@ export const pinnedPoints = (record: CageRecord): Set<number> => new Set((record
  * gizmo's own, the same for every handle). Each point moves by its handle's move; with two handles or more, it is
  * also turned and scaled about its handle as the gizmo turned and scaled them, by its weight: so every point goes
  * to v + w (T(v) - v), T the gizmo's change, as the lab moves its points. One handle alone only moves: turning or
- * scaling one point about itself is no edit (as a Lattice point's). A pinned point stays.
+ * scaling one point about itself is no edit (as a Lattice point's). A pinned point stays. A handle that a soft
+ * selection carries along (`soft`) takes its weight's share of a turn's angle, not of the straight way to where the
+ * whole turn would put it (turn-share.ts), as its handle itself was moved (transform-math.ts).
  *
  * Nothing moved: the record itself (the same object). Otherwise a new record, as the lab's drag makes it: a new list
  * of points (the rest the same arrays), folds allowed (freeform, as Esper's drags are free) and a frozen guide
@@ -40,7 +43,7 @@ export function movedCage(mesh: THREE.Object3D, start: CageGestureStart, now: { 
   const inverse = mesh.matrixWorld.clone().invert(), pinned = pinnedPoints(start.record), alone = start.handles.length === 1;
   const identity = new THREE.Matrix3();
   let verts: [number, number, number][] | undefined;
-  start.handles.forEach(({ id, handle, point, weight }, i) => {
+  start.handles.forEach(({ id, handle, point, weight, soft }, i) => {
     const { at, linear } = now[i] ?? {};
     if (!at || pinned.has(id)) return;
     const turned = !alone && linear && !linear.equals(identity);
@@ -48,8 +51,9 @@ export function movedCage(mesh: THREE.Object3D, start: CageGestureStart, now: { 
     const moved = point.clone().add(at).sub(handle);
     if (turned) {
       // (v + (p' - p) + w (L - I)(v - p): the point's offset from its handle turned and scaled, by its weight.)
-      const offset = point.clone().sub(handle), applied = offset.clone().applyMatrix3(linear!);
-      moved.addScaledVector(applied.sub(offset), weight);
+      const offset = point.clone().sub(handle), share = soft && weight < 1 ? turnShare(linear!, weight) : null;
+      if (share) moved.add(offset.clone().applyMatrix3(share).sub(offset));
+      else moved.addScaledVector(offset.clone().applyMatrix3(linear!).sub(offset), weight);
     }
     const local = moved.applyMatrix4(inverse).divideScalar(CAGE_MM_PER_UNIT);
     if (!local.toArray().every(Number.isFinite)) return;
