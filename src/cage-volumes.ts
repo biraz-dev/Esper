@@ -233,14 +233,28 @@ export function cagesOnline() {
 export function cageKey(record: CageRecord): string {
   let key = keys.get(record);
   if (key) return key;
-  const text = JSON.stringify(record);
+  // The lab's stored surface (`detail`, and `frozen`), which an Inset or a Loop cut leaves with the cage, runs to
+  // hundreds of kilobytes, and a drag makes a new record at every pose that shares both with the last (cage-edit.ts
+  // movedCage): each is hashed once, and a pose hashes only the rest. A record with neither has the key it always had.
+  const { detail, frozen, ...rest } = record, stored = [detail, frozen].map(part => part === undefined ? '' : storedKey(part));
+  key = `cage:${textKey(JSON.stringify(detail === undefined && frozen === undefined ? record : rest))}${stored.some(Boolean) ? `:${stored.join('/')}` : ''}`;
+  keys.set(record, key);
+  return key;
+}
+/** Two hashes of a text, and its length. */
+function textKey(text: string): string {
   let a = 0x811c9dc5, b = 0x9747b28c;
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
     a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 2246822507) ^ (b >>> 15);
   }
-  key = `cage:${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}:${text.length}`;
-  keys.set(record, key);
+  return `${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}:${text.length}`;
+}
+/** The key of a stored part of a record (its `detail`, its `frozen`), by its content: worked out once an object, as
+ * these are never changed in place either. */
+function storedKey(part: object): string {
+  let key = keys.get(part);
+  if (!key) { key = textKey(JSON.stringify(part)); keys.set(part, key); }
   return key;
 }
 /** The key a Cage's grid at `level` is kept under: at Balanced its record's alone, as before Cages had a Detail. */

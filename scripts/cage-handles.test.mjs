@@ -97,6 +97,8 @@ let keyTaken = false;
 let editable = true, visible = true;
 // (The page made last: the handles of the pages before it are out of sight, and so hear no key.)
 let live = null;
+// (Whether an edit is open on the page, a slider held: main-tools.ts hands the handles its history's `editing`.)
+let editingNow = false;
 /** A page with one Cage selected, its grid come, and its points out. `history`: Undo over the scene, as main.ts's. */
 async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve().then(() => builder.edit(record, wanted))) {
   clearCageGrids();
@@ -116,7 +118,7 @@ async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve
     isKeyFree: () => !keyTaken,
     // (The tools as main-tools.ts hands them over: the helper's edit of a copy, a step of the history, the footer, the row.)
     tools: { edit: (record, wanted) => { log.asked.push(wanted); return edit(structuredClone(record), wanted); },
-      step: change => { log.steps++; history.begin(); change(); history.commit(); }, say: words => log.said.push(words), show: state => { log.shown = state; } } });
+      step: change => { log.steps++; history.begin(); change(); history.commit(); }, say: words => log.said.push(words), show: state => { log.shown = state; }, editing: () => editingNow } });
   editor.update();
   const dot = id => buttons(viewport).find(button => button.dataset.cagePoint === String(id));
   const shown = () => buttons(viewport).filter(button => !button.hidden).map(button => Number(button.dataset.cagePoint));
@@ -661,7 +663,9 @@ test('dragged against a slow helper, a Cage asks for its newest pose one at a ti
 // heard though a command has it, in a field, or while the page is busy; a tool's key swallowed where the part has no
 // such tool; a second tool begun while one is at work; the cage that comes back put in place though the Cage changed
 // meanwhile; the step left out (no Undo), or two steps for one tool; the old faces left chosen; a crease that also
-// kept the guide; Shift+E that only ever creased, never smoothed again.
+// kept the guide; Shift+E that only ever creased, never smoothed again. For the review's mends: a cage put in place
+// while a handle or the gizmo is held, or an edit is open; "changed meanwhile" said though only the page was busy, or
+// over the footer when another shape is selected; a join called new faces; a second press saying nothing.
 const toolKey = (key, extra = {}) => fire('keydown', { key: key.at(-1), shiftKey: key.startsWith('Shift+'), ctrlKey: false, metaKey: false, altKey: false, repeat: false, ...extra });
 const taken = calls => calls.prevented > 0 && calls.stopped > 0;
 
@@ -694,6 +698,7 @@ test('Shift+E extrudes the chosen faces and I insets them, each one Undo step wi
   assert.deepEqual([editor.toolsState.working, editor.toolsState.tools.map(tool => tool.refusal)], [true, ['A tool is at work', 'A tool is at work']]);
   assert.equal(log.shown.working, true, 'the row is told');
   assert.equal(taken(toolKey('I')), true, 'the key is the tools\' still');
+  assert.equal(log.said.at(-1), 'Inset · Another tool is still at work');
   editor.useTool('extrude'); editor.setCrease(1);
   assert.equal(log.asked.length, 1);
   assert.equal(cage().userData.cage, record, 'nothing is changed until the cage comes back');
@@ -726,7 +731,7 @@ test('Shift+E extrudes the chosen faces and I insets them, each one Undo step wi
 
 test('a cage that comes back after the Cage has changed is not put in place, and a refusal is said: a folded cell plainly, the rest in the lab\'s words', async () => {
   let answer;
-  const { cage, editor, log, history } = await cagePage('box', () => new Promise((resolve, reject) => { answer = { resolve, reject }; }));
+  const { scene, cage, editor, log, history, viewport } = await cagePage('box', () => new Promise((resolve, reject) => { answer = { resolve, reject }; }));
   const record = cage().userData.cage;
   editor.setPart('face'); editor.select([0]);
   const made = builder.edit(record, { kind: 'extrude', faces: [cageOuterFaces(record)[0]] });
@@ -740,7 +745,7 @@ test('a cage that comes back after the Cage has changed is not put in place, and
   editor.useTool('extrude'); editable = false;
   answer.resolve(made); await settle(); editable = true;
   assert.deepEqual([cage().userData.cage, log.steps], [changed, 0]);
-  assert.match(log.said.at(-1), /changed meanwhile/);
+  assert.equal(log.said.at(-1), 'Extrude · The page was busy when the new cage came, so nothing was done · Try again');
   // Refused by the helper: said, the Cage as it was, and the tools free again.
   editor.useTool('inset');
   answer.reject(new Error('This cell would collapse.')); await settle();
@@ -749,10 +754,50 @@ test('a cage that comes back after the Cage has changed is not put in place, and
   answer.reject(new Error('A cage can have at most 64 cells.')); await settle();
   assert.equal(log.said.at(-1), 'Extrude · A cage can have at most 64 cells.');
   assert.deepEqual([cage().userData.cage, log.steps, editor.toolsState.working, log.asked.length], [changed, 0, false, 4]);
-  // And when it does come to the Cage as asked: in place.
+  // A drag begun on a handle when it comes, a gesture of the gizmo's, or an edit open on the page (a slider held): the
+  // page is busy, and nothing is done; a step then would close the other edit early.
+  const busy = 'Extrude · The page was busy when the new cage came, so nothing was done · Try again';
+  const again = builder.edit(changed, { kind: 'extrude', faces: [cageOuterFaces(changed)[0]] });
+  editor.update();
+  const handle = buttons(viewport).find(button => !button.hidden && button.dataset.cageFace !== undefined);
+  editor.useTool('extrude'); handle.onpointerdown(press(handle));
+  answer.resolve(again); await settle(); fire('pointerup', { pointerId: 1 });
+  assert.deepEqual([log.said.at(-1), cage().userData.cage, log.steps], [busy, changed, 0], 'a handle held');
+  editor.select([0]); editor.useTool('extrude'); log.said.push('-'); editor.beginTransform();
+  answer.resolve(again); await settle(); editor.cancelTransform(); editor.endTransform();
+  assert.deepEqual([log.said.at(-1), cage().userData.cage, log.steps], [busy, changed, 0], 'the gizmo held');
+  editor.useTool('extrude'); log.said.push('-'); editingNow = true;
+  answer.resolve(again); await settle();
+  assert.deepEqual([log.said.at(-1), cage().userData.cage, log.steps], [busy, changed, 0], 'a slider held');
+  // With an edit open, a tool is not begun, and a crease is not made.
   editor.useTool('extrude');
-  answer.resolve(builder.edit(changed, { kind: 'extrude', faces: [cageOuterFaces(changed)[0]] })); await settle();
-  assert.deepEqual([cage().userData.cage.cells.length, cage().userData.cage.blend, log.steps], [2, .5, 1]);
+  assert.deepEqual([log.said.at(-1), log.asked.length], ['Finish the active operation first', 7]);
+  editor.setPart('edge'); editor.select([0]); editor.setCrease(1);
+  assert.deepEqual([cage().userData.cage, log.steps], [changed, 0]);
+  editingNow = false; editor.setPart('face'); editor.select([0]);
+  // Another shape selected when it comes (or this one made anew by Undo): nothing done, and nothing said over the
+  // footer's own line.
+  editor.useTool('extrude'); log.said.push('the footer\'s own line');
+  const mine = scene.objects[0]; scene.objects[0] = newCageMesh(cageForm('curl'), material, 'white');
+  answer.resolve(again); await settle();
+  assert.deepEqual([log.said.at(-1), mine.userData.cage, scene.objects[0].userData.cage.cells.length, log.steps], ['the footer\'s own line', changed, cageForm('curl').cells.length, 0]);
+  scene.objects[0] = mine; editor.select([0]);
+  assert.equal(editor.toolsState.working, false);
+  // An Extrude that met the cage and was joined to it says so, and calls nothing new.
+  editor.useTool('extrude');
+  answer.resolve({ ...again, joined: true }); await settle();
+  assert.deepEqual([log.said.at(-1), log.steps], ['Extrude · The new cell met the cage and was joined to it · 1 face of the join chosen · Ctrl+Z undoes', 1]);
+  history.undo();
+  const back = cage().userData.cage; editor.setPart('face'); editor.select([0]);
+  editor.useTool('extrude');
+  answer.resolve({ ...builder.edit(back, { kind: 'extrude', faces: [cageOuterFaces(back)[0]] }), chosen: [], joined: true }); await settle();
+  assert.deepEqual([log.said.at(-1), editor.selection], ['Extrude · The new cell met the cage and was joined to it · Ctrl+Z undoes', null]);
+  history.undo();
+  // And when it does come to the Cage as asked: in place.
+  const last = cage().userData.cage; editor.setPart('face'); editor.select([0]);
+  editor.useTool('extrude');
+  answer.resolve(builder.edit(last, { kind: 'extrude', faces: [cageOuterFaces(last)[0]] })); await settle();
+  assert.deepEqual([cage().userData.cage.cells.length, cage().userData.cage.blend, log.said.at(-1)], [2, .5, 'Extrude · 1 new face chosen · W moves it · Ctrl+Z undoes']);
 });
 
 test('Shift+E creases the chosen edges, and smooths them again where all are creased; the box sets a crease between; L cuts a loop across one edge and chooses the ring', async () => {

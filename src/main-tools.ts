@@ -182,7 +182,9 @@ export function createMainTools(deps: ToolsDeps) {
     onSelectionChange: syncComponentTools, onMoved: () => tools.sync(), isKeyFree: event => commandFor(event) === undefined,
     // The Cage's tools (cage-tools.ts): each a step of its own, said in the footer, their buttons in the Inspector.
     tools: { edit: cageEdited, say: words => { document.querySelector('#status')!.textContent = words; },
-      step: change => { beginEdit(); change(); modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); commitEdit(); syncPaletteSoon(); },
+      // (Never inside another edit: a step begun while one is open would join it, and its commit would close it early.)
+      editing: () => !!getHistory()?.editing,
+      step: change => { beginEdit(); try { change(); modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); } finally { commitEdit(); } syncPaletteSoon(); },
       show: createCageToolsView(document, tool => getCageHandles()?.useTool(tool), weight => getCageHandles()?.setCrease(weight)) } }));
   setCurveEditor(createCurveEditor({
     canvas: renderer.domElement, getCamera: () => view.camera,

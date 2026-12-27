@@ -32,7 +32,10 @@ export type CageEdit =
   | { kind: 'inset'; faces: number[][]; amount: number }
   | { kind: 'loop'; edge: [number, number]; at: number };
 /** What comes back: the cage after it, as the lab writes one, and its new faces or edges, to be chosen. */
-export type CageEdited = { model: CageRecord; part: 'edge' | 'face'; chosen: number[][] };
+export type CageEdited = { model: CageRecord; part: 'edge' | 'face'; chosen: number[][];
+  /** An Extrude whose new cell met the cage and was joined to it, as the lab joins them: `chosen` is then the walls of
+   * the join, of points the cage had, and not new end faces (none, where two flush faces were stitched). */
+  joined?: true };
 
 /** Why `tool` cannot be used on `count` chosen of `part`, in the footer's words; nothing where it can. */
 export function cageToolRefusal(tool: CageTool, part: CagePart, count: number): string | undefined {

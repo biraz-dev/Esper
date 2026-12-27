@@ -15,7 +15,9 @@ import { load } from './load-typescript.mjs';
 // tool of another part; the helper changing the cage handed to it, taking a face between two cells, refusing at 64
 // cells where 64 is allowed, or with no limit on points; a Loop cut giving back every edge its ring touches; an edit
 // queued behind the settles; the page's own record handed to the maker; a 0 typed in the box read as nothing; a box
-// being typed in overwritten; Loop cut shown among a face's tools.
+// being typed in overwritten; Loop cut shown among a face's tools. For the review's mends (27 December): a join not
+// said (never marked, or marked only where nothing came back); a TypeError said as the lab's refusal; a key that leaves
+// the stored surface out, or hashes it again at every pose.
 
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
@@ -25,7 +27,7 @@ const { cageOuterEdges, cageOuterFaces, cagePartKey } = await load('cage-parts')
 const { cageForm, CAGE_FORMS } = await load('cage-forms');
 const { newCageMesh } = await load('cage-record');
 const { createCageRequests } = await load('cage-requests');
-const { setCageGridMaker, clearCageGrids, cageEdited } = await load('cage-volumes');
+const { setCageGridMaker, clearCageGrids, cageEdited, cageKey } = await load('cage-volumes');
 const { encodeProject, decodeProject } = await load('project');
 const { captureSceneObjects } = await load('scene-state');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
@@ -156,9 +158,14 @@ test('Inset puts a border inside each chosen face and Loop cut a ring across the
     for (const edge of ring) assert.ok(after[edge].every(id => id >= record.verts.length), `${form}: between new points`);
     // The edge cut is two now: neither end pair is an edge any more.
     assert.equal(after.some(edge => cagePartKey(edge) === cagePartKey(edges[0])), false, `${form}: the edge is cut`);
-    for (const { model } of [inset, loop]) {
+    const grid = builder.build(record).grid;
+    for (const [tool, { model }] of [['Inset', inset], ['Loop cut', loop]]) {
       assert.ok(model.cells.length <= CAGE_MOST.cells && model.verts.length <= CAGE_MOST.verts);
-      assert.ok(builder.build(model).grid.length > 1000, `${form}: a form`);
+      // The form is held: the grid of the cage after is the grid of the cage before, sample for sample.
+      const after = builder.build(model).grid;
+      let differ = after.length === grid.length ? 0 : -1;
+      if (!differ) for (let i = 0; i < grid.length; i++) if (grid[i] !== after[i]) differ++;
+      assert.deepEqual([after.length > 1000, differ], [true, 0], `${form}: ${tool} leaves the form as it was`);
       // A crease after it drops the pose kept, as the lab's does.
       assert.equal('frozen' in cageCreased(model, [0], 1), false);
     }
@@ -168,15 +175,64 @@ test('Inset puts a border inside each chosen face and Loop cut a ring across the
 });
 
 test('every face and edge of every starting form takes its tools: none is refused on a cage as it was made', () => {
-  const taken = {};
+  const taken = {}, joins = {};
   for (const form of FORMS) {
-    const record = cageForm(form), faces = cageOuterFaces(record), edges = cageOuterEdges(record), refused = [];
-    const tries = (tool, count) => { for (let i = 0; i < count; i++) { try { builder.edit(record, cageEditOf(record, tool, [i])); } catch (error) { refused.push(`${tool} ${i}: ${error.message}`); } } };
+    const record = cageForm(form), faces = cageOuterFaces(record), edges = cageOuterEdges(record), refused = [], had = record.verts.length;
+    const tries = (tool, count) => {
+      for (let i = 0; i < count; i++) {
+        let edited;
+        try { edited = builder.edit(record, cageEditOf(record, tool, [i])); } catch (error) { refused.push(`${tool} ${i}: ${error.message}`); continue; }
+        // What is given back is new, every point of it, but for an Extrude that met the cage and was joined to it,
+        // which says so.
+        const fresh = edited.chosen.length > 0 && edited.chosen.every(ids => ids.every(id => id >= had));
+        assert.equal(!!edited.joined, !fresh, `${form} ${tool} ${i}: ${edited.joined ? 'joined' : 'new'}, of ${JSON.stringify(edited.chosen)}`);
+        if (edited.joined) { assert.equal(tool, 'extrude'); (joins[form] ??= []).push([i, edited.model.verts.length - had, edited.model.cells.length - record.cells.length]); }
+      }
+    };
     tries('extrude', faces.length); tries('inset', faces.length); tries('loop', edges.length);
     assert.deepEqual(refused, [], form);
     taken[form] = [faces.length, edges.length];
   }
   assert.deepEqual(taken, { curl: [38, 76], box: [6, 12], handle: [54, 108], horns: [50, 100] });
+  // One face of the 148 meets the cage: the Open handle's open end reaches the part it faces, and the lab joins them
+  // (a cell more, no new point).
+  assert.deepEqual(joins, { handle: [[45, 0, 1]] });
+});
+
+test('a fault of the lab\'s code itself is no refusal: it is said as a fault, where the lab\'s own refusals keep their words', () => {
+  const lab = cageLab().Cage, model = cageForm('box'), face = cageOuterFaces(model)[0];
+  const thrown = error => refusal(() => editedCage({ Cage: { ...lab, extrudeRegion() { throw error; } } }, model, { kind: 'extrude', faces: [face] }));
+  assert.equal(thrown(new TypeError('points is not iterable')), 'The tool failed inside the cage\'s own code, and nothing was changed (points is not iterable).');
+  assert.equal(thrown(new RangeError('Invalid array length')), 'The tool failed inside the cage\'s own code, and nothing was changed (Invalid array length).');
+  assert.equal(thrown(new Error('This cell would collapse.')), 'This cell would collapse.');
+  // (The lab's stored surface read from a record that has a broken one: its checkpoint, before any tool.)
+  assert.match(refusal(() => editedCage({ Cage: { ...lab, checkpoint() { throw new TypeError('x is undefined'); } } }, model, { kind: 'extrude', faces: [face] })), /^The tool failed inside the cage's own code/);
+});
+
+test('a Cage\'s key is by its content, its stored surface hashed once: a pose of a drag hashes only the rest', () => {
+  const record = cageForm('box'), made = builder.edit(record, cageEditOf(record, 'inset', [0])).model;
+  // A plain record's key is the one it always had: two hashes of its text and the text's length.
+  const text = JSON.stringify(record);
+  let a = 0x811c9dc5, b = 0x9747b28c;
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 2246822507) ^ (b >>> 15); }
+  assert.equal(cageKey(record), `cage:${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}:${text.length}`);
+  // The same content, in objects of its own (as Undo makes them): the same key.
+  const key = cageKey(made);
+  assert.equal(cageKey(structuredClone(made)), key);
+  // A point moved, the stored surface shared (as a drag's pose shares it): another key. Likewise each stored part changed, or gone.
+  const moved = { ...made, verts: made.verts.map((point, i) => i ? point : [point[0] + .001, point[1], point[2]]) };
+  const others = [moved, { ...made, detail: { ...made.detail, extra: 1 } }, { ...made, frozen: { ...made.frozen, extra: 1 } },
+    (({ detail, ...rest }) => rest)(made), (({ frozen, ...rest }) => rest)(made), (({ detail, frozen, ...rest }) => rest)(made),
+    { ...made, detail: made.frozen, frozen: made.detail }];
+  const all = [key, ...others.map(cageKey)];
+  assert.equal(new Set(all).size, all.length, 'each differs');
+  // Hashed once: a pose that shares the stored surface never reads it again (a getter in it would be read by a second hashing).
+  let reads = 0;
+  const watched = { ...made, detail: Object.defineProperty({ ...made.detail }, 'watch', { enumerable: true, get() { reads++; return 1; } }) };
+  cageKey(watched);
+  assert.equal(reads, 1);
+  cageKey({ ...watched, verts: moved.verts }); cageKey({ ...watched, blend: .25 });
+  assert.equal(reads, 1, 'the stored surface is not read again for another pose');
 });
 
 test('an edited cage is written into a project and read again as it was, checked in Rust as every Cage is', () => {

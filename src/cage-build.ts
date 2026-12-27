@@ -123,7 +123,9 @@ export interface CageBuilder {
  * edges that are new, for the page to choose. The lab's functions change the model they are given, so they are given a
  * copy; what comes back is the model as the lab writes one to a file (JSON), which is what a Cage's record is.
  * - Extrude: the faces grow a cell each, by the depth the lab picks (its own first step, shortened where that would
- *   fold); the new caps are chosen. Inward, a pocket, needs calls this build of the engine does not have: not offered.
+ *   fold); the new caps are chosen. Where the new cell reaches a facing part of the cage, the lab joins the two
+ *   (`joined`), and gives back the join's walls or nothing. Inward, a pocket, needs calls this build of the engine
+ *   does not have: not offered.
  * - Inset: each face, or each island of faces, gets a border of `amount` of its width; the faces within are chosen. The
  *   form stays as it was: the lab keeps the surface from before (a frozen guide and its charts) until a point moves.
  * - Loop cut: a ring of new edges across `edge`, at `at` of the way along it, round every cell the loop passes; the new
@@ -131,25 +133,39 @@ export interface CageBuilder {
  * A cage past the record's limits (CAGE_MOST) is refused: the lab checks some of its edits for them, not all.
  */
 export function editedCage(scripts: CageScripts, model: CageModel, edit: CageEdit): CageEdited {
-  const { Cage } = scripts, next = Cage.checkpoint(model);
-  const top = Cage.topology(next) as CageLabTopology;
+  const { Cage } = scripts, had = model.verts.length;
+  let next: CageModel, top: CageLabTopology;
+  try { next = Cage.checkpoint(model); top = Cage.topology(next) as CageLabTopology; } catch (error) { throw labFault(error); }
   const faces = (list: number[][], doing: string): CageLabFace[] => list.map(ids => {
     const face = top.all.get(Cage.key(ids));
     if (!face || face.count !== 1) throw new Error(`Choose faces of the cage's outside to ${doing}.`);
     return { ci: face.ci, fi: face.fi, ids: face.ids };
   });
-  let part: CageEdited['part'], chosen: number[][];
-  if (edit.kind === 'extrude') { part = 'face'; chosen = Cage.extrudeRegion(next, faces(edit.faces, 'extrude')).map(face => [...face.ids]); }
-  else if (edit.kind === 'inset') { part = 'face'; chosen = Cage.insetRegion(next, faces(edit.faces, 'inset'), edit.amount).map(face => [...face.ids]); }
-  else {
-    const first = Cage.split(next, { ids: [...edit.edge] }, edit.at);
-    part = 'edge';
-    chosen = (Cage.topology(next) as CageLabTopology).edges.filter(({ ids }) => ids.every(id => id >= first)).map(({ ids }) => [...ids]);
-  }
+  let part: CageEdited['part'], chosen: number[][], joined = false;
+  try {
+    if (edit.kind === 'extrude') {
+      part = 'face'; chosen = Cage.extrudeRegion(next, faces(edit.faces, 'extrude')).map(face => [...face.ids]);
+      // (Where the new cell reaches a facing part of the cage, the lab joins the two: what it gives back is then the
+      // join's walls, of points the cage had, or nothing.)
+      joined = !chosen.length || chosen.some(ids => ids.some(id => id < had));
+    } else if (edit.kind === 'inset') { part = 'face'; chosen = Cage.insetRegion(next, faces(edit.faces, 'inset'), edit.amount).map(face => [...face.ids]); }
+    else {
+      const first = Cage.split(next, { ids: [...edit.edge] }, edit.at);
+      part = 'edge';
+      chosen = (Cage.topology(next) as CageLabTopology).edges.filter(({ ids }) => ids.every(id => id >= first)).map(({ ids }) => [...ids]);
+    }
+  } catch (error) { throw labFault(error); }
   if (next.cells.length > CAGE_MOST.cells || next.verts.length > CAGE_MOST.verts) {
     throw new Error(`This would take the cage past ${CAGE_MOST.cells} cells or ${CAGE_MOST.verts} points, the most a cage holds.`);
   }
-  return { model: JSON.parse(JSON.stringify(next)) as CageEdited['model'], part, chosen };
+  return { model: JSON.parse(JSON.stringify(next)) as CageEdited['model'], part, chosen, ...(joined ? { joined: true as const } : {}) };
+}
+/** What the lab threw, as it is said: its own refusal as it worded it; a fault of the code itself (a TypeError and the
+ * like, which is no refusal) in a line that says so. */
+function labFault(error: unknown): unknown {
+  const name = (error as { name?: unknown } | null)?.name;
+  if (name !== 'TypeError' && name !== 'RangeError' && name !== 'ReferenceError') return error;
+  return new Error(`The tool failed inside the cage's own code, and nothing was changed (${(error as Error).message}).`);
 }
 
 /** A grid's size in millimetres, from the engine's layout. */

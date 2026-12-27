@@ -136,8 +136,12 @@ test('a Cage\'s tools: Extrude and Inset on a chosen face, Loop cut and Crease o
   await expect(row).toBeVisible();
   await expect(page.locator('#cage-tool-extrude')).toBeDisabled();
   await expect(page.locator('#cage-tool-loop')).toBeHidden();
+  // (Counted once the Cage's form has come, when its edges are drawn along the surface: until then every handle
+  // stands between its control points, those turned away too.)
+  await expect.poll(() => page.locator('.cage-wires polyline[visibility="visible"]').count(), { timeout: 120_000, message: 'the form has come' }).toBeGreaterThan(2);
   const faces = await handles('face').count();
   expect(faces).toBeGreaterThan(0);
+  expect(faces, 'only the faces turned to the view').toBeLessThan(6);
   await handles('face').first().click(); await idle(page);
   await expect(page.locator('#cage-tool-extrude')).toBeEnabled();
   await expect(page.locator('#sdf-combine'), 'Combine stays out of the way of the chosen face').toBeHidden();
@@ -156,7 +160,9 @@ test('a Cage\'s tools: Extrude and Inset on a chosen face, Loop cut and Crease o
   await key(page, '2');
   await expect(page.locator('#cage-tool-extrude')).toBeHidden();
   await expect(page.locator('#cage-tool-loop')).toBeDisabled();
+  await expect.poll(() => page.locator('.cage-wires polyline[visibility="visible"]').count(), { timeout: 120_000, message: 'the form has come again' }).toBeGreaterThan(2);
   const edges = await handles('edge').count();
+  expect(edges, 'only the edges turned to the view').toBeLessThan(12);
   await handles('edge').first().click(); await idle(page);
   await expect(page.locator('#cage-crease')).toHaveValue('0');
   await clickControl(page, '#cage-tool-loop');

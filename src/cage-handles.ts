@@ -45,6 +45,8 @@ export type CageHandlesOptions = {
   tools?: {
     edit: (record: CageRecord, edit: CageEdit) => Promise<CageEdited>;
     step: (change: () => void) => void;
+    /** Whether an edit is open (a slider held, a value being scrubbed): a step now would close it early. */
+    editing?: () => boolean;
     say: (words: string) => void;
     show?: (state: CageToolsState | null) => void;
   };
@@ -403,7 +405,7 @@ export function createCageHandles(options: CageHandlesOptions) {
   /** Creases the chosen edges by `weight` (0 to 1), in one Undo step. */
   function crease(weight: number) {
     const object = getSelected();
-    if (!tools || !object || object !== owner || part !== 'edge' || working || !canEdit()) return;
+    if (!tools || !object || object !== owner || part !== 'edge' || working || !canEdit() || tools.editing?.()) return;
     const record = object.userData.cage as CageRecord, next = cageCreased(record, items, weight);
     if (next === record) return;
     tools.step(() => { object.userData.cage = next; });
@@ -415,26 +417,35 @@ export function createCageHandles(options: CageHandlesOptions) {
    * new faces or edges are chosen, unless the Cage has changed meanwhile, when nothing is done and the footer says so. */
   function useTool(tool: CageTool) {
     const object = getSelected();
-    if (!tools || !object || working) return;
-    const mine = owner === object ? items : [], refusal = !canEdit() ? 'Finish the active operation first' : cageToolRefusal(tool, part, mine.length);
+    if (!tools || !object) return;
     const { name } = CAGE_TOOLS[tool];
+    if (working) { tools.say(`${name} · Another tool is still at work`); return; }
+    const mine = owner === object ? items : [];
+    const refusal = !canEdit() || tools.editing?.() ? 'Finish the active operation first' : cageToolRefusal(tool, part, mine.length);
     if (refusal) { tools.say(refusal); return; }
     const record = object.userData.cage as CageRecord;
     if (tool === 'crease') { crease(cageCreaseOf(record, mine) === 1 ? 0 : 1); return; }
+    // (What is asked, worked out before anything is marked as at work.)
+    const asked = cageEditOf(record, tool, mine);
     working = true;
     tools.say(`${name} · Working`);
-    tools.edit(record, cageEditOf(record, tool, mine)).then(edited => {
+    tools.edit(record, asked).then(edited => {
       working = false;
-      if (getSelected() !== object || object.userData.cage !== record || gesture || drag || !canEdit()) {
-        tools.say(`${name} · The Cage changed meanwhile, so nothing was done · Try again`);
-      } else {
+      // Another shape is selected by now, or this one was made anew (Undo, a project opened): nothing is done, and
+      // nothing said over what the footer says of that.
+      if (getSelected() !== object) { /* dropped */ }
+      else if (object.userData.cage !== record) tools.say(`${name} · The Cage changed meanwhile, so nothing was done · Try again`);
+      else if (gesture || drag || !canEdit() || tools.editing?.()) tools.say(`${name} · The page was busy when the new cage came, so nothing was done · Try again`);
+      else {
         tools.step(() => {
           object.userData.cage = edited.model;
           if (part !== edited.part) setPart(edited.part, false);
           pick(object, cageChosenAfter(edited.model, edited), true);
         });
-        const count = items.length, what = edited.part;
-        tools.say(`${name} · ${count} new ${what}${count === 1 ? '' : 's'} chosen · W moves ${count === 1 ? 'it' : 'them'} · Ctrl+Z undoes`);
+        const count = items.length, what = `${edited.part}${count === 1 ? '' : 's'}`;
+        tools.say(edited.joined
+          ? `${name} · The new cell met the cage and was joined to it${count ? ` · ${count} ${what} of the join chosen` : ''} · Ctrl+Z undoes`
+          : `${name} · ${count} new ${what} chosen · W moves ${count === 1 ? 'it' : 'them'} · Ctrl+Z undoes`);
       }
       redraw(); tools.show?.(toolsState());
     }, error => {
@@ -574,13 +585,13 @@ export function createCageHandles(options: CageHandlesOptions) {
         const row = along[e], middle = laid ? laid.along >> 1 : 0;
         const hidden = !row || !row[middle] || !placed!(laid!.edges, 3 * (laid!.along * e + middle), laid!.edgeNormals, 3 * e).facing;
         setAttribute(curve, 'visibility', hidden ? 'hidden' : 'visible');
+        setAttribute(curve, 'data-chosen', String(!hidden && marked.has(e)));
+        setAttribute(curve, 'data-creased', String(!hidden && (record.creases[cagePartKey(outer[e])] ?? 0) > 0));
         if (hidden) return;
         let first = middle, last = middle;
         while (first > 0 && row[first - 1]) first--;
         while (last < row.length - 1 && row[last + 1]) last++;
         setAttribute(curve, 'points', row.slice(first, last + 1).join(' '));
-        setAttribute(curve, 'data-chosen', String(marked.has(e)));
-        setAttribute(curve, 'data-creased', String((record.creases[cagePartKey(outer[e])] ?? 0) > 0));
       });
       const filled = part === 'face' ? items : [], sides = cageFaceEdges(record);
       while (fills.length < filled.length) {
