@@ -118,7 +118,7 @@ test('the Inspector\'s Soft row shows the settings, leaves a reach being typed a
 });
 
 test('a share of a turn: the same axis and centre, the angle times the weight, the distance from the axis kept; a scale or a move has no share', async () => {
-  const { turnOf, turnShare, turnShareAbout } = await load('turn-share');
+  const { turnOf, turnShare, turnShareAbout, turnFollowed, turnMemory } = await load('turn-share');
   const axis = new THREE.Vector3(1, 2, -1).normalize(), angle = 2.2, centre = new THREE.Vector3(3, -4, 5);
   const linear = new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationAxis(axis, angle));
   const read = turnOf(linear);
@@ -144,4 +144,48 @@ test('a share of a turn: the same axis and centre, the angle times the weight, t
   // A half turn (no cotangent to speak of) and a tiny one.
   for (const turn of [Math.PI, 1e-4]) assert.ok(point.clone().applyMatrix4(turnShareAbout(about(turn, 0), .5)).distanceTo(point.clone().applyMatrix4(about(turn / 2, 0))) < 1e-7, String(turn));
   assert.deepEqual([turnShareAbout(new THREE.Matrix4().makeTranslation(1, 2, 3), .5), turnShareAbout(new THREE.Matrix4().makeScale(2, 2, 2), .5)], [null, null]);
+});
+
+// A turn followed (GitHub's review of pull request #21: a share read from the matrix leapt across the axis past a half
+// turn). Wrong versions each seen to fail here or in cage-handles.test.mjs's gizmo test: the handle's share, or the
+// control point's, read without the gesture's memory; a whole turn taken for no turn; the other way round not seen;
+// whole turns not counted; the centre forgotten at a whole turn; nothing remembered; no axis at a whole turn.
+test('a gesture\'s turn is followed past a half turn and past whole ones, either way round: a carried point never leaps across the axis or snaps home', async () => {
+  const { turnFollowed, turnShare, turnShareAbout, turnMemory } = await load('turn-share');
+  const axis = new THREE.Vector3(2, -1, 3).normalize(), centre = new THREE.Vector3(-6, 2, 9), point = new THREE.Vector3(4, 4, -1);
+  const matrix = turn => new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationAxis(axis, turn));
+  const about = turn => new THREE.Matrix4().makeTranslation(centre.x, centre.y, centre.z).multiply(new THREE.Matrix4().makeRotationAxis(axis, turn)).multiply(new THREE.Matrix4().makeTranslation(-centre.x, -centre.y, -centre.z));
+  for (const way of [1, -1]) {
+    // The hand goes round by 25 degrees a frame, to two and a quarter turns, and back by 40 a frame to where it began.
+    const step = 25 * Math.PI / 180, back = 40 * Math.PI / 180, turns = [];
+    for (let turn = step; turn < 4.5 * Math.PI; turn += step) turns.push(way * turn);
+    turns.push(way * 2 * Math.PI, way * 4 * Math.PI);   // (Whole turns exactly, where the matrix shows none.)
+    turns.sort((a, b) => way * (a - b));
+    for (let turn = turns.at(-1) - way * back; way * turn > 1e-6; turn -= way * back) turns.push(turn);
+    turns.push(0);
+    const gesture = {}, held = {}, memory = turnMemory(gesture);
+    assert.equal(turnMemory(gesture), memory, 'one memory a gesture');
+    let passedHalf = 0, whole = 0;
+    for (const turn of turns) {
+      const followed = turnFollowed(matrix(turn), memory);
+      if (turn === 0) { assert.ok(followed && Math.abs(followed.angle) < 1e-9, 'back where it began: no turn left'); continue; }
+      assert.ok(followed, `a turn at ${turn}`);
+      // The same turn as the hand's: the same axis and angle, or both the other way round.
+      const sign = Math.sign(followed.axis.dot(axis));
+      assert.ok(Math.abs(followed.axis.dot(axis)) > 1 - 1e-9 && Math.abs(sign * followed.angle - turn) < 1e-7, `${turn}: followed as ${sign * followed.angle}`);
+      // A point at 0.3 goes 0.3 of that angle about the same centre, wherever the hand has come to.
+      const share = turnShareAbout(about(turn), .3, turnMemory(held));
+      assert.ok(share, `a share at ${turn}`);
+      assert.ok(point.clone().applyMatrix4(share).distanceTo(point.clone().applyMatrix4(about(.3 * turn))) < 1e-6, `${turn}: the point at 0.3 of it`);
+      const linear = turnShare(matrix(turn), .3, turnMemory(held));
+      assert.ok(new THREE.Matrix4().setFromMatrix3(linear).elements.every((value, i) => Math.abs(value - new THREE.Matrix4().makeRotationAxis(axis, .3 * turn).elements[i]) < 1e-7));
+      if (Math.abs(turn) > Math.PI) passedHalf++;
+      if (Math.abs(Math.abs(turn) / (2 * Math.PI) - Math.round(Math.abs(turn) / (2 * Math.PI))) < 1e-12) whole++;
+    }
+    assert.ok(passedHalf > 10 && whole >= 2, `${passedHalf} past a half turn, ${whole} whole turns`);
+    // Back where it began, the share is none: the point stays (the page then takes the straight way, which is no way).
+    assert.equal(turnShareAbout(about(0), .3, turnMemory(held)), null);
+  }
+  // Without a memory, as before: the shorter way round.
+  assert.ok(Math.abs(turnFollowed(matrix(4)).angle - (2 * Math.PI - 4)) < 1e-9);
 });

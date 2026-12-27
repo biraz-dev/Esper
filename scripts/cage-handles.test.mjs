@@ -1302,6 +1302,26 @@ test('the gizmo turns each carried point by its share of the angle, about what i
     if (weight > .2 && weight < .8 && fromAxis(was) > 1) judged++;
   }
   assert.ok(judged > 0, 'some carried point at a middling weight, off the axis');
+  // One gesture turned on, frame by frame, past a half turn to a whole one: each carried point goes its share of the
+  // angle the hand has come to, its handle and its control point alike. It never leaps across the axis as the gizmo
+  // passes a half turn, and at a whole turn, where the gizmo's own change is none, it stands at its share of one.
+  {
+    cage().userData.cage = record; editor.update();
+    const now = editor.targets, starts = now.map(target => captureTransform(target)), was = new Map(now.map(target => [target.userData.cagePoint, target.position.clone()]));
+    const weights = new Map(now.map(target => [target.userData.cagePoint, target.userData.selectionWeight]));
+    editor.beginTransform();
+    for (const degrees of [40, 80, 120, 160, 200, 240, 280, 320, 360]) {
+      const turn = degrees * Math.PI / 180, delta = degrees === 360 ? new THREE.Matrix4() : about(new THREE.Matrix4().makeRotationAxis(axis, turn));
+      for (const start of starts) applyWeightedTransform(start, delta);
+      editor.applyTransforms();
+      for (const [i, weight] of weights) {
+        const share = about(new THREE.Matrix4().makeRotationAxis(axis, turn * weight));
+        assert.ok(now.find(target => target.userData.cagePoint === i).position.distanceTo(was.get(i).clone().applyMatrix4(share)) < 1e-6, `handle ${i} at ${weight}, ${degrees} degrees`);
+        assert.ok(world(cage().userData.cage, i).distanceTo(world(record, i).applyMatrix4(share)) < 1e-6, `point ${i} at ${weight}, ${degrees} degrees`);
+      }
+    }
+    editor.cancelTransform(); editor.endTransform();
+  }
   // Scaled by 2 about the pivot: each goes its weight's share of the straight way out.
   const scaled = gesture(about(new THREE.Matrix4().makeScale(2, 2, 2)));
   for (const [i, weight] of scaled.weights) {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { applyTransform, captureTransform } from './group-transform';
-import { turnShareAbout } from './turn-share';
+import { turnMemory, turnShareAbout } from './turn-share';
 
 export function rotationSnapForRatio(ratio: number): number | null {
   return Number.isFinite(ratio) && ratio <= 1 ? Math.PI / 180
@@ -44,8 +44,9 @@ export function applyWeightedTransform(start: ReturnType<typeof captureTransform
   if (weight === 1) return;
   const original = new THREE.Vector3().setFromMatrixPosition(start.matrix);
   // (A point that a soft selection carries along goes its share of a turn's angle round the same centre, and so keeps
-  // its distance from the axis: turn-share.ts. Paint's weights go the straight way, as they always have.)
-  const share = start.mesh.userData.selectionSoft === true ? turnShareAbout(delta, weight) : null;
+  // its distance from the axis: turn-share.ts. Paint's weights go the straight way, as they always have. `start`,
+  // which lasts the gesture, keeps the angle the hand has come to, past a half turn and past whole ones.)
+  const share = start.mesh.userData.selectionSoft === true ? turnShareAbout(delta, weight, turnMemory(start)) : null;
   if (share) start.mesh.position.copy(original).applyMatrix4(share);
   else start.mesh.position.lerpVectors(original, original.clone().applyMatrix4(delta), weight);
   if (start.mesh.matrixAutoUpdate) start.mesh.updateMatrix();
