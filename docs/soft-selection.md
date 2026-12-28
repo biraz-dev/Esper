@@ -151,4 +151,11 @@ Picks made while building this, theirs to change: the nine listed in its STATUS 
 
 **Object (28 December, stage 2's second half).** A shape's own place stays the place it is seen at, always; the Field keeps each shape's share of its move (`whole`, by id, in its data), and `src/whole-fields.ts` moves the shapes on or back by the difference whenever a Field is changed, hidden, shown or removed: at each frame, and before each step of Undo is kept. So the display, picking, Align, cuts, the engine and exports need know nothing of it, and such a Field bends nothing. The other way, places at rest with the move worked out whenever they are read, would have reached every one of them. The tool is `src/soft-objects.ts`, behind the same switch and row as the spot (`src/soft-spot.ts`). What goes along, the picks and the limits are in the STATUS entry of 28 December.
 
-Not built yet: Surface mode.
+**Surface on a Cage (28 December, stage 3).** The Soft row's **Mode** says Volume or Surface, and so does a soft Field's own row.
+
+- **The weights** (`softAlong` in `src/cage-soft.ts`): the shortest way from point to point over the faces of all the cage's cells, along their sides and straight across them (`cageLinks`), by the falloff. It begins at the points that lie on what was chosen.
+- **The Field** keeps only its stretches, as in Volume, and `soft.along`: no numbers of points, so it holds when a loop is cut or merged beneath it. Its weights are walked anew on the cage as the Fields before it leave it (`sharesAlong` in `src/cage-fields.ts`).
+- **A point dragged under such a Field** changes the ways along the cage a little, so its place is solved again until it settles (`cageBaseUnder`).
+- **The gradient** (`softPointsShown` in `src/soft-tint.ts`): each of up to 64 of the cage's points gives the display its place, how far out it lies along the form and which way that grows, in the uniforms Volume uses for its stretches; a pixel takes the distance from the points about it, the nearest counting by far the most, and then the falloff. An average of the weights alone drew a flat blob about every point.
+
+Not built yet: Surface mode on other shapes (stage 4).

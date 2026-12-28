@@ -53,7 +53,7 @@ type Options = {
    * A way of viewing, the same for every Cage: neither undone nor saved. */
   cagePointsOnSurface?: { get: () => boolean; set: (on: boolean) => void };
   /** A soft Field (cage-fields.ts): its falloff set, and Collapse (its move written into the Cage's own points). */
-  softField?: { curve: (field: Mesh, curve: string) => void; collapse: (field: Mesh) => void; whole: (field: Mesh, on: boolean) => void };
+  softField?: { curve: (field: Mesh, curve: string) => void; collapse: (field: Mesh) => void; whole: (field: Mesh, on: boolean) => void; along: (field: Mesh, on: boolean) => void };
   /** What is picked on a Cage: its points, or the edges or faces of its outside (cage-handles.ts; 1, 2 and 3). */
   cagePart?: { get: () => CagePart; set: (part: CagePart) => void };
   /** Whether points of the selection are chosen (a Cage's points, edges or faces, a Lattice's points, a curve's
@@ -124,6 +124,7 @@ export function createOptions(options: Options) {
         <label id="field-whole-row" class="field-whole" title="Each shape beside the Field and within its Radius goes by its share of the move, by where its own pivot stands, and none is bent. For scattering and arranging."><input id="field-whole" type="checkbox"> Move shapes whole</label>
         <div id="field-soft" class="field-soft" hidden>
           <label title="How the move falls off from what was chosen to nothing at the reach (the Radius above).">Falloff <select id="field-soft-curve" aria-label="Soft Field falloff">${SOFT_CURVES.map(curve => `<option value="${curve}">${SOFT_CURVE_NAMES[curve]}</option>`).join('')}</select></label>
+          <label id="field-soft-way-row" title="How the reach goes from what was chosen. Volume: straight through space. Surface: along the form.">Mode <select id="field-soft-way" aria-label="Soft Field mode"><option value="volume">Volume</option><option value="surface">Surface</option></select></label>
           <button id="field-soft-collapse" type="button" title="Keeps the move and removes the Field: a Cage's own points take it (with any soft Field above it on the same Cage), or the shapes stay where they are. The form stays as it shows.">Collapse</button>
           <small id="field-soft-hint">A soft Field: it holds a soft move of the Cage above it and moves that Cage's points. Radius is its reach, measured from what was chosen. Hide it to see the form without it; delete it to take the move back.</small>
         </div>
@@ -234,6 +235,8 @@ export function createOptions(options: Options) {
   const fieldCollapse = panel.querySelector<HTMLButtonElement>('#field-soft-collapse')!;
   fieldCurve.onchange = () => { const object = single(); if (object?.userData.kind === 'field' && !options.isBusy()) options.softField?.curve(object, fieldCurve.value); sync(); };
   const fieldWhole = panel.querySelector<HTMLInputElement>('#field-whole')!, fieldWholeRow = panel.querySelector<HTMLElement>('#field-whole-row')!, fieldSoftHint = panel.querySelector<HTMLElement>('#field-soft-hint')!, cageHint = fieldSoftHint.textContent!;
+  const fieldWay = panel.querySelector<HTMLSelectElement>('#field-soft-way')!, fieldWayRow = panel.querySelector<HTMLElement>('#field-soft-way-row')!;
+  fieldWay.onchange = () => { const object = single(); if (object?.userData.kind === 'field' && !options.isBusy()) options.softField?.along(object, fieldWay.value === 'surface'); sync(); };
   fieldWhole.onchange = () => { const object = single(); if (object?.userData.kind === 'field' && !options.isBusy()) options.softField?.whole(object, fieldWhole.checked); sync(); };
   fieldCollapse.onclick = () => { const object = single(); if (object?.userData.kind === 'field' && !options.isBusy()) options.softField?.collapse(object); };
   const latticeInputs = (['x', 'y', 'z'] as const).map(axis => panel.querySelector<HTMLInputElement>(`#lattice-${axis}`)!);
@@ -627,6 +630,7 @@ export function createOptions(options: Options) {
     // (A soft Field of a Cage moves its points, never shapes.)
     const wholeField = kind === 'field' ? (object!.userData.field as FieldData | undefined)?.whole : undefined;
     setProperty(fieldWholeRow, 'hidden', !!softField && !wholeField); setProperty(fieldWhole, 'checked', !!wholeField); setProperty(fieldWhole, 'disabled', options.isBusy());
+    setProperty(fieldWayRow, 'hidden', !softField || !!wholeField); if (softField) { setValue(fieldWay, softField.along ? 'surface' : 'volume'); setProperty(fieldWay, 'disabled', options.isBusy()); }
     if (softField) setText(fieldSoftHint, wholeField ? `It moves ${wholeField.length} shape${wholeField.length === 1 ? '' : 's'} whole. Radius is its reach. Hide it to see them where they were; delete it to take the move back; Collapse to keep it.` : cageHint);
     if (softField) { setValue(fieldCurve, softField.curve); setProperty(fieldCurve, 'disabled', options.isBusy()); setProperty(fieldCollapse, 'disabled', options.isBusy()); }
     lattice.hidden = kind !== 'lattice';

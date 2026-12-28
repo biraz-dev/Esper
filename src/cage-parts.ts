@@ -70,3 +70,15 @@ export function cagePartsPoints(record: Pick<CageRecord, 'cells' | 'verts'>, par
   });
   return { ids: [...weight.keys()], weights: [...weight.values()] };
 }
+
+const linked = new WeakMap<object, number[][]>();
+/** The points next to each point along the cage: over a side of a face, or straight across one, of any of its cells. */
+export function cageLinks(record: Pick<CageRecord, 'cells' | 'verts'>): number[][] {
+  let links = linked.get(record.cells);
+  if (links && links.length === record.verts.length) return links;
+  const sets = record.verts.map(() => new Set<number>());
+  for (const cell of record.cells) for (const slots of FACES) for (const a of slots) for (const b of slots) if (cell[a] !== cell[b]) sets[cell[a]]?.add(cell[b]);
+  links = sets.map(set => [...set]);
+  linked.set(record.cells, links);
+  return links;
+}

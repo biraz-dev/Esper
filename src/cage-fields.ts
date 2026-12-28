@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import type { CageRecord } from './cage-record';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
 import { pinnedPoints } from './cage-edit';
-import { SOFT_LEAST_WEIGHT, softReach, softWeight, type SoftCurve } from './cage-soft';
+import { cageLinks } from './cage-parts';
+import { SOFT_LEAST_WEIGHT, softAlong, softReach, softWeight, type SoftCurve } from './cage-soft';
 import { FIELD_SOFT_STRETCHES, normalizeField, type FieldData } from './field';
 import { turnMemory, turnShareAbout } from './turn-share';
 
@@ -39,16 +40,28 @@ export function softShareAt(core: readonly number[], reach: number, curve: SoftC
   return most;
 }
 
-/** One Field's move of a point of the record, in place; null where the Field moves nothing. */
-function mover(field: CageField): ((point: THREE.Vector3) => void) | null {
+/** The falloff's weight for each point of the record where the Field's reach goes along the cage (Surface), by where
+ * the points stand as this Field takes them (`points`); null where it goes straight through space. */
+function sharesAlong(field: CageField, record: CageRecord, points: readonly THREE.Vector3[]): number[] | null {
+  const { soft, radius } = field.data;
+  if (!soft?.along) return null;
+  const at = new THREE.Vector3(), core = soft.core, stretches: { a: Point; b: Point; weight: number }[] = [];
+  for (let k = 0; k < core.length; k += 7) stretches.push({ a: [core[k], core[k + 1], core[k + 2]], b: [core[k + 3], core[k + 4], core[k + 5]], weight: core[k + 6] });
+  return softAlong(points.map(point => at.copy(point).applyMatrix4(field.frame).toArray() as Point), cageLinks(record), stretches, radius, soft.curve);
+}
+
+/** One Field's move of a point of the record, in place; null where the Field moves nothing. `shares`: each point's
+ * weight, where it is not told by the place alone (sharesAlong). */
+type Mover = (point: THREE.Vector3, id: number) => void;
+function mover(field: CageField, shares: readonly number[] | null = null): Mover | null {
   const { data, frame } = field, soft = data.soft;
   if (!soft || idle(data) || !(Math.abs(frame.determinant()) > 1e-12)) return null;
   const back = frame.clone().invert(), core = soft.core, reach = data.radius, [tx, ty, tz] = data.translation, [sx, sy, sz] = data.scale;
   const [rx, ry, rz] = data.rotation.map(angle => angle * Math.PI / 180), turns = rx !== 0 || ry !== 0 || rz !== 0;
   const x = new THREE.Vector3(), euler = new THREE.Euler(), turn = new THREE.Quaternion();
-  return point => {
+  return (point, id) => {
     x.copy(point).applyMatrix4(frame);
-    const w = softShareAt(core, reach, soft.curve, x) * data.strength;
+    const w = (shares ? shares[id] ?? 0 : softShareAt(core, reach, soft.curve, x)) * data.strength;
     if (w < SOFT_LEAST_WEIGHT) return;
     x.set(x.x * (1 + w * (sx - 1)), x.y * (1 + w * (sy - 1)), x.z * (1 + w * (sz - 1)));
     if (turns) x.applyQuaternion(turn.setFromEuler(euler.set(rx * w, ry * w, rz * w, 'XYZ')));
@@ -67,17 +80,27 @@ function withPoints(record: CageRecord, verts: Point[]): CageRecord {
 /** `base` with each point moved by the Fields, in their order; a pinned point stays. `base` itself where none moves
  * anything. */
 export function cageUnderFields(base: CageRecord, fields: readonly CageField[]): CageRecord {
-  const movers = fields.map(mover).filter((move): move is (point: THREE.Vector3) => void => !!move);
+  const { points, movers } = carried(base, fields);
   if (!movers.length) return base;
-  const pinned = pinnedPoints(base), point = new THREE.Vector3();
   let verts: Point[] | undefined;
   base.verts.forEach((at, id) => {
-    if (pinned.has(id)) return;
-    point.set(at[0], at[1], at[2]);
-    for (const move of movers) move(point);
+    const point = points[id];
     if ((point.x !== at[0] || point.y !== at[1] || point.z !== at[2]) && point.toArray().every(Number.isFinite)) (verts ??= base.verts.slice() as Point[])[id] = [point.x, point.y, point.z];
   });
   return verts ? withPoints(base, verts) : base;
+}
+
+/** Where the Fields, one after another, bring each point of `base`, and each Field's move as it was made there. */
+function carried(base: CageRecord, fields: readonly CageField[]): { points: THREE.Vector3[]; movers: Mover[] } {
+  const pinned = pinnedPoints(base), points = base.verts.map(at => new THREE.Vector3(at[0], at[1], at[2])), movers: Mover[] = [];
+  for (const field of fields) {
+    if (!field.data.soft || idle(field.data)) continue;
+    const move = mover(field, sharesAlong(field, base, points));
+    if (!move) continue;
+    movers.push(move);
+    points.forEach((point, id) => { if (!pinned.has(id)) move(point, id); });
+  }
+  return { points, movers };
 }
 
 /** `base` with the points of `wanted` put where the Fields then show them at the places asked (the record's units):
@@ -85,13 +108,25 @@ export function cageUnderFields(base: CageRecord, fields: readonly CageField[]):
  * steps on the Fields' move measured about it, or failing that by plain ones. Where neither arrives, the nearest
  * found: a Field that moves farther than it reaches folds space over, and some places are then shown by no point. */
 export function cageBaseUnder(base: CageRecord, fields: readonly CageField[], wanted: ReadonlyMap<number, Point>): CageRecord {
-  const movers = fields.map(mover).filter((move): move is (point: THREE.Vector3) => void => !!move);
+  // (Along the cage a point's weight goes by where its neighbours stand too, those being put elsewhere with it: so
+  // it is done again from what came out, till the points settle.)
+  let out = base;
+  for (let round = fields.some(field => field.data.soft?.along) ? 30 : 1; round > 0; round--) {
+    const next = baseUnder(out, fields, wanted);
+    const moved = next === out ? 0 : next.verts.reduce((most, at, id) => Math.max(most, Math.hypot(at[0] - out.verts[id][0], at[1] - out.verts[id][1], at[2] - out.verts[id][2])), 0);
+    out = next;
+    if (moved <= 1e-8) break;
+  }
+  return out;
+}
+function baseUnder(base: CageRecord, fields: readonly CageField[], wanted: ReadonlyMap<number, Point>): CageRecord {
+  const { movers } = carried(base, fields);
   const pinned = pinnedPoints(base), verts = base.verts.slice() as Point[];
-  const show = (from: THREE.Vector3) => { const point = from.clone(); for (const move of movers) move(point); return point; };
+  const showFor = (id: number) => (from: THREE.Vector3) => { const point = from.clone(); for (const move of movers) move(point, id); return point; };
   let changed = false;
   for (const [id, place] of wanted) {
     if (pinned.has(id) || !base.verts[id] || !place.every(Number.isFinite)) continue;
-    const goal = new THREE.Vector3(...place), size = 1 + goal.length();
+    const goal = new THREE.Vector3(...place), size = 1 + goal.length(), show = showFor(id);
     // Two ways from where the point is now, the second where the first does not arrive: by the measured step and
     // the plain one, and by the plain one alone (as if the Fields moved the point as they move it here). The
     // measured step arrives where the Fields move as far as they reach and the plain one never settles; the plain
@@ -182,7 +217,7 @@ export function cageFieldsActing(mesh: THREE.Object3D, objects: readonly THREE.M
     if (!data.soft || idle(data) || !(Math.abs(matrix.determinant()) > 1e-12)) continue;
     const frame = frameOf(mesh, matrix);
     fields.push({ frame, data });
-    parts.push(`${frame.elements.join(',')};${data.radius};${data.strength};${data.translation};${data.rotation};${data.scale};${data.soft.curve};${coreId(data.soft.core)}`);
+    parts.push(`${frame.elements.join(',')};${data.radius};${data.strength};${data.translation};${data.rotation};${data.scale};${data.soft.curve};${data.soft.along ? 'along' : ''};${coreId(data.soft.core)}`);
   }
   return { fields, signature: parts.join('|') };
 }
@@ -239,6 +274,22 @@ export function softFieldShown(field: THREE.Object3D): { stretches: { a: Point; 
       weight: core[k + 6] * data.strength });
   }
   return { stretches, reach: data.radius * field.matrixWorld.getMaxScaleOnAxis(), curve: data.soft!.curve };
+}
+
+/** Of a soft Field whose reach goes along the cage: every point of its Cage where it shows now, in the world, with how
+ * much of the move it takes. Null for any other Field. */
+export function softFieldPoints(mesh: THREE.Object3D, field: THREE.Mesh, objects: readonly THREE.Mesh[] = scene()): { at: Point; weight: number }[] | null {
+  const data = field.userData.field as FieldData | undefined, base = mesh.userData.cage as CageRecord | undefined;
+  if (!data?.soft?.along || !base) return null;
+  mesh.updateWorldMatrix(true, false);
+  const before: CageField[] = [];
+  for (const each of cageFieldsOf(mesh, objects)) {
+    if (each === field) break;
+    each.updateWorldMatrix(true, false); before.push({ frame: frameOf(mesh, each.matrixWorld), data: each.userData.field as FieldData });
+  }
+  field.updateWorldMatrix(true, false);
+  const shares = sharesAlong({ frame: frameOf(mesh, field.matrixWorld), data }, base, carried(base, before).points)!, point = new THREE.Vector3();
+  return cageForm(mesh).verts.map((at, id) => ({ at: point.set(at[0], at[1], at[2]).multiplyScalar(CAGE_MM_PER_UNIT).applyMatrix4(mesh.matrixWorld).toArray() as Point, weight: shares[id] * data.strength }));
 }
 
 // ---- From a gesture to a Field ----

@@ -7,7 +7,9 @@ import { SOFT_CURVES, type SoftCurve } from './cage-soft';
  * numbers each (from, to, both in the Field's own frame, and the stretch's weight), and the falloff from them. Its
  * radius is then the reach, measured from those stretches. A soft Field moves the points of the Cage it stands
  * under (cage-fields.ts) and bends no clay. */
-export type FieldSoft = { core: number[]; curve: SoftCurve };
+export type FieldSoft = { core: number[]; curve: SoftCurve;
+  /** Whether the reach goes along the cage (Surface), not straight through space. */
+  along?: true };
 export const FIELD_SOFT_STRETCHES = 256;
 /** A shape that a Field moves whole, and the share of the Field's move it takes (whole-fields.ts). */
 export type WholeMember = { id: string; share: number;
@@ -35,7 +37,7 @@ export function normalizeField(input: Partial<FieldData> = {}): FieldData {
   // (The stretches are kept as the list they are, not copied: cage-fields.ts tells one list from another by it.)
   const soft: FieldSoft | undefined = Array.isArray(core) && core.length > 0 && core.length % 7 === 0 && core.length <= 7 * FIELD_SOFT_STRETCHES
     && core.every(value => Number.isFinite(value) && Math.abs(value) <= 10_000_000)
-    ? { core, curve: SOFT_CURVES.includes(input.soft!.curve) ? input.soft!.curve : 'smooth' } : undefined;
+    ? { core, curve: SOFT_CURVES.includes(input.soft!.curve) ? input.soft!.curve : 'smooth', ...(input.soft!.along === true ? { along: true as const } : {}) } : undefined;
   const whole = soft && Array.isArray(input.whole) ? input.whole.every(isMember) ? input.whole : input.whole.filter(isMember) : undefined;
   return {
     ...(soft ? { soft } : {}),

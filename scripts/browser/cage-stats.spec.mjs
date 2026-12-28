@@ -370,4 +370,20 @@ test('a soft drag of a Cage\'s point leaves a Field under the Cage, the next dra
   await drag(20, -15);
   expect(await names()).toEqual(['Curled tentacle']);
   expect(JSON.stringify(await rest())).not.toBe(JSON.stringify(moved));
+  // Surface: the reach goes along the form. The Field keeps the mode, and its own row changes it.
+  await page.selectOption('#cage-soft-leaves', 'field'); await page.selectOption('#cage-soft-way', 'surface'); await idle(page);
+  await expect(status).toHaveText(/^Soft selection · Surface: the reach goes along the form/);
+  await drag(-20, 15);
+  await expect(rows).toHaveCount(2);
+  const along = await rest();
+  await rows.filter({ hasText: 'Soft move' }).click(); await idle(page);
+  await expect(page.locator('#field-soft-way')).toHaveValue('surface');
+  await page.selectOption('#field-soft-way', 'volume'); await idle(page);
+  await expect(page.locator('#field-soft-way')).toHaveValue('volume');
+  await key(page, 'Control+z');
+  await expect(page.locator('#field-soft-way')).toHaveValue('surface');
+  await page.locator('#field-soft-collapse').click(); await idle(page);
+  await expect(rows).toHaveCount(1);
+  await expect.poll(() => points.count(), { timeout: 60_000 }).toBeGreaterThan(3);
+  expect(JSON.stringify(await rest())).toBe(JSON.stringify(along));
 });

@@ -1821,7 +1821,13 @@ impl<'j> Reader<'_, 'j> {
                     self.choice(soft.get("curve", doc), &SOFT_CURVES, "field soft falloff")?;
                 out.raw(",\"soft\":{\"core\":");
                 out.numbers(&core);
-                let _ = write!(out.0, ",\"curve\":\"{curve}\"}}");
+                let _ = write!(out.0, ",\"curve\":\"{curve}\"");
+                // along: the reach goes along the cage, not straight through space.
+                let along = soft.get("along", doc);
+                if !along.nullish() && self.bool(along, "field soft way")? {
+                    out.raw(",\"along\":true");
+                }
+                out.raw("}");
             }
             // flow: a long move carried out in short steps (src/field.ts fieldSteps); left out where it is not.
             let flow = data.get("flow", doc);

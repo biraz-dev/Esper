@@ -8,8 +8,9 @@ import { withDescendants, parentOf } from './hierarchy';
 import { normalizeShellSDF, normalizePanelSDF, PANEL_JOINTS, sdfScopeGroups, sdfAssemblies, sdfAssemblyScope } from './sdf-scope';
 import { panelDefaults } from './panel-cuts';
 import { isLocator, colorLocator, createLocatorGeometry } from './locator';
-import { SOFT_FIELD_NAMES, cageCollapsed, isSoftField, softFieldShown, type SoftFieldMade } from './cage-fields';
-import { SOFT_CURVE_INDEX, softStretches } from './soft-tint';
+import { SOFT_FIELD_NAMES, cageCollapsed, isSoftField, softFieldPoints, softFieldShown, type SoftFieldMade } from './cage-fields';
+import { cageLinks } from './cage-parts';
+import { SOFT_CURVE_INDEX, softPointsShown, softStretches } from './soft-tint';
 import { type CylinderParameters, getCylinderParameters, normalizeCylinderParameters, createCylinderGeometry } from './cylinder';
 import { createCylinderControls } from './cylinder-controls';
 import { createCylinderHandles } from './cylinder-handles';
@@ -231,7 +232,8 @@ export function createMainTools(deps: ToolsDeps) {
         const chosen = getSelected(), field = chosen[0];
         if (chosen.length === 1 && isWholeField(field) && field.userData.hidden !== true) return { object: field, stretches: new Float32Array(0), reach: 1, curve: 0, shares: wholeShown(field, objects) };
         if (chosen.length !== 1 || !isSoftField(field) || field.userData.hidden === true) return null;
-        const cage = parentOf(field, objects), shown = cage && isCage(cage) && cage.visible ? softFieldShown(field) : null;
+        const cage = parentOf(field, objects), shown = cage && isCage(cage) && cage.visible ? softFieldShown(field) : null, along = shown ? softFieldPoints(cage!, field) : null;
+        if (along) return { object: cage!, stretches: new Float32Array(0), reach: shown!.reach, curve: SOFT_CURVE_INDEX[shown!.curve], points: softPointsShown(along, cageLinks(cage!.userData.cage), shown!.reach, shown!.curve) };
         return shown ? { object: cage!, stretches: softStretches(shown.stretches), reach: shown.reach, curve: SOFT_CURVE_INDEX[shown.curve] } : null;
       },
       fields: {
@@ -844,6 +846,13 @@ export function createMainTools(deps: ToolsDeps) {
         if (!data?.soft || data.soft.curve === curve || isSceneBusy()) return;
         beginEdit();
         field.userData.field = normalizeField({ ...data, soft: { ...data.soft, curve: curve as SoftCurve } });
+        modifiers.update(); commitEdit(); invalidate(); syncPaletteSoon();
+      },
+      along: (field, on) => {
+        const data = field.userData.field as FieldData | undefined;
+        if (!data?.soft || !isSoftField(field) || !!data.soft.along === on || isSceneBusy()) return;
+        beginEdit();
+        field.userData.field = normalizeField({ ...data, soft: { core: data.soft.core, curve: data.soft.curve, ...(on ? { along: true as const } : {}) } });
         modifiers.update(); commitEdit(); invalidate(); syncPaletteSoon();
       },
       // Move shapes whole: a Field that bends what it stands over moves instead the shapes beside it, each whole; and back.
