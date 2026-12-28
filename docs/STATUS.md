@@ -2,7 +2,7 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 28 December: a Strength for soft selection
+## 28 December: a Strength for soft selection (live 21:28 UTC, 28 December)
 
 On your word: "we need something for opacity so that you can do very subtle movements by affecting the overall strength of the falloff." Soft selection now has a **Strength**, from 1 to 100%, in all three modes.
 
