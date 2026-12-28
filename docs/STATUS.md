@@ -2,6 +2,37 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
+## 27 December: soft selection on any shape
+
+Pull request #24, stage 2 of the plan in `docs/soft-selection.md` (your order of 27 December: "The order sounds good to me"). Soft selection now works on **every shape, not only a Cage**: spheres, boxes, converted meshes, imported meshes, and a group of shapes blended together. You take hold of a spot on the surface and pull; a Field stays behind and holds it.
+
+- **What you should see**: add a Sphere, press **B**, and press a place on its surface. The clay takes the gradient about that spot, and a small button stands there. **Drag the button**: the form follows your hand, and "Soft move 1" appears under the Sphere in the Scene list. Drag again: the same Field takes the nudge in. **W**, **E** and **R** put the gizmo at the spot: a turn leaves "Soft turn 1", a scale "Soft scale 1". Hold **B** and drag sideways: the reach. **Escape** lets go of the spot, and in the middle of a drag takes the drag back. Press **B** again: the gizmo moves the whole shape, as always.
+- **A group moves as one piece of clay**: select the group, and the Field stands under the group and bends all it holds, blends included.
+- **The Inspector** has a Soft row for such a shape too: a tick and the reach.
+- **It is an ordinary Field**, the same that Create adds: select it to change its Radius, Strength and move, hide it, or delete it. It saves and opens with the project, exports and bakes.
+- **A long pull stays smooth.** A Field as it was tore the surface once it moved its middle more than about half its reach. The Fields that soft selection leaves on these shapes are carried out in short steps, each a quarter of the reach or less, so a pull of many times the reach draws a long, smooth horn. Fields you added before, or add from Create, bend exactly as they did.
+
+**Picks made while building, all yours to change**:
+
+1. **One spot at a time**, on one selected shape or group. A press elsewhere on the shape takes hold there instead.
+2. **The reach starts at 35% of the shape's longest side**, and is then kept from shape to shape.
+3. **B is soft selection's whenever one such shape is selected**, ahead of the Mood Board's.
+4. **Only the Smooth falloff** on these shapes for now (a Cage has four).
+5. **Your joining rule as on a Cage**: move after move at the same spot and reach is one Field; move, turn, move is three.
+6. **A dashed ring shows the reach where the gradient cannot be drawn** (an imported mesh, or a form drawn as a mesh).
+7. **No tick on a Field for the short steps.** Only the Fields of soft selection have them.
+
+**Limits**:
+
+- **Three Fields or Lattices are the most the fast display bends a shape by** (as before). With a fourth the shape is drawn as a mesh: it still follows, less nimbly, without the gradient. A Cage has no such limit.
+- **A pull of more than eight times the reach** is made of longer steps, and folds from about seventeen times.
+- **On a very long pull the selection's outline is wide on one side** of the horn. The form itself is right.
+- **A big turn draws the clay between the spot and the edge of the reach in a little** (up to 8% at 170 degrees; a plain Field draws it in by more than 40%).
+- **An imported mesh bends by the corners it has**: a coarse one pulled far shows long triangles. To SDF first gives it more.
+- After Undo or Redo the next nudge leaves a new Field, as on a Cage.
+- **Nothing was measured on the Chromebook.** On this computer (Radeon 8060S) a form with a pull of nearly seven times the reach is drawn at 61 frames a second.
+- Not built: Object ("move shapes whole") and Surface modes.
+
 ## 27 December: a soft move leaves a Field under the Cage (live 23:07 UTC 27 December)
 
 Pull request #23, the next step of the plan in `docs/soft-selection.md` (your words of 27 December: "for the result to exist as a field deformer so the work is non-destructive like everything else on Esper", and "Always as a field, let's try it."). With soft selection on, **a move, a turn or a scale of a Cage's points now leaves a Field behind**: the Cage's own points stay where they were, and a row named "Soft move 1" appears under the Cage in the Scene list and holds the move.

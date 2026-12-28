@@ -1,6 +1,6 @@
 # Soft selection that leaves a Field (design note, 27 December)
 
-Approved by the owner on 27 December ("Sounds like a good plan. Let's see how this goes."); every pick is still theirs to change. **Built so far**: stage 1 on a Cage in Volume mode: the transform tool ("Moved points"), the gradient on the clay, and the Field left behind with nudges joining and Collapse; see "What is built" at the end.
+Approved by the owner on 27 December ("Sounds like a good plan. Let's see how this goes."); every pick is still theirs to change. **Built so far**: stage 1 on a Cage in Volume mode: the transform tool ("Moved points"), the gradient on the clay, and the Field left behind with nudges joining and Collapse; and stage 2's Volume on every other shape; see "What is built" at the end.
 
 ## What was asked
 
@@ -142,4 +142,11 @@ Picks made while building, theirs to change:
 
 Picks made while building this, theirs to change: the nine listed in its STATUS entry (27 December), chief among them that with A Field the reach is measured between the cage's own points, not between the places the points show at, so that what was chosen moves whole.
 
-Not built yet: Surface and Object modes; other shapes (a soft Field under anything but a Cage does nothing).
+**Volume on other shapes** (pull request #24, stage 2): `src/soft-spot.ts` is the flow, wired in `src/main-tools.ts`.
+
+- **A spot in place of points**: with Soft on and one shape or group selected, a press on its surface chooses a spot, a target such as a Lattice's point is (`userData.softSpot`), which the gizmo, the Inspector's boxes and a drag of its button move. It is let go when the shape is moved by anything else.
+- **What a nudge leaves is an ordinary Field** under the shape, its ball centred where the spot was, its radius the reach. It bends the clay as Fields always have, and has no `soft` part. It is in the scene from the drag's first step, so the form on screen is the form that stays; Escape takes it out. Nudges join by the sums a Cage's soft Fields use (`softFieldMade`, `softFieldJoined`): what was chosen is kept beside the Field in memory only.
+- **Fields that flow** (`flow` in the Field's data, `fieldSteps` in `src/field.ts`): the Field's change is carried out in equal steps, the last a part-step, each centred where the one before brought the middle. A step is at most a quarter of the radius, 12 degrees, or a scale of 1.25, and there are at most 32. A plain Field folds once its move passes 8/15 of its radius (the falloff's steepest slope is 15/8). A change within one step is the plain Field, to the bit, and Fields without `flow` are untouched. `rust/src/project.rs` reads and writes it.
+- **On the display** (`src/sdf-warp.ts`, `src/sdf-raymarch.ts`): the bent group's program runs the steps. Ahead of a long pull space is squeezed too hard for the warp texture to hold a guess, so the rest point is found by undoing each step in turn (`warpBack`); a ray goes no farther than to the tube the ball sweeps, and by a tenth of the ball within it (`warpRoom`); and the least stretch is read off the inverse, since a float has not the digits to square it (`mostStretch`).
+
+Not built yet: Surface and Object modes.

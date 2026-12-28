@@ -1,0 +1,205 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { load } from './load-typescript.mjs';
+
+// Soft selection on a shape that is not a Cage (src/soft-spot.ts, docs/soft-selection.md stage 2): a press on its
+// surface chooses a spot, and a move of the spot leaves an ordinary Field under the shape. The page's part (which
+// shapes, the Scene list, the gizmo) is stood in for here and walked in scripts/browser/soft-spot.spec.mjs.
+
+class Element {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase(); this.children = []; this.dataset = {}; this.attributes = {}; this.hidden = false; this.parentElement = null; this.style = {};
+    const captured = new Set();
+    this.setPointerCapture = id => captured.add(id); this.hasPointerCapture = id => captured.has(id); this.releasePointerCapture = id => captured.delete(id);
+  }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+  contains(node) { for (let each = node; each; each = each.parentElement) if (each === this) return true; return false; }
+  getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; }
+  focus() {}
+}
+const listeners = {};
+globalThis.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelector: () => null };
+globalThis.window = { addEventListener(type, listener) { (listeners[type] ??= []).push(listener); } };
+let holding = false;
+(await load('box-presses')).showBox({ showModal() {}, isConnected: true, matches: selector => selector === 'dialog:modal' && holding });
+/** Sends an event to the window's listeners: whether one of them kept it to itself. */
+const fire = (type, event = {}) => {
+  let stopped = false;
+  for (const listener of listeners[type] ?? []) {
+    if (stopped) break;
+    listener({ preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { stopped = true; }, target: { closest: () => null }, button: 0, buttons: 1, isPrimary: true, pointerId: 1, ...event });
+  }
+  return stopped;
+};
+
+const { createSoftSpot, plainField, pixelAt } = await load('soft-spot');
+const { SOFT_FIELD_NAMES } = await load('cage-fields');
+const { fieldGeometry, normalizeField } = await load('field');
+const { softTint } = await load('soft-tint');
+const { captureSceneObjects } = await load('scene-state');
+const { encodeProject, decodeProject } = await load('project');
+const { createLocatorGeometry } = await load('locator');
+
+const camera = new THREE.PerspectiveCamera(50, 800 / 600, .1, 1000);
+camera.position.set(0, 0, 120); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+const near = (one, other, by = 1e-6, what = '') => one.forEach((value, i) => assert.ok(Math.abs(value - other[i]) <= by, `${what} ${one} is not ${other}`));
+
+let live = null;
+function page() {
+  const mine = live = {}, log = { starts: 0, ends: 0, kept: 0, chosen: 0, said: [], shown: null, editable: true, last: true };
+  const shape = new THREE.Mesh(), other = new THREE.Mesh(); shape.name = 'Ball'; shape.position.set(4, 0, 0); shape.updateMatrixWorld(true);
+  const list = [];
+  let selected = shape;
+  const viewport = new Element('div'), canvas = new Element('canvas'); viewport.append(canvas);
+  const put = (field, matrix) => { matrix.decompose(field.position, field.quaternion, field.scale); field.updateMatrixWorld(true); };
+  const spot = createSoftSpot({ canvas, getCamera: () => camera, getSelected: () => live === mine ? selected : null, sizeOf: () => 50, holds: object => [object],
+    onStart: () => { log.starts++; spot.beginTransform(); }, onChange: () => {}, onEnd: () => { log.ends++; spot.endTransform(); },
+    setNavigation: on => { log.navigation = on; }, canEdit: () => log.editable, isVisible: () => true, onSelectionChange: () => log.chosen++, redraw: () => {}, say: words => log.said.push(words),
+    show: state => { log.shown = state; },
+    fields: {
+      make(owner, made) { const field = new THREE.Mesh(); field.name = `${SOFT_FIELD_NAMES[made.kind]} ${list.length + 1}`; field.userData = { kind: 'field', parentId: owner.uuid, field: made.data }; put(field, made.matrix); list.push(field); return field; },
+      set(field, data, matrix) { field.userData.field = data; put(field, matrix); },
+      drop(field) { list.splice(list.indexOf(field), 1); },
+      kept: () => log.kept++, last: field => log.last && list.at(-1) === field,
+    } });
+  const button = viewport.children.at(-1).children.find(child => child.tagName === 'BUTTON'), ring = viewport.children.at(-1).children[0].children[0];
+  const press = (at = [29, 0, 0], object = shape, way = new THREE.Quaternion()) => spot.pick(() => ({ object, point: new THREE.Vector3(...at), way }));
+  /** A gesture as the gizmo makes one: the target laid out in steps, then let go. */
+  const nudge = (...steps) => { spot.beginTransform(); for (const step of steps) { step(spot.targets[0]); spot.applyTransforms(); } spot.endTransform(); };
+  return { spot, log, shape, other, list, button, ring, press, nudge, select: object => { selected = object; } };
+}
+const by = (x, y, z) => target => { target.position.add(new THREE.Vector3(x, y, z)); };
+/** Where the Fields take a point of the world. */
+const taken = (list, at) => { let geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(at), 3)); for (const field of list) geometry = fieldGeometry(geometry, field.matrixWorld.clone().invert(), field.userData.field); return [...geometry.attributes.position.array]; };
+
+test('Soft on, a press on the shape chooses a spot; off, on another shape, or on nothing, the press is not its', () => {
+  const { spot, log, press, other } = page();
+  assert.equal(press(), false, 'Soft is off');
+  spot.set({ on: true });
+  assert.equal(log.shown.reach, 17.5, 'the reach starts at 35% of the longest side');
+  assert.equal(press([1, 0, 0], other), false);
+  assert.equal(spot.pick(() => null), false);
+  assert.equal(spot.targets.length, 0);
+  assert.equal(press(), true);
+  near(spot.targets[0].position.toArray(), [29, 0, 0]);
+  assert.deepEqual([spot.tint.reach, spot.tint.stretches[0], log.shown.chosen], [17.5, 29, true]);
+  log.editable = false; assert.equal(press([20, 0, 0]), false); log.editable = true;
+  spot.set({ on: false });
+  assert.deepEqual([spot.targets.length, spot.tint, log.shown.chosen], [0, null, false]);
+});
+
+test('a move leaves one Field, which takes the spot along with the hand; the next move joins it; a turn leaves its own', () => {
+  const { spot, list, press, nudge, log, shape } = page();
+  spot.set({ on: true }); press();
+  nudge(by(2, 0, 0), by(3, 1, 0));
+  assert.equal(list.length, 1);
+  assert.deepEqual([list[0].name, list[0].userData.parentId, list[0].userData.field.flow, 'soft' in list[0].userData.field], ['Soft move 1', shape.uuid, true, false]);
+  near(list[0].position.toArray(), [29, 0, 0], 1e-6, 'the ball about the spot'); near(taken(list, [29, 0, 0]), [34, 1, 0], 1e-4);
+  near(taken(list, [29 - 17.6, 0, 0]), [29 - 17.6, 0, 0], 1e-5, 'past the reach');
+  nudge(by(20, -9, 6));
+  assert.equal(list.length, 1); near(taken(list, [29, 0, 0]), [54, -8, 6], 1e-3, 'joined');
+  assert.match(log.said.at(-1), /This nudge joined it/);
+  nudge(target => { target.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), .5); });
+  assert.deepEqual(list.map(field => field.name), ['Soft move 1', 'Soft turn 2']);
+  near(taken(list, [29, 0, 0]), [54, -8, 6], 1e-3, 'a turn leaves the spot where it stands');
+  // A move after the turn is its own again (move, turn, move: three Fields).
+  nudge(by(0, 3, 0));
+  assert.equal(list.length, 3); assert.equal(log.kept, 4);
+});
+
+test('a nudge does not join a Field that was changed, has another after it, or was left by another reach or spot', () => {
+  for (const [what, change] of [
+    ['changed by hand', p => { p.list[0].userData.field = { ...p.list[0].userData.field, strength: .5 }; }],
+    ['moved', p => { p.list[0].position.x += 1; p.list[0].updateMatrixWorld(true); }],
+    ['no longer the last', p => { p.log.last = false; }],
+    ['another reach', p => p.spot.set({ reach: 9 })],
+    ['another spot', p => p.press([4, 25, 0])],
+  ]) {
+    const p = page(); p.spot.set({ on: true }); p.press(); p.nudge(by(2, 0, 0)); change(p);
+    const before = JSON.stringify(p.list[0].userData.field); p.nudge(by(0, 2, 0));
+    assert.equal(p.list.length, 2, what); assert.equal(JSON.stringify(p.list[0].userData.field), before, what);
+  }
+});
+
+test('Escape in the drag, and a hand that comes back to where it began, leave no Field', () => {
+  const { spot, list, press, nudge, log } = page();
+  spot.set({ on: true }); press();
+  nudge(by(5, 0, 0), by(-5, 0, 0));
+  assert.deepEqual([list.length, log.kept], [0, 0]);
+  spot.beginTransform(); by(5, 0, 0)(spot.targets[0]); spot.applyTransforms();
+  assert.equal(list.length, 1, 'in the scene while the hand moves');
+  // (The page lays the target out once more after a cancel, then ends the gesture.)
+  spot.cancelTransform(); spot.applyTransforms(); spot.endTransform();
+  assert.equal(list.length, 0); near(spot.targets[0].position.toArray(), [29, 0, 0]);
+  // A joined nudge let go of: the Field as the nudge before left it.
+  nudge(by(5, 0, 0)); const kept = structuredClone(list[0].userData.field);
+  spot.beginTransform(); by(9, 9, 9)(spot.targets[0]); spot.applyTransforms(); spot.cancelTransform(); spot.endTransform();
+  assert.deepEqual(list[0].userData.field, kept); near(spot.targets[0].position.toArray(), [34, 0, 0]);
+  nudge(by(1, 0, 0)); assert.equal(list.length, 1, 'and the next still joins');
+});
+
+test('the spot dragged by its button: a press alone does nothing, a drag leaves a Field, Escape takes it out', () => {
+  const { spot, list, press, button, log } = page();
+  spot.set({ on: true }); press([4, 0, 0]); spot.update();
+  const x = parseFloat(button.style.left), y = parseFloat(button.style.top);
+  const down = () => button.onpointerdown({ button: 0, isPrimary: true, pointerId: 1, clientX: x, clientY: y, preventDefault() {}, stopPropagation() {} });
+  down(); fire('pointermove', { clientX: x + 2, clientY: y }); fire('pointerup');
+  assert.deepEqual([log.starts, list.length, log.navigation], [0, 0, true]);
+  const per = pixelAt(camera, new THREE.Vector3(4, 0, 0), 600);
+  down(); fire('pointermove', { clientX: x + 40, clientY: y }); fire('pointerup');
+  assert.deepEqual([log.starts, log.ends, list.length], [1, 1, 1]); near(spot.targets[0].position.toArray(), [4 + 40 * per, 0, 0], 1e-4);
+  down(); fire('pointermove', { clientX: x + 90, clientY: y }); fire('keydown', { key: 'Escape' });
+  assert.equal(log.ends, 2); near(spot.targets[0].position.toArray(), [4 + 40 * per, 0, 0], 1e-4); assert.equal(log.navigation, true);
+});
+
+test('B: a tap switches Soft, held with a drag sets the reach; not while a box holds the page, nor typed in a field', () => {
+  const { spot, log, press } = page();
+  const tap = extra => { const kept = fire('keydown', { key: 'b', ...extra }); fire('keyup', { key: 'b' }); return kept; };
+  holding = true; assert.equal(tap(), false); holding = false;
+  assert.equal(tap({ target: { closest: () => ({}) } }), false); assert.equal(tap({ ctrlKey: true }), false);
+  assert.equal(log.shown?.on ?? false, false);
+  assert.equal(tap(), true); assert.equal(log.shown.on, true);
+  press([4, 0, 0]);
+  fire('keydown', { key: 'b' });
+  assert.equal(fire('pointerdown', { target: spotCanvas(spot), clientX: 100, clientY: 100 }), false, 'a press outside the view is not its');
+  fire('keyup', { key: 'b' }); assert.equal(log.shown.on, false);
+  tap(); assert.equal(log.shown.on, true);
+});
+/** Something that is not the view. */
+const spotCanvas = () => ({ closest: () => null });
+
+test('B held and dragged in the view sets the reach, and letting go leaves Soft on', () => {
+  const { spot, log, press, ring } = page();
+  spot.set({ on: true }); press([4, 0, 0]);
+  const canvas = ring.parentElement.parentElement.parentElement.children[0], per = pixelAt(camera, new THREE.Vector3(4, 0, 0), 600);
+  fire('keydown', { key: 'b' });
+  assert.equal(fire('pointerdown', { target: canvas, clientX: 100, clientY: 100 }), true);
+  fire('pointermove', { clientX: 150, clientY: 100 }); spot.update();
+  assert.ok(Math.abs(log.shown.reach - (17.5 + 50 * per)) < 1e-3, `${log.shown.reach}`);
+  assert.equal(ring.style.display, '');
+  fire('pointerup'); fire('keyup', { key: 'b' });
+  assert.deepEqual([log.shown.on, log.navigation], [true, true]);
+});
+
+test('the spot is let go when its shape moves or another is selected; Undo puts it back only on its own shape', () => {
+  const { spot, press, shape, other, select, ring } = page();
+  spot.set({ on: true }); press(); const was = spot.selection;
+  spot.update(); assert.equal(spot.targets.length, 1);
+  // (The ring stands for the gradient where the display lays none.)
+  softTint.shown = 'ready'; spot.update(); assert.equal(ring.style.display, 'none'); softTint.shown = 'off'; spot.update(); assert.equal(ring.style.display, '');
+  shape.position.x += 1; shape.updateMatrixWorld(true); spot.update(); assert.equal(spot.targets.length, 0);
+  spot.restore(was); near(spot.targets[0].position.toArray(), [29, 0, 0]);
+  select(other); assert.equal(spot.targets.length, 0); spot.update(); spot.restore(was); assert.equal(spot.selection, null);
+});
+
+test('a Field that flows saves and opens as one; a plain Field gains nothing', () => {
+  const field = data => { const mesh = new THREE.Mesh(createLocatorGeometry()); mesh.userData = { kind: 'field', shading: 'white', parentId: null, field: normalizeField(data), fieldTargets: null }; return mesh; };
+  const text = encodeProject({ objects: captureSceneObjects([field(plainField({ ...normalizeField({ radius: 5, translation: [0, 40, 0] }), soft: { core: [1, 2, 3, 1, 2, 3, 1], curve: 'smooth' } })), field({ radius: 5 })]),
+    selected: [], points: null, curvePoints: null, polygonPoints: null, editingPivot: null, defaults: { activeShading: 'white', defaultWireframe: false, spawnScale: 1 } });
+  const [flowing, plain] = decodeProject(text).scene.objects;
+  assert.deepEqual([flowing.field.flow, flowing.field.translation, 'soft' in flowing.field, 'flow' in plain.field], [true, [0, 40, 0], false, false]);
+  assert.throws(() => decodeProject(text.replace('"flow":true', '"flow":"yes"')), /field flow/);
+});

@@ -226,6 +226,16 @@ const scenes = {
     await edit(page, 'field-ty', 8.75); await edit(page, 'field-ry', 30);
     await row(page, 'SDF Cube 1').click(); await idle(page);
   },
+  // A soft spot pulled well past its reach: a Field that flows (field.ts fieldSteps), in many short steps.
+  'a cube pulled far by a soft spot': async page => {
+    await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await key(page, 'b');
+    const box = await canvas(page).boundingBox(), x = box.x + box.width / 2 + 10, y = box.y + box.height / 2 - 10;
+    await page.mouse.click(x, y); await idle(page);
+    const spot = await page.locator('.soft-spot button').boundingBox();
+    await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2); await page.mouse.down(); await page.mouse.move(x + 60, y - 40, { steps: 3 }); await page.mouse.move(x + 130, y - 90, { steps: 3 }); await page.mouse.up(); await idle(page);
+    await expect(row(page, 'Soft move 1')).toHaveCount(1);
+    await key(page, 'b');
+  },
 };
 scenes['a cube and a blended sphere, in perspective'] = scenes['a cube and a blended sphere'];
 
