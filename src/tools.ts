@@ -4,6 +4,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { captureTransform, captureScaleGroup, applyScaleGroup } from './group-transform';
 import { withDescendants } from './hierarchy';
 import { isLocator, getLocatorDisplayScale } from './locator';
+import { shareOfChange } from './soft-strength';
 import { applyWeightedTransform, dragScaleFactor, isComponent, scaleOutward } from './transform-math';
 import { createRotationDial } from './rotation-dial';
 import { worldPivotPosition, worldPivotQuaternion } from './pivot';
@@ -25,6 +26,8 @@ export function createTools(
   onChooseTool: () => void,
   onEditCancel: () => void = () => {},
   options: {
+    /** How much of the change under way what is dragged takes: all of it, but in a soft selection (soft-strength.ts). */
+    softShare?: () => number;
     beforeTranslate?: (position: THREE.Vector3, pointer: { x: number; y: number }) => { position: THREE.Vector3; normal?: THREE.Vector3 };
     // Shift+drag on a handle duplicates the selection in place (selecting the
     // copies) before the drag; Alt+Shift+drag makes instances of it instead.
@@ -110,6 +113,7 @@ export function createTools(
     pivot.scale.setScalar(1);
     pivot.updateMatrixWorld(true);
   }
+  let softened = { share: 1 };
   function captureGroup() {
     onEditStart();
     pivot.updateMatrix();
@@ -118,6 +122,8 @@ export function createTools(
     startActiveOrientation.copy(worldPivotQuaternion(meshes[meshes.length - 1]));
     starts = withDescendants(meshes, objects).map(captureTransform);
     if (tool === 'scale') scaleStarts = captureScaleGroup(meshes, objects);
+    // (What a soft selection takes of the hand's change: soft-strength.ts.)
+    softened = { share: options.softShare?.() ?? 1 };
     scaleGesture = null;
     if (tool === 'scale' && controls.axis) {
       const camera = getCamera(); camera.updateMatrixWorld();
@@ -148,9 +154,9 @@ export function createTools(
     }
     pivot.scale.clampScalar(0.01, 100);
     pivot.updateMatrix();
-    const delta = pivot.matrix.clone().multiply(startMatrixInverse);
+    const delta = shareOfChange(pivot.matrix.clone().multiply(startMatrixInverse), softened.share, softened);
     if (tool === 'scale') {
-      applyScaleGroup(scaleStarts, delta, pivot.scale);
+      applyScaleGroup(scaleStarts, delta, softened.share === 1 ? pivot.scale : new THREE.Vector3(1, 1, 1).lerp(pivot.scale, softened.share));
       for (const start of scaleStarts.transforms) if (isComponent(start.mesh)) applyWeightedTransform(start, delta);
     } else for (const start of starts) applyWeightedTransform(start, delta);
   }

@@ -1874,3 +1874,26 @@ test('Surface: a soft drag leaves a Field that goes along the cage and holds the
   gesture(new THREE.Matrix4().makeTranslation(0, 2, 0)); assert.deepEqual([scene.objects.length, log.joined], [2, 1]); assert.deepEqual(field().userData.field.soft.along.ends, [id, id]);
   editor.setSoft({ along: false }); gesture(lift); assert.deepEqual([scene.objects.length, log.joined], [3, 1]); assert.equal('along' in scene.objects[2].userData.field.soft, false);
 });
+
+test('Strength: with B held a drag up or down sets it, and one sideways the reach alone; a handle then goes that share of the hand\'s way and what goes along its share of that; nudges at two strengths join', async () => {
+  const { cage, scene, editor, history, log, canvas, dot, shown } = await cagePage('curl', undefined, undefined, true), { softStrength, setSoftStrength } = await load('soft-strength');
+  try {
+    const id = shown()[0]; editor.select([id]); editor.setSoft({ on: true, reach: 30 }); editor.update();
+    const hold = (dx, dy) => {
+      const at = (type, x, y, buttons = 1) => fire(type, { target: canvas, pointerId: 7, buttons, clientX: 300 + x, clientY: 200 + y });
+      softKey('keydown'); at('pointerdown', 0, 0); at('pointermove', dx / 2, dy / 2); at('pointermove', dx, dy); at('pointerup', dx, dy, 0); softKey('keyup');
+    };
+    hold(3, 120); assert.equal(softStrength(), .4); assert.equal(editor.soft.reach, 30); assert.equal(editor.soft.on, true); assert.match(log.said.at(-1), /^Soft selection · Strength 40%/);
+    hold(40, 6); assert.equal(softStrength(), .4); assert.ok(editor.soft.reach > 30); editor.setSoft({ reach: 30 }); assert.match(log.said.at(-1), /Reach 30\.0 mm · Strength 40% ·/);
+    const pull = () => {
+      editor.update(); const start = press(dot(id));
+      dot(id).onpointerdown(start);
+      for (const type of ['pointermove', 'pointerup']) fire(type, { ...start, clientX: start.clientX + 30, clientY: start.clientY - 20 });
+      return scene.objects[1].userData.field.translation;
+    };
+    setSoftStrength(1); const whole = pull(); history.undo(); editor.update(); editor.select([id]);
+    setSoftStrength(.1); editor.update(); const tenth = pull(); assert.ok(Math.hypot(...whole) > 1);
+    tenth.forEach((value, k) => assert.ok(Math.abs(value - whole[k] / 10) < 1e-6 * Math.hypot(...whole), `${tenth} is not a tenth of ${whole}`));
+    setSoftStrength(.5); pull(); assert.equal(scene.objects.length, 2, 'the same Field'); assert.equal(log.joined, 1); assert.equal(scene.objects[1].userData.field.strength, 1);
+  } finally { setSoftStrength(1); }
+});

@@ -2,6 +2,25 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
+## 28 December: a Strength for soft selection
+
+On your word: "we need something for opacity so that you can do very subtle movements by affecting the overall strength of the falloff." Soft selection now has a **Strength**, from 1 to 100%, in all three modes.
+
+- **What you should see**: with Soft on, hold **B** and drag **up or down** in the view: the strength. Sideways is the reach, as before. The gradient on the clay fades as the strength goes down. At 10% a pull of 20 mm moves what you hold 2 mm, and everything around it by its share of that.
+- **The Inspector's Soft row** has a Strength box beside Reach.
+- **It softens your hand**: drags of the gizmo (move, turn and scale), of a Cage's handles and of a soft spot.
+
+**Picks made while building, all yours to change**:
+
+1. **What you hold is softened too**, not only what goes along with it.
+2. **A drag with B held sets one or the other**: whichever way it first goes decides. 200 pixels are the whole range.
+3. **One Strength for all three modes**, kept while the page is open, 100% to begin with. The footer names it beside the reach whenever it is below 100%.
+4. **A number typed in the Inspector is exact**: 12 mm is 12 mm at any strength.
+5. **The Field left behind holds the move as it was made**, with its own Strength at 1. So nudges at different strengths join in one Field, and a Field can still be turned down later with its own Strength.
+6. **The gradient never fades out altogether**: at 1% it is still drawn at about a third, so the reach can be read.
+
+**Limits**: during a gizmo drag at a low strength the gizmo goes with your hand and the clay lags behind it; it comes back to the clay when you let go. With grid snap on, the hand's steps snap and the clay moves its share of each. Nothing was measured on the Chromebook; the display draws what it drew before.
+
 ## 28 December: soft selection goes along the form on a Cage (Surface mode) (live 18:35 UTC, 28 December)
 
 Stage 3 of `docs/soft-selection.md`, the next in your order. On a Cage the reach can now go **along the form** instead of straight through the air, so one horn, finger or limb moves and the one beside it stays.

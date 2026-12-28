@@ -3114,7 +3114,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         const shares = tinted ? tint!.shares : undefined, spots = tinted && !shares ? tint!.points : undefined, count = tinted && !shares && !spots ? Math.min(SOFT_STRETCHES, Math.floor(tint!.stretches.length / 7)) : 0;
         if (shares) group.shapes.forEach((shape, k) => { (u.softOwn.value as Float32Array)[k] = shares.get(shape) ?? 0; });
         if (spots) for (let k = 0; k < spots.length / 4; k++) (u[k < SOFT_STRETCHES ? 'softA' : 'softB'].value as THREE.Vector4[])[k % SOFT_STRETCHES].fromArray(spots, 4 * k);
-        (u.softLook.value as THREE.Vector4).set(shares ? 1 : spots ? spots.length / 4 : count, shares ? -1 : spots ? -2 - Math.max(tint!.reach, 1e-6) : tinted ? Math.max(tint!.reach, 1e-6) : 1, tinted ? tint!.curve : 0, SOFT_TINT_STRENGTH);
+        (u.softLook.value as THREE.Vector4).set(shares ? 1 : spots ? spots.length / 4 : count, shares ? -1 : spots ? -2 - Math.max(tint!.reach, 1e-6) : tinted ? Math.max(tint!.reach, 1e-6) : 1, tinted ? tint!.curve : 0, SOFT_TINT_STRENGTH * (tint?.look ?? 1));
         for (let k = 0; k < count; k++) {
           const s = tint!.stretches, at = 7 * k;
           (u.softA.value as THREE.Vector4[])[k].set(s[at], s[at + 1], s[at + 2], s[at + 6]); (u.softB.value as THREE.Vector4[])[k].set(s[at + 3], s[at + 4], s[at + 5], 0);

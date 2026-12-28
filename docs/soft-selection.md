@@ -158,6 +158,8 @@ Picks made while building this, theirs to change: the nine listed in its STATUS 
 - **A point dragged under such a Field** changes the ways along the cage, so all that are dragged are solved together (`cageBaseUnder`, Anderson's sums, 40 rounds at most, the best kept). Walking the ways again round by round, with no look at whether it came nearer, threw the point far off once the Field had moved more than half its reach.
 - **The gradient** (`softPointsShown` in `src/soft-tint.ts`): each of up to 64 of the cage's points gives the display its place, how far out it lies along the form and which way that grows, in the uniforms Volume uses for its stretches; a pixel takes the distance from the points about it, the nearest counting by far the most, and then the falloff. An average of the weights alone drew a flat blob about every point.
 
+**Strength** (28 December, the owner's wish: "something for opacity"): `src/soft-strength.ts`. The hand's own change is softened before anything is made of it: the gizmo's in `applyGroup` (`src/tools.ts`, asked for by `softShare`), a dragged handle's or spot's where its travel is read. A move goes its share of the way, a turn its share of the angle, a scale its share about the same point. So what the handles, the Fields and the joining of nudges read is simply a smaller move, and none of them knows of it.
+
 Not built yet: Surface mode on other shapes (stage 4).
 
 **First measurement for stage 4** (28 December, Node on the owner's PC, plain JavaScript, two test forms: two fingers with 4 mm of air between them, and a ball 100 mm across). The way through the clay from a spot, walked outwards on a grid over the whole form:
