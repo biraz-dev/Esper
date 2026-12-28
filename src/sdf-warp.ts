@@ -32,6 +32,9 @@ const OFFSETS_WIDTH = 256;
 export type PreviewDeformers = {
   count: number; inverses: Float32Array; frames: Float32Array; transforms: Float32Array; lasts: Float32Array; data: Float32Array; starts: Float32Array;
   stacks: Float32Array; stackCount: number; offsets: Float32Array;
+  /** One of them is a Field that flows, however short its move so far: drawn by the programs that hold FLOWS, from the
+   * start of a pull, so that none is waited for in the middle of it. */
+  flows: boolean;
 };
 
 /** How far a deformation moves any point, in world units: a lattice no
@@ -76,6 +79,7 @@ export function packDeformers(stacks: SDFDeformation[][]): PreviewDeformers | nu
     count: found.length, inverses: new Float32Array(PREVIEW_DEFORMERS * 16), frames: new Float32Array(PREVIEW_DEFORMERS * 16),
     transforms: new Float32Array(PREVIEW_DEFORMERS * 16), lasts: new Float32Array(PREVIEW_DEFORMERS * 16), data: new Float32Array(PREVIEW_DEFORMERS * 4), starts: new Float32Array(PREVIEW_DEFORMERS * 4),
     stacks: new Float32Array(PREVIEW_WARPS * 4).fill(-1), stackCount: stacks.length, offsets: new Float32Array(0),
+    flows: found.some(deformation => deformation.kind === 'field' && deformation.data.flow === true),
   };
   const points: number[] = [];
   for (const [d, deformation] of found.entries()) {
@@ -114,10 +118,15 @@ export const deformerUniforms = /* glsl */ `
   #define WARPS ${PREVIEW_WARPS}
   uniform mat4 deformerInverse[DEFORMERS];
   uniform mat4 deformerFrame[DEFORMERS];
+#ifdef FLOWS
   // A Field's change, each step of it, and its last step (field.ts fieldSteps: one step, both alike, unless it flows).
   uniform mat4 deformerTransform[DEFORMERS];
   uniform mat4 deformerLast[DEFORMERS];
   // A lattice: (0, its points along x, y, z); a Field: (1, radius, strength, its steps).
+#else
+  uniform mat4 deformerTransform[DEFORMERS];
+  // A lattice: (0, its points along x, y, z); a Field: (1, radius, strength, 0).
+#endif
   uniform vec4 deformerData[DEFORMERS];
   // A lattice's first point in latticeOffsets.
   uniform vec4 deformerStart[DEFORMERS];
@@ -187,6 +196,7 @@ export const deformerFunctions = /* glsl */ `
     return u + delta;
   }
 
+#ifdef FLOWS
   // A Field's point u in its own frame, moved, and the Jacobian there:
   // J = I + w (A - I) + (A u - u) outer grad(w). One step of it: each is taken about where those before it have
   // brought the Field's middle.
@@ -235,6 +245,46 @@ export const deformerFunctions = /* glsl */ `
     }
     return x;
   }
+#else
+  // A Field's point u in its own frame, moved, and the Jacobian there:
+  // J = I + w (A - I) + (A u - u) outer grad(w).
+  vec3 fieldMove(int d, vec3 u, out mat3 jacobian) {
+    float radius = deformerData[d].y, strength = deformerData[d].z, distance = length(u);
+    jacobian = mat3(1.0);
+    if (!(radius > 0.0) || distance >= radius) return u;
+    float t = max(0.0, distance / radius);
+    float weight = (1.0 - t * t * t * (10.0 + t * (-15.0 + 6.0 * t))) * strength;
+    if (!(weight > 0.0)) return u;
+    mat4 transform = deformerTransform[d];
+    vec3 offset = (transform * vec4(u, 1.0)).xyz - u;
+    float slope = -30.0 * t * t * ((1.0 - t) * (1.0 - t)) / radius * strength;
+    vec3 gradient = distance > 1e-12 ? u * (slope / distance) : vec3(0.0);
+    jacobian = mat3(1.0) + weight * (mat3(transform) - mat3(1.0)) + outerProduct(offset, gradient);
+    return u + offset * weight;
+  }
+
+  // Deformer d's forward map in world space, and its Jacobian there.
+  vec3 deformerMove(int d, vec3 x, out mat3 jacobian) {
+    vec3 u = (deformerInverse[d] * vec4(x, 1.0)).xyz, moved;
+    mat3 local;
+    if (deformerData[d].x < 0.5) moved = latticeMove(d, u, local); else moved = fieldMove(d, u, local);
+    jacobian = mat3(deformerFrame[d]) * local * mat3(deformerInverse[d]);
+    return (deformerFrame[d] * vec4(moved, 1.0)).xyz;
+  }
+
+  // Stack s's deformers in turn, from a rest point to where it is drawn.
+  vec3 stackMove(int s, vec3 x, out mat3 jacobian) {
+    jacobian = mat3(1.0);
+    vec4 order = stacks[s];
+    for (int k = 0; k < ${STACK_DEPTH}; k++) {
+      if (order[k] < -0.5) break;
+      mat3 step;
+      x = deformerMove(int(order[k] + 0.5), x, step);
+      jacobian = step * jacobian;
+    }
+    return x;
+  }
+#endif
 
   // The smallest singular value of m: how much it shrinks a direction at
   // most. A bent shape's distance times this never exceeds its true distance.
@@ -248,6 +298,7 @@ export const deformerFunctions = /* glsl */ `
     float r = clamp(determinant((a - q * mat3(1.0)) / p) / 2.0, -1.0, 1.0);
     return sqrt(max(q + 2.0 * p * cos(acos(r) / 3.0 + 2.0943951023931953), 0.0));
   }
+#ifdef FLOWS
   // The largest: how much m stretches a direction at most.
   float mostStretch(mat3 m) {
     mat3 a = transpose(m) * m;
@@ -258,6 +309,7 @@ export const deformerFunctions = /* glsl */ `
     float r = clamp(determinant((a - q * mat3(1.0)) / p) / 2.0, -1.0, 1.0);
     return sqrt(q + 2.0 * p * cos(acos(r) / 3.0));
   }
+#endif
 `;
 
 const passVertex = /* glsl */ `
@@ -266,7 +318,8 @@ const passVertex = /* glsl */ `
 // One layer of a stack's warp: for each texel's world point, the rest point
 // that lands there, less the point (rgb), and how much the bend shrinks
 // space there at most (a: the Jacobian's smallest singular value).
-const passFragment = /* glsl */ `
+// (`flows`: with a Field that flows among them, undone step by step; every other stack keeps the shorter program.)
+const passFragment = (flows: boolean) => /* glsl */ `
   ${deformerUniforms}
   uniform int stack;
   uniform float layer;
@@ -275,20 +328,20 @@ const passFragment = /* glsl */ `
   uniform float tolerance;
   ${deformerFunctions}
 
-  // The rest point one step of deformer d moves onto target: Newton's method from the
+  // The rest point ${flows ? 'one step of ' : ''}deformer d moves onto target: Newton's method from the
   // target less its own displacement, each step halved until it lands nearer.
-  vec3 unmove(int d, int part, vec3 target) {
+  vec3 unmove(int d, ${flows ? 'int part, ' : ''}vec3 target) {
     mat3 jacobian;
-    vec3 y = 2.0 * target - deformerMove(d, part, target, jacobian);
+    vec3 y = 2.0 * target - deformerMove(d, ${flows ? 'part, ' : ''}target, jacobian);
     for (int k = 0; k < 24; k++) {
-      vec3 miss = deformerMove(d, part, y, jacobian) - target;
+      vec3 miss = deformerMove(d, ${flows ? 'part, ' : ''}y, jacobian) - target;
       float error = dot(miss, miss);
       if (error < tolerance) break;
       vec3 step = abs(determinant(jacobian)) > 1e-12 ? inverse(jacobian) * miss : miss;
       vec3 next = y - step;
       for (int b = 0; b < 6; b++) {
         mat3 unused;
-        vec3 again = deformerMove(d, part, next, unused) - target;
+        vec3 again = deformerMove(d, ${flows ? 'part, ' : ''}next, unused) - target;
         if (dot(again, again) < error) break;
         step *= 0.5; next = y - step;
       }
@@ -302,10 +355,10 @@ const passFragment = /* glsl */ `
     vec3 p = warpMin + cell * (warpMax - warpMin), x = p;
     vec4 order = stacks[stack];
     // Undo the stack's deformers from the last to bend to the first.
-    for (int k = ${STACK_DEPTH - 1}; k >= 0; k--) if (order[k] > -0.5) {
+    for (int k = ${STACK_DEPTH - 1}; k >= 0; k--) if (order[k] > -0.5) ${flows ? `{
       int d = int(order[k] + 0.5), steps = deformerSteps(d);
       for (int part = ${FIELD_STEPS - 1}; part >= 0; part--) if (part < steps) x = unmove(d, part, x);
-    }
+    }` : 'x = unmove(int(order[k] + 0.5), x);'}
     mat3 jacobian;
     stackMove(stack, x, jacobian);
     gl_FragColor = vec4(x - p, leastStretch(jacobian));
@@ -363,11 +416,12 @@ export const SDF_DISPLAY_SHADER = 'ESPER_SDF_DISPLAY';
 
 /** Warp textures, solved on the GPU as the deformers change. */
 export function createWarpPass(renderer: THREE.WebGLRenderer) {
-  const material = new THREE.ShaderMaterial({
-    vertexShader: passVertex, fragmentShader: passFragment, depthTest: false, depthWrite: false, defines: { [SDF_DISPLAY_SHADER]: '' },
-    uniforms: { ...deformerUniformValues(), stack: { value: 0 }, layer: { value: 0 }, warpMin: { value: new THREE.Vector3() },
-      warpMax: { value: new THREE.Vector3() }, tolerance: { value: 1e-12 } },
-  });
+  const uniforms = { ...deformerUniformValues(), stack: { value: 0 }, layer: { value: 0 }, warpMin: { value: new THREE.Vector3() },
+    warpMax: { value: new THREE.Vector3() }, tolerance: { value: 1e-12 } };
+  const made = (flows: boolean) => new THREE.ShaderMaterial({ uniforms, vertexShader: passVertex, fragmentShader: passFragment(flows), depthTest: false, depthWrite: false,
+    defines: { [SDF_DISPLAY_SHADER]: '', ...(flows ? { FLOWS: '' } : {}) } });
+  // (The flowing one is compiled only when first drawn with.)
+  const material = made(false), flowing = made(true);
   // One triangle covering the target.
   const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
   const quad = new THREE.Mesh(geometry, material), camera = new THREE.Camera();
@@ -399,7 +453,8 @@ export function createWarpPass(renderer: THREE.WebGLRenderer) {
       }
       if (same(entry.signature, signature)) return entry.target.texture;
       entry.signature = signature;
-      const u = material.uniforms;
+      const u = uniforms;
+      quad.material = deformers.flows ? flowing : material;
       setDeformerUniforms(u, deformers, offsets);
       u.stack.value = stack; u.warpMin.value.copy(box.min); u.warpMax.value.copy(box.max);
       // Lands within a millionth of the box.
@@ -421,6 +476,6 @@ export function createWarpPass(renderer: THREE.WebGLRenderer) {
     retain(keep: Set<string>) {
       for (const [key, entry] of targets) if (!keep.has(key)) { entry.target.dispose(); targets.delete(key); }
     },
-    dispose() { for (const entry of targets.values()) entry.target.dispose(); targets.clear(); material.dispose(); geometry.dispose(); },
+    dispose() { for (const entry of targets.values()) entry.target.dispose(); targets.clear(); material.dispose(); flowing.dispose(); geometry.dispose(); },
   };
 }

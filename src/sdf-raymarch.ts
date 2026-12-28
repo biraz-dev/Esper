@@ -1170,6 +1170,7 @@ ${deformerFunctions}
     vec4 guess = s == 0 ? textureLod(warp0, at, 0.0) : textureLod(warp1, at, 0.0);
     return vec4(p + guess.xyz, max(guess.w, 0.05));
   }
+#ifdef FLOWS
   // Stack s's rest point for p, near enough for Newton's steps to land it: each step of each Field undone in turn, from
   // the last, by putting its own displacement back (which takes a few of Newton's steps, each being
   // short). For a stack with a Field that flows and no lattice: ahead of a long pull space is squeezed so hard that
@@ -1205,9 +1206,12 @@ ${deformerFunctions}
     }
     return p;
   }
+#endif
   vec4 warpPoint(int s, vec3 p, vec3 q) {
+#ifdef FLOWS
     bool flows;
     q = warpBack(s, p, q, flows);
+#endif
     // One forward map per pass (one copy of it in the shader): each pass
     // tries x, keeps it if it lands nearer (or was a halved step), and
     // picks the next point to try.
@@ -1226,11 +1230,14 @@ ${deformerFunctions}
         if (dot(step, step) < warpTolerance) { q = x; break; }
       } else { step *= 0.5; x = q - step; halved = true; }
     }
+#ifdef FLOWS
     // (Along a long pull the least stretch is a few hundredths of the most: read off the inverse, whose greatest it is,
     // as leastStretch squares it, and a float has not the digits.)
     if (flows && abs(determinant(jacobian)) > 1e-12) return vec4(q, max(1.0 / mostStretch(inverse(jacobian)), 0.005));
+#endif
     return vec4(q, max(leastStretch(jacobian), 0.05));
   }
+#ifdef FLOWS
   // How long a step a ray may take from p. All that a Field which flows moves stays within the tube its ball sweeps
   // (field.ts fieldSteps); outside it space is as it was, and the form's distance there knows nothing of what was
   // pulled into the tube: a ray goes no farther than to the tube, and within it by a tenth of the ball at a time.
@@ -1257,6 +1264,7 @@ ${deformerFunctions}
     int warp = warpWhole > 0.5 ? 0 : int(extras[int(owner + 0.5)].z / 4.0 + 0.125) - 1;
     return warp < 0 ? 1.0 : max(warped[warp].w, 1e-4);
   }
+#endif
 #endif
 
   // rust/src/sdf.rs Primitive::distance; a bent shape's at its rest point
@@ -1909,7 +1917,7 @@ ${run}
   // At heights along the normal, how much nearer the surfaces are than the
   // height (none of it on a lone convex shape), the nearer heights weighing
   // more (after Quilez's distance-field occlusion).
-#ifdef WARPED
+#ifdef FLOWS
   // field()'s distance, as it was before it was told short where a Field that flows has swept.
   float unsqueezed(vec3 p) {
     vec2 value = field(p);
@@ -1923,7 +1931,7 @@ ${run}
     // every surface: the field's slope is at most lipschitz, so each nearer
     // height is then at least its own height away (one evaluation instead
     // of five, over most of a convex shape).
-#ifdef WARPED
+#ifdef FLOWS
     float far = unsqueezed(p + n * radius);
 #else
     float far = field(p + n * radius).x;
@@ -1932,7 +1940,7 @@ ${run}
     float closed = 0.0, weight = 1.0, total = 0.0;
     for (int i = 1; i <= 5; i++) {
       float height = radius * float(i) * 0.2;
-#ifdef WARPED
+#ifdef FLOWS
       closed += weight * clamp(1.0 - (i == 5 ? far : unsqueezed(p + n * height)) / height, 0.0, 1.0);
 #else
       closed += weight * clamp(1.0 - (i == 5 ? far : field(p + n * height).x) / height, 0.0, 1.0);
@@ -2087,7 +2095,7 @@ ${run}
     for (int i = 0; i < 33; i++) {
       if (t > leave) discard;
       float d = field(origin + direction * t).x / lipschitz;
-#ifdef WARPED
+#ifdef FLOWS
       bool swept;
       float room = warpRoom(origin + direction * t, swept);
       if (swept && d > 0.0) d = max(d, epsilon);
@@ -2246,7 +2254,7 @@ ${run}
     vec3 extent = boxMax - boxMin, middle = 0.5 * (boxMin + boxMax) - origin;
     float epsilon = 0.5 * footprint, bound = 0.5 * length(extent), away = length(middle) + bound, breadth = (extent.x + extent.y + extent.z) / 6.0;
     vec4 taken = vec4(0.0), more = vec4(0.0), mask = vec4(0.0);
-#ifdef WARPED
+#ifdef FLOWS
     bool before = false;
 #endif
     float t = 1.0, leave = 0.0, visible = 1.0, previous = 1e20, share = 0.0, spread = 1.0, width = 1.0, rise = 0.0, passed = 1e20;
@@ -2255,11 +2263,8 @@ ${run}
     int cone = -1, steps = 0, most = 0;
     // One loop for every disc's march, one after another: one copy of the
     // field in the shader, however many discs.
-#ifdef WARPED
-    // (Through squeezed space a ray goes a pixel at a time: four times the steps where a Field flows, or it would run out
-    // of them there and count as lit.)
-    int longer = 1;
-    for (int d = 0; d < DEFORMERS; d++) if (deformerData[d].x > 0.5 && deformerData[d].w > 1.5) longer = 4;
+#ifdef FLOWS
+    // (Through squeezed space a ray goes finely: four times the steps, or it would run out of them there and count as lit.)
     for (int i = 0; i < ${4 * SHADOW_STEPS + 1 + (SHADOW_CONES - 1) * (4 * ROOM_STEPS + 1) + 1}; i++) {
 #else
     for (int i = 0; i < ${SHADOW_STEPS + 1 + (SHADOW_CONES - 1) * (ROOM_STEPS + 1) + 1}; i++) {
@@ -2276,7 +2281,7 @@ ${run}
         more += vec4(equal(vec4(float(cone)), vec4(4.0, 5.0, 6.0, 7.0))) * took;
         if (++cone >= SHADOW_CONES) break;
         share = 0.0; visible = 1.0; previous = 1e20; passed = 1e20; steps = 0; beforeT = -1e9; beforeD = 0.0;
-#ifdef WARPED
+#ifdef FLOWS
         before = false;
 #endif
         vec4 toward = shadowLights[cone];
@@ -2327,7 +2332,7 @@ ${run}
         share = mine; t = enter; leave = depart;
         continue;
       }
-#ifdef WARPED
+#ifdef FLOWS
       bool swept;
       float room = warpRoom(origin + light * t, swept);
       vec2 here = field(origin + light * t);
@@ -2343,7 +2348,7 @@ ${run}
       // is in its share already; nor is a neighbour's top flush with it).
       // The floor is no surface of the field: nothing of its plane to leave out.
       float y = d * d / (2.0 * previous), ahead = t - y;
-#ifdef WARPED
+#ifdef FLOWS
       // (Where a Field that flows has swept, on the floor, how near the ray passes is told by the distance as it was before
       // it was told short. On a surface only the form itself stops the ray there: its own nearness would shade it.)
       if (swept || before) {
@@ -2370,14 +2375,18 @@ ${run}
       if (previous < 1e19) { beforeD = previous; beforeT = last; }
       last = t; previous = d;
 #ifdef WARPED
+#ifdef FLOWS
       // (Where a Field that flows has swept, by a twentieth of the way it has come at least, up to a thirtieth of the reach,
       // whose tenth is its room there: pixel by pixel a ray took hundreds of steps. Near where it starts it must go
       // finely, or a form that shades itself is streaked.)
       d = min(max(d, swept ? min(0.05 * t, 0.3 * room) : 0.0), room);
+#else
+      d = min(d, stepCap);
+#endif
 #endif
       t += max(d, footprint);
-#ifdef WARPED
-      if (++steps >= most * longer) t = leave + 1.0;
+#ifdef FLOWS
+      if (++steps >= most * 4) t = leave + 1.0;
 #else
       if (++steps >= most) t = leave + 1.0;
 #endif
@@ -2444,15 +2453,11 @@ ${run}
     // taken from it, longer far from the surface (below); shown: how near, in
     // pixels, the edge's antialiasing and the outline can show.
     float nearest = 1e9, nearestT = t, previous = 1e9, stepped = 0.0, plain = 0.0, shown = max(1.5, 0.5 + outline) + 1.0;
-#ifdef WARPED
+#ifdef FLOWS
     float passing = 1e9;
     bool before = false;
-#endif
-#ifdef WARPED
     // (Looking along a long pull a ray crosses many pixels of squeezed space, half a pixel at a time.)
-    int marches = 192;
-    for (int d = 0; d < DEFORMERS; d++) if (deformerData[d].x > 0.5 && deformerData[d].w > 1.5) marches = 512;
-    for (int iteration = 0; iteration < marches; iteration++) {
+    for (int iteration = 0; iteration < 512; iteration++) {
 #else
     for (int iteration = 0; iteration < 192; iteration++) {
 #endif
@@ -2469,7 +2474,7 @@ ${run}
         float clearance = y > 0.0 && y < stepped ? sqrt(max(r * r - y * y, 0.0)) : r;
         if (r + last < stepped || min(r, clearance) < shown * footprint) { t += plain - stepped; stepped = plain; continue; }
       }
-#ifdef WARPED
+#ifdef FLOWS
       // Where a Field that flows has swept, distances are told too short, by as much as space is squeezed there: a ray
       // has arrived when the distance as it was says so, and goes on by half a pixel at least until then.
       bool swept;
@@ -2485,7 +2490,7 @@ ${run}
       // and the antialiased edge are even.
       float y = stepped > 0.0 ? clamp((value.x * value.x - previous * previous + stepped * stepped) / (2.0 * stepped), 0.0, min(stepped, value.x)) : 0.0;
       float closest = sqrt(max(value.x * value.x - y * y, 0.0));
-#ifdef WARPED
+#ifdef FLOWS
       if (closest / footprint < nearest) nearest = closest / footprint;
       // (Where the ray passes nearest is told by the distances as they were, and not from two that were scaled unlike.)
       if (swept || before) { closest = apart; y = 0.0; }
@@ -2508,8 +2513,12 @@ ${run}
       if (slope > 0.0) longer = min(longer, (plain - 8.0 * footprint) / slope);
       stepped = value.x > 8.0 * footprint ? max(plain, longer) : plain;
 #ifdef WARPED
+#ifdef FLOWS
       if (swept) { plain = max(plain, 0.5 * footprint); stepped = max(stepped, plain); }
       plain = min(plain, room); stepped = min(stepped, room);
+#else
+      plain = min(plain, stepCap); stepped = min(stepped, stepCap);
+#endif
 #endif
       t += stepped;
       // Past the exit, a plain step left nothing behind it; a longer one has
@@ -2533,7 +2542,7 @@ ${run}
       // Neither an antialiased edge nor an outline (nor a depth or a pick, which only a hit has).
       if (nearest >= max(1.5, 0.5 + outline) || depthPass > 0.5 || pickPass > 0.5) discard;
       t = nearestT; value = field(origin + direction * t);
-#ifdef WARPED
+#ifdef FLOWS
       // Where a Field that flows has swept, distances are told too short, by as much as space is squeezed there, and the
       // outline and the edge would swell: how near the ray passes is judged by the field and its slope at the pass.
       bool swept;
@@ -2593,7 +2602,7 @@ ${run}
 #ifdef DATA_PASS
       if (pickPass > 2.5) {
         float footprint = pixel * (isOrthographic ? 1.0 : max(t, 1e-3)), s = t + footprint;
-#ifdef WARPED
+#ifdef FLOWS
         for (int i = 0; i < 512; i++) {
           bool swept;
           float room = warpRoom(origin + direction * s, swept);
@@ -2609,7 +2618,11 @@ ${run}
 #endif
           float advance = max(inside / lipschitz, 0.5 * footprint);
 #ifdef WARPED
+#ifdef FLOWS
           advance = min(advance, room);
+#else
+          advance = min(advance, stepCap);
+#endif
 #endif
           s += advance;
         }
@@ -2702,12 +2715,14 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   // `crisp`: the texture slots it reads with Crisp edges; `smooth`: those shaded smooth; `wide`: those widened outside
   // (all kept in its userData, for its passes' shaders).
   // `apart`: for a group that holds a Slice's pieces, whose interpreter is INTERPRETER_APART (kept in its userData too).
-  function material(warped = false, run?: string, large = false, crisp = 0, smooth = 0, wide = 0, apart = false) {
+  // `flows`: a bent group's with a Field that flows in it (field.ts fieldSteps), whose lines (FLOWS) every other bent
+  // group's program is spared: it is as long as software WebGL can take already.
+  function material(warped = false, run?: string, large = false, crisp = 0, smooth = 0, wide = 0, apart = false, flows = false) {
     const shapes = large ? PREVIEW_SHAPES_MORE : PREVIEW_SHAPES, steps = large ? PREVIEW_STEPS_MORE : PREVIEW_STEPS, culls = large ? PREVIEW_CULLS_MORE : PREVIEW_CULLS;
     return new THREE.ShaderMaterial({
       ...(crisp || smooth || wide || apart ? { userData: { ...(crisp ? { crisp } : {}), ...(smooth ? { smooth } : {}), ...(wide ? { wide } : {}), ...(apart ? { apart } : {}) } } : {}),
       vertexShader, fragmentShader: fragmentShader(run ?? (apart ? INTERPRETER_APART : INTERPRETER), crisp, smooth, wide), side: THREE.BackSide, alphaToCoverage: true,
-      defines: { [SDF_DISPLAY_SHADER]: '', ...(warped ? { WARPED: '' } : {}), ...(run ? { ESPER_SDF_COMPILED: '' } : {}), ...(large ? { [LARGE]: '' } : {}) },
+      defines: { [SDF_DISPLAY_SHADER]: '', ...(warped ? { WARPED: '' } : {}), ...(flows ? { FLOWS: '' } : {}), ...(run ? { ESPER_SDF_COMPILED: '' } : {}), ...(large ? { [LARGE]: '' } : {}) },
       uniforms: {
         // Arrays as the shader takes them, filled in place each frame: three.js
         // uploads typed arrays as they are (arrays of vectors it flattens anew).
@@ -2803,21 +2818,21 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
    * Cage goes back to flat tiles for the moment that its group's next program takes. No other shape's light asks for it.) */
   function chosenMaterial(mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>, group: PreviewGroup, warped: boolean) {
     // (Under a bend that light stands aside, a ticked mesh's too: a bent group's shader holds nothing of it. It is the longest there is, and software WebGL can lose the page its graphics context over one grown longer.)
-    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = warped ? 0 : smoothSlots(group), wide = widenedSlots(group), apart = holdsSlicedPieces(group);
+    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = warped ? 0 : smoothSlots(group), wide = widenedSlots(group), apart = holdsSlicedPieces(group), flows = warped && !!group.deformers?.flows;
     const lit = meshesLit(smooth), held = warped ? 0 : lit | cagesLit(lit);
-    const interpreter = () => crisp || lit || wide || apart ? variant[`crisp ${crisp}${lit ? ` smooth ${lit}` : ''}${wide ? ` wide ${wide}` : ''}${warped ? ' bent' : ''}${large ? ' large' : ''}${apart ? ' apart' : ''}`] ??= material(warped, undefined, large, crisp, held, wide, apart)
+    const interpreter = () => crisp || lit || wide || apart || flows ? variant[`crisp ${crisp}${lit ? ` smooth ${lit}` : ''}${wide ? ` wide ${wide}` : ''}${warped ? ' bent' : ''}${flows ? ' flows' : ''}${large ? ' large' : ''}${apart ? ' apart' : ''}`] ??= material(warped, undefined, large, crisp, held, wide, apart, flows)
       : large ? warped ? variant.largeWarped ??= material(true, undefined, true) : variant.large ??= material(false, undefined, true, 0, held)
       : warped ? variant.warped ??= material(true) : variant.plain;
     standingIn = false;
     if (!renderer || !compiles || !allowed()) return interpreter();
-    const name = `${large ? 'large ' : ''}${warped ? 'bent' : 'plain'} ${programKey(group)}`;
+    const name = `${large ? 'large ' : ''}${warped ? flows ? 'flowing' : 'bent' : 'plain'} ${programKey(group)}`;
     if (failed.has(name)) return interpreter();
     let kept = compiled.get(mesh);
     if (!kept) compiled.set(mesh, kept = new Map());
     let run = kept.get(name);
     if (run) kept.delete(name);
     else {
-      run = { material: material(warped, specializedProgram(group).code, large, crisp, smooth, wide, apart), programs: [], started: performance.now() };
+      run = { material: material(warped, specializedProgram(group).code, large, crisp, smooth, wide, apart, flows), programs: [], started: performance.now() };
       runs.set(run.material, run);
       compile(run);
       for (const [old, entry] of kept) {
