@@ -79,7 +79,7 @@ async function hold(page, perspective = false, from = 0) {
 // intersection over union, and the mean colour difference (0-255) where both
 // are lit, which a wrong material or shading would raise. The grid is dark;
 // thin lines (outlines, cutter guides, the gizmo's drag axis) are worn away
-// by a 3-pixel erosion of both (2 in a view drawn at half size, whose lines are half as wide), and materials of any colour count, as they
+// by a 3-pixel erosion of both, and materials of any colour count, as they
 // meet differently where shapes blend (the mesh by triangle, the preview by
 // pixel).
 function overlap(page, a, b) {
@@ -90,7 +90,7 @@ function overlap(page, a, b) {
       context.drawImage(image, 0, 0);
       return { data: context.getImageData(0, 0, image.width, image.height).data, width: image.width, height: image.height };
     }));
-    const { width, height } = images[0], radius = Math.ceil(3 * Math.min(devicePixelRatio, 1));
+    const { width, height } = images[0], radius = 3;
     // Lit pixels whose whole (2r+1)-square is lit: rows, then columns.
     const masks = images.map(({ data }) => {
       let mask = new Uint8Array(width * height);
@@ -252,6 +252,9 @@ for (const [name, build] of Object.entries(scenes)) test.describe(() => {
     // (A lattice's blend takes 3 minutes here. On CI's runners it took 13.6 minutes one day and, on a
     // runner 1.4 times slower in every test, ran past 15 the next, twice: twice that, for the slow days.)
     test.setTimeout(1_800_000);
+    // (At half size a line drawn at a lowered resolution is as thick as what is compared, and how far it is lowered goes by
+    // the runner's speed: full, then, while it is dragged.)
+    if (name.includes('soft spot')) await page.addInitScript(() => localStorage.setItem('esper-motion-quality-v1', 'full'));
     await start(page, true);
     await build(page);
     // (The cube, with the gizmo, stands to the right of its horn.)
