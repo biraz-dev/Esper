@@ -27,6 +27,8 @@ export type SoftTint = {
   /** Or, where the reach goes along the cage (Surface): the cage's points (softPointsShown), four numbers each,
    * 2 x SOFT_STRETCHES of them at most. A pixel is tinted by those nearest it. */
   points?: Float32Array;
+  /** How plainly it is drawn, 1 where it is not said (soft-strength.ts strengthLook). */
+  look?: number;
 };
 
 export const softTint: {

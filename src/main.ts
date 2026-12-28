@@ -21,6 +21,7 @@ import { createCeramicControls, drawCeramicSwatch } from './ceramic-controls';
 import { createMatcapTransform } from './light';
 import { suzanneGeometry } from './models';
 import { createSelection } from './selection';
+import { softStrength } from './soft-strength';
 import { createTools } from './tools';
 import { createHistory } from './history';
 import { createAmbientOcclusion } from './ambient-occlusion';
@@ -998,6 +999,8 @@ async function main() {
     () => { sdf.invalidate(); latticeHandles?.cancelTransform(); cageHandles?.cancelTransform(); softSpot?.cancelTransform(); curveEditor?.cancelTransform(); polygonEditor?.cancelTransform(); pivotEditor?.cancelTransform(); },
     { beforeTranslate: (position, pointer) => snapping?.snap(position, pointer) ?? { position },
       duplicate: instance => duplicateForDrag(instance), abandonDuplicate: duplicate => abandonDuplicate(duplicate as NonNullable<ReturnType<typeof duplicateForDrag>>),
+      // (Soft selection's Strength, for what a soft drag moves: soft-strength.ts.)
+      softShare: () => !pivotEditor?.editing && (cageHandles?.softened || softSpot?.softened) ? softStrength() : 1,
       onHover: () => invalidate(), blocked: () => !!screenCut?.drawing });
   const workplane = createWorkplane(scene, renderer.domElement, () => { tools.sync(); alignWorkplaneGrid(); projectSession?.scheduleRecovery(); invalidate(); },
     placing => { if (placing) surfaceDraw?.cancel(); tools.setSuspended(gizmoSuspended()); syncPalette(); outliner.sync(selected); }, () => !isInteracting() && !polygonEditor?.drawing && !curveEditor?.drawing);

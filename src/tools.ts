@@ -4,6 +4,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { captureTransform, captureScaleGroup, applyScaleGroup } from './group-transform';
 import { withDescendants } from './hierarchy';
 import { isLocator, getLocatorDisplayScale } from './locator';
+import { shareOfChange, shareOfMove } from './soft-strength';
 import { applyWeightedTransform, dragScaleFactor, isComponent, scaleOutward } from './transform-math';
 import { createRotationDial } from './rotation-dial';
 import { worldPivotPosition, worldPivotQuaternion } from './pivot';
@@ -25,6 +26,8 @@ export function createTools(
   onChooseTool: () => void,
   onEditCancel: () => void = () => {},
   options: {
+    /** How much of the change under way what is dragged takes: all of it, but in a soft selection (soft-strength.ts). */
+    softShare?: () => number;
     beforeTranslate?: (position: THREE.Vector3, pointer: { x: number; y: number }) => { position: THREE.Vector3; normal?: THREE.Vector3 };
     // Shift+drag on a handle duplicates the selection in place (selecting the
     // copies) before the drag; Alt+Shift+drag makes instances of it instead.
@@ -110,6 +113,7 @@ export function createTools(
     pivot.scale.setScalar(1);
     pivot.updateMatrixWorld(true);
   }
+  let softened = { share: 1 };
   function captureGroup() {
     onEditStart();
     pivot.updateMatrix();
@@ -118,6 +122,8 @@ export function createTools(
     startActiveOrientation.copy(worldPivotQuaternion(meshes[meshes.length - 1]));
     starts = withDescendants(meshes, objects).map(captureTransform);
     if (tool === 'scale') scaleStarts = captureScaleGroup(meshes, objects);
+    // (What a soft selection takes of the hand's change: soft-strength.ts.)
+    softened = { share: options.softShare?.() ?? 1 };
     scaleGesture = null;
     if (tool === 'scale' && controls.axis) {
       const camera = getCamera(); camera.updateMatrixWorld();
@@ -148,9 +154,10 @@ export function createTools(
     }
     pivot.scale.clampScalar(0.01, 100);
     pivot.updateMatrix();
-    const delta = pivot.matrix.clone().multiply(startMatrixInverse);
+    const delta = tool === 'translate' ? shareOfMove(startMatrixInverse.clone().invert(), pivot.matrix, softened.share)
+      : shareOfChange(pivot.matrix.clone().multiply(startMatrixInverse), softened.share, softened);
     if (tool === 'scale') {
-      applyScaleGroup(scaleStarts, delta, pivot.scale);
+      applyScaleGroup(scaleStarts, delta, softened.share === 1 ? pivot.scale : new THREE.Vector3(1, 1, 1).lerp(pivot.scale, softened.share));
       for (const start of scaleStarts.transforms) if (isComponent(start.mesh)) applyWeightedTransform(start, delta);
     } else for (const start of starts) applyWeightedTransform(start, delta);
   }
@@ -194,13 +201,15 @@ export function createTools(
   function describe() {
     if (!meshes.length) { info.value = 'Q Select · W Move · E Scale · R Rotate'; return; }
     const mesh = meshes.length === 1 ? meshes[0] : pivot;
+    // (Of several, what they have done, not the hand: a soft drag takes a share of it.)
+    const share = softened.share;
     const rotation = meshes.length === 1 ? mesh.rotation
-      : new THREE.Euler().setFromQuaternion(orientation().invert().multiply(pivot.quaternion));
+      : new THREE.Euler().setFromQuaternion(new THREE.Quaternion().slerp(orientation().invert().multiply(pivot.quaternion), share));
     const locator = meshes.length === 1 && isLocator(mesh);
-    const displayScale = locator ? getLocatorDisplayScale(meshes[0]) : mesh.scale;
+    const displayScale = locator ? getLocatorDisplayScale(meshes[0]) : meshes.length === 1 ? mesh.scale : new THREE.Vector3(1, 1, 1).lerp(mesh.scale, share);
     const numbers = tool === 'scale' ? displayScale.toArray()
       : tool === 'rotate' ? [rotation.x, rotation.y, rotation.z].map(THREE.MathUtils.radToDeg)
-      : (meshes.length === 1 && !isComponent(mesh) ? worldPivotPosition(mesh) : mesh.position).toArray();
+      : (meshes.length === 1 && !isComponent(mesh) ? worldPivotPosition(mesh) : meshes.length > 1 && share < 1 ? center() : mesh.position).toArray();
     const label = tool === 'scale' ? locator ? 'Display size' : 'Scale' : tool === 'rotate' ? 'Rotation °' : 'Position';
     const points = isComponent(meshes[0]);
     const chosen = meshes.filter(each => each.userData.selectionSoft !== true).length, carried = meshes.length - chosen;
@@ -293,6 +302,7 @@ export function createTools(
     duplicate = null;
     onEditEnd();
     describe();
+    softened = { share: 1 };
     resetPivot();
   });
   controls.addEventListener('dragging-changed', event => setNavigation(!event.value));

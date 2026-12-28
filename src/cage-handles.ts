@@ -7,6 +7,7 @@ import type { CageRecord } from './cage-record';
 import { CAGE_PARTS, cageFaceEdges, cageLinks, cageOuterEdges, cagePartCount, cagePartKey, cagePartPoints, cagePartsPoints, type CagePart } from './cage-parts';
 import { SOFT_REACH_SHARE, softCore, softPoints, softReach, softReachDragged, type SoftCore, type SoftSettings } from './cage-soft';
 import { SOFT_CURVE_INDEX, softPointsShown, softStretches, softTint, type SoftTint } from './soft-tint';
+import { setSoftStrength, softDragWay, softStrength, softStrengthDragged, strengthLook, strengthSaid, strengthWords } from './soft-strength';
 import { SOFT_FIELD_NAMES, cageBaseUnder, cageFieldsActing, cageFieldsOf, cageForm, previewCageField, softFieldJoined, softFieldMade, type CageField, type CageFieldPreview,
   softFieldFrame, softFieldsHold, type SoftKind } from './cage-fields';
 import type { FieldData } from './field';
@@ -146,8 +147,8 @@ export function createCageHandles(options: CageHandlesOptions) {
       return { at: (point?.position ?? targetPlace(object!, id, shown)).toArray(), weight: point ? point.userData.selectionWeight as number ?? 1 : 0 };
     }), cageLinks(object!.userData.cage as CageRecord), softReach(soft.reach), soft.curve) : undefined;
     const alike = (one: Float32Array | undefined, other: Float32Array | undefined) => one === other || !!one && !!other && one.length === other.length && one.every((value, i) => value === other[i]);
-    const was = softTint.tint, now = spots ? { object: object!, stretches: new Float32Array(0), reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve], points: spots } : stretches?.length ? { object: object!, stretches, reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve] } : field;
-    const same = !was || !now ? was === now : was.object === now.object && was.reach === now.reach && was.curve === now.curve
+    const was = softTint.tint, now = spots ? { object: object!, stretches: new Float32Array(0), reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve], points: spots, look: strengthLook() } : stretches?.length ? { object: object!, stretches, reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve], look: strengthLook() } : field;
+    const same = !was || !now ? was === now : was.object === now.object && was.reach === now.reach && was.curve === now.curve && was.look === now.look
       && alike(was.points, now.points) && was.stretches.length === now.stretches.length && was.stretches.every((value, i) => value === now.stretches[i])
       && (was.shares === now.shares || !!was.shares && !!now.shares && was.shares.size === now.shares.size && [...now.shares].every(([shape, share]) => was.shares!.get(shape) === share));
     if (!same) { softTint.tint = now; tools?.tinted?.(); }
@@ -331,13 +332,18 @@ export function createCageHandles(options: CageHandlesOptions) {
   }
   /** Soft selection switched, or its reach or curve set (the Inspector, B): what is chosen then carries the points
    * within its reach. Not while a gesture is under way. True if anything changed. */
-  function setSoft(patch: Partial<SoftSettings>, notify = true): boolean {
+  function setSoft({ strength, ...patch }: Partial<SoftSettings> & { strength?: number }, notify = true): boolean {
     if (gesture || drag || slide) return false;
+    // (The strength is one for every soft selection, soft-strength.ts, and changes nothing of what is carried.)
+    const stronger = strength !== undefined && setSoftStrength(strength), told = () => {
+      if (stronger) { tools?.say(strengthWords()); tools?.showSoft?.({ ...soft, carried: owner === getSelected() ? softOf.size : 0 }); redraw(); }
+      return stronger;
+    };
     const next: SoftSettings = { ...soft, ...patch };
     next.reach = next.reach > 0 ? softReach(next.reach, soft.reach) : 0;
     if (next.on && !(next.reach > 0)) next.reach = startingReach(getSelected());
     next.field = next.field !== false; next.along = next.along === true;
-    if (next.on === soft.on && next.reach === soft.reach && next.curve === soft.curve && next.field === soft.field && next.along === !!soft.along) return false;
+    if (next.on === soft.on && next.reach === soft.reach && next.curve === soft.curve && next.field === soft.field && next.along === !!soft.along) return told();
     const leaves = next.field !== soft.field, way = next.along !== !!soft.along;
     soft = next;
     if (owner && owner === getSelected()) rechoose(notify);
@@ -345,8 +351,8 @@ export function createCageHandles(options: CageHandlesOptions) {
     tools?.say(!soft.on ? 'Soft selection off · Only what is chosen moves'
       : leaves ? soft.field ? 'Soft selection · A move leaves a Field under the Cage, which holds it: the points stay where they were' : 'Soft selection · A move moves the points themselves, and leaves nothing behind'
       : way ? soft.along ? 'Soft selection · Surface: the reach goes along the form, so one finger moves and not the one beside it' : 'Soft selection · Volume: the reach goes straight through space, whatever lies between'
-      : any ? `Soft selection · Reach ${softSaid(soft.reach)} mm · ${softOf.size} more point${softOf.size === 1 ? '' : 's'} move${softOf.size === 1 ? 's' : ''} with what is chosen · B switches it off, B held and dragged sets the reach`
-      : `Soft selection · Reach ${softSaid(soft.reach)} mm · Choose points, edges or faces: those near them will move too · B switches it off`);
+      : any ? `Soft selection · Reach ${softSaid(soft.reach)} mm${strengthSaid()} · ${softOf.size} more point${softOf.size === 1 ? '' : 's'} move${softOf.size === 1 ? 's' : ''} with what is chosen · B switches it off, B held and dragged sets the reach, up and down the strength`
+      : `Soft selection · Reach ${softSaid(soft.reach)} mm${strengthSaid()} · Choose points, edges or faces: those near them will move too · B switches it off`);
     // (The Inspector's row, whatever is chosen: with nothing chosen the page is not told of a new choice.)
     tools?.showSoft?.({ ...soft, carried: owner === getSelected() ? softOf.size : 0 });
     return true;
@@ -568,7 +574,7 @@ export function createCageHandles(options: CageHandlesOptions) {
     }
     const hit = ray(event).intersectPlane(drag.plane, new THREE.Vector3());
     if (!hit) return;
-    const delta = hit.sub(drag.start);
+    const delta = hit.sub(drag.start).multiplyScalar(soft.on ? softStrength() : 1);
     points.forEach((point, i) => { point.position.copy(drag!.positions[i]).addScaledVector(delta, point.userData.selectionWeight ?? 1); point.updateMatrix(); });
     apply(); onChange();
   }, { capture: true, passive: false });
@@ -581,7 +587,7 @@ export function createCageHandles(options: CageHandlesOptions) {
   // B, as Maya's: pressed and let go, it switches soft selection; held while the pointer is dragged sideways in the
   // view, it sets the reach, a ring round what is chosen showing how far.
   let softKey: { dragged: boolean } | null = null;
-  let reaching: { id: number; x: number; reach: number; perPixel: number } | null = null;
+  let reaching: { id: number; x: number; y: number; way: 'reach' | 'strength' | null; strength: number; reach: number; perPixel: number } | null = null;
   const isSoftKey = (event: KeyboardEvent) => (event.key === 'b' || event.key === 'B') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
   const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
   ring.setAttribute('class', 'cage-soft-ring'); ring.style.display = 'none';
@@ -626,8 +632,11 @@ export function createCageHandles(options: CageHandlesOptions) {
     event.preventDefault(); event.stopImmediatePropagation();
     softKey.dragged = true;
     const rect = canvas.getBoundingClientRect();
-    if (!soft.on) soft = { ...soft, on: true, reach: soft.reach > 0 ? soft.reach : startingReach(object) };
-    reaching = { id: event.pointerId, x: event.clientX, reach: soft.reach, perPixel: screenPixel(object, rect.height) };
+    if (!soft.on) {
+      soft = { ...soft, on: true, reach: soft.reach > 0 ? soft.reach : startingReach(object) };
+      tools?.say(`Soft selection · Reach ${softSaid(soft.reach)} mm${strengthSaid()} · B held and dragged sets the reach, up and down the strength`);
+    }
+    reaching = { id: event.pointerId, x: event.clientX, y: event.clientY, way: null, strength: softStrength(), reach: soft.reach, perPixel: screenPixel(object, rect.height) };
     setNavigation(false);
     rechoose(false); showRing(); redraw();
   }, true);
@@ -636,9 +645,17 @@ export function createCageHandles(options: CageHandlesOptions) {
     // (Its button let go where the page did not hear of it: the reach is set, and follows the pointer no further.)
     if (event.buttons === 0) { endReach(); return; }
     event.preventDefault(); event.stopImmediatePropagation();
+    // (Sideways the reach, up and down the strength: whichever the drag set out to do, to its end.)
+    reaching.way ??= softDragWay(event.clientX - reaching.x, event.clientY - reaching.y);
+    if (!reaching.way) return;
+    if (reaching.way === 'strength') {
+      setSoftStrength(softStrengthDragged(reaching.strength, reaching.y - event.clientY)); tools?.say(strengthWords());
+      tools?.showSoft?.({ ...soft, carried: softOf.size }); redraw();
+      return;
+    }
     soft = { ...soft, reach: softReachDragged(reaching.reach, event.clientX - reaching.x, reaching.perPixel) };
     rechoose(false); showRing();
-    tools?.say(`Soft selection · Reach ${softSaid(soft.reach)} mm · ${softOf.size} more point${softOf.size === 1 ? '' : 's'} within it`);
+    tools?.say(`Soft selection · Reach ${softSaid(soft.reach)} mm${strengthSaid()} · ${softOf.size} more point${softOf.size === 1 ? '' : 's'} within it`);
     tools?.showSoft?.({ ...soft, carried: softOf.size });
     redraw();
   }, true);
@@ -939,7 +956,9 @@ export function createCageHandles(options: CageHandlesOptions) {
     endTransform: end,
     /** Soft selection (cage-soft.ts): its settings, how many points it carries along now, and its switches. */
     get soft(): SoftSettings & { carried: number } { return { ...soft, carried: owner === getSelected() ? softOf.size : 0 }; },
-    setSoft(patch: Partial<SoftSettings>) { return setSoft(patch); },
+    /** Whether the gizmo's drag under way is a soft one. */
+    get softened() { return !!gesture && soft.on; },
+    setSoft(patch: Partial<SoftSettings> & { strength?: number }) { return setSoft(patch); },
     /** What the palette says of the points chosen: how many, and how many of those are pinned, which stay put. */
     get summary() {
       const object = getSelected(), chosen = owner && owner === object ? firm() : [];
