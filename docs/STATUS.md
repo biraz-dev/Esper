@@ -28,7 +28,7 @@ Stage 3 of `docs/soft-selection.md`, the next in your order. On a Cage the reach
 
 **Found by the review before it shipped, and mended**: a point dragged by hand under a Surface Field that had moved far went the wrong way, by up to 57 mm; after a loop was merged away under its Field, or the chosen tip was dragged on by hand, the finger beside it could move in its place (the Field now remembers which points it was left on); the middle of a large choice was drawn as if it did not move; a pinned point was tinted though it stays; and a painted Field, selected, was worked out anew at every frame. Each has a test but the last, and the tests were tried on the faults themselves.
 
-## 28 December: soft selection moves whole shapes (Object mode)
+## 28 December: soft selection moves whole shapes (Object mode) (live 16:13 UTC, 28 December)
 
 Stage 2's other half in `docs/soft-selection.md`, on your word: "Feels good, go ahead with Object mode". Shapes near the one you move **go along whole**, each less the farther it stands, and nothing is bent. For scattering and arranging.
 
