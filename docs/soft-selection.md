@@ -159,3 +159,13 @@ Picks made while building this, theirs to change: the nine listed in its STATUS 
 - **The gradient** (`softPointsShown` in `src/soft-tint.ts`): each of up to 64 of the cage's points gives the display its place, how far out it lies along the form and which way that grows, in the uniforms Volume uses for its stretches; a pixel takes the distance from the points about it, the nearest counting by far the most, and then the falloff. An average of the weights alone drew a flat blob about every point.
 
 Not built yet: Surface mode on other shapes (stage 4).
+
+**First measurement for stage 4** (28 December, Node on the owner's PC, plain JavaScript, two test forms: two fingers with 4 mm of air between them, and a ball 100 mm across). The way through the clay from a spot, walked outwards on a grid over the whole form:
+
+| Cells along the longest side | Reach 35 mm: sampling and walking | The whole form | Held as half floats |
+|---|---|---|---|
+| 48 | 16 to 17 ms | 18 to 65 ms | 0.04 to 0.27 MB |
+| 64 | 19 to 32 ms | 34 to 158 ms | 0.08 to 0.60 MB |
+| 96 | 44 to 107 ms | 78 to 608 ms | 0.25 to 1.94 MB |
+
+At 64 the way was within 0.8 mm of the true one, over ways of 30 to 90 mm. At 48 (a step of 1.9 mm) the 4 mm of air was bridged, and the other finger's tip came out 32 mm away: a gap has to be about three steps wide to keep two fingers apart. So the walk itself is cheap enough to make at each new spot. **Not measured, and likely to decide it**: what the display pays to read that grid at every step of a ray through the bent form, on the Adreno above all; a blended or converted form's own sampling, dearer than these two; and what a Field does when the form beneath it changes, for then the grid is made again.
