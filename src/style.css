@@ -208,6 +208,9 @@ dialog .rename-fields { display: grid; gap: 12px; }
 .soft-spot button { position: absolute; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; pointer-events: auto; transform: translate(-50%, -50%); cursor: grab; }
 .soft-spot button::after { content: ''; display: block; width: 9px; height: 9px; margin: auto; border: 1px solid var(--sj-canvas); background: #fff4ea; border-radius: 50%; box-shadow: 0 0 0 2px var(--sj-accent); }
 .soft-spot button[data-dragging="true"] { cursor: grabbing; }
+/* (A row's label is a flex box, which would show a hidden one.) */
+.cage-soft label[hidden] { display: none; }
+.soft-mark { fill: color-mix(in srgb, #ffd84a calc(100% * var(--selection-weight, 0)), #b3261e); stroke: var(--sj-canvas); stroke-width: 1; }
 .cage-soft-ring { fill: none; stroke: #ffd84a; stroke-width: 1.5; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .cage-parts { display: flex; gap: 0; margin: 2px 0 6px; }
 .cage-parts button { flex: 1; min-height: 26px; padding: 2px 6px; border-radius: 0; }

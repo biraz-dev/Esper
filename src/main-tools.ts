@@ -17,7 +17,9 @@ import { sourceGeometry, type createModifiers } from './modifiers';
 import { isCurve, isModifier, type LatticeData, latticeCount, latticePoint, resizeLattice, updateModifierDisplay } from './modifier-objects';
 import { createLatticeHandles } from './lattice-handles';
 import { createCageHandles } from './cage-handles';
+import { createSoftObjects } from './soft-objects';
 import { createSoftSpot, createSoftSpotView } from './soft-spot';
+import { isCarried, isWholeField, wholeShown, type createWholeFields } from './whole-fields';
 import { createCageToolsView } from './cage-tools-view';
 import { createCageSoftView } from './cage-soft-view';
 import type { SoftCurve } from './cage-soft';
@@ -83,6 +85,7 @@ export type ToolsDeps =
   setCageHandles(value: ReturnType<typeof createCageHandles> | null): void;
   getSoftSpot(): ReturnType<typeof createSoftSpot> | null;
   setSoftSpot(value: ReturnType<typeof createSoftSpot> | null): void;
+  wholeFields: ReturnType<typeof createWholeFields>;
   beginTransform: () => void;
   endTransform: () => void;
   getCurveEditor(): ReturnType<typeof createCurveEditor> | null;
@@ -138,7 +141,7 @@ export function createMainTools(deps: ToolsDeps) {
   const {
     wasm, geometries, syncPalette, getCylinderControls, setCylinderControls, beginEdit, getHistory, editableCylinder, commitEdit, isInteracting,
     workplane, getCylinderHandles, setCylinderHandles, renderer, view, isSceneBusy, tools, placementActive, getSelectionModes, setSelectionModes,
-    getLatticeHandles, setLatticeHandles, getCageHandles, setCageHandles, getSoftSpot, setSoftSpot, getSelected, beginTransform, modifiers, selection, syncPaletteSoon, endTransform, visibleSelected,
+    getLatticeHandles, setLatticeHandles, getCageHandles, setCageHandles, getSoftSpot, setSoftSpot, wholeFields, getSelected, beginTransform, modifiers, selection, syncPaletteSoon, endTransform, visibleSelected,
     componentTargets, getCurveEditor, setCurveEditor, addCurve, getCurvePenMark, setCurvePenMark, gizmoSuspended, getProjectSession, outliner,
     removeObjects, report, getPolygonEditor, setPolygonEditor, getScreenCut, setScreenCut, addPolygon, invalidate, cuttingSDFs, objects,
     finishDrawing, getSurfaceDraw, setSurfaceDraw, hasActiveGesture, groupUnder, shadingMaterial, getActiveShading, registerObject, objectNumbers,
@@ -181,9 +184,9 @@ export function createMainTools(deps: ToolsDeps) {
 
   /** A Field that a soft move leaves, under `owner`: named for what it holds, not selected, nor yet in the Scene list
    * (updateObjectCount). Of a Cage's points it moves the points (cage-fields.ts); of any other shape it bends the clay. */
-  function softField(owner: THREE.Mesh, made: SoftFieldMade): ModelMesh {
+  function softField(owner: THREE.Mesh | null, made: SoftFieldMade): ModelMesh {
     const mesh = new THREE.Mesh(createLocatorGeometry(), shadingMaterial()) as ModelMesh;
-    mesh.userData = { kind: 'field', shading: getActiveShading(), parentId: owner.uuid, field: made.data, fieldTargets: null };
+    mesh.userData = { kind: 'field', shading: getActiveShading(), parentId: owner?.uuid ?? null, field: made.data, fieldTargets: null };
     made.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
     const name = SOFT_FIELD_NAMES[made.kind], taken = new Set(objects.map(object => object.name));
     let number = 1;
@@ -226,6 +229,7 @@ export function createMainTools(deps: ToolsDeps) {
         const spot = getSoftSpot()?.tint;
         if (spot) return spot;
         const chosen = getSelected(), field = chosen[0];
+        if (chosen.length === 1 && isWholeField(field) && field.userData.hidden !== true) return { object: field, stretches: new Float32Array(0), reach: 1, curve: 0, shares: wholeShown(field, objects) };
         if (chosen.length !== 1 || !isSoftField(field) || field.userData.hidden === true) return null;
         const cage = parentOf(field, objects), shown = cage && isCage(cage) && cage.visible ? softFieldShown(field) : null;
         return shown ? { object: cage!, stretches: softStretches(shown.stretches), reach: shown.reach, curve: SOFT_CURVE_INDEX[shown.curve] } : null;
@@ -265,18 +269,27 @@ export function createMainTools(deps: ToolsDeps) {
     }
     return { at: point, way: mirrored ? new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal) : way };
   }
-  setSoftSpot(createSoftSpot({ canvas: renderer.domElement, getCamera: () => view.camera, getSelected: spotOwner, place: spotPlace,
+  const boxOf = (rows: THREE.Mesh[]) => {
+    const box = new THREE.Box3();
+    for (const held of withDescendants(rows, objects)) if (!isLocator(held) && !isModifier(held)) box.union(worldBounds(held));
+    const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
+    return Math.max(size.x, size.y, size.z);
+  };
+  // Whole shapes moved softly (soft-objects.ts): whatever the gizmo moves whole, but for one Cage alone, whose points
+  // have the gizmo and B.
+  const softObjects = createSoftObjects({ objects, isApart: wholeFields.isApart, isCopying: () => tools.duplicating, say: words => { document.querySelector('#status')!.textContent = words; },
+    getChosen: () => {
+      const chosen = getSelected();
+      return chosen.length && !componentTargets().length && !getPivotEditor()?.editing && chosen.every(object => object.visible && isCarried(object) && !wholeFields.isApart(object)) && !(chosen.length === 1 && isCage(chosen[0])) ? chosen : null;
+    },
+    fields: { make: softField, set: setSoftField, kept: updateObjectCount, settled: wholeFields.adopt } });
+  setSoftSpot(createSoftSpot({ shapes: softObjects, spanOf: boxOf, canvas: renderer.domElement, getCamera: () => view.camera, getSelected: spotOwner, place: spotPlace,
     onTake: () => { getPolygonEditor()?.clearSelection(false); getCurveEditor()?.clearSelection(false); },
     // (Box, Lasso and Paint would take the press.)
     onOn: () => getSelectionModes()?.setMode('click'),
     isKeyFree: event => { const command = commandFor(event); return command === undefined || command === 'toggle-board'; },
     holds: object => withDescendants([object], objects),
-    sizeOf: object => {
-      const box = new THREE.Box3();
-      for (const held of withDescendants([object], objects)) if (!isLocator(held) && !isModifier(held)) box.union(worldBounds(held));
-      const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
-      return Math.max(size.x, size.y, size.z);
-    },
+    sizeOf: object => boxOf([object]),
     onStart: beginTransform, onChange: () => { modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); syncPaletteSoon(); }, onEnd: endTransform,
     setNavigation: view.setNavigationEnabled,
     canEdit: () => !isSceneBusy() && !tools.interacting && !placementActive() && !getSelectionModes()?.interacting && !getSurfaceDraw()?.active && !getPivotEditor()?.editing, isVisible: () => !workplane.placing,
@@ -612,6 +625,8 @@ export function createMainTools(deps: ToolsDeps) {
           if (lattice?.targets?.includes(parent.uuid)) object.userData.lattice = { ...lattice, targets: [...lattice.targets, piece.uuid] };
           if (object.userData.fieldTargets?.includes(parent.uuid)) object.userData.fieldTargets = [...object.userData.fieldTargets, piece.uuid];
         }
+        // (And so do the Fields that move it whole: the copies stand where those have put it already.)
+        wholeFields.sliced(copies);
         const named = (base: string) => { let candidate = base; for (let n = 2; objects.some(object => object !== piece && object !== twin && object.name === candidate); n++) candidate = `${base} ${n}`; return candidate; };
         piece.name = named(`${parent.name} · ${cut.shape === 'line' ? 'other side' : 'inside'}`); twin.name = named(`${mesh.name} · keeps`);
         selection.select(piece); updateObjectCount();
@@ -831,9 +846,38 @@ export function createMainTools(deps: ToolsDeps) {
         field.userData.field = normalizeField({ ...data, soft: { ...data.soft, curve: curve as SoftCurve } });
         modifiers.update(); commitEdit(); invalidate(); syncPaletteSoon();
       },
+      // Move shapes whole: a Field that bends what it stands over moves instead the shapes beside it, each whole; and back.
+      whole: (field, on) => {
+        const data = field.userData.field as FieldData;
+        if (isSceneBusy() || isWholeField(field) === on || isSoftField(field)) return;
+        beginEdit();
+        const { soft: _soft, whole, ...bends } = data;
+        if (on) field.userData.field = normalizeField({ ...bends, soft: { core: [0, 0, 0, 0, 0, 0, 1], curve: 'smooth' }, whole: [] });
+        else {
+          field.userData.field = normalizeField(bends);
+          // (At the top of the list it bends what it is told to: the shapes it moved.)
+          const beside = new Set(objects.filter(object => parentOf(object, objects) === parentOf(field, objects)).map(object => object.uuid));
+          if (field.userData.fieldTargets === null && !parentOf(field, objects)) field.userData.fieldTargets = whole!.map(member => member.id).filter(id => beside.has(id));
+        }
+        wholeFields.update(); modifiers.update(); commitEdit(); invalidate(); syncPaletteSoon();
+        const count = (field.userData.field as FieldData).whole?.length;
+        document.querySelector('#status')!.textContent = !on ? `${field.name || 'Field'} · It bends the shapes now` : count ? `${field.name || 'Field'} · It moves ${count} shape${count === 1 ? '' : 's'} beside it whole, and bends none`
+          : `${field.name || 'Field'} · No shape stands beside it within its Radius: it moves none yet`;
+      },
       collapse: field => {
         const status = document.querySelector('#status')!, cage = parentOf(field, objects);
-        if (isSceneBusy() || !isSoftField(field)) return;
+        if (isSceneBusy()) return;
+        if (isWholeField(field)) {
+          // (Its shapes stay where it has put them; a hidden one has put them nowhere.)
+          if (field.userData.hidden === true) { status.textContent = `Collapse · ${field.name || 'This Field'} is hidden · Show it first, or delete it`; return; }
+          beginEdit();
+          const count = (field.userData.field as FieldData).whole!.length;
+          wholeFields.release(field); selection.select(null); removeObjects([field as ModelMesh]);
+          modifiers.update(); commitEdit(); invalidate(); syncPaletteSoon();
+          status.textContent = `Collapse · ${count} shape${count === 1 ? ' stays' : 's stay'} where ${field.name || 'the Field'} put ${count === 1 ? 'it' : 'them'} · Undo brings the Field back`;
+          return;
+        }
+        if (!isSoftField(field)) return;
         const collapsed = cage && isCage(cage) ? cageCollapsed(cage, field, objects) : null;
         if (!cage || !collapsed) { status.textContent = 'Collapse · This Field moves no Cage: it stands under none'; return; }
         if ('hidden' in collapsed) {

@@ -226,6 +226,7 @@ test('Make blocks: Undo puts back the selection there was before, and Redo selec
 // workplane with its scene (no units: Esper is millimetres, and a file's units from before are left aside). main.ts's
 // undo history and its project session's capture and restore, run with stand-ins for the page around them: the
 // scene is a name, and Settings, the mesher and the workplane keep only what these read and set.
+const { createWholeFields } = await load('whole-fields');
 const { boardHistoryKey, boardHistoryMemory } = await load('image-boards');
 const { NO_PINS, normalizePins, hasPins, pinsKey } = await load('matrix-pins');
 function openingPage() {
@@ -233,7 +234,7 @@ function openingPage() {
   let meshing = { resolution: 2, decimation: 0 };
   const position = new THREE.Vector3(), orientation = new THREE.Quaternion();
   const dependencies = {
-    THREE, createHistory, boardHistoryKey, boardHistoryMemory, NO_PINS, normalizePins, hasPins, pinsKey, boards: null, cageHandles: null, softSpot: null,
+    THREE, createHistory, boardHistoryKey, boardHistoryMemory, NO_PINS, normalizePins, hasPins, pinsKey, boards: null, cageHandles: null, softSpot: null, wholeFields: createWholeFields([]),
     captureScene: () => ({ name: scene.name }), restoreScene: state => { scene.name = state.name; }, sceneHistoryKey: state => state.name,
     environment, settings: { setState: patch => { Object.assign(environment, patch); } },
     sdf: { get meshing() { return { ...meshing }; }, setMeshing: patch => { meshing = { ...meshing, ...patch }; }, whenIdle: async () => {} },

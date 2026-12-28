@@ -1828,6 +1828,33 @@ impl<'j> Reader<'_, 'j> {
             if !flow.nullish() && self.bool(flow, "field flow")? {
                 out.raw(",\"flow\":true");
             }
+            // whole: the shapes a soft Field moves whole, each with its share of the
+            // move (src/whole-fields.ts); left out where it moves none so.
+            let whole = data.get("whole", doc);
+            if !whole.nullish() {
+                if soft.nullish() {
+                    return fail("field shapes moved whole");
+                }
+                let members = self.list(whole, "field shapes moved whole", 100_000)?;
+                out.raw(",\"whole\":[");
+                for (index, member) in members.iter().enumerate() {
+                    let member = self.record(Value::Json(member), "field shape moved whole")?;
+                    let id = self.id(member.get("id", doc), "field shape moved whole")?;
+                    let share = self.number(member.get("share", doc), "field share", 0., 1.)?;
+                    if index > 0 {
+                        out.raw(",");
+                    }
+                    let _ = write!(out.0, "{{\"id\":\"{id}\",\"share\":");
+                    out.number(share);
+                    // deep: chosen inside another group than the Field's.
+                    let deep = member.get("deep", doc);
+                    if !deep.nullish() && self.bool(deep, "field shape moved whole")? {
+                        out.raw(",\"deep\":true");
+                    }
+                    out.raw("}");
+                }
+                out.raw("]");
+            }
             out.raw("}");
         }
 

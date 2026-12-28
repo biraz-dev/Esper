@@ -264,7 +264,7 @@ test('a Field that flows saves and opens as one; a plain Field gains nothing', (
 test('the page\'s own rule for where a spot takes hold: a Symmetry over the shape pressed, also one inside the chosen group, hands it to the other side; what is copied is refused', async () => {
   const { readFileSync } = await import('node:fs'), ts = (await import('typescript')).default;
   const source = readFileSync(new URL('../src/main-tools.ts', import.meta.url), 'utf8');
-  const from = source.indexOf('  function spotPlace('), to = source.indexOf('  setSoftSpot(createSoftSpot({', from);
+  const from = source.indexOf('  function spotPlace('), to = source.indexOf('  const boxOf = ', from);
   assert.ok(from > 0 && to > from);
   const { previewMirrors } = await load('sdf');
   const row = (kind, parent = null, x = 0) => {

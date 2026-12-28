@@ -24,6 +24,7 @@ const { withDescendants, parentOf, reparent } = await load('hierarchy');
 const { sourceGeometry, createModifiers } = await load('modifiers');
 const { primitiveBounds } = await load('sdf-primitives');
 const { isModifier } = await load('modifier-objects');
+const { createWholeFields } = await load('whole-fields');
 const { isLocator, createLocatorGeometry } = await load('locator');
 const { relinkCopies, leaveIsolationBehind } = await load('object-copies');
 const { cutBoxReaches, cutSolidReaches, screenCutBox } = await load('screen-cut');
@@ -215,7 +216,7 @@ function slicePage(objects) {
   const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, .1, 100);
   camera.position.set(0, 0, 10); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const viewport = { width: 800, height: 600 }, pixel = (x, y) => new THREE.Vector2((x + 4) / 8 * viewport.width, (3 - y) / 6 * viewport.height);
-  const dependencies = { ...placing(objects), THREE, wasm, ...sliceModule, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, cageFormless, cageUnmade, formsComingSaid, formsComingWhen, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutBoxReaches, cutSolidReaches, bendTargets, keepingBends, names, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
+  const dependencies = { ...placing(objects), THREE, wasm, wholeFields: createWholeFields(objects), ...sliceModule, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, cageFormless, cageUnmade, formsComingSaid, formsComingWhen, parentOf, reparent, primitiveBounds, isModifier, isLocator, cutBoxReaches, cutSolidReaches, bendTargets, keepingBends, names, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
     report: message => reports.push(message), shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     document: { querySelector: button }, createScreenCut: given => { options = given; return tool; },
     view: { camera, setNavigationEnabled() {} }, sceneBusy: false, hasActiveGesture: () => false, placementActive: () => false, isInteracting: () => false,

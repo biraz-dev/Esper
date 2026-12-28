@@ -20,6 +20,9 @@ export type SoftTint = {
   stretches: Float32Array;
   /** How far the selection reaches, in the world's units, and the falloff (SOFT_CURVE_INDEX). */
   reach: number; curve: number;
+  /** Or, where shapes are moved whole (whole-fields.ts): how much of the move each shape takes, the whole of it tinted
+   * alike. Then the stretches and the reach say nothing, and every group that holds one of these is tinted. */
+  shares?: ReadonlyMap<THREE.Object3D, number>;
 };
 
 export const softTint: {

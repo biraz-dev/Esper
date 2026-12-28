@@ -95,6 +95,7 @@ import { cageDetailOf, newCageMesh, setCageDetail, type CageRecord } from './cag
 import { cageChosenLabel, type CagePart } from './cage-parts';
 import type { createCageHandles } from './cage-handles';
 import type { createSoftSpot, SoftSpotKept } from './soft-spot';
+import { createWholeFields } from './whole-fields';
 import { cageForm, type CageFormName } from './cage-forms';
 import { createGeometryResources } from './geometry-resources';
 import { createRenderLoop } from './render-loop';
@@ -700,6 +701,8 @@ async function main() {
   let cageHandles: ReturnType<typeof createCageHandles> | null = null;
   // A spot chosen on another shape's surface, for a soft move (soft-spot.ts, made in main-tools.ts).
   let softSpot: ReturnType<typeof createSoftSpot> | null = null;
+  // Fields that move shapes whole: each shape stands where they have put it (whole-fields.ts).
+  const wholeFields = createWholeFields(objects, object => !!boards?.isBoard(object));
   let curveEditor: ReturnType<typeof createCurveEditor> | null = null;
   // Where history stood as the Bézier pen began, for Cancel.
   let curvePenMark: number | null = null;
@@ -1139,6 +1142,7 @@ async function main() {
       objects.push(mesh);
       scene.add(mesh);
     }
+    wholeFields.adopt();
     selection.select(state.selected.map(id => objects.find(mesh => mesh.uuid === id)!).filter(Boolean));
     if (state.points && selected.length === 1 && selected[0].uuid === state.points.id) latticeHandles?.selectPoints(state.points.indices, state.points.weights);
     if (state.curvePoints && selected.length === 1 && selected[0].uuid === state.curvePoints.id) curveEditor?.selectPoints(state.curvePoints.keys, state.curvePoints.weights);
@@ -1360,7 +1364,8 @@ async function main() {
     getActiveShading: () => activeShading, NULL_SIZE, getSpawnScale: () => spawnScale, modelMaterial,
   });
   addObject('suzanne', true);
-  history = createHistory<HistoryState>(() => ({ ...captureScene(), cagePoints: cageHandles?.selection ?? null, softSpot: softSpot?.selection ?? null, board: boards?.historyState() ?? null,
+  // (Before the scene is taken down, the shapes go where their Fields now have them: a Field changed, hidden or deleted.)
+  history = createHistory<HistoryState>(() => (wholeFields.keep(), { ...captureScene(), cagePoints: cageHandles?.selection ?? null, softSpot: softSpot?.selection ?? null, board: boards?.historyState() ?? null,
     references: boards?.references ?? null, matrix: matrixPins, project }),
     state => {
       if (state.project !== project) enterProject(state.project);
@@ -1457,7 +1462,7 @@ async function main() {
     getCylinderHandles: () => cylinderHandles, setCylinderHandles: value => { cylinderHandles = value; }, renderer, view,
     isSceneBusy: () => sceneBusy, tools, placementActive, getSelectionModes: () => selectionModes,
     setSelectionModes: value => { selectionModes = value; }, getLatticeHandles: () => latticeHandles, getCageHandles: () => cageHandles,
-    setCageHandles: value => { cageHandles = value; }, getSoftSpot: () => softSpot, setSoftSpot: value => { softSpot = value; },
+    setCageHandles: value => { cageHandles = value; }, getSoftSpot: () => softSpot, setSoftSpot: value => { softSpot = value; }, wholeFields,
     setLatticeHandles: value => { latticeHandles = value; }, getSelected: () => selected, beginTransform, modifiers, selection, syncPaletteSoon,
     endTransform, visibleSelected, componentTargets, getCurveEditor: () => curveEditor, setCurveEditor: value => { curveEditor = value; }, addCurve,
     getCurvePenMark: () => curvePenMark, setCurvePenMark: value => { curvePenMark = value; }, gizmoSuspended, getProjectSession: () => projectSession,
@@ -1893,6 +1898,7 @@ async function main() {
     const unchanged = !sceneChanged;
     sceneChanged = false;
     const cameraChanged = view.update();
+    if (wholeFields.update()) { tools.sync(); syncPaletteSoon(); }
     // A due panel sync updates the scene first.
     if (paletteDue) syncPalette(); else modifiers.update();
     hud.update();

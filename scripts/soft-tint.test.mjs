@@ -228,9 +228,9 @@ test('the falloff in the shader is the one the points are weighed by, and a tint
   // their own colours, and the colours run from a dim red through orange to yellow.
   assert.deepEqual(tintBlocks(fragment)[1], [
     'if (analysis == 0 && ring.a <= 0.0 && softLook.x > 0.5) {',
-    'float most = 0.0;',
+    'float most = softLook.y < 0.0 ? softOwn[int(value.y + 0.5)] : 0.0;',
     `for (int i = 0; i < ${SOFT_STRETCHES}; i++) {`,
-    'if (float(i) >= softLook.x) break;',
+    'if (float(i) >= softLook.x || softLook.y < 0.0) break;',
     'vec3 a = softA[i].xyz, along = softB[i].xyz - a, from = point - a;',
     'float t = clamp(length(from - along * clamp(dot(from, along) / max(dot(along, along), 1e-20), 0.0, 1.0)) / softLook.y, 0.0, 1.0);',
     'float w = softLook.z < 0.5 ? 1.0 - t * t * t * (10.0 - 15.0 * t + 6.0 * t * t) : softLook.z < 1.5 ? 1.0 - t : softLook.z < 2.5 ? (1.0 - t) * (1.0 - t) : sqrt(1.0 - t * t);',
