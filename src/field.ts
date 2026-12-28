@@ -7,7 +7,14 @@ import { SOFT_CURVES, type SoftCurve } from './cage-soft';
  * numbers each (from, to, both in the Field's own frame, and the stretch's weight), and the falloff from them. Its
  * radius is then the reach, measured from those stretches. A soft Field moves the points of the Cage it stands
  * under (cage-fields.ts) and bends no clay. */
-export type FieldSoft = { core: number[]; curve: SoftCurve };
+export type FieldSoft = { core: number[]; curve: SoftCurve;
+  /** There where the reach goes along the cage (Surface), not straight through space. */
+  along?: FieldAlong };
+/** What a Field whose reach goes along the cage was left on: the cage's points at the two ends of each stretch, and
+ * how the Field stood on the cage then (cage-fields.ts frameOf, sixteen numbers). While it stands so, its reach goes
+ * out from those points, however they are moved beneath it, and never from a finger that has come nearer; a Field
+ * moved elsewhere takes hold of the points nearest it. */
+export type FieldAlong = { ends: number[]; frame: number[] };
 export const FIELD_SOFT_STRETCHES = 256;
 /** A shape that a Field moves whole, and the share of the Field's move it takes (whole-fields.ts). */
 export type WholeMember = { id: string; share: number;
@@ -36,6 +43,9 @@ export function normalizeField(input: Partial<FieldData> = {}): FieldData {
   const soft: FieldSoft | undefined = Array.isArray(core) && core.length > 0 && core.length % 7 === 0 && core.length <= 7 * FIELD_SOFT_STRETCHES
     && core.every(value => Number.isFinite(value) && Math.abs(value) <= 10_000_000)
     ? { core, curve: SOFT_CURVES.includes(input.soft!.curve) ? input.soft!.curve : 'smooth' } : undefined;
+  const along = input.soft?.along;
+  if (soft && Array.isArray(along?.ends) && Array.isArray(along!.frame) && along!.ends.length === core!.length / 7 * 2 && along!.ends.every(id => Number.isInteger(id) && id >= 0 && id <= 1_000_000)
+    && along!.frame.length === 16 && along!.frame.every(Number.isFinite)) soft.along = along;
   const whole = soft && Array.isArray(input.whole) ? input.whole.every(isMember) ? input.whole : input.whole.filter(isMember) : undefined;
   return {
     ...(soft ? { soft } : {}),

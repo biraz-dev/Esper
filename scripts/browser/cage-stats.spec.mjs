@@ -314,7 +314,13 @@ test('a soft drag of a Cage\'s point leaves a Field under the Cage, the next dra
   await expect.poll(() => points.count(), { timeout: 120_000, message: 'its points, once its form has come' }).toBeGreaterThan(3);
   const read = () => points.evaluateAll(list => list.map(button => { const box = button.getBoundingClientRect(); return { id: button.dataset.cagePoint, x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) }; }));
   let places = await read();
-  const rest = async () => { await expect.poll(async () => { const before = places; places = await read(); return JSON.stringify(before) === JSON.stringify(places); }, { timeout: 60_000, intervals: [500], message: 'the handles at rest' }).toBe(true); return places; };
+  // (Still for two seconds: with no graphics card the handles came to a drag's last pose up to 0.9 s after the page
+  // had said it was idle, and two looks half a second apart took the pose before it for the last, 3 runs of 22.)
+  const rest = async () => {
+    let still = 0;
+    await expect.poll(async () => { const before = places; places = await read(); still = JSON.stringify(before) === JSON.stringify(places) ? still + 1 : 0; return still; }, { timeout: 60_000, intervals: [500], message: 'the handles at rest' }).toBeGreaterThanOrEqual(4);
+    return places;
+  };
   await rest();
   const clear = place => Math.min(...places.filter(other => other !== place).map(other => Math.hypot(other.x - place.x, other.y - place.y)));
   const tip = places.reduce((a, b) => clear(a) >= clear(b) ? a : b);
@@ -323,6 +329,7 @@ test('a soft drag of a Cage\'s point leaves a Field under the Cage, the next dra
   await expect(page.locator('#cage-soft-leaves')).toHaveValue('field');
   const chosen = page.locator(`.cage-handles button[data-cage-point="${tip.id}"]`);
   const drag = async (dx, dy) => {
+    await rest();
     const at = await chosen.boundingBox(), from = [at.x + at.width / 2, at.y + at.height / 2];
     await page.mouse.move(from[0], from[1]); await page.mouse.down();
     await page.mouse.move(from[0] + dx, from[1] + dy, { steps: 5 });
@@ -370,4 +377,20 @@ test('a soft drag of a Cage\'s point leaves a Field under the Cage, the next dra
   await drag(20, -15);
   expect(await names()).toEqual(['Curled tentacle']);
   expect(JSON.stringify(await rest())).not.toBe(JSON.stringify(moved));
+  // Surface: the reach goes along the form. The Field keeps the mode, and its own row changes it.
+  await page.selectOption('#cage-soft-leaves', 'field'); await page.selectOption('#cage-soft-way', 'surface'); await idle(page);
+  await expect(status).toHaveText(/^Soft selection · Surface: the reach goes along the form/);
+  await drag(-20, 15);
+  await expect(rows).toHaveCount(2);
+  const along = await rest();
+  await rows.filter({ hasText: 'Soft move' }).click(); await idle(page);
+  await expect(page.locator('#field-soft-way')).toHaveValue('surface');
+  await page.selectOption('#field-soft-way', 'volume'); await idle(page);
+  await expect(page.locator('#field-soft-way')).toHaveValue('volume');
+  await key(page, 'Control+z');
+  await expect(page.locator('#field-soft-way')).toHaveValue('surface');
+  await page.locator('#field-soft-collapse').click(); await idle(page);
+  await expect(rows).toHaveCount(1);
+  await expect.poll(() => points.count(), { timeout: 60_000 }).toBeGreaterThan(3);
+  expect(JSON.stringify(await rest())).toBe(JSON.stringify(along));
 });

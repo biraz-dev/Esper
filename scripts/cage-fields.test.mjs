@@ -9,9 +9,9 @@ import { load } from './load-typescript.mjs';
 // scripts/cage-handles.test.mjs.
 
 const { cageUnderFields, cageBaseUnder, cageForm, cageFieldsOf, cageCollapsed, previewCageField, setCageFieldScene, softFieldMade, softFieldJoined, softFieldKind,
-  isSoftField } = await load('cage-fields');
+  isSoftField, cageFieldsActing, softFieldAlong, softFieldFrame, softFieldsHold, softFieldPoints } = await load('cage-fields');
 const { movedCage } = await load('cage-edit');
-const { softCore, softPoints } = await load('cage-soft');
+const { softCore, softPoints, SOFT_LEAST_WEIGHT } = await load('cage-soft');
 const { normalizeField, patchField, FIELD_SOFT_STRETCHES } = await load('field');
 const { turnShareAbout, turnMemory } = await load('turn-share');
 const { CAGE_MM_PER_UNIT } = await load('grid-shape');
@@ -386,6 +386,90 @@ test('a Cage\'s form is its record with the moves of the Fields that stand under
 
 // The project's reader (rust/src/project.rs) checks every file whole and writes only what it knows: a soft part it
 // did not know would be dropped without a word, and the Field would bend the clay when opened.
+test('along the cage (Surface): the Field moves one finger as the drag did, the other stays; a dragged point goes to the hand; its points are what is tinted', async () => {
+  const { hand } = await import('./cage-hand.mjs'), { cageLinks } = await load('cage-parts'), { softAlong } = await load('cage-soft');
+  const { record: rec, at } = hand(5), mesh = cage(); mesh.userData.cage = rec; const objects = [mesh]; setCageFieldScene(() => objects);
+  const reach = 3 * CAGE_MM_PER_UNIT, tip = at.left.at(-1), shown = places(mesh), core = softCore(tip.map(id => [id])), stretches = core.flatMap(({ a, weight }) => [...shown[a].toArray(), ...shown[a].toArray(), weight]);
+  const shares = softAlong(shown.map(p => p.toArray()), cageLinks(rec), core.map(({ a, weight }) => ({ a: shown[a].toArray(), b: shown[a].toArray(), weight })), reach, 'smooth');
+  const centre = tip.reduce((sum, id) => sum.add(shown[id]), new THREE.Vector3()).divideScalar(4), field = (made, data = {}) => {
+    const each = new THREE.Mesh(); each.userData = { kind: 'field', parentId: mesh.uuid, field: normalizeField({ ...made.data, ...data }) };
+    made.matrix.decompose(each.position, each.quaternion, each.scale); each.updateMatrixWorld(true); each.userData.field = normalizeField({ ...each.userData.field, soft: { ...each.userData.field.soft, along: softFieldAlong(mesh, each, [...objects, each]) } }); return each;
+  };
+  const delta = new THREE.Vector3(9, 4, -14), made = softFieldMade({ linear: new THREE.Matrix3(), travel: delta }, stretches, centre, reach, 'smooth', {}), first = field(made);
+  const { along } = first.userData.field.soft; assert.deepEqual(along.ends, tip.flatMap(id => [id, id])); assert.deepEqual(along.frame, softFieldFrame(mesh, first.matrixWorld)); objects.push(first);
+  const near = (one, other, by = 1e-6) => assert.ok(one.distanceTo(other) < by, `${one.toArray()} is not ${other.toArray()}`);
+  places(mesh, cageForm(mesh)).forEach((p, id) => near(p, shown[id].clone().addScaledVector(delta, shares[id] < SOFT_LEAST_WEIGHT ? 0 : shares[id])));
+  assert.equal(at.right.flat().filter(id => cageForm(mesh).verts[id].some((v, k) => v !== rec.verts[id][k])).length, 0, 'the other finger, to the last bit');
+  first.userData.field = normalizeField({ ...first.userData.field, soft: { core: first.userData.field.soft.core, curve: 'smooth' } });
+  assert.ok(at.right.flat().some(id => cageForm(mesh).verts[id].some((v, k) => v !== rec.verts[id][k])), 'straight through space it goes along');
+  first.userData.field = normalizeField({ ...first.userData.field, soft: { ...first.userData.field.soft, along } });
+  // What is tinted: each point where it shows, by its weight.
+  const tinted = softFieldPoints(mesh, first); assert.equal(tinted.length, rec.verts.length); tinted.forEach(({ at: p, weight }, id) => { near(new THREE.Vector3(...p), places(mesh, cageForm(mesh))[id]); assert.ok(Math.abs(weight - shares[id]) < 1e-6); });
+  // A second over it: measured on the cage as the first has left it.
+  const now = places(mesh, cageForm(mesh)), other = field(softFieldMade({ linear: new THREE.Matrix3(), travel: new THREE.Vector3(0, 12, 0) }, tip.slice(0, 1).flatMap(id => [...now[id].toArray(), ...now[id].toArray(), 1]), now[tip[0]].clone(), reach, 'linear', {}));
+  const links = cageLinks(rec), again = softAlong(now.map(p => p.toArray()), links, [{ a: now[tip[0]].toArray(), b: now[tip[0]].toArray(), weight: 1 }], reach, 'linear'); objects.push(other);
+  places(mesh, cageForm(mesh)).forEach((p, id) => near(p, now[id].clone().add(new THREE.Vector3(0, again[id] < SOFT_LEAST_WEIGHT ? 0 : 12 * again[id], 0)), 1e-5));
+  // A point (one that goes by a share, and one that goes whole) put elsewhere by hand under both.
+  const { fields } = cageFieldsActing(mesh);
+  for (const ids of [[at.left[3][0]], tip, [tip[0], at.left[2][1], at.right[1][0]]]) {
+    const wanted = new Map(ids.map(id => [id, cageForm(mesh).verts[id].map((v, k) => v + [.12, -.07, .09][k])])), base = cageBaseUnder(rec, fields, wanted), form = cageUnderFields(base, fields);
+    for (const [id, goal] of wanted) assert.ok(Math.hypot(...form.verts[id].map((v, k) => v - goal[k])) < 1e-6, `point ${id}: ${form.verts[id]} is not ${goal}`);
+  }
+  setCageFieldScene(() => []);
+});
+
+// Wrong versions each seen failing here: the weights walked again round by round with no look at whether it came nearer
+// (28 December: a point dragged 10 mm up went 25 mm down); a reach that begins at the point nearest through space.
+test('along the cage, a Field that has moved far: a point dragged under it still goes to the hand, and the finger beside it stays, whatever is dragged, merged or moved beneath', async () => {
+  const { hand } = await import('./cage-hand.mjs'), { cagePointsAfter } = await load('cage-parts');
+  const { record: rec, at } = hand(5), tip = at.left.at(-1), miss = (form, wanted) => Math.max(...[...wanted].map(([id, goal]) => Math.hypot(...form.verts[id].map((v, k) => v - goal[k])))) * CAGE_MM_PER_UNIT;
+  const beside = at.right.slice(1).flat(), leap = (one, other) => Math.max(...beside.map(id => Math.hypot(...one.verts[id].map((v, k) => v - other.verts[id][k])))) * CAGE_MM_PER_UNIT;
+  // A Cage that stands plainly, and a Field on some of its points, `reach` and `travel` in the record's own units.
+  const scene = (chosen, reach, travel) => {
+    const mesh = new THREE.Mesh(); mesh.userData = { kind: 'a cage', cage: rec }; const objects = [mesh]; setCageFieldScene(() => objects);
+    const shown = places(mesh), core = chosen.flatMap(id => [...shown[id].toArray(), ...shown[id].toArray(), 1]);
+    const made = softFieldMade({ linear: new THREE.Matrix3(), travel: new THREE.Vector3(...travel).multiplyScalar(CAGE_MM_PER_UNIT) }, core, chosen.reduce((sum, id) => sum.add(shown[id]), new THREE.Vector3()).divideScalar(chosen.length), reach * CAGE_MM_PER_UNIT, 'smooth', {});
+    const field = new THREE.Mesh(); made.matrix.decompose(field.position, field.quaternion, field.scale); field.updateMatrixWorld(true);
+    field.userData = { kind: 'field', parentId: mesh.uuid, field: made.data }; objects.push(field);
+    field.userData.field = normalizeField({ ...made.data, soft: { ...made.data.soft, along: softFieldAlong(mesh, field) } });
+    return { mesh, field };
+  };
+  let judged = 0, far = 0;
+  for (const travel of [[0, 1, 0], [1, 0, 0], [0, -1, 0], [0, 0, 1]]) for (const share of [.5, .7, 1]) {
+    const { mesh } = scene(tip, 3, travel.map(v => v * share * 3)), { fields } = cageFieldsActing(mesh), form = cageForm(mesh);
+    for (const id of [at.left[3][0], at.left[2][1], at.left[4][2]]) for (const by of [[0, .05, 0], [0, .4, 0], [.2, 0, .2]]) {
+      const wanted = new Map([[id, form.verts[id].map((v, k) => v + by[k])]]), off = miss(cageUnderFields(cageBaseUnder(rec, fields, wanted), fields), wanted);
+      judged++; if (off > .01) far++;
+      assert.ok(off <= Math.hypot(...by) * CAGE_MM_PER_UNIT + 1e-9, `never farther off than it was: ${off} mm`);
+    }
+  }
+  assert.ok(judged === 108 && far <= 5, `${far} of ${judged} drags did not reach the hand`);
+  // The chosen tip itself dragged on, past where the other finger is nearer to where it was.
+  { const { mesh } = scene(tip, 3, [0, 1, 0]), { fields } = cageFieldsActing(mesh), form = cageForm(mesh);
+    for (const by of [.4, .8, 1, 1.3]) { const wanted = new Map(tip.map(id => [id, form.verts[id].map((v, k) => v + (k === 1 ? by : 0))])), next = cageUnderFields(cageBaseUnder(rec, fields, wanted), fields);
+      assert.ok(miss(next, wanted) < .01, `the tip, ${by}: ${miss(next, wanted)}`); assert.ok(leap(next, form) < 1e-6, `the finger beside it, ${by}: ${leap(next, form)} mm`); } }
+  // The ring it was left on merged into the next one up: the points have other numbers, and one ring is gone.
+  { const ring = at.left[3], onto = at.left[4], { mesh, field } = scene(ring, 1.5, [0, 0, 1]), before = cageForm(mesh);
+    const kept = rec.verts.map((_, id) => id).filter(id => !ring.includes(id)).sort((a, b) => beside.includes(b) - beside.includes(a)), now = id => kept.indexOf(ring.includes(id) ? onto[ring.indexOf(id)] : id);
+    const merged = { ...rec, verts: kept.map(id => rec.verts[id]), cells: rec.cells.map(cell => cell.map(now)).filter(cell => new Set(cell).size === 8) };
+    assert.equal(merged.cells.length, rec.cells.length - 1);
+    assert.deepEqual(cagePointsAfter(rec, merged, [at.left[2][0], at.right[5][3]]), [now(at.left[2][0]), now(at.right[5][3])]);
+    mesh.userData.cage = merged; softFieldsHold(mesh, rec);
+    const { ends } = field.userData.field.soft.along; assert.ok(ends.every(end => [...at.left[2], ...onto].map(now).includes(end)), 'it stands on the same finger');
+    const after = cageForm(mesh); assert.ok(beside.every(id => after.verts[now(id)].every((v, k) => v === before.verts[id][k])), 'the finger beside it stays');
+    assert.ok(after.verts[now(onto[0])][2] > rec.verts[onto[0]][2] + .1, 'and the finger still moves'); }
+  // The Field itself moved to the other finger: it takes hold there, and keeps that when its Undo step is closed.
+  { const { mesh, field } = scene(tip, 2, [0, 0, 1]); field.position.x += 1.5 * CAGE_MM_PER_UNIT; field.updateMatrixWorld(true);
+    const form = cageForm(mesh), other = at.right.at(-1); assert.ok(other.every(id => form.verts[id][2] > rec.verts[id][2] + .99) && tip.every(id => form.verts[id][2] === rec.verts[id][2]));
+    softFieldsHold(mesh); assert.deepEqual(field.userData.field.soft.along.ends, other.flatMap(id => [id, id])); assert.deepEqual(cageForm(mesh).verts, form.verts);
+    const held = field.userData.field; softFieldsHold(mesh); assert.equal(field.userData.field, held, 'nothing new to tell'); }
+  // A pinned point is not said to go along; the list is the same one while nothing changes.
+  { const { mesh, field } = scene(tip, 3, [0, 1, 0]); mesh.userData.cage = { ...rec, pins: [at.left[4][0]] };
+    const points = softFieldPoints(mesh, field); assert.equal(points[at.left[4][0]].weight, 0); assert.ok(points[at.left[4][1]].weight > .5); assert.equal(softFieldPoints(mesh, field), points);
+    field.userData.field = normalizeField({ ...field.userData.field, radius: 40 }); assert.notEqual(softFieldPoints(mesh, field), points); }
+  setCageFieldScene(() => []);
+});
+
 test('a soft Field saves and opens as itself, by every falloff the reader knows; a soft part that is not sound does not open', () => {
   const defaults = { activeShading: 'white', defaultWireframe: false, spawnScale: 1 };
   const sceneOf = meshes => ({ objects: captureSceneObjects(meshes), selected: [], points: null, curvePoints: null, polygonPoints: null, editingPivot: null, defaults });
@@ -398,6 +482,12 @@ test('a soft Field saves and opens as itself, by every falloff the reader knows;
   const opened = decodeProject(encodeProject(sceneOf(SOFT_CURVES.map(curve => fieldWith(curve))))).scene.objects.map(row => restoreSceneObject(row, material));
   assert.deepEqual(opened.map(mesh => mesh.userData.field.soft), SOFT_CURVES.map(curve => ({ core: [1, 2, 3, 4, 5, 6, 1, -7.5, 0, 0, -7.5, 0, 0, .25], curve })));
   assert.deepEqual(opened.map(mesh => [mesh.userData.field.radius, mesh.userData.field.translation]), SOFT_CURVES.map(() => [30, [0, 12, 0]]));
+  // (Surface: the reach along the cage.)
+  const along = fieldWith('dome'); along.userData.field = normalizeField({ ...along.userData.field, soft: { ...along.userData.field.soft, along: { ends: [3, 4, 0, 0], frame: [25, 0, 0, 0, 0, 25, 0, 0, 0, 0, 25, 0, -1.5, 2, 1e-7, 1] } } });
+  const surface = encodeProject(sceneOf([along])); assert.deepEqual(decodeProject(surface).scene.objects[0].field.soft, along.userData.field.soft); assert.equal(along.userData.field.soft.along.ends.length, 4);
+  for (const [from, to] of [['"ends":[3,4,0,0]', '"ends":[3,4]'], ['"ends":[3,4,0,0]', '"ends":[3,4,0,-1]'], ['"ends":[3,4,0,0]', '"ends":[3,4,0,.5]'], ['"frame":[25', '"frame":[1,25'], [/"along":\{[^}]*\}/, '"along":true']]) {
+    const changed = surface.replace(from, to); assert.notEqual(changed, surface, String(from)); assert.throws(() => decodeProject(changed), String(to));
+  }
   // A plain Field has no soft part, before or after.
   const plain = new THREE.Mesh(createLocatorGeometry()); plain.userData = { kind: 'field', shading: 'white', parentId: null, field: normalizeField({ radius: 3 }), fieldTargets: null };
   assert.equal('soft' in decodeProject(encodeProject(sceneOf([plain]))).scene.objects[0].field, false);

@@ -189,3 +189,25 @@ test('a gesture\'s turn is followed past a half turn and past whole ones, either
   // Without a memory, as before: the shorter way round.
   assert.ok(Math.abs(turnFollowed(matrix(4)).angle - (2 * Math.PI - 4)) < 1e-9);
 });
+
+test('along the cage: a finger is walked up and not jumped across to the next; every weight is the curve at the shortest way over the faces', async () => {
+  const { softAlong } = await load('cage-soft'), { cageLinks } = await load('cage-parts');
+  const { hand } = await import('./cage-hand.mjs');
+  const { record, at } = hand(5), links = cageLinks(record), tip = at.left.at(-1)[0], place = id => record.verts[id];
+  const straight = softPoints(record.verts, softCore([[tip]]), new Set([tip]), { on: true, reach: 3, curve: 'linear' });
+  assert.ok(at.right.at(-1).some(id => straight.ids.includes(id)), 'straight through space the other tip goes along');
+  const along = softPoints(record.verts, softCore([[tip]]), new Set([tip]), { on: true, reach: 3, curve: 'linear', along: true }, new Set(), links);
+  assert.ok(along.ids.length > 6); assert.ok(!at.right.flat().some(id => along.ids.includes(id)), 'and none of the other finger does along the form');
+  // Held to every pair's shortest way, by Floyd's sums; from a face, from two weights, by each falloff.
+  const n = record.verts.length, d = record.verts.map((_, i) => record.verts.map((_, j) => i === j ? 0 : links[i].includes(j) ? Math.hypot(...place(i).map((v, k) => v - place(j)[k])) : Infinity));
+  for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) d[i][j] = Math.min(d[i][j], d[i][k] + d[k][j]);
+  for (const curve of SOFT_CURVES) for (const reach of [.7, 3, 40]) for (const seeds of [[[tip, 1]], [[tip, 1], [at.right[2][1], .5]]]) {
+    const got = softAlong(record.verts, links, seeds.map(([id, weight]) => ({ a: place(id), b: place(id), weight })), reach, curve);
+    got.forEach((weight, id) => assert.ok(Math.abs(weight - Math.max(...seeds.map(([seed, whole]) => whole * softWeight(d[seed][id], reach, curve)))) < 1e-9, `${curve} ${reach} ${id}`));
+  }
+  assert.equal(softAlong(record.verts, links, [], 3, 'smooth').some(weight => weight), false);
+  // Fingers that touch: a point of the other that stands at the same place begins nothing.
+  const { record: shut, at: their } = hand(5, 0), end = their.left.at(-1)[1], twin = their.right.at(-1)[0], place_ = shut.verts[end];
+  assert.deepEqual(place_, shut.verts[twin]);
+  for (const id of [end, twin]) { const got = softAlong(shut.verts, cageLinks(shut), [{ a: place_, b: place_, weight: 1, ends: [id, id] }], 2, 'smooth'); assert.deepEqual([got[end], got[twin]], id === end ? [1, 0] : [0, 1]); }
+});

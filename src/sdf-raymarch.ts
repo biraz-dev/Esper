@@ -1071,8 +1071,19 @@ const fragmentShader = (run: string, crisp = 0, smooth = 0, wide = 0) => /* glsl
   uniform vec4 softA[${SOFT_STRETCHES}];
   uniform vec4 softB[${SOFT_STRETCHES}];
   uniform vec4 softLook;
-  // Where shapes are moved whole (softLook.y below 0): how much of the move each takes.
+  // Where the reach goes along a cage (softLook.y at -2 less the reach): softLook.x points, softA's and then softB's,
+  // each its place and what softSpotPacked (soft-tint.ts) made of how far out it lies and which way that grows. Where shapes are moved whole (softLook.y at -1): how much of the move each takes.
   uniform float softOwn[SHAPES];
+  /** The falloff at a share of the reach. */
+  float softFall(float t) { return softLook.z < 0.5 ? 1.0 - t * t * t * (10.0 - 15.0 * t + 6.0 * t * t) : softLook.z < 1.5 ? 1.0 - t : softLook.z < 2.5 ? (1.0 - t) * (1.0 - t) : sqrt(1.0 - t * t); }
+  /** How far out a point of a cage says that something lies which is 'from' away from it, as a share of the reach. */
+  float softOut(float code, vec3 from) {
+    float out_ = floor(code / 16384.0) * (2.0 / 1023.0), size = floor(mod(code, 16384.0) / 4096.0) / 3.0;
+    vec2 side = vec2(floor(mod(code, 4096.0) / 64.0), mod(code, 64.0)) * (2.0 / 63.0) - 1.0;
+    vec3 way = vec3(side, 1.0 - abs(side.x) - abs(side.y));
+    if (way.z < 0.0) way.xy = (1.0 - abs(side.yx)) * vec2(side.x >= 0.0 ? 1.0 : -1.0, side.y >= 0.0 ? 1.0 : -1.0);
+    return out_ + (out_ + size > 0.0 ? size * dot(normalize(way), from) : length(from)) / (-2.0 - softLook.y);
+  }
 #endif
   uniform vec3 matrixShade; // (x: how much of the form's shading; y: the canvas's pixels to each pixel drawn, for the stripes and dots; z: 1 for the Thermal look of the piece that is out.)
   uniform vec4 matrixLive[${MATRIX_LIVE_POINTS}];
@@ -2666,14 +2677,22 @@ ${smooth ? '' : `    vec3 gradient = surfaceGradient(point, fineStep, h, value.x
     // of the cage there: yellow where nearly all, through orange to a dim red, fading into the clay at the reach's
     // end. The form's own light and shade stay under it. Once a pixel, after the march: no reading of the distances.
     if (analysis == 0 && ring.a <= 0.0 && softLook.x > 0.5) {
-      float most = softLook.y < 0.0 ? softOwn[int(value.y + 0.5)] : 0.0;
+      float most = softLook.y < 0.0 && softLook.y > -1.5 ? softOwn[int(value.y + 0.5)] : 0.0, all = 0.0;
       for (int i = 0; i < ${SOFT_STRETCHES}; i++) {
-        if (float(i) >= softLook.x || softLook.y < 0.0) break;
+        if (float(i) >= softLook.x || softLook.y < 0.0 && softLook.y > -1.5) break;
+        if (softLook.y < 0.0) {
+          vec3 one = point - softA[i].xyz, other = point - softB[i].xyz;
+          vec2 pull = vec2(dot(one, one), dot(other, other));
+          pull = 1.0 / max(pull * pull * pull * pull, vec2(1e-20));
+          if (float(i) + ${SOFT_STRETCHES}.0 >= softLook.x) pull.y = 0.0;
+          most += dot(pull, vec2(softOut(softA[i].w, one), softOut(softB[i].w, other))); all += pull.x + pull.y;
+          continue;
+        }
         vec3 a = softA[i].xyz, along = softB[i].xyz - a, from = point - a;
         float t = clamp(length(from - along * clamp(dot(from, along) / max(dot(along, along), 1e-20), 0.0, 1.0)) / softLook.y, 0.0, 1.0);
-        float w = softLook.z < 0.5 ? 1.0 - t * t * t * (10.0 - 15.0 * t + 6.0 * t * t) : softLook.z < 1.5 ? 1.0 - t : softLook.z < 2.5 ? (1.0 - t) * (1.0 - t) : sqrt(1.0 - t * t);
-        most = max(most, softA[i].w * w);
+        most = max(most, softA[i].w * softFall(t));
       }
+      if (all > 0.0) most = softFall(clamp(most / all, 0.0, 1.0));
       vec3 hue = most > 0.5 ? mix(vec3(0.89, 0.17, 0.01), vec3(1.0, 0.69, 0.033), 2.0 * most - 1.0) : mix(vec3(0.32, 0.01, 0.005), vec3(0.89, 0.17, 0.01), 2.0 * most);
       float light = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
       gl_FragColor.rgb = mix(gl_FragColor.rgb, hue * (0.3 + 1.1 * light), softLook.w * smoothstep(0.0, 0.12, most));
@@ -3092,9 +3111,10 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         if (mesh.material !== chosen) mesh.material = chosen;
         const u = mesh.material.uniforms;
         // (The tint's own numbers, on the uniforms the variant shares with the program it was made from.)
-        const shares = tinted ? tint!.shares : undefined, count = tinted && !shares ? Math.min(SOFT_STRETCHES, Math.floor(tint!.stretches.length / 7)) : 0;
+        const shares = tinted ? tint!.shares : undefined, spots = tinted && !shares ? tint!.points : undefined, count = tinted && !shares && !spots ? Math.min(SOFT_STRETCHES, Math.floor(tint!.stretches.length / 7)) : 0;
         if (shares) group.shapes.forEach((shape, k) => { (u.softOwn.value as Float32Array)[k] = shares.get(shape) ?? 0; });
-        (u.softLook.value as THREE.Vector4).set(shares ? 1 : count, shares ? -1 : tinted ? Math.max(tint!.reach, 1e-6) : 1, tinted ? tint!.curve : 0, SOFT_TINT_STRENGTH);
+        if (spots) for (let k = 0; k < spots.length / 4; k++) (u[k < SOFT_STRETCHES ? 'softA' : 'softB'].value as THREE.Vector4[])[k % SOFT_STRETCHES].fromArray(spots, 4 * k);
+        (u.softLook.value as THREE.Vector4).set(shares ? 1 : spots ? spots.length / 4 : count, shares ? -1 : spots ? -2 - Math.max(tint!.reach, 1e-6) : tinted ? Math.max(tint!.reach, 1e-6) : 1, tinted ? tint!.curve : 0, SOFT_TINT_STRENGTH);
         for (let k = 0; k < count; k++) {
           const s = tint!.stretches, at = 7 * k;
           (u.softA.value as THREE.Vector4[])[k].set(s[at], s[at + 1], s[at + 2], s[at + 6]); (u.softB.value as THREE.Vector4[])[k].set(s[at + 3], s[at + 4], s[at + 5], 0);

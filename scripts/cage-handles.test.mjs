@@ -1856,3 +1856,21 @@ test('what the session\'s review found in the Field left behind: Escape after a 
   assert.ok(Math.hypot(formMiddle[0] - ownMiddle[0], formMiddle[1] - ownMiddle[1]) > .5, 'the edge was moved by the Field');
   assert.ok(from(formMiddle) < 1e-6, `an edge's handle at the middle of the form's edge: ${from(formMiddle)} px off (${from(ownMiddle)} px from the Cage's own)`);
 });
+
+test('Surface: a soft drag leaves a Field that goes along the cage and holds the same form; a nudge joins it, one in the other mode does not', async () => {
+  const { cage, scene, editor, history, log } = await cagePage('horns', undefined, undefined, true), { softFieldFrame } = await load('cage-fields');
+  editor.setOnSurface(false); editor.update();
+  const own = cage().userData.cage, id = own.verts.reduce((best, at, i) => at[1] > own.verts[best][1] ? i : best, 0);
+  editor.select([id]); editor.setSoft({ on: true, reach: 45 });
+  const volume = editor.soft.carried; editor.setSoft({ along: true });
+  assert.ok(editor.soft.carried > 2 && editor.soft.carried <= volume); assert.match(log.said.at(-1), /^Soft selection · Surface/);
+  const gesture = delta => { editor.update(); history.begin(); editor.beginTransform(); for (const target of editor.targets) applyWeightedTransform(captureTransform(target), delta); editor.applyTransforms(); editor.endTransform(); history.commit(); editor.update(); };
+  const apart = (one, other) => Math.max(...one.verts.map((at, i) => cagePointWorld(cage(), one, i).distanceTo(cagePointWorld(cage(), other, i)))), lift = new THREE.Matrix4().makeTranslation(3, 9, -4);
+  editor.setSoft({ field: false }); gesture(lift); const moved = cage().userData.cage; assert.ok(apart(moved, own) > 9); history.undo(); editor.update();
+  editor.select([id]); editor.setSoft({ field: true }); gesture(lift);
+  const field = () => scene.objects[1], along = field().userData.field.soft.along;
+  assert.deepEqual(along.ends, [id, id]); assert.deepEqual(along.frame, softFieldFrame(cage(), field().matrixWorld));
+  assert.ok(apart(formOf(cage()), moved) < 1e-6, `${apart(formOf(cage()), moved)} mm from the plain move`);
+  gesture(new THREE.Matrix4().makeTranslation(0, 2, 0)); assert.deepEqual([scene.objects.length, log.joined], [2, 1]); assert.deepEqual(field().userData.field.soft.along.ends, [id, id]);
+  editor.setSoft({ along: false }); gesture(lift); assert.deepEqual([scene.objects.length, log.joined], [3, 1]); assert.equal('along' in scene.objects[2].userData.field.soft, false);
+});

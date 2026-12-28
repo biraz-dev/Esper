@@ -151,4 +151,21 @@ Picks made while building this, theirs to change: the nine listed in its STATUS 
 
 **Object (28 December, stage 2's second half).** A shape's own place stays the place it is seen at, always; the Field keeps each shape's share of its move (`whole`, by id, in its data), and `src/whole-fields.ts` moves the shapes on or back by the difference whenever a Field is changed, hidden, shown or removed: at each frame, and before each step of Undo is kept. So the display, picking, Align, cuts, the engine and exports need know nothing of it, and such a Field bends nothing. The other way, places at rest with the move worked out whenever they are read, would have reached every one of them. The tool is `src/soft-objects.ts`, behind the same switch and row as the spot (`src/soft-spot.ts`). What goes along, the picks and the limits are in the STATUS entry of 28 December.
 
-Not built yet: Surface mode.
+**Surface on a Cage (28 December, stage 3).** The Soft row's **Mode** says Volume or Surface, and so does a soft Field's own row.
+
+- **The weights** (`softAlong` in `src/cage-soft.ts`): the shortest way from point to point over the faces of all the cage's cells, along their sides and straight across them (`cageLinks`), by the falloff. It begins at the points that were chosen, never at one that is merely near them on another finger.
+- **The Field** keeps its stretches, as in Volume, and `soft.along`: which of the cage's points its stretches end on, and how it stood on the cage then. While it stands so, the reach goes out from those points. When a tool cuts or merges the cage, `softFieldsHold` gives it their new numbers in the same Undo step (a point merged away hands over to the one next to it along the cage); when the Field itself is moved, it takes hold of the points nearest it there. Its weights are walked anew on the cage as the Fields before it leave it (`sharesAlong` in `src/cage-fields.ts`).
+- **A point dragged under such a Field** changes the ways along the cage, so all that are dragged are solved together (`cageBaseUnder`, Anderson's sums, 40 rounds at most, the best kept). Walking the ways again round by round, with no look at whether it came nearer, threw the point far off once the Field had moved more than half its reach.
+- **The gradient** (`softPointsShown` in `src/soft-tint.ts`): each of up to 64 of the cage's points gives the display its place, how far out it lies along the form and which way that grows, in the uniforms Volume uses for its stretches; a pixel takes the distance from the points about it, the nearest counting by far the most, and then the falloff. An average of the weights alone drew a flat blob about every point.
+
+Not built yet: Surface mode on other shapes (stage 4).
+
+**First measurement for stage 4** (28 December, Node on the owner's PC, plain JavaScript, two test forms: two fingers with 4 mm of air between them, and a ball 100 mm across). The way through the clay from a spot, walked outwards on a grid over the whole form:
+
+| Cells along the longest side | Reach 35 mm: sampling and walking | The whole form | Held as half floats |
+|---|---|---|---|
+| 48 | 16 to 17 ms | 18 to 65 ms | 0.04 to 0.27 MB |
+| 64 | 19 to 32 ms | 34 to 158 ms | 0.08 to 0.60 MB |
+| 96 | 44 to 107 ms | 78 to 608 ms | 0.25 to 1.94 MB |
+
+At 64 the way was within 0.8 mm of the true one, over ways of 30 to 90 mm. At 48 (a step of 1.9 mm) the 4 mm of air was bridged, and the other finger's tip came out 32 mm away: a gap has to be about three steps wide to keep two fingers apart. So the walk itself is cheap enough to make at each new spot. **Not measured, and likely to decide it**: what the display pays to read that grid at every step of a ray through the bent form, on the Adreno above all; a blended or converted form's own sampling, dearer than these two; and what a Field does when the form beneath it changes, for then the grid is made again.

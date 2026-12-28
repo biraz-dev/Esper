@@ -1821,7 +1821,32 @@ impl<'j> Reader<'_, 'j> {
                     self.choice(soft.get("curve", doc), &SOFT_CURVES, "field soft falloff")?;
                 out.raw(",\"soft\":{\"core\":");
                 out.numbers(&core);
-                let _ = write!(out.0, ",\"curve\":\"{curve}\"}}");
+                let _ = write!(out.0, ",\"curve\":\"{curve}\"");
+                // along: the reach goes along the cage, not straight through space, out from
+                // these points of it (two a stretch), and how the Field stood on it then.
+                let along = soft.get("along", doc);
+                if !along.nullish() {
+                    let along = self.record(along, "field soft way")?;
+                    let ends = self.list(along.get("ends", doc), "field soft way", 2 * 256)?;
+                    let frame = self.list(along.get("frame", doc), "field soft way", 16)?;
+                    if ends.len() != core.len() / 7 * 2 || frame.len() != 16 {
+                        return fail("field soft way");
+                    }
+                    let ends = ends
+                        .iter()
+                        .map(|v| self.integer(Value::Json(v), "field soft way", 0., 1_000_000.))
+                        .collect::<Check<Vec<f64>>>()?;
+                    let frame = frame
+                        .iter()
+                        .map(|v| self.number(Value::Json(v), "field soft way", -1e12, 1e12))
+                        .collect::<Check<Vec<f64>>>()?;
+                    out.raw(",\"along\":{\"ends\":");
+                    out.numbers(&ends);
+                    out.raw(",\"frame\":");
+                    out.numbers(&frame);
+                    out.raw("}");
+                }
+                out.raw("}");
             }
             // flow: a long move carried out in short steps (src/field.ts fieldSteps); left out where it is not.
             let flow = data.get("flow", doc);
