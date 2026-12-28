@@ -1048,6 +1048,9 @@ test('only a group that holds a Field that flows is drawn by the programs that h
   assert.equal(show([group, a, field, lattice]), flowing);
   assert.equal(show([group, a, lattice]), plain, 'and the other again without it');
   assert.ok(!('WARPED' in show([group, a]).defines));
+  // Pulled on within one count of steps only the last step differs: the soft shade and the shadows are drawn anew all the same.
+  const revisions = [2.05, 2.1, 2.15, 2.2].map(up => { field.userData.field.translation = [0, up * 2, 0]; show([group, a, field]); const key = []; preview.depthKey(key); return key.join(); });
+  assert.equal(new Set(revisions).size, 4, 'each pose of a pull is a surface of its own');
 });
 
 test('a drawn box keeps a material for bent groups and one for the rest, and solves its warp again only when its deformers change', () => {

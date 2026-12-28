@@ -3019,7 +3019,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     if (!kept) surfaces.set(mesh, kept = { values: new Float64Array(512), length: -1 });
     const d = group.deformers, count = group.count;
     const needed = 12 + count * 31 + group.steps * 4 + group.contour.length + group.volumes.length + group.mirrorCount * 16
-      + (d ? 1 + d.inverses.length + d.transforms.length + d.data.length + d.stacks.length + d.offsets.length : 0);
+      + (d ? 1 + d.inverses.length + d.transforms.length + d.lasts.length + d.data.length + d.stacks.length + d.offsets.length : 0);
     if (kept.values.length < needed) { const grown = new Float64Array(needed * 2); grown.set(kept.values); kept.values = grown; }
     const values = kept.values;
     let at = 0, changed = false;
@@ -3033,7 +3033,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     put(bounds.min.x); put(bounds.min.y); put(bounds.min.z); put(bounds.max.x); put(bounds.max.y); put(bounds.max.z);
     for (const volume of group.volumes) put(textureId(volume));
     put(Number(group.whole)); put(group.mirrorCount); span(group.mirrorFrames, group.mirrorCount * 16);
-    if (d) { put(d.count); span(d.inverses, d.inverses.length); span(d.transforms, d.transforms.length); span(d.data, d.data.length); span(d.stacks, d.stacks.length); span(d.offsets, d.offsets.length); }
+    if (d) { put(d.count); span(d.inverses, d.inverses.length); span(d.transforms, d.transforms.length); span(d.lasts, d.lasts.length); span(d.data, d.data.length); span(d.stacks, d.stacks.length); span(d.offsets, d.offsets.length); }
     if (at !== kept.length) { kept.length = at; changed = true; }
     return changed;
   }
