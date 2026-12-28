@@ -21,10 +21,15 @@ Pull request #24, stage 2 of the plan in `docs/soft-selection.md` (your order of
 5. **Your joining rule as on a Cage**: move after move at the same spot and reach is one Field; move, turn, move is three.
 6. **A dashed ring shows the reach where the gradient cannot be drawn** (an imported mesh, or a form drawn as a mesh).
 7. **No tick on a Field for the short steps.** Only the Fields of soft selection have them.
+8. **Under a Symmetry either side can be pressed**: the spot takes hold of the side the Symmetry mirrors, and both sides move. **Under a Radial a press is refused in words**: which copy was meant cannot be told.
+9. **Switching Soft on puts the Select tool back to Click**, since Box, Lasso and Paint would take the press. A cutter (Subtract, Intersect) has no soft spot: it has no clay of its own.
 
 **Limits**:
 
 - **Three Fields or Lattices are the most the fast display bends a shape by** (as before). With a fourth the shape is drawn as a mesh: it still follows, less nimbly, without the gradient. A Cage has no such limit.
+- **A Lattice on the same shape as a pull of more than twice the reach** has the shape drawn as a mesh too.
+- **A large imported mesh is slow to pull far**: half a million points took 0.22 s a step of the hand on this computer (0.03 s with a plain Field).
+- **Under a Symmetry the gradient shows on one side only.**
 - **A pull of more than eight times the reach** is made of longer steps, and folds from about seventeen times.
 - **On a very long pull the selection's outline is wide on one side** of the horn. The form itself is right.
 - **A big turn draws the clay between the spot and the edge of the reach in a little** (up to 8% at 170 degrees; a plain Field draws it in by more than 40%).
@@ -32,6 +37,19 @@ Pull request #24, stage 2 of the plan in `docs/soft-selection.md` (your order of
 - After Undo or Redo the next nudge leaves a new Field, as on a Cage.
 - **Nothing was measured on the Chromebook.** On this computer (Radeon 8060S) a form with a pull of nearly seven times the reach is drawn at 61 frames a second.
 - Not built: Object ("move shapes whole") and Surface modes.
+
+**What the session's reviewer found, all mended before the pull request** (one reviewer, reading the change and running probes and wrong versions of its own):
+
+1. A scale along one axis of a spot on a slanted surface did nothing, without a word.
+2. A spot pressed on the mirrored side of a Symmetry left a Field that moved nothing you could see (pick 8 is the mend).
+3. The Scale slider moved and the clay did not.
+4. A long pull on a shape with a Lattice was drawn with holes: such a shape is drawn from its mesh now.
+5. A Polygon's corner points, or the pivot, could be out together with a spot, and the gizmo then moved the wrong one. The last chosen has it now.
+6. Box, Lasso and Paint took the press; a cutter offered a spot it did not have; a B given to another command in Hotkeys was taken all the same (pick 9, and your own hotkey now goes first).
+
+It also listed 20 wrong versions that the tests let through. The tests now hold 14 of the page's and the sums'; those in the display's shader are held by a comparison of the live picture with the finished mesh (`scripts/browser/gpu-preview.spec.mjs`, "a cube pulled far by a soft spot").
+
+**Found while walking the mends, and mended**: a dark slit in the clay beside a sideways pull, on a form that was smooth there. The soft shade between surfaces took a squeezed distance for a touch.
 
 ## 27 December: a soft move leaves a Field under the Cage (live 23:07 UTC 27 December)
 
