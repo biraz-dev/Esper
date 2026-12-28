@@ -2,7 +2,7 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 27 December: soft selection on any shape
+## 27 December: soft selection on any shape (live 11:08 UTC, 28 December)
 
 Pull request #24, stage 2 of the plan in `docs/soft-selection.md` (your order of 27 December: "The order sounds good to me"). Soft selection now works on **every shape, not only a Cage**: spheres, boxes, converted meshes, imported meshes, and a group of shapes blended together. You take hold of a spot on the surface and pull; a Field stays behind and holds it.
 
