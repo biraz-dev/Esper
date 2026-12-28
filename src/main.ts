@@ -1365,7 +1365,7 @@ async function main() {
   });
   addObject('suzanne', true);
   // (Before the scene is taken down, the shapes go where their Fields now have them: a Field changed, hidden or deleted.)
-  history = createHistory<HistoryState>(() => (wholeFields.update(), { ...captureScene(), cagePoints: cageHandles?.selection ?? null, softSpot: softSpot?.selection ?? null, board: boards?.historyState() ?? null,
+  history = createHistory<HistoryState>(() => (wholeFields.keep(), { ...captureScene(), cagePoints: cageHandles?.selection ?? null, softSpot: softSpot?.selection ?? null, board: boards?.historyState() ?? null,
     references: boards?.references ?? null, matrix: matrixPins, project }),
     state => {
       if (state.project !== project) enterProject(state.project);
@@ -1898,7 +1898,7 @@ async function main() {
     const unchanged = !sceneChanged;
     sceneChanged = false;
     const cameraChanged = view.update();
-    if (wholeFields.update()) tools.sync();
+    if (wholeFields.update()) { tools.sync(); syncPaletteSoon(); }
     // A due panel sync updates the scene first.
     if (paletteDue) syncPalette(); else modifiers.update();
     hud.update();

@@ -7,7 +7,7 @@ import { load } from './load-typescript.mjs';
 // (src/soft-objects.ts), and the Field that holds it, under every later change (src/whole-fields.ts). The page's part
 // is walked in scripts/browser/soft-objects.spec.mjs.
 globalThis.document ??= { createElement: () => ({ style: {}, dataset: {}, append() {}, setAttribute() {} }), querySelector: () => null };
-const { createWholeFields, isWholeField, wholeShown } = await load('whole-fields');
+const { createWholeFields, isWholeField, shareWithCopies, wholeShown } = await load('whole-fields');
 const { createSoftObjects } = await load('soft-objects');
 const { normalizeField } = await load('field');
 const { softWeight, SOFT_CURVES } = await load('cage-soft');
@@ -127,6 +127,46 @@ test('a group chosen and scaled takes its neighbours by the same scale; a mirror
   page.tool.apply(); assert.ok(at(beside)[1] > 1); page.tool.cancel(); near(at(beside), [10, 0, 0]); page.tool.end(); assert.equal(page.wholes().length, 0);
 });
 
+// What a review found (28 December): what no Field carried stays, however the shapes are grouped since.
+test('a shape grouped since with another goes alone; one chosen inside a group leaves the rest of it, cutters too', () => {
+  const page = scene(), balls = row(page); page.select(balls[0]); page.drag(move(0, 20, 0));
+  const group = page.add('null', [200, 0, 0]), other = page.add('sdf-cube', [300, 0, 0], group); balls[1].userData.parentId = group.uuid;
+  page.drag(move(0, 20, 0)); assert.equal(page.wholes().length, 2, 'the ball went elsewhere since: no join');
+  for (const field of page.wholes()) page.remove(field);
+  near(at(other), [300, 0, 0]); near(at(balls[1]), [10, 0, 0]);
+  const deep = scene(), ball = deep.add('sdf-sphere', [0, 0, 0]), inside = deep.add('null', [0, 0, 50]), chosen = deep.add('sdf-cube', [0, 0, 50], inside), cutter = deep.add('sdf-cube', [0, 0, 52], inside, { sdf: { operation: 'subtract' } }), near_ = deep.add('sdf-cube', [10, 0, 0]);
+  deep.tool.set({ on: true, reach: 1.5, curve: 'smooth', field: true }); near_.position.x = 1; near_.updateMatrixWorld(true); deep.select(ball, chosen); deep.drag(move(0, 20, 0));
+  const [field] = deep.wholes(); assert.deepEqual(field.userData.field.whole.map(member => member.deep), [undefined, true, undefined]);
+  near(at(cutter), [0, 0, 52]); deep.remove(field); near(at(cutter), [0, 0, 52]); near(at(chosen), [0, 0, 50]); near(at(ball), [0, 0, 0]); near(at(near_), [1, 0, 0]);
+});
+
+test('one shape put beneath another, or both in a group: each goes once, by its own share', () => {
+  const page = scene(), balls = row(page); page.select(balls[0]); page.drag(move(0, 20, 0)); const [field] = page.wholes(), y = i => 20 * softWeight(i * 10, 40);
+  balls[1].userData.parentId = balls[2].uuid; field.userData.hidden = true; page.fields.update(); balls.forEach((ball, i) => near(at(ball), [i * 10, 0, 0])); field.userData.hidden = false; page.fields.update(); near(at(balls[1]), [10, y(1), 0]);
+  const group = page.add('null', [15, 18, 0]); balls[1].userData.parentId = balls[2].userData.parentId = group.uuid;
+  field.userData.field = normalizeField({ ...field.userData.field, radius: 40.01 }); page.fields.update();
+  for (const i of [1, 2]) near(at(balls[i]), [i * 10, y(i), 0], .01); near(at(group), [15, 18, 0]); assert.ok(!field.userData.field.whole.some(member => member.id === group.uuid));
+});
+
+test('a Slice: the other side goes on with its Field', () => {
+  const page = scene(), balls = row(page); page.select(balls[0]); page.drag(move(0, 20, 0)); const [field] = page.wholes();
+  const other = balls[1].clone(false); other.userData = { ...structuredClone(balls[1].userData), sourceId: balls[1].uuid }; page.objects.push(other); shareWithCopies([other], page.objects); page.fields.adopt(); assert.equal(page.fields.update(), false);
+  near(at(other), at(balls[1])); field.userData.hidden = true; page.fields.update(); near(at(other), [10, 0, 0]); near(at(balls[1]), [10, 0, 0]);
+});
+
+test('a parent scaled with its shapes, a group and their Field: nothing answers; what moves as Undo is kept is told at the next frame', () => {
+  const page = scene(), parent = page.add('sdf-cube', [0, 0, 0]), ball = page.add('sdf-sphere', [0, 0, 0], parent), group = page.add('null', [10, 0, 0], parent), inner = page.add('sdf-cube', [10, 3, 0], group);
+  page.select(ball); page.drag(move(0, 20, 0)); const [field] = page.wholes();
+  for (const start of withDescendants([parent], page.objects).map(captureTransform)) applyTransform(start, new THREE.Matrix4().makeScale(2, 2, 2));
+  const stood = [ball, group, inner].map(at); assert.equal(page.fields.update(), false); [ball, group, inner].forEach((mesh, i) => near(at(mesh), stood[i]));
+  field.userData.hidden = true; page.fields.keep(); near(at(inner), [20, 6, 0]); assert.equal(page.fields.update(), true); assert.equal(page.fields.update(), false);
+});
+
+test('what is isolated out of view is not carried; more than 256 chosen carry none', () => {
+  const page = scene(), balls = row(page); page.select(balls[0]); balls[1].userData.isolatedOut = true; assert.ok(!page.tool.marks().some(mark => mark.shape === balls[1]));
+  const many = Array.from({ length: 257 }, (_, i) => page.add('sdf-sphere', [0, i, 0])); page.select(...many); assert.equal(page.tool.marks().length, 257); page.select(...many.slice(1)); assert.ok(page.tool.marks().length > 256);
+});
+
 test('a shape moved by hand stays where it is put; one moved with its Field is moved by it there', () => {
   const page = scene(), group = page.add('null', [0, 0, 0]), balls = [0, 10, 20].map(x => page.add('sdf-sphere', [x, 0, 0], group)), w = softWeight(10, 40);
   page.select(balls[0]); page.drag(move(0, 20, 0)); const [field] = page.wholes();
@@ -151,7 +191,7 @@ test('a greater reach takes in more, a smaller lets go, a Field dragged elsewher
 
 test('a cut made in a group of its own goes with its shape; Undo takes the scene as it stands; Collapse keeps the places', () => {
   const page = scene(), balls = row(page); page.select(balls[0]); page.drag(move(0, 20, 0)); const [field] = page.wholes();
-  const group = page.add('null', at(balls[1])), cutter = page.add('sdf-cube', at(balls[1]), group); balls[1].userData.parentId = group.uuid; page.fields.update();
+  const group = page.add('null', at(balls[1])), cutter = page.add('sdf-cube', at(balls[1]), group, { sdf: { operation: 'subtract' } }); balls[1].userData.parentId = group.uuid; page.fields.update();
   field.userData.hidden = true; page.fields.update(); near(at(balls[1]), [10, 0, 0]); near(at(cutter), [10, 0, 0], 1e-9, 'the cutter'); near(at(group), [10, 0, 0], 1e-9, 'its group');
   field.userData.hidden = false; page.fields.update(); near(at(cutter), at(balls[1]));
   // Undo puts the rows back itself, and says so.
@@ -195,11 +235,20 @@ test('any run of changes to several Fields: each shape stands where they put it 
     const stood = shapes.map(place);
     // Hidden and shown again in any order: as they stood (each Field's shares are its own).
     const all = page.wholes(); if (!all.length) continue;
+    // And however the shapes are put in groups, with others or beneath each other, since.
+    for (let i = 0; i < 3; i++) {
+      const shape = shapes[Math.floor(from(0, 6))], under = shapes[Math.floor(from(0, 6))], moves = (field, mesh) => field.userData.field.whole.some(member => member.id === mesh.uuid);
+      // (Beneath one that a Field moves and it does not, a shape goes with that one from then on, as with any parent.)
+      if (random() < .5) { const group = page.add('null', at(shape)); page.add('sdf-cube', [from(-30, 30), 0, 0], group); shape.userData.parentId = group.uuid; }
+      else if (shape !== under && !withDescendants([shape], page.objects).includes(under) && all.every(field => !moves(field, under) || moves(field, shape))) shape.userData.parentId = under.uuid;
+      page.fields.update();
+    }
+    const others = page.objects.filter(object => !shapes.includes(object) && !isWholeField(object)), stay = others.map(place);
     for (let i = 0; i < 6; i++) { const field = all[Math.floor(from(0, all.length))]; field.userData.hidden = !field.userData.hidden; page.fields.update(); }
     for (const field of all) field.userData.hidden = false; page.fields.update();
     shapes.forEach((shape, i) => same(shape, stood[i], 1e-5, `round ${round}, shape ${i}, shown again`));
     for (const field of [...all].sort(() => random() - .5)) page.remove(field);
-    shapes.forEach((shape, i) => same(shape, home[i], 1e-5, `round ${round}, shape ${i}, back home`)); judged += shapes.length;
+    shapes.forEach((shape, i) => same(shape, home[i], 1e-5, `round ${round}, shape ${i}, back home`)); others.forEach((other, i) => same(other, stay[i], 0, `round ${round}, never carried`)); judged += shapes.length;
   }
   assert.ok(judged > 300, `${judged} judged`);
 });
@@ -207,7 +256,8 @@ test('any run of changes to several Fields: each shape stands where they put it 
 test('the project keeps which shapes it moves and their shares, and refuses unsound ones', () => {
   const page = scene(), balls = row(page); for (const ball of balls) Object.assign(ball.userData, { kind: 'stl', shading: 'white' }), ball.geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3)), ball.geometry.computeVertexNormals();
   page.select(balls[0]); page.drag(move(0, 20, 0)); const [field] = page.wholes(); field.geometry = createLocatorGeometry(); field.userData.shading = 'white';
+  field.userData.field = { ...field.userData.field, whole: field.userData.field.whole.map((member, i) => i === 1 ? { ...member, deep: true } : member) };
   const text = encodeProject({ objects: captureSceneObjects(page.objects), selected: [], points: null, curvePoints: null, polygonPoints: null, editingPivot: null, defaults: { activeShading: 'white', defaultWireframe: false, spawnScale: 1 } });
   assert.deepEqual(decodeProject(text).scene.objects.at(-1).field.whole, field.userData.field.whole);
-  for (const [was, to] of [['"share":1', '"share":2'], ['"share":1', '"share":"1"'], ['"whole":[', '"whole":[3,'], [`"whole":[{"id":"${balls[0].uuid}"`, '"whole":[{"id":7']]) { assert.ok(text.includes(was), was); assert.throws(() => decodeProject(text.replace(was, to)), /field/, to); }
+  for (const [was, to] of [['"deep":true', '"deep":1'], ['"share":1', '"share":2'], ['"share":1', '"share":"1"'], ['"whole":[', '"whole":[3,'], [`"whole":[{"id":"${balls[0].uuid}"`, '"whole":[{"id":7']]) { assert.ok(text.includes(was), was); assert.throws(() => decodeProject(text.replace(was, to)), /field/, to); }
 });

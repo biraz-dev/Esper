@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { SOFT_FIELD_NAMES, softFieldJoined, softFieldMade, type SoftChange, type SoftFieldMade, type SoftKind } from './cage-fields';
 import { SOFT_LEAST_WEIGHT, distanceToStretch, softReach, softWeight, type SoftCurve } from './cage-soft';
-import type { FieldData, WholeMember } from './field';
+import { FIELD_SOFT_STRETCHES, type FieldData, type WholeMember } from './field';
 import { applyTransform, captureTransform } from './group-transform';
 import { parentOf, withDescendants } from './hierarchy';
 import { isLocator } from './locator';
 import { worldPivotPosition } from './pivot';
-import { besideRow, wholeChange } from './whole-fields';
+import { besideRow, movedBy, wholeChange } from './whole-fields';
 
 // Soft selection of whole shapes (docs/soft-selection.md, Object): with Soft on, what stands beside the chosen shapes
 // and within the reach goes with them as the gizmo moves, turns or scales them, each by the falloff at its own pivot,
@@ -33,7 +33,7 @@ export type SoftObjectsOptions = {
 export type SoftObjectsLook = { reach: number; curve: SoftCurve; field: boolean };
 
 type Start = ReturnType<typeof captureTransform>;
-type Kept = { field: THREE.Mesh; roots: string; look: SoftObjectsLook; data: FieldData; matrix: THREE.Matrix4; kind: SoftKind; stood: Map<THREE.Mesh, THREE.Matrix4> };
+type Kept = { field: THREE.Mesh; roots: string; look: SoftObjectsLook; data: FieldData; matrix: THREE.Matrix4; kind: SoftKind; stood: Map<THREE.Mesh, { matrix: THREE.Matrix4; parent: THREE.Mesh | null }> };
 
 export function createSoftObjects(options: SoftObjectsOptions) {
   const { objects, getChosen, isApart, isCopying, say, fields } = options;
@@ -47,29 +47,30 @@ export function createSoftObjects(options: SoftObjectsOptions) {
   function roots(): THREE.Mesh[] {
     const chosen = getChosen();
     if (!chosen) return [];
-    const under = new Set(chosen.flatMap(object => withDescendants([object], objects).filter(held => held !== object)));
-    return chosen.filter(object => !under.has(object));
+    const all = new Set(chosen);
+    return chosen.filter(object => { for (let at = parentOf(object, objects), steps = 0; at && steps <= objects.length; at = parentOf(at, objects), steps++) if (all.has(at)) return false; return true; });
   }
   const names = (list: readonly THREE.Mesh[]) => list.map(object => object.uuid).join();
-  /** The Field that the next nudge may join: the same shapes, settings and Field, and nothing moved since. */
+  /** The Field that the next nudge may join: the same shapes, settings and Field, and nothing moved or put elsewhere since. */
   const joinable = (top: readonly THREE.Mesh[]) => kept && look.field && kept.look.reach === look.reach && kept.look.curve === look.curve && kept.roots === names(top)
     && objects.includes(kept.field) && kept.field.userData.hidden !== true && kept.field.userData.field === kept.data && kept.field.matrixWorld.equals(kept.matrix)
     && objects.filter(object => object.userData.kind === 'field' && !!object.userData.field?.whole).at(-1) === kept.field
-    && [...kept.stood].every(([shape, matrix]) => objects.includes(shape) && shape.matrixWorld.equals(matrix)) ? kept : null;
+    && [...kept.stood].every(([shape, { matrix, parent }]) => objects.includes(shape) && shape.matrixWorld.equals(matrix) && parentOf(shape, objects) === parent) ? kept : null;
   /** What would go along with the chosen shapes now, each with its share. */
   function carried(top = roots()): Map<THREE.Mesh, number> {
     const found = new Map<THREE.Mesh, number>();
-    if (!on || !top.length || !(look.reach > 0)) return found;
+    if (!on || !top.length || top.length > FIELD_SOFT_STRETCHES || !(look.reach > 0)) return found;
     const join = joinable(top);
     if (join) {
       const chosen = new Set(top.map(object => object.uuid));
       for (const member of join.data.whole!) { const shape = objects.find(object => object.uuid === member.id); if (shape && !chosen.has(member.id)) found.set(shape, member.share); }
       return found;
     }
-    const held = new Set(withDescendants(top, objects)), hearts = top.map(object => worldPivotPosition(object).toArray());
+    // (One that holds something chosen, in a group beside another chosen shape, cannot go one way and it another.)
+    const holding = new Set(top), hearts = top.map(object => worldPivotPosition(object).toArray());
+    for (const object of top) for (let at = parentOf(object, objects); at && !holding.has(at); at = parentOf(at, objects)) holding.add(at);
     for (const parent of new Set(top.map(object => parentOf(object, objects)))) for (const shape of besideRow(parent, objects)) {
-      // (One that holds something chosen, in a group beside another chosen shape, cannot go one way and it another.)
-      if (held.has(shape) || isApart?.(shape) || withDescendants([shape], objects).some(object => held.has(object))) continue;
+      if (holding.has(shape) || isApart?.(shape)) continue;
       const at = worldPivotPosition(shape).toArray(), share = Math.max(...hearts.map(heart => softWeight(distanceToStretch(at, heart, heart), softReach(look.reach), look.curve)));
       if (share >= SOFT_LEAST_WEIGHT) found.set(shape, share);
     }
@@ -153,12 +154,12 @@ export function createSoftObjects(options: SoftObjectsOptions) {
     if (!look.field) { kept = null; fields.settled(); say(`Soft selection · ${count} went along`); return; }
     const chosen = new Set(top.map(object => object.uuid)), share = new Map(along.map(({ shape, share }) => [shape.uuid, share]));
     // (A nudge that a Field takes leaves its shares as they were; a new Field holds the chosen shapes whole.)
-    const whole: WholeMember[] = now.joined ? join!.data.whole! : objects.flatMap(object => chosen.has(object.uuid) ? [{ id: object.uuid, share: 1 }] : share.has(object.uuid) ? [{ id: object.uuid, share: share.get(object.uuid)! }] : []);
+    const level = parentOf(top[0], objects), whole: WholeMember[] = now.joined ? join!.data.whole! : objects.flatMap(object => chosen.has(object.uuid) ? [{ id: object.uuid, share: 1, ...(parentOf(object, objects) === level ? {} : { deep: true as const }) }] : share.has(object.uuid) ? [{ id: object.uuid, share: share.get(object.uuid)!, ...(parentOf(object, objects) === level ? {} : { deep: true as const }) }] : []);
     const data: FieldData = { ...now.data, whole };
     let field: THREE.Mesh;
-    if (now.joined) { field = join!.field; fields.set(field, data, now.matrix); } else field = fields.make(parentOf(top[0], objects), { matrix: now.matrix, data, kind: now.kind });
+    if (now.joined) { field = join!.field; fields.set(field, data, now.matrix); } else field = fields.make(level, { matrix: now.matrix, data, kind: now.kind });
     field.updateWorldMatrix(true, false);
-    kept = { field, roots: names(top), look: { ...look }, data, matrix: field.matrixWorld.clone(), kind: now.kind, stood: new Map([...top, ...along.map(({ shape }) => shape)].map(shape => [shape, shape.matrixWorld.clone()])) };
+    kept = { field, roots: names(top), look: { ...look }, data, matrix: field.matrixWorld.clone(), kind: now.kind, stood: new Map([...top, ...along.map(({ shape }) => shape)].map(shape => [shape, { matrix: shape.matrixWorld.clone(), parent: parentOf(shape, objects) }])) };
     fields.kept(); fields.settled();
     say(now.joined ? `${field.name || 'Field'} · This nudge joined it · Select it in the Scene list to change, hide or delete it`
       : `${field.name || SOFT_FIELD_NAMES[now.kind]} · A Field holds this move of ${top.length === 1 ? top[0].name || 'the shape' : `${top.length} shapes`} and ${count} · Select it in the Scene list to change, hide or delete it`);
@@ -168,7 +169,11 @@ export function createSoftObjects(options: SoftObjectsOptions) {
     get active() { return !!gesture; },
     set(next: SoftObjectsLook & { on: boolean }) { ({ on } = next); look = { reach: next.reach, curve: next.curve, field: next.field }; },
     begin, apply, cancel, end, roots,
-    holds: (shape: THREE.Mesh) => withDescendants([shape], objects),
+    /** All that these marks' shapes hold, by the share each goes by. */
+    shown(marks: { shape: THREE.Mesh; share: number }[]): Map<THREE.Object3D, number> {
+      const whole = marks.map(({ shape, share }) => ({ id: shape.uuid, share, deep: true as const }));
+      return new Map([...movedBy({ whole }, null, objects)].map(([object, member]) => [object, member.share]));
+    },
     /** Each shape that goes along, by its share, and where its pivot shows; the chosen ones at 1. */
     marks(): { shape: THREE.Mesh; share: number; at: THREE.Vector3 }[] {
       const top = gesture?.roots ?? roots();

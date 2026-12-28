@@ -10,7 +10,9 @@ import { SOFT_CURVES, type SoftCurve } from './cage-soft';
 export type FieldSoft = { core: number[]; curve: SoftCurve };
 export const FIELD_SOFT_STRETCHES = 256;
 /** A shape that a Field moves whole, and the share of the Field's move it takes (whole-fields.ts). */
-export type WholeMember = { id: string; share: number };
+export type WholeMember = { id: string; share: number;
+  /** Chosen inside another group than the Field's: moved by itself there, and never with what cuts it in that group. */
+  deep?: true };
 export type FieldData = {
   radius: number; strength: number;
   translation: number[]; rotation: number[]; scale: number[];

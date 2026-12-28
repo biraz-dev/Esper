@@ -19,11 +19,12 @@ Stage 2's other half in `docs/soft-selection.md`, on your word: "Feels good, go 
 1. **What goes along is what stands beside the shape you move**: in the same group, or at the top of the Scene list. A group goes as one, with all it holds, by where its own pivot stands. A shape inside another group does not go along by itself.
 2. **The distance is measured from pivot to pivot**, not from surface to surface.
 3. **The reach starts at twice the longest side of what is selected**, apart from the reach that Volume uses.
-4. **Cutters go along too**, as any shape does. Hidden shapes, Fields, Lattices, curves and the picture board do not.
+4. **Cutters go along too**, as any shape does. Hidden shapes, shapes out of view by Isolate, Fields, Lattices, curves and the picture board do not.
 5. **In a turn or a scale each shape takes its share of it about the gizmo's centre**, so the ring turns as a whirl and its shapes turn with it.
-6. **A shape you then move by hand stays where you put it** and keeps its share of the Field.
-7. **A change of the Field's Radius, Falloff or place measures the shares again**, and then takes in shapes that have since come within its reach. Nothing else does: a shape added later is left alone.
-8. **A drag with Shift, which makes a copy, takes nothing along.**
+6. **A shape grouped since goes alone**: put a carried shape in a group with others, and the Field moves that shape and not the others. Only what cuts it goes with it, so a cut stays where it is on the shape. A shape put beneath a carried one goes with it, as with any parent.
+7. **A shape you then move by hand stays where you put it** and keeps its share of the Field.
+8. **A change of the Field's Radius, Falloff or place measures the shares again**, and then takes in shapes that have since come within its reach. Nothing else does: a shape added later is left alone.
+9. **A drag with Shift, which makes a copy, takes nothing along.**
 
 **Limits**:
 
@@ -31,7 +32,11 @@ Stage 2's other half in `docs/soft-selection.md`, on your word: "Feels good, go 
 - **The copies of a Scatter, a Radial or a path go as one**, with what copies them: a single copy has no place of its own.
 - **Where the boxes move several shapes each its own way** (X typed for all of them, say), nothing goes along.
 - **A size turned to a mirror image** (a Scale below 0) takes nothing along, and a whole Field's own Scale goes no lower than 0.001.
+- **With more than 256 shapes selected nothing goes along.**
+- **A cut across two carried shapes at once** puts both and its cutter in one group: hide the Field and the shapes go back, the cutter stays.
 - **Nothing was measured on the Chromebook.** The tint is one more number a pixel, in the programs that only a soft selection uses; every other display program is byte for byte what it was.
+
+**Found by the review before it shipped, and mended**: a carried shape grouped with others took them along when the Field was hidden or deleted; a shape put beneath another carried one moved twice; the other side of a Slice stayed behind; scaling a parent moved a carried group inside it by itself; the gizmo stayed at the old place after a click on the Field's eye; a cutter moved with Soft on took its neighbours along though Object had not been chosen; shapes out of view by Isolate were carried; and with many hundred shapes each frame cost up to 20 ms, even with Soft off (now under 2 ms with 1,000 shapes in reach, and nothing with Soft off). Each has a test (`scripts/soft-objects.test.mjs`) but the gizmo's place and the cutter's, which are held by the code alone.
 
 ## 27 December: soft selection on any shape (live 11:08 UTC, 28 December)
 

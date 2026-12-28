@@ -1846,6 +1846,11 @@ impl<'j> Reader<'_, 'j> {
                     }
                     let _ = write!(out.0, "{{\"id\":\"{id}\",\"share\":");
                     out.number(share);
+                    // deep: chosen inside another group than the Field's.
+                    let deep = member.get("deep", doc);
+                    if !deep.nullish() && self.bool(deep, "field shape moved whole")? {
+                        out.raw(",\"deep\":true");
+                    }
                     out.raw("}");
                 }
                 out.raw("]");
