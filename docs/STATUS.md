@@ -30,7 +30,7 @@ Pull request #24, stage 2 of the plan in `docs/soft-selection.md` (your order of
 - **A Lattice on the same shape as a pull of more than twice the reach** has the shape drawn as a mesh too.
 - **A large imported mesh is slow to pull far**: half a million points took 0.22 s a step of the hand on this computer (0.03 s with a plain Field).
 - **Under a Symmetry the gradient shows on one side only.**
-- **The shadow of a long pull's tip on the floor is a little short, with a hard edge**; at seven times the reach the last 0.3 mm of the tip is missing from the live picture when seen very close (the finished mesh has it), and beside a sharp rim that a cut leaves on a pulled part the outline can have small gaps.
+- **The shadow of a long pull's tip on the floor is a little short, with a hard edge**, and the shadow a horn casts on itself has a slightly rough edge from close by; at seven times the reach the last 0.3 mm of the tip is missing from the live picture when seen very close (the finished mesh has it), and beside a sharp rim that a cut leaves on a pulled part the outline can have small gaps.
 - **A pull of more than eight times the reach** is made of longer steps, and folds from about seventeen times.
 - **A big turn draws the clay between the spot and the edge of the reach in a little** (up to 8% at 170 degrees; a plain Field draws it in by more than 40%).
 - **An imported mesh bends by the corners it has**: a coarse one pulled far shows long triangles. To SDF first gives it more.

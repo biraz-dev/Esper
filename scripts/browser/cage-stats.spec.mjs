@@ -263,9 +263,9 @@ test('B switches a Cage\'s soft selection: nearby points are tinted and carried 
   await page.mouse.move(view.x + view.width / 2, view.y + view.height * .8); await page.mouse.down();
   await page.mouse.move(view.x + view.width / 2 + 80, view.y + view.height * .8, { steps: 4 });
   await expect(status).toHaveText(/^Soft selection · Reach [\d.]+ mm · \d+ more points? within it$/);
-  await expect(page.locator('.cage-soft-ring')).toBeVisible();
+  await expect(page.locator('.cage-handles .cage-soft-ring')).toBeVisible();
   await page.mouse.up(); await page.keyboard.up('b'); await idle(page);
-  await expect(page.locator('.cage-soft-ring')).toBeHidden();
+  await expect(page.locator('.cage-handles .cage-soft-ring')).toBeHidden();
   await expect(page.locator('#cage-soft-on')).toBeChecked();
   expect(Number(await page.locator('#cage-soft-reach').inputValue())).toBeGreaterThan(reach);
   // (The press and release of that drag chose nothing else and let go of nothing.)

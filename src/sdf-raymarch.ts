@@ -2370,7 +2370,10 @@ ${run}
       if (previous < 1e19) { beforeD = previous; beforeT = last; }
       last = t; previous = d;
 #ifdef WARPED
-      d = min(d, room);
+      // (Where a Field that flows has swept, by a twentieth of the way it has come at least, up to a thirtieth of the reach,
+      // whose tenth is its room there: pixel by pixel a ray took hundreds of steps. Near where it starts it must go
+      // finely, or a form that shades itself is streaked.)
+      d = min(max(d, swept ? min(0.05 * t, 0.3 * room) : 0.0), room);
 #endif
       t += max(d, footprint);
 #ifdef WARPED
