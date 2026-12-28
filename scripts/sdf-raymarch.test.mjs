@@ -1319,8 +1319,13 @@ test('the shadow pass keeps its discs to a row each, in its own program, and mar
     // (The key's row is made a unit before its facing is read, and a key left out of a frame is not marched.)
     assert.match(march, /key = keyLong > 0\.5 \? key \/ keyLong : vec3\(0\.0\);/);
     assert.match(march, /keyShare > 0\.004 && shadowLights\[0\]\.w >= 0\.0/);
-    assert.equal((march.match(/\bfield\(/g) ?? []).length, 2, `field() in traceShadow: ${(march.match(/\bfield\(/g) ?? []).length} places`);
-    assert.equal((march.match(/\bfor \(/g) ?? []).length, 2, 'one loop for the discs\' shares, one for all their marches');
+    // (As each program is compiled: the bent ones read it in a line of their own, in place of the plain one.)
+    const bent = march.replace(/#ifdef WARPED\n([\s\S]*?)(?:#else\n[\s\S]*?)?#endif/g, (_, lines) => lines);
+    for (const [name, text] of [['plain', withoutDefine(march, 'WARPED')], ['bent', bent]]) {
+      assert.doesNotMatch(text, /WARPED/); const places = (text.match(/\bfield\(/g) ?? []).length; assert.equal(places, 2, `field() in traceShadow, ${name}: ${places} places`);
+    }
+    assert.equal((withoutDefine(march, 'WARPED').match(/\bfor \(/g) ?? []).length, 2, 'one loop for the discs\' shares, one for all their marches');
+    assert.equal((bent.match(/\bfor \(/g) ?? []).length, 3, 'and one that asks whether a Field flows');
   } finally { preview.dispose(); }
 });
 

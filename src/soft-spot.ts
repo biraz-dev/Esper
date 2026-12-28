@@ -23,7 +23,7 @@ export type SoftSpotOptions = {
   holds: (object: THREE.Mesh) => THREE.Mesh[];
   /** Where a Field takes hold of the clay shown at `at`, and which way its surface faces there: another place under a
    * Symmetry, which shows the clay of one side on both. Words instead where none would. */
-  place?: (object: THREE.Mesh, at: THREE.Vector3, way: THREE.Quaternion) => { at: THREE.Vector3; way: THREE.Quaternion } | string;
+  place?: (object: THREE.Mesh, at: THREE.Vector3, way: THREE.Quaternion, pressed: THREE.Mesh) => { at: THREE.Vector3; way: THREE.Quaternion } | string;
   /** A spot is about to be chosen: what else was chosen on the shape (a Polygon's points) is let go. */
   onTake?: () => void;
   /** Soft was switched on. */
@@ -142,7 +142,7 @@ export function createSoftSpot(options: SoftSpotOptions) {
     const hit = surface();
     if (!hit || !holds(object).includes(hit.object as THREE.Mesh)) return false;
     // (Its own Y stands out from the surface: with Axes at Object, the gizmo's green arrow pulls straight out.)
-    const way = hit.way ?? new THREE.Quaternion(), held = place ? place(object, hit.point, way) : { at: hit.point, way };
+    const way = hit.way ?? new THREE.Quaternion(), held = place ? place(object, hit.point, way, hit.object as THREE.Mesh) : { at: hit.point, way };
     if (typeof held === 'string') { say(held); return true; }
     onTake?.();
     choose(object, held.at, held.way);

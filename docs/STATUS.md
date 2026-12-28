@@ -21,7 +21,7 @@ Pull request #24, stage 2 of the plan in `docs/soft-selection.md` (your order of
 5. **Your joining rule as on a Cage**: move after move at the same spot and reach is one Field; move, turn, move is three.
 6. **A dashed ring shows the reach where the gradient cannot be drawn** (an imported mesh, or a form drawn as a mesh).
 7. **No tick on a Field for the short steps.** Only the Fields of soft selection have them.
-8. **Under a Symmetry either side can be pressed**: the spot takes hold of the side the Symmetry mirrors, and both sides move. **Under a Radial a press is refused in words**: which copy was meant cannot be told.
+8. **Under a Symmetry either side can be pressed**: the spot takes hold of the side the Symmetry mirrors, and both sides move. **Under a Radial, a Scatter or a path that copies the shape a press is refused in words**: which copy was meant cannot be told.
 9. **Switching Soft on puts the Select tool back to Click**, since Box, Lasso and Paint would take the press. A cutter (Subtract, Intersect) has no soft spot: it has no clay of its own.
 
 **Limits**:
@@ -30,6 +30,7 @@ Pull request #24, stage 2 of the plan in `docs/soft-selection.md` (your order of
 - **A Lattice on the same shape as a pull of more than twice the reach** has the shape drawn as a mesh too.
 - **A large imported mesh is slow to pull far**: half a million points took 0.22 s a step of the hand on this computer (0.03 s with a plain Field).
 - **Under a Symmetry the gradient shows on one side only.**
+- **The shadow of a long pull's tip on the floor is a little short, with a hard edge**; at seven times the reach the last 0.3 mm of the tip is missing from the live picture when seen very close (the finished mesh has it), and beside a sharp rim that a cut leaves on a pulled part the outline can have small gaps.
 - **A pull of more than eight times the reach** is made of longer steps, and folds from about seventeen times.
 - **A big turn draws the clay between the spot and the edge of the reach in a little** (up to 8% at 170 degrees; a plain Field draws it in by more than 40%).
 - **An imported mesh bends by the corners it has**: a coarse one pulled far shows long triangles. To SDF first gives it more.
@@ -52,7 +53,9 @@ It also listed 20 wrong versions that the tests let through. The tests now hold 
 
 **Found in the comparison's pictures, and mended**: on a long pull the amber outline swelled to a flap beside the tip, and the tip itself was drawn a few pixels too fat, both by the same squeezed distances. Beside the finished mesh, from the same view, the two now agree. In software graphics a shape bent by a plain Field takes about a tenth longer to draw (3.4 minutes against 3.0 for its comparison); a graphics card passes over the new lines where no soft pull has been, and the long pull runs at 61 frames a second here. **Not measured on the Chromebook.**
 
-**Checks**: the whole check passes (2,984 Node tests, Rust, TypeScript). The programs that draw unbent shapes are byte for byte those of the last update. In the test browser the live picture agrees with the finished mesh for a plain Field, for a Lattice and for a long soft pull (0.979 of the outline shared). The reviewer read the change before its mends: the mends since, the outline's among them, are read by the review on GitHub.
+**Checks**: the whole check passes (2,984 Node tests, Rust, TypeScript). The programs that draw unbent shapes are byte for byte those of the last update. In the test browser the live picture agrees with the finished mesh for a plain Field, for a Lattice and for a long soft pull (0.979 of the outline shared).
+
+**A second reading, of the mends alone** (28 December; the review on GitHub had ended after half a minute with nothing said, and was not counted). The reviewer rebuilt the display's sums in Node and compared them with the form itself. Found and mended: the mirrored horn under a Symmetry lost its tip or kept its thick outline; a patch of outline stood beside the clay when a pull was seen from behind; a Symmetry, Radial or Scatter inside the chosen group was missed when a spot was pressed; the shadow swelled past the tip; looking down a very long pull, some of the clay was drawn as outline; the soft shade darkened the tip while the view moved; a render's thickness was told too thin at a pulled tip on many slanted rays (some still are). On the graphics card here a horn under a Symmetry now agrees with its finished mesh in four views.
 
 ## 27 December: a soft move leaves a Field under the Cage (live 23:07 UTC 27 December)
 

@@ -58,7 +58,7 @@ function page() {
   const put = (field, matrix) => { matrix.decompose(field.position, field.quaternion, field.scale); field.updateMatrixWorld(true); };
   const spot = createSoftSpot({ canvas, getCamera: () => camera, getSelected: () => live === mine ? selected : null, sizeOf: () => 50,
     onStart: () => { log.starts++; spot.beginTransform(); }, onChange: () => {}, onEnd: () => { log.ends++; spot.endTransform(); },
-    setNavigation: on => { log.navigation = on; }, canEdit: () => log.editable, isVisible: () => true, isKeyFree: () => !log.rebound, onTake: () => log.takes++, onOn: () => log.ons++, place: (object, at, way) => log.place?.(at, way) ?? { at, way }, holds: object => [object, inner], onSelectionChange: () => log.chosen++, redraw: () => {}, say: words => log.said.push(words),
+    setNavigation: on => { log.navigation = on; }, canEdit: () => log.editable, isVisible: () => true, isKeyFree: () => !log.rebound, onTake: () => log.takes++, onOn: () => log.ons++, place: (object, at, way, pressed) => log.place?.(at, way, pressed) ?? { at, way }, holds: object => [object, inner], onSelectionChange: () => log.chosen++, redraw: () => {}, say: words => log.said.push(words),
     show: state => { log.shown = state; },
     fields: {
       make(owner, made) { const field = new THREE.Mesh(); field.name = `${SOFT_FIELD_NAMES[made.kind]} ${list.length + 1}`; field.userData = { kind: 'field', parentId: owner.uuid, field: made.data }; put(field, made.matrix); list.push(field); return field; },
@@ -235,6 +235,7 @@ test('Escape lets go of a chosen spot, not while a box holds the page nor typed;
 test('a press on a shape the group holds is its; the display is told all it bends; where no Field would take hold, words', () => {
   const { spot, log, press, inner, shape } = page();
   spot.set({ on: true }); assert.equal(press([9, 9, 9], inner), true); assert.deepEqual(spot.tint.holds, [shape, inner]);
+  log.place = (at, way, pressed) => { log.pressed = pressed; return { at, way }; }; press([9, 9, 9], inner); assert.equal(log.pressed, inner, 'judged by the shape pressed, not the row chosen');
   log.place = at => ({ at: at.clone().setX(-at.x), way: new THREE.Quaternion() }); press(); near(spot.targets[0].position.toArray(), [-29, 0, 0], 1e-6, 'the place it shows');
   log.place = () => 'Not here'; assert.equal(press([1, 2, 3]), true); assert.equal(log.said.at(-1), 'Not here'); near(spot.targets[0].position.toArray(), [-29, 0, 0]);
 });
@@ -258,4 +259,33 @@ test('a Field that flows saves and opens as one; a plain Field gains nothing', (
   const [flowing, plain] = decodeProject(text).scene.objects;
   assert.deepEqual([flowing.field.flow, flowing.field.translation, 'soft' in flowing.field, 'flow' in plain.field], [true, [0, 40, 0], false, false]);
   assert.throws(() => decodeProject(text.replace('"flow":true', '"flow":"yes"')), /field flow/);
+});
+
+test('the page\'s own rule for where a spot takes hold: a Symmetry over the shape pressed, also one inside the chosen group, hands it to the other side; what is copied is refused', async () => {
+  const { readFileSync } = await import('node:fs'), ts = (await import('typescript')).default;
+  const source = readFileSync(new URL('../src/main-tools.ts', import.meta.url), 'utf8');
+  const from = source.indexOf('  function spotPlace('), to = source.indexOf('  setSoftSpot(createSoftSpot({', from);
+  assert.ok(from > 0 && to > from);
+  const { previewMirrors } = await load('sdf');
+  const row = (kind, parent = null, x = 0) => {
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()); mesh.name = kind; mesh.userData = { kind, parentId: parent?.uuid ?? null };
+    mesh.position.x = x; mesh.updateMatrixWorld(true); return mesh;
+  };
+  const placed = (objects, chosen, pressed, at, out = [1, 0, 0]) => new Function('THREE', 'previewMirrors', 'objects',
+    `${ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}; return spotPlace;`)(THREE, previewMirrors, objects)(
+    chosen, new THREE.Vector3(...at), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...out)), pressed);
+  const facing = held => new THREE.Vector3(0, 1, 0).applyQuaternion(held.way).toArray();
+  const group = row('null'), symmetry = row('symmetry', group, 2), ball = row('sdf-sphere', symmetry, 40), all = [group, symmetry, ball];
+  for (const chosen of all.filter(each => each !== symmetry)) {
+    // (The mirror stands at x 2: what is pressed at -61 is the clay at 65.)
+    const held = placed(all, chosen, ball, [-61, 3, 4], [-1, 0, 0]); near(held.at.toArray(), [65, 3, 4], 1e-9, chosen.name); near(facing(held), [1, 0, 0], 1e-9);
+    near(placed(all, chosen, ball, [65, 3, 4]).at.toArray(), [65, 3, 4]);
+  }
+  // Two, one in the other: the outer one's side first, then the inner one's.
+  const outer = row('symmetry', null, 100), inner = row('symmetry', outer, 120), deep = row('sdf-sphere', inner, 130);
+  near(placed([outer, inner, deep], deep, deep, [90, 0, 0]).at.toArray(), [130, 0, 0], 1e-9);
+  for (const kind of ['radial', 'scatter']) {
+    const top = row('null'), copies = row(kind, top), shape = row('sdf-sphere', copies);
+    for (const chosen of [top, shape]) assert.match(placed([top, copies, shape], chosen, shape, [1, 0, 0]), /is repeated by a Radial, a Scatter or a path/);
+  }
 });

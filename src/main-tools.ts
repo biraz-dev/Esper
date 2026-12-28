@@ -42,7 +42,7 @@ import { normalizeScatter } from './scatter';
 import { normalizeField, patchField, type FieldData } from './field';
 import { bendTargets, deformationDescriptor, keepingBends, names } from './sdf-deformation';
 import { defaultShellWall } from './export-selection';
-import { isSDF, type SDFWasm, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF } from './sdf';
+import { isSDF, type SDFWasm, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF, previewMirrors } from './sdf';
 import { normalizeVolumeSettings, volumeAllowanceMB } from './volume-types';
 import { sourceSmoothPieces, storedVolumeSettings, volumeSourcePositions } from './volume-source';
 import { cutParts } from './sdf-slice';
@@ -249,16 +249,16 @@ export function createMainTools(deps: ToolsDeps) {
     // (A group, by the shapes it holds; an empty null, or one that shows pictures, has no surface to press.)
     return !isLocator(object) || withDescendants([object], objects).some(held => !isLocator(held) && !isModifier(held)) ? object : null;
   };
-  // A Field stands under its shape, so it bends the clay before a Symmetry above mirrors one side of it: a spot
-  // pressed on the mirrored side takes hold of the clay it shows, on the other. (The outermost mirror first.)
-  function spotPlace(object: THREE.Mesh, at: THREE.Vector3, way: THREE.Quaternion) {
-    const above: THREE.Mesh[] = [];
-    for (let parent = parentOf(object, objects); parent && !above.includes(parent); parent = parentOf(parent, objects)) above.unshift(parent);
-    if (above.some(parent => parent.userData.kind === 'radial')) return `${object.name || 'This shape'} is repeated by a Radial · Take it out of the Radial to pull a soft spot, then put it back`;
+  // A Field bends the clay before any Symmetry over it mirrors one side, also one inside a chosen group: a spot
+  // pressed on the mirrored side takes hold of the clay it shows, on the other. (By what stands over the shape that
+  // was pressed, the outermost mirror first.)
+  function spotPlace(object: THREE.Mesh, at: THREE.Vector3, way: THREE.Quaternion, pressed: THREE.Mesh) {
+    const mirrors = previewMirrors(pressed, objects), name = object.name || 'This shape';
+    if (!mirrors) return `${name} is repeated by a Radial, a Scatter or a path · Take it out to pull a soft spot, then put it back`;
     const point = at.clone(), normal = new THREE.Vector3(0, 1, 0).applyQuaternion(way);
     let mirrored = false;
-    for (const parent of above) if (parent.userData.kind === 'symmetry') {
-      const frame = parent.matrixWorld, inverse = frame.clone().invert();
+    for (const mirror of mirrors.reverse()) {
+      const frame = mirror.matrixWorld, inverse = frame.clone().invert();
       if (point.clone().applyMatrix4(inverse).x >= 0) continue;
       const flip = frame.clone().multiply(new THREE.Matrix4().makeScale(-1, 1, 1)).multiply(inverse);
       point.applyMatrix4(flip); normal.applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(flip)); mirrored = true;

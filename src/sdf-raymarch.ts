@@ -1236,7 +1236,10 @@ ${deformerFunctions}
   // pulled into the tube: a ray goes no farther than to the tube, and within it by a tenth of the ball at a time.
   // (swept: p is in such a tube. Distances there are told far too short where space is squeezed, so an occlusion or
   // shadow ray in one is stopped by the form itself, not by coming near it: a shallow valley drew a black slit.)
+  vec3 fold(vec3 p);
   float warpRoom(vec3 p, out bool swept) {
+    // (A mirror's other side is this side's reflection, as field() has it.)
+    p = fold(p);
     float room = stepCap;
     swept = false;
     for (int d = 0; d < DEFORMERS; d++) if (deformerData[d].x > 0.5 && deformerData[d].w > 1.5) {
@@ -1906,17 +1909,34 @@ ${run}
   // At heights along the normal, how much nearer the surfaces are than the
   // height (none of it on a lone convex shape), the nearer heights weighing
   // more (after Quilez's distance-field occlusion).
+#ifdef WARPED
+  // field()'s distance, as it was before it was told short where a Field that flows has swept.
+  float unsqueezed(vec3 p) {
+    vec2 value = field(p);
+    bool swept;
+    warpRoom(p, swept);
+    return swept ? value.x / squeezed(value.y) : value.x;
+  }
+#endif
   float occlusionAt(vec3 p, vec3 n, float radius) {
     // Open all along, exactly, where the farthest height is far enough from
     // every surface: the field's slope is at most lipschitz, so each nearer
     // height is then at least its own height away (one evaluation instead
     // of five, over most of a convex shape).
+#ifdef WARPED
+    float far = unsqueezed(p + n * radius);
+#else
     float far = field(p + n * radius).x;
+#endif
     if (far >= radius * (0.8 * max(lipschitz, 1.0) + 0.2)) return 0.0;
     float closed = 0.0, weight = 1.0, total = 0.0;
     for (int i = 1; i <= 5; i++) {
       float height = radius * float(i) * 0.2;
+#ifdef WARPED
+      closed += weight * clamp(1.0 - (i == 5 ? far : unsqueezed(p + n * height)) / height, 0.0, 1.0);
+#else
       closed += weight * clamp(1.0 - (i == 5 ? far : field(p + n * height).x) / height, 0.0, 1.0);
+#endif
       total += weight;
       weight *= 0.7;
     }
@@ -2226,13 +2246,24 @@ ${run}
     vec3 extent = boxMax - boxMin, middle = 0.5 * (boxMin + boxMax) - origin;
     float epsilon = 0.5 * footprint, bound = 0.5 * length(extent), away = length(middle) + bound, breadth = (extent.x + extent.y + extent.z) / 6.0;
     vec4 taken = vec4(0.0), more = vec4(0.0), mask = vec4(0.0);
+#ifdef WARPED
+    bool before = false;
+#endif
     float t = 1.0, leave = 0.0, visible = 1.0, previous = 1e20, share = 0.0, spread = 1.0, width = 1.0, rise = 0.0, passed = 1e20;
     // (The last sample's place, and the one before it with its distance: what an estimate is checked against.)
     float last = 0.0, beforeT = -1e9, beforeD = 0.0;
     int cone = -1, steps = 0, most = 0;
     // One loop for every disc's march, one after another: one copy of the
     // field in the shader, however many discs.
+#ifdef WARPED
+    // (Through squeezed space a ray goes a pixel at a time: four times the steps where a Field flows, or it would run out
+    // of them there and count as lit.)
+    int longer = 1;
+    for (int d = 0; d < DEFORMERS; d++) if (deformerData[d].x > 0.5 && deformerData[d].w > 1.5) longer = 4;
+    for (int i = 0; i < ${4 * SHADOW_STEPS + 1 + (SHADOW_CONES - 1) * (4 * ROOM_STEPS + 1) + 1}; i++) {
+#else
     for (int i = 0; i < ${SHADOW_STEPS + 1 + (SHADOW_CONES - 1) * (ROOM_STEPS + 1) + 1}; i++) {
+#endif
       if (t > leave) {
         // A march is over (or none has begun): what its disc took, then the
         // next disc. (Shapes far enough to look smaller than the disc hide
@@ -2245,6 +2276,9 @@ ${run}
         more += vec4(equal(vec4(float(cone)), vec4(4.0, 5.0, 6.0, 7.0))) * took;
         if (++cone >= SHADOW_CONES) break;
         share = 0.0; visible = 1.0; previous = 1e20; passed = 1e20; steps = 0; beforeT = -1e9; beforeD = 0.0;
+#ifdef WARPED
+        before = false;
+#endif
         vec4 toward = shadowLights[cone];
         float span = length(toward.xyz);
         if (span < 0.5) continue;
@@ -2293,11 +2327,14 @@ ${run}
         share = mine; t = enter; leave = depart;
         continue;
       }
-      float d = field(origin + light * t).x / lipschitz;
 #ifdef WARPED
       bool swept;
       float room = warpRoom(origin + light * t, swept);
+      vec2 here = field(origin + light * t);
+      float d = here.x / lipschitz;
       if (swept && d > 0.0) d = max(d, epsilon);
+#else
+      float d = field(origin + light * t).x / lipschitz;
 #endif
       if (d < epsilon) { visible = 0.0; passed = t; t = leave + 1.0; continue; }
       // The nearest pass between this sample and the last, from their two
@@ -2306,6 +2343,16 @@ ${run}
       // is in its share already; nor is a neighbour's top flush with it).
       // The floor is no surface of the field: nothing of its plane to leave out.
       float y = d * d / (2.0 * previous), ahead = t - y;
+#ifdef WARPED
+      // (Where a Field that flows has swept, on the floor, how near the ray passes is told by the distance as it was before
+      // it was told short. On a surface only the form itself stops the ray there: its own nearness would shade it.)
+      if (swept || before) {
+        ahead = -1.0;
+        float shows = swept ? here.x / (squeezed(here.y) * spread * max(t, 1e-6)) : 1.0;
+        if (z <= 0.0 && shows < visible) { visible = max(shows, 0.0); passed = t; }
+      }
+      before = swept;
+#endif
       if (ahead > 0.0 && (z <= 0.0 || d < 0.98 * (2.0 * footprint + t * rise) / lipschitz)) {
         // The pass is that far to the side of the ray. Where a cutter has
         // opened a shape the field tells of less room than there is, and
@@ -2326,7 +2373,11 @@ ${run}
       d = min(d, room);
 #endif
       t += max(d, footprint);
+#ifdef WARPED
+      if (++steps >= most * longer) t = leave + 1.0;
+#else
       if (++steps >= most) t = leave + 1.0;
+#endif
     }
     if (dot(taken + more, vec4(1.0)) < 0.002) discard;
     gl_FragColor = 1.0 - taken; shadowMore = 1.0 - more;
@@ -2394,7 +2445,14 @@ ${run}
     float passing = 1e9;
     bool before = false;
 #endif
+#ifdef WARPED
+    // (Looking along a long pull a ray crosses many pixels of squeezed space, half a pixel at a time.)
+    int marches = 192;
+    for (int d = 0; d < DEFORMERS; d++) if (deformerData[d].x > 0.5 && deformerData[d].w > 1.5) marches = 512;
+    for (int iteration = 0; iteration < marches; iteration++) {
+#else
     for (int iteration = 0; iteration < 192; iteration++) {
+#endif
       value = field(origin + direction * t);
       float footprint = pixel * (isOrthographic ? 1.0 : max(t, 1e-3));
       // A step longer than the last sample's distance stands only where this
@@ -2477,19 +2535,22 @@ ${run}
       // outline and the edge would swell: how near the ray passes is judged by the field and its slope at the pass.
       bool swept;
       warpRoom(origin + direction * t, swept);
-      if (swept) {
+      if (!swept) { nearest = passing; coverage = clamp(1.5 - nearest, 0.0, 1.0); }
+      else {
         // By the distance as it was before it was told short; and as that can grow a hundredfold in a pixel or two, not
         // by its slope alone: that says which way the surface lies, and a look as far that way as the outline is wide,
         // whether it is there.
         float footprint = pixel * (isOrthographic ? 1.0 : max(t, 1e-3)), apart = value.x / squeezed(value.y), wide = max(1.5, 0.5 + outline);
+        float found = 1e9;
         vec3 slope = vec3(0.0);
         for (int k = 0; k < 5; k++) {
           vec3 e = k == 0 ? vec3(1.0, -1.0, -1.0) : k == 1 ? vec3(-1.0, -1.0, 1.0) : k == 2 ? vec3(-1.0, 1.0, -1.0) : k == 3 ? vec3(1.0) : -wide * slope / max(length(slope), 1e-12);
           vec2 there = field(origin + direction * t + e * footprint);
           there.x /= squeezed(there.y);
           if (k < 4) slope += e * there.x;
-          else nearest = there.x < apart ? max(nearest, wide * apart / (apart - there.x)) : 1e9;
+          else if (there.x <= 0.0 && apart > 0.0) found = wide * apart / (apart - there.x);
         }
+        nearest = max(nearest, found);
         coverage = clamp(1.5 - nearest, 0.0, 1.0);
       }
 #endif
@@ -2529,12 +2590,23 @@ ${run}
 #ifdef DATA_PASS
       if (pickPass > 2.5) {
         float footprint = pixel * (isOrthographic ? 1.0 : max(t, 1e-3)), s = t + footprint;
+#ifdef WARPED
+        for (int i = 0; i < 512; i++) {
+          bool swept;
+          float room = warpRoom(origin + direction * s, swept);
+          vec2 here = field(origin + direction * s);
+          float inside = -here.x;
+          // (Where a Field that flows has swept, depths are told too short: out only where the form says so.)
+          if (swept ? inside <= 0.0 : inside < 0.25 * footprint) break;
+          if (s > exit) break;
+#else
         for (int i = 0; i < 128; i++) {
           float inside = -field(origin + direction * s).x;
           if (inside < 0.25 * footprint || s > exit) break;
+#endif
           float advance = max(inside / lipschitz, 0.5 * footprint);
 #ifdef WARPED
-          advance = min(advance, warpRoom(origin + direction * s));
+          advance = min(advance, room);
 #endif
           s += advance;
         }
