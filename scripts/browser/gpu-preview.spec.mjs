@@ -79,7 +79,7 @@ async function hold(page, perspective = false, from = 0) {
 // intersection over union, and the mean colour difference (0-255) where both
 // are lit, which a wrong material or shading would raise. The grid is dark;
 // thin lines (outlines, cutter guides, the gizmo's drag axis) are worn away
-// by a 3-pixel erosion of both, and materials of any colour count, as they
+// by a 3-pixel erosion of both (2 in a view drawn at half size, whose lines are half as wide), and materials of any colour count, as they
 // meet differently where shapes blend (the mesh by triangle, the preview by
 // pixel).
 function overlap(page, a, b) {
@@ -90,7 +90,7 @@ function overlap(page, a, b) {
       context.drawImage(image, 0, 0);
       return { data: context.getImageData(0, 0, image.width, image.height).data, width: image.width, height: image.height };
     }));
-    const { width, height } = images[0], radius = 3;
+    const { width, height } = images[0], radius = Math.ceil(3 * Math.min(devicePixelRatio, 1));
     // Lit pixels whose whole (2r+1)-square is lit: rows, then columns.
     const masks = images.map(({ data }) => {
       let mask = new Uint8Array(width * height);
@@ -245,7 +245,9 @@ scenes['a cube and a blended sphere, in perspective'] = scenes['a cube and a ble
 // them only when asked for (ESPER_GPU_PREVIEW_TESTS=skip leaves them out;
 // unset, as locally, runs them). The checks before and after always run.
 const comparison = process.env.ESPER_GPU_PREVIEW_TESTS === 'skip' ? test.skip : test;
-for (const [name, build] of Object.entries(scenes)) {
+for (const [name, build] of Object.entries(scenes)) test.describe(() => {
+  // (Its many short steps are slow in software WebGL: 12.8 minutes here at full size, too long for GitHub's runners.)
+  if (name.includes('soft spot')) test.use({ deviceScaleFactor: .5 });
   comparison(`with the GPU preview on, ${name} is drawn while dragged as the finished mesh shows it`, async ({ page }, testInfo) => {
     // (A lattice's blend takes 3 minutes here. On CI's runners it took 13.6 minutes one day and, on a
     // runner 1.4 times slower in every test, ran past 15 the next, twice: twice that, for the slow days.)
@@ -271,7 +273,7 @@ for (const [name, build] of Object.entries(scenes)) {
     expect(both / either, "the preview's silhouette is the finished mesh's").toBeGreaterThan(.95);
     expect(difference, 'shaded as the finished mesh is').toBeLessThan(20);
   });
-}
+});
 
 test('what the preview cannot draw (a group of more shapes than it takes) meshes as before, and the choice is remembered', async ({ page }) => {
   test.setTimeout(240_000);

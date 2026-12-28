@@ -1249,6 +1249,11 @@ ${deformerFunctions}
     return room;
   }
   float warpRoom(vec3 p) { bool swept; return warpRoom(p, swept); }
+  // By how much the last field() scaled its distance, whose nearest shape it told as its owner.
+  float squeezed(float owner) {
+    int warp = warpWhole > 0.5 ? 0 : int(extras[int(owner + 0.5)].z / 4.0 + 0.125) - 1;
+    return warp < 0 ? 1.0 : max(warped[warp].w, 1e-4);
+  }
 #endif
 
   // rust/src/sdf.rs Primitive::distance; a bent shape's at its rest point
@@ -2385,6 +2390,10 @@ ${run}
     // taken from it, longer far from the surface (below); shown: how near, in
     // pixels, the edge's antialiasing and the outline can show.
     float nearest = 1e9, nearestT = t, previous = 1e9, stepped = 0.0, plain = 0.0, shown = max(1.5, 0.5 + outline) + 1.0;
+#ifdef WARPED
+    float passing = 1e9;
+    bool before = false;
+#endif
     for (int iteration = 0; iteration < 192; iteration++) {
       value = field(origin + direction * t);
       float footprint = pixel * (isOrthographic ? 1.0 : max(t, 1e-3));
@@ -2399,7 +2408,15 @@ ${run}
         float clearance = y > 0.0 && y < stepped ? sqrt(max(r * r - y * y, 0.0)) : r;
         if (r + last < stepped || min(r, clearance) < shown * footprint) { t += plain - stepped; stepped = plain; continue; }
       }
+#ifdef WARPED
+      // Where a Field that flows has swept, distances are told too short, by as much as space is squeezed there: a ray
+      // has arrived when the distance as it was says so, and goes on by half a pixel at least until then.
+      bool swept;
+      float room = warpRoom(origin + direction * t, swept), apart = swept ? value.x / squeezed(value.y) : value.x;
+      if (apart < 0.5 * footprint) { hit = true; break; }
+#else
       if (value.x < 0.5 * footprint) { hit = true; break; }
+#endif
       // The nearest pass between this sample and the last, from their two
       // distances (as soft shadows estimate it, for steps of any length):
       // the surface lies outside both spheres, so it comes no nearer than
@@ -2407,7 +2424,15 @@ ${run}
       // and the antialiased edge are even.
       float y = stepped > 0.0 ? clamp((value.x * value.x - previous * previous + stepped * stepped) / (2.0 * stepped), 0.0, min(stepped, value.x)) : 0.0;
       float closest = sqrt(max(value.x * value.x - y * y, 0.0));
+#ifdef WARPED
+      if (closest / footprint < nearest) nearest = closest / footprint;
+      // (Where the ray passes nearest is told by the distances as they were, and not from two that were scaled unlike.)
+      if (swept || before) { closest = apart; y = 0.0; }
+      before = swept;
+      if (closest / footprint < passing) { passing = closest / footprint; nearestT = max(t - y, 0.0); }
+#else
       if (closest / footprint < nearest) { nearest = closest / footprint; nearestT = max(t - y, 0.0); }
+#endif
       // Over-relaxed (Keinert et al. 2014, "Enhanced Sphere Tracing"), by how
       // fast the field fell over the last step: approaching a surface slowly
       // (slope near 0), the next sample's sphere still meets this one's from
@@ -2422,7 +2447,7 @@ ${run}
       if (slope > 0.0) longer = min(longer, (plain - 8.0 * footprint) / slope);
       stepped = value.x > 8.0 * footprint ? max(plain, longer) : plain;
 #ifdef WARPED
-      float room = warpRoom(origin + direction * t);
+      if (swept) { plain = max(plain, 0.5 * footprint); stepped = max(stepped, plain); }
       plain = min(plain, room); stepped = min(stepped, room);
 #endif
       t += stepped;
@@ -2447,6 +2472,27 @@ ${run}
       // Neither an antialiased edge nor an outline (nor a depth or a pick, which only a hit has).
       if (nearest >= max(1.5, 0.5 + outline) || depthPass > 0.5 || pickPass > 0.5) discard;
       t = nearestT; value = field(origin + direction * t);
+#ifdef WARPED
+      // Where a Field that flows has swept, distances are told too short, by as much as space is squeezed there, and the
+      // outline and the edge would swell: how near the ray passes is judged by the field and its slope at the pass.
+      bool swept;
+      warpRoom(origin + direction * t, swept);
+      if (swept) {
+        // By the distance as it was before it was told short; and as that can grow a hundredfold in a pixel or two, not
+        // by its slope alone: that says which way the surface lies, and a look as far that way as the outline is wide,
+        // whether it is there.
+        float footprint = pixel * (isOrthographic ? 1.0 : max(t, 1e-3)), apart = value.x / squeezed(value.y), wide = max(1.5, 0.5 + outline);
+        vec3 slope = vec3(0.0);
+        for (int k = 0; k < 5; k++) {
+          vec3 e = k == 0 ? vec3(1.0, -1.0, -1.0) : k == 1 ? vec3(-1.0, -1.0, 1.0) : k == 2 ? vec3(-1.0, 1.0, -1.0) : k == 3 ? vec3(1.0) : -wide * slope / max(length(slope), 1e-12);
+          vec2 there = field(origin + direction * t + e * footprint);
+          there.x /= squeezed(there.y);
+          if (k < 4) slope += e * there.x;
+          else nearest = there.x < apart ? max(nearest, wide * apart / (apart - there.x)) : 1e9;
+        }
+        coverage = clamp(1.5 - nearest, 0.0, 1.0);
+      }
+#endif
       float selected = extras[int(value.y + 0.5)].w;
       if (selected > 0.5 && nearest < 0.5 + outline) {
         ring = selected > 1.5 ? outlineActive : outlineSelected;
