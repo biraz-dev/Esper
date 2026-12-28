@@ -196,7 +196,11 @@ export function createMainTools(deps: ToolsDeps) {
     field.updateWorldMatrix(true, false);
     if (!matrix.equals(field.matrixWorld)) { matrix.decompose(field.position, field.quaternion, field.scale); field.updateMatrixWorld(true); }
   }
-  function syncComponentTools() { const points = componentTargets(); tools.setSelected(points.length ? points : visibleSelected()); syncPalette(); }
+  function syncComponentTools() {
+    // (A spot, and a shape's own points or its pivot, are not held at once: the last chosen has the gizmo.)
+    if (getSoftSpot()?.targets.length && (getPolygonEditor()?.targets.length || getCurveEditor()?.targets.length || getPivotEditor()?.editing)) getSoftSpot()!.clearSelection(false);
+    const points = componentTargets(); tools.setSelected(points.length ? points : visibleSelected()); syncPalette();
+  }
   // A Cage's points (docs/cage-in-esper.md, section 4), as a Lattice's: shown while the one Cage is selected.
   setCageHandles(createCageHandles({ canvas: renderer.domElement, getCamera: () => view.camera,
     getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCage(getSelected()[0]) ? getSelected()[0] : null,
@@ -240,10 +244,32 @@ export function createMainTools(deps: ToolsDeps) {
   const spotOwner = () => {
     const chosen = getSelected(), object = chosen[0];
     if (chosen.length !== 1 || !object.visible || isCage(object) || isModifier(object)) return null;
+    // (A cutter has no clay of its own to press.)
+    if (isSDF(object) && normalizeSDF(object.userData.sdf).operation !== 'union') return null;
     // (A group, by the shapes it holds; an empty null, or one that shows pictures, has no surface to press.)
     return !isLocator(object) || withDescendants([object], objects).some(held => !isLocator(held) && !isModifier(held)) ? object : null;
   };
-  setSoftSpot(createSoftSpot({ canvas: renderer.domElement, getCamera: () => view.camera, getSelected: spotOwner,
+  // A Field stands under its shape, so it bends the clay before a Symmetry above mirrors one side of it: a spot
+  // pressed on the mirrored side takes hold of the clay it shows, on the other. (The outermost mirror first.)
+  function spotPlace(object: THREE.Mesh, at: THREE.Vector3, way: THREE.Quaternion) {
+    const above: THREE.Mesh[] = [];
+    for (let parent = parentOf(object, objects); parent && !above.includes(parent); parent = parentOf(parent, objects)) above.unshift(parent);
+    if (above.some(parent => parent.userData.kind === 'radial')) return `${object.name || 'This shape'} is repeated by a Radial · Take it out of the Radial to pull a soft spot, then put it back`;
+    const point = at.clone(), normal = new THREE.Vector3(0, 1, 0).applyQuaternion(way);
+    let mirrored = false;
+    for (const parent of above) if (parent.userData.kind === 'symmetry') {
+      const frame = parent.matrixWorld, inverse = frame.clone().invert();
+      if (point.clone().applyMatrix4(inverse).x >= 0) continue;
+      const flip = frame.clone().multiply(new THREE.Matrix4().makeScale(-1, 1, 1)).multiply(inverse);
+      point.applyMatrix4(flip); normal.applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(flip)); mirrored = true;
+    }
+    return { at: point, way: mirrored ? new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal) : way };
+  }
+  setSoftSpot(createSoftSpot({ canvas: renderer.domElement, getCamera: () => view.camera, getSelected: spotOwner, place: spotPlace,
+    onTake: () => { getPolygonEditor()?.clearSelection(false); getCurveEditor()?.clearSelection(false); },
+    // (Box, Lasso and Paint would take the press.)
+    onOn: () => getSelectionModes()?.setMode('click'),
+    isKeyFree: event => { const command = commandFor(event); return command === undefined || command === 'toggle-board'; },
     holds: object => withDescendants([object], objects),
     sizeOf: object => {
       const box = new THREE.Box3();
@@ -253,7 +279,7 @@ export function createMainTools(deps: ToolsDeps) {
     },
     onStart: beginTransform, onChange: () => { modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); syncPaletteSoon(); }, onEnd: endTransform,
     setNavigation: view.setNavigationEnabled,
-    canEdit: () => !isSceneBusy() && !tools.interacting && !placementActive() && !getSelectionModes()?.interacting && !getSurfaceDraw()?.active, isVisible: () => !workplane.placing,
+    canEdit: () => !isSceneBusy() && !tools.interacting && !placementActive() && !getSelectionModes()?.interacting && !getSurfaceDraw()?.active && !getPivotEditor()?.editing, isVisible: () => !workplane.placing,
     onSelectionChange: syncComponentTools, redraw: invalidate, say: words => { document.querySelector('#status')!.textContent = words; },
     show: createSoftSpotView(document, patch => { getSoftSpot()?.set(patch); syncPaletteSoon(); }, () => renderer.domElement.focus({ preventScroll: true })),
     fields: {

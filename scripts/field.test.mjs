@@ -166,3 +166,25 @@ test('normals follow a Field that flows', () => {
   const v = i => new THREE.Vector3().fromBufferAttribute(p, i), expected = v(1).sub(v(0)).cross(v(2).sub(v(0))).normalize(), actual = new THREE.Vector3().fromBufferAttribute(result.getAttribute('normal'), 0);
   assert(expected.dot(actual) > .999, `${expected.toArray()} != ${actual.toArray()}`);
 });
+
+test('the farthest a Field is taken to move anything holds for its turns and scales too', () => {
+  const points = []; for (let x = -10; x <= 10; x += .5) for (let y = -10; y <= 10; y += .5) points.push(x, y, .1);
+  for (const change of [{ rotation: [0, 0, 11] }, { scale: [1.24, 1, 1] }, { scale: [2.6, 2.6, 2.6] }, { rotation: [0, 0, 100] }, { translation: [0, 30, 0] }]) for (const flow of [true, false]) {
+    const data = normalizeField({ radius: 10, flow, ...change }), moved = taken(new Float32Array(points), data);
+    let far = 0; for (let i = 0; i < points.length; i += 3) far = Math.max(far, Math.hypot(moved[i] - points[i], moved[i + 1] - points[i + 1], moved[i + 2] - points[i + 2]));
+    const reach = deformationReach({ id: 'f', kind: 'field', matrix: new THREE.Matrix4().toArray(), data });
+    assert(far <= reach + 1e-5, `${JSON.stringify(change)} moves ${far}, said ${reach}`);
+    // (In a frame that shows its own X alone there is no slack in the frame's part, and a scale along X comes within a hundredth.)
+    if (change.scale?.[1] === 1) { const tight = deformationReach({ id: 'f', kind: 'field', matrix: new THREE.Matrix4().makeScale(1, 1e-4, 1e-4).toArray(), data }); assert(far <= tight + 1e-5 && far > .98 * tight, `${far}, said ${tight}`); }
+  }
+});
+
+test('the display is handed each step and the last, and leaves a long pull with a Lattice beside it to the mesh', () => {
+  const field = (id, data) => ({ id, kind: 'field', matrix: new THREE.Matrix4().toArray(), data: flowing(data) }), lattice = { id: 'l', kind: 'lattice', matrix: new THREE.Matrix4().toArray(), offsets: Array(81).fill(0) };
+  const packed = packDeformers([[field('a', { translation: [0, 6, 0] })]]);
+  // (6 mm at 2.5 mm a step: two steps and .4 of one.)
+  assert.equal(packed.data[3], 3); close(packed.transforms[13], 2.5, 1e-5); close(packed.lasts[13], 1, 1e-5);
+  assert.equal(fieldSteps(flowing({ translation: [0, 60, 0] })).count, 24, 'a quarter of the reach a step, up to 32 of them');
+  assert(packDeformers([[lattice, field('a', { translation: [0, 20, 0] })]])); assert.equal(packDeformers([[lattice, field('a', { translation: [0, 21, 0] })]]), null);
+  assert(packDeformers([[field('a', { translation: [0, 60, 0] }), field('b', { translation: [0, 60, 0] })]]));
+});

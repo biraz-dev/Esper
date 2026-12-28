@@ -69,6 +69,9 @@ export function packDeformers(stacks: SDFDeformation[][]): PreviewDeformers | nu
   const ids: string[] = [], found: SDFDeformation[] = [];
   for (const stack of stacks) for (const deformation of stack) if (!ids.includes(deformation.id)) { ids.push(deformation.id); found.push(deformation); }
   if (!stacks.length || stacks.length > PREVIEW_WARPS || found.length > PREVIEW_DEFORMERS || stacks.some(stack => !stack.length || stack.length > STACK_DEPTH)) return null;
+  // A long pull squeezes space too hard for the warp's texture, and is undone step by step instead (sdf-raymarch.ts
+  // warpBack), which a lattice in the same stack cannot be: past two reaches such a stack is drawn from its mesh.
+  if (stacks.some(stack => stack.some(({ kind }) => kind === 'lattice') && stack.some(deformation => deformation.kind === 'field' && fieldSteps(deformation.data).count > 8))) return null;
   const packed: PreviewDeformers = {
     count: found.length, inverses: new Float32Array(PREVIEW_DEFORMERS * 16), frames: new Float32Array(PREVIEW_DEFORMERS * 16),
     transforms: new Float32Array(PREVIEW_DEFORMERS * 16), lasts: new Float32Array(PREVIEW_DEFORMERS * 16), data: new Float32Array(PREVIEW_DEFORMERS * 4), starts: new Float32Array(PREVIEW_DEFORMERS * 4),

@@ -21,6 +21,15 @@ export type SoftSpotOptions = {
   sizeOf: (object: THREE.Mesh) => number;
   /** It and all beneath it: what a Field under it bends. */
   holds: (object: THREE.Mesh) => THREE.Mesh[];
+  /** Where a Field takes hold of the clay shown at `at`, and which way its surface faces there: another place under a
+   * Symmetry, which shows the clay of one side on both. Words instead where none would. */
+  place?: (object: THREE.Mesh, at: THREE.Vector3, way: THREE.Quaternion) => { at: THREE.Vector3; way: THREE.Quaternion } | string;
+  /** A spot is about to be chosen: what else was chosen on the shape (a Polygon's points) is let go. */
+  onTake?: () => void;
+  /** Soft was switched on. */
+  onOn?: () => void;
+  /** Whether a press of B is not a command's of the owner's own (hotkeys.ts). */
+  isKeyFree?: (event: KeyboardEvent) => boolean;
   onStart: () => void; onChange: () => void; onEnd: () => void;
   setNavigation: (enabled: boolean) => void;
   canEdit: () => boolean; isVisible: () => boolean;
@@ -63,7 +72,7 @@ export function pixelAt(camera: THREE.Camera, at: THREE.Vector3, height: number)
 const said = (reach: number) => reach >= 100 ? reach.toFixed(0) : reach >= 10 ? reach.toFixed(1) : reach.toFixed(2);
 
 export function createSoftSpot(options: SoftSpotOptions) {
-  const { canvas, getCamera, getSelected, sizeOf, holds, onStart, onChange, onEnd, setNavigation, canEdit, isVisible, onSelectionChange, redraw, say, show, fields } = options;
+  const { canvas, getCamera, getSelected, sizeOf, holds, onStart, onChange, onEnd, setNavigation, canEdit, isVisible, onSelectionChange, redraw, say, show, fields, place, onTake, onOn, isKeyFree } = options;
   const overlay = document.createElement('div');
   overlay.className = 'soft-spot'; overlay.hidden = true;
   const wires = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
@@ -117,7 +126,7 @@ export function createSoftSpot(options: SoftSpotOptions) {
     if (patch.on !== undefined && patch.on !== on) {
       on = patch.on;
       if (on && !(reach > 0)) reach = startingReach(object);
-      if (!on) choose(null);
+      if (on) onOn?.(); else choose(null);
     }
     say(!on ? 'Soft selection off · The gizmo moves the whole object'
       : spot ? `Soft selection · Reach ${said(reach)} mm · Move, turn or scale the spot: a Field holds it · B held and dragged sets the reach`
@@ -133,7 +142,10 @@ export function createSoftSpot(options: SoftSpotOptions) {
     const hit = surface();
     if (!hit || !holds(object).includes(hit.object as THREE.Mesh)) return false;
     // (Its own Y stands out from the surface: with Axes at Object, the gizmo's green arrow pulls straight out.)
-    choose(object, hit.point, hit.way ?? undefined);
+    const way = hit.way ?? new THREE.Quaternion(), held = place ? place(object, hit.point, way) : { at: hit.point, way };
+    if (typeof held === 'string') { say(held); return true; }
+    onTake?.();
+    choose(object, held.at, held.way);
     say(`Soft selection · Reach ${said(reach)} mm · Move, turn or scale the spot: a Field under ${object.name || 'the object'} holds it · B held and dragged sets the reach · Escape lets go of it`);
     redraw();
     return true;
@@ -152,7 +164,8 @@ export function createSoftSpot(options: SoftSpotOptions) {
     // (After Escape the page lays the target out once more and then ends the gesture: nothing is made of that.)
     if (!gesture || gesture.cancelled) return;
     const { target, owner } = gesture.spot, { join } = gesture;
-    target.updateMatrix();
+    // (A scale along a slanted axis is held as a matrix alone, which its position, turn and scale cannot say.)
+    if (target.matrixAutoUpdate) target.updateMatrix();
     const linear = new THREE.Matrix3().setFromMatrix4(target.matrix), change: SoftChange = { linear, travel: target.position.clone().sub(gesture.at.clone().applyMatrix3(linear)) };
     const idle = linear.elements.every((value, i) => value === (i % 4 === 0 ? 1 : 0)) && !(change.travel.lengthSq() > 0);
     const joined = join && !idle ? softFieldJoined(join.matrix, join.data, change, gesture.joined, join.kind) : null;
@@ -184,7 +197,8 @@ export function createSoftSpot(options: SoftSpotOptions) {
     gesture = null;
     if (cancelled) return;
     // (The spot stands where the hand left it, turned as it was turned, ready for the next nudge.)
-    const turned = held.target.quaternion.clone().multiply(way).normalize();
+    // (A scale turns nothing, whatever its matrix, taken apart, says.)
+    const turned = now?.kind === 'scale' ? way : held.target.quaternion.clone().multiply(way).normalize();
     rest(held.target, held.target.position.clone(), turned);
     const of = field ?? (now && join ? join.field : null);
     if (!of || !now) return;
@@ -266,7 +280,7 @@ export function createSoftSpot(options: SoftSpotOptions) {
   window.addEventListener('keydown', event => {
     if (drag) { event.preventDefault(); event.stopImmediatePropagation(); if (event.key === 'Escape') finish(true); return; }
     if (typing(event) || boxHoldsPage() || !getSelected() || !isVisible() || !canEdit()) return;
-    if ((event.key === 'b' || event.key === 'B') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    if ((event.key === 'b' || event.key === 'B') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && (isKeyFree?.(event) ?? true)) {
       // (While such a shape is selected B is soft selection's, ahead of the Mood Board's, as on a Cage.)
       event.preventDefault(); event.stopImmediatePropagation();
       if (!event.repeat && !softKey) softKey = { dragged: false };

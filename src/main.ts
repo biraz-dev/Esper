@@ -1430,16 +1430,16 @@ async function main() {
   });
   slider.disabled = false;
   let slidePointer: number | null = null;
-  // (A Cage's chosen points are scaled as one gesture of its points, begun and ended with the slider's: cage-handles.ts.)
-  slider.addEventListener('pointerdown', event => { sliding = true; slidePointer = event.pointerId; history?.begin(); cageHandles?.beginTransform(); });
+  // (A Cage's chosen points, and a soft spot, are scaled as one gesture of theirs, begun and ended with the slider's: cage-handles.ts.)
+  slider.addEventListener('pointerdown', event => { sliding = true; slidePointer = event.pointerId; history?.begin(); cageHandles?.beginTransform(); softSpot?.beginTransform(); });
   // A drag ends as the slider commits, or as its pointer is let go anywhere
   // (the slider may not see that).
-  const finishScale = () => { if (sliding) { sliding = false; cageHandles?.endTransform(); commitEdit(); } };
+  const finishScale = () => { if (sliding) { sliding = false; cageHandles?.endTransform(); softSpot?.endTransform(); commitEdit(); } };
   for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, event => { if (event.pointerId === slidePointer) finishScale(); }, true);
   slider.addEventListener('change', finishScale);
   slider.oninput = () => {
     if (sceneBusy) return;
-    if (!sliding) { history?.begin(); cageHandles?.beginTransform(); }
+    if (!sliding) { history?.begin(); cageHandles?.beginTransform(); softSpot?.beginTransform(); }
     const scale = Number(slider.value);
     if (selected.length) {
       tools.scaleSelection(scale / uniformScale);
@@ -1448,7 +1448,7 @@ async function main() {
     else spawnScale = scale;
     syncPalette();
     tools.sync();
-    if (!sliding) { cageHandles?.endTransform(); commitEdit(); }
+    if (!sliding) { cageHandles?.endTransform(); softSpot?.endTransform(); commitEdit(); }
   };
   // The modelling tools, from the cylinder handles to snapping (main-tools.ts).
   const { chooseDrawShape } = createMainTools({

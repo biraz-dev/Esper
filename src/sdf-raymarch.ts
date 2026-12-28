@@ -1234,16 +1234,21 @@ ${deformerFunctions}
   // How long a step a ray may take from p. All that a Field which flows moves stays within the tube its ball sweeps
   // (field.ts fieldSteps); outside it space is as it was, and the form's distance there knows nothing of what was
   // pulled into the tube: a ray goes no farther than to the tube, and within it by a tenth of the ball at a time.
-  float warpRoom(vec3 p) {
+  // (swept: p is in such a tube. Distances there are told far too short where space is squeezed, so an occlusion or
+  // shadow ray in one is stopped by the form itself, not by coming near it: a shallow valley drew a black slit.)
+  float warpRoom(vec3 p, out bool swept) {
     float room = stepCap;
+    swept = false;
     for (int d = 0; d < DEFORMERS; d++) if (deformerData[d].x > 0.5 && deformerData[d].w > 1.5) {
       vec3 u = (deformerInverse[d] * vec4(p, 1.0)).xyz, along = deformerTransform[d][3].xyz * deformerData[d].z * (deformerData[d].w - 1.0);
       float away = length(u - along * clamp(dot(u, along) / max(dot(along, along), 1e-20), 0.0, 1.0)) - deformerData[d].y;
       mat3 frame = mat3(deformerFrame[d]);
+      if (away < 0.0) swept = true;
       room = min(room, (max(away, 0.0) + 0.1 * deformerData[d].y) * min(length(frame[0]), min(length(frame[1]), length(frame[2]))));
     }
     return room;
   }
+  float warpRoom(vec3 p) { bool swept; return warpRoom(p, swept); }
 #endif
 
   // rust/src/sdf.rs Primitive::distance; a bent shape's at its rest point
@@ -2057,10 +2062,13 @@ ${run}
     for (int i = 0; i < 33; i++) {
       if (t > leave) discard;
       float d = field(origin + direction * t).x / lipschitz;
-      if (d < epsilon) { float share = t / aoRadius; gl_FragColor = vec4(share * share, 0.0, 0.0, 1.0); return; }
 #ifdef WARPED
-      d = min(d, warpRoom(origin + direction * t));
+      bool swept;
+      float room = warpRoom(origin + direction * t, swept);
+      if (swept && d > 0.0) d = max(d, epsilon);
+      d = min(d, max(room, epsilon));
 #endif
+      if (d < epsilon) { float share = t / aoRadius; gl_FragColor = vec4(share * share, 0.0, 0.0, 1.0); return; }
       t += max(d, least);
     }
     discard;
@@ -2281,6 +2289,11 @@ ${run}
         continue;
       }
       float d = field(origin + light * t).x / lipschitz;
+#ifdef WARPED
+      bool swept;
+      float room = warpRoom(origin + light * t, swept);
+      if (swept && d > 0.0) d = max(d, epsilon);
+#endif
       if (d < epsilon) { visible = 0.0; passed = t; t = leave + 1.0; continue; }
       // The nearest pass between this sample and the last, from their two
       // distances, where it lies ahead; but for what the surface's own plane
@@ -2305,7 +2318,7 @@ ${run}
       if (previous < 1e19) { beforeD = previous; beforeT = last; }
       last = t; previous = d;
 #ifdef WARPED
-      d = min(d, warpRoom(origin + light * t));
+      d = min(d, room);
 #endif
       t += max(d, footprint);
       if (++steps >= most) t = leave + 1.0;

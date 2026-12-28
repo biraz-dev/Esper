@@ -56,16 +56,16 @@ async function start(page, preview, query = '') {
   await closeWorkspaceSheets(page);
 }
 // Grabs the selection's X arrow in the front view (orthographic, or in
-// perspective) and holds it 40 px to the left of where it was grabbed;
+// perspective), `from` right of the centre, and holds it 40 px to the left of where it was grabbed;
 // returns the release, and (as its \`at\`) where the pointer is held.
-async function hold(page, perspective = false) {
+async function hold(page, perspective = false, from = 0) {
   await closeWorkspaceSheets(page);
   await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click');
   if (perspective) await clickControl(page, '#lens');
   await key(page, 'f'); await key(page, 'w');
   const rect = await canvas(page).boundingBox(), cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
   const px = () => page.locator('#channel-px').inputValue(), before = await px();
-  for (const dx of [30, 45, 60, 80, 100, 120, 140]) {
+  for (const dx of [30, 45, 60, 80, 100, 120, 140].map(right => right + from)) {
     await page.mouse.move(cx + dx, cy); await page.mouse.down(); await page.mouse.move(cx + dx - 40, cy, { steps: 4 });
     if (await px() !== before) {
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -229,10 +229,12 @@ const scenes = {
   // A soft spot pulled well past its reach: a Field that flows (field.ts fieldSteps), in many short steps.
   'a cube pulled far by a soft spot': async page => {
     await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await key(page, 'b');
-    const box = await canvas(page).boundingBox(), x = box.x + box.width / 2 + 10, y = box.y + box.height / 2 - 10;
-    await page.mouse.click(x, y); await idle(page);
-    const spot = await page.locator('.soft-spot button').boundingBox();
-    await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2); await page.mouse.down(); await page.mouse.move(x + 60, y - 40, { steps: 3 }); await page.mouse.move(x + 130, y - 90, { steps: 3 }); await page.mouse.up(); await idle(page);
+    await page.getByRole('button', { name: 'Left view', exact: true }).dispatchEvent('click'); await key(page, 'f');
+    // (Off the middle of the face, whose edges the reach then takes in unevenly.)
+    const box = await canvas(page).boundingBox(); await page.mouse.click(box.x + box.width / 2 + 20, box.y + box.height / 2 - 15); await idle(page);
+    await edit(page, 'channel-px', -60);
+    // (At part of its strength, and in a number of steps that is not whole.)
+    await row(page, 'Soft move 1').click(); await idle(page); await edit(page, 'field-strength', .9); await row(page, 'SDF Cube 1').click(); await idle(page);
     await expect(row(page, 'Soft move 1')).toHaveCount(1);
     await key(page, 'b');
   },
@@ -250,7 +252,8 @@ for (const [name, build] of Object.entries(scenes)) {
     test.setTimeout(1_800_000);
     await start(page, true);
     await build(page);
-    const release = await hold(page, name.endsWith('perspective'));
+    // (The cube, with the gizmo, stands to the right of its horn.)
+    const release = await hold(page, name.endsWith('perspective'), name.includes('soft spot') ? 215 : 0);
     expect(await previews(page), 'drawn by the preview while dragged').toBe('1');
     const during = await canvas(page).screenshot();
     await release();
