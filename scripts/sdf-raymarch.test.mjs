@@ -773,8 +773,9 @@ async function withoutLight(shader, ticked = 0, crisp = 0) {
   const asked = /\n    \/\/ \(Asked for once[^\n]*\n[^\n]*\n    vec2 there = value;\n    if \(pickPass > 0\.5\) there = field\(point\);\n    vec3 gradient = shadedGradient\(point, fineStep, h, there\);\n/;
   const places = [[asked, '\n'], ['vec4(normalize(gradient), thickness)', 'vec4(normalize(surfaceGradient(point, fineStep, h, value.x)), thickness)'],
     ['\n    vec3 shaded = shade(point, gradient, value.y);', '\n    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);\n    vec3 shaded = shade(point, gradient, value.y);']];
-  // (A soft selection's gradient lies behind a define of its own, which no plain program sets: soft-tint.test.mjs.)
-  return withoutDefine(places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, shader.replace(rules, '')), 'SOFT_TINT');
+  // (A soft selection's gradient lies behind a define of its own, which no plain program sets: soft-tint.test.mjs. And what
+  // bends a group lies behind WARPED, which these set neither: taken out since the Fields that flow, 27 December.)
+  return withoutDefine(withoutDefine(places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, shader.replace(rules, '')), 'SOFT_TINT'), 'WARPED');
 }
 
 // Crisp edges (a converted object's tick): its near texture holds two values a
@@ -785,7 +786,9 @@ async function withoutLight(shader, ticked = 0, crisp = 0) {
 // far texture, volumeDistances: those lines and a comment are all that changed;
 // and again when that hand-over learnt of a near texture widened past its band:
 // those lines alone; since 25 December, when it came to hold the rule that
-// lights a Cage's curves, that rule is taken out first: withoutLight).
+// lights a Cage's curves, that rule is taken out first: withoutLight; and since
+// 27 December without what bends a group, the digest taken from the source
+// before the Fields that flow).
 test('a group with no Crisp edges is drawn by the shader it always had; one with them joins two values in that mesh\'s lookup alone, with no further read', async () => {
   const { createHash } = await import('node:crypto');
   const { specializedProgram, programKey, crispSlots } = await load('sdf-raymarch');
@@ -804,7 +807,7 @@ test('a group with no Crisp edges is drawn by the shader it always had; one with
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
   const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, drawn = before.fragmentShader, text = await withoutLight(drawn);
-  assert.equal(text.length, 101890); assert.equal(sha(text), '60209afe227189152ce80e9cf779482c3e3bf26f655ab8cda17c72fb64c76f8d');
+  assert.equal(text.length, 92740); assert.equal(sha(text), 'ef0747d987c86117208f48823954436828b7b69b19308ec0dd22e39dc5cbc06c');
   assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S '); assert.equal(sha(specializedProgram(plain).code), 'e69144cbfc9aa7e38df715ad687327fbd0e2c68158cfe992b928cf930a2499f3');
   assert.equal(crispSlots(plain.volumes), 0); assert.equal(text.includes('vec2 faces'), false);
   // With the tick on the second mesh: another material, whose shader differs in that slot's lookup alone.
@@ -852,7 +855,7 @@ test('a group with no Smooth shading is drawn by the shader it always had; one w
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([plain], 1e-3);
   const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, drawn = before.fragmentShader, text = await withoutLight(drawn);
-  assert.equal(text.length, 101890); assert.equal(sha(text), '60209afe227189152ce80e9cf779482c3e3bf26f655ab8cda17c72fb64c76f8d');
+  assert.equal(text.length, 92740); assert.equal(sha(text), 'ef0747d987c86117208f48823954436828b7b69b19308ec0dd22e39dc5cbc06c');
   assert.equal(smoothSlots(plain), 0); assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S ');
   assert.deepEqual([...plain.sizes.subarray(0, 8)], [0, 0, 0, 0, 1, 0, 0, 0]);
   // With the tick on the second mesh: its second size says so, and the group is drawn by another material.
@@ -1018,7 +1021,7 @@ test('a Field and a lattice: a stack for each set of deformers, in order; more t
   assert.deepEqual(stackOf(b), [lattice.uuid]);
   const drawnGroup = drawn(source);
   assert.equal(drawnGroup.deformers.count, 2, 'the lattice once, for both stacks');
-  assert.deepEqual(Array.from(drawnGroup.deformers.data.slice(4, 8)), [1, 2, 1, 0], 'the Field: its radius and strength');
+  assert.deepEqual(Array.from(drawnGroup.deformers.data.slice(4, 8)), [1, 2, 1, 1], 'the Field: its radius, its strength and its one step');
   // A third stack (another Field on a third shape) is more than the shader takes.
   const c = sdf('sphere', { position: [-.7, 0, 0], parent: group }), second = deformer('field', c);
   const [crowded] = sources([...objects, c, second], [a]);

@@ -297,7 +297,7 @@ test('the Scale slider (Point scale) scales a Cage\'s chosen points about their 
       .multiply(new THREE.Matrix4().makeTranslation(-origin.x, -origin.y, -origin.z));
     for (const target of editor.targets) applyWeightedTransform(captureTransform(target), delta);
   } };
-  const scope = { slider, window: { addEventListener() {} }, history, commitEdit: () => history.commit(), cageHandles: editor, sceneBusy: false, sliding: false,
+  const scope = { slider, window: { addEventListener() {} }, history, commitEdit: () => history.commit(), cageHandles: editor, softSpot: null, sceneBusy: false, sliding: false,
     selected: [cage()], tools, applyComponents: () => editor.applyTransforms(), uniformScale: 1, spawnScale: 1, syncPalette() {} };
   new Function(...Object.keys(scope), passage('main.ts', '  slider.disabled = false;', '  // The modelling tools, from the cylinder handles'))(...Object.values(scope));
   for (const listener of listeners.pointerdown) listener({ pointerId: 3 });
