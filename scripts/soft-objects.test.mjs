@@ -7,13 +7,14 @@ import { load } from './load-typescript.mjs';
 // (src/soft-objects.ts), and the Field that holds it, under every later change (src/whole-fields.ts). The page's part
 // is walked in scripts/browser/soft-objects.spec.mjs.
 globalThis.document ??= { createElement: () => ({ style: {}, dataset: {}, append() {}, setAttribute() {} }), querySelector: () => null };
-const { createWholeFields, isWholeField, shareWithCopies, wholeShown } = await load('whole-fields');
+const { createWholeFields, isWholeField, wholeShown } = await load('whole-fields');
 const { createSoftObjects } = await load('soft-objects');
 const { normalizeField } = await load('field');
 const { softWeight, SOFT_CURVES } = await load('cage-soft');
 const { applyTransform, captureTransform } = await load('group-transform');
 const { withDescendants, parentOf } = await load('hierarchy');
 const { scopedModifiers, bendsOf, changedBends } = await load('sdf-deformation');
+const { page: slicePage, sphere } = await import('./slice-kit.mjs');
 const { relinkCopies } = await load('object-copies');
 const { captureSceneObjects } = await load('scene-state');
 const { encodeProject, decodeProject } = await load('project');
@@ -148,10 +149,16 @@ test('one shape put beneath another, or both in a group: each goes once, by its 
   for (const i of [1, 2]) near(at(balls[i]), [i * 10, y(i), 0], .01); near(at(group), [15, 18, 0]); assert.ok(!field.userData.field.whole.some(member => member.id === group.uuid));
 });
 
-test('a Slice: the other side goes on with its Field', () => {
-  const page = scene(), balls = row(page); page.select(balls[0]); page.drag(move(0, 20, 0)); const [field] = page.wholes();
-  const other = balls[1].clone(false); other.userData = { ...structuredClone(balls[1].userData), sourceId: balls[1].uuid }; page.objects.push(other); shareWithCopies([other], page.objects); page.fields.adopt(); assert.equal(page.fields.update(), false);
-  near(at(other), at(balls[1])); field.userData.hidden = true; page.fields.update(); near(at(other), [10, 0, 0]); near(at(balls[1]), [10, 0, 0]);
+test('a Slice through the page of a carried ball: both sides and their cutters go with the Field', () => {
+  const chosen = sphere(-2.5, 'Chosen', .5), ball = sphere(0, 'Ball'), objects = [chosen, ball], fields = createWholeFields(objects), tools = slicePage(objects);
+  const field = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()); field.name = 'Soft move 1';
+  field.userData = { kind: 'field', parentId: null, fieldTargets: null, field: normalizeField({ radius: 9, translation: [0, 1, 0], soft: { core: [0, 0, 0, 0, 0, 0, 1], curve: 'linear' }, whole: [{ id: chosen.uuid, share: 1 }, { id: ball.uuid, share: .5 }] }) };
+  chosen.position.y = 1; ball.position.y = .5; for (const mesh of [chosen, ball]) mesh.updateMatrixWorld(true);
+  objects.push(field); fields.adopt();
+  tools.selection.select([ball]); tools.cut(tools.pixel(0, 2.5), tools.pixel(0, -2.5));
+  assert.equal(field.userData.field.whole.length, 3); fields.adopt();
+  const cut = objects.filter(object => ![chosen, field].includes(object) && object.userData.kind !== 'null'), stood = cut.map(at); assert.equal(cut.length, 4, 'two balls and two cutters');
+  field.userData.hidden = true; fields.update(); cut.forEach((mesh, i) => near(at(mesh), [stood[i][0], stood[i][1] - .5, stood[i][2]], 1e-9, mesh.name)); near(at(chosen), [-2.5, 0, 0]);
 });
 
 test('a parent scaled with its shapes, a group and their Field: nothing answers; what moves as Undo is kept is told at the next frame', () => {

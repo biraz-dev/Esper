@@ -196,21 +196,21 @@ export function createWholeFields(objects: THREE.Mesh[], isApart: (object: THREE
   function keep() { untold = move() || untold; }
   /** Lets go of a Field about to be removed: its shapes stay where it has put them (Collapse). */
   function release(field: THREE.Mesh) { known = known.filter(each => each.id !== field.uuid); }
-  return { adopt, update, keep, release, isApart };
+  /** After a Slice: the other side of each piece goes on with the Fields that move the piece (`copies` name their
+   * originals). It stands where those have put it already. */
+  function sliced(copies: readonly THREE.Mesh[]) {
+    const made = new Map(copies.map(copy => [copy.userData.sourceId as string, copy.uuid])), fresh = new Set(copies);
+    for (const field of objects) if (isWholeField(field) && !fresh.has(field)) {
+      const data = field.userData.field as FieldData, more = data.whole!.flatMap(member => made.has(member.id) ? [{ ...member, id: made.get(member.id)! }] : []);
+      if (more.length) field.userData.field = { ...data, whole: [...data.whole!, ...more] };
+    }
+    adopt();
+  }
+  return { adopt, update, keep, release, sliced, isApart };
 }
 
 /** What a chosen whole Field tints: each shape it moves, and all it holds, by how much of the move it takes. */
 export function wholeShown(field: THREE.Mesh, objects: THREE.Mesh[]): Map<THREE.Object3D, number> {
   const data = field.userData.field as FieldData;
   return new Map([...movedBy(data, parentOf(field, objects), objects)].map(([object, member]) => [object, member.share * data.strength]));
-}
-
-/** After a Slice: the other side of each piece goes on with the Fields that move the piece (`copies` by their originals' ids). They stand
- * where the Fields have put it: `adopt()` is to follow. */
-export function shareWithCopies(copies: readonly THREE.Mesh[], objects: THREE.Mesh[]) {
-  const made = new Map(copies.map(copy => [copy.userData.sourceId as string, copy.uuid])), fresh = new Set(copies);
-  for (const field of objects) if (isWholeField(field) && !fresh.has(field)) {
-    const data = field.userData.field as FieldData, more = data.whole!.flatMap(member => made.has(member.id) ? [{ ...member, id: made.get(member.id)! }] : []);
-    if (more.length) field.userData.field = { ...data, whole: [...data.whole!, ...more] };
-  }
 }

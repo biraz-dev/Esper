@@ -31,6 +31,7 @@ const { setupSDFGuide, updateSDFGuide, colorSDFGuide, disposeSDFGuide, setSDFGui
 const { setupLocator, createLocatorGeometry, isLocator } = await load('locator');
 const { setupModifier, disposeModifierDisplay, isModifier } = await load('modifier-objects');
 const { createModifiers } = await load('modifiers');
+const { createWholeFields } = await load('whole-fields');
 const { configureAffineBounds } = await load('affine-bounds');
 const { applyObjectVisibility, isObjectHidden, cagesComing, cagesAwaited, formsAwaited } = await load('object-visibility');
 const { holdCageGrids } = await load('cage-volumes');
@@ -112,7 +113,7 @@ function studio({ instances = false } = {}) {
   const slices = () => [-1, 1].map(side => { const piece = triangle(); piece.translate(side, 0, 0); piece.computeBoundingBox(); return piece; });
   const register = mesh => { configureAffineBounds(mesh); setupLocator(mesh, renderer.domElement); setupModifier(mesh, renderer.domElement); setupSDFGuide(mesh, renderer.domElement); objects.push(mesh); scene.add(mesh); };
   const scope = {
-    THREE, objects, scene, renderer, display, materials, ceramics, shadingButtons, letGo,
+    THREE, wholeFields: createWholeFields(objects), objects, scene, renderer, display, materials, ceramics, shadingButtons, letGo,
     DEFAULT_CERAMIC, parseCeramic, setWireDisplay, loadWire, wireDisplay, captureSceneObjects, restoreSceneObject, isSDF, isLocator, isModifier, isInstance,
     resolveInstanceSources, configureAffineBounds, setupLocator, setupModifier, setupSDFGuide, disposeSDFGuide, disposeModifierDisplay, colorSDFGuide, parentOf, dropFromList, reaimAtRemoved,
     sdf: { invalidate() {} }, modifiers: { update: () => meshModifiers.update() }, geometryResources, projectSession: null,

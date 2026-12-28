@@ -19,7 +19,7 @@ import { createLatticeHandles } from './lattice-handles';
 import { createCageHandles } from './cage-handles';
 import { createSoftObjects } from './soft-objects';
 import { createSoftSpot, createSoftSpotView } from './soft-spot';
-import { isCarried, isWholeField, shareWithCopies, wholeShown, type createWholeFields } from './whole-fields';
+import { isCarried, isWholeField, wholeShown, type createWholeFields } from './whole-fields';
 import { createCageToolsView } from './cage-tools-view';
 import { createCageSoftView } from './cage-soft-view';
 import type { SoftCurve } from './cage-soft';
@@ -626,7 +626,7 @@ export function createMainTools(deps: ToolsDeps) {
           if (object.userData.fieldTargets?.includes(parent.uuid)) object.userData.fieldTargets = [...object.userData.fieldTargets, piece.uuid];
         }
         // (And so do the Fields that move it whole: the copies stand where those have put it already.)
-        shareWithCopies(copies, objects); wholeFields.adopt();
+        wholeFields.sliced(copies);
         const named = (base: string) => { let candidate = base; for (let n = 2; objects.some(object => object !== piece && object !== twin && object.name === candidate); n++) candidate = `${base} ${n}`; return candidate; };
         piece.name = named(`${parent.name} · ${cut.shape === 'line' ? 'other side' : 'inside'}`); twin.name = named(`${mesh.name} · keeps`);
         selection.select(piece); updateObjectCount();
