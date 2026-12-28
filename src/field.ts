@@ -62,8 +62,9 @@ export function fieldWeight(distance: number, radius: number) {
   return 1 - t * t * t * (10 + t * (-15 + 6 * t));
 }
 
-/** At most this many steps to a Field that flows; past it each is longer. */
-export const FIELD_STEPS = 16;
+/** At most this many steps to a Field that flows (a pull of eight times its radius); past it each is longer, and one
+ * of seventeen times folds as a plain Field's does. */
+export const FIELD_STEPS = 32;
 // The longest a step is: a move by a quarter of the radius, a turn by 12 degrees (each draws a point at half
 // weight in by half a hundredth of its distance: a turn of 170 degrees by 7%, where a plain Field's draws it in by nine
 // tenths), a scale by a quarter.

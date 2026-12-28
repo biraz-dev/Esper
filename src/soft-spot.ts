@@ -4,7 +4,7 @@ import { SOFT_FIELD_NAMES, softFieldJoined, softFieldMade, type SoftChange, type
 import { SOFT_REACH_SHARE, softReach, softReachDragged } from './cage-soft';
 import { setAttribute, setProperty, setValue } from './dom-sync';
 import type { FieldData } from './field';
-import { SOFT_CURVE_INDEX, softStretches, type SoftTint } from './soft-tint';
+import { SOFT_CURVE_INDEX, softStretches, softTint, type SoftTint } from './soft-tint';
 
 // Soft selection on a shape with no parts of its own to choose (docs/soft-selection.md, stage 2): with Soft on, a
 // press on the selected shape's surface chooses a spot there. The gizmo stands at the spot (it is a point's target,
@@ -310,8 +310,11 @@ export function createSoftSpot(options: SoftSpotOptions) {
       setProperty(button, 'hidden', !at || p.z < -1 || p.z > 1);
       setProperty(button.style, 'left', `${x}px`); setProperty(button.style, 'top', `${y}px`);
       setProperty(button.dataset, 'dragging', String(!!drag?.started));
-      setProperty(ring.style, 'display', reaching ? '' : 'none');
-      if (reaching) { setAttribute(ring, 'cx', String(x)); setAttribute(ring, 'cy', String(y)); setAttribute(ring, 'r', String(Math.max(1, reach / reaching.perPixel))); }
+      // The reach as a ring: while it is being set, and where the display lays no gradient on the clay (a mesh, or a
+      // form drawn as one).
+      const ringed = !!reaching || !!at && (softTint.shown === 'off' || softTint.shown === 'unavailable');
+      setProperty(ring.style, 'display', ringed ? '' : 'none');
+      if (ringed) { setAttribute(ring, 'cx', String(x)); setAttribute(ring, 'cy', String(y)); setAttribute(ring, 'r', String(Math.max(1, reach / (reaching?.perPixel ?? pixelAt(camera, at!, rect.height))))); }
     },
   };
 }

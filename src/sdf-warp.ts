@@ -245,6 +245,16 @@ export const deformerFunctions = /* glsl */ `
     float r = clamp(determinant((a - q * mat3(1.0)) / p) / 2.0, -1.0, 1.0);
     return sqrt(max(q + 2.0 * p * cos(acos(r) / 3.0 + 2.0943951023931953), 0.0));
   }
+  // The largest: how much m stretches a direction at most.
+  float mostStretch(mat3 m) {
+    mat3 a = transpose(m) * m;
+    float q = (a[0][0] + a[1][1] + a[2][2]) / 3.0;
+    vec3 off = vec3(a[0][1], a[0][2], a[1][2]), on = vec3(a[0][0], a[1][1], a[2][2]) - q;
+    float p = sqrt((dot(on, on) + 2.0 * dot(off, off)) / 6.0);
+    if (p < 1e-9 * max(q, 1e-30)) return sqrt(max(q, 1e-30));
+    float r = clamp(determinant((a - q * mat3(1.0)) / p) / 2.0, -1.0, 1.0);
+    return sqrt(q + 2.0 * p * cos(acos(r) / 3.0));
+  }
 `;
 
 const passVertex = /* glsl */ `

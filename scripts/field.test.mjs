@@ -108,7 +108,7 @@ test('a pull far past where a plain Field tears keeps every line of points in or
   const inOrder = moved => { for (let i = 1; i < 2001; i++) if (!(moved[i * 3 + 1] > moved[i * 3 - 2])) return false; return true; };
   // (8/15 of the radius is where the falloff's steepest slope, 15/8, turns the line back.)
   assert(inOrder(taken(points, normalizeField({ radius: 10, translation: [0, 5.3, 0] }))) && !inOrder(taken(points, normalizeField({ radius: 10, translation: [0, 5.4, 0] }))), 'where a plain one tears');
-  for (const far of [5.4, 9, 20, 38, 60]) {
+  for (const far of [5.4, 9, 20, 38, 80, 160]) {
     const moved = taken(points, flowing({ translation: [0, far, 0] }));
     assert(inOrder(moved), `${far} mm folds`);
     close(moved[1000 * 3 + 1], far, 1e-4 * far);

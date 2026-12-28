@@ -1171,15 +1171,15 @@ ${deformerFunctions}
     return vec4(p + guess.xyz, max(guess.w, 0.05));
   }
   // Stack s's rest point for p, near enough for Newton's steps to land it: each step of each Field undone in turn, from
-  // the last, by putting its own displacement back (which shrinks the miss by half or more each time, a step being
+  // the last, by putting its own displacement back (which takes a few of Newton's steps, each being
   // short). For a stack with a Field that flows and no lattice: ahead of a long pull space is squeezed so hard that
   // what lies between the warp's texels is no guess at all. Any other stack keeps the warp's guess, q.
-  vec3 warpBack(int s, vec3 p, vec3 q) {
+  vec3 warpBack(int s, vec3 p, vec3 q, out bool flows) {
     vec4 order = stacks[s];
-    bool flows = false;
+    flows = false;
     for (int k = 0; k < 4; k++) if (order[k] > -0.5) {
       vec4 data = deformerData[int(order[k] + 0.5)];
-      if (data.x < 0.5) return q;
+      if (data.x < 0.5) { flows = false; return q; }
       if (data.w > 1.5) flows = true;
     }
     if (!flows) return q;
@@ -1190,9 +1190,14 @@ ${deformerFunctions}
       for (int part = int(data.w + 0.5) - 1; part >= 0; part--) {
         mat4 change = float(part) > data.w - 1.5 ? deformerLast[d] : deformerTransform[d];
         vec3 gone = deformerTransform[d][3].xyz * (data.z * float(part)), to = u - gone, y = to;
-        for (int i = 0; i < 5; i++) {
-          float t = min(length(y) / data.y, 1.0);
-          y = to - (1.0 - t * t * t * (10.0 + t * (-15.0 + 6.0 * t))) * data.z * ((change * vec4(y, 1.0)).xyz - y);
+        // (A step maps its ball onto itself: outside, nothing moved. Within, Newton's method on the one step.)
+        if (dot(to, to) < data.y * data.y) for (int i = 0; i < 5; i++) {
+          float away = length(y), t = min(away / data.y, 1.0);
+          float w = (1.0 - t * t * t * (10.0 + t * (-15.0 + 6.0 * t))) * data.z;
+          vec3 moves = (change * vec4(y, 1.0)).xyz - y, off = y + w * moves - to;
+          if (dot(off, off) < 1e-12 * data.y * data.y) break;
+          vec3 fall = away > 1e-9 * data.y ? y * (-30.0 * t * t * (1.0 - t) * (1.0 - t) * data.z / (data.y * away)) : vec3(0.0);
+          y -= inverse(mat3(1.0) + w * (mat3(change) - mat3(1.0)) + outerProduct(moves, fall)) * off;
         }
         u = gone + y;
       }
@@ -1201,7 +1206,8 @@ ${deformerFunctions}
     return p;
   }
   vec4 warpPoint(int s, vec3 p, vec3 q) {
-    q = warpBack(s, p, q);
+    bool flows;
+    q = warpBack(s, p, q, flows);
     // One forward map per pass (one copy of it in the shader): each pass
     // tries x, keeps it if it lands nearer (or was a halved step), and
     // picks the next point to try.
@@ -1220,6 +1226,9 @@ ${deformerFunctions}
         if (dot(step, step) < warpTolerance) { q = x; break; }
       } else { step *= 0.5; x = q - step; halved = true; }
     }
+    // (Along a long pull the least stretch is a few hundredths of the most: read off the inverse, whose greatest it is,
+    // as leastStretch squares it, and a float has not the digits.)
+    if (flows && abs(determinant(jacobian)) > 1e-12) return vec4(q, max(1.0 / mostStretch(inverse(jacobian)), 0.005));
     return vec4(q, max(leastStretch(jacobian), 0.05));
   }
   // How long a step a ray may take from p. All that a Field which flows moves stays within the tube its ball sweeps
