@@ -333,6 +333,8 @@ export function createTools(
     get orientation() { return orientation(); },
     get orientationSpace() { return space; },
     get interacting() { return handleGesture || controls.dragging; },
+    /** Whether the drag under way moves copies it has just made (Shift). */
+    get duplicating() { return duplicate !== null; },
     /** Whether a press here would take one of the gizmo's handles: asked before the gizmo's own listener hears
      * the press (a touch has no hover, and a release forgets the handle until the pointer next moves). */
     handleUnder(event: PointerEvent): boolean {

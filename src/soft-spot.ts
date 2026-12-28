@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { boxHoldsPage } from './box-presses';
 import { SOFT_FIELD_NAMES, softFieldJoined, softFieldMade, type SoftChange, type SoftFieldMade, type SoftKind } from './cage-fields';
-import { SOFT_REACH_SHARE, softReach, softReachDragged } from './cage-soft';
+import { SOFT_CURVES, SOFT_CURVE_NAMES, SOFT_REACH_SHARE, softReach, softReachDragged, type SoftCurve } from './cage-soft';
 import { setAttribute, setProperty, setValue } from './dom-sync';
 import type { FieldData } from './field';
+import type { createSoftObjects } from './soft-objects';
 import { SOFT_CURVE_INDEX, softStretches, softTint, type SoftTint } from './soft-tint';
 
 // Soft selection on a shape with no parts of its own to choose (docs/soft-selection.md, stage 2): with Soft on, a
@@ -12,6 +13,9 @@ import { SOFT_CURVE_INDEX, softStretches, softTint, type SoftTint } from './soft
 // centred where the spot was and its radius the reach: the same Field Create adds by hand, bending the shape and all
 // it holds. It is in the scene from the drag's first step, so the form follows the hand; Escape takes it out again.
 // The next nudge of the same kind joins it, by the sums a Cage's soft Fields use (cage-fields.ts).
+//
+// Or whole shapes (Object, soft-objects.ts): the row's other way, and the only one with several shapes chosen. The
+// switch, the reach (one for each way), the marks and the gradient are here; what is moved, and the Field, are there.
 
 export type SoftSpotOptions = {
   canvas: HTMLCanvasElement; getCamera: () => THREE.Camera;
@@ -30,6 +34,8 @@ export type SoftSpotOptions = {
   onOn?: () => void;
   /** Whether a press of B is not a command's of the owner's own (hotkeys.ts). */
   isKeyFree?: (event: KeyboardEvent) => boolean;
+  /** Whole shapes (soft-objects.ts), and how long what is chosen is at its longest. */
+  shapes?: ReturnType<typeof createSoftObjects>; spanOf?: (chosen: THREE.Mesh[]) => number;
   onStart: () => void; onChange: () => void; onEnd: () => void;
   setNavigation: (enabled: boolean) => void;
   canEdit: () => boolean; isVisible: () => boolean;
@@ -49,7 +55,12 @@ export type SoftSpotOptions = {
     last: (field: THREE.Mesh, owner: THREE.Mesh) => boolean;
   };
 };
-export type SoftSpotState = { on: boolean; reach: number; chosen: boolean };
+/** The two ways: a spot on one shape's surface, whose clay bends (Volume); or whole shapes, each going its share (Object). */
+export type SoftWay = 'volume' | 'object';
+type SoftSpotPatch = { on?: boolean; reach?: number; way?: SoftWay; curve?: SoftCurve; field?: boolean };
+export type SoftSpotState = { on: boolean; reach: number; chosen: boolean; way: SoftWay;
+  /** Whether a spot can be pressed at all: not with several shapes chosen, nor on a cutter. */
+  spots: boolean; curve: SoftCurve; field: boolean; carried: number };
 /** A spot as Undo keeps it. */
 export type SoftSpotKept = { id: string; at: number[]; way: number[] };
 
@@ -72,7 +83,7 @@ export function pixelAt(camera: THREE.Camera, at: THREE.Vector3, height: number)
 const said = (reach: number) => reach >= 100 ? reach.toFixed(0) : reach >= 10 ? reach.toFixed(1) : reach.toFixed(2);
 
 export function createSoftSpot(options: SoftSpotOptions) {
-  const { canvas, getCamera, getSelected, sizeOf, holds, onStart, onChange, onEnd, setNavigation, canEdit, isVisible, onSelectionChange, redraw, say, show, fields, place, onTake, onOn, isKeyFree } = options;
+  const { canvas, getCamera, getSelected, sizeOf, holds, onStart, onChange, onEnd, setNavigation, canEdit, isVisible, onSelectionChange, redraw, say, show, fields, place, onTake, onOn, isKeyFree, shapes, spanOf } = options;
   const overlay = document.createElement('div');
   overlay.className = 'soft-spot'; overlay.hidden = true;
   const wires = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
@@ -86,6 +97,14 @@ export function createSoftSpot(options: SoftSpotOptions) {
   canvas.parentElement!.append(overlay);
 
   let on = false, reach = 0;
+  // The way asked for, and the one there is: whole shapes where no spot could be pressed. Each has a reach of its own.
+  let asked: SoftWay = 'volume', wide = 0, curve: SoftCurve = 'smooth', leaves = true;
+  const wayNow = (): SoftWay | null => { const spots = !!getSelected(); return (asked === 'object' || !spots) && shapes?.roots().length ? 'object' : spots ? 'volume' : null; };
+  /** What B and the row are about: the shape a spot can be pressed on, or the first of those that move whole. */
+  const subject = () => wayNow() === 'object' ? shapes!.roots()[0] : getSelected();
+  const reachNow = () => wayNow() === 'object' ? wide : reach;
+  const setReach = (value: number) => { if (wayNow() === 'object') wide = value; else reach = value; };
+  const tellShapes = () => shapes?.set({ on: on && wayNow() === 'object', reach: wide, curve, field: leaves });
   // The spot: the shape it is on, the shape's pose as it was chosen (moved by anything else, the spot is let go), all
   // that a Field there bends, and the target the gizmo moves, which stands where the spot now shows.
   type Spot = { owner: THREE.Mesh; pose: THREE.Matrix4; holds: THREE.Mesh[]; target: THREE.Mesh };
@@ -103,7 +122,13 @@ export function createSoftSpot(options: SoftSpotOptions) {
     target.userData.componentOrientation = way.toArray();
     target.updateMatrix(); target.updateMatrixWorld(true);
   }
-  function tell() { show?.(getSelected() ? { on, reach, chosen: !!spot && spot.owner === getSelected() } : null); }
+  function tell() {
+    // (Several shapes chosen while Soft is on: Object, with no reach yet.)
+    if (on && !gesture && !shapes?.active) startReach();
+    tellShapes();
+    const way = wayNow();
+    show?.(way ? { on, reach: reachNow(), chosen: !!spot && spot.owner === getSelected(), way, spots: !!getSelected(), curve, field: leaves, carried: way === 'object' ? shapes!.marks().filter(mark => mark.share < 1).length : 0 } : null);
+  }
   function choose(owner: THREE.Mesh | null, at?: THREE.Vector3, way?: THREE.Quaternion, notify = true) {
     const had = !!spot;
     kept = null;
@@ -119,16 +144,27 @@ export function createSoftSpot(options: SoftSpotOptions) {
     tell();
   }
   const startingReach = (object: THREE.Mesh | null) => { const size = object ? sizeOf(object) : 0; return size > 0 ? softReach(size * SOFT_REACH_SHARE) : 1; };
-  function set(patch: { on?: boolean; reach?: number }) {
-    const object = getSelected();
-    if (!object || gesture) return;
-    if (patch.reach !== undefined) reach = softReach(patch.reach, reach);
+  // (Whole shapes: twice what is chosen is long, which takes in its nearest neighbours in most arrangements.)
+  const startReach = () => {
+    if (reachNow() > 0) return;
+    if (wayNow() === 'object') { const size = spanOf?.(shapes!.roots()) ?? 0; wide = size > 0 ? softReach(2 * size) : 1; } else reach = startingReach(getSelected());
+  };
+  function set(patch: SoftSpotPatch) {
+    const object = subject();
+    if (!object || gesture || shapes?.active) return;
+    if (patch.way !== undefined && patch.way !== asked) { asked = patch.way; if (asked === 'object') choose(null); if (on) startReach(); }
+    if (patch.curve !== undefined) curve = patch.curve;
+    if (patch.field !== undefined) leaves = patch.field;
+    if (patch.reach !== undefined) setReach(softReach(patch.reach, reachNow()));
     if (patch.on !== undefined && patch.on !== on) {
       on = patch.on;
-      if (on && !(reach > 0)) reach = startingReach(object);
-      if (on) onOn?.(); else choose(null);
+      if (on) startReach();
+      if (!on) choose(null); else if (wayNow() === 'volume') onOn?.();
     }
+    tellShapes();
+    const whole = wayNow() === 'object', along = whole && on ? shapes!.marks().filter(mark => mark.share < 1).length : 0;
     say(!on ? 'Soft selection off · The gizmo moves the whole object'
+      : whole ? `Soft selection · Reach ${said(wide)} mm · ${along ? `${along} more shape${along === 1 ? '' : 's'} will go along, each by its share` : 'Nothing else stands within it'} · Move, turn or scale with the gizmo · B held and dragged sets the reach`
       : spot ? `Soft selection · Reach ${said(reach)} mm · Move, turn or scale the spot: a Field holds it · B held and dragged sets the reach`
       : `Soft selection · Reach ${said(reach)} mm · Press a spot on ${object.name || 'the object'}'s surface to take hold of it · B switches it off`);
     tell(); redraw();
@@ -138,7 +174,7 @@ export function createSoftSpot(options: SoftSpotOptions) {
    * under it (not a guide in front, as the ring of a Field left before). */
   function pick(surface: () => { object: THREE.Object3D; point: THREE.Vector3; way: THREE.Quaternion | null } | null): boolean {
     const object = getSelected();
-    if (!on || !object || gesture || !canEdit()) return false;
+    if (!on || !object || gesture || wayNow() !== 'volume' || !canEdit()) return false;
     const hit = surface();
     if (!hit || !holds(object).includes(hit.object as THREE.Mesh)) return false;
     // (Its own Y stands out from the surface: with Axes at Object, the gizmo's green arrow pulls straight out.)
@@ -258,12 +294,12 @@ export function createSoftSpot(options: SoftSpotOptions) {
   const typing = (event: Event) => !!(event.target as HTMLElement).closest?.('input, select, textarea, dialog, [contenteditable="true"]');
   function endReach() { if (!reaching) return; reaching = null; setNavigation(true); tell(); redraw(); }
   window.addEventListener('pointerdown', event => {
-    const object = getSelected(), target = event.target as Node | null;
+    const object = subject(), target = event.target as Node | null;
     if (!softKey || reaching || !object || event.button !== 0 || !event.isPrimary || gesture || drag || !canEdit() || !isVisible() || !(target === canvas || target && overlay.contains(target))) return;
     event.preventDefault(); event.stopImmediatePropagation();
     softKey.dragged = true;
     if (!on) set({ on: true });
-    reaching = { id: event.pointerId, x: event.clientX, reach, perPixel: pixelAt(getCamera(), spot?.target.position ?? new THREE.Vector3().setFromMatrixPosition(object.matrixWorld), canvas.getBoundingClientRect().height) };
+    reaching = { id: event.pointerId, x: event.clientX, reach: reachNow(), perPixel: pixelAt(getCamera(), heart() ?? new THREE.Vector3().setFromMatrixPosition(object.matrixWorld), canvas.getBoundingClientRect().height) };
     setNavigation(false); redraw();
   }, true);
   window.addEventListener('pointermove', event => {
@@ -271,15 +307,15 @@ export function createSoftSpot(options: SoftSpotOptions) {
     // (Its button let go where the page did not hear of it: the reach is set, and follows the pointer no further.)
     if (event.buttons === 0) { endReach(); return; }
     event.preventDefault(); event.stopImmediatePropagation();
-    reach = softReachDragged(reaching.reach, event.clientX - reaching.x, reaching.perPixel);
-    say(`Soft selection · Reach ${said(reach)} mm`);
+    setReach(softReachDragged(reaching.reach, event.clientX - reaching.x, reaching.perPixel));
+    say(`Soft selection · Reach ${said(reachNow())} mm`);
     tell(); redraw();
   }, true);
   for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, event => { if (reaching && event.pointerId === reaching.id) { event.stopImmediatePropagation(); endReach(); } }, true);
   window.addEventListener('blur', () => { finish(true); softKey = null; endReach(); });
   window.addEventListener('keydown', event => {
     if (drag) { event.preventDefault(); event.stopImmediatePropagation(); if (event.key === 'Escape') finish(true); return; }
-    if (typing(event) || boxHoldsPage() || !getSelected() || !isVisible() || !canEdit()) return;
+    if (typing(event) || boxHoldsPage() || !subject() || !isVisible() || !canEdit()) return;
     if ((event.key === 'b' || event.key === 'B') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && (isKeyFree?.(event) ?? true)) {
       // (While such a shape is selected B is soft selection's, ahead of the Mood Board's, as on a Cage.)
       event.preventDefault(); event.stopImmediatePropagation();
@@ -292,8 +328,31 @@ export function createSoftSpot(options: SoftSpotOptions) {
     if (!softKey || !(event.key === 'b' || event.key === 'B')) return;
     const tapped = !softKey.dragged;
     softKey = null; endReach();
-    if (tapped && !boxHoldsPage() && getSelected() && canEdit() && isVisible()) set({ on: !on });
+    if (tapped && !boxHoldsPage() && subject() && canEdit() && isVisible()) set({ on: !on });
   }, true);
+
+  // ---- Whole shapes: a mark at the pivot of each that goes along, by its share, and where the reach's ring stands ----
+  const marks: SVGCircleElement[] = [];
+  function heart(): THREE.Vector3 | null {
+    if (spot) return spot.target.position;
+    const chosen = wayNow() === 'object' ? shapes!.marks().filter(mark => mark.share === 1) : [];
+    return chosen.length ? chosen.reduce((sum, mark) => sum.add(mark.at), new THREE.Vector3()).divideScalar(chosen.length) : null;
+  }
+  /** Draws the marks; whether there are any. */
+  function showMarks(shown: boolean): boolean {
+    const now = shown && on && wayNow() === 'object' ? shapes!.marks() : [], camera = getCamera();
+    camera.updateMatrixWorld();
+    const rect = canvas.getBoundingClientRect(), bounds = canvas.parentElement!.getBoundingClientRect();
+    while (marks.length < now.length) { const mark = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); mark.setAttribute('class', 'soft-mark'); mark.setAttribute('r', '5'); wires.append(mark); marks.push(mark); }
+    marks.forEach((mark, i) => {
+      const at = now[i]?.at.clone().project(camera), seen = !!at && at.z >= -1 && at.z <= 1;
+      setProperty(mark.style, 'display', seen ? '' : 'none');
+      if (!seen) return;
+      setAttribute(mark, 'cx', String(rect.left - bounds.left + (at.x + 1) / 2 * rect.width)); setAttribute(mark, 'cy', String(rect.top - bounds.top + (1 - at.y) / 2 * rect.height));
+      setAttribute(mark, 'data-share', now[i].share.toFixed(3)); mark.style.setProperty('--selection-weight', now[i].share.toFixed(3));
+    });
+    return now.length > 0;
+  }
 
   return {
     get interacting() { return !!drag || !!reaching; },
@@ -303,9 +362,15 @@ export function createSoftSpot(options: SoftSpotOptions) {
     restore(was: SoftSpotKept) { const object = getSelected(); if (on && object && object.uuid === was.id) choose(object, new THREE.Vector3().fromArray(was.at), new THREE.Quaternion().fromArray(was.way)); },
     clearSelection(notify = true) { finish(true); if (spot) choose(null, undefined, undefined, notify); },
     set, pick, sync: tell,
-    beginTransform: begin, applyTransforms: apply, cancelTransform: cancel, endTransform: end,
+    beginTransform() { if (wayNow() === 'object') { tellShapes(); shapes!.begin(); } else begin(); },
+    applyTransforms() { shapes?.apply(); apply(); }, cancelTransform() { shapes?.cancel(); cancel(); }, endTransform() { shapes?.end(); end(); },
     /** The gradient about the spot, for the display (soft-tint.ts), or nothing. */
     get tint(): SoftTint | null {
+      if (on && wayNow() === 'object') {
+        const now = shapes!.marks(), shares = new Map<THREE.Object3D, number>();
+        for (const { shape, share } of now) for (const held of shapes!.holds(shape)) shares.set(held, share);
+        return now.length ? { object: now[0].shape, stretches: new Float32Array(0), reach: wide, curve: 0, shares } : null;
+      }
       if (!on || !spot || spot.owner !== getSelected()) return null;
       const at = spot.target.position.toArray();
       return { object: spot.owner, holds: spot.holds, stretches: softStretches([{ a: at, b: at, weight: 1 }]), reach, curve: SOFT_CURVE_INDEX.smooth };
@@ -314,10 +379,11 @@ export function createSoftSpot(options: SoftSpotOptions) {
       const object = getSelected();
       // (The shape was moved by something else, or another is selected: the spot is no longer on its surface.)
       if (spot && !gesture && !drag) { spot.owner.updateWorldMatrix(true, false); if (spot.owner !== object || !spot.owner.matrixWorld.equals(spot.pose)) choose(null); }
-      const at = spot?.target.position, camera = getCamera();
+      tellShapes();
+      const at = spot?.target.position, camera = getCamera(), whole = showMarks(isVisible()), about = subject();
       camera.updateMatrixWorld();
-      const p = (at ?? (object && reaching ? new THREE.Vector3().setFromMatrixPosition(object.matrixWorld) : null))?.clone().project(camera);
-      setProperty(overlay, 'hidden', !object || !p || !isVisible());
+      const middle = at ?? (reaching || whole ? heart() ?? (about ? new THREE.Vector3().setFromMatrixPosition(about.matrixWorld) : null) : null), p = middle?.clone().project(camera);
+      setProperty(overlay, 'hidden', !about || !p || !isVisible());
       if (overlay.hidden || !p) return;
       const rect = canvas.getBoundingClientRect(), bounds = canvas.parentElement!.getBoundingClientRect();
       const x = rect.left - bounds.left + (p.x + 1) / 2 * rect.width, y = rect.top - bounds.top + (1 - p.y) / 2 * rect.height;
@@ -326,18 +392,23 @@ export function createSoftSpot(options: SoftSpotOptions) {
       setProperty(button.dataset, 'dragging', String(!!drag?.started));
       // The reach as a ring: while it is being set, and where the display lays no gradient on the clay (a mesh, or a
       // form drawn as one).
-      const ringed = !!reaching || !!at && (softTint.shown === 'off' || softTint.shown === 'unavailable');
+      const ringed = !!reaching || whole || !!at && (softTint.shown === 'off' || softTint.shown === 'unavailable');
       setProperty(ring.style, 'display', ringed ? '' : 'none');
-      if (ringed) { setAttribute(ring, 'cx', String(x)); setAttribute(ring, 'cy', String(y)); setAttribute(ring, 'r', String(Math.max(1, reach / (reaching?.perPixel ?? pixelAt(camera, at!, rect.height))))); }
+      if (ringed) { setAttribute(ring, 'cx', String(x)); setAttribute(ring, 'cy', String(y)); setAttribute(ring, 'r', String(Math.max(1, reachNow() / (reaching?.perPixel ?? pixelAt(camera, middle!, rect.height))))); }
     },
   };
 }
 
 /** The Inspector's row for it (`#spot-soft`, src/index.html.in): a tick and the reach. */
-export function createSoftSpotView(root: ParentNode, set: (patch: { on?: boolean; reach?: number }) => void, done: () => void = () => {}) {
+export function createSoftSpotView(root: ParentNode, set: (patch: SoftSpotPatch) => void, done: () => void = () => {}) {
   const row = root.querySelector<HTMLElement>('#spot-soft'), on = root.querySelector<HTMLInputElement>('#spot-soft-on');
   const reach = root.querySelector<HTMLInputElement>('#spot-soft-reach'), hint = root.querySelector<HTMLElement>('#spot-soft-hint');
   if (!row || !on || !reach) return () => {};
+  const way = root.querySelector<HTMLSelectElement>('#spot-soft-way'), curve = root.querySelector<HTMLSelectElement>('#spot-soft-curve'), leaves = root.querySelector<HTMLSelectElement>('#spot-soft-leaves');
+  if (curve && !curve.options.length) for (const name of SOFT_CURVES) curve.add(new Option(SOFT_CURVE_NAMES[name], name));
+  if (way) way.onchange = () => { set({ way: way.value as SoftWay }); done(); };
+  if (curve) curve.onchange = () => { set({ curve: curve.value as SoftCurve }); done(); };
+  if (leaves) leaves.onchange = () => { set({ field: leaves.value === 'field' }); done(); };
   on.onchange = () => { set({ on: on.checked }); done(); };
   reach.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); done(); } };
   reach.onchange = () => { const value = Number(reach.value); if (Number.isFinite(value) && value > 0) set({ reach: value, on: true }); };
@@ -347,6 +418,8 @@ export function createSoftSpotView(root: ParentNode, set: (patch: { on?: boolean
     setProperty(on, 'checked', state.on);
     // (A reach being typed is left alone.)
     if ((root as Document).activeElement !== reach) setValue(reach, state.reach > 0 ? String(Number(state.reach.toPrecision(4))) : '');
-    if (hint) setProperty(hint, 'textContent', !state.on ? '' : state.chosen ? 'A move leaves a Field' : 'Press a spot on the surface');
+    if (way) { setValue(way, state.way); setProperty(way, 'disabled', !state.spots); }
+    for (const [select, value] of [[curve, state.curve], [leaves, state.field ? 'field' : 'shapes']] as const) if (select) { setProperty(select.parentElement!, 'hidden', state.way !== 'object'); setValue(select, value); }
+    if (hint) setProperty(hint, 'textContent', !state.on ? '' : state.way === 'object' ? `${state.carried} more shape${state.carried === 1 ? ' goes' : 's go'} along` : state.chosen ? 'A move leaves a Field' : 'Press a spot on the surface');
   };
 }

@@ -21,6 +21,9 @@ export function relinkCopies<T extends Mesh>(copies: T[], keepParentsIn?: readon
     const data = copy.userData.lattice as { targets?: string[] | null } | undefined;
     if (data?.targets) data.targets = data.targets.map(id => copyOf(id)?.uuid ?? id);
     if (copy.userData.fieldTargets) copy.userData.fieldTargets = copy.userData.fieldTargets.map((id: string) => copyOf(id)?.uuid ?? id);
+    // (A Field that moves shapes whole goes on with the copies of those it moved, which stand where it has put them.)
+    const field = copy.userData.field as { whole?: { id: string; share: number }[] } | undefined;
+    if (field?.whole) field.whole = field.whole.flatMap(member => { const made = copyOf(member.id); return made ? [{ ...member, id: made.uuid }] : []; });
     // An instance pasted with its picked source follows the new copy.
     if (typeof copy.userData.instanceSourceId === 'string')
       copy.userData.instanceSourceId = copyOf(copy.userData.instanceSourceId)?.uuid ?? copy.userData.instanceSourceId;

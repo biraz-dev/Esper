@@ -2,6 +2,37 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
+## 28 December: soft selection moves whole shapes (Object mode)
+
+Stage 2's other half in `docs/soft-selection.md`, on your word: "Feels good, go ahead with Object mode". Shapes near the one you move **go along whole**, each less the farther it stands, and nothing is bent. For scattering and arranging.
+
+- **What you should see**: put a dozen shapes about, select one, press **B**, and in the Inspector's Soft row choose **Mode: Object**. Every shape that will go along is tinted by its share, yellow through orange to a dim red, with a small dot at its pivot, and a dashed ring shows the reach. Move, turn or scale with the gizmo (or the Position, Rotation and Scale boxes): the others follow as you drag. "Soft move 1" appears in the Scene list beside the shapes. Hold **B** and drag sideways: the reach.
+- **With several shapes selected it is always Object**: they go the whole way, and the reach is measured from the nearest of them.
+- **The Field keeps each shape's share.** Hide it and the shapes go back; show it, change its move, Radius, Falloff or Strength, and they follow; delete it and they are where they were. **Collapse** removes the Field and leaves the shapes where they stand.
+- **Nudges join as before**: move after move is one Field; move, turn, move is three.
+- **Leaves: Moved shapes**, in the same row, leaves no Field: a plain transform tool.
+- **Move shapes whole**, a tick on every Field in the Inspector: a Field you added yourself then moves the shapes beside it whole, where it bent them. Unticked, it bends them again.
+- **It costs the display nothing**: a shape's place is always the place you see, and the Field holds only the shares, so no Field of this kind counts towards the three that a shape can be bent by, and exports, cuts, Align and the gizmo know no difference.
+
+**Picks made while building, all yours to change**:
+
+1. **What goes along is what stands beside the shape you move**: in the same group, or at the top of the Scene list. A group goes as one, with all it holds, by where its own pivot stands. A shape inside another group does not go along by itself.
+2. **The distance is measured from pivot to pivot**, not from surface to surface.
+3. **The reach starts at twice the longest side of what is selected**, apart from the reach that Volume uses.
+4. **Cutters go along too**, as any shape does. Hidden shapes, Fields, Lattices, curves and the picture board do not.
+5. **In a turn or a scale each shape takes its share of it about the gizmo's centre**, so the ring turns as a whirl and its shapes turn with it.
+6. **A shape you then move by hand stays where you put it** and keeps its share of the Field.
+7. **A change of the Field's Radius, Falloff or place measures the shares again**, and then takes in shapes that have since come within its reach. Nothing else does: a shape added later is left alone.
+8. **A drag with Shift, which makes a copy, takes nothing along.**
+
+**Limits**:
+
+- **One Cage selected alone has no Object mode**: B there is for its points. A Cage goes along with others, and can be one of several selected.
+- **The copies of a Scatter, a Radial or a path go as one**, with what copies them: a single copy has no place of its own.
+- **Where the boxes move several shapes each its own way** (X typed for all of them, say), nothing goes along.
+- **A size turned to a mirror image** (a Scale below 0) takes nothing along, and a whole Field's own Scale goes no lower than 0.001.
+- **Nothing was measured on the Chromebook.** The tint is one more number a pixel, in the programs that only a soft selection uses; every other display program is byte for byte what it was.
+
 ## 27 December: soft selection on any shape (live 11:08 UTC, 28 December)
 
 Pull request #24, stage 2 of the plan in `docs/soft-selection.md` (your order of 27 December: "The order sounds good to me"). Soft selection now works on **every shape, not only a Cage**: spheres, boxes, converted meshes, imported meshes, and a group of shapes blended together. You take hold of a spot on the surface and pull; a Field stays behind and holds it.

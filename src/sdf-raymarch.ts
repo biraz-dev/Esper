@@ -1071,6 +1071,8 @@ const fragmentShader = (run: string, crisp = 0, smooth = 0, wide = 0) => /* glsl
   uniform vec4 softA[${SOFT_STRETCHES}];
   uniform vec4 softB[${SOFT_STRETCHES}];
   uniform vec4 softLook;
+  // Where shapes are moved whole (softLook.y below 0): how much of the move each takes.
+  uniform float softOwn[SHAPES];
 #endif
   uniform vec3 matrixShade; // (x: how much of the form's shading; y: the canvas's pixels to each pixel drawn, for the stripes and dots; z: 1 for the Thermal look of the piece that is out.)
   uniform vec4 matrixLive[${MATRIX_LIVE_POINTS}];
@@ -2664,9 +2666,9 @@ ${smooth ? '' : `    vec3 gradient = surfaceGradient(point, fineStep, h, value.x
     // of the cage there: yellow where nearly all, through orange to a dim red, fading into the clay at the reach's
     // end. The form's own light and shade stay under it. Once a pixel, after the march: no reading of the distances.
     if (analysis == 0 && ring.a <= 0.0 && softLook.x > 0.5) {
-      float most = 0.0;
+      float most = softLook.y < 0.0 ? softOwn[int(value.y + 0.5)] : 0.0;
       for (int i = 0; i < ${SOFT_STRETCHES}; i++) {
-        if (float(i) >= softLook.x) break;
+        if (float(i) >= softLook.x || softLook.y < 0.0) break;
         vec3 a = softA[i].xyz, along = softB[i].xyz - a, from = point - a;
         float t = clamp(length(from - along * clamp(dot(from, along) / max(dot(along, along), 1e-20), 0.0, 1.0)) / softLook.y, 0.0, 1.0);
         float w = softLook.z < 0.5 ? 1.0 - t * t * t * (10.0 - 15.0 * t + 6.0 * t * t) : softLook.z < 1.5 ? 1.0 - t : softLook.z < 2.5 ? (1.0 - t) * (1.0 - t) : sqrt(1.0 - t * t);
@@ -2742,7 +2744,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         outline: { value: 1.5 }, outlineSelected: { value: new THREE.Vector4(0.871, 0.188, 0.048, 0.8) }, outlineActive: { value: new THREE.Vector4(1, 0.62, 0.18, 0.95) },
         contour: { value: null },
         analysis: { value: 0 }, pull: { value: new THREE.Vector3(0, 0, 1) }, threshold: { value: 0 },
-        softA: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softB: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softLook: { value: new THREE.Vector4() },
+        softA: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softB: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softLook: { value: new THREE.Vector4() }, softOwn: { value: new Float32Array(shapes) },
         matrixGrid: { value: null }, matrixFrame: { value: new THREE.Vector4(0, 0, 0, 1) }, matrixSize: { value: new THREE.Vector4() },
         matrixPulls: { value: Array.from({ length: 9 }, () => new THREE.Vector4()) }, matrixPulls0: { value: Array.from({ length: 9 }, () => new THREE.Vector4()) }, matrixTurn: { value: new THREE.Vector2(0, 0) }, matrixSolo: { value: -1 }, matrixRay: { value: new THREE.Vector2(1, 0) }, matrixShade: { value: new THREE.Vector3(matrixLook.shade, 1, matrixLook.thermal ? 1 : 0) }, matrixLive: { value: Array.from({ length: MATRIX_LIVE_POINTS }, () => new THREE.Vector4()) }, matrixLiveCount: { value: 0 }, matrixLivePiece: { value: -1 },
         ...Object.fromEntries(Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => [
@@ -3084,14 +3086,15 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         const plain = chosenMaterial(mesh, group, !!deformers);
         // (No variant for an interpreter that only stands in while the group's own program is on its way: that
         // program's variant is the one wanted, and the cells answer meanwhile.)
-        const tinted = !!tint && (tint.holds ? tint.holds.some(shape => group.shapes.includes(shape as THREE.Mesh)) : group.shapes.includes(tint.object as THREE.Mesh));
+        const tinted = !!tint && (tint.shares ? group.shapes.some(shape => tint.shares!.has(shape)) : tint.holds ? tint.holds.some(shape => group.shapes.includes(shape as THREE.Mesh)) : group.shapes.includes(tint.object as THREE.Mesh));
         const chosen = heldShown.wanted ? (deformers ? (heldShown.without++, plain) : standingIn ? (heldShown.waiting++, plain) : heldMaterial(plain))
           : !tinted ? plain : standingIn ? (softShown.waiting++, plain) : variantMaterial(plain, deformers ? softBentKind : softKind);
         if (mesh.material !== chosen) mesh.material = chosen;
         const u = mesh.material.uniforms;
         // (The tint's own numbers, on the uniforms the variant shares with the program it was made from.)
-        const count = tinted ? Math.min(SOFT_STRETCHES, Math.floor(tint!.stretches.length / 7)) : 0;
-        (u.softLook.value as THREE.Vector4).set(count, tinted ? Math.max(tint!.reach, 1e-6) : 1, tinted ? tint!.curve : 0, SOFT_TINT_STRENGTH);
+        const shares = tinted ? tint!.shares : undefined, count = tinted && !shares ? Math.min(SOFT_STRETCHES, Math.floor(tint!.stretches.length / 7)) : 0;
+        if (shares) group.shapes.forEach((shape, k) => { (u.softOwn.value as Float32Array)[k] = shares.get(shape) ?? 0; });
+        (u.softLook.value as THREE.Vector4).set(shares ? 1 : count, shares ? -1 : tinted ? Math.max(tint!.reach, 1e-6) : 1, tinted ? tint!.curve : 0, SOFT_TINT_STRENGTH);
         for (let k = 0; k < count; k++) {
           const s = tint!.stretches, at = 7 * k;
           (u.softA.value as THREE.Vector4[])[k].set(s[at], s[at + 1], s[at + 2], s[at + 6]); (u.softB.value as THREE.Vector4[])[k].set(s[at + 3], s[at + 4], s[at + 5], 0);

@@ -9,18 +9,23 @@ import { SOFT_CURVES, type SoftCurve } from './cage-soft';
  * under (cage-fields.ts) and bends no clay. */
 export type FieldSoft = { core: number[]; curve: SoftCurve };
 export const FIELD_SOFT_STRETCHES = 256;
+/** A shape that a Field moves whole, and the share of the Field's move it takes (whole-fields.ts). */
+export type WholeMember = { id: string; share: number };
 export type FieldData = {
   radius: number; strength: number;
   translation: number[]; rotation: number[]; scale: number[];
   soft?: FieldSoft;
   /** Whether a long move is carried out in short steps (fieldSteps): what a soft move of a shape leaves (soft-spot.ts). */
   flow?: boolean;
+  /** Moves shapes whole, each by its share, and bends nothing: those it moves (whole-fields.ts). With `soft`, always. */
+  whole?: WholeMember[];
 };
 export const DEFAULT_FIELD: Readonly<FieldData> = {
   radius: 1.25, strength: 1,
   translation: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
 };
 
+const isMember = (member: WholeMember) => typeof member?.id === 'string' && Number.isFinite(member.share) && member.share > 0 && member.share <= 1;
 export function normalizeField(input: Partial<FieldData> = {}): FieldData {
   const vector = (value: number[] | undefined, fallback: number[], limit: number) =>
     fallback.map((initial, i) => Number.isFinite(value?.[i]) ? THREE.MathUtils.clamp(value![i], -limit, limit) : initial);
@@ -29,8 +34,10 @@ export function normalizeField(input: Partial<FieldData> = {}): FieldData {
   const soft: FieldSoft | undefined = Array.isArray(core) && core.length > 0 && core.length % 7 === 0 && core.length <= 7 * FIELD_SOFT_STRETCHES
     && core.every(value => Number.isFinite(value) && Math.abs(value) <= 10_000_000)
     ? { core, curve: SOFT_CURVES.includes(input.soft!.curve) ? input.soft!.curve : 'smooth' } : undefined;
+  const whole = soft && Array.isArray(input.whole) ? input.whole.every(isMember) ? input.whole : input.whole.filter(isMember) : undefined;
   return {
     ...(soft ? { soft } : {}),
+    ...(whole ? { whole } : {}),
     ...(input.flow === true ? { flow: true } : {}),
     radius: Number.isFinite(input.radius) ? THREE.MathUtils.clamp(input.radius!, .001, 1_000_000) : DEFAULT_FIELD.radius,
     strength: Number.isFinite(input.strength) ? THREE.MathUtils.clamp(input.strength!, 0, 1) : DEFAULT_FIELD.strength,

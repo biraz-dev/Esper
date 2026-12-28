@@ -141,7 +141,8 @@ export function createCageHandles(options: CageHandlesOptions) {
     const stretches = on ? softStretches([...once.values()].flatMap(({ a, b, weight }) => at.has(a) && at.has(b) ? [{ a: at.get(a)!.toArray(), b: at.get(b)!.toArray(), weight }] : [])) : null;
     const was = softTint.tint, now = stretches?.length ? { object: object!, stretches, reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve] } : field;
     const same = !was || !now ? was === now : was.object === now.object && was.reach === now.reach && was.curve === now.curve
-      && was.stretches.length === now.stretches.length && was.stretches.every((value, i) => value === now.stretches[i]);
+      && was.stretches.length === now.stretches.length && was.stretches.every((value, i) => value === now.stretches[i])
+      && (was.shares === now.shares || !!was.shares && !!now.shares && was.shares.size === now.shares.size && [...now.shares].every(([shape, share]) => was.shares!.get(shape) === share));
     if (!same) { softTint.tint = now; tools?.tinted?.(); }
   }
   // (How the display had it in the frame drawn last, on the overlay: a browser test waits on it.)

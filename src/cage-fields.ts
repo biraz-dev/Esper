@@ -15,14 +15,29 @@ import { turnMemory, turnShareAbout } from './turn-share';
 
 type Point = [number, number, number];
 
-/** A Field that holds a soft move. */
-export const isSoftField = (object: THREE.Object3D): boolean => object.userData.kind === 'field' && !!(object.userData.field as FieldData | undefined)?.soft;
+/** A Field that holds a soft move of a Cage's points. (One that moves shapes whole is none: whole-fields.ts.) */
+export const isSoftField = (object: THREE.Object3D): boolean => object.userData.kind === 'field' && !!(object.userData.field as FieldData | undefined)?.soft && !(object.userData.field as FieldData).whole;
 
 /** A soft Field as the sums take it: `frame` takes a point of the Cage's record into the Field's own frame. */
 export type CageField = { frame: THREE.Matrix4; data: FieldData };
 
 const idle = (data: FieldData) => !data.strength || data.translation.every(value => value === 0) && data.rotation.every(value => value === 0)
   && data.scale.every(value => value === 1);
+
+/** The falloff's weight at `x` (in the Field's own frame), from the stretches of what was chosen (`core`). */
+export function softShareAt(core: readonly number[], reach: number, curve: SoftCurve, x: THREE.Vector3): number {
+  let most = 0;
+  for (let k = 0; k < core.length; k += 7) {
+    const weight = core[k + 6];
+    if (weight <= most) continue;
+    // (How far from the stretch: cage-soft.ts distanceToStretch, without its lists.)
+    const ax = core[k], ay = core[k + 1], az = core[k + 2], dx = core[k + 3] - ax, dy = core[k + 4] - ay, dz = core[k + 5] - az;
+    const length = dx * dx + dy * dy + dz * dz, px = x.x - ax, py = x.y - ay, pz = x.z - az;
+    const t = length > 0 ? Math.min(1, Math.max(0, (px * dx + py * dy + pz * dz) / length)) : 0;
+    most = Math.max(most, weight * softWeight(Math.hypot(px - t * dx, py - t * dy, pz - t * dz), reach, curve));
+  }
+  return most;
+}
 
 /** One Field's move of a point of the record, in place; null where the Field moves nothing. */
 function mover(field: CageField): ((point: THREE.Vector3) => void) | null {
@@ -33,17 +48,7 @@ function mover(field: CageField): ((point: THREE.Vector3) => void) | null {
   const x = new THREE.Vector3(), euler = new THREE.Euler(), turn = new THREE.Quaternion();
   return point => {
     x.copy(point).applyMatrix4(frame);
-    let most = 0;
-    for (let k = 0; k < core.length; k += 7) {
-      const weight = core[k + 6];
-      if (weight <= most) continue;
-      // (How far from the stretch: cage-soft.ts distanceToStretch, without its lists.)
-      const ax = core[k], ay = core[k + 1], az = core[k + 2], dx = core[k + 3] - ax, dy = core[k + 4] - ay, dz = core[k + 5] - az;
-      const length = dx * dx + dy * dy + dz * dz, px = x.x - ax, py = x.y - ay, pz = x.z - az;
-      const t = length > 0 ? Math.min(1, Math.max(0, (px * dx + py * dy + pz * dz) / length)) : 0;
-      most = Math.max(most, weight * softWeight(Math.hypot(px - t * dx, py - t * dy, pz - t * dz), reach, soft.curve));
-    }
-    const w = most * data.strength;
+    const w = softShareAt(core, reach, soft.curve, x) * data.strength;
     if (w < SOFT_LEAST_WEIGHT) return;
     x.set(x.x * (1 + w * (sx - 1)), x.y * (1 + w * (sy - 1)), x.z * (1 + w * (sz - 1)));
     if (turns) x.applyQuaternion(turn.setFromEuler(euler.set(rx * w, ry * w, rz * w, 'XYZ')));
