@@ -52,6 +52,7 @@ import { NEW_PRIMITIVE_SIZES, primitiveBounds } from './sdf-primitives';
 import { createAlignmentControls } from './alignment-controls';
 import { createScreenCut } from './screen-cut';
 import { createSurfaceDraw } from './surface-draw';
+import { frameFromIntersection } from './workplane-frame';
 import { leaveIsolationBehind, relinkCopies } from './object-copies';
 import { applyObjectVisibility, cagesBeforeCommand, isObjectHidden, isObjectVisible, setObjectsHidden, showObjects } from './object-visibility';
 import { createChannels } from './channels';
@@ -93,6 +94,7 @@ import { openedCage } from './cage-file';
 import { cageDetailOf, newCageMesh, setCageDetail, type CageRecord } from './cage-record';
 import { cageChosenLabel, type CagePart } from './cage-parts';
 import type { createCageHandles } from './cage-handles';
+import type { createSoftSpot, SoftSpotKept } from './soft-spot';
 import { cageForm, type CageFormName } from './cage-forms';
 import { createGeometryResources } from './geometry-resources';
 import { createRenderLoop } from './render-loop';
@@ -696,6 +698,8 @@ async function main() {
   let latticeHandles: ReturnType<typeof createLatticeHandles> | null = null;
   // A Cage's points (cage-handles.ts, made in main-tools.ts).
   let cageHandles: ReturnType<typeof createCageHandles> | null = null;
+  // A spot chosen on another shape's surface, for a soft move (soft-spot.ts, made in main-tools.ts).
+  let softSpot: ReturnType<typeof createSoftSpot> | null = null;
   let curveEditor: ReturnType<typeof createCurveEditor> | null = null;
   // Where history stood as the Bézier pen began, for Cancel.
   let curvePenMark: number | null = null;
@@ -716,13 +720,13 @@ async function main() {
   function gizmoSuspended(): boolean { return sceneBusy || placementActive() && !screenCut?.momentary || !!surfaceDraw?.active; }
   function placementActive(): boolean { return workplane.placing || !!curveEditor?.drawing || !!polygonEditor?.drawing || !!screenCut?.active; }
   function visibleSelected() { return selected.filter(mesh => mesh.visible); }
-  function componentTargets() { return visibleSelected().length ? pivotEditor?.editing ? pivotEditor.targets : latticeHandles?.targets.length ? latticeHandles.targets : cageHandles?.targets.length ? cageHandles.targets : polygonEditor?.targets.length ? polygonEditor.targets : curveEditor?.targets ?? [] : []; }
-  function applyComponents() { latticeHandles?.applyTransforms(); cageHandles?.applyTransforms(); curveEditor?.applyTransforms(); polygonEditor?.applyTransforms(); pivotEditor?.applyTransforms(); }
+  function componentTargets() { return visibleSelected().length ? pivotEditor?.editing ? pivotEditor.targets : latticeHandles?.targets.length ? latticeHandles.targets : cageHandles?.targets.length ? cageHandles.targets : softSpot?.targets.length ? softSpot.targets : polygonEditor?.targets.length ? polygonEditor.targets : curveEditor?.targets ?? [] : []; }
+  function applyComponents() { latticeHandles?.applyTransforms(); cageHandles?.applyTransforms(); softSpot?.applyTransforms(); curveEditor?.applyTransforms(); polygonEditor?.applyTransforms(); pivotEditor?.applyTransforms(); }
   // (An arrow of Matrix's being dragged is a gesture like the rest: set where the preview is made.)
   let matrixDragging: () => boolean = () => false;
   // (Whether the finished render is on show: Matrix's colours are not, then. Set where the render mode is made.)
   let matrixRendering: () => boolean = () => false;
-  function hasActiveGesture() { return matrixDragging() || tools.interacting || !!cylinderHandles?.interacting || !!latticeHandles?.interacting || !!cageHandles?.interacting || !!curveEditor?.interacting || !!polygonEditor?.interacting || !!selectionModes?.interacting || !!channels?.scrubbing || !!surfaceDraw?.drawing; }
+  function hasActiveGesture() { return matrixDragging() || tools.interacting || !!cylinderHandles?.interacting || !!latticeHandles?.interacting || !!cageHandles?.interacting || !!softSpot?.interacting || !!curveEditor?.interacting || !!polygonEditor?.interacting || !!selectionModes?.interacting || !!channels?.scrubbing || !!surfaceDraw?.drawing; }
   // A slider dragged (Scale, Blend) changes the scene on every move as a
   // gesture does, but leaves the panels free: the mesher waits for it, and the
   // view draws at its moving resolution, as for a gesture.
@@ -880,6 +884,7 @@ async function main() {
     if (cage) paletteElement('cage-selection').textContent = cageHandles?.summary ?? 'Whole cage';
     // (Its tools' buttons, cage-tools-view.ts: what each may do now.)
     cageHandles?.syncTools?.();
+    softSpot?.sync();
     paletteElement('add-lattice').disabled = sceneBusy || !withDescendants(selected, objects)
       .some(mesh => !isModifier(mesh) && !isLocator(mesh));
     for (const button of palette().addButtons) button.disabled = sceneBusy;
@@ -907,7 +912,7 @@ async function main() {
   // document's reference images it had: image-boards.ts. And which project
   // the scene is: `project`, below.)
   // (`cagePoints`: a Cage's points chosen, kept by Undo alone, as a project keeps none: cage-handles.ts.)
-  type HistoryState = SceneState & { board: BoardHistory | null; references: Readonly<References> | null; matrix: MatrixPins; project: number;
+  type HistoryState = SceneState & { softSpot: SoftSpotKept | null; board: BoardHistory | null; references: Readonly<References> | null; matrix: MatrixPins; project: number;
     cagePoints?: { id: string; indices: number[]; weights: number[]; part?: CagePart; items?: number[]; itemWeights?: number[] } | null };
   let history: ReturnType<typeof createHistory<HistoryState>> | null = null;
   // The mesh detail and the workplane are settings, not edits: an undo leaves them as they were last set.
@@ -982,12 +987,12 @@ async function main() {
     finally { if (geometryCommand === controller) { geometryCommand = null; if (busyRevision === busyOwner) setSceneBusy(false); } }
   }
   function setSceneBusy(busy: boolean) { busyRevision++; sceneBusy = busy; tools.setSuspended(gizmoSuspended()); syncPalette(); projectSession?.syncBusy(); invalidate(); }
-  function beginTransform() { latticeHandles?.beginTransform(); cageHandles?.beginTransform(); curveEditor?.beginTransform(); polygonEditor?.beginTransform(); pivotEditor?.beginTransform(); history?.begin(); }
-  function endTransform() { latticeHandles?.endTransform(); cageHandles?.endTransform(); curveEditor?.endTransform(); polygonEditor?.endTransform(); pivotEditor?.endTransform(); snapping?.clear(); commitEdit(); syncPaletteSoon(); }
+  function beginTransform() { latticeHandles?.beginTransform(); cageHandles?.beginTransform(); softSpot?.beginTransform(); curveEditor?.beginTransform(); polygonEditor?.beginTransform(); pivotEditor?.beginTransform(); history?.begin(); }
+  function endTransform() { latticeHandles?.endTransform(); cageHandles?.endTransform(); softSpot?.endTransform(); curveEditor?.endTransform(); polygonEditor?.endTransform(); pivotEditor?.endTransform(); snapping?.clear(); commitEdit(); syncPaletteSoon(); }
   const tools = createTools(scene, renderer.domElement, () => view.camera, view.setNavigationEnabled,
     () => { applyComponents(); syncPaletteSoon(); }, beginTransform, endTransform,
     objects, () => workplane.orientation, () => { workplane.cancel(); finishDrawing(); },
-    () => { sdf.invalidate(); latticeHandles?.cancelTransform(); cageHandles?.cancelTransform(); curveEditor?.cancelTransform(); polygonEditor?.cancelTransform(); pivotEditor?.cancelTransform(); },
+    () => { sdf.invalidate(); latticeHandles?.cancelTransform(); cageHandles?.cancelTransform(); softSpot?.cancelTransform(); curveEditor?.cancelTransform(); polygonEditor?.cancelTransform(); pivotEditor?.cancelTransform(); },
     { beforeTranslate: (position, pointer) => snapping?.snap(position, pointer) ?? { position },
       duplicate: instance => duplicateForDrag(instance), abandonDuplicate: duplicate => abandonDuplicate(duplicate as NonNullable<ReturnType<typeof duplicateForDrag>>),
       onHover: () => invalidate(), blocked: () => !!screenCut?.drawing });
@@ -1018,6 +1023,7 @@ async function main() {
     if (!creatingCurve && curveEditor?.drawing && selected.length === 1 && isCurve(selected[0]) && !mesh.includes(selected[0])) finishDrawing();
     latticeHandles?.clearSelection(false);
     cageHandles?.clearSelection(false);
+    softSpot?.clearSelection(false);
     curveEditor?.clearSelection(false);
     polygonEditor?.clearSelection(false);
     pivotEditor?.clearSelection(false);
@@ -1025,7 +1031,10 @@ async function main() {
     tools.setSelected(visibleSelected());
     syncPalette();
     outliner.sync(selected, true);
-  }, isInteracting, hit => workplane.pick(hit),
+  }, isInteracting, (hit, event) => workplane.pick(hit) || !event.shiftKey && !!softSpot?.pick(() => {
+    const clay = selection.surfaceAt(event.clientX, event.clientY);
+    return clay ? { object: display.model(clay.object) ?? clay.object, point: clay.point, way: frameFromIntersection(clay)?.orientation ?? null } : null;
+  }),
     () => workplane.placing, hit => workplane.hover(hit), display,
     // Shapes drawn on the GPU are picked at the pixel (sdf-raymarch.ts pick),
     // where they are drawn, not by their meshes.
@@ -1351,13 +1360,14 @@ async function main() {
     getActiveShading: () => activeShading, NULL_SIZE, getSpawnScale: () => spawnScale, modelMaterial,
   });
   addObject('suzanne', true);
-  history = createHistory<HistoryState>(() => ({ ...captureScene(), cagePoints: cageHandles?.selection ?? null, board: boards?.historyState() ?? null,
+  history = createHistory<HistoryState>(() => ({ ...captureScene(), cagePoints: cageHandles?.selection ?? null, softSpot: softSpot?.selection ?? null, board: boards?.historyState() ?? null,
     references: boards?.references ?? null, matrix: matrixPins, project }),
     state => {
       if (state.project !== project) enterProject(state.project);
       restoreScene(state); boards?.restoreHistory(state.board, state.references); matrixPins = state.matrix ?? NO_PINS; matrixPinsChanged();
       const cagePoints = state.cagePoints;
       if (cagePoints && selected.length === 1 && selected[0].uuid === cagePoints.id) cageHandles?.restore(cagePoints);
+      if (state.softSpot && selected.length === 1) softSpot?.restore(state.softSpot);
     },
     state => sceneHistoryKey(state) + boardHistoryKey(state.board, state.references) + pinsKey(state.matrix ?? NO_PINS), boardHistoryMemory);
   document.querySelector<HTMLButtonElement>('#reset')!.onclick = () => { view.reset(); frameDisplayed(framedAll()); };
@@ -1420,16 +1430,16 @@ async function main() {
   });
   slider.disabled = false;
   let slidePointer: number | null = null;
-  // (A Cage's chosen points are scaled as one gesture of its points, begun and ended with the slider's: cage-handles.ts.)
-  slider.addEventListener('pointerdown', event => { sliding = true; slidePointer = event.pointerId; history?.begin(); cageHandles?.beginTransform(); });
+  // (A Cage's chosen points, and a soft spot, are scaled as one gesture of theirs, begun and ended with the slider's: cage-handles.ts.)
+  slider.addEventListener('pointerdown', event => { sliding = true; slidePointer = event.pointerId; history?.begin(); cageHandles?.beginTransform(); softSpot?.beginTransform(); });
   // A drag ends as the slider commits, or as its pointer is let go anywhere
   // (the slider may not see that).
-  const finishScale = () => { if (sliding) { sliding = false; cageHandles?.endTransform(); commitEdit(); } };
+  const finishScale = () => { if (sliding) { sliding = false; cageHandles?.endTransform(); softSpot?.endTransform(); commitEdit(); } };
   for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, event => { if (event.pointerId === slidePointer) finishScale(); }, true);
   slider.addEventListener('change', finishScale);
   slider.oninput = () => {
     if (sceneBusy) return;
-    if (!sliding) { history?.begin(); cageHandles?.beginTransform(); }
+    if (!sliding) { history?.begin(); cageHandles?.beginTransform(); softSpot?.beginTransform(); }
     const scale = Number(slider.value);
     if (selected.length) {
       tools.scaleSelection(scale / uniformScale);
@@ -1438,7 +1448,7 @@ async function main() {
     else spawnScale = scale;
     syncPalette();
     tools.sync();
-    if (!sliding) { cageHandles?.endTransform(); commitEdit(); }
+    if (!sliding) { cageHandles?.endTransform(); softSpot?.endTransform(); commitEdit(); }
   };
   // The modelling tools, from the cylinder handles to snapping (main-tools.ts).
   const { chooseDrawShape } = createMainTools({
@@ -1447,7 +1457,7 @@ async function main() {
     getCylinderHandles: () => cylinderHandles, setCylinderHandles: value => { cylinderHandles = value; }, renderer, view,
     isSceneBusy: () => sceneBusy, tools, placementActive, getSelectionModes: () => selectionModes,
     setSelectionModes: value => { selectionModes = value; }, getLatticeHandles: () => latticeHandles, getCageHandles: () => cageHandles,
-    setCageHandles: value => { cageHandles = value; },
+    setCageHandles: value => { cageHandles = value; }, getSoftSpot: () => softSpot, setSoftSpot: value => { softSpot = value; },
     setLatticeHandles: value => { latticeHandles = value; }, getSelected: () => selected, beginTransform, modifiers, selection, syncPaletteSoon,
     endTransform, visibleSelected, componentTargets, getCurveEditor: () => curveEditor, setCurveEditor: value => { curveEditor = value; }, addCurve,
     getCurvePenMark: () => curvePenMark, setCurvePenMark: value => { curvePenMark = value; }, gizmoSuspended, getProjectSession: () => projectSession,
@@ -1507,7 +1517,7 @@ async function main() {
       const points = componentTargets();
       if (points.length) {
         const label = points[0].userData.latticePoint !== undefined ? 'lattice points' : points[0].userData.cagePoint !== undefined ? 'cage points'
-          : points[0].userData.polygonPoint !== undefined ? 'contour points' : 'curve points';
+          : points[0].userData.polygonPoint !== undefined ? 'contour points' : points[0].userData.softSpot !== undefined ? 'soft spots' : 'curve points';
         return cageChosenLabel(points) ?? `${points.length} ${points.length === 1 ? label.slice(0, -1) : label}`;
       }
       return selected.length > 1 ? `${selected.length} objects` : 'Object';
@@ -1892,6 +1902,8 @@ async function main() {
     tools.update();
     cylinderHandles!.update();
     latticeHandles!.update();
+    // (First: the display's tint is told by the Cage's handles, and may be this spot's.)
+    softSpot!.update();
     cageHandles!.update();
     curveEditor!.update();
     polygonEditor!.update();

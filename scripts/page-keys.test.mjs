@@ -167,7 +167,7 @@ test('Ctrl+Shift held while a Cage\'s point is dragged leaves the cut tool where
   const cutHold = { timer: null, held: false };
   // (main.ts's own check for a gesture under way, every other gesture at rest and a Cage's point dragged: cage-handles.ts.)
   const cageHandles = { interacting: true }, still = { interacting: false };
-  const gestures = { matrixDragging: () => false, tools: still, cylinderHandles: null, latticeHandles: still, cageHandles, curveEditor: still,
+  const gestures = { matrixDragging: () => false, tools: still, cylinderHandles: null, latticeHandles: still, cageHandles, softSpot: null, curveEditor: still,
     polygonEditor: still, selectionModes: still, channels: { scrubbing: false }, surfaceDraw: null };
   const hasActiveGesture = new Function(...Object.keys(gestures), `${passage('main.ts', '  function hasActiveGesture() {', '\n')}\nreturn hasActiveGesture;`)(
     ...Object.values(gestures));

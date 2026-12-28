@@ -125,7 +125,7 @@ function page(groups = 1, inside = 2, empty = 0) {
     document, objects, selected, tools, polygonEditor, withDescendants, THREE, history, NO_PINS,
     // The list, as main.ts makes it: the real one, with main.ts's own rename and reorder; the rest stand in.
     createOutliner, reorderObject, setObjectsHidden, showObjects, changeParent() {}, changeVisibility() {},
-    workplane: { placing: false, cancel() {} }, curveEditor: null, screenCut: null, surfaceDraw: null, pivotEditor: null, latticeHandles: null, cageHandles: null, cylinderHandles: null,
+    workplane: { placing: false, cancel() {} }, curveEditor: null, screenCut: null, surfaceDraw: null, pivotEditor: null, latticeHandles: null, cageHandles: null, softSpot: null, cylinderHandles: null,
     selectionModes: null, channels: null, alignmentControls: null, inspector: null, toolContext: null, workspaceUI: null,
     ceramicControls: null, cylinderControls: null, light: null, projectSession: null, sliding: false,
     modifiers: { update() {} }, invalidate() {}, syncActions() {},

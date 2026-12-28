@@ -2,7 +2,64 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 27 December: a soft move leaves a Field under the Cage (live time to follow)
+## 27 December: soft selection on any shape
+
+Pull request #24, stage 2 of the plan in `docs/soft-selection.md` (your order of 27 December: "The order sounds good to me"). Soft selection now works on **every shape, not only a Cage**: spheres, boxes, converted meshes, imported meshes, and a group of shapes blended together. You take hold of a spot on the surface and pull; a Field stays behind and holds it.
+
+- **What you should see**: add a Sphere, press **B**, and press a place on its surface. The clay takes the gradient about that spot, and a small button stands there. **Drag the button**: the form follows your hand, and "Soft move 1" appears under the Sphere in the Scene list. Drag again: the same Field takes the nudge in. **W**, **E** and **R** put the gizmo at the spot: a turn leaves "Soft turn 1", a scale "Soft scale 1". Hold **B** and drag sideways: the reach. **Escape** lets go of the spot, and in the middle of a drag takes the drag back. Press **B** again: the gizmo moves the whole shape, as always.
+- **A group moves as one piece of clay**: select the group, and the Field stands under the group and bends all it holds, blends included.
+- **The Inspector** has a Soft row for such a shape too: a tick and the reach.
+- **It is an ordinary Field**, the same that Create adds: select it to change its Radius, Strength and move, hide it, or delete it. It saves and opens with the project, exports and bakes.
+- **A long pull stays smooth.** A Field as it was tore the surface once it moved its middle more than about half its reach. The Fields that soft selection leaves on these shapes are carried out in short steps, each a quarter of the reach or less, so a pull of many times the reach draws a long, smooth horn. Fields you added before, or add from Create, bend exactly as they did.
+
+**Picks made while building, all yours to change**:
+
+1. **One spot at a time**, on one selected shape or group. A press elsewhere on the shape takes hold there instead.
+2. **The reach starts at 35% of the shape's longest side**, and is then kept from shape to shape.
+3. **B is soft selection's whenever one such shape is selected**, ahead of the Mood Board's.
+4. **Only the Smooth falloff** on these shapes for now (a Cage has four).
+5. **Your joining rule as on a Cage**: move after move at the same spot and reach is one Field; move, turn, move is three.
+6. **A dashed ring shows the reach where the gradient cannot be drawn** (an imported mesh, or a form drawn as a mesh).
+7. **No tick on a Field for the short steps.** Only the Fields of soft selection have them.
+8. **Under a Symmetry either side can be pressed**: the spot takes hold of the side the Symmetry mirrors, and both sides move. **Under a Radial, a Scatter or a path that copies the shape a press is refused in words**: which copy was meant cannot be told.
+9. **Switching Soft on puts the Select tool back to Click**, since Box, Lasso and Paint would take the press. A cutter (Subtract, Intersect) has no soft spot: it has no clay of its own.
+
+**Limits**:
+
+- **Three Fields or Lattices are the most the fast display bends a shape by** (as before). With a fourth the shape is drawn as a mesh: it still follows, less nimbly, without the gradient. A Cage has no such limit.
+- **A Lattice on the same shape as a pull of more than twice the reach** has the shape drawn as a mesh too.
+- **A large imported mesh is slow to pull far**: half a million points took 0.22 s a step of the hand on this computer (0.03 s with a plain Field).
+- **Under a Symmetry the gradient shows on one side only.**
+- **The shadow of a long pull's tip on the floor is a little short, with a hard edge**, and the shadow a horn casts on itself has a slightly rough edge from close by; at seven times the reach the last 0.3 mm of the tip is missing from the live picture when seen very close (the finished mesh has it), and beside a sharp rim that a cut leaves on a pulled part the outline can have small gaps.
+- **A pull of more than eight times the reach** is made of longer steps, and folds from about seventeen times.
+- **A big turn draws the clay between the spot and the edge of the reach in a little** (up to 8% at 170 degrees; a plain Field draws it in by more than 40%).
+- **An imported mesh bends by the corners it has**: a coarse one pulled far shows long triangles. To SDF first gives it more.
+- After Undo or Redo the next nudge leaves a new Field, as on a Cage.
+- **Nothing was measured on the Chromebook.** On this computer (Radeon 8060S) a form with a pull of nearly seven times the reach is drawn at 61 frames a second.
+- Not built: Object ("move shapes whole") and Surface modes.
+
+**What the session's reviewer found, all mended before the pull request** (one reviewer, reading the change and running probes and wrong versions of its own):
+
+1. A scale along one axis of a spot on a slanted surface did nothing, without a word.
+2. A spot pressed on the mirrored side of a Symmetry left a Field that moved nothing you could see (pick 8 is the mend).
+3. The Scale slider moved and the clay did not.
+4. A long pull on a shape with a Lattice was drawn with holes: such a shape is drawn from its mesh now.
+5. A Polygon's corner points, or the pivot, could be out together with a spot, and the gizmo then moved the wrong one. The last chosen has it now.
+6. Box, Lasso and Paint took the press; a cutter offered a spot it did not have; a B given to another command in Hotkeys was taken all the same (pick 9, and your own hotkey now goes first).
+
+It also listed 20 wrong versions that the tests let through. The tests now hold 14 of the page's and the sums'; those in the display's shader are held by a comparison of the live picture with the finished mesh (`scripts/browser/gpu-preview.spec.mjs`, "a cube pulled far by a soft spot").
+
+**Found while walking the mends, and mended**: a dark slit in the clay beside a sideways pull, on a form that was smooth there. The soft shade between surfaces took a squeezed distance for a touch.
+
+**Found in the comparison's pictures, and mended**: on a long pull the amber outline swelled to a flap beside the tip, and the tip itself was drawn a few pixels too fat, both by the same squeezed distances. Beside the finished mesh, from the same view, the two now agree.
+
+**Found by GitHub's display comparison, and mended (28 December)**: the lines for a soft pull stood in the program of every bent group, which is the longest there is, and the software graphics of the test browser lost the page over six scenes that hold no soft pull (a converted mesh in a bent group, a ball sliced in one, a sphere bent by its Lattice). They are now in programs of their own (`FLOWS` in `src/sdf-raymarch.ts` and `src/sdf-warp.ts`), used only for a group that holds a soft pull's Field, from the start of the pull. Every other group, bent or not, is drawn by exactly the programs of the last update. The long pull runs at 61 frames a second on this computer's Radeon. **Not measured on the Chromebook.** A third reading, of that switch, found nothing wrong with it and one fault beside it, also mended: pulled on a little way, up to a quarter of the reach, the soft shade and the cast shadows were not told that the form had changed, and could have stayed as they were a moment before.
+
+**Checks**: the whole check passes (2,986 Node tests, Rust, TypeScript). The programs that draw shapes without a soft pull, bent ones among them, are byte for byte those of the last update. In the test browser the live picture agrees with the finished mesh for a plain Field, for a Lattice and for a long soft pull (0.979 of the outline shared).
+
+**A second reading, of the mends alone** (28 December; the review on GitHub had ended after half a minute with nothing said, and was not counted). The reviewer rebuilt the display's sums in Node and compared them with the form itself. Found and mended: the mirrored horn under a Symmetry lost its tip or kept its thick outline; a patch of outline stood beside the clay when a pull was seen from behind; a Symmetry, Radial or Scatter inside the chosen group was missed when a spot was pressed; the shadow swelled past the tip; looking down a very long pull, some of the clay was drawn as outline; the soft shade darkened the tip while the view moved; a render's thickness was told too thin at a pulled tip on many slanted rays (some still are). On the graphics card here a horn under a Symmetry now agrees with its finished mesh in four views.
+
+## 27 December: a soft move leaves a Field under the Cage (live 23:07 UTC 27 December)
 
 Pull request #23, the next step of the plan in `docs/soft-selection.md` (your words of 27 December: "for the result to exist as a field deformer so the work is non-destructive like everything else on Esper", and "Always as a field, let's try it."). With soft selection on, **a move, a turn or a scale of a Cage's points now leaves a Field behind**: the Cage's own points stay where they were, and a row named "Soft move 1" appears under the Cage in the Scene list and holds the move.
 

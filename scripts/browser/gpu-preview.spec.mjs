@@ -56,16 +56,16 @@ async function start(page, preview, query = '') {
   await closeWorkspaceSheets(page);
 }
 // Grabs the selection's X arrow in the front view (orthographic, or in
-// perspective) and holds it 40 px to the left of where it was grabbed;
+// perspective), `from` right of the centre, and holds it 40 px to the left of where it was grabbed;
 // returns the release, and (as its \`at\`) where the pointer is held.
-async function hold(page, perspective = false) {
+async function hold(page, perspective = false, from = 0) {
   await closeWorkspaceSheets(page);
   await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click');
   if (perspective) await clickControl(page, '#lens');
   await key(page, 'f'); await key(page, 'w');
   const rect = await canvas(page).boundingBox(), cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
   const px = () => page.locator('#channel-px').inputValue(), before = await px();
-  for (const dx of [30, 45, 60, 80, 100, 120, 140]) {
+  for (const dx of [30, 45, 60, 80, 100, 120, 140].map(right => right + from)) {
     await page.mouse.move(cx + dx, cy); await page.mouse.down(); await page.mouse.move(cx + dx - 40, cy, { steps: 4 });
     if (await px() !== before) {
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -226,6 +226,18 @@ const scenes = {
     await edit(page, 'field-ty', 8.75); await edit(page, 'field-ry', 30);
     await row(page, 'SDF Cube 1').click(); await idle(page);
   },
+  // A soft spot pulled well past its reach: a Field that flows (field.ts fieldSteps), in many short steps.
+  'a cube pulled far by a soft spot': async page => {
+    await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await key(page, 'b');
+    await page.getByRole('button', { name: 'Left view', exact: true }).dispatchEvent('click'); await key(page, 'f');
+    // (Off the middle of the face, whose edges the reach then takes in unevenly.)
+    const box = await canvas(page).boundingBox(); await page.mouse.click(box.x + box.width / 2 + 20, box.y + box.height / 2 - 15); await idle(page);
+    await edit(page, 'channel-px', -60);
+    // (At part of its strength, and in a number of steps that is not whole.)
+    await row(page, 'Soft move 1').click(); await idle(page); await edit(page, 'field-strength', .9); await row(page, 'SDF Cube 1').click(); await idle(page);
+    await expect(row(page, 'Soft move 1')).toHaveCount(1);
+    await key(page, 'b');
+  },
 };
 scenes['a cube and a blended sphere, in perspective'] = scenes['a cube and a blended sphere'];
 
@@ -233,14 +245,20 @@ scenes['a cube and a blended sphere, in perspective'] = scenes['a cube and a ble
 // them only when asked for (ESPER_GPU_PREVIEW_TESTS=skip leaves them out;
 // unset, as locally, runs them). The checks before and after always run.
 const comparison = process.env.ESPER_GPU_PREVIEW_TESTS === 'skip' ? test.skip : test;
-for (const [name, build] of Object.entries(scenes)) {
+for (const [name, build] of Object.entries(scenes)) test.describe(() => {
+  // (Its many short steps are slow in software WebGL: 12.8 minutes here at full size, too long for GitHub's runners.)
+  if (name.includes('soft spot')) test.use({ deviceScaleFactor: .5 });
   comparison(`with the GPU preview on, ${name} is drawn while dragged as the finished mesh shows it`, async ({ page }, testInfo) => {
     // (A lattice's blend takes 3 minutes here. On CI's runners it took 13.6 minutes one day and, on a
     // runner 1.4 times slower in every test, ran past 15 the next, twice: twice that, for the slow days.)
     test.setTimeout(1_800_000);
+    // (At half size a line drawn at a lowered resolution is as thick as what is compared, and how far it is lowered goes by
+    // the runner's speed: full, then, while it is dragged.)
+    if (name.includes('soft spot')) await page.addInitScript(() => localStorage.setItem('esper-motion-quality-v1', 'full'));
     await start(page, true);
     await build(page);
-    const release = await hold(page, name.endsWith('perspective'));
+    // (The cube, with the gizmo, stands to the right of its horn.)
+    const release = await hold(page, name.endsWith('perspective'), name.includes('soft spot') ? 215 : 0);
     expect(await previews(page), 'drawn by the preview while dragged').toBe('1');
     const during = await canvas(page).screenshot();
     await release();
@@ -258,7 +276,7 @@ for (const [name, build] of Object.entries(scenes)) {
     expect(both / either, "the preview's silhouette is the finished mesh's").toBeGreaterThan(.95);
     expect(difference, 'shaded as the finished mesh is').toBeLessThan(20);
   });
-}
+});
 
 test('what the preview cannot draw (a group of more shapes than it takes) meshes as before, and the choice is remembered', async ({ page }) => {
   test.setTimeout(240_000);

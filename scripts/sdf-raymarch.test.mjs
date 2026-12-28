@@ -773,8 +773,9 @@ async function withoutLight(shader, ticked = 0, crisp = 0) {
   const asked = /\n    \/\/ \(Asked for once[^\n]*\n[^\n]*\n    vec2 there = value;\n    if \(pickPass > 0\.5\) there = field\(point\);\n    vec3 gradient = shadedGradient\(point, fineStep, h, there\);\n/;
   const places = [[asked, '\n'], ['vec4(normalize(gradient), thickness)', 'vec4(normalize(surfaceGradient(point, fineStep, h, value.x)), thickness)'],
     ['\n    vec3 shaded = shade(point, gradient, value.y);', '\n    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);\n    vec3 shaded = shade(point, gradient, value.y);']];
-  // (A soft selection's gradient lies behind a define of its own, which no plain program sets: soft-tint.test.mjs.)
-  return withoutDefine(places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, shader.replace(rules, '')), 'SOFT_TINT');
+  // (A soft selection's gradient lies behind a define of its own, which no plain program sets: soft-tint.test.mjs. And a
+  // Field that flows lies behind FLOWS, which only a group that holds one sets.)
+  return withoutDefine(withoutDefine(places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, shader.replace(rules, '')), 'SOFT_TINT'), 'FLOWS');
 }
 
 // Crisp edges (a converted object's tick): its near texture holds two values a
@@ -1018,12 +1019,38 @@ test('a Field and a lattice: a stack for each set of deformers, in order; more t
   assert.deepEqual(stackOf(b), [lattice.uuid]);
   const drawnGroup = drawn(source);
   assert.equal(drawnGroup.deformers.count, 2, 'the lattice once, for both stacks');
-  assert.deepEqual(Array.from(drawnGroup.deformers.data.slice(4, 8)), [1, 2, 1, 0], 'the Field: its radius and strength');
+  assert.deepEqual(Array.from(drawnGroup.deformers.data.slice(4, 8)), [1, 2, 1, 1], 'the Field: its radius, its strength and its one step');
   // A third stack (another Field on a third shape) is more than the shader takes.
   const c = sdf('sphere', { position: [-.7, 0, 0], parent: group }), second = deformer('field', c);
   const [crowded] = sources([...objects, c, second], [a]);
   assert.equal(crowded.warps.length, 3);
   assert.equal(drawn(crowded), null);
+});
+
+// (28 December: with the lines of a Field that flows in every bent group's program, software WebGL lost the page its
+// graphics context over groups that hold none.)
+test('only a group that holds a Field that flows is drawn by the programs that hold its lines, from the start of its pull', () => {
+  const renderer = { capabilities: {}, extensions: { has: () => true }, autoClear: true,
+    getRenderTarget: () => null, getActiveCubeFace: () => 0, setRenderTarget() {}, render() {} };
+  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene, renderer);
+  const group = locator(), a = sdf('sphere', { parent: group }), field = deformer('field', a), lattice = deformer('lattice', group, { offsets: lifted(), scale: [2, 2, 2] });
+  const show = objects => {
+    const packed = drawn(sources(objects, [a])[0]); assert.ok(packed, 'drawn on the GPU');
+    preview.show([packed], 1e-3);
+    return scene.children.find(child => child.userData.gpuPreview).material;
+  };
+  const plain = show([group, a, field]), both = show([group, a, field, lattice]);
+  assert.equal(plain, both, 'an ordinary Field, with a lattice or without: the one bent program');
+  assert.ok('WARPED' in plain.defines && !('FLOWS' in plain.defines));
+  field.userData.field.flow = true;
+  const flowing = show([group, a, field]);
+  assert.ok('WARPED' in flowing.defines && 'FLOWS' in flowing.defines, 'however short its move');
+  assert.equal(show([group, a, field, lattice]), flowing);
+  assert.equal(show([group, a, lattice]), plain, 'and the other again without it');
+  assert.ok(!('WARPED' in show([group, a]).defines));
+  // Pulled on within one count of steps only the last step differs: the soft shade and the shadows are drawn anew all the same.
+  const revisions = [2.05, 2.1, 2.15, 2.2].map(up => { field.userData.field.translation = [0, up * 2, 0]; show([group, a, field]); const key = []; preview.depthKey(key); return key.join(); });
+  assert.equal(new Set(revisions).size, 4, 'each pose of a pull is a surface of its own');
 });
 
 test('a drawn box keeps a material for bent groups and one for the rest, and solves its warp again only when its deformers change', () => {
@@ -1316,8 +1343,13 @@ test('the shadow pass keeps its discs to a row each, in its own program, and mar
     // (The key's row is made a unit before its facing is read, and a key left out of a frame is not marched.)
     assert.match(march, /key = keyLong > 0\.5 \? key \/ keyLong : vec3\(0\.0\);/);
     assert.match(march, /keyShare > 0\.004 && shadowLights\[0\]\.w >= 0\.0/);
-    assert.equal((march.match(/\bfield\(/g) ?? []).length, 2, `field() in traceShadow: ${(march.match(/\bfield\(/g) ?? []).length} places`);
-    assert.equal((march.match(/\bfor \(/g) ?? []).length, 2, 'one loop for the discs\' shares, one for all their marches');
+    // (As each program is compiled: those with a Field that flows read it in a line of their own, in place of the plain one.)
+    const flowing = march.replace(/#ifdef FLOWS\n([\s\S]*?)(?:#else\n[\s\S]*?)?#endif/g, (_, lines) => lines);
+    for (const [name, text] of [['plain', withoutDefine(march, 'FLOWS')], ['flowing', flowing]]) {
+      assert.doesNotMatch(text, /FLOWS/);
+      const places = (text.match(/\bfield\(/g) ?? []).length; assert.equal(places, 2, `field() in traceShadow, ${name}: ${places} places`);
+      assert.equal((text.match(/\bfor \(/g) ?? []).length, 2, `one loop for the discs' shares, one for all their marches, ${name}`);
+    }
   } finally { preview.dispose(); }
 });
 

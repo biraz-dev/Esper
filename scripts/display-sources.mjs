@@ -130,11 +130,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const then = await displaySources(pathToFileURL(folder + '/')), now = await displaySources(here);
     let differ = 0;
     for (const [i, was] of then.entries()) {
-      const is = now[i], plain = withoutDefine(is.fragment, define);
-      const same = was.vertex === is.vertex && was.fragment === plain && JSON.stringify(was.defines) === JSON.stringify(is.defines);
+      // (Taken out on both sides, for a define the commit has too, as WARPED; and on neither for a program that sets it.)
+      const is = now[i], bare = source => define in source.defines ? source.fragment : withoutDefine(source.fragment, define), plain = bare(is);
+      const same = was.vertex === is.vertex && bare(was) === plain && JSON.stringify(was.defines) === JSON.stringify(is.defines);
       if (!same) differ++;
       const lines = is.fragment.split('\n').length - plain.split('\n').length;
-      console.log(`${same ? 'the same' : 'DIFFERENT'}  ${was.name}: ${was.fragment.length} bytes at ${commit}, ${plain.length} here${lines ? ` (without ${define}'s ${lines} lines)` : ''}; defined: ${Object.keys(is.defines).join(' ') || 'nothing'}`);
+      console.log(`${same ? 'the same' : 'DIFFERENT'}  ${was.name}: ${bare(was).length} bytes at ${commit}, ${plain.length} here${lines ? ` (without ${define}'s ${lines} lines)` : ''}; defined: ${Object.keys(is.defines).join(' ') || 'nothing'}`);
     }
     console.log(differ ? `${differ} of ${then.length} sources differ from ${commit}.` : `All ${then.length} sources are byte for byte what ${commit} generates.`);
     process.exitCode = differ ? 1 : 0;

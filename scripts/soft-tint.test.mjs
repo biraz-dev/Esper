@@ -111,7 +111,7 @@ test('a tint asked for: the variant is compiled in the background for the group 
   });
 });
 
-test('only the group that holds the shape is tinted; a bent group has no variant; Analysis and Matrix keep their colours', async () => {
+test('only the group that holds the shape is tinted; a bent group has a variant of its own; Analysis and Matrix keep their colours', async () => {
   await withDisplay(({ renderer, preview, show, boxesOf }) => {
     const groups = [kinds['a ball'](), kinds['five shapes, cut and kept']()];
     softTint.tint = tintOf(groups[1].shapes[0]);
@@ -148,8 +148,11 @@ test('only the group that holds the shape is tinted; a bent group has no variant
     softTint.tint = tintOf(bent.shapes[0]);
     show([bent]); renderer.ready = () => true; show([bent]);
     const [material] = show([bent]);
-    assert.ok(!holds(material) && 'WARPED' in material.defines); assert.equal(softTint.shown, 'unavailable');
-    assert.ok(!renderer.compiled.some(holds), 'no bent program with the gradient in it is ever compiled');
+    // (Since soft spots, 27 December: a Field is left under the shape, and the gradient goes on over it.)
+    assert.ok(holds(material) && 'WARPED' in material.defines); assert.equal(softTint.shown, 'ready');
+    softTint.tint = null;
+    const [plain] = show([bent]);
+    assert.ok(!holds(plain) && 'WARPED' in plain.defines, 'with nothing to tint, the bent program without it');
   });
 });
 

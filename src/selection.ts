@@ -13,7 +13,8 @@ export function createSelection(
   getCamera: () => THREE.Camera,
   onSelect: (selected: THREE.Mesh[]) => void,
   isManipulating: () => boolean,
-  onSurfacePick: (hit: THREE.Intersection | undefined) => boolean,
+  /** What a press is on, and the press itself: true where it is another tool's, so that nothing is selected by it. */
+  onSurfacePick: (hit: THREE.Intersection | undefined, event: PointerEvent) => boolean,
   wantsSurfaceHover: () => boolean,
   onSurfaceHover: (hit: THREE.Intersection | undefined) => void,
   display: { surface: (mesh: THREE.Mesh) => THREE.Mesh; model: (mesh: THREE.Object3D) => THREE.Mesh; revision?: number } = { surface: mesh => mesh, model: mesh => mesh as THREE.Mesh },
@@ -237,7 +238,7 @@ export function createSelection(
     const intersection: SurfaceHit | undefined = surfaceAt(event.clientX, event.clientY, wantsSurfaceHover());
     // What decided the click (for tests): a shape the GPU draws, a mesh, or nothing.
     canvas.dataset.pick = !intersection ? 'none' : intersection.worldNormal ? 'gpu' : 'mesh';
-    if (onSurfacePick(intersection)) return;
+    if (onSurfacePick(intersection, event)) return;
     const hit = intersection ? display.model(intersection.object) : undefined;
     if (event.shiftKey) {
       if (hit) select(selected.includes(hit) ? selected.filter(mesh => mesh !== hit) : [...selected, hit]);

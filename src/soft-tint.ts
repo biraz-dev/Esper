@@ -13,6 +13,8 @@ export const SOFT_CURVE_INDEX = { smooth: 0, linear: 1, sharp: 2, dome: 3 } as c
 export type SoftTint = {
   /** The shape whose surface is tinted: the groups that hold it are, and no other. */
   object: THREE.Object3D;
+  /** Or all of these: a group's shapes, a shape and those beneath it (soft-spot.ts). */
+  holds?: readonly THREE.Object3D[];
   /** What is chosen, in the world: seven numbers a stretch (its two ends, then the weight it moves by), at most
    * SOFT_STRETCHES of them. */
   stretches: Float32Array;
