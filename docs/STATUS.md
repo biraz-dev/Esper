@@ -2,7 +2,7 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 28 December: soft selection goes along the form on a Cage (Surface mode)
+## 28 December: soft selection goes along the form on a Cage (Surface mode) (live 18:35 UTC, 28 December)
 
 Stage 3 of `docs/soft-selection.md`, the next in your order. On a Cage the reach can now go **along the form** instead of straight through the air, so one horn, finger or limb moves and the one beside it stays.
 
