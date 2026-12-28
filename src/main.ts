@@ -1000,7 +1000,7 @@ async function main() {
     { beforeTranslate: (position, pointer) => snapping?.snap(position, pointer) ?? { position },
       duplicate: instance => duplicateForDrag(instance), abandonDuplicate: duplicate => abandonDuplicate(duplicate as NonNullable<ReturnType<typeof duplicateForDrag>>),
       // (Soft selection's Strength, for what a soft drag moves: soft-strength.ts.)
-      softShare: () => cageHandles?.softened || softSpot?.softened ? softStrength() : 1,
+      softShare: () => !pivotEditor?.editing && (cageHandles?.softened || softSpot?.softened) ? softStrength() : 1,
       onHover: () => invalidate(), blocked: () => !!screenCut?.drawing });
   const workplane = createWorkplane(scene, renderer.domElement, () => { tools.sync(); alignWorkplaneGrid(); projectSession?.scheduleRecovery(); invalidate(); },
     placing => { if (placing) surfaceDraw?.cancel(); tools.setSuspended(gizmoSuspended()); syncPalette(); outliner.sync(selected); }, () => !isInteracting() && !polygonEditor?.drawing && !curveEditor?.drawing);

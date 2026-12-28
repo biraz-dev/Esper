@@ -30,7 +30,8 @@ function read(linear: THREE.Matrix3): { axis: THREE.Vector3 | null; angle: numbe
   if (off(x.lengthSq() - 1) || off(y.lengthSq() - 1) || off(z.lengthSq() - 1) || off(x.dot(y)) || off(y.dot(z)) || off(z.dot(x)) || !(linear.determinant() > 0)) return null;
   const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().setFromMatrix3(linear));
   const angle = 2 * Math.acos(Math.min(1, Math.abs(q.w)));
-  if (!(angle > 1e-9)) return { axis: null, angle: 0 };
+  // (A whole turn of a tilted gizmo comes back as one of up to 1e-7, about an axis that is only rounding.)
+  if (!(angle > 1e-6)) return { axis: null, angle: 0 };
   return { axis: new THREE.Vector3(q.x, q.y, q.z).multiplyScalar(q.w < 0 ? -1 : 1).normalize(), angle };
 }
 

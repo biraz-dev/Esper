@@ -15,11 +15,13 @@ On your word: "we need something for opacity so that you can do very subtle move
 1. **What you hold is softened too**, not only what goes along with it.
 2. **A drag with B held sets one or the other**: whichever way it first goes decides. 200 pixels are the whole range.
 3. **One Strength for all three modes**, kept while the page is open, 100% to begin with. The footer names it beside the reach whenever it is below 100%.
-4. **A number typed in the Inspector is exact**: 12 mm is 12 mm at any strength.
+4. **The Inspector is exact**: a number typed there, its Scale slider and a middle-drag on its boxes do what they say at any strength.
 5. **The Field left behind holds the move as it was made**, with its own Strength at 1. So nudges at different strengths join in one Field, and a Field can still be turned down later with its own Strength.
 6. **The gradient never fades out altogether**: at 1% it is still drawn at about a third, so the reach can be read.
 
-**Limits**: during a gizmo drag at a low strength the gizmo goes with your hand and the clay lags behind it; it comes back to the clay when you let go. With grid snap on, the hand's steps snap and the clay moves its share of each. Nothing was measured on the Chromebook; the display draws what it drew before.
+**Limits**: during a gizmo drag at a low strength the gizmo goes with your hand and the clay lags behind it; it comes back to the clay when you let go. With a snap on, it is the hand that snaps, and the clay goes its share of the way there. Nothing was measured on the Chromebook; the display's programs are unchanged.
+
+**The review before the pull request** found these, mended: a move with Surface snap and Align normal swung round an arc instead of going its share straight; a turn let go at exactly a whole one could leave a part turn about a stray axis; the footer gave the hand's numbers, not the clay's; a shape with nothing near it went the whole way in Object mode though the footer named the strength; a gizmo drag of the pivot could be softened; and the Strength box could be left showing a number that was not the strength.
 
 ## 28 December: soft selection goes along the form on a Cage (Surface mode) (live 18:35 UTC, 28 December)
 

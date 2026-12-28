@@ -366,8 +366,8 @@ export function createSoftSpot(options: SoftSpotOptions) {
 
   return {
     get interacting() { return !!drag || !!reaching; },
-    /** Whether the gizmo's drag under way is a soft one: of the spot, or of shapes with others going along. */
-    get softened() { return !!gesture || !!shapes?.active; },
+    /** Whether the gizmo's drag under way is a soft one: of the spot, or of whole shapes. */
+    get softened() { return !!gesture || !!shapes?.softens; },
     get targets() { return spot && spot.owner === getSelected() ? [spot.target] : []; },
     get selection(): SoftSpotKept | null { return spot ? { id: spot.owner.uuid, at: spot.target.position.toArray(), way: wayOf(spot.target).toArray() } : null; },
     /** The spot as Undo kept it, on the shape as it is now. */

@@ -53,6 +53,8 @@ test('Strength softens what the gizmo and a dragged spot do, whole shapes and cl
   const reach = await page.locator('#spot-soft-reach').inputValue();
   await canvas(page).focus(); await page.keyboard.down('b'); await drag(middle.x + 150, middle.y + 60, 4, -60); await page.keyboard.up('b'); await idle(page);
   await expect(strength).toHaveValue('50'); await expect(page.locator('#spot-soft-reach')).toHaveValue(reach); await expect(page.locator('#spot-soft-on')).toBeChecked();
+  // Left empty, the box says the strength again.
+  await strength.fill(''); await strength.blur(); await expect(strength).toHaveValue('50');
   // The next, at another strength, joins the Field; a number typed is where the ball then stands.
   await nudge(); await expect(rows).toHaveCount(3); await edit(page, 'channel-px', 12); expect((await place())[0]).toBeCloseTo(12, 3);
   // A spot on the clay: its button goes half the hand's way.

@@ -99,8 +99,12 @@ test('Moved shapes leaves none; nothing in reach leaves none; copies made by the
   page.tool.set({ on: true, reach: 40, curve: 'linear', field: false }); page.drag(move(0, 10, 0));
   assert.equal(page.wholes().length, 0); near(at(balls[1]), [10, 7.5, 0]);
   page.tool.set({ on: true, reach: 5, curve: 'linear', field: true }); page.drag(move(0, 10, 0)); assert.equal(page.wholes().length, 0); near(at(balls[1]), [10, 7.5, 0]);
-  page.tool.set({ on: true, reach: 40, curve: 'linear', field: true }); page.log.copying = true; page.drag(move(0, 10, 0)); near(at(balls[1]), [10, 7.5, 0]);
-  page.log.copying = false; page.tool.set({ on: false, reach: 40, curve: 'linear', field: true }); page.drag(move(0, 10, 0)); near(at(balls[1]), [10, 7.5, 0]);
+  page.tool.set({ on: true, reach: 40, curve: 'linear', field: true }); page.log.copying = true; assert.equal(page.tool.softens, false); page.drag(move(0, 10, 0)); near(at(balls[1]), [10, 7.5, 0]);
+  page.log.copying = false;
+  // (A drag is a soft one with Soft on, also with nothing in reach to go along: soft-strength.ts.)
+  page.tool.set({ on: true, reach: .001, curve: 'linear', field: true }); assert.equal(page.tool.softens, true);
+  page.tool.set({ on: false, reach: .001, curve: 'linear', field: true }); assert.equal(page.tool.softens, false);
+  page.tool.set({ on: false, reach: 40, curve: 'linear', field: true }); page.drag(move(0, 10, 0)); near(at(balls[1]), [10, 7.5, 0]);
 });
 
 test('a group goes whole with all it holds; hidden rows, Fields, Lattices and curves are not carried, nor what stands in another group', () => {

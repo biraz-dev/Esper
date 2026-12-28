@@ -44,6 +44,16 @@ export function shareOfChange(delta: THREE.Matrix4, share: number, gesture: obje
   return new THREE.Matrix4().fromArray(delta.elements.map((value, i) => still[i] + share * (value - still[i])));
 }
 
+/** `share` of a move that may turn as it goes (Surface snap with Align normal turns what it puts down): that much of
+ * the way, straight, and that much of the turn about itself. Read as one turn, the two would swing it round an arc. */
+export function shareOfMove(from: THREE.Matrix4, to: THREE.Matrix4, share: number): THREE.Matrix4 {
+  const undo = from.clone().invert();
+  if (share === 1) return to.clone().multiply(undo);
+  const at = new THREE.Vector3(), turn = new THREE.Quaternion(), size = new THREE.Vector3(), end = new THREE.Vector3(), turned = new THREE.Quaternion();
+  from.decompose(at, turn, size); to.decompose(end, turned, size);
+  return new THREE.Matrix4().compose(at.lerp(end, share), turn.slerp(turned, share), size).multiply(undo);
+}
+
 /** The Strength box of an Inspector's Soft row. Returns what shows it as it now is. */
 export function createStrengthBox(root: ParentNode, id: string, set: (strength: number) => void, done: () => void): () => void {
   const box = root.querySelector<HTMLInputElement>(id);
@@ -51,5 +61,8 @@ export function createStrengthBox(root: ParentNode, id: string, set: (strength: 
   // (As the reach's: Enter sets it, as the focus goes back to the view.)
   box.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); done(); } };
   box.onchange = () => { const value = Number(box.value); if (box.value !== '' && Number.isFinite(value) && value > 0) set(value / 100); };
-  return () => { if ((root as Document).activeElement !== box) { setValue(box, String(Math.round(strength * 100))); } };
+  const show = () => setValue(box, String(Math.round(strength * 100)));
+  // (Left empty, or past its ends: it says again what the strength is.)
+  box.onblur = show;
+  return () => { if ((root as Document).activeElement !== box) show(); };
 }

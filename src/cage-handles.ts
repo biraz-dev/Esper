@@ -632,7 +632,10 @@ export function createCageHandles(options: CageHandlesOptions) {
     event.preventDefault(); event.stopImmediatePropagation();
     softKey.dragged = true;
     const rect = canvas.getBoundingClientRect();
-    if (!soft.on) soft = { ...soft, on: true, reach: soft.reach > 0 ? soft.reach : startingReach(object) };
+    if (!soft.on) {
+      soft = { ...soft, on: true, reach: soft.reach > 0 ? soft.reach : startingReach(object) };
+      tools?.say(`Soft selection · Reach ${softSaid(soft.reach)} mm${strengthSaid()} · B held and dragged sets the reach, up and down the strength`);
+    }
     reaching = { id: event.pointerId, x: event.clientX, y: event.clientY, way: null, strength: softStrength(), reach: soft.reach, perPixel: screenPixel(object, rect.height) };
     setNavigation(false);
     rechoose(false); showRing(); redraw();

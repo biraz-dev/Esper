@@ -167,6 +167,8 @@ export function createSoftObjects(options: SoftObjectsOptions) {
 
   return {
     get active() { return !!gesture; },
+    /** Whether a drag of what is chosen is a soft one, also where nothing stands near enough to go along. */
+    get softens() { return on && !isCopying() && roots().length > 0; },
     set(next: SoftObjectsLook & { on: boolean }) { ({ on } = next); look = { reach: next.reach, curve: next.curve, field: next.field }; },
     begin, apply, cancel, end, roots,
     /** All that these marks' shapes hold, by the share each goes by. */
