@@ -74,7 +74,7 @@ export function softPoints(places: readonly (Place | undefined)[], core: readonl
   if (!settings.on || !core.length) return { ids, weights };
   const reach = softReach(settings.reach);
   if (settings.along && links && places.every((place): place is Place => !!place)) {
-    softAlong(places, links, core.map(({ a, b, weight }) => ({ a: places[a], b: places[b], weight })), reach, settings.curve).forEach((weight, id) => {
+    softAlong(places, links, core.map(({ a, b, weight }) => ({ a: places[a], b: places[b], weight, ends: [a, b] as const })), reach, settings.curve).forEach((weight, id) => {
       if (weight >= SOFT_LEAST_WEIGHT && !chosen.has(id) && !still.has(id)) { ids.push(id); weights.push(weight); }
     });
     return { ids, weights };
@@ -92,25 +92,35 @@ export function softPoints(places: readonly (Place | undefined)[], core: readonl
   return { ids, weights };
 }
 
+/** The number of the place nearest `at`, the first of several; -1 where there is none. */
+export function nearestPlace(places: readonly Place[], at: Place): number {
+  let nearest = -1, least = Infinity;
+  places.forEach((place, id) => { const off = Math.hypot(place[0] - at[0], place[1] - at[1], place[2] - at[2]); if (off < least) { least = off; nearest = id; } });
+  return nearest;
+}
+
 /**
  * Surface: every point's weight by its distance along the cage from what is chosen, so that one finger moves and not
  * the one beside it. The walk goes from point to point over the cage's faces (`links`: cageLinks), each step as long
- * as it is between the places; it begins at the points that lie on the stretches, and at the nearest to each
- * stretch's ends (a Field keeps its stretches as places: the cage may have been pulled about beneath it since). 0 for
- * a point out of reach. As many weights as places.
+ * as it is between the places. It begins at the points each stretch ends on (`ends`; the nearest to it where they are
+ * not told) and those next to them, each as far out as it now lies from that end, for the cage may have been pulled
+ * about since; and at the points between that lie on the stretch. A point that is merely near a stretch, on another
+ * finger, begins nothing. 0 for a point out of reach. As many weights as places.
  */
-export function softAlong(places: readonly Place[], links: readonly (readonly number[])[], stretches: readonly { a: Place; b: Place; weight: number }[], reach: number, curve: SoftCurve): number[] {
+export function softAlong(places: readonly Place[], links: readonly (readonly number[])[], stretches: readonly { a: Place; b: Place; weight: number; ends?: readonly [number, number] }[], reach: number, curve: SoftCurve): number[] {
   const most = places.map(() => 0), far = (a: Place, b: Place) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   for (const weight of new Set(stretches.map(stretch => stretch.weight))) {
     if (!(weight > 0)) continue;
     const from = places.map(() => Infinity);
-    for (const { a, b } of stretches.filter(stretch => stretch.weight === weight)) {
-      places.forEach((place, id) => { if (distanceToStretch(place, a, b) <= 1e-6 * reach) from[id] = 0; });
-      for (const end of [a, b]) {
-        let nearest = -1, least = Infinity;
-        places.forEach((place, id) => { const off = far(place, end); if (off < least) { least = off; nearest = id; } });
-        if (nearest >= 0) from[nearest] = Math.min(from[nearest], least);
-      }
+    for (const { a, b, ends } of stretches.filter(stretch => stretch.weight === weight)) {
+      const held = new Set<number>();
+      [a, b].forEach((end, k) => {
+        const id = ends && places[ends[k]] ? ends[k] : nearestPlace(places, end);
+        if (id < 0) return;
+        held.add(id);
+        for (const near of [id, ...(links[id] ?? [])]) from[near] = Math.min(from[near], far(places[near], end));
+      });
+      for (const id of held) for (const next of links[id] ?? []) if (!held.has(next) && distanceToStretch(places[next], a, b) <= 1e-6 * reach) { held.add(next); from[next] = 0; }
     }
     // (The nearest not yet settled goes first, as far as the reach. A cage has points by the dozen, so a queue of
     // those begun is enough.)

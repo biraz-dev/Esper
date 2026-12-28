@@ -8,7 +8,7 @@ import { CAGE_PARTS, cageFaceEdges, cageLinks, cageOuterEdges, cagePartCount, ca
 import { SOFT_REACH_SHARE, softCore, softPoints, softReach, softReachDragged, type SoftCore, type SoftSettings } from './cage-soft';
 import { SOFT_CURVE_INDEX, softPointsShown, softStretches, softTint, type SoftTint } from './soft-tint';
 import { SOFT_FIELD_NAMES, cageBaseUnder, cageFieldsActing, cageFieldsOf, cageForm, previewCageField, softFieldJoined, softFieldMade, type CageField, type CageFieldPreview,
-  type SoftKind } from './cage-fields';
+  softFieldFrame, softFieldsHold, type SoftKind } from './cage-fields';
 import type { FieldData } from './field';
 import { CAGE_TOOLS, cageRefusalWords, cageChosenAfter, cageCreased, cageCreaseOf, cageEditOf, cageSlid, cageSlideMerges, cageSlideWords, cageToolFor, cageToolRefusal, cageToolsOf,
   type CageEdit, type CageEdited, type CageRail, type CageSlide, type CageTool } from './cage-tools';
@@ -163,7 +163,7 @@ export function createCageHandles(options: CageHandlesOptions) {
   // the handles' places are read from; `base` the Cage's own record and `fields` the Fields over it. `core` and
   // `centre`: what was chosen, in the world, for a Field this gesture may leave; `left`: that Field as it stands.
   type Left = { preview: CageFieldPreview; kind: SoftKind | null };
-  let gesture: (CageGestureStart & { owner: THREE.Mesh; base: CageRecord; fields: CageField[]; core: number[]; centre: THREE.Vector3; made: object; joined: object;
+  let gesture: (CageGestureStart & { owner: THREE.Mesh; base: CageRecord; fields: CageField[]; core: number[]; ends: number[]; centre: THREE.Vector3; made: object; joined: object;
     join: Kept | null; left: Left | null; cancelled: boolean }) | null = null;
   // The Field the last soft move left, and all that must still be as it was for the next nudge to join it (the
   // owner's rule: the same selection, reach and falloff, the same kind of move, nothing else done in between).
@@ -409,10 +409,11 @@ export function createCageHandles(options: CageHandlesOptions) {
     // and a chosen point must lie on what was chosen to move whole.)
     const at = new Map(firm().map(point => [point.userData.cagePoint as number, cagePointWorld(object, record, point.userData.cagePoint as number)]));
     const core = softHeart.flatMap(({ a, b, weight }) => at.has(a) && at.has(b) ? [...at.get(a)!.toArray(), ...at.get(b)!.toArray(), weight] : []);
+    const ends = softHeart.flatMap(({ a, b }) => at.has(a) && at.has(b) ? [a, b] : []);
     const centre = [...at.values()].reduce((sum, place) => sum.add(place), new THREE.Vector3()).divideScalar(Math.max(1, at.size));
-    const join = kept && kept.owner === object && kept.base === base && kept.chosen === chosenKey() && kept.reach === soft.reach && kept.curve === soft.curve && kept.data.soft?.along === (soft.along || undefined)
+    const join = kept && kept.owner === object && kept.base === base && kept.chosen === chosenKey() && kept.reach === soft.reach && kept.curve === soft.curve && !!kept.data.soft?.along === !!soft.along
       && kept.field.userData.field === kept.data && kept.field.matrixWorld.equals(kept.matrix) && cageFieldsOf(object).at(-1) === kept.field ? kept : null;
-    gesture = { owner: object, record, base, fields: cageFieldsActing(object).fields, core, centre, made: {}, joined: {}, join, left: null, cancelled: false, handles: points.map(point => {
+    gesture = { owner: object, record, base, fields: cageFieldsActing(object).fields, core, ends, centre, made: {}, joined: {}, join, left: null, cancelled: false, handles: points.map(point => {
       const id = point.userData.cagePoint as number;
       return { id, handle: point.position.clone(), point: cagePointWorld(object, record, id), weight: THREE.MathUtils.clamp(point.userData.selectionWeight ?? 1, 0, 1), soft: isSoft(point) };
     }) };
@@ -466,7 +467,7 @@ export function createCageHandles(options: CageHandlesOptions) {
     if (join && joined) return { preview: { field: join.field, matrix: joined.matrix, data: joined.data }, kind: null };
     const made = softFieldMade(change, gesture.core, gesture.centre, soft.reach, soft.curve, gesture.made);
     if (!made) return null;
-    const data: FieldData = soft.along ? { ...made.data, soft: { ...made.data.soft!, along: true } } : made.data;
+    const data: FieldData = soft.along ? { ...made.data, soft: { ...made.data.soft!, along: { ends: gesture.ends, frame: softFieldFrame(gesture.owner, made.matrix) } } } : made.data;
     return { preview: { field: null, matrix: made.matrix, data }, kind: made.kind };
   }
   function cancel() {
@@ -483,7 +484,8 @@ export function createCageHandles(options: CageHandlesOptions) {
     });
   }
   function end() {
-    if (fieldDrag) { endCageDrag(fieldDrag); fieldDrag = null; }
+    // (A soft Field moved elsewhere on its Cage takes hold of the points there.)
+    if (fieldDrag) { softFieldsHold(fieldDrag); endCageDrag(fieldDrag); fieldDrag = null; }
     if (!gesture) return;
     const ended = gesture.owner, left = gesture.left, join = gesture.join, base = gesture.base;
     gesture = null;
@@ -748,6 +750,7 @@ export function createCageHandles(options: CageHandlesOptions) {
       else {
         tools.step(() => {
           object.userData.cage = edited.model;
+          softFieldsHold(object, record);
           if (part !== edited.part) setPart(edited.part, false);
           pick(object, cageChosenAfter(edited.model, edited), true);
         });
@@ -864,6 +867,7 @@ export function createCageHandles(options: CageHandlesOptions) {
       // (The Cage is no longer the slide's: the merged cage is not put in its place, and the pose is taken back.)
       if (!slideHolds()) { slideOver(undefined, true); return; }
       mine.object.userData.cage = edited.model;
+      softFieldsHold(mine.object, mine.record);
       pick(mine.object, cageChosenAfter(edited.model, edited), true);
       onChange();
       const fewer = mine.record.verts.length - edited.model.verts.length;

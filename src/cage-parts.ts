@@ -71,6 +71,25 @@ export function cagePartsPoints(record: Pick<CageRecord, 'cells' | 'verts'>, par
   return { ids: [...weight.keys()], weights: [...weight.values()] };
 }
 
+/** Where the points `ids` of `before` are in `after`, the same cage with a loop cut in it or merged away, or a part
+ * drawn out: the point that stands at the same place, or for one that is gone the nearest left of those next to it
+ * along the cage. Never the nearest through space, which may be another finger's. -1 where there is none. */
+export function cagePointsAfter(before: Pick<CageRecord, 'cells' | 'verts'>, after: Pick<CageRecord, 'cells' | 'verts'>, ids: readonly number[]): number[] {
+  const far = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), links = cageLinks(before);
+  const kept = (id: number) => { const at = before.verts[id]; return !at ? -1 : after.verts[id] && far(after.verts[id], at) < 1e-9 ? id : after.verts.findIndex(place => far(place, at) < 1e-9); };
+  const found = new Map<number, number>();
+  return ids.map(id => {
+    if (found.has(id)) return found.get(id)!;
+    let now = kept(id), ring = [id];
+    for (const seen = new Set(ring); now < 0 && ring.length;) {
+      ring = [...new Set(ring.flatMap(each => links[each] ?? []))].filter(each => !seen.has(each)).sort((one, other) => far(before.verts[one], before.verts[id]) - far(before.verts[other], before.verts[id]));
+      for (const each of ring) { seen.add(each); if (now < 0) now = kept(each); }
+    }
+    found.set(id, now);
+    return now;
+  });
+}
+
 const linked = new WeakMap<object, number[][]>();
 /** The points next to each point along the cage: over a side of a face, or straight across one, of any of its cells. */
 export function cageLinks(record: Pick<CageRecord, 'cells' | 'verts'>): number[][] {

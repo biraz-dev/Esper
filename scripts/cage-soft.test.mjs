@@ -206,4 +206,8 @@ test('along the cage: a finger is walked up and not jumped across to the next; e
     got.forEach((weight, id) => assert.ok(Math.abs(weight - Math.max(...seeds.map(([seed, whole]) => whole * softWeight(d[seed][id], reach, curve)))) < 1e-9, `${curve} ${reach} ${id}`));
   }
   assert.equal(softAlong(record.verts, links, [], 3, 'smooth').some(weight => weight), false);
+  // Fingers that touch: a point of the other that stands at the same place begins nothing.
+  const { record: shut, at: their } = hand(5, 0), end = their.left.at(-1)[1], twin = their.right.at(-1)[0], place_ = shut.verts[end];
+  assert.deepEqual(place_, shut.verts[twin]);
+  for (const id of [end, twin]) { const got = softAlong(shut.verts, cageLinks(shut), [{ a: place_, b: place_, weight: 1, ends: [id, id] }], 2, 'smooth'); assert.deepEqual([got[end], got[twin]], id === end ? [1, 0] : [0, 1]); }
 });

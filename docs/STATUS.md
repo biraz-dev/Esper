@@ -23,7 +23,10 @@ Stage 3 of `docs/soft-selection.md`, the next in your order. On a Cage the reach
 - **Only on a Cage.** Other shapes have no cage to walk: that is stage 4, whose cost has to be measured first.
 - **Two parts that only pass through each other are not joined** for it: the reach goes on only where the cage itself does.
 - **The gradient is an estimate between the cage's points**, and the clay moves by the points: on a test cage of two fingers half a finger's width apart it is within 0.13 of the true weight (1 being whole). On a cage of more than 64 points, those with the greatest weights are used, and the tint is rougher towards the edge of a wide reach.
+- **Under a Field that moved farther than about half its reach, a point dragged by hand can stop short** of the hand: 5 of 108 trial drags, at the most by the length of the drag. Volume has such places too, where a Field folds the form over.
 - **Nothing was measured on the Chromebook.** The tint is drawn only while a soft selection shows; every other display program is byte for byte what it was.
+
+**Found by the review before it shipped, and mended**: a point dragged by hand under a Surface Field that had moved far went the wrong way, by up to 57 mm; after a loop was merged away under its Field, or the chosen tip was dragged on by hand, the finger beside it could move in its place (the Field now remembers which points it was left on); the middle of a large choice was drawn as if it did not move; a pinned point was tinted though it stays; and a painted Field, selected, was worked out anew at every frame. Each has a test but the last, and the tests were tried on the faults themselves.
 
 ## 28 December: soft selection moves whole shapes (Object mode)
 

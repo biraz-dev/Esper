@@ -290,6 +290,15 @@ test('a cage\'s points for the tint: a finger tinted evenly from its tip down, n
   }
 });
 
+test('the middle of what is chosen is tinted whole, where every point about it is chosen too', () => {
+  const { record, at } = hand(5), links = cageLinks(record), chosen = at.left.slice(3).flat();
+  for (const curve of SOFT_CURVES) for (const reach of [.4, 1, 2]) {
+    const weights = softAlong(record.verts, links, chosen.map(id => ({ a: record.verts[id], b: record.verts[id], weight: 1, ends: [id, id] })), reach, curve), points = softPointsShown(record.verts.map((place, id) => ({ at: place, weight: weights[id] })), links, reach, curve);
+    // (From a fifth of a cell inside the edge: there the packed direction is a few hundredths of a cell out.)
+    for (let y = record.verts[chosen[0]][1] + .2; y < record.verts[chosen.at(-1)][1]; y += .1) for (const x of [0, .5]) assert.ok(spotTint(points, reach, curve, [x, y, 0]) > .87, `${curve}, reach ${reach}, at ${x}, ${y.toFixed(1)}: ${spotTint(points, reach, curve, [x, y, 0])}`);
+  }
+});
+
 test('more points than the display holds: the heaviest, and the nearest of those that stay; one that is no place is left out', () => {
   const many = Array.from({ length: 200 }, (_, i) => ({ at: [i, 0, 0], weight: i < 90 ? 1 - i / 100 : 0 })), kept = softPointsShown(many, many.map((_, i) => [i - 1, i + 1].filter(j => j >= 0 && j < 200)), 100, 'linear'); assert.equal(kept.length, 4 * 2 * SOFT_STRETCHES);
   const places = [...kept].filter((_, i) => i % 4 === 0); assert.deepEqual(places.slice(0, 48), Array.from({ length: 48 }, (_, i) => i)); assert.deepEqual(places.slice(48), Array.from({ length: 16 }, (_, i) => 90 + i));

@@ -83,29 +83,33 @@ export function softPointsShown(points: readonly { at: readonly number[]; weight
   // (One that stays lies as far as the way on from its nearest neighbour that moves, and never within the reach. No
   // farther than FAR: it says where the tint ends, and is not to pull on the tint of a finger beside it.)
   const ways = points.map((_, id) => out[id] < 2 ? out[id] : Math.min(FAR, Math.max(1, (links[id] ?? []).reduce((least, next) => sound[id] && out[next] < 2 ? Math.min(least, out[next] + far(id, next) / size) : least, 2))));
+  // (Whether a point is chosen and all those next to it are.)
+  const midst = (id: number) => ways[id] === 0 && (links[id] ?? []).length > 0 && links[id].every(next => ways[next] === 0);
   const most = 2 * SOFT_STRETCHES;
   let kept = points.map((_, id) => id).filter(id => sound[id]);
   if (kept.length > most) {
-    const moved = kept.filter(id => points[id].weight > 0).sort((one, other) => points[other].weight - points[one].weight).slice(0, most * 3 / 4);
+    // (Those in the midst of what is chosen last: the ones at its edge tell of them too.)
+    const moved = kept.filter(id => points[id].weight > 0).sort((one, other) => +midst(one) - +midst(other) || points[other].weight - points[one].weight).slice(0, most * 3 / 4);
     const off = (id: number) => Math.min(...moved.map(other => far(id, other)));
     kept = [...moved, ...kept.filter(id => !(points[id].weight > 0)).map(id => ({ id, off: off(id) })).sort((one, other) => one.off - other.off).map(({ id }) => id).slice(0, most - moved.length)];
   }
   const numbers = new Float32Array(4 * kept.length);
   kept.forEach((id, i) => {
     // (One chosen whose neighbours say no way, all round it alike: it grows straight out from it, which the display
-    // takes a point with neither to mean.) Which way it grows, by the neighbours: the steps to each, against what lies between (least squares, held a little).
+    // takes a point with neither to mean. One in the midst of others chosen is told a hair out instead: nothing grows there.) Which way it grows, by the neighbours: the steps to each, against what lies between (least squares, held a little).
+    // (To one past where the tint ends it grows by the way there.)
     const m = [0, 0, 0, 0, 0, 0], b = [0, 0, 0], at = points[id].at;
     if (ways[id] < FAR) for (const next of links[id] ?? []) {
       const length = far(id, next);
-      if (!(length > 0) || !(ways[next] < FAR)) continue;
-      const x = (points[next].at[0] - at[0]) / length, y = (points[next].at[1] - at[1]) / length, z = (points[next].at[2] - at[2]) / length, rise = (ways[next] - ways[id]) * size / length;
+      if (!(length > 0)) continue;
+      const x = (points[next].at[0] - at[0]) / length, y = (points[next].at[1] - at[1]) / length, z = (points[next].at[2] - at[2]) / length, rise = ways[next] < FAR ? (ways[next] - ways[id]) * size / length : 1;
       m[0] += x * x; m[1] += x * y; m[2] += x * z; m[3] += y * y; m[4] += y * z; m[5] += z * z; b[0] += x * rise; b[1] += y * rise; b[2] += z * rise;
     }
     const hold = .01 + .01 * (m[0] + m[3] + m[5]), [xx, xy, xz, yy, yz, zz] = [m[0] + hold, m[1], m[2], m[3] + hold, m[4], m[5] + hold];
     const [p, q, r] = [yy * zz - yz * yz, xz * yz - xy * zz, xy * yz - xz * yy], whole = xx * p + xy * q + xz * r;
     const way = [(p * b[0] + q * b[1] + r * b[2]) / whole, (q * b[0] + (xx * zz - xz * xz) * b[1] + (xy * xz - xx * yz) * b[2]) / whole, (r * b[0] + (xy * xz - xx * yz) * b[1] + (xx * yy - xy * xy) * b[2]) / whole];
     const steep = Math.max(1, Math.hypot(...way));
-    numbers.set([at[0], at[1], at[2], softSpotPacked(ways[id], way[0] / steep, way[1] / steep, way[2] / steep)], 4 * i);
+    numbers.set([at[0], at[1], at[2], softSpotPacked(midst(id) ? .002 : ways[id], way[0] / steep, way[1] / steep, way[2] / steep)], 4 * i);
   });
   return numbers;
 }

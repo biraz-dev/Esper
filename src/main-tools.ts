@@ -8,7 +8,7 @@ import { withDescendants, parentOf } from './hierarchy';
 import { normalizeShellSDF, normalizePanelSDF, PANEL_JOINTS, sdfScopeGroups, sdfAssemblies, sdfAssemblyScope } from './sdf-scope';
 import { panelDefaults } from './panel-cuts';
 import { isLocator, colorLocator, createLocatorGeometry } from './locator';
-import { SOFT_FIELD_NAMES, cageCollapsed, isSoftField, softFieldPoints, softFieldShown, type SoftFieldMade } from './cage-fields';
+import { SOFT_FIELD_NAMES, cageCollapsed, isSoftField, softFieldAlong, softFieldPoints, softFieldShown, type SoftFieldMade } from './cage-fields';
 import { cageLinks } from './cage-parts';
 import { SOFT_CURVE_INDEX, softPointsShown, softStretches } from './soft-tint';
 import { type CylinderParameters, getCylinderParameters, normalizeCylinderParameters, createCylinderGeometry } from './cylinder';
@@ -849,10 +849,12 @@ export function createMainTools(deps: ToolsDeps) {
         modifiers.update(); commitEdit(); invalidate(); syncPaletteSoon();
       },
       along: (field, on) => {
-        const data = field.userData.field as FieldData | undefined;
+        const data = field.userData.field as FieldData | undefined, cage = parentOf(field, objects);
         if (!data?.soft || !isSoftField(field) || !!data.soft.along === on || isSceneBusy()) return;
+        const along = on && cage && isCage(cage) ? softFieldAlong(cage, field, objects) : null;
+        if (on && !along) return;
         beginEdit();
-        field.userData.field = normalizeField({ ...data, soft: { core: data.soft.core, curve: data.soft.curve, ...(on ? { along: true as const } : {}) } });
+        field.userData.field = normalizeField({ ...data, soft: { core: data.soft.core, curve: data.soft.curve, ...(along ? { along } : {}) } });
         modifiers.update(); commitEdit(); invalidate(); syncPaletteSoon();
       },
       // Move shapes whole: a Field that bends what it stands over moves instead the shapes beside it, each whole; and back.
