@@ -1170,7 +1170,38 @@ ${deformerFunctions}
     vec4 guess = s == 0 ? textureLod(warp0, at, 0.0) : textureLod(warp1, at, 0.0);
     return vec4(p + guess.xyz, max(guess.w, 0.05));
   }
+  // Stack s's rest point for p, near enough for Newton's steps to land it: each step of each Field undone in turn, from
+  // the last, by putting its own displacement back (which shrinks the miss by half or more each time, a step being
+  // short). For a stack with a Field that flows and no lattice: ahead of a long pull space is squeezed so hard that
+  // what lies between the warp's texels is no guess at all. Any other stack keeps the warp's guess, q.
+  vec3 warpBack(int s, vec3 p, vec3 q) {
+    vec4 order = stacks[s];
+    bool flows = false;
+    for (int k = 0; k < 4; k++) if (order[k] > -0.5) {
+      vec4 data = deformerData[int(order[k] + 0.5)];
+      if (data.x < 0.5) return q;
+      if (data.w > 1.5) flows = true;
+    }
+    if (!flows) return q;
+    for (int k = 3; k >= 0; k--) if (order[k] > -0.5) {
+      int d = int(order[k] + 0.5);
+      vec4 data = deformerData[d];
+      vec3 u = (deformerInverse[d] * vec4(p, 1.0)).xyz;
+      for (int part = int(data.w + 0.5) - 1; part >= 0; part--) {
+        mat4 change = float(part) > data.w - 1.5 ? deformerLast[d] : deformerTransform[d];
+        vec3 gone = deformerTransform[d][3].xyz * (data.z * float(part)), to = u - gone, y = to;
+        for (int i = 0; i < 5; i++) {
+          float t = min(length(y) / data.y, 1.0);
+          y = to - (1.0 - t * t * t * (10.0 + t * (-15.0 + 6.0 * t))) * data.z * ((change * vec4(y, 1.0)).xyz - y);
+        }
+        u = gone + y;
+      }
+      p = (deformerFrame[d] * vec4(u, 1.0)).xyz;
+    }
+    return p;
+  }
   vec4 warpPoint(int s, vec3 p, vec3 q) {
+    q = warpBack(s, p, q);
     // One forward map per pass (one copy of it in the shader): each pass
     // tries x, keeps it if it lands nearer (or was a halved step), and
     // picks the next point to try.
@@ -1190,6 +1221,19 @@ ${deformerFunctions}
       } else { step *= 0.5; x = q - step; halved = true; }
     }
     return vec4(q, max(leastStretch(jacobian), 0.05));
+  }
+  // How long a step a ray may take from p. All that a Field which flows moves stays within the tube its ball sweeps
+  // (field.ts fieldSteps); outside it space is as it was, and the form's distance there knows nothing of what was
+  // pulled into the tube: a ray goes no farther than to the tube, and within it by a tenth of the ball at a time.
+  float warpRoom(vec3 p) {
+    float room = stepCap;
+    for (int d = 0; d < DEFORMERS; d++) if (deformerData[d].x > 0.5 && deformerData[d].w > 1.5) {
+      vec3 u = (deformerInverse[d] * vec4(p, 1.0)).xyz, along = deformerTransform[d][3].xyz * deformerData[d].z * (deformerData[d].w - 1.0);
+      float away = length(u - along * clamp(dot(u, along) / max(dot(along, along), 1e-20), 0.0, 1.0)) - deformerData[d].y;
+      mat3 frame = mat3(deformerFrame[d]);
+      room = min(room, (max(away, 0.0) + 0.1 * deformerData[d].y) * min(length(frame[0]), min(length(frame[1]), length(frame[2]))));
+    }
+    return room;
   }
 #endif
 
@@ -2005,6 +2049,9 @@ ${run}
       if (t > leave) discard;
       float d = field(origin + direction * t).x / lipschitz;
       if (d < epsilon) { float share = t / aoRadius; gl_FragColor = vec4(share * share, 0.0, 0.0, 1.0); return; }
+#ifdef WARPED
+      d = min(d, warpRoom(origin + direction * t));
+#endif
       t += max(d, least);
     }
     discard;
@@ -2249,7 +2296,7 @@ ${run}
       if (previous < 1e19) { beforeD = previous; beforeT = last; }
       last = t; previous = d;
 #ifdef WARPED
-      d = min(d, stepCap);
+      d = min(d, warpRoom(origin + light * t));
 #endif
       t += max(d, footprint);
       if (++steps >= most) t = leave + 1.0;
@@ -2353,7 +2400,8 @@ ${run}
       if (slope > 0.0) longer = min(longer, (plain - 8.0 * footprint) / slope);
       stepped = value.x > 8.0 * footprint ? max(plain, longer) : plain;
 #ifdef WARPED
-      plain = min(plain, stepCap); stepped = min(stepped, stepCap);
+      float room = warpRoom(origin + direction * t);
+      plain = min(plain, room); stepped = min(stepped, room);
 #endif
       t += stepped;
       // Past the exit, a plain step left nothing behind it; a longer one has
@@ -2418,7 +2466,7 @@ ${run}
           if (inside < 0.25 * footprint || s > exit) break;
           float advance = max(inside / lipschitz, 0.5 * footprint);
 #ifdef WARPED
-          advance = min(advance, stepCap);
+          advance = min(advance, warpRoom(origin + direction * s));
 #endif
           s += advance;
         }
@@ -2730,10 +2778,13 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     failed: 'Matrix\'s look along a pull at each pixel did not compile here; the check\'s cells are drawn instead.' };
   // A soft selection's gradient on the clay (SOFT_TINT in the shader, soft-tint.ts): a variant made and kept in the
   // same way, asked for only for a group that holds the shape being edited, and only while a tint is asked for.
-  // Until it is linked the clay is drawn plain (the handles' own tint shows at once); bent groups have none.
+  // Until it is linked the clay is drawn plain (the handles' own tint shows at once).
   const softShown = { wanted: false, drawn: 0, waiting: 0, without: 0 };
   const softKind: Variants = { define: 'SOFT_TINT', made: new WeakMap(), seen: new WeakSet(), failures: 0, shown: softShown,
     failed: 'The soft selection\'s gradient on the surface did not compile here; the points\' own tint shows it instead.' };
+  // (A bent group's own, counted apart: its programs are the longest there are, and where one does not link here the
+  // plain groups' still may.)
+  const softBentKind: Variants = { ...softKind, made: new WeakMap(), seen: new WeakSet() };
   /** Whether a program asked for is still being compiled (a group's own, a shadow's, another variant). */
   const compiling = () => { for (const run of pending) if (!run.programs.every(program => program.isReady())) return true; return false; };
   /** The material a box draws Matrix's piece that is out with: `base`'s variant once linked, `base` until then. */
@@ -2875,9 +2926,9 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         const plain = chosenMaterial(mesh, group, !!deformers);
         // (No variant for an interpreter that only stands in while the group's own program is on its way: that
         // program's variant is the one wanted, and the cells answer meanwhile.)
-        const tinted = !!tint && group.shapes.includes(tint.object as THREE.Mesh);
+        const tinted = !!tint && (tint.holds ? tint.holds.some(shape => group.shapes.includes(shape as THREE.Mesh)) : group.shapes.includes(tint.object as THREE.Mesh));
         const chosen = heldShown.wanted ? (deformers ? (heldShown.without++, plain) : standingIn ? (heldShown.waiting++, plain) : heldMaterial(plain))
-          : !tinted ? plain : deformers ? (softShown.without++, plain) : standingIn ? (softShown.waiting++, plain) : variantMaterial(plain, softKind);
+          : !tinted ? plain : standingIn ? (softShown.waiting++, plain) : variantMaterial(plain, deformers ? softBentKind : softKind);
         if (mesh.material !== chosen) mesh.material = chosen;
         const u = mesh.material.uniforms;
         // (The tint's own numbers, on the uniforms the variant shares with the program it was made from.)

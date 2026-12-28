@@ -1823,6 +1823,11 @@ impl<'j> Reader<'_, 'j> {
                 out.numbers(&core);
                 let _ = write!(out.0, ",\"curve\":\"{curve}\"}}");
             }
+            // flow: a long move carried out in short steps (src/field.ts fieldSteps); left out where it is not.
+            let flow = data.get("flow", doc);
+            if !flow.nullish() && self.bool(flow, "field flow")? {
+                out.raw(",\"flow\":true");
+            }
             out.raw("}");
         }
 

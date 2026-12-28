@@ -12,7 +12,7 @@ import { SOFT_FIELD_NAMES, cageBaseUnder, cageFieldsActing, cageFieldsOf, cageFo
 import type { FieldData } from './field';
 import { CAGE_TOOLS, cageRefusalWords, cageChosenAfter, cageCreased, cageCreaseOf, cageEditOf, cageSlid, cageSlideMerges, cageSlideWords, cageToolFor, cageToolRefusal, cageToolsOf,
   type CageEdit, type CageEdited, type CageRail, type CageSlide, type CageTool } from './cage-tools';
-import { CAGE_MM_PER_UNIT } from './grid-shape';
+import { CAGE_MM_PER_UNIT, isCage } from './grid-shape';
 
 export { cageOuterEdges } from './cage-parts';
 
@@ -383,7 +383,8 @@ export function createCageHandles(options: CageHandlesOptions) {
   function begin() {
     const object = owner;
     const under = !getSelected() && !fieldDrag ? tools?.fieldTint?.()?.object as THREE.Mesh | undefined : undefined;
-    if (under) {
+    // (A soft spot's tint is of a shape that is no Cage: soft-spot.ts.)
+    if (under && isCage(under)) {
       const rect = canvas.getBoundingClientRect();
       fieldDrag = under;
       startCageDrag(under, cagePreviewPixel(under, getCamera(), rect.width, rect.height));

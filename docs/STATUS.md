@@ -2,7 +2,7 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 27 December: a soft move leaves a Field under the Cage (live time to follow)
+## 27 December: a soft move leaves a Field under the Cage (live 23:07 UTC 27 December)
 
 Pull request #23, the next step of the plan in `docs/soft-selection.md` (your words of 27 December: "for the result to exist as a field deformer so the work is non-destructive like everything else on Esper", and "Always as a field, let's try it."). With soft selection on, **a move, a turn or a scale of a Cage's points now leaves a Field behind**: the Cage's own points stay where they were, and a row named "Soft move 1" appears under the Cage in the Scene list and holds the move.
 

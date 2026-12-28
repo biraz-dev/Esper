@@ -65,7 +65,7 @@ test('deformers are packed once for every stack that holds them, within the shad
   const packed = packDeformers([[a], [a, b]]);
   assert.equal(packed.count, 2); assert.equal(packed.stackCount, 2);
   assert.deepEqual(Array.from(packed.stacks), [0, -1, -1, -1, 0, 1, -1, -1]);
-  assert.deepEqual(Array.from(packed.data.slice(0, 8)), [0, 3, 3, 3, 1, 1.5, 1, 0]);
+  assert.deepEqual(Array.from(packed.data.slice(0, 8)), [0, 3, 3, 3, 1, 1.5, 1, 1], 'the lattice, then the Field: its radius, strength and steps (one, unless it flows)');
   assert.deepEqual(Array.from(packed.inverses.slice(0, 16)), Array.from(new Float32Array(new THREE.Matrix4().makeScale(.5, .5, .5).elements)));
   // The Field's transform as rust/src/deform.rs composes it: a quarter turn about Y, then up.
   const transform = new THREE.Matrix4().fromArray(packed.transforms, 16), p = new THREE.Vector3(1, 0, 0).applyMatrix4(transform);
