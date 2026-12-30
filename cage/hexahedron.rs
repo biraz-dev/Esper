@@ -1,5 +1,5 @@
 //! Hexahedral cage conventions shared by native topology edits and the editor.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 
 type Point = [f64; 3];
@@ -75,8 +75,28 @@ impl From<CellError> for CellFault {
 /// Validate support-plane separation, corner orientation and the trilinear
 /// map throughout the cell. Distances and determinants are measured in
 /// units of the longest of this cell's twelve edges.
+///
+/// While a host allows folds (`set_folds_allowed`), only the coordinates are judged, as of a freeform pose.
 pub fn validate_cell(points: &[Point; 8]) -> Result<(), CellError> {
-    inspect_cell(points).map_err(|fault| fault.error)
+    if FOLDS_ALLOWED.get() {
+        inspect_coordinates(points)
+    } else {
+        inspect_cell(points)
+    }
+    .map_err(|fault| fault.error)
+}
+
+thread_local! {
+    /// Whether an edit may be made of cells that are folded: no, unless a host says so.
+    static FOLDS_ALLOWED: Cell<bool> = const { Cell::new(false) };
+}
+/// From here on, until told otherwise, the edits that ask for sound cells (Extrude, Inset, Loop cut and the rest)
+/// take folded ones too. Where the cells lie is no matter to what they make: every new control is a weighted mean of
+/// the old, and the joins go by the controls' numbers alone. For a host whose drags fold cells freely (Esper, once an
+/// edit has been refused); the lab's own page never asks for it.
+#[no_mangle]
+pub extern "C" fn set_folds_allowed(allowed: bool) {
+    FOLDS_ALLOWED.set(allowed);
 }
 
 /// Only an unchanged part of a freeform pose may keep a pre-existing fold.
@@ -374,5 +394,39 @@ mod tests {
             }
         }
         assert!(HexInset::new(ids, &p, 30, 5, 0.001).is_err());
+    }
+
+    #[test]
+    fn a_folded_cell_is_sound_to_an_edit_only_while_folds_are_allowed() {
+        let ids = [10, 12, 13, 17, 20, 21, 22, 25];
+        let sound = std::array::from_fn(corner);
+        let mut folded: [Point; 8] = sound;
+        folded.swap(4, 7);
+        assert!(HexInset::new(ids, &folded, 30, 5, 0.35).is_err());
+        set_folds_allowed(true);
+        let made = HexInset::new(ids, &folded, 30, 5, 0.35).unwrap();
+        let mut lost = folded;
+        lost[3][1] = f64::NAN;
+        assert_eq!(validate_cell(&lost), Err(CellError::Coordinates));
+        set_folds_allowed(false);
+        assert!(HexInset::new(ids, &folded, 30, 5, 0.35).is_err());
+        // The same cells as of the sound cell, each new control the same mean of the eight.
+        let plain = HexInset::new(ids, &sound, 30, 5, 0.35).unwrap();
+        assert_eq!(made.cells, plain.cells);
+        assert_eq!(made.parent_coordinates, plain.parent_coordinates);
+        for (at, uvw) in made.positions.iter().zip(made.parent_coordinates[0]) {
+            for a in 0..3 {
+                let expected: f64 = (0..8)
+                    .map(|i| {
+                        let share = (0..3).map(|k| match corner(i)[k] {
+                            1. => uvw[k],
+                            _ => 1. - uvw[k],
+                        });
+                        share.product::<f64>() * folded[i][a]
+                    })
+                    .sum();
+                assert!((at[a] - expected).abs() < 1e-12);
+            }
+        }
     }
 }

@@ -634,6 +634,41 @@ mod tests {
     }
 
     #[test]
+    fn folded_cells_are_inset_as_sound_ones_while_folds_are_allowed() {
+        let lattice = |x, y, z| (x + 3 * y + 6 * z) as u32;
+        let sound: Vec<_> = (0..12)
+            .map(|i| [(i % 3) as f64, (i / 3 % 2) as f64, (i / 6) as f64])
+            .collect();
+        // One top corner between the two cells is pushed down through both.
+        let mut folded = sound.clone();
+        folded[lattice(1, 0, 1) as usize] = [1.4, 1.6, -0.7];
+        let cells =
+            [0, 1].map(|c| std::array::from_fn(|i| lattice(c + (i & 1), i >> 1 & 1, i >> 2)));
+        let tops = [(0, 5), (1, 5)];
+        let ask = |points: &[Point]| RegionInset::for_pose(points, &cells, &tops, 0.35, true);
+        assert!(matches!(ask(&folded), Err(RegionInsetError::Cell(_))));
+        crate::hexahedron::set_folds_allowed(true);
+        let made = ask(&folded).unwrap();
+        crate::hexahedron::set_folds_allowed(false);
+        assert!(ask(&folded).is_err());
+        let plain = ask(&sound).unwrap();
+        assert_eq!(made.cells, plain.cells);
+        assert_eq!(made.parent_cells, plain.parent_cells);
+        assert_eq!(made.parent_coordinates, plain.parent_coordinates);
+        let mut all = folded.clone();
+        all.extend(&made.added_vertices);
+        for (i, cell) in made.cells.iter().enumerate() {
+            for (&v, uvw) in cell.iter().zip(made.parent_coordinates[i]) {
+                let row = weights(cells[made.parent_cells[i]], uvw);
+                for a in 0..3 {
+                    let expected: f64 = row.iter().map(|&(id, w)| folded[id as usize][a] * w).sum();
+                    assert!((all[v as usize][a] - expected).abs() < 1e-12);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn shared_cap_on_rotated_parent_charts() {
         let lattice = |x, y, z| (x + 3 * y + 6 * z) as u32;
         let points: Vec<_> = (0..12)

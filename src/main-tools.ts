@@ -23,6 +23,7 @@ import { createSoftSpot, createSoftSpotView, type SoftPress } from './soft-spot'
 import { isCarried, isWholeField, wholeShown, type createWholeFields } from './whole-fields';
 import { createCageToolsView } from './cage-tools-view';
 import { createCageSoftView } from './cage-soft-view';
+import { createCageSymmetryView } from './cage-symmetry-view';
 import type { SoftCurve } from './cage-soft';
 import { createSelectionModes } from './selection-modes';
 import { installMatrixBar } from './matrix-bar';
@@ -221,12 +222,15 @@ export function createMainTools(deps: ToolsDeps) {
     onSelectionChange: syncComponentTools, onMoved: () => tools.sync(), isKeyFree: event => commandFor(event) === undefined,
     // The Cage's tools (cage-tools.ts): each a step of its own, said in the footer, their buttons in the Inspector.
     tools: { edit: cageEdited, slide: cageSlide, say: words => { document.querySelector('#status')!.textContent = words; },
+      clayAt, canPress: () => (getSelectionModes()?.mode ?? 'click') === 'click',
       // (Never inside another edit: a step begun while one is open would join it, and its commit would close it early.)
       editing: () => !!getHistory()?.editing,
       step: change => { beginEdit(); try { change(); modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); } finally { commitEdit(); } syncPaletteSoon(); },
       show: createCageToolsView(document, tool => getCageHandles()?.useTool(tool), weight => getCageHandles()?.setCrease(weight),
         (percent, done) => getCageHandles()?.slideTo(percent, done)),
       showSoft: createCageSoftView(document, patch => { getCageHandles()?.setSoft(patch); invalidate(); syncPaletteSoon(); },
+        () => renderer.domElement.focus({ preventScroll: true })),
+      showSymmetry: createCageSymmetryView(document, patch => { getCageHandles()?.setSymmetry(patch); invalidate(); syncPaletteSoon(); },
         () => renderer.domElement.focus({ preventScroll: true })),
       // (The gradient on the clay has changed, soft-tint.ts: a frame, please.)
       tinted: invalidate,

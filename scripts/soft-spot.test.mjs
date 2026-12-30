@@ -37,7 +37,8 @@ const fire = (type, event = {}) => {
   return stopped;
 };
 
-const { createSoftSpot, plainField, pixelAt } = await load('soft-spot');
+const { createSoftSpot, plainField } = await load('soft-spot');
+const { pixelAt } = await load('hand-pull');
 const { SOFT_FIELD_NAMES } = await load('cage-fields');
 const { fieldGeometry, normalizeField } = await load('field');
 const { softTint } = await load('soft-tint');

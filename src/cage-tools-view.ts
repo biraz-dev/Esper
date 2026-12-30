@@ -10,8 +10,8 @@ import type { CageTool } from './cage-tools';
 const TITLES: Record<CageTool, string> = {
   crease: 'How crisp the chosen edges are: 0 is smooth, 1 a sharp edge. Shift+E turns them crisp, or smooth again.',
   loop: 'Cuts a ring of new edges across the chosen edge, round every cell it passes, half way along. The form stays as it is until a point moves. L',
-  extrude: 'Grows a new cell out of each chosen face, and chooses the new faces, ready to move. Shift+E',
-  inset: 'Puts a border inside each chosen face, a quarter of its width, and chooses the faces within. The form stays as it is until a point moves. I',
+  extrude: 'Grows a new cell out of each chosen face, and chooses the new faces, ready to move. Shift+E. By hand: Shift+drag a chosen face, or the Move or Rotate gizmo.',
+  inset: 'Puts a border inside each chosen face, a quarter of its width, and chooses the faces within. The form stays as it is until a point moves. I. By hand, as wide as you like: Shift+drag the Scale gizmo.',
 };
 
 /** What the Slide slider says of itself when it can be used. */

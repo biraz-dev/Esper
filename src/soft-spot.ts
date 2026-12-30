@@ -4,6 +4,7 @@ import { SOFT_FIELD_NAMES, softFieldJoined, softFieldMade, type SoftChange, type
 import { SOFT_CURVES, SOFT_CURVE_NAMES, SOFT_REACH_SHARE, softReach, softReachDragged, type SoftCurve } from './cage-soft';
 import { setAttribute, setProperty, setValue } from './dom-sync';
 import type { FieldData } from './field';
+import { pixelAt, pullAlong } from './hand-pull';
 import type { createSoftObjects } from './soft-objects';
 import { createStrengthBox, setSoftStrength, softDragWay, softStrength, softStrengthDragged, strengthLook, strengthSaid, strengthWords } from './soft-strength';
 import { createSoftRing } from './soft-ring';
@@ -92,15 +93,6 @@ export type SoftSpotKept = { id: string; at: number[]; way: number[]; only?: str
 export function plainField(data: FieldData): FieldData {
   const { soft: _chosen, ...plain } = data;
   return { ...plain, flow: true };
-}
-
-/** How many of the world's units a pixel spans at `at`, in a view `height` pixels high. */
-export function pixelAt(camera: THREE.Camera, at: THREE.Vector3, height: number): number {
-  const view = camera as THREE.PerspectiveCamera & THREE.OrthographicCamera;
-  view.updateMatrixWorld();
-  const across = view.isPerspectiveCamera ? 2 * Math.max(1e-6, -at.clone().applyMatrix4(view.matrixWorldInverse).z) * Math.tan(THREE.MathUtils.degToRad(view.fov) / 2) / view.zoom
-    : (view.top - view.bottom) / view.zoom;
-  return Math.max(1e-9, across / Math.max(1, height));
 }
 
 const said = (reach: number) => reach >= 100 ? reach.toFixed(0) : reach >= 10 ? reach.toFixed(1) : reach.toFixed(2);
@@ -313,16 +305,8 @@ export function createSoftSpot(options: SoftSpotOptions) {
   function pulling(event: PointerEvent, shown: THREE.Vector3, way: THREE.Quaternion, flip?: THREE.Matrix3): ((event: PointerEvent) => THREE.Vector3 | null) | null {
     const camera = getCamera(), done = (move: THREE.Vector3) => flip ? move.applyMatrix3(flip) : move;
     if (pulls === 'normal') {
-      // By the hand's way along the normal as the view shows it at the press, at the scale it has there: so the clay
-      // stays under the hand, and a line that runs away from the eye cannot carry it off. Seen aslant it goes no more
-      // than twice as far as the hand; where the surface looks at the eye, or away from it, the normal has no way
-      // across the screen, and up is out.
-      const out = new THREE.Vector3(0, 1, 0).applyQuaternion(way).normalize(), rect = canvas.getBoundingClientRect(), pixel = pixelAt(camera, shown, rect.height);
-      const onScreen = (at: THREE.Vector3) => { const p = at.project(camera); return new THREE.Vector2(p.x * rect.width / 2, -p.y * rect.height / 2); };
-      const seen = onScreen(shown.clone().addScaledVector(out, pixel)).sub(onScreen(shown.clone())), share = seen.length(), { clientX: x, clientY: y } = event;
-      if (share < .34) seen.set(0, -1); else seen.divideScalar(share);
-      const scale = pixel / Math.min(1, Math.max(.5, share < .34 ? 1 : share));
-      return now => done(out.clone().multiplyScalar(((now.clientX - x) * seen.x + (now.clientY - y) * seen.y) * scale));
+      const out = new THREE.Vector3(0, 1, 0).applyQuaternion(way).normalize(), far = pullAlong(camera, canvas.getBoundingClientRect(), shown, out, event);
+      return now => done(out.clone().multiplyScalar(far(now)));
     }
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), shown), from = ray(event).intersectPlane(plane, new THREE.Vector3());
     return from && (now => { const hit = ray(now).intersectPlane(plane, new THREE.Vector3()); return hit && done(hit.sub(from)); });

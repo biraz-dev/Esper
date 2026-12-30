@@ -35,6 +35,10 @@ export function createTools(
     // is abandoned.
     duplicate?: (instance: boolean) => Duplicate | null;
     abandonDuplicate?: (duplicate: Duplicate) => void;
+    /** A handle is pressed on what a shape is made of (a Cage's faces, say): with Shift held, how, for its editor to make
+     * more of it than a move (cage-handles.ts holdPull); without, nothing. `far`: how many pixels the pointer has gone
+     * from the press; `factor`: how far it has scaled. */
+    pull?: (pull: { way: Exclude<Tool, 'select'>; far: () => number; factor: () => number } | null) => void;
     /** The handle under the pointer changed (one lit, or put out): the gizmo is to be drawn again. */
     onHover?: () => void;
     /** A press now is another tool's (a cut being drawn, say), whatever lies under it. */
@@ -285,6 +289,9 @@ export function createTools(
     duplicate = null;
     if (handleGesture && event.shiftKey && !meshes.some(mesh => isComponent(mesh) || mesh.userData.pivotOwner !== undefined))
       duplicate = options.duplicate?.(event.altKey) ?? null;
+    const { clientX, clientY } = event;
+    options.pull?.(handleGesture && event.shiftKey && isComponent(meshes[0]) ? { way: tool, far: () => Math.hypot(pointer.x - clientX, pointer.y - clientY),
+      factor: () => scaleGesture ? dragScaleFactor(scaleGesture.start, pointer, scaleGesture.outward) : 1 } : null);
   }, true);
   canvas.addEventListener('pointermove', event => {
     pointer.set(event.clientX, event.clientY);

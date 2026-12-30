@@ -1001,6 +1001,8 @@ async function main() {
       duplicate: instance => duplicateForDrag(instance), abandonDuplicate: duplicate => abandonDuplicate(duplicate as NonNullable<ReturnType<typeof duplicateForDrag>>),
       // (Soft selection's Strength, for what a soft drag moves: soft-strength.ts.)
       softShare: () => !pivotEditor?.editing && (cageHandles?.softened || softSpot?.softened) ? softStrength() : 1,
+      // (Shift on the gizmo, a Cage's faces chosen: they are pulled out, or inset.)
+      pull: pull => cageHandles?.holdPull(pull && !pivotEditor?.editing ? pull : null),
       onHover: () => invalidate(), blocked: () => !!screenCut?.drawing });
   const workplane = createWorkplane(scene, renderer.domElement, () => { tools.sync(); alignWorkplaneGrid(); projectSession?.scheduleRecovery(); invalidate(); },
     placing => { if (placing) surfaceDraw?.cancel(); tools.setSuspended(gizmoSuspended()); syncPalette(); outliner.sync(selected); }, () => !isInteracting() && !polygonEditor?.drawing && !curveEditor?.drawing);
@@ -1041,7 +1043,7 @@ async function main() {
     tools.setSelected(visibleSelected());
     syncPalette();
     outliner.sync(selected, true);
-  }, isInteracting, (hit, event) => workplane.pick(hit) || !event.shiftKey && !!softSpot?.pick(() => clayAt(event.clientX, event.clientY)),
+  }, isInteracting, (hit, event) => workplane.pick(hit) || !!cageHandles?.pickOn(hit ? display.model(hit.object) : null, hit?.point, event) || !event.shiftKey && !!softSpot?.pick(() => clayAt(event.clientX, event.clientY)),
     () => workplane.placing, hit => workplane.hover(hit), display,
     // Shapes drawn on the GPU are picked at the pixel (sdf-raymarch.ts pick),
     // where they are drawn, not by their meshes.

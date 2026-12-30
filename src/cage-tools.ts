@@ -34,24 +34,34 @@ export const CAGE_MOST = { cells: 64, verts: 512 };
 /** What the page asks of the cage helper: faces and an edge by their point numbers. */
 export type CageEdit =
   | { kind: 'extrude'; faces: number[][] }
+  /** An Extrude about to be pulled by hand: the new cells with no depth yet (answered with `opened`). */
+  | { kind: 'open'; faces: number[][] }
   | { kind: 'inset'; faces: number[][]; amount: number }
-  | { kind: 'loop'; edge: [number, number]; at: number }
-  /** The rails the loop through these edges slides along (answered by a CageSlide, the cage unchanged). */
-  | { kind: 'slide'; edges: number[][] }
+  /** `twin`: with Symmetry on, the edge's twin, across which a ring is cut too, unless the first went through it. */
+  | { kind: 'loop'; edge: [number, number]; at: number; twin?: [number, number] }
+  /** The rails the loop through these edges slides along (answered by a CageSlide, the cage unchanged). `twins`, here
+   * and below: with Symmetry on, every point's twin (cage-symmetry.ts), and the loop's twin goes with it. */
+  | { kind: 'slide'; edges: number[][]; twins?: number[] }
   /** That loop merged into the next loop on `side` (1: where the slider's right end takes it; -1: its left). */
-  | { kind: 'merge'; edges: number[][]; side: 1 | -1 };
+  | { kind: 'merge'; edges: number[][]; side: 1 | -1; twins?: number[] };
 /** What comes back: the cage after it, as the lab writes one, and its new faces or edges, to be chosen. */
 export type CageEdited = { model: CageRecord; part: 'edge' | 'face'; chosen: number[][];
   /** An Extrude whose new cell met the cage and was joined to it, as the lab joins them: `chosen` is then the walls of
    * the join, of points the cage had, and not new end faces (none, where two flush faces were stitched). */
   joined?: true;
   /** A loop merged into the next: `chosen` is the loop it was merged into. */
-  merged?: true };
+  merged?: true;
+  /** An `open`: each point of the new end faces, the point it left (where it still stands), and the lab's own first step
+   * out from there, in the record's units. */
+  opened?: CageOpened[] };
+export type CageOpened = { source: number; cap: number; step: [number, number, number] };
 /** A point that slides: the point it nears below zero, itself, and the point it nears above. */
 export type CageRail = [number, number, number];
 /** What a `slide` is answered with: every point that moves, with its rail, and the edges that slide (the whole loop
  * through those chosen, where it can slide as one). */
-export type CageSlide = { rails: CageRail[]; edges: number[][] };
+export type CageSlide = { rails: CageRail[]; edges: number[][];
+  /** With Symmetry on: the loop's twin is among the rails, and slides with it in the mirror. */
+  both?: true };
 /** How far along its rails a slide's pose goes at most, in percent: past it, letting go merges the loop into the
  * next (a pose at the very end would squeeze the cells between flat). */
 export const CAGE_SLIDE_MOST = 95;
@@ -68,6 +78,9 @@ export function cageSlid(record: CageRecord, rails: readonly CageRail[], percent
   delete next.frozen;
   return next;
 }
+/** What is said of a loop that Symmetry would send both ways at once, and of one that nears its own twin. */
+export const CAGE_SLIDE_ACROSS = 'With Symmetry on this loop cannot slide: it crosses the middle, and its two sides would go opposite ways · Switch Symmetry off to slide it';
+export const CAGE_MERGE_TWINS = 'The loop and its twin meet in the middle, so there is no loop for them to merge into · Switch Symmetry off to merge one into the other';
 /** A Slide's refusal as the footer says it: the engine's two that speak of things Esper has no word or control for,
  * said in Esper's; the rest as any tool's (cageRefusalWords). */
 export function cageSlideWords(said: string): string {
@@ -122,11 +135,12 @@ export function cageCreased(record: CageRecord, items: readonly number[], weight
   return next;
 }
 
-/** What `tool` asks of the helper for the chosen `items` of `part`. (Crease asks nothing of it: cageCreased.) */
-export function cageEditOf(record: CageRecord, tool: Exclude<CageTool, 'crease'>, items: readonly number[]): Exclude<CageEdit, { kind: 'slide' | 'merge' }> {
-  if (tool === 'loop') return { kind: 'loop', edge: [...cageOuterEdges(record)[items[0]]] as [number, number], at: 0.5 };
+/** What `tool` asks of the helper for the chosen `items` of `part` (`amount`: how wide an Inset's border is; the second
+ * of a Loop cut's: its edge's twin). (Crease asks nothing of it: cageCreased.) */
+export function cageEditOf(record: CageRecord, tool: Exclude<CageTool, 'crease'>, items: readonly number[], amount = CAGE_INSET): Exclude<CageEdit, { kind: 'slide' | 'merge' }> {
+  if (tool === 'loop') { const [edge, twin] = items.map(item => [...cageOuterEdges(record)[item]] as [number, number]); return { kind: 'loop', edge, at: 0.5, ...(twin ? { twin } : {}) }; }
   const faces = items.map(item => [...cageOuterFaces(record)[item]]);
-  return tool === 'inset' ? { kind: 'inset', faces, amount: CAGE_INSET } : { kind: 'extrude', faces };
+  return tool === 'inset' ? { kind: 'inset', faces, amount } : { kind: 'extrude', faces };
 }
 
 /** The numbers, in `record`, of the edges or faces an edit gave back (cage-parts.ts numbers them): those that are of

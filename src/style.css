@@ -183,6 +183,12 @@ dialog .rename-fields { display: grid; gap: 12px; }
 .cage-wires polyline { fill: none; stroke: var(--sj-icon); stroke-width: 1; stroke-opacity: .55; vector-effect: non-scaling-stroke; }
 .cage-wires polyline[data-chosen="true"], .cage-wires line[data-chosen="true"] { stroke: var(--sj-accent); stroke-width: 2.5; stroke-opacity: 1; }
 .cage-wires polygon { fill: var(--sj-accent); fill-opacity: .28; stroke: var(--sj-accent); stroke-width: 1.5; }
+/* The twin of what is chosen, with Symmetry on (cage-symmetry.ts): its handle paler, its outline broken. */
+.cage-handles button[data-twin="true"]::after { background: color-mix(in srgb, var(--sj-accent) 45%, #fff); box-shadow: 0 0 0 2px #f0783e80; }
+.cage-wires polyline[data-twin="true"], .cage-wires line[data-twin="true"] { stroke: var(--sj-accent); stroke-width: 2.5; stroke-opacity: 1; stroke-dasharray: 5 4; }
+.cage-wires polygon[data-twin="true"] { fill-opacity: .2; stroke-dasharray: 5 4; }
+/* An Inset under the hand: where it will cut. */
+.cage-wires polyline[data-cut] { stroke: #fff4ea; stroke-width: 2; stroke-opacity: 1; }
 .cage-wires polyline[data-creased="true"], .cage-wires line[data-creased="true"] { stroke: #ffb788; stroke-width: 2; stroke-opacity: 1; }
 .cage-wires polyline[data-chosen="true"][data-creased="true"], .cage-wires line[data-chosen="true"][data-creased="true"] { stroke: var(--sj-accent); stroke-width: 3; }
 .cage-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; margin: 2px 0 6px; }
@@ -199,7 +205,7 @@ dialog .rename-fields { display: grid; gap: 12px; }
 .cage-soft label { display: flex; align-items: center; gap: 6px; flex: none; width: auto; }
 .cage-soft input[type="number"] { width: 5em; }
 .cage-soft input[type="checkbox"] { width: auto; flex: none; margin: 0; }
-.cage-soft small { opacity: .75; }
+.cage-soft small { opacity: .75; margin: 0; }
 /* A handle that a soft selection carries along: a small square (a chosen point is round), yellow where it moves nearly whole, through orange to a dim red where it barely moves. */
 .cage-handles button[data-soft="true"]::after { background: color-mix(in srgb, #ffd84a calc(100% * var(--selection-weight, 0)), #b3261e); opacity: calc(.35 + .65 * var(--selection-weight, 0)); box-shadow: none; border-radius: 1px; }
 .cage-handles button[data-soft="true"]:hover::after, .cage-handles button[data-soft="true"]:focus-visible::after { background: #fff; opacity: 1; }

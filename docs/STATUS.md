@@ -2,7 +2,41 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 30 December: pull several shapes at once, up to twelve Fields, Shift-click in the Scene list, and the strength in the ring
+## 30 December: a Cage's face by a click anywhere on it, Shift+drag to extrude or inset, and Symmetry
+
+On your word of 30 December: "select a face by clicking on any part of the face's surface", "If you select a face on a cage and hold Shift+drag it should do an extrude with move and rotate, if you hold Shift+drag with scale, it should do an inset command", and "We need a symettry feature or check box somewhere for doing symettrical modeling commands on the cage."
+
+**What you should see**
+
+- **Click anywhere on a face** (3 picks faces) and it is chosen, not only on its square. With edges (2), a click beside an edge's line takes that edge. Shift+click adds one or takes it out.
+- **Shift+drag a chosen face**, by its square or anywhere on its clay: a new cell comes straight out with your hand, or goes in. **Shift+drag the Move or Rotate gizmo** pulls it out the gizmo's way. **Shift+drag the Scale gizmo** insets: the outline follows your hand, and is cut when you let go. The new face is chosen, so the next Shift+drag goes on from there. Each is one Undo step, and Escape leaves it.
+- **Symmetry**: a tick in the Inspector while a Cage is selected, with the plane beside it. Choose something on one side, and its twin lights up on the other with a broken outline. Whatever you then do is done on both: move, turn, scale, Shift+drag, Extrude, Inset, Crease, Loop cut, Slide.
+- **To try it**: Create, **Twin horns**, tick **Symmetry**, press **3**, click the end of one horn and Shift+drag it. Or start from a Rounded box, cut a loop or two, and pull two horns out of its top.
+
+**Picks made while building, all yours to change.** The faces:
+
+1. **Shift counts only if it is held as you press.** Within 4 pixels of the press nothing is pulled, and coming back there leaves nothing.
+2. **A turn grows the cell out too**, over its first 10 degrees; otherwise the new cell would lie flat on the form.
+3. **Scale down sets the border**, from 2 to 95% of the face; scaling up does nothing. Only its outline shows while you drag, since an inset changes no form.
+4. **Several chosen faces** are pulled together, each its own way out. A pulled face is never joined to a part it faces, as the Extrude button may do.
+5. **Soft selection takes no part in a pull**, and points and edges move with Shift as without.
+6. **Shift+drag anywhere else** still turns the view, and with Shift held a click that misses changes nothing.
+
+Symmetry:
+
+7. **What is lit on the other side is what moves there.** A part with no twin moves alone, and the Inspector says so.
+8. **The plane is the Cage's own middle**, and turns with it. The tick starts with the plane that gives this Cage most twins.
+9. **A side you have nudged a little still counts** as the other's twin; it keeps its nudge. One corner far out of place costs only itself.
+10. **With both sides chosen**, the side under your hand leads and the other mirrors it. Pressing a lit twin takes the choice over to its side.
+11. **A soft move with Symmetry on leaves no Field**: it goes into the points, softly on both sides.
+12. **Loop cut** cuts the second ring too, and **Slide** takes the twin loop along and merges both. A loop that has no such loop across slides on its own side, and the footer says so.
+13. **The tick is not saved** with the project, and is no Undo step.
+
+**The tools work on bent Cages now.** A Cage pulled about has folded cells, and Extrude, Inset and Loop cut often refused there: 641 of 920 Insets of two faces were taken, 1,007 of 1,766 of one face, 440 of 713 Loop cuts. Now all of them are, on the same 49 forms, and what was taken before comes out as before, number for number.
+
+**Limits**: the form tightens a little beside a face at the first movement of a pull, as the cage gets an edge twice over there. A new Rounded box, 30 mm across, shows it most: up to 8 mm along the face's border, 2.8 on average; on the other three starting forms it is under 0.3 on average. A face pushed right through the far side makes no form. There is no command yet that makes an uneven Cage even, and two sides built alike but posed quite differently are no twins. Nothing was measured on the Chromebook.
+
+## 30 December: pull several shapes at once, up to twelve Fields, Shift-click in the Scene list, and the strength in the ring (live 17:08 UTC, 30 December)
 
 On your word of 30 December: "What if you wanted to modify multiple objects at the same time?", "raising the three-Field limit", "shift select another entry down the list and have it select down the list between them", and "make the center of the circle opaque at 100% and completely transparent at 0%".
 

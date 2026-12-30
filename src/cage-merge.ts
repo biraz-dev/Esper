@@ -1,5 +1,5 @@
 import type { CageLabTopology, CageModel, CageModule, CageScripts } from './cage-module';
-import type { CageRail } from './cage-tools';
+import { CAGE_SLIDE_ACROSS, type CageRail } from './cage-tools';
 
 // The Cage's Slide, the helper's side (docs/cage-in-esper.md, "Slide"): the rails a loop of edges slides along, which
 // are the lab's own (cage/edge-slide.js and the engine's plan), and the merge of a loop into the next, which the lab
@@ -62,6 +62,26 @@ export function cageSlidePlan(scripts: CageScripts, cage: CageModule, model: Cag
   return { rails: rails(asked), edges: asked };
 }
 
+/**
+ * What slides as the twin of the loop of `plan`, with Symmetry on (`twins`: every point's, cage-symmetry.ts): the rails of
+ * its points' twins. None where part of it has no twin, where the loop is its own twin, and where the twins are no loop
+ * that the engine slides by those same rails (a handle joined across below and open above: every point has its twin, and
+ * yet above there is no loop round a limb).
+ * It throws where the loop's two sides would go opposite ways (one that lies in the middle plane, say).
+ */
+export function cageTwinRails(scripts: CageScripts, cage: CageModule, model: CageModel, { rails, edges }: { rails: CageRail[]; edges: number[][] }, twins: readonly number[]): CageRail[] {
+  const across = (rail: readonly number[]) => rail.map(id => twins[id]) as CageRail, had = new Map(rails.map(rail => [rail[1], rail])), mirrored = rails.map(across);
+  if (mirrored.some(rail => !rail.every(id => id >= 0))) return [];
+  if (mirrored.some(rail => had.get(rail[1])?.some((id, end) => id !== rail[end]))) throw new Error(CAGE_SLIDE_ACROSS);
+  const others = mirrored.filter(rail => !had.has(rail[1]));
+  if (!others.length) return [];
+  let own: CageRail[];
+  try { own = cageSlidePlan(scripts, cage, model, edges.map(across)).rails; } catch { return []; }
+  const found = new Map(own.map(rail => [rail[1], rail]));
+  const same = ([minus, id, plus]: CageRail) => { const rail = found.get(id); return !!rail && (rail[0] === minus && rail[2] === plus || rail[0] === plus && rail[2] === minus); };
+  return own.length === rails.length && mirrored.every(same) ? others : [];
+}
+
 /** Why a merge is refused where the edges slid are no whole loop. */
 export const CAGE_MERGE_PART = 'Only a whole loop can be merged with the next · This one stops part way round the cage';
 
@@ -102,6 +122,9 @@ export function cageCollapsed(model: CageModel, rails: readonly CageRail[], side
   return { model: next, from, onto };
 }
 
+/** A cage with a loop merged away, the edges of the loop it went into, and each point's number `now` (of one that went,
+ * the number of the point it went onto). */
+export type CageMergedLoop = { model: CageModel; edges: number[][]; now: number[] };
 type Patches = { vertices: number[][]; grids: ArrayLike<number>[]; n: number };
 type Face = { ids: number[]; grid: ArrayLike<number> };
 
@@ -113,7 +136,7 @@ type Face = { ids: number[]; grid: ArrayLike<number> };
  * of the cage's edges there. Where the new cage's surface is the old one already (a loop that a Loop cut made and nothing moved),
  * nothing is stored. Local junction widths are carried by the engine, as through the lab's edits.
  */
-export function cageMerged(scripts: CageScripts, model: CageModel, rails: readonly CageRail[], side: 1 | -1): { model: CageModel; edges: number[][] } {
+export function cageMerged(scripts: CageScripts, model: CageModel, rails: readonly CageRail[], side: 1 | -1): CageMergedLoop {
   const { Cage, Subdivision } = scripts;
   const base = Cage.checkpoint(model);
   delete base.frozen;
@@ -203,5 +226,16 @@ export function cageMerged(scripts: CageScripts, model: CageModel, rails: readon
     const [a, b] = ids.map(id => renumbered.get(onto[id])!);
     if (a !== b) edges.set(edgeKey(a, b), [a, b]);
   }
-  return { model: next, edges: [...edges.values()] };
+  return { model: next, edges: [...edges.values()], now: onto.map(id => renumbered.get(id)!) };
+}
+
+/**
+ * The loop of `rails` merged into the next, and its twin of `others` (Symmetry, cage-symmetry.ts) into the next there:
+ * one after the other, so that each is a merge that could be made by itself. (Taken out together, two chains that both
+ * stop part way can make a whole layer between them, the end of a handle, say: it would go, and its form with it.) The
+ * first loop's edges are given back.
+ */
+export function cageMergedBoth(scripts: CageScripts, model: CageModel, rails: readonly CageRail[], others: readonly CageRail[], side: 1 | -1): CageMergedLoop {
+  const first = cageMerged(scripts, model, rails, side), second = cageMerged(scripts, first.model, others.map(rail => rail.map(id => first.now[id]) as CageRail), side);
+  return { model: second.model, edges: first.edges.map(ids => ids.map(id => second.now[id])), now: first.now.map(id => second.now[id]) };
 }
