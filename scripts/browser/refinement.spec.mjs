@@ -50,7 +50,7 @@ test('Escape cancels Slice, ignores its late result, and preserves source object
   await start(page); await key(page, 'Control+a'); await key(page, 'Delete');
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit(page, 'channel-pz', .6);
-  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] });
+  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Control'] });
   const before = JSON.parse((await project(page)).toString());
   await page.evaluate(() => window.__sliceProbe.hold = true);
   await clickControl(page, '#sdf-slice');
@@ -69,7 +69,7 @@ test('Escape cancels Slice, ignores its late result, and preserves source object
   await key(page, 'Control+z'); await row(page, 'SDF Cube 1').click();
   await expect(page.locator('#channel-pz')).toHaveValue('0'); // Cancellation did not consume an undo entry.
   await edit(page, 'channel-pz', .6);
-  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] });
+  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Control'] });
   await clickControl(page, '#sdf-slice'); await idle(page);
   await expect(row(page, 'SDF Sphere 1 · outside')).toBeVisible();
   await expect(row(page, 'SDF Sphere 1 · inside')).toBeVisible();

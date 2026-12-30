@@ -57,7 +57,7 @@ import { createWarpPass, deformerFunctions, deformerUniforms, deformerUniformVal
 export const PREVIEW_SHAPES = 16;
 export const PREVIEW_SHAPES_MORE = 48;
 /** Rows of fragment uniforms a card must offer for the larger programs
- * (theirs take about 700; WebGL 2 promises 224, most cards give 1024 or more). */
+ * (theirs take about 700, and up to 1,000 with many Fields; WebGL 2 promises 224, most cards give 1024 or more). */
 export const ROOMY_UNIFORMS = 1024;
 export const LARGE = 'ESPER_LARGE';
 /** Solids' culls (and their mirrored copies) a group's rays are culled by at
@@ -389,7 +389,7 @@ export function previewRefusal(source: PreviewSource, program: Float32Array | nu
   if (shapes.length > most) return `${shapes.length} shapes combine in it, and ${roomy ? 'the' : 'this'} graphics card draws up to ${most} together`;
   if (!program) return 'its groups nest deeper than the graphics card\'s program holds';
   if (program.length / 4 > steps) return `its shapes combine in ${program.length / 4} steps, and ${roomy ? 'the' : 'this'} graphics card's program holds ${steps}`;
-  if (source.warps?.length && !(warps && packDeformers(source.warps))) return warps ? 'more lattices and Fields bend it than the graphics card bends by' : 'this graphics card cannot bend shapes by lattices and Fields';
+  if (source.warps?.length && !(warps && packDeformers(source.warps, roomy))) return warps ? 'more lattices and Fields bend it than the graphics card bends by' : 'this graphics card cannot bend shapes by lattices and Fields';
   if ((source.mirrors ?? []).length > PREVIEW_MIRRORS) return `more than ${PREVIEW_MIRRORS} mirrors mirror it`;
   if (new Set(shapes.flatMap(shape => shape.volume ?? [])).size > PREVIEW_VOLUMES) return `more than ${PREVIEW_VOLUMES} converted meshes combine in it`;
   if (shapes.some(shape => shape.row[RECORD_KIND] % 6 === 5 && shape.row[RECORD_CONTOUR + 1] > PREVIEW_CONTOUR)) return `a polygon in it has more than ${PREVIEW_CONTOUR} points`;
@@ -414,7 +414,7 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
   const large = shapes.length > PREVIEW_SHAPES || program.length / 4 > PREVIEW_STEPS;
   if (large && (!roomy || shapes.length > PREVIEW_SHAPES_MORE || program.length / 4 > PREVIEW_STEPS_MORE)) return null;
   const room = large ? PREVIEW_SHAPES_MORE : PREVIEW_SHAPES, cullRoom = large ? PREVIEW_CULLS_MORE : PREVIEW_CULLS;
-  const deformers = source.warps?.length ? warps ? packDeformers(source.warps) : null : null;
+  const deformers = source.warps?.length ? warps ? packDeformers(source.warps, roomy) : null : null;
   if (source.warps?.length && !deformers) return null;
   const mirrors = source.mirrors ?? [];
   if (mirrors.length > PREVIEW_MIRRORS) return null;
@@ -1181,16 +1181,28 @@ ${deformerFunctions}
   // short). For a stack with a Field that flows and no lattice: ahead of a long pull space is squeezed so hard that
   // what lies between the warp's texels is no guess at all. Any other stack keeps the warp's guess, q.
   vec3 warpBack(int s, vec3 p, vec3 q, out bool flows) {
+#ifdef MANY
+    flows = false;
+    int held = int(stackSize[s] + 0.5);
+    for (int k = 0; k < held; k++) {
+      vec4 data = deformerData[int(stackAt(s, k) + 0.5)];
+#else
     vec4 order = stacks[s];
     flows = false;
     for (int k = 0; k < 4; k++) if (order[k] > -0.5) {
       vec4 data = deformerData[int(order[k] + 0.5)];
+#endif
       if (data.x < 0.5) { flows = false; return q; }
       if (data.w > 1.5) flows = true;
     }
     if (!flows) return q;
+#ifdef MANY
+    for (int k = held - 1; k >= 0; k--) {
+      int d = int(stackAt(s, k) + 0.5);
+#else
     for (int k = 3; k >= 0; k--) if (order[k] > -0.5) {
       int d = int(order[k] + 0.5);
+#endif
       vec4 data = deformerData[d];
       vec3 u = (deformerInverse[d] * vec4(p, 1.0)).xyz;
       for (int part = int(data.w + 0.5) - 1; part >= 0; part--) {
@@ -2724,13 +2736,13 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   // (all kept in its userData, for its passes' shaders).
   // `apart`: for a group that holds a Slice's pieces, whose interpreter is INTERPRETER_APART (kept in its userData too).
   // `flows`: a bent group's with a Field that flows in it (field.ts fieldSteps), whose lines (FLOWS) every other bent
-  // group's program is spared: it is as long as software WebGL can take already.
-  function material(warped = false, run?: string, large = false, crisp = 0, smooth = 0, wide = 0, apart = false, flows = false) {
+  // group's program is spared: it is as long as software WebGL can take already. `many`: with room for more than three (MANY).
+  function material(warped = false, run?: string, large = false, crisp = 0, smooth = 0, wide = 0, apart = false, flows = false, many = false) {
     const shapes = large ? PREVIEW_SHAPES_MORE : PREVIEW_SHAPES, steps = large ? PREVIEW_STEPS_MORE : PREVIEW_STEPS, culls = large ? PREVIEW_CULLS_MORE : PREVIEW_CULLS;
     return new THREE.ShaderMaterial({
       ...(crisp || smooth || wide || apart ? { userData: { ...(crisp ? { crisp } : {}), ...(smooth ? { smooth } : {}), ...(wide ? { wide } : {}), ...(apart ? { apart } : {}) } } : {}),
       vertexShader, fragmentShader: fragmentShader(run ?? (apart ? INTERPRETER_APART : INTERPRETER), crisp, smooth, wide), side: THREE.BackSide, alphaToCoverage: true,
-      defines: { [SDF_DISPLAY_SHADER]: '', ...(warped ? { WARPED: '' } : {}), ...(flows ? { FLOWS: '' } : {}), ...(run ? { ESPER_SDF_COMPILED: '' } : {}), ...(large ? { [LARGE]: '' } : {}) },
+      defines: { [SDF_DISPLAY_SHADER]: '', ...(warped ? { WARPED: '' } : {}), ...(flows ? { FLOWS: '' } : {}), ...(many ? { MANY: '' } : {}), ...(run ? { ESPER_SDF_COMPILED: '' } : {}), ...(large ? { [LARGE]: '' } : {}) },
       uniforms: {
         // Arrays as the shader takes them, filled in place each frame: three.js
         // uploads typed arrays as they are (arrays of vectors it flattens anew).
@@ -2758,7 +2770,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
           [`volumeNearFrame${slot}`, { value: new THREE.Vector4(0, 0, 0, 1) }], [`volumeNearCounts${slot}`, { value: new THREE.Vector4(1, 1, 1, 0) }],
           [`volumeFarFrame${slot}`, { value: new THREE.Vector4(0, 0, 0, 1) }], [`volumeFarCounts${slot}`, { value: new THREE.Vector4(1, 1, 1, 0) }],
           [`volumeRange${slot}`, { value: new THREE.Vector4(1, 0, 1, 0) }]]).flat()),
-        ...deformerUniformValues(), warp0: { value: null }, warp1: { value: null },
+        ...deformerUniformValues(many), warp0: { value: null }, warp1: { value: null },
         warpMin: { value: Array.from({ length: PREVIEW_WARPS }, () => new THREE.Vector3()) },
         warpMax: { value: Array.from({ length: PREVIEW_WARPS }, () => new THREE.Vector3(1, 1, 1)) },
         mirrorCount: { value: 0 }, mirrorInverses: { value: [new THREE.Matrix4(), new THREE.Matrix4()] }, mirrorFrames: { value: [new THREE.Matrix4(), new THREE.Matrix4()] },
@@ -2826,21 +2838,21 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
    * Cage goes back to flat tiles for the moment that its group's next program takes. No other shape's light asks for it.) */
   function chosenMaterial(mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>, group: PreviewGroup, warped: boolean) {
     // (Under a bend that light stands aside, a ticked mesh's too: a bent group's shader holds nothing of it. It is the longest there is, and software WebGL can lose the page its graphics context over one grown longer.)
-    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = warped ? 0 : smoothSlots(group), wide = widenedSlots(group), apart = holdsSlicedPieces(group), flows = warped && !!group.deformers?.flows;
+    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = warped ? 0 : smoothSlots(group), wide = widenedSlots(group), apart = holdsSlicedPieces(group), flows = warped && !!group.deformers?.flows, many = warped && !!group.deformers?.many;
     const lit = meshesLit(smooth), held = warped ? 0 : lit | cagesLit(lit);
-    const interpreter = () => crisp || lit || wide || apart || flows ? variant[`crisp ${crisp}${lit ? ` smooth ${lit}` : ''}${wide ? ` wide ${wide}` : ''}${warped ? ' bent' : ''}${flows ? ' flows' : ''}${large ? ' large' : ''}${apart ? ' apart' : ''}`] ??= material(warped, undefined, large, crisp, held, wide, apart, flows)
+    const interpreter = () => crisp || lit || wide || apart || flows || many ? variant[`crisp ${crisp}${lit ? ` smooth ${lit}` : ''}${wide ? ` wide ${wide}` : ''}${warped ? ' bent' : ''}${flows ? ' flows' : ''}${many ? ' many' : ''}${large ? ' large' : ''}${apart ? ' apart' : ''}`] ??= material(warped, undefined, large, crisp, held, wide, apart, flows, many)
       : large ? warped ? variant.largeWarped ??= material(true, undefined, true) : variant.large ??= material(false, undefined, true, 0, held)
       : warped ? variant.warped ??= material(true) : variant.plain;
     standingIn = false;
     if (!renderer || !compiles || !allowed()) return interpreter();
-    const name = `${large ? 'large ' : ''}${warped ? flows ? 'flowing' : 'bent' : 'plain'} ${programKey(group)}`;
+    const name = `${large ? 'large ' : ''}${warped ? `${many ? 'much ' : ''}${flows ? 'flowing' : 'bent'}` : 'plain'} ${programKey(group)}`;
     if (failed.has(name)) return interpreter();
     let kept = compiled.get(mesh);
     if (!kept) compiled.set(mesh, kept = new Map());
     let run = kept.get(name);
     if (run) kept.delete(name);
     else {
-      run = { material: material(warped, specializedProgram(group).code, large, crisp, smooth, wide, apart, flows), programs: [], started: performance.now() };
+      run = { material: material(warped, specializedProgram(group).code, large, crisp, smooth, wide, apart, flows, many), programs: [], started: performance.now() };
       runs.set(run.material, run);
       compile(run);
       for (const [old, entry] of kept) {

@@ -173,8 +173,8 @@ const scenes = {
       await edit(page, 'sdf-width', 20); await edit(page, 'sdf-height', 20); await edit(page, 'sdf-depth', 75);
       await edit(page, 'channel-px', x); await edit(page, 'channel-py', 22.5); await edit(page, 'sdf-blend', 0);
     }
-    await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Cube 2').click({ modifiers: ['Shift'] });
-    await row(page, 'Null 1').click({ modifiers: ['Shift'] }); await key(page, 'p');
+    await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Cube 2').click({ modifiers: ['Control'] });
+    await row(page, 'Null 1').click({ modifiers: ['Control'] }); await key(page, 'p');
     await row(page, 'SDF Sphere 1').click(); await idle(page);
   },
   'a sphere with a subtracting cylinder': async page => {
@@ -227,6 +227,15 @@ const scenes = {
     await row(page, 'SDF Cube 1').click(); await idle(page);
   },
   // A soft spot pulled well past its reach: a Field that flows (field.ts fieldSteps), in many short steps.
+  // (More than three: the programs with room for them, sdf-warp.ts MANY.)
+  'a sphere bent by five Fields': async page => {
+    await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
+    for (const [n, x, z, up] of [[1, -15, 0, 12], [2, 15, 5, -10], [3, 0, 15, 14], [4, 5, -15, 9], [5, 0, 0, 8]]) {
+      await row(page, 'SDF Sphere 1').click(); await clickControl(page, '#add-field'); await idle(page); await row(page, `Field ${n}`).click(); await idle(page);
+      await edit(page, 'channel-px', x); await edit(page, 'channel-py', 15); await edit(page, 'channel-pz', z); await edit(page, 'field-radius', 28); await edit(page, 'field-ty', up);
+    }
+    await row(page, 'SDF Sphere 1').click(); await idle(page);
+  },
   'a cube pulled far by a soft spot': async page => {
     await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await key(page, 'b');
     await page.getByRole('button', { name: 'Left view', exact: true }).dispatchEvent('click'); await key(page, 'f');

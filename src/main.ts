@@ -71,10 +71,10 @@ import { DEFAULT_SETTINGS, type EnvironmentSettings } from './settings-math';
 import { isInstance, resolveInstanceSources } from './instances';
 import { createWireOverlay, loadWire, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
-import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, type SDFShape, type SDFWasm } from './sdf';
+import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfDisplayBends, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, type SDFShape, type SDFWasm } from './sdf';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
-import { SDF_DISPLAY_SHADER } from './sdf-warp';
+import { packDeformers, SDF_DISPLAY_SHADER } from './sdf-warp';
 import { watchShaderErrors } from './shader-errors';
 import { createGPUTimer } from './gpu-timer';
 import { bendsOf, changedBendsLine, deformers, reaimAtRemoved } from './sdf-deformation';
@@ -1384,7 +1384,7 @@ async function main() {
   // Copying and grouping, Drop to Floor, and the page's object keys with the Escape that stops work (main-arrange.ts).
   const {
     duplicateForDrag, abandonDuplicate, changeVisibility, addPanelCut, copySelection, getClipboard, pasteSelection, deleteSelection, groupSelection,
-    ungroupSelection, shellCommand,
+    gatherSelection, ungroupSelection, shellCommand,
   } = createArrange({
     isInteracting, placementActive, beginEdit: () => history?.begin(), getHistory: () => history, objects, selection, visibleSelected, modifiers,
     outliner, getSelected: () => selected, syncPalette, commitEdit, report, clipboardEntries, ceramics, placeCopies, componentTargets,
@@ -1459,12 +1459,16 @@ async function main() {
     tools.sync();
     if (!sliding) { cageHandles?.endTransform(); softSpot?.endTransform(); commitEdit(); }
   };
+  // Whether the display cannot bend a form that holds any of `owner`, and so shows it as a mesh: as the scene is now, and
+  // not as the last frame had it, which a number just typed is not yet in.
+  const bendsRefused = (owner: THREE.Mesh) => sdfDisplayOn() && raymarch.warps && sdfDisplayBends(objects, new Set(withDescendants([owner], objects).filter(isSDF)))
+    .some(stacks => stacks.length > 0 && !packDeformers(stacks, raymarch.roomy));
   // The modelling tools, from the cylinder handles to snapping (main-tools.ts).
   const { chooseDrawShape } = createMainTools({
     wasm, geometries, syncPalette, getCylinderControls: () => cylinderControls, setCylinderControls: value => { cylinderControls = value; },
     beginEdit: () => history?.begin(), getHistory: () => history, editableCylinder, commitEdit, isInteracting, workplane,
     getCylinderHandles: () => cylinderHandles, setCylinderHandles: value => { cylinderHandles = value; }, renderer, view,
-    isSceneBusy: () => sceneBusy, tools, clayAt, placementActive, getSelectionModes: () => selectionModes,
+    isSceneBusy: () => sceneBusy, tools, clayAt, bendsRefused, gatherSelection, placementActive, getSelectionModes: () => selectionModes,
     setSelectionModes: value => { selectionModes = value; }, getLatticeHandles: () => latticeHandles, getCageHandles: () => cageHandles,
     setCageHandles: value => { cageHandles = value; }, getSoftSpot: () => softSpot, setSoftSpot: value => { softSpot = value; }, wholeFields,
     setLatticeHandles: value => { latticeHandles = value; }, getSelected: () => selected, beginTransform, modifiers, selection, syncPaletteSoon,

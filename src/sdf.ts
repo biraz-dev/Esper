@@ -10,7 +10,7 @@ import { volumeDescriptor, retainVolumeResult, volumeSourcePositions } from './v
 import type { Softened } from './thin-shape';
 import { sourceGeometry } from './modifiers';
 import { isCage, isGridShape, smoothLight } from './grid-shape';
-import { cageBounds, cageWaiting } from './cage-volumes';
+import { cageAwaited, cageBounds, cageWaiting } from './cage-volumes';
 import { cageSurfaceFailure, cagesSent } from './cage-surface';
 import { instanceModels, isInstance, resolveInstanceSources } from './instances';
 import { cageFormless, formlessSaid, isObjectHidden, isObjectVisible } from './object-visibility';
@@ -566,6 +566,32 @@ export function sdfCutReach(models: THREE.Mesh[], hierarchy: THREE.Mesh[], stays
   };
 }
 
+/**
+ * Whether the shapes `going`, cutters among them, can go into a group of their own with the form as it was. A cutter in a
+ * group cuts only there, so none of theirs may reach a solid that stays (sdfCutReach). And a group with a cutter of its
+ * own is folded before it joins the rest (sdf-scope.ts), so no solid that stays may make one form with theirs (its
+ * fillets, and the Blend the cuts are made with, would come out otherwise), nor may a cutter that stays reach one of
+ * theirs: where two rounded cuts meet, it tells which was made first. Nor may the group they leave lose the last cutter
+ * it was folded by itself for, where shapes that stay in it make one form with others outside it. A hidden shape counts
+ * as though it were shown.
+ * With a Cage whose newest form is still to come nobody can tell, so the answer is no.
+ */
+export function sdfStandsApart(going: ReadonlySet<THREE.Mesh>, objects: THREE.Mesh[]): boolean {
+  const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
+  const cutter = (mesh: THREE.Mesh) => held.has(mesh) || normalizeSDF(mesh.userData.sdf).operation !== 'union';
+  const cutters = models.filter(cutter), solids = models.filter(mesh => !cutter(mesh));
+  if (!cutters.some(mesh => going.has(mesh)) || models.every(mesh => going.has(mesh))) return true;
+  const reach = sdfCutReach(models, objects);
+  if (models.some(mesh => isCage(mesh) && (cageAwaited(mesh) || cageBounds(mesh).isEmpty()))
+    || cutters.some(cut => solids.some(shape => going.has(cut) !== going.has(shape) && reach(cut, shape) !== 'no'))) return false;
+  const forms = sdfGroups(models, objects, objects, true, true).map(form => form.filter(solid).map(entry => entry.mesh));
+  if (forms.some(form => new Set(form.map(mesh => going.has(mesh))).size > 1)) return false;
+  const taking = models.filter(mesh => !cutter(mesh) || !isObjectHidden(mesh, objects)), ids = new Set(objects.map(object => object.uuid));
+  const before = sdfScopeGroups(taking, objects), after = sdfScopeGroups(taking.filter(mesh => !going.has(mesh)), objects);
+  const inside = (groups: Map<THREE.Mesh, string[]>, mesh: THREE.Mesh, id: string) => !!groups.get(mesh)?.includes(id);
+  return !forms.some(form => form.some(mesh => !going.has(mesh) && before.get(mesh)?.some(id => ids.has(id) && !inside(after, mesh, id) && form.some(other => !inside(before, other, id)))));
+}
+
 // One group's build: its records, lattice and what finishing it needs.
 type GroupBuild = {
   group: Shape[]; meshing: SDFMeshing; unit: number; frame: THREE.Matrix4; modern: boolean;
@@ -900,6 +926,32 @@ export function volumeAsk(objects: THREE.Mesh[], mesh: THREE.Mesh): { reach: num
   return asked;
 }
 
+/** What the display draws, and its groups that hold any of `moving` (sdfPreviewShapes). */
+function displayGroups(objects: THREE.Mesh[], moving: ReadonlySet<THREE.Mesh>) {
+  const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
+  // (Cutters whose eye is closed take no part: see `update`.)
+  const operators = models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || held.has(mesh)) && !isObjectHidden(mesh, objects));
+  const displayed = models.filter(mesh => isObjectVisible(mesh, objects) || operators.includes(mesh));
+  return { displayed, groups: sdfGroups(displayed, objects, objects, true, true).filter(group => group.some(entry => moving.has(entry.mesh))) };
+}
+/** Each distinct stack of deformers that bends a group's shapes, in the order they bend, and which of them bends each. */
+function groupStacks(group: Shape[], objects: THREE.Mesh[]) {
+  const stacks: string[] = [], warps: SDFDeformation[][] = [], warpOf = new Map<THREE.Mesh, number>();
+  for (const entry of group) {
+    const stack = deformationDescriptor(entry.mesh, objects);
+    if (!stack?.length) continue;
+    const key = stack.map(deformation => deformation.id).join(' ');
+    if (!stacks.includes(key)) { stacks.push(key); warps.push(stack); }
+    warpOf.set(entry.mesh, stacks.indexOf(key));
+  }
+  return { warps, warpOf };
+}
+/** What bends each group of the display's that holds any of `shapes`: its stacks of lattices and Fields, which the
+ * graphics card may be unable to bend by (sdf-warp.ts packDeformers). As the scene is now, before any frame shows it. */
+export function sdfDisplayBends(objects: THREE.Mesh[], shapes: ReadonlySet<THREE.Mesh>): SDFDeformation[][][] {
+  return inUpdatePass(() => displayGroups(objects, shapes).groups.map(group => groupStacks(group, objects).warps));
+}
+
 /** The primitive groups holding any of `moving`, as the GPU drag preview
  * draws them (sdf-raymarch.ts): grouped as meshSDF groups them, but with
  * converted meshes and bent shapes in their own components (a bent one by
@@ -914,21 +966,9 @@ export function volumeAsk(objects: THREE.Mesh[], mesh: THREE.Mesh): { reach: num
 export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>, undrawable?: Set<THREE.Mesh>, volumes?: PreviewVolumes,
   waiting?: Set<THREE.Mesh>, why?: string[]): (PreviewSource | null)[] {
   return inUpdatePass(() => {
-    const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
-    // (Cutters whose eye is closed take no part: see `update`.)
-    const operators = models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || held.has(mesh)) && !isObjectHidden(mesh, objects));
-    const displayed = models.filter(mesh => isObjectVisible(mesh, objects) || operators.includes(mesh));
-    const whole = sdfBentWhole(displayed, objects);
-    return sdfGroups(displayed, objects, objects, true, true).filter(group => group.some(entry => moving.has(entry.mesh))).map(group => {
-      // Each distinct stack of deformers, in the order they bend.
-      const stacks: string[] = [], warps: SDFDeformation[][] = [], warpOf = new Map<THREE.Mesh, number>();
-      for (const entry of group) {
-        const stack = deformationDescriptor(entry.mesh, objects);
-        if (!stack?.length) continue;
-        const key = stack.map(deformation => deformation.id).join(' ');
-        if (!stacks.includes(key)) { stacks.push(key); warps.push(stack); }
-        warpOf.set(entry.mesh, stacks.indexOf(key));
-      }
+    const { displayed, groups } = displayGroups(objects, moving), whole = sdfBentWhole(displayed, objects);
+    return groups.map(group => {
+      const { warps, warpOf } = groupStacks(group, objects);
       // For each converted mesh, how far its textures must reach and whether
       // its lookup goes over to the far texture gradually (volumeReach). In a
       // bent group its near texture is not widened (sdf-raymarch.ts

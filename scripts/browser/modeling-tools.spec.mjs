@@ -259,15 +259,15 @@ test('a cutter grouped with the shape it flattens leaves a new shape on the flat
   await clickControl(page, '#sdf-subtract'); await idle(page);
   await expect(page.locator('#sdf-scope-hint')).toHaveText('Cuts every SDF it meets. Parent it to a shape or group to keep its cut there.');
   // Group the terrain and its flattening cutter under the locator (parent last, then P).
-  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] });
-  await row(page, 'Null 1').click({ modifiers: ['Shift'] }); await key(page, 'p');
+  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Control'] });
+  await row(page, 'Null 1').click({ modifiers: ['Control'] }); await key(page, 'p');
   await row(page, 'SDF Cube 1').click();
   await expect(page.locator('#sdf-scope-hint')).toHaveText('Cuts only inside Null 1, its group.');
   // A new sphere outside the group, on the flattened area (the cut starts at y = 0.5).
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
   await edit(page, 'sdf-radius', .5); await edit(page, 'channel-py', 1.2); await edit(page, 'sdf-blend', 0);
   const both = async () => {
-    await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Sphere 2').click({ modifiers: ['Shift'] }); await idle(page);
+    await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Sphere 2').click({ modifiers: ['Control'] }); await idle(page);
     return exported(page);
   };
   const grouped = await both();
@@ -295,8 +295,8 @@ test('a null set to Subtract cuts with the SDFs inside it as one shape, through 
     await edit(page, 'sdf-width', 3); await edit(page, 'sdf-height', 2); await edit(page, 'sdf-depth', 6);
     await edit(page, 'channel-px', x); await edit(page, 'channel-py', 1.5); await edit(page, 'sdf-blend', 0);
   }
-  await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Cube 2').click({ modifiers: ['Shift'] });
-  await row(page, 'Null 1').click({ modifiers: ['Shift'] }); await key(page, 'p');
+  await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Cube 2').click({ modifiers: ['Control'] });
+  await row(page, 'Null 1').click({ modifiers: ['Control'] }); await key(page, 'p');
   await row(page, 'SDF Cube 1').click();
   await expect(page.locator('#sdf-scope-hint')).toHaveText("Part of Null 1's cutting shape: it has no surface of its own.");
   await row(page, 'Null 1').click();
@@ -427,7 +427,7 @@ test('G groups the selection under a new Group null; Alt+G ungroups it and keeps
   await start(page);
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit(page, 'channel-px', -2 * MM);
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await oldCube(page); await edit(page, 'channel-px', 2 * MM);
-  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] });
+  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Control'] });
   await key(page, 'g');
   const grouped = await project(page), group = object(grouped, 'Group');
   // At the centre of what it holds: the sphere spans -75..-25, the cube 50 ± 25/sqrt(3).
@@ -438,7 +438,7 @@ test('G groups the selection under a new Group null; Alt+G ungroups it and keeps
   // Export STL with the new group selected writes what it holds: the same
   // solid as selecting both shapes.
   const fromGroup = await exported(page);
-  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] });
+  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Control'] });
   const fromShapes = await exported(page);
   expect(fromGroup.triangles).toBe(fromShapes.triangles); within(fromGroup.signedVolume, fromShapes.signedVolume, MM ** 3 * 5e-7);
   await row(page, 'Group').click(); await idle(page);
@@ -464,7 +464,7 @@ test('alignment uses world-space bounds and undo restores individual transforms'
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
   await edit(page, 'sdf-radius', .5 * MM); await edit(page, 'channel-px', 3 * MM); await edit(page, 'channel-py', 2 * MM);
   await expect(page.locator('#align-objects')).toBeDisabled();
-  await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Sphere 1').click({ modifiers: ['Shift'] });
+  await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Sphere 1').click({ modifiers: ['Control'] });
   if (!await page.locator('#alignment-menu').isVisible()) await clickControl(page, '#align-objects');
   await page.getByRole('button', { name: 'Align minimum X', exact: true }).click(); await idle(page);
   const aligned = await project(page);
@@ -490,7 +490,7 @@ test('Cancel removes a Bézier draft and leaves no history of it; Finish keeps i
   test.setTimeout(180_000);
   await start(page); await page.getByRole('button', { name: 'Top view', exact: true }).dispatchEvent('click');
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
-  await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] }); await idle(page);
+  await row(page, 'SDF Cube 1').click({ modifiers: ['Control'] }); await idle(page);
   const count = page.locator('#object-count');
   await expect(count).toHaveText('1 object');
   const rect = await canvas(page).boundingBox(), cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
@@ -654,7 +654,7 @@ test('Slice: with it on, a line cut keeps both sides as two pieces and selects t
   const piece = await exported(page);
   expect(piece.signedVolume).toBeLessThan(full.signedVolume * .9); expect(piece.signedVolume).toBeGreaterThan(full.signedVolume * .1);
   // Both pieces handed to Mesh Master together: it takes one at a time, and says so in its panel (the owner, 14 December).
-  await row(page, 'SDF Sphere 1').first().click({ modifiers: ['Shift'] }); await idle(page);
+  await row(page, 'SDF Sphere 1').first().click({ modifiers: ['Control'] }); await idle(page);
   await clickControl(page, '#mesh-master');
   await expect(page.locator('#mm-report')).toContainText('Mesh Master takes one sliced piece at a time, and 2 sliced pieces are here together.', { timeout: 60_000 });
   await expect(page.locator('#mm-report')).toContainText('Select one piece and open Mesh Master again.');

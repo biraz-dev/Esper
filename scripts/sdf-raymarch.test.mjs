@@ -775,7 +775,8 @@ async function withoutLight(shader, ticked = 0, crisp = 0) {
     ['\n    vec3 shaded = shade(point, gradient, value.y);', '\n    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);\n    vec3 shaded = shade(point, gradient, value.y);']];
   // (A soft selection's gradient lies behind a define of its own, which no plain program sets: soft-tint.test.mjs. And a
   // Field that flows lies behind FLOWS, which only a group that holds one sets.)
-  return withoutDefine(withoutDefine(places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, shader.replace(rules, '')), 'SOFT_TINT'), 'FLOWS');
+  // (And the room for more Fields and Lattices behind MANY, taken out first: it stands within FLOWS.)
+  return withoutDefine(withoutDefine(places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, withoutDefine(shader.replace(rules, ''), 'MANY')), 'SOFT_TINT'), 'FLOWS');
 }
 
 // Crisp edges (a converted object's tick): its near texture holds two values a
@@ -1039,7 +1040,13 @@ test('only a group that holds a Field that flows is drawn by the programs that h
     preview.show([packed], 1e-3);
     return scene.children.find(child => child.userData.gpuPreview).material;
   };
+  // On a card with the room: more Fields than three, and one that flows, by the program that holds more.
+  const more = Array.from({ length: 4 }, () => deformer('field', a)), [crowded] = sources([group, a, ...more], [a]), roomy = previewGroup(crowded, previewProgram(wasm, crowded), undefined, true, true);
+  assert.equal(previewGroup(crowded, previewProgram(wasm, crowded), undefined, true, false), null, 'its mesh, on any other');
+  preview.show([roomy], 1e-3); const wide = scene.children.find(child => child.userData.gpuPreview).material;
+  assert.ok('MANY' in wide.defines && !('FLOWS' in wide.defines)); assert.equal(wide.uniforms.stackSize.value[0], 4); assert.equal(wide.uniforms.deformerInverse.value.length, 12 * 16);
   const plain = show([group, a, field]), both = show([group, a, field, lattice]);
+  assert.ok(!('MANY' in plain.defines));
   assert.equal(plain, both, 'an ordinary Field, with a lattice or without: the one bent program');
   assert.ok('WARPED' in plain.defines && !('FLOWS' in plain.defines));
   field.userData.field.flow = true;
@@ -1405,4 +1412,50 @@ test('a converted mesh rounded by Smooth is drawn in the box of its rounded form
   assert.deepEqual(withBall.map(group => group?.shapes.length), [2], 'one group');
   const beside = bead(), withPlain = sdfPreviewShapes([plain, beside], new Set([plain, beside]), undefined, textures);
   assert.deepEqual(withPlain.map(group => group?.shapes.length), [1, 1], 'apart');
+});
+
+// Every uniform a program names is counted against the card's rows, and a card with 1024 of them is the least that is
+// given the larger programs (ROOMY_UNIFORMS). Counted with nothing packed together, for the program that holds most.
+test('the largest program, many Fields and the gradient in it, fits the rows a roomy card has', async () => {
+  const { ROOMY_UNIFORMS } = await load('sdf-raymarch');
+  const renderer = { capabilities: {}, extensions: { has: () => true }, autoClear: true, getRenderTarget: () => null, getActiveCubeFace: () => 0, setRenderTarget() {}, render() {} };
+  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene, renderer), group = locator();
+  const shapes = Array.from({ length: 20 }, (_, i) => sdf('sphere', { position: [i * .3, 0, 0], parent: group })), bends = Array.from({ length: 5 }, () => deformer('field', group));
+  for (const bend of bends) bend.userData.field.flow = true;
+  const [source] = sources([group, ...shapes, ...bends], shapes), packed = previewGroup(source, previewProgram(wasm, source), undefined, true, true);
+  preview.show([packed], 1e-3);
+  const material = scene.children.find(child => child.userData.gpuPreview).material, defines = { ...material.defines, SOFT_TINT: '' };
+  for (const name of ['ESPER_LARGE', 'WARPED', 'FLOWS', 'MANY']) assert.ok(name in defines, name);
+  const kept = [], on = [];
+  for (const line of material.fragmentShader.split('\n')) {
+    const [, word, name, value] = /^\s*#\s*(\w+)\s*(\w*)\s*(.*)$/.exec(line) ?? [];
+    if (word === 'ifdef' || word === 'ifndef') on.push((name in defines) === (word === 'ifdef'));
+    else if (word === 'else') on.push(!on.pop());
+    else if (word === 'endif') on.pop();
+    else if (on.every(Boolean)) { if (word === 'define') defines[name] = value; else kept.push(line); }
+  }
+  const size = text => { let at = text; while (/[A-Z_]{2,}/.test(at)) at = at.replace(/[A-Z_][A-Z_0-9]+/g, name => { assert.ok(name in defines, name); return `(${defines[name]})`; }); return new Function(`return ${at}`)(); };
+  let rows = 0;
+  for (const [, type, names] of kept.join('\n').matchAll(/^\s*uniform\s+(?:(?:high|medium|low)p\s+)?(\w+)\s+([^;]+);/gm)) if (!/sampler/.test(type))
+    for (const name of names.split(',')) rows += (type === 'mat4' ? 4 : type === 'mat3' ? 3 : 1) * (/\[(.+)\]/.test(name) ? size(/\[(.+)\]/.exec(name)[1]) : 1);
+  assert.ok(rows > 700, `${rows} rows: it counts them`); assert.ok(rows <= ROOMY_UNIFORMS - 24, `${rows} rows`);
+});
+
+// Said as a soft pull lets go (src/soft-spot.ts tooMany): main.ts asks it of the scene as it is, since a number typed for
+// a spot makes its Field and is done before any frame is drawn. (Read off the last frame's reasons until the review of 30
+// December, it missed such a Field, and named Fields for a form that was a mesh for another reason.)
+test('a form bent in more ways than the display draws is told as the scene is now, and no other form is', async () => {
+  const { default: ts } = await import('typescript'), { sdfDisplayBends, isSDF } = await load('sdf'), { packDeformers, PREVIEW_DEFORMERS, PREVIEW_DEFORMERS_MORE } = await load('sdf-warp'), { withDescendants } = await load('hierarchy');
+  const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), from = source.indexOf('  const bendsRefused = '), to = source.indexOf('  // The modelling tools, from the cylinder handles');
+  assert.ok(from > 0 && to > from, 'main.ts holds bendsRefused');
+  const card = { warps: true, roomy: true }, display = { on: true }, group = locator(), ball = sdf('sphere', { parent: group }), other = sdf('sphere', { position: [40, 0, 0] }), objects = [group, ball, other];
+  const code = ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const refused = new Function('objects', 'raymarch', 'sdfDisplayOn', 'sdfDisplayBends', 'packDeformers', 'withDescendants', 'isSDF', `${code}; return bendsRefused;`)(objects, card, () => display.on, sdfDisplayBends, packDeformers, withDescendants, isSDF);
+  const bend = (count, over = group) => { for (let i = 0; i < count; i++) objects.push(deformer('field', over, { field: { flow: true } })); };
+  bend(1, other); bend(PREVIEW_DEFORMERS_MORE); assert.deepEqual([refused(group), refused(ball), refused(other)], [false, false, false]);
+  bend(1); assert.deepEqual([refused(group), refused(ball), refused(other)], [true, true, false], 'the last one tips it over, with no frame drawn; another form is not blamed');
+  display.on = false; assert.equal(refused(group), false, 'every form is a mesh then'); display.on = true;
+  card.warps = false; assert.equal(refused(group), false, 'nor on a card that bends nothing'); card.warps = true;
+  // (A card without the room: from the fourth.)
+  card.roomy = false; assert.equal(refused(other), false); bend(PREVIEW_DEFORMERS - 1, other); assert.equal(refused(other), false); bend(1, other); assert.equal(refused(other), true);
 });

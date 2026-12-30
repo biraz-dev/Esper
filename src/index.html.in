@@ -61,7 +61,7 @@
       </main>
       <aside id="outliner" aria-label="Outliner">
         <div class="outliner-heading"><h2>Scene</h2><button id="hide-outliner" type="button" aria-label="Hide outliner" title="Hide scene list">Hide</button></div>
-        <p class="outliner-hint">Gold = active object · Shift-click adds · P parents · Enter renames</p>
+        <p class="outliner-hint">Gold = active object · Shift-click a range · Ctrl-click adds · P parents · Enter renames</p>
         <div id="scene-root" title="Drop objects here to unparent">Scene root <span>drop to unparent</span></div>
         <div id="object-list" role="group" aria-label="Scene objects"></div>
       </aside>
@@ -97,7 +97,7 @@
 <button id="add-instance" type="button" title="Linked copy of a model parent or first model sibling">Instance</button>
 <button id="add-curve" type="button" title="Draw a Bézier curve · Click knots, drag handles · Enter finishes">Bézier</button>
 <button id="add-circle" type="button" title="Add a closed circle path · Child curves duplicate their parent along the path">Circle</button></div>
-      <label class="keep-create-open"><input id="create-keep-open" type="checkbox" /> Keep open for repeated additions</label>
+      <label class="keep-create-open"><input id="create-keep-open" type="checkbox" /> Keep open</label>
       <p class="sheet-hint" id="create-availability">New objects use the active workplane.</p>
     </dialog>
     <dialog id="view-sheet" class="workspace-sheet view-sheet" aria-labelledby="view-sheet-title" hidden>
@@ -350,7 +350,7 @@
         <label for="spot-soft-on"><input id="spot-soft-on" type="checkbox" aria-label="Soft selection" /> Soft</label>
         <label for="spot-soft-reach">Reach <input id="spot-soft-reach" type="number" min="0.01" step="any" aria-label="Soft selection reach in millimetres" /> mm</label>
         <label for="spot-soft-strength" title="How much of what your hand does a soft move takes, as a brush's opacity: at 10% a pull of 20 mm moves what is chosen 2 mm. B held and dragged up or down sets it. A number typed as a position is exact.">Strength <input id="spot-soft-strength" type="number" min="1" max="100" step="1" value="100" aria-label="Soft selection strength in percent" /> %</label>
-        <label for="spot-soft-way" title="Volume bends the form about a spot on its surface. Object moves whole shapes, those near the chosen ones along with them, and bends none. With several shapes chosen it is always Object.">Mode <select id="spot-soft-way" aria-label="Soft selection mode"><option value="volume">Volume</option><option value="object">Object</option></select></label>
+        <label for="spot-soft-way" title="Volume bends the form about a spot on its surface. Object moves whole shapes, those near the chosen ones along with them, and bends none.">Mode <select id="spot-soft-way" aria-label="Soft selection mode"><option value="volume">Volume</option><option value="object">Object</option></select></label>
         <label for="spot-soft-pull" title="How the clay goes when it is dragged. Freely: with the hand, as the view sees it. Straight out: along the way the surface faces at the spot, out or in.">Pull <select id="spot-soft-pull" aria-label="How a soft spot is pulled"><option value="free">Freely</option><option value="normal">Straight out</option></select></label>
         <label for="spot-soft-curve" hidden>Falloff <select id="spot-soft-curve" aria-label="Soft selection falloff"></select></label>
         <label for="spot-soft-leaves" title="What a soft move of whole shapes leaves. A Field: a row in the Scene list holds the move, to change, hide or delete later. Moved shapes: the shapes stay where they are put and nothing is left behind." hidden>Leaves <select id="spot-soft-leaves" aria-label="What a soft move of shapes leaves"><option value="field">A Field</option><option value="shapes">Moved shapes</option></select></label>

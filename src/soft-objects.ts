@@ -3,7 +3,7 @@ import { SOFT_FIELD_NAMES, softFieldJoined, softFieldMade, type SoftChange, type
 import { SOFT_LEAST_WEIGHT, distanceToStretch, softReach, softWeight, type SoftCurve } from './cage-soft';
 import { FIELD_SOFT_STRETCHES, type FieldData, type WholeMember } from './field';
 import { applyTransform, captureTransform } from './group-transform';
-import { parentOf, withDescendants } from './hierarchy';
+import { parentOf, topmost, withDescendants } from './hierarchy';
 import { isLocator } from './locator';
 import { worldPivotPosition } from './pivot';
 import { besideRow, movedBy, wholeChange } from './whole-fields';
@@ -44,12 +44,7 @@ export function createSoftObjects(options: SoftObjectsOptions) {
   let gesture: Gesture | null = null;
 
   /** The topmost of what is chosen: what one holds goes with it. */
-  function roots(): THREE.Mesh[] {
-    const chosen = getChosen();
-    if (!chosen) return [];
-    const all = new Set(chosen);
-    return chosen.filter(object => { for (let at = parentOf(object, objects), steps = 0; at && steps <= objects.length; at = parentOf(at, objects), steps++) if (all.has(at)) return false; return true; });
-  }
+  const roots = (): THREE.Mesh[] => topmost(getChosen() ?? [], objects);
   const names = (list: readonly THREE.Mesh[]) => list.map(object => object.uuid).join();
   /** The Field that the next nudge may join: the same shapes, settings and Field, and nothing moved or put elsewhere since. */
   const joinable = (top: readonly THREE.Mesh[]) => kept && look.field && kept.look.reach === look.reach && kept.look.curve === look.curve && kept.roots === names(top)

@@ -236,7 +236,7 @@ test('a sliced SDF\'s pieces are meshes: they arrive with their edges on', async
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page); await edit('sdf-blend', 0);
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page); await edit('sdf-blend', 0);
   await edit('channel-sx', 5); await edit('channel-sy', 5); await edit('channel-pz', 15);
-  await object('SDF Sphere 1').click(); await object('SDF Cube 1').click({ modifiers: ['Shift'] });
+  await object('SDF Sphere 1').click(); await object('SDF Cube 1').click({ modifiers: ['Control'] });
   await clickControl(page, '#sdf-slice'); await idle(page);
   await expect(page.locator('#object-count')).toHaveText('2 objects');
   const rows = Object.fromEntries((await saved(page)).objects.map(row => [row.name, row]));

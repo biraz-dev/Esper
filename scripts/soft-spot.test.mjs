@@ -56,24 +56,26 @@ function page() {
   const shape = new THREE.Mesh(), other = new THREE.Mesh(), inner = new THREE.Mesh(); shape.name = 'Ball'; shape.position.set(4, 0, 0); shape.updateMatrixWorld(true);
   const list = [];
   let selected = shape;
+  const group = new THREE.Mesh(); group.name = 'Group 1'; group.updateMatrixWorld(true);
   const viewport = new Element('div'), canvas = new Element('canvas'); viewport.append(canvas);
   const put = (field, matrix) => { matrix.decompose(field.position, field.quaternion, field.scale); field.updateMatrixWorld(true); };
-  const spot = createSoftSpot({ canvas, getCamera: () => camera, getSelected: () => live === mine ? selected : null, sizeOf: () => 50,
+  const spot = createSoftSpot({ canvas, getCamera: () => camera, getSelected: () => live === mine && !Array.isArray(selected) ? selected : null, getCrowd: () => live === mine && Array.isArray(selected) ? selected : null,
+    gather: () => log.refuse ? { refused: log.refuse } : (log.gathers = (log.gathers ?? 0) + 1, log.was = selected, selected = group, spot.clearSelection(false), { said: 'Group 1 holds them', only: log.only ?? null, undo() { log.gathers--; selected = log.was; spot.clearSelection(false); } }), sizeOf: () => 50,
     onStart: () => { log.starts++; spot.beginTransform(); }, onChange: () => {}, onEnd: () => { log.ends++; spot.endTransform(); },
-    setNavigation: on => { log.navigation = on; }, canEdit: () => log.editable, isVisible: () => true, isKeyFree: () => !log.rebound, onTake: () => log.takes++, onOn: () => log.ons++, place: (object, at, way, pressed) => log.place?.(at, way, pressed) ?? { at, way }, holds: object => [object, inner], onSelectionChange: () => log.chosen++, redraw: () => {}, say: words => log.said.push(words),
+    setNavigation: on => { log.navigation = on; }, canEdit: () => log.editable, isVisible: () => true, isKeyFree: () => !log.rebound, onTake: () => log.takes++, onOn: () => log.ons++, place: (object, at, way, pressed) => log.place?.(at, way, pressed) ?? { at, way }, holds: object => object === group ? [group, shape, other] : [object, inner], shapes: { roots: () => live !== mine ? [] : Array.isArray(selected) ? selected : [selected], marks: () => [], set() {}, shown: () => new Map(), begin() {}, apply() {}, cancel() {}, end() {}, active: false, softens: false }, onSelectionChange: () => log.chosen++, redraw: () => {}, say: words => log.said.push(words),
     show: state => { log.shown = state; },
     surfaceAt: () => log.clay ?? null, canPress: () => !log.boxing,
     fields: {
-      make(owner, made) { const field = new THREE.Mesh(); field.name = `${SOFT_FIELD_NAMES[made.kind]} ${list.length + 1}`; field.userData = { kind: 'field', parentId: owner.uuid, field: made.data }; put(field, made.matrix); list.push(field); return field; },
+      make(owner, made, only) { const field = new THREE.Mesh(); field.name = `${SOFT_FIELD_NAMES[made.kind]} ${list.length + 1}`; field.userData = { kind: 'field', parentId: owner.uuid, field: made.data, fieldTargets: only?.map(each => each.uuid) ?? null }; put(field, made.matrix); list.push(field); return field; },
       set(field, data, matrix) { field.userData.field = data; put(field, matrix); },
       drop(field) { list.splice(list.indexOf(field), 1); },
-      kept: () => log.kept++, tooMany: () => list.length > 3, last: field => log.last && list.at(-1) === field,
+      kept: () => log.kept++, tooMany: () => !!log.many || list.length > 3, last: field => log.last && list.at(-1) === field,
     } });
-  const button = viewport.children.at(-1).children.find(child => child.tagName === 'BUTTON'), ring = viewport.children.at(-1).children[0].children[0];
+  const button = viewport.children.at(-1).children.find(child => child.tagName === 'BUTTON'), [, disc, ring] = viewport.children.at(-1).children[0].children;
   const press = (at = [29, 0, 0], object = shape, way = new THREE.Quaternion()) => spot.pick(() => ({ object, point: new THREE.Vector3(...at), way }));
   /** A gesture as the gizmo makes one: the target laid out in steps, then let go. */
   const nudge = (...steps) => { spot.beginTransform(); for (const step of steps) { step(spot.targets[0]); spot.applyTransforms(); } spot.endTransform(); };
-  return { spot, log, shape, other, inner, list, canvas, button, ring, press, nudge, select: object => { selected = object; } };
+  return { spot, log, shape, other, inner, group, list, canvas, button, ring, disc, press, nudge, select: object => { selected = object; } };
 }
 const by = (x, y, z) => target => { target.position.add(new THREE.Vector3(x, y, z)); };
 /** Where the Fields take a point of the world. */
@@ -169,6 +171,7 @@ test('a press on the clay dragged on pulls it in one go; a click still only choo
   spot.set({ on: true });
   log.clay = null; views('off the form'); log.clay = clay(other); views('another shape'); log.clay = clay();
   for (const key of ['altKey', 'shiftKey', 'ctrlKey', 'metaKey']) views(key, { [key]: true });
+  spot.set({ way: 'object' }); views('whole shapes'); spot.set({ way: 'volume' });
   views('another button', { button: 2 }); views('a press on something over the view', { target: { closest: () => null } });
   log.boxing = true; views('Box, Lasso or Paint'); log.boxing = false; log.editable = false; views('a handle of the gizmo has the press'); log.editable = true;
   // A second finger before the clay has moved: the view's pinch.
@@ -195,7 +198,7 @@ test('a press on the clay dragged on pulls it in one go; a click still only choo
 
 test('the fourth Field, past what the display draws bent, is told of with the way on; the third is not', () => {
   const { spot, press, nudge, log, list } = page(); spot.set({ on: true });
-  for (const n of [1, 2, 3, 4]) { press([n, 0, 0]); nudge(by(0, 1, 0)); assert.equal(list.length, n); assert.equal(/drawn as a mesh.*Bake SDF/.test(log.said.at(-1)), n === 4, `${n}`); }
+  for (const n of [1, 2, 3, 4]) { press([n, 0, 0]); nudge(by(0, 1, 0)); assert.equal(list.length, n); assert.equal(/shows as a mesh.*Bake SDF/.test(log.said.at(-1)), n === 4, `${n}`); }
 });
 
 test('Straight out: the clay goes along its normal only, by the hand along it; seen end on, by the hand up the screen; under a mirror, as shown', () => {
@@ -222,6 +225,69 @@ test('Straight out: the clay goes along its normal only, by the hand along it; s
   log.clay = { object: shape, point: new THREE.Vector3(4, 0, 0), way: null }; spot.clearSelection();
   fire('pointerdown', { target: canvas, clientX: 420, clientY: 300 }); let stopped = 0; fire('pointermove', { target: canvas, clientX: 460, clientY: 300, stopPropagation() { stopped++; } }); fire('pointerup');
   assert.deepEqual([stopped, log.starts, spot.targets.length, log.said.at(-1)], [1, starts, 0, 'no hold here']);
+});
+
+test('several shapes chosen: a pull on one takes them together in a group, whose Field holds it; one that comes to nothing leaves them as they were', () => {
+  const { spot, list, log, shape, other, group, canvas, select } = page(), many = [shape, other];
+  const down = () => fire('pointerdown', { target: canvas, clientX: 420, clientY: 300 }), move = x => fire('pointermove', { target: canvas, clientX: x, clientY: 300 });
+  log.clay = { object: other, point: new THREE.Vector3(4, 0, 0), way: new THREE.Quaternion() }; select(many);
+  spot.set({ on: true }); assert.deepEqual([log.shown.way, log.shown.spots, log.shown.several, log.shown.reach], ['volume', true, true, 17.5]); assert.match(log.said.at(-1), /pull them together/);
+  assert.equal(spot.pick(() => log.clay), false, 'a click chooses the one shape'); assert.equal(spot.tint, null);
+  down(); move(460); fire('pointerup');
+  assert.deepEqual([log.gathers, log.starts, log.ends, list.length, list[0].userData.parentId], [1, 1, 1, 1, group.uuid]); assert.match(log.said.at(-1), /^Soft move 1 · Group 1 holds them$/);
+  // The next pull is on the group.
+  down(); move(440); fire('pointerup'); assert.deepEqual([log.gathers, list.length], [1, 2]);
+  const none = why => { assert.deepEqual([log.gathers, list.length], [1, 2], why); assert.equal(log.was, many, why); assert.equal(spot.targets.length, 0, why); assert.equal(log.navigation, true, why); };
+  const nothing = 'Soft selection · Nothing pulled · The shapes are as they were';
+  select(many); down(); move(460); fire('keydown', { key: 'Escape' }); fire('pointerup'); none('Escape'); assert.equal(log.said.at(-1), nothing);
+  down(); move(460); move(420); fire('pointerup'); none('brought back to where it began'); assert.equal(log.said.at(-1), nothing);
+  // (Asked of the shape pressed, before there is a group, whose name would say nothing to anyone once it is gone.)
+  const asked = []; log.place = (at, way, pressed) => { asked.push([pressed, log.gathers]); return 'no hold here'; };
+  down(); move(460); fire('pointerup'); none('no Field would take hold'); assert.deepEqual([log.said.at(-1), asked], ['no hold here', [[other, 1]]]); log.place = undefined;
+  log.refuse = 'Ball cannot go'; down(); assert.equal(move(460), false); fire('pointerup'); none('refused'); assert.match(log.said.at(-1), /Ball cannot go/); log.refuse = undefined;
+  down(); select([shape]); move(460); fire('pointerup'); assert.deepEqual([log.gathers, list.length], [1, 2], 'the selection changed under the press');
+  // Object is still there to be asked for.
+  select(many); spot.set({ way: 'object' }); assert.equal(log.shown.way, 'object'); down(); move(460); fire('pointerup'); assert.equal(log.gathers, 1);
+  // Drawn as a mesh from now on: that is said first, within the first 100 letters, where no window cuts it, and the group after it.
+  const full = page(); full.log.clay = { ...log.clay, object: full.other }; full.log.many = true; full.select([full.shape, full.other]); full.spot.set({ on: true });
+  fire('pointerdown', { target: full.canvas, clientX: 420, clientY: 300 }); fire('pointermove', { target: full.canvas, clientX: 460, clientY: 300 }); fire('pointerup');
+  const line = full.log.said.at(-1); assert.match(line, /^Soft move 1 · This form is bent in more ways than the graphics card draws: .* · Group 1 holds them$/); assert.ok(line.indexOf('it shows as a mesh') + 'it shows as a mesh'.length <= 100, line);
+});
+
+test('a group that holds others beside the shapes chosen: the pulls bend those chosen, and show their gradient, until another of it is pressed or the group is chosen again', () => {
+  const { spot, list, log, shape, other, group, canvas, select } = page(), targets = () => list.at(-1).userData.fieldTargets;
+  const pull = object => { log.clay = { object, point: new THREE.Vector3(4, 0, 0), way: new THREE.Quaternion() }; fire('pointerdown', { target: canvas, clientX: 420, clientY: 300 }); fire('pointermove', { target: canvas, clientX: 460, clientY: 300 }); fire('pointerup'); };
+  select([shape, new THREE.Mesh()]); log.only = [shape]; spot.set({ on: true });
+  pull(shape); assert.deepEqual([list.length, targets(), spot.tint.holds.includes(shape), spot.tint.holds.includes(other)], [1, [shape.uuid], true, false]);
+  // The next pull too, and after an Undo, which makes every shape anew with its id; the frames between change nothing.
+  spot.update(); pull(shape); assert.deepEqual([list.length, targets()], [2, [shape.uuid]]);
+  const kept = spot.selection; spot.clearSelection(false); spot.restore(kept); assert.equal(spot.tint.holds.includes(other), false);
+  // An Undo past the group and a Redo: frames were drawn while there was no group, and the spot is still of those chosen
+  // (the review of 30 December: Undo kept the place alone, and the next pull bent the other too). Wrong versions tried: kept
+  // without `only`; restored without it; restored after the spot is told, whose gradient is the group's for a frame.
+  select([shape, new THREE.Mesh()]); spot.clearSelection(false); spot.update(); select(group); spot.clearSelection(false); spot.restore(kept);
+  assert.equal(spot.tint.holds.includes(other), false, 'after a Redo'); spot.update(); assert.equal(spot.tint.holds.includes(other), false);
+  pull(shape); assert.deepEqual([list.length, targets()], [3, [shape.uuid]]); list.pop();
+  // Pressed on the other: all the group holds is meant, from then on.
+  pull(other); assert.deepEqual([list.length, targets(), spot.tint.holds.includes(other)], [3, null, true]); pull(shape); assert.equal(targets(), null);
+  // (Undo back to before that press: those chosen again; Redo: all it holds.)
+  const all = spot.selection; spot.restore(kept); assert.equal(spot.tint.holds.includes(other), false); spot.restore(all); assert.equal(spot.tint.holds.includes(other), true);
+  // The group let go of and chosen again is the group: all it holds.
+  const again = page(); again.log.only = [again.shape]; again.select([again.shape, new THREE.Mesh()]); again.spot.set({ on: true }); again.log.clay = { ...log.clay, object: again.shape };
+  const draw = () => { fire('pointerdown', { target: again.canvas, clientX: 420, clientY: 300 }); fire('pointermove', { target: again.canvas, clientX: 460, clientY: 300 }); fire('pointerup'); return again.list.at(-1).userData.fieldTargets; };
+  assert.deepEqual(draw(), [again.shape.uuid]); again.select(again.other); again.spot.update(); again.select(again.group); again.spot.update(); assert.equal(draw(), null);
+});
+
+test('the ring while B is dragged: its inside is as solid as the strength, thinning outwards by the falloff; empty once B is let go', () => {
+  const { spot, press, disc, ring, canvas } = page(); spot.set({ on: true }); press([4, 0, 0]); spot.update();
+  fire('keydown', { key: 'b' }); fire('pointerdown', { target: canvas, clientX: 100, clientY: 100 }); spot.update();
+  assert.deepEqual([ring.style.display, disc.style.display, disc.attributes['fill-opacity']], ['', '', '1.000']);
+  assert.deepEqual(['cx', 'cy', 'r'].map(name => disc.attributes[name]), ['cx', 'cy', 'r'].map(name => ring.attributes[name]));
+  fire('pointermove', { clientX: 100, clientY: 200 }); spot.update(); assert.equal(disc.attributes['fill-opacity'], '0.500');
+  fire('pointermove', { clientX: 100, clientY: 900 }); spot.update(); assert.equal(disc.attributes['fill-opacity'], '0.010', 'the least strength');
+  fire('pointermove', { clientX: 100, clientY: 100 }); fire('pointerup'); fire('keyup', { key: 'b' }); spot.update(); assert.equal(disc.style.display, 'none');
+  const stops = disc.parentElement.children[0].children[0].children.map(stop => Number(stop.attributes['stop-opacity']));
+  assert.deepEqual([stops[0], stops.at(-1)], [1, 0]); assert.ok(stops.every((value, i) => !i || value < stops[i - 1]));
 });
 
 test('B: a tap switches Soft, held with a drag sets the reach; not while a box holds the page, nor typed in a field', () => {
@@ -356,4 +422,23 @@ test('the page\'s own rule for where a spot takes hold: a Symmetry over the shap
     const top = row('null'), copies = row(kind, top), shape = row('sdf-sphere', copies);
     for (const chosen of [top, shape]) assert.match(placed([top, copies, shape], chosen, shape, [1, 0, 0]), /is repeated by a Radial, a Scatter or a path/);
   }
+});
+
+test('which shapes chosen together are pulled as one: two or more with clay among them; never a Cage with its own Fields, which is one Cage', async () => {
+  const { readFileSync } = await import('node:fs'), ts = (await import('typescript')).default;
+  const source = readFileSync(new URL('../src/main-tools.ts', import.meta.url), 'utf8');
+  const from = source.indexOf('  const spotCrowd = () => {'), to = source.indexOf('  // A Field bends the clay before any Symmetry', from);
+  assert.ok(from > 0 && to > from);
+  const needs = { ...await load('hierarchy'), ...await load('locator'), ...await load('modifier-objects'), ...await load('grid-shape'), ...await load('sdf') };
+  const { isCage, isLocator, isModifier, isSDF, normalizeSDF, topmost, withDescendants } = needs, parts = { isCage, isLocator, isModifier, isSDF, normalizeSDF, topmost, withDescendants };
+  const row = (kind, parent = null, sdf = null) => { const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()); mesh.userData = { kind, parentId: parent?.uuid ?? null, ...sdf ? { sdf } : {} }; return mesh; };
+  const crowd = (objects, chosen) => new Function(...Object.keys(parts), 'objects', 'getSelected',
+    `${ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}; return spotCrowd();`)(...Object.values(parts), objects, () => chosen);
+  const ball = row('sdf-sphere', null, { operation: 'union' }), cutter = row('sdf-sphere', null, { operation: 'subtract' }), second = row('sdf-cube', null, { operation: 'intersect' });
+  const cage = row('sdf-cage', null, { operation: 'union' }), bend = row('field', cage), set = row('null'), held = row('sdf-sphere', set, { operation: 'union' }), field = row('field', set), all = [ball, cutter, second, cage, bend, set, held, field];
+  assert.equal(isCage(cage), true);
+  for (const [what, chosen, pulled] of [['one alone', [ball], false], ['a ball and a Cage', [ball, cage], true], ['a ball and its cutter', [ball, cutter], true], ['cutters alone', [cutter, second], false],
+    ['a Cage with its own Field', [cage, bend], false], ['that and a ball', [cage, bend, ball], true], ['a group with all it holds', [set, held, field], true], ['a ball and a Field that stands beside it', [ball, field], false]])
+    assert.deepEqual(crowd(all, chosen), pulled ? chosen : null, what);
+  ball.visible = false; assert.equal(crowd(all, [ball, cage]), null, 'one of them hidden');
 });

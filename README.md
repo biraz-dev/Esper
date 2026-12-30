@@ -204,7 +204,8 @@ GPU pass works that out over a 48³ texture whenever the deformers change
 exact Newton steps from it near a surface, so shading is as smooth as the bend.
 A lattice bending a whole group bends its finished surface, as the mesher does;
 a lattice on some shapes, or a Field, bends each shape before it blends. A
-group with more than two different sets of deformers (or three deformers) keeps
+group with more than two different sets of deformers (or twelve deformers, three
+on some graphics cards) keeps
 its meshes. Where a bend folds space over itself, which the mesher cannot
 represent either, the drawing there is approximate.
 **SDF shapes are drawn on the GPU**: the same shader draws every SDF group it
@@ -423,7 +424,7 @@ Large older edits can be pruned to stay within that budget.
   appear at the active workplane origin (initially **(0, 0, 0)**), aligned with
   its axes, and the camera frames the scene after an addition.
   Overlap is allowed; move objects apart with W when needed.
-  The scene starts with Suzanne. **Keep open for repeated additions** leaves the
+  The scene starts with Suzanne. **Keep open** leaves the
   creation palette available while adding objects; drawing tools close it so
   their gestures can use the viewport.
 - Drag with the left mouse button to orbit.
@@ -922,8 +923,8 @@ controls are in **View → Images**.
   PNG). They are saved in the project and its recovery copy.
 
 The right-side **Outliner** lists every object and shares selection with the
-viewport. Click a row to select it, or Shift-click to toggle it in a multiple
-selection. Select one object and press **Enter** to rename it (also available by
+viewport. Click a row to select it, Shift-click another to select every row between, or
+Ctrl-click to add or take out one. Select one object and press **Enter** to rename it (also available by
 double-clicking its row). Enter confirms; Escape or Cancel keeps the old name.
 Renaming supports undo/redo. **Hide** collapses the panel to expand the viewport;
 **Panels → Scene / Outliner** restores it. Branch disclosure arrows collapse or

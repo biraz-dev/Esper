@@ -4,7 +4,7 @@
 // handed to main.ts at once (its setters), as it was assigned there. main() makes it where their code stood, and hands
 // it what it may reach (main-context.ts).
 import * as THREE from 'three';
-import { withDescendants, parentOf } from './hierarchy';
+import { withDescendants, parentOf, topmost } from './hierarchy';
 import { normalizeShellSDF, normalizePanelSDF, PANEL_JOINTS, sdfScopeGroups, sdfAssemblies, sdfAssemblyScope } from './sdf-scope';
 import { panelDefaults } from './panel-cuts';
 import { isLocator, colorLocator, createLocatorGeometry } from './locator';
@@ -44,7 +44,6 @@ import { upgradeNumberInputs } from './number-input';
 import { normalizeScatter } from './scatter';
 import { normalizeField, patchField, type FieldData } from './field';
 import { bendTargets, deformationDescriptor, keepingBends, names, scopedModifiers } from './sdf-deformation';
-import { PREVIEW_DEFORMERS } from './sdf-warp';
 import { defaultShellWall } from './export-selection';
 import { isSDF, type SDFWasm, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF, previewMirrors } from './sdf';
 import { normalizeVolumeSettings, volumeAllowanceMB } from './volume-types';
@@ -81,6 +80,10 @@ export type ToolsDeps =
   setCylinderHandles(value: ReturnType<typeof createCylinderHandles> | null): void;
   /** The clay drawn under a point of the page, and the way it faces there. */
   clayAt: (x: number, y: number) => SoftPress | null;
+  /** Whether the last frame drew `owner`, or a shape it holds, as a mesh for all the Fields and Lattices that bend its form. */
+  bendsRefused: (owner: THREE.Mesh) => boolean;
+  /** The shapes chosen taken together in a group (main-arrange.ts). */
+  gatherSelection: () => { said: string; only: THREE.Mesh[] | null; undo: () => void } | { refused: string };
   getSelectionModes(): ReturnType<typeof createSelectionModes> | null;
   setSelectionModes(value: ReturnType<typeof createSelectionModes> | null): void;
   getLatticeHandles(): ReturnType<typeof createLatticeHandles> | null;
@@ -144,7 +147,7 @@ export type ToolsDeps =
 export function createMainTools(deps: ToolsDeps) {
   const {
     wasm, geometries, syncPalette, getCylinderControls, setCylinderControls, beginEdit, getHistory, editableCylinder, commitEdit, isInteracting,
-    workplane, getCylinderHandles, setCylinderHandles, renderer, view, isSceneBusy, tools, placementActive, clayAt, getSelectionModes, setSelectionModes,
+    workplane, getCylinderHandles, setCylinderHandles, renderer, view, isSceneBusy, tools, placementActive, clayAt, bendsRefused, gatherSelection, getSelectionModes, setSelectionModes,
     getLatticeHandles, setLatticeHandles, getCageHandles, setCageHandles, getSoftSpot, setSoftSpot, wholeFields, getSelected, beginTransform, modifiers, selection, syncPaletteSoon, endTransform, visibleSelected,
     componentTargets, getCurveEditor, setCurveEditor, addCurve, getCurvePenMark, setCurvePenMark, gizmoSuspended, getProjectSession, outliner,
     removeObjects, report, getPolygonEditor, setPolygonEditor, getScreenCut, setScreenCut, addPolygon, invalidate, cuttingSDFs, objects,
@@ -187,10 +190,11 @@ export function createMainTools(deps: ToolsDeps) {
     () => { const points = getLatticeHandles()?.targets ?? []; tools.setSelected(points.length ? points : visibleSelected()); syncPalette(); }));
 
   /** A Field that a soft move leaves, under `owner`: named for what it holds, not selected, nor yet in the Scene list
-   * (updateObjectCount). Of a Cage's points it moves the points (cage-fields.ts); of any other shape it bends the clay. */
-  function softField(owner: THREE.Mesh | null, made: SoftFieldMade): ModelMesh {
+   * (updateObjectCount). Of a Cage's points it moves the points (cage-fields.ts); of any other shape it bends the clay:
+   * of all that `owner` holds, or of `only` these. */
+  function softField(owner: THREE.Mesh | null, made: SoftFieldMade, only?: readonly THREE.Mesh[] | null): ModelMesh {
     const mesh = new THREE.Mesh(createLocatorGeometry(), shadingMaterial()) as ModelMesh;
-    mesh.userData = { kind: 'field', shading: getActiveShading(), parentId: owner?.uuid ?? null, field: made.data, fieldTargets: null };
+    mesh.userData = { kind: 'field', shading: getActiveShading(), parentId: owner?.uuid ?? null, field: made.data, fieldTargets: only?.map(mesh => mesh.uuid) ?? null };
     made.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
     const name = SOFT_FIELD_NAMES[made.kind], taken = new Set(objects.map(object => object.name));
     let number = 1;
@@ -258,6 +262,14 @@ export function createMainTools(deps: ToolsDeps) {
     // (A group, by the shapes it holds; an empty null, or one that shows pictures, has no surface to press.)
     return !isLocator(object) || withDescendants([object], objects).some(held => !isLocator(held) && !isModifier(held)) ? object : null;
   };
+  // Several shapes chosen, which a pull on one of them takes together: what a group of them would let a spot be pressed on.
+  // (Told by the topmost of them: a group chosen with all it holds, the Field of an earlier pull among it, is that group.)
+  const spotCrowd = () => {
+    const chosen = getSelected(), tops = topmost(chosen, objects);
+    // (A Cage chosen with its own Fields is one Cage, and no group is made round it: alone, it has its points to pull.)
+    if (chosen.length < 2 || tops.length === 1 && isCage(tops[0]) || tops.some(object => !object.visible || isModifier(object))) return null;
+    return withDescendants(chosen, objects).some(held => !isLocator(held) && !isModifier(held) && !(isSDF(held) && normalizeSDF(held.userData.sdf).operation !== 'union')) ? chosen : null;
+  };
   // A Field bends the clay before any Symmetry over it mirrors one side, also one inside a chosen group: a spot
   // pressed on the mirrored side takes hold of the clay it shows, on the other. (By what stands over the shape that
   // was pressed, the outermost mirror first.)
@@ -285,10 +297,10 @@ export function createMainTools(deps: ToolsDeps) {
   const softObjects = createSoftObjects({ objects, isApart: wholeFields.isApart, isCopying: () => tools.duplicating, say: words => { document.querySelector('#status')!.textContent = words; },
     getChosen: () => {
       const chosen = getSelected();
-      return chosen.length && !componentTargets().length && !getPivotEditor()?.editing && chosen.every(object => object.visible && isCarried(object) && !wholeFields.isApart(object)) && !(chosen.length === 1 && isCage(chosen[0])) ? chosen : null;
+      return chosen.length && !componentTargets().length && !getPivotEditor()?.editing && topmost(chosen, objects).every(object => object.visible && isCarried(object) && !wholeFields.isApart(object)) && !(chosen.length === 1 && isCage(chosen[0])) ? chosen : null;
     },
     fields: { make: softField, set: setSoftField, kept: updateObjectCount, settled: wholeFields.adopt } });
-  setSoftSpot(createSoftSpot({ shapes: softObjects, spanOf: boxOf, canvas: renderer.domElement, getCamera: () => view.camera, getSelected: spotOwner, place: spotPlace,
+  setSoftSpot(createSoftSpot({ shapes: softObjects, spanOf: boxOf, canvas: renderer.domElement, getCamera: () => view.camera, getSelected: spotOwner, getCrowd: spotCrowd, gather: gatherSelection, place: spotPlace,
     surfaceAt: clayAt, canPress: () => (getSelectionModes()?.mode ?? 'click') === 'click',
     onTake: () => { getPolygonEditor()?.clearSelection(false); getCurveEditor()?.clearSelection(false); },
     // (Box, Lasso and Paint would take the press.)
@@ -303,7 +315,7 @@ export function createMainTools(deps: ToolsDeps) {
     show: createSoftSpotView(document, patch => { getSoftSpot()?.set(patch); syncPaletteSoon(); }, () => renderer.domElement.focus({ preventScroll: true })),
     fields: {
       make: softField, set: setSoftField, drop: field => removeObjects([field as ModelMesh]), kept: updateObjectCount,
-      tooMany: owner => withDescendants([owner], objects).some(held => !isModifier(held) && scopedModifiers(held, objects).length > PREVIEW_DEFORMERS),
+      tooMany: bendsRefused,
       last: (field, owner) => objects.includes(field as ModelMesh) && objects.filter(object => object.userData.kind === 'field' && parentOf(object, objects) === owner).at(-1) === field,
     } }));
   setCurveEditor(createCurveEditor({

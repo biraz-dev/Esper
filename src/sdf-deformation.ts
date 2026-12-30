@@ -5,7 +5,7 @@ import { isInstance, isInstanceSource } from './instances';
 import { isCurve, isModifier, latticeData, latticeDivisions } from './modifier-objects';
 import { scatterPieces } from './scatter';
 import type { SDFDeformation } from './sdf-job';
-import { sdfSlicedSets } from './sdf-scope';
+import { isCuttingNull, isPanelNull, isShellNull, sdfSlicedSets } from './sdf-scope';
 import { inUpdatePass, passMemo, passMemo2 } from './update-pass';
 
 /** What a lattice or a Field is set to bend, each with all beneath it: its parent, or those it names among its
@@ -51,6 +51,37 @@ function neededInPlace<T extends Mesh>(roots: readonly T[], objects: T[]): Map<T
   return needed;
 }
 
+/** Why putting `roots` in a group that nobody asked for would change more than where they stand in the list, in words
+ * for the footer, or null (a soft pull over several shapes: main-arrange.ts). `moving`: all that goes. `apart`: whether
+ * the form stays as it is with what goes, cutters among it, in a group of its own (sdf.ts sdfStandsApart). `key`: the
+ * key that groups. G does as it is told in each of these cases. */
+export function regroupingTold<T extends Mesh>(roots: readonly T[], moving: readonly T[], objects: T[], apart: () => boolean, key = 'G'): string | null {
+  const level = parentOf(roots[0], objects);
+  if (roots.some(root => parentOf(root, objects) !== level)) {
+    // (What holds each, beneath all that holds every one of them. A shape taken out of its group would lose the bends
+    // it has there: so the groups are to be chosen, not G pressed.)
+    const lines = roots.map(root => { const line = [root]; for (let above = parentOf(root, objects); above; above = parentOf(above, objects)) line.unshift(above); return line; });
+    let deep = 0;
+    while (lines.every(line => line.length > deep + 1 && line[deep] === lines[0][deep])) deep++;
+    const holders = [...new Set(lines.map(line => line[deep]))], copying = holders.filter(isModifier);
+    // (No pull takes hold of a Symmetry, a Radial or a Scatter as a whole: the shapes in one are pulled by themselves.)
+    return copying.length ? `${names(copying)} ${copying.length > 1 ? 'hold' : 'holds'} some of the shapes chosen and not the others: pull them one at a time`
+      : `the shapes chosen stand in different groups: choose ${names(holders)} to pull all they hold together`;
+  }
+  if (level?.userData.kind === 'scatter') return `they are pieces of ${level.name}`;
+  const stay = objects.filter(object => parentOf(object, objects) === level && !moving.includes(object));
+  // (Beneath a shape or in a Shell a cutter opens that one, and within a group that cuts, it shapes what cuts: there it
+  // stays. Anywhere else it may go where the form stays as it is without it.)
+  const opens = (above: T) => String(above.userData.kind).startsWith('sdf-') || isShellNull(above) || isPanelNull(above) || isCuttingNull(above) || isInstance(above);
+  let within = !!level && opens(level);
+  for (let above = level; above && !within; above = parentOf(above, objects)) within = isCuttingNull(above);
+  const tied = roots.find(root => tiedToItsPlace(root) && (cuts(root) ? within || !apart() : level || stay.some(object => !bender(object))));
+  if (tied) return `${tied.name} ${tiedToItsPlace(tied)}: press ${key} to group them first, if that is what you want`;
+  const copy = stay.find(object => isInstance(object) && typeof object.userData.instanceSourceId !== 'string');
+  if (copy && !(level && isInstanceSource(level)) && roots.includes(stay.concat(roots).sort((a, b) => objects.indexOf(a) - objects.indexOf(b)).find(object => object !== copy && isInstanceSource(object))!)) return `${copy.name} copies one of them from beside it: press ${key} to group them first`;
+  return null;
+}
+
 /**
  * What goes into a new group with `roots` (what was asked for, none inside another) so that nothing loses its bend: a
  * Field or a Lattice bends only its parent, or what stands beside it by name.
@@ -78,7 +109,7 @@ function neededInPlace<T extends Mesh>(roots: readonly T[], objects: T[]): Map<T
  * `moving`: the roots that go, then what comes with them, in the order it came. `stays`: Fields and Lattices among the
  * roots that stay where they are, each with why: one that bends its group, or would take its bend from what does not
  * move, or bring in what is tied to its place or a sliced piece without its other side. `left`: those beside that stay
- * where they are, each with what it bends that moves, and so loses its bend.
+ * where they are, each with what it bends that moves, and so loses its bend, and why it does not come along.
  */
 export function keepingBends<T extends Mesh>(roots: readonly T[], objects: T[], gather: boolean, cutter = false) {
   // `barred`: what may not come, each with why in the footer's words. From the start, what another needs where it
@@ -101,7 +132,7 @@ export function keepingBends<T extends Mesh>(roots: readonly T[], objects: T[], 
 
 /** keepingBends, with `barred` (what may not come, each with why) counted as tied to its place. */
 function bendsKept<T extends Mesh>(roots: readonly T[], objects: T[], gather: boolean, barred: ReadonlyMap<T, string>) {
-  const moving = [...roots], stays: { bend: T; why: string }[] = [];
+  const moving = [...roots], stays: { bend: T; why: string }[] = [], held = new Map<T, string>();
   const stay = (bend: T, why: string) => { stays.push({ bend, why }); moving.splice(moving.indexOf(bend), 1); };
   for (const root of roots) {
     const parent = parentOf(root, objects);
@@ -143,8 +174,9 @@ function bendsKept<T extends Mesh>(roots: readonly T[], objects: T[], gather: bo
       open.delete(bend);
       if (gather ? tied : coming.length) {
         // ("too" only where it bends something else as well: something that goes, or more than the one tied to its place.)
-        if (asked) stay(bend, !gather || !tied ? `it bends ${names(coming)}${bent.some(target => !coming.includes(target)) ? ' too' : ''}`
-          : bent.includes(tied) ? `it bends ${tied.name}${bent.length > 1 ? ' too' : ''}, which ${why}` : `it would bring ${tied.name} along, which ${why}`);
+        const because = !gather || !tied ? `it bends ${names(coming)}${bent.some(target => !coming.includes(target)) ? ' too' : ''}`
+          : bent.includes(tied) ? `it bends ${tied.name}${bent.length > 1 ? ' too' : ''}, which ${why}` : `it would bring ${tied.name} along, which ${why}`;
+        if (asked) stay(bend, because); else held.set(bend, because);
         continue;
       }
       // (One asked for that comes along with it is known to go now.)
@@ -158,7 +190,7 @@ function bendsKept<T extends Mesh>(roots: readonly T[], objects: T[], gather: bo
     const bent = sideways.get(bend);
     if (!bent || moving.includes(bend) || stays.some(entry => entry.bend === bend)) return [];
     const lost = bent.filter(target => moving.includes(target));
-    return lost.length ? [{ bend, lost }] : [];
+    return lost.length ? [{ bend, lost, why: held.get(bend) }] : [];
   });
   return { moving, stays, left };
 }

@@ -6,7 +6,7 @@ import { load } from './load-typescript.mjs';
 // Bent shapes on the GPU (src/sdf-warp.ts): how far a deformer can move a
 // point, and the deformers packed for the shaders. (The shaders' maps are
 // compared with the finished meshes in scripts/browser/gpu-preview.spec.mjs.)
-const { deformationReach, packDeformers, PREVIEW_DEFORMERS, PREVIEW_WARPS } = await load('sdf-warp');
+const { deformationReach, packDeformers, PREVIEW_DEFORMERS, PREVIEW_DEFORMERS_MORE, PREVIEW_WARPS, stackRoom } = await load('sdf-warp');
 const { deformField, deformLattice } = await load('geometry-core');
 
 // Points over a box, for the Rust deformers to move.
@@ -81,6 +81,17 @@ test('deformers are packed once for every stack that holds them, within the shad
   assert.equal(packDeformers([deformers.slice(0, 2), deformers.slice(2)]), null, `more than ${PREVIEW_DEFORMERS} deformers`);
   assert.equal(packDeformers(Array.from({ length: PREVIEW_WARPS + 1 }, (_, i) => [{ ...a, id: `s${i}` }])), null, `more than ${PREVIEW_WARPS} stacks`);
   assert.equal(packDeformers([[a, b, { ...a, id: 'x' }, { ...b, id: 'y' }]]), null, 'a stack deeper than three');
+  // Where the card has room for them, more: in one stack or two, each in its order.
+  const many = Array.from({ length: PREVIEW_DEFORMERS_MORE + 1 }, (_, i) => ({ ...b, id: `m${i}`, data: { ...b.data, radius: i + 1 } })), most = many.slice(1), room = stackRoom(true);
+  assert.equal(packDeformers([most]), null, 'not on a card without'); assert.equal(packDeformers([many], true), null, `more than ${PREVIEW_DEFORMERS_MORE}`);
+  const full = packDeformers([most, [most.at(-1), most[0]]], true);
+  assert.deepEqual([full.many, full.count, Array.from(full.sizes)], [true, PREVIEW_DEFORMERS_MORE, [PREVIEW_DEFORMERS_MORE, 2]]);
+  assert.deepEqual(Array.from(full.stacks), [...most.keys(), most.length - 1, 0, ...Array(room - 2).fill(-1)]);
+  assert.deepEqual(most.map((_, i) => full.data[i * 4 + 1]), most.map(({ data }) => data.radius));
+  // Three that do not flow keep the program they had on any card; one that flows takes the roomy one from the first.
+  assert.deepEqual([packDeformers([[a, b]], true).many, packDeformers([[a, b]], true).stacks.length], [false, 8]);
+  const flowing = { ...b, data: { ...b.data, flow: true } };
+  assert.deepEqual([packDeformers([[flowing]], true).many, packDeformers([[flowing]]).many], [true, false]);
   assert.equal(packDeformers([[{ ...a, offsets: [0, 0, 0] }]]), null, 'offsets that do not fit its size');
   assert.equal(packDeformers([[{ ...a, matrix: new THREE.Matrix4().makeScale(0, 1, 1).toArray() }]]), null, 'a flat frame');
   assert.equal(packDeformers([]), null);

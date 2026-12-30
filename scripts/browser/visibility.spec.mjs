@@ -89,7 +89,7 @@ test('Outliner eyes and Hide Selection hide actual meshes, prevent viewport pick
   await expect(page.locator('#rename-dialog')).not.toBeVisible();
   await (await eye(page, 'Suzanne 1')).click(); await (await eye(page, 'Suzanne 2')).click(); await idle(page);
   await centerClick(page); await expect(canvas(page)).toHaveAttribute('data-active-object', '');
-  await row(page, 'Suzanne 1').click(); await row(page, 'Suzanne 2').click({ modifiers: ['Shift'] });
+  await row(page, 'Suzanne 1').click(); await row(page, 'Suzanne 2').click({ modifiers: ['Control'] });
   await expect(page.locator('#show-selection')).toBeEnabled(); await clickControl(page, '#show-selection'); await idle(page);
   await expect(row(page, 'Suzanne 1')).toHaveAttribute('data-visible', 'true');
   await expect(row(page, 'Suzanne 2')).toHaveAttribute('data-visible', 'true');
@@ -111,7 +111,7 @@ test('Outliner eyes and Hide Selection hide actual meshes, prevent viewport pick
 
 test('parent visibility preserves individually hidden children and strict child isolation survives undo and project opening', async ({ page }) => {
   await start(page); await clickControl(page, '[data-add=suzanne]'); await idle(page);
-  await row(page, 'Suzanne 2').click(); await row(page, 'Suzanne 1').click({ modifiers: ['Shift'] }); await key(page, 'p');
+  await row(page, 'Suzanne 2').click(); await row(page, 'Suzanne 1').click({ modifiers: ['Control'] }); await key(page, 'p');
   await clickControl(page, '[data-add=suzanne]'); await idle(page);
   const parentId = await row(page, 'Suzanne 1').getAttribute('data-object-id'), childId = await row(page, 'Suzanne 2').getAttribute('data-object-id');
   await (await eye(page, 'Suzanne 2')).click(); await (await eye(page, 'Suzanne 1')).click(); await idle(page);

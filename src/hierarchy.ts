@@ -50,6 +50,15 @@ export function withDescendants<T extends Mesh>(selected: T[], objects: T[]): T[
   return [...included];
 }
 
+/** Those of `chosen` that stand beneath no other of them: what one holds goes with it. */
+export function topmost<T extends Mesh>(chosen: readonly T[], objects: T[]): T[] {
+  const among = new Set<Mesh>(chosen);
+  return chosen.filter(object => {
+    for (let above = parentOf(object, objects), steps = 0; above && steps <= objects.length; above = parentOf(above, objects), steps++) if (among.has(above)) return false;
+    return true;
+  });
+}
+
 // Takes an object out of the scene's list. One that is not in it (a selection
 // that outlived its object, say) changes nothing: a bare splice at indexOf's
 // -1 would take the last object of the list in its place.
