@@ -25,15 +25,15 @@ On your word of 30 December: "select a face by clicking on any part of the face'
 Symmetry:
 
 7. **What is lit on the other side is what moves there.** A part with no twin moves alone, and the Inspector says so.
-8. **The plane is the Cage's own middle**, and turns with it. The tick starts with the plane that gives this Cage most twins.
+8. **The plane is the Cage's own middle**, and turns with it. Where more of its points are alike about another place, it is there: a Cage whose points were all moved aside, or one with a side made longer. The tick starts with the plane that gives this Cage most twins.
 9. **A side you have nudged a little still counts** as the other's twin; it keeps its nudge. One corner far out of place costs only itself and the faces that hold it.
-10. **A choice is on one side.** Shift+click something on the other side, and both come together on the side you clicked last. With both of a pair chosen, the side under your hand leads. Pressing a lit twin takes the choice over to its side.
+10. **A choice is on one side.** Shift+click something on the other side, and both come together on the side you clicked last. Take hold of anything chosen or lit on the other side, and the choice comes over to it: the side under your hand leads. Letting go of one of a pair, by Shift+click or by Ctrl with Box, Lasso or Paint, lets go of both.
 11. **A soft move with Symmetry on leaves no Field**: it goes into the points, softly on both sides.
 12. **Loop cut** cuts the second ring too, and **Slide** takes the twin loop along and merges both. With nothing between the two they meet in the middle and become one loop. A loop that has no such loop across slides on its own side, and the footer says so.
 13. **A place typed along the mirrored axis**, with both of a pair chosen, is where the one on that side goes. The other goes across from it, so the two never change places.
 14. **The tick is not saved** with the project, and is no Undo step.
 
-**The tools work on bent Cages now.** A Cage pulled about has folded cells, and Extrude, Inset and Loop cut often refused there: 641 of 920 Insets of two faces were taken, 1,007 of 1,766 of one face, 440 of 713 Loop cuts. Now all of them are, on the same 49 forms, and what was taken before comes out as before, number for number. (Counted by searches I ran while building; the tests keep a part of them.) A Cage with one side pushed right through the other takes its tools too.
+**The tools work on bent Cages now.** A Cage pulled about has folded cells, and Extrude, Inset and Loop cut often refused there: 641 of 920 Insets of two faces were taken, 1,007 of 1,766 of one face, 440 of 713 Loop cuts. Now all of them are, on the same 49 forms, and what was taken before comes out as before, number for number. (Counted by searches I ran while building; the tests keep a part of them.) A Cage with one side pushed right through the other takes its tools too, but for one case under Limits.
 
 **Limits**
 
@@ -41,7 +41,9 @@ Symmetry:
 - **A Rounded box's face pulled in until it comes out at the far side** leaves no clay between: let go there, the Cage has no form until you undo or move it back.
 - **Where an ordinary Field or a Lattice bends the Cage**, a click on the clay can take the face beside the one you meant. The squares are always right.
 - **On a folded Cage**, an Extrude of three faces or more at once is still refused about one time in eight. And after an Inset or a Loop cut there the form can shift a little when you next move a point: on 7 of 141, by 1 to 4 mm, all on the Twin horns.
-- **Nothing makes an uneven Cage even** yet, and two sides built alike but posed quite differently are no twins.
+- **A Cage pushed right through itself** that has an Inset or a Loop cut in it says no to Extrude and Shift+drag, which would take its clay away. Inset, Loop cut and moving its points go on working.
+- **Nothing makes an uneven Cage even** yet, and two sides built alike but posed quite differently are no twins. After a corner is nudged by 2 or 3 mm, that face pulled out again and again by short pulls can lose the other side (2 of 7 such faces on the Twin horns, at the second pull).
+- **Two sides brought to one place in the middle** are still two. With both chosen they always come apart again; one chosen by itself goes with your hand, also through the other.
 - Nothing was measured on the Chromebook.
 
 **The review before the pull request**, by four readers, found these, mended:
@@ -50,6 +52,13 @@ Symmetry:
 - **Symmetry**: something chosen on each side tore the parts that the two share; a loop could slide through its own twin and leave the Cage inside out; a side nudged by a millimetre or two lost its twin after an Inset or a short pull; two points brought together in the middle went half as far as the hand from then on; a typed X could swap the two sides; a loop in the middle could slide off it; a Cage whose points had all been moved aside, with one corner out, had no twins; and Loop cut and Slide refused an edge chosen together with its twin.
 - **Shift+drag**: a pull that went nowhere, straight sideways for one, left a flat cell and changed the form; one let go before its cells had come could not be stopped, and was lost or misplaced by what you did meanwhile; with Scale out, the face itself was extruded and not inset; a face not chosen took the chosen ones along; and a point dragged with Shift was let go of and did not move.
 - **What shows and what is said**: a chosen face whose middle looks away had no mark, nor had its twin; a click on the clay while you edit the pivot chose a face; after Escape the footer still offered to keep the new cell; two refusals gave the wrong reason; the width of an inset's border was told double; and the way to try all this, as first written here, did not work on a small laptop.
+
+**Two more readers went through those mends**, and found more, mended as well:
+
+- **Clay lost**: an Extrude on a Cage with an Inset in it, pushed right through itself. It now says no.
+- **Symmetry**: with a pair chosen and another part beside it, dragging from the far side tore what they share; so did a face that reaches over the middle and has no twin; a pair turned by exactly a quarter turn leapt; two sides that had met in the middle came apart in pieces; a pull went lopsided on a face with a nudged corner, and on a box with a corner brought to the middle; a box moved aside with one corner pulled out had no twins; Shift+click, or Ctrl with Box, let go of one of a pair, which stayed lit, or of the wrong one where the two are pinned; a loop merged on one side alone was not said to be; and a merge was refused in the words for a fold on a Cage that nobody had moved.
+- **Shift+drag**: a pull let go before its cells had come was lost once you took hold of the gizmo again, or was taken back by an Escape meant for something else; one that could no longer be made stood in the way of the next, and "Working" stood in the footer for good; a drag along the face left a cell a hair deep; a face pulled out before its cells had come could go in; and what Paint had given each face was lost.
+- **The Soft row's boxes** ran past the panel's edge in a narrow window.
 
 **One of GitHub's comparisons mended**: the one that draws five Fields failed in its last run only because it looked for the gizmo's arrow in the wrong place.
 

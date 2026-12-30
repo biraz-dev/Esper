@@ -205,7 +205,8 @@ dialog .rename-fields { display: grid; gap: 12px; }
 /* (No wider than the row: in a narrow window the longest box gives way.) */
 .cage-soft label { display: flex; align-items: center; gap: 6px; flex: none; width: auto; max-width: 100%; }
 .cage-soft select { min-width: 0; }
-.cage-soft input[type="number"] { width: 5em; }
+/* (Not by their kind: number-input.ts makes text boxes of them, for the sums.) */
+.cage-soft input:not([type="checkbox"]) { width: 5em; min-width: 0; }
 .cage-soft input[type="checkbox"] { width: auto; flex: none; margin: 0; }
 .cage-soft small { opacity: .75; margin: 0; }
 /* A handle that a soft selection carries along: a small square (a chosen point is round), yellow where it moves nearly whole, through orange to a dim red where it barely moves. */

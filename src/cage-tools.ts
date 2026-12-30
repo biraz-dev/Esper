@@ -114,7 +114,8 @@ export function cageToolRefusal(tool: CageTool, part: CagePart, count: number): 
 }
 
 /** The lab's words where a cell is bent past what its edits follow (cage/cage.js: its `errors`, and the two its
- * Extrude and Loop cut say themselves). An edit must leave every cell it touches sound, where a drag may fold them. */
+ * Extrude and Loop cut say themselves). A drag may fold a cell, and an edit that is refused is tried again with folds let be
+ * (cage-build.ts editedCage): one of these is said where that did not help either. */
 const FOLDED = ['This cell would fold over.', 'This move would invert a cage corner.', 'This cell would flatten.', 'This cell would collapse.',
   'This move would fold the interior of a cage cell.', 'The new layer would fold. Try a smaller or flatter face region.'];
 /** A refusal as the footer says it: the lab's own words, but for a folded cell, which is said plainly. */

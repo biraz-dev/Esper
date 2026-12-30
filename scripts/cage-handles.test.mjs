@@ -69,6 +69,7 @@ const { newCageMesh } = await load('cage-record');
 const { isCage } = await load('grid-shape');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageBuilt, cageDragging, cageGridKey } = await load('cage-volumes');
 const { cageDetailOf } = await load('cage-record');
+const { pixelAt } = await load('hand-pull');
 const { createHistory } = await load('history');
 const { captureSceneObjects, restoreSceneObject, sceneHistoryKey } = await load('scene-state');
 const { createSelectionModes } = await load('selection-modes');
@@ -112,6 +113,8 @@ let editable = true, visible = true;
 let live = null;
 // (Whether an edit is open on the page, a slider held: main-tools.ts hands the handles its history's `editing`.)
 let editingNow = false;
+/** The footer's own say, as the page has it (main-tools.ts), each line that it writes put at the end of `said`. */
+const sayInto = said => new Function('document', `return ${passage('main-tools.ts', '(words, instead) => {', ',\n')}`)({ querySelector: () => ({ get textContent() { return said.at(-1) ?? ''; }, set textContent(words) { said.push(words); } }) });
 /** A page with one Cage selected, its grid come, and its points out. `history`: Undo over the scene, as main.ts's. */
 async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve().then(() => builder.edit(record, wanted)), slide = undefined, fields = false) {
   clearCageGrids();
@@ -135,7 +138,7 @@ async function cagePage(form = 'box', edit = (record, wanted) => Promise.resolve
     // (`slide`: the rails a Slide asks the helper for, on pages that have the slider.)
     tools: { edit: (record, wanted) => { log.asked.push(wanted); return edit(structuredClone(record), wanted); },
       ...(slide ? { slide: (record, edges, twins) => { log.slides.push(edges); return slide(structuredClone(record), edges, twins); } } : {}),
-      step: change => { log.steps++; history.begin(); change(); history.commit(); }, say: (words, instead) => { if (instead === undefined || log.said.at(-1) === instead) log.said.push(words); }, show: state => { log.shown = state; }, showSoft: state => { log.soft = state; log.softTold = (log.softTold ?? 0) + 1; }, showSymmetry: state => { log.symmetry = state; }, tinted: () => { log.tinted = (log.tinted ?? 0) + 1; }, editing: () => editingNow,
+      step: change => { log.steps++; history.begin(); change(); history.commit(); }, say: sayInto(log.said), show: state => { log.shown = state; }, showSoft: state => { log.soft = state; log.softTold = (log.softTold ?? 0) + 1; }, showSymmetry: state => { log.symmetry = state; }, tinted: () => { log.tinted = (log.tinted ?? 0) + 1; }, editing: () => editingNow,
       // (The clay under a place of the page, and whether a press there is for choosing: a test says.)
       clayAt: (x, y) => log.clayAt?.(x, y) ?? null, canPress: () => log.canPress ?? true, scales: () => !!log.scales, fieldTint: () => log.fieldTint ?? null,
       // (A soft move kept as a Field, as main-tools.ts makes one: under the Cage, named for its kind and numbered.)
@@ -387,6 +390,12 @@ test('Box, Lasso and Paint pick a Cage\'s points as they pick a Lattice\'s; Pain
   assert.deepEqual([...editor.selection.indices].sort(), [...points].sort());
   drag([[1, 1], [400, 599]], { ctrlKey: true });
   assert.deepEqual([...editor.selection.indices].sort(), [...right].sort());
+  // With Symmetry on, what is taken out goes with its twin, by which it would still be lit and would move; what is added brings none.
+  const { twins } = cageMirror(cage().userData.cage, 'x'), across = left.map(id => twins[id]); assert.ok(across.every(id => id >= 0 && !left.includes(id)));
+  editor.setSymmetry({ axis: 'x', on: true }); editor.selectAll(); drag([[1, 1], [400, 599]], { ctrlKey: true });
+  const kept = () => [...editor.selection.indices].sort(); assert.deepEqual(kept(), cage().userData.cage.verts.map((_, id) => id).filter(id => !left.includes(id) && !across.includes(id)).sort());
+  editor.select([]); drag([[1, 1], [400, 599]], { shiftKey: true }); assert.deepEqual(kept(), [...left].sort());
+  editor.select(across); drag([[1, 1], [400, 599]], { ctrlKey: true }); assert.equal(editor.selection, null, 'lit alone, not chosen'); editor.setSymmetry({ on: false }); editor.select(right);
   // Lasso: a triangle about one point alone.
   modes.setMode('lasso');
   const [x0, y0] = at(left[0]);
@@ -1986,8 +1995,8 @@ test('Strength: with B held a drag up or down sets it, and one sideways the reac
 // Shift+drag on a Cage's chosen faces (the owner, 30 December: "If you select a face on a cage and hold Shift+drag it
 // should do an extrude with move and rotate, if you hold Shift+drag with scale, it should do an inset command."): the
 // gesture. Its sums are held in cage-pull.test.mjs, and the opened cells in cage-tools.test.mjs.
-/** Lets the stand-in helper answer. */
-const answered = async () => { for (let i = 0; i < 4; i++) await settle(); };
+/** Lets the stand-in helper answer, and what waits for the page's next turn have it. */
+const answered = async () => { for (let i = 0; i < 4; i++) await settle(); await new Promise(resolve => setTimeout(resolve)); await settle(); };
 /** The gizmo pressed with Shift held, as tools.ts and main.ts have it: told of the pull, the gesture begun, the targets
  * moved from where they began, and let go or taken back. `to`: what the hand has done, and how far the pointer has gone. */
 function shiftGizmo({ editor, history, cage }, way) {
@@ -2080,7 +2089,8 @@ test('the gizmo\'s Turn with Shift held grows the new cell out as it turns it, p
 });
 
 // Seen failing on: Escape leaving the opened cage, or the new face chosen; a step for a pull that came to nothing; a
-// pull brought back to its press left as a flat cell; one let go before its cells came forgotten, or made with where the
+// pull brought back to its press left as a flat cell, and one that goes across its way a cell a hair deep (from half a pixel on:
+// the second review of 30 December, a form of 15 cm³ then 23), and no cell for a turn under some eight degrees; one let go before its cells came forgotten, or made with where the
 // hand was when it was first asked; made though the Cage, or the choice of a shape, has changed since; a refusal said
 // again at each move, or the next press refused without asking.
 test('Escape, or the hand back where it pressed, leaves no cell and no Undo step; one let go before its cells come is made as they come, unless the Cage has changed meanwhile; a refusal is said', async () => {
@@ -2100,6 +2110,13 @@ test('Escape, or the hand back where it pressed, leaves no cell and no Undo step
     pull = shiftGizmo(page, way); pull.to(way === 'translate' ? travel(0, 12, 0) : about(world(ids[0]), new THREE.Matrix4().makeRotationZ(.4))); assert.equal(cage().userData.cage.cells.length, 2);
     pull.to(way === 'translate' ? travel(0, .01, 0) : new THREE.Matrix4(), 70); assert.equal(log.said.at(-1), 'Extrude · Drag to pull a new cell out of the face'); pull.end(); untouched(`${way}, moved nothing`);
   }
+  // Hardly moved by it, by up to four pixels: nothing either. (By their size at the face.)
+  const pixel = pixelAt(camera, at[0], 600); pull = shiftGizmo(page, 'translate');
+  for (const [px, cells] of [[60, 2], [3.7, 1], [4.4, 2], [-3.7, 1], [2, 1]]) { pull.to(travel(0, px * pixel, 0), 70); assert.equal(cage().userData.cage.cells.length, cells, `${px} pixels`); }
+  pull.end(); untouched('by two pixels');
+  // A turn grows its cell out by itself, from the first degree on, however little that moves.
+  pull = shiftGizmo(page, 'rotate'); for (const [angle, cells] of [[1.5, 2], [0, 1], [-1.5, 2], [0, 1]]) { pull.to(about(at[0], new THREE.Matrix4().makeRotationZ(angle * Math.PI / 180)), 70); assert.equal(cage().userData.cage.cells.length, cells, `${angle} degrees`); }
+  pull.end(); untouched('not turned');
   // Back within four pixels of the press, and let go there: nothing. The cells are at hand by now, and nobody asks again.
   pull = shiftGizmo(page, 'translate');
   pull.to(travel(0, 12, 0), 60); assert.equal(cage().userData.cage.cells.length, 2);
@@ -2144,9 +2161,9 @@ test('Escape, or the hand back where it pressed, leaves no cell and no Undo step
   let key; assert.equal(await early(() => { key = fire('keydown', { key: 'Escape' }); }), 'Extrude cancelled · nothing changed');
   assert.deepEqual([cells(), taken(key), editor.selection.items], [1, true, [face]]);
   // Another face chosen meanwhile: the pull is made, and that face is chosen still, by whatever number it now has.
-  const later = cageOuterFaces(record).findIndex((other, f) => f !== face && other.some(id => !ids.includes(id))), theirs = cagePartPoints(record, 'face', later);
+  const later = cageOuterFaces(record).findLastIndex((other, f) => f !== face && other.some(id => !ids.includes(id))), theirs = cagePartPoints(record, 'face', later);
   await early(() => { editor.select([later]); }); assert.equal(cells(), 2);
-  assert.deepEqual(editor.selection.items.map(item => cagePartPoints(cage().userData.cage, 'face', item).sort()), [[...theirs].sort()]);
+  assert.deepEqual(editor.selection.items.map(item => cagePartPoints(cage().userData.cage, 'face', item).sort()), [[...theirs].sort()]); assert.notEqual(editor.selection.items[0], later, 'by another number');
   const mine = scene.objects[0], other = newCageMesh(cageForm('curl'), material, 'white');
   assert.deepEqual([await early(() => { scene.objects[0] = other; }, () => { scene.objects[0] = mine; }), cells(), other.userData.cage.cells.length], ['-', 1, cageForm('curl').cells.length]);
   // Refused: said once, with the Cage as it is; and the next press asks again.
@@ -2163,6 +2180,52 @@ test('Escape, or the hand back where it pressed, leaves no cell and no Undo step
   waits.length = 0; cage().userData.cage = { ...record }; editor.update(); editor.select([face]); pull = shiftGizmo(page, 'translate'); pull.to(travel(0, 9, 0)); pull.end();
   for (const wait of waits.splice(0)) wait.reject(new Error('This cell would collapse.')); await answered();
   assert.deepEqual([log.said.at(-1), cells()], [why, 1]);
+});
+
+// Seen failing on: the first pull tried again before the gizmo has heard that it was let go, while it still holds the page,
+// and so dropped (the review of 30 December: tools.ts lets go a moment after the gesture is over); Escape in the middle of
+// another gesture taking back the pull that waits, that gesture going on; nothing said where other faces were chosen since;
+// the pulled faces taken for others because another of them was chosen last, or their twins, and so none chosen; a Cage no
+// longer selected as the hand lets go left with the new cell in it. And since the second review of that day: the weights of
+// what was chosen since lost; a pull that can no longer be made still in the way of the next, which was refused.
+test('a pull that waits for its cells while something else goes on: it is made once the gizmo has let go, Escape is the gesture\'s that is under the hand, and what became of it is said', async () => {
+  const waits = [], page = await cagePage('box', (record, wanted) => new Promise(resolve => waits.push(() => resolve(builder.edit(record, wanted))))), { cage, editor, history, log } = page;
+  const record = cage().userData.cage, { face } = topOf(record), cells = () => cage().userData.cage.cells.length, answer = async () => { for (const wait of waits.splice(0)) wait(); await answered(); };
+  const early = () => { waits.length = 0; editor.setPart('face'); cage().userData.cage = { ...record }; editor.update(); editor.select([face]); const pull = shiftGizmo(page, 'translate'); pull.to(travel(0, 9, 0)); pull.end(); assert.deepEqual([cells(), log.said.at(-1)], [1, 'Extrude · Working']); };
+  // The gizmo's own next gesture, the page its own from the press until a moment after it is let go.
+  early(); editable = false; const next = gizmo(page); next.to(travel(0, 0, 0)); await answer(); assert.equal(cells(), 1);
+  next.end(); for (let i = 0; i < 6; i++) await null; editable = true; await answered(); assert.deepEqual([cells(), log.said.at(-1).split(' · ')[1]], [2, '1 new face chosen']);
+  // Escape while the gizmo moves the face: the gizmo's (tools.ts), and the pull is made after it.
+  early(); editable = false; const other = gizmo(page); other.to(travel(4, 0, 0)); assert.equal(taken(fire('keydown', { key: 'Escape' })), false); other.escape(); editable = true; await answer(); assert.equal(cells(), 2);
+  // Escape while a Box is drawn: the Box's, and the pull is made as its cells come.
+  early(); editable = false; assert.equal(taken(fire('keydown', { key: 'Escape' })), false); editable = true; await answer(); assert.equal(cells(), 2);
+  // Other faces chosen since: made, those left chosen, by the weights that Paint gave them, and said.
+  early(); editor.select([cageOuterFaces(record).findIndex((_, item) => item !== face)]); await answer(); assert.deepEqual([cells(), log.said.at(-1)], [2, 'Extrude · 1 new cell pulled out · Ctrl+Z undoes']);
+  early(); const [some, more] = cageOuterFaces(record).flatMap((ids, item) => item === face ? [] : [[item, cagePartKey(ids)]]); editor.select([some[0], more[0]], [.25, 1]); await answer();
+  assert.deepEqual([cells(), editor.chosen.map(({ id, weight }) => [cagePartKey(cagePartPoints(cage().userData.cage, 'face', Number(id))), weight])], [2, [[some[1], .25], [more[1], 1]]]);
+  // The Cage as it was no longer there (undone, or another one selected): that pull cannot be made, and the next one is.
+  for (const what of ['changed', 'another']) {
+    early(); if (what === 'changed') cage().userData.cage = { ...record }; else page.scene.objects[0] = newCageMesh(cageForm('box'), material, 'white');
+    // (Said so by whatever is begun next: a plain move too, which has nothing to say itself.)
+    editor.update(); editor.setPart('face'); editor.select([face]); editor.update(); const hand = gizmo(page); hand.to(travel(0, 2, 0)); hand.escape(); assert.equal(log.said.at(-1), 'Extrude · The Cage changed meanwhile, so nothing was done · Try again', what);
+    const pull = shiftGizmo(page, 'translate');
+    pull.to(travel(0, 9, 0)); await answer(); pull.to(travel(0, 14, 0)); assert.equal(cells(), 2, what); pull.end(); await answered(); assert.deepEqual([cells(), log.said.at(-1).split(' · ')[1]], [2, '1 new face chosen'], what);
+  }
+  // The same faces chosen since, the other one last, or their twins on the other side: the new ends of just those are chosen.
+  const all = cageOuterFaces(record), middle = item => all[item].reduce((sum, id) => sum + record.verts[id][0], 0) / 4, [left, right] = [0, 1].map(far => all.findIndex((_, item) => far ? middle(item) > .5 : middle(item) < -.5));
+  const again = async (first, then) => {
+    waits.length = 0; editor.select([]); cage().userData.cage = { ...record }; editor.update(); editor.select(first); const pull = shiftGizmo(page, 'translate'); pull.to(travel(3, 9, 0)); pull.end(); assert.equal(cells(), 1);
+    editor.select(then); await answer(); return [cells(), (editor.selection?.items ?? []).map(item => { const now = cage().userData.cage, ids = cagePartPoints(now, 'face', item); return ids.every(id => id >= 8) && Math.round(ids.reduce((sum, id) => sum + now.verts[id][0], 0) / 4) + 0; }), log.said.at(-1).split(' · ').slice(0, 2).join(' · ')];
+  };
+  const [one, two] = (([a, b]) => middle(a) > middle(b) ? [a, b] : [b, a])([right, face]); assert.deepEqual([one, two], [right, face]);
+  assert.deepEqual(await again([one, two], [two, one]), [3, [0, 1], 'Extrude · 2 new faces chosen']);
+  editor.setSymmetry({ on: true, axis: 'x' }); assert.deepEqual(await again([right], [left]), [3, [-1], 'Extrude on both sides · 1 new face chosen']); editor.setSymmetry({ on: false });
+  // Nothing chosen any more: made, and nothing is chosen.
+  assert.deepEqual(await again([face], []), [2, [], 'Extrude · 1 new cell pulled out']);
+  // The Cage selected no more as the hand lets go, its new cell in it: it is as it was, as the words say.
+  waits.length = 0; editor.select([]); cage().userData.cage = { ...record }; const was = cage().userData.cage; editor.update(); editor.select([face]); history.begin(); history.commit();
+  const pull = shiftGizmo(page, 'translate'); await answer(); pull.to(travel(0, 9, 0)); assert.equal(cells(), 2); const undo = history.canUndo;
+  log.noCage = true; pull.end(); assert.deepEqual([cage().userData.cage === was, log.said.at(-1), history.canUndo], [true, 'Extrude · The Cage was let go of meanwhile, so nothing was done', undo]); log.noCage = false; editor.update();
 });
 
 // Seen failing on: the border drawn on the Cage itself while the hand scales; a border from scaling up; the lines of the
@@ -2281,6 +2344,38 @@ test('a face dragged by its square with Shift held is pulled straight out, or in
   fire('pointerup', { pointerId: 1, clientX: at.clientX + 60, clientY: at.clientY }); assert.deepEqual([flat.history.canUndo, flat.editor.interacting], [false, false]);
 });
 
+// Seen failing on: the way out taken from the middle of the whole Cage, which in a limb may be into it (the second review of 30
+// December: 17 of the horned form's 50 faces, so that a face dragged outward was pushed in); from the middle of the face's own
+// cell; as its surface faces, which put two more in, and sent the rest another way than once the cells had come; and by the
+// order of its points alone, which on a cage turned over as a whole is the wrong way round.
+test('a face dragged by its square before its cells have come goes as it does once they have: out as the hand goes out, in a limb too, on a cage turned over too, with Points on surface on and off', async () => {
+  const eye = [camera.position.clone(), camera.up.clone()], over = { ...cageForm('horns'), verts: cageForm('horns').verts.map(([x, y, z]) => [-x, y, z]), freeform: true }; delete over.frozen; let judged = 0, turned = 0, aslant = 0;
+  for (const [form, from, surface] of [['horns', [0, 30, 115], false], ['horns', [70, 60, 80], false], ['horns', [-90, 40, 60], false], ['horns', [-90, 40, 60], true], ['handle', [70, 60, 80], true], [over, [70, 60, 80], true], [over, [-90, 40, 60], false]]) {
+    camera.position.set(...from); camera.up.set(0, 1, 0); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+    const at = place => { const on = place.clone().project(camera); return new THREE.Vector2((on.x + 1) / 2 * 800, (1 - on.y) / 2 * 600); }, name = typeof form === 'string' ? form : 'horns turned over', ends = [];
+    // (A page for each: the cells once come are kept for the face they are of.)
+    for (const late of [false, true]) {
+      const waits = [], page = await cagePage(form, (record, wanted) => new Promise(resolve => waits.push(() => resolve(builder.edit(record, wanted))))), { cage, editor, viewport } = page, record = cage().userData.cage; editor.setOnSurface(surface); editor.setPart('face'); editor.update();
+      const middle = ids => ids.reduce((sum, id) => sum.add(cagePointWorld(cage(), record, id)), new THREE.Vector3()).divideScalar(ids.length), whole = middle(record.verts.map((_, id) => id)), { faceNormals } = cageBuilt(cage()).parts;
+      const come = async () => { assert.equal(waits.length, 1); waits.pop()(); await answered(); };
+      for (const [face, ids] of cageOuterFaces(record).entries()) {
+        const square = partHandle(viewport, 'cageFace', face); if (!square || square.hidden || square.dataset.stack) continue;
+        const out = builder.edit(record, { kind: 'open', faces: [[...ids]] }).opened.reduce((sum, { step }) => sum.add(new THREE.Vector3(...step)), new THREE.Vector3()).normalize(), way = at(middle(ids).add(out)).sub(at(middle(ids))); if (way.length() < 3) continue;
+        const down = press(square, { shiftKey: true }), go = way.normalize().multiplyScalar(40); square.onpointerdown(down); if (!late) await come();
+        fire('pointermove', { pointerId: 1, buttons: 1, clientX: down.clientX + go.x, clientY: down.clientY + go.y }); if (late) await come();
+        const now = cage().userData.cage, end = now.verts.slice(record.verts.length).map((_, i) => cagePointWorld(cage(), now, record.verts.length + i)); assert.equal(end.length, 4);
+        const gone = end.reduce((sum, place) => sum.add(place), new THREE.Vector3()).divideScalar(4).sub(middle(ids)).dot(out); assert.ok(gone > 1, `face ${face} of ${name} from ${from}: ${gone} mm out`);
+        fire('keydown', { key: 'Escape' }); fire('pointerup', { pointerId: 1, clientX: down.clientX, clientY: down.clientY }); assert.equal(cage().userData.cage, record); editor.select([]); editor.update();
+        if (!late) { ends[face] = end; continue; }
+        if (out.dot(middle(ids).sub(whole)) < 0) turned++; if (surface && out.angleTo(new THREE.Vector3().fromArray(faceNormals, 3 * face)) > .1) aslant++;
+        const apart = Math.max(...end.map((place, k) => place.distanceTo(ends[face][k]))); assert.ok(apart < 1e-6, `face ${face} of ${name} from ${from}: ${apart} mm from where it goes with its cells there`); judged++;
+      }
+    }
+  }
+  camera.position.copy(eye[0]); camera.up.copy(eye[1]); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+  assert.ok(judged > 60 && turned > 3 && aslant > 10, `${judged} judged, ${turned} in a limb, ${aslant} whose surface faces another way`);
+});
+
 // The keys are kept off by `interacting` (main-arrange.ts, which leaves every key alone while a gesture is under way); the
 // menu's Undo by another finger, or by a pen while the hand is at it, is not.
 // Seen failing on: the pull's cage put into the Cage that Undo made; a step for it; the gesture left open.
@@ -2334,6 +2429,11 @@ test('a chosen face dragged by its own clay with Shift held is pulled as by its 
   // A press alone: its tremble turns nothing, and the click takes the face out, as Shift does.
   down(); assert.deepEqual([move(3), log.starts], [true, 0]); assert.equal(up(), false);
   assert.equal(click(), true); assert.equal(editor.selection, null);
+  // Dragged along the face, across the way that it goes: up to a few pixels off that, no cell a hair deep.
+  editor.select([face]); editor.update(); down(); await answered();
+  const way = onScreen(clay(face).add(new THREE.Vector3(1, 1, 0))).map((value, k) => value - [x, y][k]), long = Math.hypot(...way), [u, v] = way.map(value => value / long);
+  for (const [off, cells] of [[0, 1], [2, 1], [-2, 1], [6, 2], [1, 1]]) { move(0, { clientX: x + 60 * v + off * u, clientY: y - 60 * u + off * v }); assert.equal(cage().userData.cage.cells.length, cells, `${off} off`); }
+  assert.match(log.said.at(-1), /^Extrude · Drag to pull a new cell out of the face/); up(); assert.deepEqual([cage().userData.cage === record, log.ends, editor.selection.items], [true, 1, [face]]); log.starts = log.ends = 0;
   // Dragged: the new cell out of the face, along its first step.
   editor.select([face]); editor.update(); down(); await answered(); assert.equal(move(60), true);
   assert.deepEqual([cage().userData.cage.cells.length, log.starts, editor.interacting, log.navigation], [2, 1, true, false]);
@@ -2378,18 +2478,20 @@ test('a pull that the browser breaks off leaves the Cage as it was: the focus lo
   }
 });
 
-// Seen failing on: "Working" left standing for good; said over what the footer says by then of something else; nothing
-// said where the Cage is selected still.
+// Seen failing on: "Working" left standing for good, or "Another tool is still at work", said to the next one asked for (the
+// second review of 30 December); said over what the footer says by then of something else; nothing said where the Cage is
+// selected still.
 test('a tool, a pull or a slide whose Cage is let go of while it is at work says so where it still says "Working"; over newer words it says nothing', async () => {
-  for (const newer of [false, true]) for (const kind of ['tool', 'pull', 'slide']) {
+  for (const newer of [false, true, 'another tool']) for (const kind of ['tool', 'pull', 'slide']) {
     const waits = [], wait = () => new Promise(resolve => waits.push(resolve)), page = await cagePage(kind === 'slide' ? cutBox() : 'box', wait, wait), { cage, editor, log } = page;
     const record = cage().userData.cage; editor.setPart(kind === 'slide' ? 'edge' : 'face'); editor.select([kind === 'slide' ? ringOf(record)[0] : topOf(record).face]);
     if (kind === 'tool') editor.useTool('extrude'); else if (kind === 'slide') editor.slideTo(30); else { const pull = shiftGizmo(page, 'translate'); pull.to(travel(0, 9, 0)); pull.end(); }
     const name = kind === 'slide' ? 'Slide' : 'Extrude'; assert.equal(log.said.at(-1), `${name} · Working`);
-    log.noCage = true; editor.syncTools(); if (newer) log.said.push('Ball 1 · Position');
+    if (newer === 'another tool' && kind !== 'pull') { editor.setPart('face'); editor.select([0]); editor.useTool('inset'); assert.equal(log.said.at(-1), 'Inset · Another tool is still at work'); }
+    log.noCage = true; editor.syncTools(); if (newer === true) log.said.push('Ball 1 · Position');
     for (const answer of waits.splice(0)) answer(kind === 'slide' ? builder.edit(record, { kind: 'slide', edges: [cageOuterEdges(record)[ringOf(record)[0]]] }) : builder.edit(record, { kind: kind === 'tool' ? 'extrude' : 'open', faces: [topOf(record).ids] }));
     await answered();
-    assert.deepEqual([log.said.at(-1), cage().userData.cage === record], [newer ? 'Ball 1 · Position' : `${name} · The Cage was let go of meanwhile, so nothing was done`, true], `${kind}, ${newer}`);
+    assert.deepEqual([log.said.at(-1), cage().userData.cage === record], [newer === true ? 'Ball 1 · Position' : `${name} · The Cage was let go of meanwhile, so nothing was done`, true], `${kind}, ${newer}`);
   }
 });
 
@@ -2570,7 +2672,7 @@ for (const along of [false, true]) test(`under a Cage's Fields a pulled face sho
 // Seen failing on: a pull begun for edges or points, which no cell can be put on; by the Scale slider or a typed value
 // after a press of the gizmo that moved nothing; while a tool is at work; over a slide.
 test('Shift going down over chosen faces asks for their cells ahead, once; not while typing, under a box, with points picked or none chosen; with Symmetry their twins\' too, anew for another plane', async () => {
-  const { cage, editor, log } = await cagePage(), shift = (more = {}) => fire('keydown', { key: 'Shift', ...more }), { face } = topOf(cage().userData.cage);
+  const page = await cagePage(), { cage, editor, log } = page, shift = (more = {}) => fire('keydown', { key: 'Shift', ...more }), { face } = topOf(cage().userData.cage);
   shift(); editor.selectPoints([1]); shift(); editor.setPart('face'); shift(); editor.select([face]);
   shift({ target: { closest: selector => selector.includes('input') ? {} : null } }); shift({ repeat: true });
   holding = { open: true }; shift(); holding = null; editable = false; shift(); editable = true; visible = false; shift(); visible = true;
@@ -2584,6 +2686,13 @@ test('Shift going down over chosen faces asks for their cells ahead, once; not w
   assert.deepEqual([log.asked.length, asked()], [3, [corner, sideOf[1], twinOf[0]].map(item => cagePartKey(faces[item])).sort()]);
   editor.setSymmetry({ axis: 'z' }); shift(); assert.deepEqual([log.asked.length, asked()], [4, [corner, sideOf[1], twinOf[1]].map(item => cagePartKey(faces[item])).sort()], 'the other plane\'s twin');
   editor.setSymmetry({ on: false }); shift(); assert.deepEqual([log.asked.length, asked()], [5, [corner, sideOf[1]].map(item => cagePartKey(faces[item])).sort()], 'and none');
+  // A face that lies across both planes is its own twin by either, and its cells are the same: pulled aside once the plane has
+  // been changed it goes the way that the new one leaves it, and not the old one's.
+  const { ids } = topOf(record); editor.setSymmetry({ axis: 'x', on: true }); editor.select([face]); shift(); await answered(); editor.setSymmetry({ axis: 'z' });
+  const pull = shiftGizmo(page, 'translate'); await answered(); pull.to(travel(4, 10, 7)); pull.end();
+  const made = cage().userData.cage, ends = cageOuterFaces(made)[editor.selection.items[0]];
+  assert.equal(made.cells.length, 2); const gone = [0, 1, 2].map(k => 25 * (ends.reduce((sum, id) => sum + made.verts[id][k], 0) - ids.reduce((sum, id) => sum + record.verts[id][k], 0)) / 4);
+  assert.ok(Math.abs(gone[0] - 4) < 1e-6 && Math.abs(gone[2]) < 1e-6 && gone[1] > 9, `gone by ${gone.map(value => value.toFixed(3)).join(', ')} mm`);
 });
 
 test('Shift on the gizmo with points or edges chosen moves them as ever; the Scale slider, a typed value and a tool at work are never a pull', async () => {
@@ -2752,14 +2861,15 @@ test('a gesture keeps the twins it began with: a pair pushed to the middle plane
 });
 
 // Seen failing on: a press on a lit twin beginning afresh, or dragging from the other side; the choice crossing at every
-// press; Shift+click on a lit twin's clay adding it.
+// press; Shift+click on a lit twin's clay adding it; one on a pair both chosen letting go of the one alone, which its twin
+// then lights (by the handle, or by the clay).
 test('a lit twin counts as chosen: pressed, the choice goes over to its side and is dragged from there; Shift+click takes the pair out, and one on neither adds to it', async () => {
   const page = await twinPage(), { cage, editor, log, history, one, other, record, handle, lit, pairs } = page, chosen = () => editor.selection?.items ?? [];
   const click = (item, extra = {}) => { const from = press(handle(item), extra); handle(item).onpointerdown(from); fire('pointerup', { pointerId: 1, clientX: from.clientX, clientY: from.clientY }); editor.update(); };
   editor.select([one]); editor.update(); click(other);
   assert.deepEqual([chosen(), lit(), log.starts], [[other], [one], 0], 'over to the other side');
-  // (With what Paint gave it: half of the hand's move there as here.)
-  editor.select([one, pairs[1][0]], [.5, 1]); editor.update(); click(other); assert.deepEqual([chosen(), editor.chosen.map(each => each.weight)], [[other, pairs[1][1]], [.5, 1]], 'and its weight with it');
+  // (With what Paint gave it: half of the hand's move there as here. The one pressed is the one chosen last from then.)
+  editor.select([one, pairs[1][0]], [.5, 1]); editor.update(); click(other); assert.deepEqual([chosen(), editor.chosen.map(each => each.weight)], [[pairs[1][1], other], [1, .5]], 'and its weight with it');
   editor.select([other]); editor.update();
   click(other); assert.deepEqual([chosen(), lit()], [[other], [one]], 'pressed again, it stays there');
   // Dragged by the one that is lit: that side goes with the hand, the other mirrors it, and the choice stays there.
@@ -2774,11 +2884,17 @@ test('a lit twin counts as chosen: pressed, the choice goes over to its side and
   click(second[0], { shiftKey: true }); assert.deepEqual([chosen(), lit()], [[other], [one]], 'by its lit twin');
   click(other); click(one);
   click(other, { shiftKey: true }); assert.deepEqual([chosen(), lit()], [[], []]);
+  // Both of a pair chosen, as Box leaves them: one Shift+click on either lets go of both, as one that is left would light the other still.
+  for (const item of [one, other]) {
+    editor.select([one, other, second[0]]); editor.update(); assert.deepEqual(chosen(), [one, other, second[0]]);
+    click(item, { shiftKey: true }); assert.deepEqual([chosen(), lit()], [[second[0]], [second[1]]], `${item} of a pair both chosen`);
+  }
   // By the clay itself, as by the handles: with Shift the lit one's takes the pair out; a plain click chooses it alone.
   const { skin } = cageBuilt(cage()), clay = item => new THREE.Vector3(...skin.at.subarray(3 * skin.charts[skin.side ** 2 * item + skin.side + 1])).applyMatrix4(cage().matrixWorld);
   const onClay = (item, shiftKey) => { assert.equal(editor.pickOn(cage(), clay(item), { clientX: 0, clientY: 0, shiftKey }), true); editor.update(); return chosen(); };
   assert.deepEqual([onClay(one, false), onClay(second[0], true), onClay(second[1], true), onClay(other, true)], [[one], [one, second[0]], [one], []]);
   assert.deepEqual([onClay(one, false), onClay(other, false), lit()], [[one], [other], [one]]);
+  editor.select([second[0], other, one]); editor.update(); assert.deepEqual([onClay(other, true), lit()], [[second[0]], [second[1]]]);
   // Points and edges likewise, and a click on one that is neither chosen nor lit begins afresh.
   for (const part of ['point', 'edge']) {
     const each = await twinPage(part), now = () => part === 'point' ? each.editor.selection?.indices ?? [] : each.editor.selection?.items ?? [];
@@ -2786,6 +2902,7 @@ test('a lit twin counts as chosen: pressed, the choice goes over to its side and
     hit(each.one); hit(each.other); assert.deepEqual([now(), each.lit()], [[each.other], [each.one]], part);
     hit(each.one, { shiftKey: true }); assert.deepEqual([now(), each.lit()], [[], []], part);
     hit(each.one); hit(each.pairs[1][0]); assert.deepEqual([now(), each.lit()], [[each.pairs[1][0]], [each.pairs[1][1]]], part);
+    each.editor.select([each.one, each.other]); each.editor.update(); hit(each.one, { shiftKey: true }); assert.deepEqual([now(), each.lit()], [[], []], part);
   }
 });
 
@@ -2817,7 +2934,8 @@ test('parts chosen on either side of the middle come together on the side of the
 });
 
 // Seen failing on: those points of the face that have twins moving them; the mirror used where no chosen part has a twin; a
-// point shared with a part that has one moving alone.
+// point shared with a part that has one moving alone; a part with no twin going as the hand's mirror image on the hand's side
+// too (which way was not looked at: the second review of 30 December).
 test('what has no twin moves alone, and is said so: a face with one corner out of place leaves the other side as it is, and beside one that has a twin only that one is done on both', async () => {
   // One corner of a face of the left side pulled out from its middle: the right one's twin is gone, though three of its
   // corners have theirs.
@@ -2829,12 +2947,13 @@ test('what has no twin moves alone, and is said so: a face with one corner out o
   editor.select([one]); editor.update();
   assert.deepEqual([lit(), editor.summary], [[], '1 face selected · Symmetry: no twin on the other side']);
   let hand = gizmo(page); hand.to(travel(3, 5, 1));
-  assert.deepEqual([...wayOf(record, cage().userData.cage).keys()].sort((a, b) => a - b), [...mine].sort((a, b) => a - b), 'the other side stays'); hand.escape();
+  const asTheHand = ways => { for (const id of mine) assert.ok(Math.hypot(...ways.get(id).map((value, k) => value - [3, 5, 1][k] / 25)) < 1e-9, `point ${id} goes ${ways.get(id)}`); };
+  assert.deepEqual([...wayOf(record, cage().userData.cage).keys()].sort((a, b) => a - b), [...mine].sort((a, b) => a - b), 'the other side stays'); asTheHand(wayOf(record, cage().userData.cage)); hand.escape();
   editor.select([one, apart[0]]); editor.update();
   assert.deepEqual([lit(), editor.summary], [[apart[1]], '2 faces selected · Symmetry: 1 twin moves too, 1 has no twin and moves alone']);
   hand = gizmo(page); hand.to(travel(3, 5, 1));
   assert.deepEqual([...wayOf(record, cage().userData.cage).keys()].sort((a, b) => a - b), [...mine, ...cagePartPoints(record, 'face', apart[0]), ...cagePartPoints(record, 'face', apart[1])].sort((a, b) => a - b));
-  const ways = wayOf(record, cage().userData.cage); for (const id of cagePartPoints(record, 'face', apart[0])) assert.ok(Math.hypot(...ways.get(twins[id]).map((value, k) => value - (k ? 1 : -1) * ways.get(id)[k])) < 1e-9);
+  const ways = wayOf(record, cage().userData.cage); asTheHand(ways); for (const id of cagePartPoints(record, 'face', apart[0])) assert.ok(Math.hypot(...ways.get(twins[id]).map((value, k) => value - (k ? 1 : -1) * ways.get(id)[k])) < 1e-9);
   hand.escape();
   // One beside it, that has a twin and shares two of its points: all four of that twin move, and the two that are left alone.
   const beside = Array.from(page.twins).findIndex((twin, item) => { const points = cagePartPoints(record, 'face', item); return twin >= 0 && twin !== item && points.filter(id => mine.includes(id)).length === 2 && !points.some(id => record.pins.includes(id)); });
@@ -2847,8 +2966,36 @@ test('what has no twin moves alone, and is said so: a face with one corner out o
   assert.equal(editor.summary, '3 points selected · Symmetry: 3 twins move too');
 });
 
+// Seen failing on: the corners that such a part shares with the lit one taken along by the hand (the second review of 30
+// December: 48 of 64 such pairs of the horns and of the handle torn).
+test('a part that reaches over the middle and has no twin, chosen with one beside it that has: that one and the lit one across from it go whole', async () => {
+  const count = {}, plain = cageForm('horns'), before = cageTwinParts(plain, 'face', cageMirror(plain, 'x').twins);
+  for (let id = 0; id < plain.verts.length; id++) {
+    // A corner of a face that lies across the plane, taken out of its place: that face has no twin then.
+    if (plain.pins?.includes(id) || !Array.from(before).some((twin, item) => twin === item && cagePartPoints(plain, 'face', item).includes(id))) continue;
+    const form = structuredClone(plain); form.verts[id] = form.verts[id].map((value, k) => value + (k === 0 ? .4 * Math.sign(value) : k === 1 ? .3 : 0)); form.freeform = true; delete form.frozen;
+    const page = await twinPage('face', { form }), { cage, editor, record, twins } = page, points = item => cagePartPoints(record, 'face', item), mirror = cageMirror(record, 'x').twins; if (mirror[id] >= 0) continue;
+    const over = Array.from(twins).flatMap((twin, item) => twin < 0 && before[item] === item ? [item] : []), pairs = Array.from(twins).flatMap((twin, item) => twin >= 0 && twin !== item && points(item)[0] !== undefined && record.verts[points(item)[0]][0] > .1 && !points(item).some(point => record.pins?.includes(point)) ? [[item, twin]] : []);
+    for (const middle of over) for (const [one, other] of pairs) {
+      if (![one, other].some(item => points(item).some(point => points(middle).includes(point)))) continue;
+      for (const [list, weights] of [[[middle, one], [1, 1]], [[one, middle], [1, 1]], [[middle, one], [1, .5]]]) {
+        editor.select(list, weights); editor.update(); const hand = gizmo(page); hand.to(travel(8, 3, 0)); const ways = wayOf(record, cage().userData.cage), share = weights[list.indexOf(one)]; hand.escape();
+        // (Whichever side the hand has: there each corner goes the most that a chosen part gives it, and across from it as its mirror image, however much the one with no twin was to go.)
+        const mine = editor.selection.items.includes(one) ? one : other;
+        for (const point of points(mine)) {
+          const most = points(middle).includes(point) ? Math.max(...weights) : share, due = [8, 3, 0].map(value => most * value / 25), way = ways.get(point) ?? [0, 0, 0], across = ways.get(mirror[point]) ?? [0, 0, 0];
+          assert.ok(Math.hypot(...way.map((value, k) => value - due[k])) < 1e-9 && Math.hypot(across[0] + way[0], across[1] - way[1], across[2] - way[2]) < 1e-9, `${list} (${weights}), point ${id} moved out: ${point} went ${way}, not ${due}, its twin ${across}`);
+        }
+        count[weights.join()] = (count[weights.join()] ?? 0) + 1;
+      }
+    }
+  }
+  assert.ok(count['1,1'] >= 20 && count['1,0.5'] >= 10, JSON.stringify(count));
+});
+
 // Seen failing on: such a part going as the hand does, the corners it shares with a lit one torn out of that; its turn
-// taken as the hand's own; a pull's ends there left to the hand; what a soft selection carries along there left to it.
+// taken as the hand's own; a pull's ends there left to the hand; what a soft selection carries along there left to it; the
+// hand's move read only from a part chosen whole; the corners it shares with a lit one led by it, where Paint gave it more.
 test('chosen on the far side from the hand, what has no twin goes as the hand\'s mirror image, as the lit parts beside it do: moved, turned, scaled, softly and pulled; a number typed is where it was typed', async () => {
   const { other: stray } = await twinPage(), form = structuredClone(cageForm('horns')), ids = cagePartPoints(form, 'face', stray), corner = ids[0];
   form.verts[corner] = form.verts[corner].map((value, k) => value + .6 * (value - ids.reduce((sum, id) => sum + form.verts[id][k], 0) / 4));
@@ -2879,6 +3026,13 @@ test('chosen on the far side from the hand, what has no twin goes as the hand\'s
     pull.escape(); tried.pulled++;
   }
   assert.ok(tried.moved === 6 * beside.length && tried.pulled > 0, JSON.stringify(tried));
+  // Paint gave none of them the whole move: each goes its share of it, the one there as the mirror image all the same.
+  for (const weights of [[.5, .5], [.25, .5], [1, .5], [.5, .25]]) for (const [mine] of beside) {
+    editor.select([stray, mine], weights); editor.update(); const hand = gizmo(page), delta = travel(4, 6, 2); hand.to(delta); const ways = wayOf(record, cage().userData.cage); hand.escape();
+    for (const [list, share, x] of [[points(mine), weights[1], 4], [ids.filter(id => !points(page.twins[mine]).includes(id)), weights[0], -4]]) for (const id of list) assert.ok(Math.hypot(...ways.get(id).map((value, k) => 25 * value - share * [x, 6, 2][k])) < 1e-6, `${weights}: point ${id} went ${ways.get(id).map(value => 25 * value)}`);
+    tried.painted = (tried.painted ?? 0) + 1;
+  }
+  assert.equal(tried.painted, 4 * beside.length);
   // Typed: where it says, on whichever side; and the lit one across from there.
   editor.setOnSurface(false); editor.select([stray, beside[0][0]]); editor.update();
   for (const [axis, value] of [[1, 40], [0, 35]]) {
@@ -2888,7 +3042,108 @@ test('chosen on the far side from the hand, what has no twin goes as the hand\'s
   }
 });
 
-// Seen failing on: the one chosen last leading whichever side the number is on, so that the two change places.
+// Seen failing on: the gesture alone led from the side of the one grabbed, the choice left where it was (the review of 30
+// December: with a pair both chosen and another beside it, as Box leaves them, every such part torn); only one that is lit
+// bringing the choice over; the one grabbed not the one chosen last, the gizmo then the hand's on the other side.
+test('whichever is grabbed, the whole choice is led from its side: a pair both chosen with another beside it, and one that has no twin with one that has, by any of their handles and by the gizmo after that', async () => {
+  const drag = async ({ handle, editor }, item, shiftKey = false) => {
+    const from = press(handle(item), { shiftKey }); handle(item).onpointerdown(from);
+    for (const way of [20, 40]) { fire('pointermove', { pointerId: 1, buttons: 1, shiftKey, clientX: from.clientX + way, clientY: from.clientY }); await settle(); }
+    fire('pointerup', { pointerId: 1, clientX: from.clientX + 40, clientY: from.clientY }); editor.update();
+  };
+  /** The points of `mine` have gone with the hand, along +X, all as far; those of `theirs`, across from them, against it. */
+  const led = (record, now, mine, theirs, what) => {
+    const ways = wayOf(record, now), long = Math.max(...mine.map(id => ways.get(id)?.[0] ?? 0)); assert.ok(long > .01, `${what}: with the hand`);
+    for (const [ids, x] of [[mine, long], [theirs, -long]]) for (const id of ids) assert.ok(Math.hypot((ways.get(id)?.[0] ?? 0) - x, ...(ways.get(id) ?? [0, 0, 0]).slice(1)) < 1e-9, `${what}: point ${id} went ${ways.get(id)}, not ${x}`);
+    assert.equal(ways.size, new Set([...mine, ...theirs]).size, what);
+  };
+  const count = {};
+  for (const [form, part] of [['horns', 'face'], ['horns', 'edge'], ['handle', 'edge']]) {
+    const page = await twinPage(part, { form }), { cage, editor, history, record, pairs } = page, now = () => editor.selection.items, points = (...items) => [...new Set(items.flatMap(item => cagePartPoints(record, part, item)))]; count[`${form} ${part}`] = 0;
+    for (const [one, other] of pairs) for (const [two, twin] of pairs) {
+      if (one === two || count[`${form} ${part}`] >= 3 || !points(two).some(id => points(one).includes(id)) || page.handle(other).dataset.stack || page.handle(one).dataset.stack) continue;
+      // (With Shift an edge moves as without it.)
+      for (const shift of part === 'edge' ? [true, false] : [false]) {
+        editor.select([one, other, two]); editor.update(); assert.deepEqual(now(), [one, other, two]);
+        await drag(page, other, shift); led(record, cage().userData.cage, points(other, twin), points(one, two), `${form} ${part} ${one} and ${two}, by ${other}${shift ? ' with Shift' : ''}`);
+        assert.deepEqual(now(), [one, twin, other], 'the choice on the side of the one grabbed'); history.undo(); await cagesSettled([cage()]); cageShown(cage()); editor.setPart(part);
+      }
+      // (And the gizmo from there; and by the one on the near side.)
+      editor.select([one, twin, other]); editor.update(); const hand = gizmo(page); hand.to(travel(10, 0, 0)); led(record, cage().userData.cage, points(other, twin), points(one, two), 'the gizmo'); hand.escape();
+      await drag(page, one); led(record, cage().userData.cage, points(one, two), points(other, twin), `${form} ${part} ${one} and ${two}, by ${one}`); assert.deepEqual(now(), [two, other, one]);
+      history.undo(); await cagesSettled([cage()]); cageShown(cage()); editor.setPart(part); count[`${form} ${part}`]++;
+    }
+  }
+  // One that has no twin, on the left, and beside it there the twin of one on the right: by its own handle, and by that of the
+  // other, seen from the front.
+  const stood = [camera.position.clone(), camera.up.clone()]; camera.position.set(0, 40, 110); camera.up.set(0, 1, 0); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+  const { other: stray } = await twinPage(), form = structuredClone(cageForm('horns')), ids = cagePartPoints(form, 'face', stray), corner = ids[0];
+  form.verts[corner] = form.verts[corner].map((value, k) => value + .6 * (value - ids.reduce((sum, id) => sum + form.verts[id][k], 0) / 4));
+  const page = await twinPage('face', { form }), { cage, editor, history, record, pairs } = page, points = item => cagePartPoints(record, 'face', item), now = () => editor.selection.items; assert.equal(page.twins[stray], -1);
+  count.stray = 0;
+  for (const [mine, twin] of pairs.filter(([, item]) => points(item).some(id => ids.includes(id))).slice(0, 2)) {
+    const right = points(mine), left = [...new Set([...points(twin), ...ids])];
+    for (const list of [[mine, stray], [stray, mine]]) for (const [item, order, with_, against] of [[mine, [stray, mine], right, left], [stray, [twin, stray], left, right]]) {
+      if (page.handle(item).hidden || page.handle(item).dataset.stack) continue;
+      editor.select(list); editor.update(); await drag(page, item); assert.deepEqual(now(), order, `${list}, by ${item}`); led(record, cage().userData.cage, with_, against, `${list}, by ${item}`);
+      history.undo(); await cagesSettled([cage()]); cageShown(cage()); editor.setPart('face'); count.stray++;
+    }
+  }
+  camera.position.copy(stood[0]); camera.up.copy(stood[1]); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+  assert.ok(Object.values(count).every(judged => judged >= 3), JSON.stringify(count));
+});
+
+// Seen failing on: two that a quarter turn brings to one place along the axis taken for a number typed there (the review of
+// 30 December: the pose at 90 degrees alone led from the other side, so the ring, which snaps by degrees, leapt).
+test('a pair both chosen turned about the middle between them goes on evenly through a quarter turn', async () => {
+  let judged = 0;
+  for (const [form, part] of [['handle', 'face'], ['horns', 'edge']]) {
+    const page = await twinPage(part, { form }), { cage, editor, pairs } = page;
+    for (const pair of pairs) for (const turn of ['makeRotationY', 'makeRotationZ']) {
+      editor.select(pair); editor.update(); const middle = editor.targets.reduce((sum, target) => sum.add(target.position), new THREE.Vector3()).divideScalar(editor.targets.length), hand = gizmo(page);
+      const [before, at, after] = [89, 90, 91].map(degrees => { hand.to(about(middle, new THREE.Matrix4()[turn](degrees * Math.PI / 180))); return cage().userData.cage.verts; });
+      const leap = Math.max(...at.map((place, id) => Math.hypot(...place.map((value, k) => value - (before[id][k] + after[id][k]) / 2)))); assert.ok(leap < .01, `${form} ${part} ${pair}, ${turn}: a leap of ${25 * leap} mm`);
+      hand.escape(); judged++;
+    }
+  }
+  assert.ok(judged > 20, `${judged} judged`);
+});
+
+// Seen failing on: those beyond the plane taken for the hand's mirror image whatever is chosen (the review of 30 December:
+// two faces side by side pulled apart, the words saying that neither has a twin).
+test('where nothing chosen has a twin Symmetry changes nothing: two side by side, one on each side of the middle, both go with the hand', async () => {
+  const page = await cagePage('curl'), { cage, editor } = page, faces = cageOuterFaces(cage().userData.cage), record = cage().userData.cage; let judged = 0;
+  editor.setPart('face');
+  for (const axis of ['x', 'y']) {
+    editor.setSymmetry({ on: true, axis }); editor.update(); const over = 'xyz'.indexOf(axis), mirror = cageMirror(record, axis), twins = cageTwinParts(record, 'face', mirror.twins), off = face => faces[face].reduce((sum, id) => sum + record.verts[id][over] - mirror.at, 0);
+    for (let a = 0; a < faces.length; a++) for (let b = 0; b < faces.length; b++) {
+      if (twins[a] >= 0 || twins[b] >= 0 || off(a) * off(b) >= 0 || !faces[a].some(id => faces[b].includes(id))) continue;
+      editor.select([a, b]); editor.update(); const hand = gizmo(page); hand.to(axis === 'x' ? travel(10, 0, 0) : travel(0, 10, 0)); const ways = wayOf(record, cage().userData.cage);
+      assert.equal(ways.size, new Set([...faces[a], ...faces[b]]).size); for (const [id, way] of ways) assert.ok(Math.abs(way[over] - .4) < 1e-9, `${axis} ${a} ${b}: point ${id} went ${way}`);
+      assert.equal(editor.summary, '2 faces selected · Symmetry: no twin on the other side'); hand.escape(); judged++;
+    }
+  }
+  assert.ok(judged > 40, `${judged} judged`);
+});
+
+// Seen failing on: such a point left to the hand unless a chosen one there has no twin either.
+test('what a soft selection carries along on the far side goes as the hand\'s mirror image, a point that has no twin there too', async () => {
+  const { other, one } = await twinPage(), form = structuredClone(cageForm('horns')), ids = cagePartPoints(form, 'face', other), corner = ids[0];
+  form.verts[corner] = form.verts[corner].map((value, k) => value + .6 * (value - ids.reduce((sum, id) => sum + form.verts[id][k], 0) / 4));
+  const page = await twinPage('face', { form }), { cage, editor, record, pairs } = page, { at, twins } = cageMirror(record, 'x'); assert.ok(twins[corner] < 0); let judged = 0;
+  for (const [mine] of pairs) {
+    editor.select([mine]); editor.setSoft({ on: true, reach: 120, curve: 'smooth', field: false }); editor.update(); const hand = gizmo(page); hand.to(travel(3, 5, 1));
+    for (const [id, way] of wayOf(record, cage().userData.cage)) {
+      const hands = [record.verts[id][0] > at ? 3 : -3, 5, 1], share = way.reduce((sum, value, k) => sum + 25 * value * hands[k], 0) / 35;
+      assert.ok(share > 0 && share <= 1 + 1e-9 && Math.hypot(...way.map((value, k) => 25 * value - share * hands[k])) < 1e-6, `${mine}, point ${id}: ${way.map(value => 25 * value)}`); if (id === corner) judged++;
+    }
+    hand.escape(); editor.setSoft({ on: false });
+  }
+  assert.ok(judged > 1, `${judged} judged, ${one}`);
+});
+
+// Seen failing on: the one chosen last leading whichever side the number is on, so that the two change places; so too from the
+// middle, where both lie in one place, their going as far as each other taken for a drag.
 test('a place along the axis typed with both sides chosen is where the ones on that side go, and the others go across from there; a place along the other two is for both', async () => {
   for (const part of ['point', 'edge', 'face']) {
     const page = await twinPage(part), { cage, editor, history, record, one, other } = page, right = cagePartPoints(record, part, one), left = cagePartPoints(record, part, other), place = id => cagePointWorld(cage(), cage().userData.cage, id); editor.setOnSurface(false);
@@ -2899,6 +3154,10 @@ test('a place along the axis typed with both sides chosen is where the ones on t
       alikeMoves(record, cage().userData.cage); history.undo(); await cagesSettled([cage()]); cageShown(cage()); editor.setPart(part); editor.select(list); editor.update();
       await type(1, 12); assert.ok([...right, ...left].every(id => Math.abs(place(id).y - 12) < 1e-6), `${part} ${list}: both at 12 up`); alikeMoves(record, cage().userData.cage);
       history.undo(); await cagesSettled([cage()]); cageShown(cage());
+      // Typed into the middle first, both, and on from there.
+      editor.setPart(part); editor.select(list); editor.update(); await type(0, 0); assert.ok([...right, ...left].every(id => Math.abs(place(id).x) < 1e-6)); editor.setPart(part); editor.select(list); editor.update();
+      await type(0, x); assert.ok(right.every(id => Math.abs(place(id).x - 30) < 1e-6) && left.every(id => Math.abs(place(id).x + 30) < 1e-6), `${part} ${list} from the middle to ${x}: ${right.map(id => place(id).x)} and ${left.map(id => place(id).x)}`);
+      for (let i = 0; i < 2; i++) { history.undo(); await cagesSettled([cage()]); cageShown(cage()); }
     }
   }
 });
@@ -3027,6 +3286,48 @@ test('with Shift held a face and its twin are pulled out together: both new cell
   history.undo(); assert.equal(JSON.stringify(cage().userData.cage), JSON.stringify(now)); history.undo(); assert.equal(JSON.stringify(cage().userData.cage), before);
 });
 
+// Seen failing on: the new points' twins looked for anew, by where they lie (the second review of 30 December: one corner of the
+// lit side's new cell stayed on the form, 6 of 13 such pulls of the horns and 8 of 17 of the handle's; a new point has fewer
+// edges than the one it left, and so less room to be found in).
+test('a face with a corner nudged out of its place, its twin lit all the same, is pulled out on both sides whole', async () => {
+  const count = {}, step = { horns: 1, handle: 4 };
+  for (const form of ['horns', 'handle']) for (const far of [5, 8]) for (let id = 0; id < cageForm(form).verts.length; id += step[form]) {
+    const nudged = structuredClone(cageForm(form)); if (nudged.pins?.includes(id)) continue;
+    const way = [Math.sin(7 * id + far), Math.cos(3 * id), Math.sin(id)], long = Math.hypot(...way); nudged.verts[id] = nudged.verts[id].map((value, k) => value + way[k] / long * far / 25); nudged.freeform = true; delete nudged.frozen;
+    const { twins } = cageMirror(nudged, 'x'), of = cageTwinParts(nudged, 'face', twins), face = cageOuterFaces(nudged).findIndex((ids, item) => ids.includes(id) && of[item] >= 0 && of[item] !== item); if (face < 0) continue;
+    const page = await cagePage(nudged), { cage, editor } = page; editor.setSymmetry({ on: true, axis: 'x' }); editor.setPart('face'); editor.select([face]); editor.update();
+    const pull = shiftGizmo(page, 'translate'); await answered(); pull.to(travel(4, 9, 2)); const now = cage().userData.cage; if (now.verts.length === nudged.verts.length) { pull.escape(); continue; }
+    const mine = cagePartPoints(nudged, 'face', face), due = [...mine.map(one => nudged.verts[one].map((value, k) => value + [4, 9, 2][k] / 25)), ...mine.map(one => nudged.verts[twins[one]].map((value, k) => value + [-4, 9, 2][k] / 25))];
+    const ends = now.verts.slice(nudged.verts.length), off = Math.max(...due.map(at => Math.min(...ends.map(end => Math.hypot(...end.map((value, k) => value - at[k]))))));
+    assert.ok(ends.length === 8 && off < 1e-9, `${form}, point ${id} nudged ${far} mm, face ${face}: an end ${25 * off} mm off`); pull.escape(); count[form] = (count[form] ?? 0) + 1;
+  }
+  assert.ok(count.horns >= 10 && count.handle >= 8, JSON.stringify(count));
+});
+
+// Seen failing on: the choice left on the side it was on, by the square or by the clay, and so the new faces chosen there and
+// not under the hand.
+test('with a pair both chosen and another beside it, Shift+drag of the one on the far side brings the choice over to it, by its square and by its clay', async () => {
+  const page = await twinPage(), { cage, editor, history, log, record, pairs, handle, canvas } = page, points = item => cagePartPoints(record, 'face', item); let judged = 0;
+  const found = pairs.flatMap(([one, other]) => pairs.filter(([two]) => two !== one && points(two).some(id => points(one).includes(id))).map(([two, twin]) => ({ one, other, two, twin }))).slice(0, 3);
+  const { skin } = cageBuilt(cage()), clay = f => new THREE.Vector3(...skin.at.subarray(3 * skin.charts[skin.side ** 2 * f + (skin.side ** 2 >> 1)])).applyMatrix4(cage().matrixWorld);
+  for (const { one, other, two, twin } of found) for (const by of ['square', 'clay']) {
+    editor.select([one, other, two]); editor.update(); await answered(); let from, id = 1;
+    if (by === 'square') { from = press(handle(other), { shiftKey: true }); handle(other).onpointerdown(from); }
+    else {
+      const at = clay(other), on = at.clone().project(camera); id = 5; from = { clientX: (on.x + 1) / 2 * 800, clientY: (1 - on.y) / 2 * 600 }; log.clayAt = () => ({ object: cage(), point: at });
+      fire('pointerdown', { pointerId: id, button: 0, buttons: 1, isPrimary: true, shiftKey: true, target: canvas, ...from });
+    }
+    const go = { pointerId: id, buttons: 1, isPrimary: true, shiftKey: true, target: canvas, clientX: from.clientX - 40, clientY: from.clientY - 20 };
+    fire('pointermove', go); await answered(); fire('pointermove', go); cageShown(cage()); editor.update(); fire('pointerup', { ...go, button: 0 }); log.clayAt = null; await answered();
+    const now = cage().userData.cage, ends = editor.selection.items, near = (at, list) => list.reduce((best, item) => { const way = Math.hypot(...middle(record, item).map((value, k) => value - at[k])); return way < best[1] ? [item, way] : best; }, [-1, Infinity])[0];
+    const middle = (of, item) => cagePartPoints(of, 'face', item).reduce((sum, point) => sum.map((value, k) => value + of.verts[point][k] / 4), [0, 0, 0]);
+    assert.deepEqual([now.cells.length - record.cells.length, ends.map(item => near(middle(now, item), [one, other, two, twin]))], [4, [one, twin, other]], `${one}, ${other} and ${two}, by the ${by}`);
+    assert.ok(ends.every(item => cagePartPoints(now, 'face', item).every(point => point >= record.verts.length))); assert.equal(cageTwinned(cageMirror(now, 'x')), now.verts.length); judged++;
+    history.undo(); await cagesSettled([cage()]); cageShown(cage()); editor.setPart('face');
+  }
+  assert.ok(judged >= 4, `${judged} judged`);
+});
+
 // Seen failing on: an Inset asked for one side, or drawn on one; both sides' new faces chosen.
 test('a pull with both sides chosen has each new end on its own side, by the one under the hand; one across the middle stays there; Escape takes both cells back; Scale cuts both borders', async () => {
   const page = await twinPage(), { cage, editor, log, one, other, record, twins, viewport } = page;
@@ -3131,6 +3432,10 @@ test('Slide takes the loop\'s twin along and merges both; a loop whose other sid
   const lit = () => buttons(handle.viewport).filter(button => button.dataset.cageEdge !== undefined && button.dataset.twin === 'true').length;
   assert.equal(wayOf(form, handle.cage().userData.cage).size, told(alone).rails.length); assert.equal(lit(), 0);
   handle.editor.slideTo(30, true); assert.match(handle.log.said.at(-1), /^Slide · \d+ edges? on this side alone slid \+30%/);
+  // Merged into the next at the end, it says so too, before and after.
+  const again = () => { handle.history.undo(); handle.editor.setPart('edge'); }, ends = Array.from(across).findIndex((_, item) => { const plan = told(item); return typeof plan === 'object' && !plan.both && !plan.stops?.length && plan.edges.every(ids => !plan.edges.some(each => cagePartKey(each) === cagePartKey(ids.map(id => mirror.twins[id])))); });
+  again(); await cagesSettled([handle.cage()]); cageShown(handle.cage()); assert.ok(ends >= 0); handle.editor.select([ends]); handle.editor.slideTo(100); await answered(); assert.equal(handle.log.said.at(-1), 'Slide · Let go here to merge the loop into the one it has reached, on this side alone');
+  handle.editor.slideTo(100, true); await answered(); assert.match(handle.log.said.at(-1), /^Slide · The loop was merged into the one it reached, on this side alone: \d+ points fewer, the form as it was · Ctrl\+Z undoes$/);
   handle.history.undo(); await cagesSettled([handle.cage()]); cageShown(handle.cage()); handle.editor.setPart('edge');
   const both = Array.from(across).findIndex((_, item) => typeof told(item) === 'string' && told(item).startsWith('With Symmetry on this loop cannot slide'));
   assert.ok(both >= 0); handle.editor.select([both]); handle.editor.slideTo(30); await answered();
@@ -3165,11 +3470,21 @@ test('Slide with nothing between a loop and its twin: they come to the middle an
   assert.ok([...wayOf(part.record, stays).keys()].every(id => stays.verts[id][0] * part.record.verts[id][0] > 0), 'each on its own side still');
 });
 
-// Seen failing on: a pinned twin lit, or said to move; the free one held by it; one pinned itself said to take its twin along.
+// Seen failing on: a pinned twin lit, or said to move; the free one held by it; one pinned itself said to take its twin along; of
+// two pinned and both chosen, the other one let go of (the third review of 30 December).
 test('a pinned point stays put with Symmetry too: it is not lit as a twin, and the words say that it stays', async () => {
   // Pinned itself, as the four points under Twin horns are, and its twin with it: nothing of Symmetry to say.
   const page = await twinPage('point'), { editor, lit, record } = page, { twins } = cageMirror(record, 'x'), pin = record.pins.find(id => twins[id] !== id);
   editor.selectPoints([pin]); editor.update(); assert.deepEqual([lit(), editor.summary], [[], '1 point selected (1 pinned, which stays put)']);
+  // The two both chosen, as Ctrl+A leaves them: a Shift+click on either, or a Ctrl+Box over it, lets go of both, as of any pair. (Of
+  // one alone let go of, the other went over to it, and so was the one let go of. By the control points: from here the surface has
+  // these looking away.)
+  editor.setOnSurface(false); editor.update();
+  for (const item of [pin, twins[pin]]) {
+    assert.equal(page.handle(item).hidden, false); editor.selectAll(); editor.update(); const from = press(page.handle(item), { shiftKey: true }); page.handle(item).onpointerdown(from); fire('pointerup', { pointerId: 1, clientX: from.clientX, clientY: from.clientY }); editor.update();
+    assert.deepEqual(record.verts.map((_, id) => id).filter(id => !editor.selection.indices.includes(id)), [pin, twins[pin]].sort((a, b) => a - b));
+    assert.deepEqual(editor.takenOut([{ id: String(item), weight: .5 }]), [item, twins[item]].map(id => ({ id: String(id), weight: .5 })));
+  }
   // Free, its twin pinned: it goes alone.
   const { one, other } = page, form = { ...structuredClone(record), pins: [other] }, half = await cagePage(form), marked = () => buttons(half.viewport).filter(button => button.dataset.cagePoint !== undefined && button.dataset.twin === 'true').length;
   half.editor.setSymmetry({ axis: 'x', on: true }); half.editor.selectPoints([one]); half.editor.update();
@@ -3197,6 +3512,48 @@ test('points in the middle: two twins typed into the plane go on as two, the one
   assert.equal(near.editor.summary, '1 point selected · Symmetry: it stays across the middle');
   for (const [across, due] of [[9, .4], [-.3, .1], [-9, 0]]) { const drag = gizmo(near); drag.to(way(across, 5)); const now = at(); assert.ok(Math.abs(now[k] - due) < 1e-6 && Math.abs(now[other] - 25 * off.verts[middle][other] - 5) < 1e-6, `${across} mm: at ${now[k]}`); drag.escape(); }
   near.editor.beginTransform(); near.history.begin(); near.editor.targets[0].position.setComponent(k, 0); near.editor.applyTransforms(); near.editor.endTransform(); near.history.commit(); assert.ok(Math.abs(at()[k]) < 1e-9, `${at()}`);
+});
+
+// Seen failing on: which of two points in one place leads told by their own numbers (the second review of 30 December: an edge
+// at the root of a horn parted, one end going with the hand and the other against it); told so for each part (two side by side
+// then part where they join); taken as the rounding leaves them, on a Cage that is turned; with others chosen as well, all of
+// them dragged, that taken for a number typed, the two being in one place still (8 of 50 faces of the horns torn); a press where
+// both lie taking hold of the one whose handle is on top, chosen or not (dragged on to its own side, it then went through its twin).
+test('two twins brought together in the middle and both chosen go apart whole, each to its own side, with one beside them too, by hand and pulled', async () => {
+  const count = { edge: 0, face: 0, two: 0, pulled: 0, all: 0, pressed: 0 };
+  for (const [form, turned] of [['horns', false], ['horns', true], ['handle', false]]) for (const part of ['edge', 'face']) {
+    const plain = cageForm(form), { twins } = cageMirror(plain, 'x'), all = part === 'edge' ? cageOuterEdges(plain) : cageOuterFaces(plain), of = cageTwinParts(plain, part, twins), free = item => of[item] >= 0 && all[item].every(id => plain.verts[id][0] > 1e-6 && !plain.pins?.includes(id));
+    for (let item = 0; item < all.length; item += form === 'horns' ? 1 : 5) {
+      if (!free(item)) continue;
+      const next = all.findIndex((ids, other) => other !== item && free(other) && ids.filter(id => all[item].includes(id)).length === (part === 'edge' ? 1 : 2)), list = next < 0 || item % 2 ? [item] : [item, next];
+      const page = await cagePage(plain), { cage, editor } = page; editor.setOnSurface(false); editor.setSymmetry({ axis: 'x', on: true }); editor.setPart(part);
+      if (turned) { cage().rotation.set(.3, .8, -.4); cage().scale.setScalar(1.7); cage().position.set(13, -7, 31); cage().updateMatrixWorld(); }
+      // Brought there as a typed 0 along the Cage's own axis brings them (each its own way).
+      const brought = structuredClone(plain); for (const id of list.flatMap(each => all[each])) for (const one of [id, twins[id]]) brought.verts[one][0] = turned ? 1e-16 * Math.sin(one) : 0; delete brought.frozen; brought.freeform = true;
+      cage().userData.cage = brought; editor.update(); const now = cageTwinParts(brought, part, cageMirror(brought, 'x').twins); if (list.some(each => now[each] !== of[each])) continue;
+      const wide = new THREE.Vector3(1, 0, 0).transformDirection(cage().matrixWorld).multiplyScalar(8);
+      // Pressed there, where both lie, the one that is chosen stays the one.
+      const dot = [item, of[item]].map(each => partHandle(page.viewport, part === 'edge' ? 'cageEdge' : 'cageFace', each)).find(button => button && !button.hidden && !button.disabled);
+      if (dot?.dataset.stack === '2' && list.length === 1) for (const each of [item, of[item]]) { editor.select([each]); editor.update(); const at = press(dot); dot.onpointerdown(at); fire('pointerup', { ...at }); assert.deepEqual(editor.selection.items, [each]); count.pressed++; }
+      for (const chosen of [list.flatMap(each => [each, of[each]]), list.flatMap(each => [of[each], each])]) {
+        editor.select(chosen); editor.update(); const hand = gizmo(page); hand.to(travel(...wide.toArray())); const ways = wayOf(brought, cage().userData.cage); hand.escape();
+        const mine = new Set(list.flatMap(each => all[each]).map(id => Math.sign(ways.get(id)[0]))); assert.deepEqual([...mine].length, 1, `${form}${turned ? ', turned' : ''}: ${part}s ${chosen}: ${list.map(each => all[each].map(id => ways.get(id)[0].toFixed(2)))}`);
+        for (const id of list.flatMap(each => all[each])) assert.ok(Math.abs(ways.get(id)[0] + ways.get(twins[id])[0]) < 1e-9);
+        assert.deepEqual([...mine], [1], 'the far side is the hand\'s'); count[list.length > 1 ? 'two' : part]++;
+      }
+      // All of the Cage chosen, and dragged either way: every part goes whole, its points as far.
+      if (item % 3 === 0) for (const by of [1, -1]) {
+        editor.selectAll(); editor.update(); const hand = gizmo(page); hand.to(travel(...wide.clone().multiplyScalar(by).toArray())); const ways = wayOf(brought, cage().userData.cage); hand.escape();
+        all.forEach((ids, each) => { if (of[each] === each || of[each] < 0 || ids.some(id => plain.pins?.includes(id) || twins[id] === id)) return; const gone = ids.map(id => ways.get(id)?.[0] ?? 0); assert.ok(gone.every(x => Math.abs(x - gone[0]) < 1e-9 && Math.abs(Math.abs(x) - 8 / 25 / (turned ? 1.7 : 1)) < 1e-9), `${form}: ${part} ${each} goes ${gone.map(x => x.toFixed(2))}, all chosen, ${item} and its twin in the middle`); count.all++; });
+      }
+      if (part !== 'face' || item % 3) continue;
+      editor.select(list.flatMap(each => [each, of[each]])); editor.update(); const pull = shiftGizmo(page, 'translate'); await answered(); if (/folded|cannot/.test(page.log.said.at(-1))) { pull.escape(); continue; }
+      pull.to(travel(...wide.toArray())); const made = cage().userData.cage; if (made.verts.length === brought.verts.length) { pull.escape(); continue; }
+      const ends = made.verts.slice(brought.verts.length).map(at => at[0]); assert.ok(ends.every(x => Math.abs(Math.abs(x) - 8 / 25 / (turned ? 1.7 : 1)) < 1e-6 || Math.abs(x) > .05), `${ends}`);
+      assert.equal(ends.filter(x => x > 0).length, ends.length / 2); assert.equal(cageTwinned(cageMirror(made, 'x')), made.verts.length); pull.escape(); count.pulled++;
+    }
+  }
+  assert.ok(count.edge > 20 && count.face > 10 && count.two > 30 && count.pulled > 2 && count.all > 1000 && count.pressed > 10, JSON.stringify(count));
 });
 
 // Seen failing on: the halves of the face in the middle going apart with the ears; its points shared with an ear held back.

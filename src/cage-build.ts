@@ -8,7 +8,9 @@
 
 import { loadCageModule, type CageLabFace, type CageLabTopology, type CageLayout, type CageModel, type CageModule, type CageScripts } from './cage-module';
 import { CAGE_MERGE_TWINS, CAGE_MOST, type CageEdit, type CageEdited, type CageSlide } from './cage-tools';
-import { cageMerged, cageMergedBoth, cageMergeStops, cageSlidePlan, cageTwinRails } from './cage-merge';
+import { cageMerged, cageMergedBoth, cageMergeStops, cageSlidePlan, cageTwinRails, type CageMergedLoop } from './cage-merge';
+import { cageOuterFaces, cagePartKey } from './cage-parts';
+import type { CageRecord } from './cage-record';
 import { CAGE_MM_PER_UNIT } from './grid-shape';
 import { CAGE_DETAIL_LEVELS, cageDetailOfFactor, cageGridPast, type CageGridSize } from './volume-quality';
 import { createVolumeKernel, type VolumeKernel } from './volume-kernel';
@@ -146,7 +148,9 @@ export interface CageBuilder {
  * A cage turned over as a whole (one side pushed right through the other) shows its form the right way out all the same
  * (cage/subdivision.js freeOrientation), but a new cell goes by its own cell's sense of out, which is then in: the form
  * would be lost. Its cells written the other way round are the same cage and the same form, and sound: that is what the
- * tools work on. Where it holds a surface from before (stored by its faces' own corners) an Extrude is refused.
+ * tools work on. Where it holds a surface from before (stored by its faces' own corners), as after an Inset, an Extrude is
+ * refused. (To send the new cell the other way there was tried: pulled out it is right, and pulled in it takes the form away,
+ * being the one cell that stands right.)
  */
 export function editedCage(scripts: CageScripts, model: CageModel, edit: CageEdit, cage?: CageModule): CageEdited | CageSlide {
   if (edit.kind === 'slide' || edit.kind === 'merge') {
@@ -160,14 +164,20 @@ export function editedCage(scripts: CageScripts, model: CageModel, edit: CageEdi
       const mine = new Set(plan.rails.map(rail => rail[1])), end = edit.side > 0 ? 2 : 0, met = others.find(rail => mine.has(rail[end]));
       // (Where nothing lies between the loop and its twin the two become one, half way between them.)
       if (met && !plan.rails.every(rail => rail[end] === edit.twins![rail[1]])) throw new Error(CAGE_MERGE_TWINS);
-      const merged = met ? cageMerged(scripts, model, plan.rails, edit.side, true) : others.length ? cageMergedBoth(scripts, model, plan.rails, others, edit.side) : cageMerged(scripts, model, plan.rails, edit.side);
+      const merge = (from: CageModel) => met ? cageMerged(scripts, from, plan.rails, edit.side, true) : others.length ? cageMergedBoth(scripts, from, plan.rails, others, edit.side) : cageMerged(scripts, from, plan.rails, edit.side);
+      let merged: CageMergedLoop;
+      try { merged = merge(model); } catch (strict) {
+        // (A cage that no hand has moved is held to sound cells, and one that a merge would leave thin somewhere is refused:
+        // tried again as one that a hand has moved, whose folds are let be.)
+        if (model.freeform || trapped(strict)) throw strict;
+        merged = merge({ ...model, freeform: true });
+      }
       return { model: JSON.parse(JSON.stringify(merged.model)) as CageEdited['model'], part: 'edge', chosen: merged.edges, merged: true };
     } catch (error) { throw labFault(error); }
   }
-  const over = turnedOver(model), held = over && !!(model.detail || model.frozen);
-  if (held && (edit.kind === 'extrude' || edit.kind === 'open')) throw new Error('This cell would fold over.');
-  // (Corners 0 and 1 change places, 2 and 3, 4 and 5, 6 and 7: each cell its own mirror image.)
-  const given = over && !held ? { ...model, cells: model.cells.map(cell => cell.map((_, corner) => cell[corner ^ 1])) } : model;
+  const over = turnedOver(model), stored = !!(model.detail || model.frozen);
+  if (stored && (edit.kind === 'extrude' || edit.kind === 'open') && edit.faces.some(ids => ids.some(id => over[id]))) throw new Error('This cell would fold over.');
+  const given = !stored && over.includes(true) ? setRight(model, over) : model;
   const attempt = (may?: 'cells' | 'charts') => may ? cage!.folding(may, () => tried(scripts, given, edit, true)) : tried(scripts, given, edit, false);
   try { return attempt(); } catch (strict) {
     if (!cage || trapped(strict) || strict instanceof ToolFault) throw strict;
@@ -183,17 +193,28 @@ export function editedCage(scripts: CageScripts, model: CageModel, edit: CageEdi
     }
   }
 }
-/** Whether every cell of a cage is turned over: at each of its corners the three edges stand the other way round, or lie
- * flat (not all of them flat). */
-function turnedOver({ verts, cells }: CageModel): boolean {
-  let any = false;
+/** Of each point of a cage, whether the block of cells it belongs to is turned over, as the lab tells it when it turns the form
+ * the right way out: at every corner where one of its cells shows two faces outside, that cell's three edges stand the other
+ * way round. (Not every cell does: after an Inset the one behind it shows one face, or none, and may stand as it did.) */
+function turnedOver({ verts, cells }: CageModel): boolean[] {
+  const outer = new Set(cageOuterFaces({ cells }).map(cagePartKey)), next = verts.map((_, id) => id), over = new Set<number>(), right = new Set<number>();
+  const block = (id: number): number => { while (next[id] !== id) id = next[id]; return id; };
+  for (const cell of cells) for (const id of cell) next[block(id)] = block(cell[0]);
   for (const cell of cells) for (let corner = 0; corner < 8; corner++) {
+    // (The three faces at a corner: each the four corners that share one of its three bits.)
+    if ([1, 2, 4].filter(bit => outer.has(cagePartKey(cell.filter((_, slot) => (slot & bit) === (corner & bit))))).length < 2) continue;
     const from = verts[cell[corner]], [u, v, w] = [1, 2, 4].map(bit => verts[cell[corner ^ bit]].map((value, axis) => (corner & bit ? -1 : 1) * (value - from[axis])));
     const turn = u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]);
-    if (turn > 0) return false;
-    if (turn < 0) any = true;
+    (turn < 0 ? over : right).add(block(cell[0]));
   }
-  return any;
+  return verts.map((_, id) => over.has(block(id)) && !right.has(block(id)));
+}
+/** `model` with the cells that are turned over (`over`, by their points) written the other way round: corners 0 and 1 change
+ * places, 2 and 3, 4 and 5, 6 and 7, and with them the places that a lab file's local widths have within those cells. */
+function setRight(model: CageModel, over: readonly boolean[]): CageModel {
+  const turned = model.cells.map(cell => over[cell[0]]), { widths } = (model.junctions ?? {}) as NonNullable<CageRecord['junctions']>;
+  return { ...model, cells: model.cells.map((cell, i) => turned[i] ? cell.map((_, corner) => cell[corner ^ 1]) : cell),
+    ...(widths ? { junctions: { ...model.junctions as CageRecord['junctions'], widths: widths.map(rule => ({ ...rule, uvw: rule.uvw.map(([u, v, w], i) => [turned[rule.cells[i]] ? 1 - u : u, v, w]) as typeof rule.uvw })) } } : {}) };
 }
 /** One try of an edit that adds cells (editedCage), on a copy of `model`; `again`: after a refusal, with folds let be. */
 function tried({ Cage }: CageScripts, model: CageModel, edit: Exclude<CageEdit, { kind: 'slide' | 'merge' }>, again: boolean): CageEdited {

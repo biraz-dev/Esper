@@ -9,7 +9,8 @@ import { SOFT_REACH_SHARE, softCore, softPoints, softReach, softReachDragged, ty
 import { cageTintGrid } from './cage-tint';
 import { faceInSight, lineNear, skinFaceAt } from './cage-pick';
 import { insetLines, insetPulled, pullGrown, pulledCage, pulledOut, stepAt, stepsOf } from './cage-pull';
-import { CAGE_AXES, cageAxisOf, cageMirror, cageMirrored, cageLedParts, cageOneSided, cageSide, cageStrays, cageTwinned, cageTwinParts, cageTwins, type CageAxis, type CageMirror } from './cage-symmetry';
+import { CAGE_AXES, cageAhead, cageAxisOf, cageMirror, cageMirrored, cageLedParts, cageOneSided, cageSide, cageOpenedTwins, cageStrays, cageTwinned, cageTwinParts, type CageAxis, type CageMirror } from './cage-symmetry';
+import type { WeightedSelection } from './selection-math';
 import { pixelAt, pullAlong, pullWay } from './hand-pull';
 import { createSoftRing } from './soft-ring';
 import { SOFT_CURVE_INDEX, softStretches, softTint, type SoftTint } from './soft-tint';
@@ -75,8 +76,8 @@ export type CageHandlesOptions = {
     step: (change: () => void) => void;
     /** Whether an edit is open (a slider held, a value being scrubbed): a step now would close it early. */
     editing?: () => boolean;
-    /** The footer. `instead`: only where it still says that (words of a tool that is let go of say nothing over newer ones). */
-    say: (words: string, instead?: string) => void;
+    /** The footer. `instead`: only where it still says such words (a tool that is let go of says nothing over newer ones). */
+    say: (words: string, instead?: RegExp) => void;
     show?: (state: CageToolsState | null) => void;
     /** Soft selection's row (cage-soft-view.ts), told its settings, or nothing while no Cage's points show. */
     showSoft?: (state: (SoftSettings & { carried: number; mirrored?: boolean }) | null) => void;
@@ -169,7 +170,10 @@ export function createCageHandles(options: CageHandlesOptions) {
   let mirrored: { record: CageRecord; mirror: CageMirror } | null = null, twinned: { mirror: CageMirror; cells: object; part: CagePart; of: ArrayLike<number> } | null = null, litBy: CageMirror | null = null;
   /** What is said of a tool, or a pull, whose Cage is no longer the one selected when its answer comes. */
   const LET_GO = 'The Cage was let go of meanwhile, so nothing was done';
-  type Leading = { mirror: CageMirror; alone: ReadonlySet<number>; level: ReadonlySet<number> };
+  /** What the footer says while a tool or a pull is at work, or is waited for by the next: once that is let go of, none of it
+   * is true any longer. */
+  const AT_WORK = /· (Working|Another tool is still at work|The last pull is still being made)$/;
+  type Leading = { mirror: CageMirror; alone: ReadonlySet<number>; level: ReadonlySet<number>; met: ReadonlySet<number> };
   function mirrorNow(object: THREE.Mesh): CageMirror | null {
     if (gesture?.owner === object) return gesture.pull?.put ? gesture.pull.put.mirror : gesture.mirror;
     if (slide?.object === object && slide.mirror !== undefined) return slide.mirror;
@@ -199,21 +203,41 @@ export function createCageHandles(options: CageHandlesOptions) {
   /** The pinned points, where points are picked. (An edge or a face moves by those of its points that are not, and the tools
    * work on it all the same.) */
   const heldPoints = (object: THREE.Mesh): ReadonlySet<number> => part === 'point' ? pinnedPoints(object.userData.cage as CageRecord) : new Set();
-  /** The choice goes over to the other side: each part of it to its twin (one that has none stays). */
-  function crossOver(object: THREE.Mesh) {
-    const of = twinParts(object);
-    if (of) pick(object, chosen().map(item => of[item] >= 0 ? of[item] : item), true, chosenWeights());
+  /** `item` and its twin, which goes out of a choice with it: by that it would still be lit, or, of two pinned points, the one
+   * left would go over to it (pick). */
+  function bothOf(object: THREE.Mesh, item: number): number[] {
+    const twin = twinParts(object)?.[item] ?? -1;
+    return twin >= 0 && twin !== item ? [item, twin] : [item];
+  }
+  /** `item` taken out of a choice, `list` and its `weights`; and its twin with it. */
+  function without(object: THREE.Mesh, item: number, list: number[], weights: number[]) {
+    for (const each of bothOf(object, item)) { const at = list.indexOf(each); if (at >= 0) { list.splice(at, 1); weights.splice(at, 1); } }
+  }
+  /** The hand takes hold of `item`, one that is chosen or lit as the twin of one: with Symmetry it is the part chosen last
+   * from here, so that the choice comes together on its side (pick), and the gizmo is the hand's on that side too. (Where the two
+   * lie in one place, brought together in the middle, a press tells nothing of the side: it is the one that is chosen.) */
+  function grasp(object: THREE.Mesh, item: number) {
+    const of = twinParts(object); if (!of || of[item] === item) return;
+    const list = chosen(), at = list.includes(item) ? list.indexOf(item) : list.indexOf(of[item]); if (at < 0) return;
+    const record = object.userData.cage as CageRecord, { verts } = record, { twins } = mirrorNow(object)!;
+    const one = of[item] >= 0 && cagePartPoints(record, part, item).every(id => verts[id].every((value, k) => Math.abs(value - verts[twins[id]][k]) < 1e-6)) ? list[at] : item;
+    if (list[at] === one && at === list.length - 1) return;
+    const weights = chosenWeights(), others = list.flatMap((_, i) => i === at ? [] : [i]);
+    pick(object, [...others.map(i => list[i]), one], true, [...others, at].map(i => weights[i]));
   }
   /** What Symmetry makes of a move of the choice: the mirror; the points chosen that move `alone`, those of parts that
    * have no twin; and the `level` ones, those of parts that lie across the plane, which stay there also while something
    * chosen beside them leads. Nothing where none has a twin. (What is lit on the other side is what moves there: a face of
-   * which three corners have a twin and one has none would leave the other side's torn.) */
+   * which three corners have a twin and one has none would leave the other side's torn. And so would one that reaches over the
+   * middle and has no twin, if the hand took the corners along that it has in common with what is lit there: `met`, which go
+   * as the lit part does, but for a number typed.) */
   function leading(object: THREE.Mesh): Leading | null {
     const mirror = mirrorNow(object), of = twinParts(object), record = object.userData.cage as CageRecord;
     if (!mirror || !of) return null;
     const points = (which: (item: number) => boolean) => new Set(chosen().filter(which).flatMap(item => cagePartPoints(record, part, item)));
-    const across = points(item => of[item] === item), sided = points(item => of[item] >= 0 && of[item] !== item), rest = points(item => of[item] < 0);
-    return across.size + sided.size ? { mirror, alone: new Set([...rest].filter(id => !across.has(id) && !sided.has(id))), level: new Set([...across].filter(id => !sided.has(id))) } : null;
+    const across = points(item => of[item] === item), sided = points(item => of[item] >= 0 && of[item] !== item), rest = [...points(item => of[item] < 0)].filter(id => !across.has(id) && !sided.has(id));
+    const met = new Set(rest.filter(id => sided.has(mirror.twins[id])));
+    return across.size + sided.size ? { mirror, alone: new Set(rest.filter(id => !met.has(id))), level: new Set([...across].filter(id => !sided.has(id))), met } : null;
   }
   /** What the mirror does to a place in the world. */
   function reflection(object: THREE.Mesh, { axis, at }: CageMirror): THREE.Matrix4 {
@@ -618,9 +642,10 @@ export function createCageHandles(options: CageHandlesOptions) {
     const join = kept && kept.owner === object && kept.base === base && kept.chosen === chosenKey() && kept.reach === soft.reach && kept.curve === soft.curve && !!kept.data.soft?.along === !!soft.along
       && kept.field.userData.field === kept.data && kept.field.matrixWorld.equals(kept.matrix) && cageFieldsOf(object).at(-1) === kept.field ? kept : null;
     // (Nothing of the scene changes here: the page's Undo step looks at it after this.)
-    // (With Symmetry: the hand is on the side of the handle it has, or of what was chosen last.)
-    const mirror = mirrorNow(object), grasped = !drag ? -1 : drag.button ? buttons.indexOf(drag.button) : drag.pull.face;
-    const side = mirror ? cageSide(base, part, [...chosen(), ...(grasped >= 0 ? [grasped] : [])], mirror) : 0;
+    // (With Symmetry: the hand is on the side of what was chosen last, or taken hold of since: grasp.)
+    const mirror = mirrorNow(object), side = mirror ? cageSide(base, part, chosen(), mirror) : 0;
+    // (One let go before its cells came, of a Cage that is no longer there as it was, as after an Undo: it cannot be made.)
+    if (late && (late.opening.object !== object || late.opening.record !== base)) { late = null; tools!.say('Extrude · The Cage changed meanwhile, so nothing was done · Try again', AT_WORK); }
     const pull: Pull | null = pulls && tools && part === 'face' && items.length ? { ...pulls, items: [...items], weights: [...itemWeights], side, put: null, amount: 0, opening: working || late || pulls.way === 'scale' ? null : openAhead(true),
       ...(working || late ? { refused: working ? 'Another tool is still at work' : 'The last pull is still being made' } : {}) } : null;
     gesture = { owner: object, record, base, fields: cageFieldsActing(object).fields, core, ends, centre, made: {}, joined: {}, join, left: null, cancelled: false, pull, mirror, side, over: beyond(object, mirror, side), handles: points.map(point => {
@@ -657,11 +682,13 @@ export function createCageHandles(options: CageHandlesOptions) {
     const leads = left ? null : leading(owner), made = leads ? cageMirrored(gesture.base, moved, leads.mirror, sharesOf(gesture, leads), gesture.side, leads.level) : moved;
     if (made !== owner.userData.cage) owner.userData.cage = made;
   }
-  /** The points that Symmetry has go as the hand's mirror image though no twin leads them (`handed`): with a part chosen on
-   * the other side that has no twin (cageStrays), its own points, and those that a soft selection carries along there. */
+  /** The points that Symmetry has go as the hand's mirror image though no twin leads them (`handed`): on the other side from
+   * the hand, those of a chosen part that has no twin (cageStrays), and those that a soft selection carries along. None where
+   * nothing chosen has a twin: all of it then goes with the hand. */
   function beyond(object: THREE.Mesh, mirror: CageMirror | null, side: 1 | -1 | 0): ReadonlySet<number> {
-    const record = object.userData.cage as CageRecord, strays = mirror ? cageStrays(record, part, chosen(), mirror, side) : [];
-    if (!mirror || !strays.length) return new Set();
+    const record = object.userData.cage as CageRecord, of = mirror && side ? twinParts(object, mirror) : null;
+    if (!mirror || !of || !chosen().some(item => of[item] >= 0 && of[item] !== item)) return new Set();
+    const strays = cageStrays(record, part, chosen(), mirror, side);
     const over = CAGE_AXES.indexOf(mirror.axis), rest = new Set(chosen().filter(item => !strays.includes(item)).flatMap(item => cagePartPoints(record, part, item)));
     const there = points.filter(isSoft).map(point => point.userData.cagePoint as number).filter(id => side * (record.verts[id][over] - mirror.at) < 0);
     return new Set([...strays.flatMap(item => cagePartPoints(record, part, item)).filter(id => !rest.has(id)), ...there]);
@@ -670,10 +697,11 @@ export function createCageHandles(options: CageHandlesOptions) {
    * place across from each, by the point's own share of it, taken back over. (A number typed is no one change: each target
    * goes to it, on whichever side.) */
   function handed({ owner: object, mirror, over, handles }: Gesture, now: Stand[]): Stand[] {
-    const lead = handles.findIndex(({ soft: carried, weight }) => !carried && weight === 1);
+    // (Read from the chosen point that Paint gave the most: none may move whole.)
+    const lead = handles.reduce((best, { soft: carried, weight }, i) => !carried && weight > (handles[best]?.weight ?? 0) ? i : best, -1);
     if (!mirror || !over.size || lead < 0) return now;
-    const { handle: from } = handles[lead], { at: to, linear } = now[lead], due = (place: THREE.Vector3) => place.clone().sub(from).applyMatrix3(linear).add(to);
-    if (handles.some(({ handle, soft: carried, weight }, i) => !carried && weight === 1 && now[i].at.distanceTo(due(handle)) > 1e-6 * (1 + to.length()))) return now;
+    const { handle: from, weight: most } = handles[lead], { at, linear } = now[lead], to = at.clone().sub(from).divideScalar(most).add(from), due = (place: THREE.Vector3) => place.clone().sub(from).applyMatrix3(linear).add(to);
+    if (handles.some(({ handle, soft: carried, weight }, i) => !carried && now[i].at.distanceTo(handle.clone().lerp(due(handle), weight)) > 1e-6 * (1 + to.length()))) return now;
     const across = reflection(object, mirror), flip = new THREE.Matrix3().setFromMatrix4(across);
     return now.map((stand, i) => {
       const { id, handle, soft: carried, weight } = handles[i];
@@ -687,19 +715,25 @@ export function createCageHandles(options: CageHandlesOptions) {
    * moves what is chosen and nothing else: a point only carried along that stands where it did has no part in it. And of a
    * point and its twin both chosen the hand has the one on its own side, whatever weights Paint gave the two; or, where a
    * number typed has brought both to one place along the axis, the one on that side: neither is to go through the other.) */
-  function sharesOf({ owner: object, handles, base, side }: Gesture, { mirror: { axis, at, twins }, alone }: Leading) {
-    const over = CAGE_AXES.indexOf(axis), had = new Set(handles.filter(handle => !handle.soft).map(({ id }) => id));
-    const back = object.matrixWorld.clone().invert(), put = new Map(handles.map(({ id }, i) => [id, points[i].position.clone().applyMatrix4(back).getComponent(over) / CAGE_MM_PER_UNIT - at]));
-    const typed = (id: number) => Math.abs(put.get(id)! - put.get(twins[id])!) < 1e-6 ? Math.sign(put.get(id)!) : 0;
-    const follows = (id: number) => had.has(id) && had.has(twins[id]) && (typed(id) || side) * (base.verts[id][over] - base.verts[twins[id]][over]) < 0;
+  function sharesOf({ owner: object, handles, base, side }: Gesture, { mirror, alone, met }: Leading) {
+    const { axis, at, twins } = mirror, over = CAGE_AXES.indexOf(axis), ahead = cageAhead(base, mirror), had = new Set(handles.filter(handle => !handle.soft).map(({ id }) => id));
+    const back = object.matrixWorld.clone().invert(), along = (place: THREE.Vector3) => place.clone().applyMatrix4(back).getComponent(over) / CAGE_MM_PER_UNIT - at, put = new Map(handles.map(({ id }, i) => [id, along(points[i].position)]));
+    // (A number typed turns and scales nothing: a quarter turn of the two brings them to one place along the axis as well. And
+    // the hand takes all that is chosen as far, from wherever each was: two that lay in one place are then in one place still.)
+    const as = new Map(handles.map(({ id }, i) => [id, plain(points[i])]));
+    const went = handles.flatMap(({ id, handle, weight, soft: carried }) => carried || !weight ? [] : [{ from: along(handle), by: (put.get(id)! - along(handle)) / weight }]);
+    const dragged = went.some(({ from }) => Math.abs(from - went[0].from) > 1e-6) && went.every(({ by }) => Math.abs(by - went[0].by) < 1e-6);
+    const typed = (id: number) => !dragged && as.get(id) && as.get(twins[id]) && Math.abs(put.get(id)! - put.get(twins[id])!) < 1e-6 ? Math.sign(put.get(id)!) : 0;
+    const follows = (id: number) => had.has(id) && had.has(twins[id]) && (typed(id) || side) * ahead(id) < 0;
     const of = new Map(handles.map(({ id, handle, weight, soft: carried }, i) => {
-      if (alone.has(id)) return [id, -1];
+      if (alone.has(id) || met.has(id) && typed(id)) return [id, -1];
       if (follows(id)) return [id, 0];
-      const { position, quaternion: { x, y, z }, scale } = points[i];
-      return [id, carried && position.equals(handle) && !x && !y && !z && scale.x === 1 && scale.y === 1 && scale.z === 1 ? 0 : weight];
+      return [id, carried && points[i].position.equals(handle) && as.get(id) ? 0 : weight];
     }));
     return (id: number) => of.get(id) ?? 0;
   }
+  /** Whether a target is neither turned nor scaled. */
+  const plain = ({ quaternion: { x, y, z }, scale }: THREE.Mesh) => !x && !y && !z && scale.x === 1 && scale.y === 1 && scale.z === 1;
   /** Where a target stands, and how the gizmo has turned and scaled it. */
   type Stand = { at: THREE.Vector3; linear: THREE.Matrix3 };
   const standing = (point: THREE.Mesh): Stand => { if (point.matrixAutoUpdate) point.updateMatrix(); return { at: point.position.clone(), linear: new THREE.Matrix3().setFromMatrix4(point.matrix) }; };
@@ -730,21 +764,25 @@ export function createCageHandles(options: CageHandlesOptions) {
     const { pull, handles, hand, stood } = late, object = mine.object;
     late = null;
     if (mine.refused !== undefined) { tools!.say(`Extrude · ${mine.refused}`); return; }
-    if (getSelected() !== object) { tools!.say(`Extrude · ${LET_GO}`, 'Extrude · Working'); return; }
+    if (getSelected() !== object) { tools!.say(`Extrude · ${LET_GO}`, AT_WORK); return; }
     object.updateWorldMatrix(true, false);
     if (object.userData.cage !== mine.record || !stood.equals(object.matrixWorld) || owner !== object || part !== 'face' || !canEdit() || tools!.editing?.()) { tools!.say('Extrude · The Cage changed or the page was busy meanwhile, so nothing was done · Try again'); return; }
-    // (Other faces chosen since stay chosen: by their points, as the new cells number the faces anew.)
-    const since = items.join() === pull.items.join() ? null : items.map(item => cagePartPoints(mine.record, 'face', item));
+    // (What is chosen by now stays chosen: of a face that was pulled its new end, whichever was chosen last and on whichever
+    // side; any other by its points, as the new cells number the faces anew.)
+    const { asked, edited } = mine, others = !items.length || items.some(item => !asked.includes(item)), weights = [...itemWeights];
+    const since = items.map(item => asked.includes(item) ? edited!.chosen[asked.indexOf(item)] : cagePartPoints(mine.record, 'face', item));
     tools!.step(() => {
       pose(object, pull, handles, hand);
-      if (since) pick(object, cageChosenAfter(object.userData.cage as CageRecord, { part: 'face', chosen: since }), true); else pullChosen(object);
+      const now = cageChosenAfter(object.userData.cage as CageRecord, { part: 'face', chosen: since });
+      if (others) pick(object, now, true, weights); else { items = now; itemWeights = weights; pullChosen(object); }
     });
+    if (others) tools!.say(`Extrude · ${asked.length} new cell${asked.length === 1 ? '' : 's'} pulled out · Ctrl+Z undoes`);
     redraw();
   }
   /** A pull let go before its cells came is made now that the hand is free again, if they have come meanwhile. (Once the
-   * gesture that ends here has its own Undo step.) */
+   * gesture that ends here has its own Undo step, and the gizmo has heard that it was let go: it holds the page until then.) */
   function lateNow() {
-    if (late) { const { opening: waits } = late; void Promise.resolve().then(() => opensNow(waits)); }
+    if (late) { const { opening: waits } = late; setTimeout(() => opensNow(waits)); }
   }
   /** The opened cage in the Cage's place, as the hand has it; where the handles are then. */
   function pose(object: THREE.Mesh, pull: Pull, handles: Gesture['handles'], hand: Hand) {
@@ -753,7 +791,7 @@ export function createCageHandles(options: CageHandlesOptions) {
       const back = softFieldsKept(object);
       object.userData.cage = cells;
       softFieldsHold(object, record);
-      pull.put = { base: cells, form: cageForm(object), fields: cageFieldsActing(object).fields, mirror: mirror && { ...mirror, twins: cageTwins(cells, mirror.axis, mirror.at) }, back };
+      pull.put = { base: cells, form: cageForm(object), fields: cageFieldsActing(object).fields, mirror: mirror && { ...mirror, twins: cageOpenedTwins(record, mirror.twins, asked, edited!) }, back };
       // (The end faces of those chosen: with Symmetry their twins' are there too.)
       const ends = cageChosenAfter(cells, edited!);
       items = pull.items.map(item => ends[asked.indexOf(item)]); itemWeights = [...pull.weights];
@@ -798,9 +836,10 @@ export function createCageHandles(options: CageHandlesOptions) {
     const now = points.map(standing), whole = at.handles.findIndex(handle => !handle.soft);
     // (The angle is followed at every pose, those that wait for the cells too: turn-share.ts.)
     const hand: Hand = pull.way === 'face' ? { out: pull.out?.() ?? 0 } : { now: handed(at, now), grown: pull.way === 'rotate' ? pullGrown(now[whole].linear, turnMemory(pull)) : 0 };
-    // (Back where it pressed; or gone far and nothing moved by it, as across the gizmo's arrow: half a pixel at the least.)
+    // (Back where it pressed; or gone far and hardly anything moved by it, as across the gizmo's arrow or along the face: a cell a
+    // hair deep would be kept, and change the whole form. A turn grows its cell from the first degree on, by itself.)
     const moved = 'out' in hand ? Math.abs(hand.out) : Math.max(...at.handles.map(({ handle }, i) => now[i].at.distanceTo(handle)));
-    const back = pull.far() <= PULL_LEAST || !(moved > .5 * pixelAt(getCamera(), at.handles[whole].handle, canvas.getBoundingClientRect().height));
+    const back = pull.far() <= PULL_LEAST || !(moved > (pull.way === 'rotate' ? .5 : PULL_LEAST) * pixelAt(getCamera(), at.handles[whole].handle, canvas.getBoundingClientRect().height));
     pull.hand = back ? undefined : hand;
     if (back) {
       unpose(object, pull); if (pull.way === 'face') resting(at);
@@ -835,7 +874,10 @@ export function createCageHandles(options: CageHandlesOptions) {
   function pullOver(ended: Gesture, pull: Pull) {
     const object = ended.owner;
     // (Undone from the menu, or the Cage let go of, while the hand was at it: nothing is made, and nothing chosen.)
-    if (getSelected() !== object) { if (!ended.cancelled) tools?.say(`${pullName(pull)} · ${LET_GO}`); }
+    if (getSelected() !== object) {
+      if (pull.put) { pull.put.back(); object.userData.cage = pull.opening!.record; }
+      if (!ended.cancelled) tools?.say(`${pullName(pull)} · ${LET_GO}`);
+    }
     else if (!ended.cancelled && pull.put) pullChosen(object);
     else {
       if (owner === object) { resting(ended); remark(object); }
@@ -941,24 +983,26 @@ export function createCageHandles(options: CageHandlesOptions) {
     const drawn = shown(lines, line => [[number(line, 'x1'), number(line, 'y1')], [number(line, 'x2'), number(line, 'y2')]]);
     return lineNear(drawn.some(Boolean) ? drawn : shown(curves, line => line.getAttribute('points')!.split(' ').map(place => place.split(',').map(Number) as [number, number])), x - bounds.left, y - bounds.top);
   }
-  /** The way out of a face, in the world: the first step of its new cell, where the helper has told it, or else as its
-   * surface faces at its middle (away from the middle of the Cage, where it has none). */
+  /** The way out of a face, in the world: the first step of its new cell, where the helper has told it. Until then as the lab will
+   * take it, so that a pull goes the same way whether it has or not: square to the face's own four points, on the side that its
+   * surface faces (which by itself may face 40 degrees another way, as beside an Inset), or where it has none away from the
+   * middle of its own cell (that of the whole Cage is no guide in a limb). */
   function wayOut(object: THREE.Mesh, face: number): THREE.Vector3 {
-    const record = cageForm(object), ids = cagePartPoints(record, 'face', face), out = new THREE.Vector3();
-    if (opening?.object === object && opening.record === object.userData.cage && opening.opened) out.copy(stepAt(stepsOf(object, opening.opened), ids));
-    const normals = laidParts(object)?.faceNormals;
-    if (!(out.lengthSq() > 0) && normals) out.fromArray(normals, 3 * face).applyMatrix3(new THREE.Matrix3().getNormalMatrix(object.matrixWorld));
+    const record = object.userData.cage as CageRecord, ids = cagePartPoints(record, 'face', face), out = new THREE.Vector3();
+    if (opening?.object === object && opening.record === record && opening.opened) out.copy(stepAt(stepsOf(object, opening.opened), ids));
     if (!(out.lengthSq() > 0)) {
-      const middle = (list: number[]) => list.reduce((sum, id) => sum.add(cagePointWorld(object, record, id)), new THREE.Vector3()).divideScalar(list.length);
-      out.copy(middle(ids)).sub(middle(record.verts.map((_, id) => id)));
+      const place = (id: number) => new THREE.Vector3(...record.verts[id]), middle = (list: number[]) => list.reduce((sum, id) => sum.add(place(id)), new THREE.Vector3()).divideScalar(list.length);
+      const normals = laidParts(object)?.faceNormals, faces = normals ? new THREE.Vector3().fromArray(normals, 3 * face) : middle(ids).sub(middle(record.cells.find(cell => ids.every(id => cell.includes(id)))!));
+      out.crossVectors(place(ids[2]).sub(place(ids[0])), place(ids[3]).sub(place(ids[1])));
+      if (!(out.lengthSq() > 0)) out.copy(faces); else if (out.dot(faces) < 0) out.negate();
+      out.applyMatrix3(new THREE.Matrix3().setFromMatrix4(object.matrixWorld));
     }
     return out.lengthSq() > 0 ? out.normalize() : new THREE.Vector3(0, 1, 0);
   }
   /** The press on a face, pressed at `at` in the world, has become a drag: the face, and those chosen with it, are pulled. */
   function pullFace(from: Drag & { button?: undefined }) {
     const { pull, x, y, object } = from, view = canvas.getBoundingClientRect();
-    // (By one lit as the twin of a chosen one: the choice is on that side from here.)
-    if (twinIn(object, pull.face) >= 0) crossOver(object);
+    grasp(object, pull.face);
     // With Scale the tool in hand the face is inset, its border as wide as the hand has gone, whichever way.
     if (tools?.scales?.()) {
       const wide = faceWidth(object, pull.face), pixel = pixelAt(getCamera(), pull.at, view.height);
@@ -1017,11 +1061,7 @@ export function createCageHandles(options: CageHandlesOptions) {
       let click: (() => void) | undefined, first: (() => void) | undefined;
       if (event.shiftKey) {
         const toggle = () => {
-          for (const i of stack) {
-            const previous = indices.indexOf(mine(i));
-            if (all && previous >= 0) { indices.splice(previous, 1); weights.splice(previous, 1); }
-            else if (!all && previous < 0) { indices.push(i); weights.push(1); }
-          }
+          for (const i of stack) if (all) without(object, i, indices, weights); else if (mine(i) < 0) { indices.push(i); weights.push(1); }
           pick(object, indices, true, weights);
         };
         // A click adds it, or lets it go; a drag is as without Shift: one that was chosen goes with the others, and another by
@@ -1040,9 +1080,9 @@ export function createCageHandles(options: CageHandlesOptions) {
           return;
         }
       }
-      // Grabbing an already selected point moves the whole point selection; one lit as a twin, on its own side from here.
+      // Grabbing an already selected point moves the whole point selection, with Symmetry on the side of the one grabbed.
       else if (!all) pick(object, stack);
-      else if (!stack.some(i => indices.includes(i))) crossOver(object);
+      else grasp(object, index);
       setNavigation(false);
       const anchor = part === 'point' ? targetPlace(object, index) : handlePlaces(object)[index]?.at ?? targetPlace(object, cagePartPoints(object.userData.cage as CageRecord, part, index)[0]);
       const normal = getCamera().getWorldDirection(new THREE.Vector3());
@@ -1081,8 +1121,8 @@ export function createCageHandles(options: CageHandlesOptions) {
       if (far <= PULL_LEAST) return;
       drag.first?.();
       if (!drag.button) pullFace(drag);
-      // (Pressed with Shift, one lit as a twin crosses over only now: a click would have let go of it.)
-      else if (drag.first || drag.click) { if (twinIn(object, drag.index) >= 0) crossOver(object); drag.positions = points.map(point => point.position.clone()); }
+      // (Pressed with Shift, it is taken hold of only now: a click would have let go of it.)
+      else if (drag.first || drag.click) { grasp(object, drag.index); drag.positions = points.map(point => point.position.clone()); }
       // (The page's beginTransform: the Undo step, and this editor's own begin.)
       onStart(); drag.started = true;
       begin();
@@ -1204,8 +1244,8 @@ export function createCageHandles(options: CageHandlesOptions) {
       // Escape during a slide puts the loop back where it was, wherever the focus is (on the slider, as a rule).
       event.preventDefault(); event.stopImmediatePropagation();
       slideTo(0, true);
-    } else if (late && event.key === 'Escape' && !boxHoldsPage() && !(event.target as HTMLElement).closest('input, select, textarea, dialog, [contenteditable="true"]')) {
-      // Escape after a pull that was let go before its cells came: it is not made.
+    } else if (late && !gesture && canEdit() && event.key === 'Escape' && !boxHoldsPage() && !(event.target as HTMLElement).closest('input, select, textarea, dialog, [contenteditable="true"]')) {
+      // Escape after a pull that was let go before its cells came: it is not made. (While a Box is drawn, or the gizmo is held, Escape is theirs.)
       event.preventDefault(); event.stopImmediatePropagation();
       late = null; tools?.say('Extrude cancelled · nothing changed');
     } else if (event.key === 'Escape' && points.length && canEdit() &&
@@ -1297,7 +1337,7 @@ export function createCageHandles(options: CageHandlesOptions) {
       working = false;
       // Another shape is selected by now, or this one was made anew (Undo, a project opened): nothing is done, and
       // nothing said over what the footer says of that.
-      if (getSelected() !== object) tools!.say(`${name} · ${LET_GO}`, `${name} · Working`);
+      if (getSelected() !== object) tools!.say(`${name} · ${LET_GO}`, AT_WORK);
       else if (object.userData.cage !== record) tools.say(`${name} · The Cage changed meanwhile, so nothing was done · Try again`);
       else if (gesture || drag || !canEdit() || tools.editing?.()) tools.say(`${name} · The page was busy when the new cage came, so nothing was done · Try again`);
       else {
@@ -1375,7 +1415,7 @@ export function createCageHandles(options: CageHandlesOptions) {
         // (Another shape selected, the Cage changed or the page busy since: nothing is done.)
         if (!slideHolds() || gesture || drag || !canEdit() || tools.editing?.()) {
           const here = getSelected() === mine.object;
-          if (!here) tools!.say(`Slide · ${LET_GO}`, 'Slide · Working');
+          if (!here) tools!.say(`Slide · ${LET_GO}`, AT_WORK);
           slideOver(here ? 'Slide · The Cage changed or the page was busy meanwhile, so nothing was done · Try again' : undefined);
           return;
         }
@@ -1410,9 +1450,11 @@ export function createCageHandles(options: CageHandlesOptions) {
     if (!slide) return;
     const meets = slideMeets(slide), ends = cageSlideMerges(slide.percent), far = `${slidBy(slide)} of the way to ${meets ? 'the middle, where the loop meets its twin' : 'the next loop'}`;
     tools?.say(slideStops(slide) ? `Slide · ${far}${ends ? ' · This is as far as it goes: a loop that stops part way round the cage is not merged' : ''}`
-      : ends ? `Slide · Let go here to merge the loop ${meets ? 'and its twin into one, half way between them' : 'into the one it has reached'}`
+      : ends ? `Slide · Let go here to merge the loop ${meets ? 'and its twin into one, half way between them' : slide.sides === 'both' ? 'and its twin into those they have reached' : `into the one it has reached${onThisSide(slide)}`}`
       : `Slide · ${far} · Drag to ${meets ? 'the end to make them one' : slide.stops ? 'that end to merge the two' : 'either end to merge the two'}`);
   }
+  /** Said where Symmetry is on and the loop goes, or is merged, on one side alone. */
+  const onThisSide = ({ sides }: Slide) => sides === 'alone' ? ', on this side alone' : '';
   /** Whether the loop cannot be merged at the end the slider is on the side of. */
   const slideStops = ({ stops, percent }: Slide) => !!stops?.includes(percent > 0 ? 1 : -1);
   /** How far along the loop is drawn (cageSlid), as it is said. */
@@ -1443,7 +1485,7 @@ export function createCageHandles(options: CageHandlesOptions) {
       pick(mine.object, cageChosenAfter(edited.model, edited), true);
       onChange();
       const fewer = mine.record.verts.length - edited.model.verts.length;
-      slideOver(`Slide · ${meets ? 'The loop and its twin were merged into one, half way between them' : mine.sides === 'both' ? 'The loop and its twin were merged into those they reached' : 'The loop was merged into the one it reached'}: ${fewer} point${fewer === 1 ? '' : 's'} fewer, the form as it was · Ctrl+Z undoes`);
+      slideOver(`Slide · ${meets ? 'The loop and its twin were merged into one, half way between them' : mine.sides === 'both' ? 'The loop and its twin were merged into those they reached' : `The loop was merged into the one it reached${onThisSide(mine)}`}: ${fewer} point${fewer === 1 ? '' : 's'} fewer, the form as it was · Ctrl+Z undoes`);
     }, error => {
       working = false;
       if (slide !== mine) return;
@@ -1492,6 +1534,8 @@ export function createCageHandles(options: CageHandlesOptions) {
     setPart(next: CagePart) { setPart(next); },
     /** What is chosen of the part picked, by number, with its weight, as Box, Lasso and Paint take it. */
     get chosen() { const weights = chosenWeights(); return owner === getSelected() ? chosen().map((index, i) => ({ id: String(index), weight: weights[i] })) : []; },
+    /** What a Box, a Lasso or Paint takes out of the choice (`hits`): with Symmetry the twins too, by which it would still be lit. */
+    takenOut(hits: WeightedSelection[]): WeightedSelection[] { const object = getSelected(); return object && owner === object ? hits.flatMap(hit => bothOf(object, Number(hit.id)).map(item => ({ ...hit, id: String(item) }))) : hits; },
     /** Chooses of the part picked: points, edges or faces by their numbers (Box, Lasso, Paint). */
     select(list: number[], weights?: number[]) { const object = getSelected(); if (object) pick(object, list, true, weights); },
     /** A click on the view, on `clay` of `model`: the face clicked anywhere on it is chosen, or the edge clicked on its
@@ -1509,9 +1553,9 @@ export function createCageHandles(options: CageHandlesOptions) {
       if (!clay && item! < 0) return false;
       const mine = owner === object ? [...items] : [], weights = owner === object ? [...itemWeights] : [];
       if (item === undefined || item < 0) return item === undefined || shiftKey;
-      const had = shiftKey ? mine.indexOf(mine.includes(item) ? item : twinIn(object, item, mine)) : -1;
-      if (had >= 0) { mine.splice(had, 1); weights.splice(had, 1); }
-      pick(object, !shiftKey ? [item] : had >= 0 ? mine : [...mine, item], true, !shiftKey ? undefined : had >= 0 ? weights : [...weights, 1]);
+      const had = shiftKey && (mine.includes(item) || twinIn(object, item, mine) >= 0);
+      if (had) without(object, item, mine, weights);
+      pick(object, !shiftKey ? [item] : had ? mine : [...mine, item], true, !shiftKey ? undefined : had ? weights : [...weights, 1]);
       redraw();
       return true;
     },

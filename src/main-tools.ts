@@ -222,7 +222,7 @@ export function createMainTools(deps: ToolsDeps) {
     canEdit: () => !isSceneBusy() && !tools.interacting && !placementActive() && !getSelectionModes()?.interacting && !getPivotEditor()?.editing, isVisible: () => !workplane.placing && !getPivotEditor()?.editing,
     onSelectionChange: syncComponentTools, onMoved: () => tools.sync(), isKeyFree: event => commandFor(event) === undefined,
     // The Cage's tools (cage-tools.ts): each a step of its own, said in the footer, their buttons in the Inspector.
-    tools: { edit: cageEdited, slide: cageSlide, say: (words, instead) => { const status = document.querySelector('#status')!; if (instead === undefined || status.textContent === instead) status.textContent = words; },
+    tools: { edit: cageEdited, slide: cageSlide, say: (words, instead) => { const status = document.querySelector('#status')!; if (!instead || instead.test(status.textContent ?? '')) status.textContent = words; },
       clayAt, canPress: () => (getSelectionModes()?.mode ?? 'click') === 'click', scales: () => tools.tool === 'scale',
       // (Never inside another edit: a step begun while one is open would join it, and its commit would close it early.)
       editing: () => !!getHistory()?.editing,
@@ -810,9 +810,8 @@ export function createMainTools(deps: ToolsDeps) {
         const next = mergeWeightedSelection(current, hits, operation);
         getLatticeHandles()!.selectPoints(next.map(point => Number(point.id)), next.map(point => point.weight));
       } else if (object && isCage(object)) {
-        const current = getCageHandles()!.chosen;
-        const next = mergeWeightedSelection(current, hits, operation);
-        getCageHandles()!.select(next.map(point => Number(point.id)), next.map(point => point.weight));
+        const handles = getCageHandles()!, next = mergeWeightedSelection(handles.chosen, operation === 'subtract' ? handles.takenOut(hits) : hits, operation);
+        handles.select(next.map(point => Number(point.id)), next.map(point => point.weight));
       } else if (object && isCurve(object)) {
         const current = getCurveEditor()!.targets.map(point => ({ id: String(point.userData.curvePoint), weight: point.userData.selectionWeight ?? 1 }));
         const next = mergeWeightedSelection(current, hits, operation);
