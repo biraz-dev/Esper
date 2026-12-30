@@ -356,7 +356,7 @@ export function createOutliner(
     row.eye.setAttribute('aria-label', `${visible ? 'Hide' : 'Show'} ${object.name}`);
     row.eye.setAttribute('aria-pressed', String(visible));
     row.eye.title = `${visible ? 'Hide' : 'Show'} ${object.name} in viewport`;
-    row.button.title = `${object.name}${active ? ' · Active (parent target)' : ''} · Shift-click selects down to here · Ctrl-click adds or takes it out · Drop in middle to parent or lift; drop at top/bottom edge to reorder`;
+    row.button.title = `${object.name}${active ? ' · Active (parent target)' : ''} · Shift-click selects every row to here · Ctrl-click adds or takes it out · Drop in middle to parent or lift; drop at top/bottom edge to reorder`;
     row.children.setAttribute('aria-label', `${object.name} children`);
   }
 

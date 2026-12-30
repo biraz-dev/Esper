@@ -69,7 +69,7 @@ function page() {
       make(owner, made) { const field = new THREE.Mesh(); field.name = `${SOFT_FIELD_NAMES[made.kind]} ${list.length + 1}`; field.userData = { kind: 'field', parentId: owner.uuid, field: made.data }; put(field, made.matrix); list.push(field); return field; },
       set(field, data, matrix) { field.userData.field = data; put(field, matrix); },
       drop(field) { list.splice(list.indexOf(field), 1); },
-      kept: () => log.kept++, tooMany: () => list.length > 3 ? 3 : 0, last: field => log.last && list.at(-1) === field,
+      kept: () => log.kept++, tooMany: () => list.length > 3, last: field => log.last && list.at(-1) === field,
     } });
   const button = viewport.children.at(-1).children.find(child => child.tagName === 'BUTTON'), [, disc, ring] = viewport.children.at(-1).children[0].children;
   const press = (at = [29, 0, 0], object = shape, way = new THREE.Quaternion()) => spot.pick(() => ({ object, point: new THREE.Vector3(...at), way }));
@@ -198,7 +198,7 @@ test('a press on the clay dragged on pulls it in one go; a click still only choo
 
 test('the fourth Field, past what the display draws bent, is told of with the way on; the third is not', () => {
   const { spot, press, nudge, log, list } = page(); spot.set({ on: true });
-  for (const n of [1, 2, 3, 4]) { press([n, 0, 0]); nudge(by(0, 1, 0)); assert.equal(list.length, n); assert.equal(/drawn as a mesh.*Bake SDF/.test(log.said.at(-1)), n === 4, `${n}`); }
+  for (const n of [1, 2, 3, 4]) { press([n, 0, 0]); nudge(by(0, 1, 0)); assert.equal(list.length, n); assert.equal(/shows as a mesh.*Bake SDF/.test(log.said.at(-1)), n === 4, `${n}`); }
 });
 
 test('Straight out: the clay goes along its normal only, by the hand along it; seen end on, by the hand up the screen; under a mirror, as shown', () => {

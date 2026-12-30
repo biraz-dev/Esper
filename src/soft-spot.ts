@@ -22,7 +22,7 @@ import { SOFT_CURVE_INDEX, softStretches, softTint, type SoftTint } from './soft
 // turns the view, and a second finger before the clay has moved makes it the view's pinch. The clay goes with the
 // hand, or straight out along the surface's normal (Pull).
 //
-// Or whole shapes (Object, soft-objects.ts): the row's other way, and the only one with several shapes chosen. The
+// Or whole shapes (Object, soft-objects.ts): the row's other way, and the only one where nothing chosen has clay to press. The
 // switch, the reach (one for each way), the marks and the gradient are here; what is moved, and the Field, are there.
 
 /** The clay under a press, and the way its surface faces there (its own Y). */
@@ -74,15 +74,15 @@ export type SoftSpotOptions = {
     kept: () => void;
     /** Whether `field` is still the last Field under `owner`. */
     last: (field: THREE.Mesh, owner: THREE.Mesh) => boolean;
-    /** Where more bend `owner` now than the display can draw bent (sdf-warp.ts), how many it can; 0 where it can. */
-    tooMany?: (owner: THREE.Mesh) => number;
+    /** Whether the display draws `owner`'s form as a mesh, for all that bends it. */
+    tooMany?: (owner: THREE.Mesh) => boolean;
   };
 };
 /** The two ways: a spot on one shape's surface, whose clay bends (Volume); or whole shapes, each going its share (Object). */
 export type SoftWay = 'volume' | 'object';
 type SoftSpotPatch = { on?: boolean; reach?: number; way?: SoftWay; curve?: SoftCurve; field?: boolean; strength?: number; pull?: SoftPull };
 export type SoftSpotState = { on: boolean; reach: number; chosen: boolean; way: SoftWay;
-  /** Whether a spot can be pressed at all: not with several shapes chosen, nor on a cutter; and whether there are several. */
+  /** Whether a spot can be pressed at all (not on a cutter alone, nor on a Cage); and whether several shapes are chosen. */
   spots: boolean; several: boolean; curve: SoftCurve; field: boolean; carried: number; pull: SoftPull };
 /** A spot as Undo keeps it. */
 export type SoftSpotKept = { id: string; at: number[]; way: number[] };
@@ -279,9 +279,10 @@ export function createSoftSpot(options: SoftSpotOptions) {
     of.updateWorldMatrix(true, false);
     kept = { field: of, target: held.target, reach, data: now.data, plain: of.userData.field as FieldData, matrix: of.matrixWorld.clone(), kind: now.kind };
     fields.kept();
-    const most = field && fields.tooMany?.(held.owner) || 0;
-    say(most ? `${of.name || SOFT_FIELD_NAMES[now.kind]} · With more than ${['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'][most] ?? most} Fields the form is drawn as a mesh, coarser and without the gradient · Bake SDF makes it one shape again, to go on from`
-      : field ? `${of.name || SOFT_FIELD_NAMES[now.kind]} · A Field under ${held.owner.name || 'the object'} holds this · Select it in the Scene list to change, hide or delete it`
+    const name = of.name || SOFT_FIELD_NAMES[now.kind];
+    say(field && fields.tooMany?.(held.owner) ? `${name} · ${together ? `${together} · ` : ''}More Fields bend this form than the graphics card draws: it shows as a mesh, coarser and without the gradient · Bake SDF makes it one shape again, to go on from`
+      : field && together ? `${name} · ${together}`
+      : field ? `${name} · A Field under ${held.owner.name || 'the object'} holds this · Select it in the Scene list to change, hide or delete it`
       : `${of.name || 'Field'} · This nudge joined it · Select it in the Scene list to change, hide or delete it`);
   }
 
@@ -291,9 +292,9 @@ export function createSoftSpot(options: SoftSpotOptions) {
   let drag: { id: number; along: (event: PointerEvent) => THREE.Vector3 | null; at: THREE.Vector3; x: number; y: number; started: boolean } | null = null;
   // A press on the clay that may yet be dragged on (`armed`), and the pointer whose press became a pull, until it is
   // let go: what is left of its way is nobody else's (the view's, after Escape).
-  // (`many`: several are chosen, and go into one group as the pull begins.)
+  // (Several chosen go into one group as the pull begins.)
   let armed: { event: PointerEvent; chosen: THREE.Mesh[]; hit: SoftPress } | null = null, pulled: number | null = null;
-  let gathered: { said: string; undo: () => void } | null = null;
+  let gathered: { said: string; undo: () => void } | null = null, together = '';
   function ray(event: PointerEvent) {
     const rect = canvas.getBoundingClientRect(), camera = getCamera();
     pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2);
@@ -321,16 +322,17 @@ export function createSoftSpot(options: SoftSpotOptions) {
   function finish(cancelled: boolean) {
     armed = null;
     if (!drag) return;
-    const { id, started } = drag, together = gathered; drag = null; gathered = null;
+    const { id, started } = drag, taken = gathered; drag = null; gathered = null;
     if (cancelled && started) cancel();
     if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
     setNavigation(true);
     // (A pull that comes to nothing leaves the shapes as they were chosen, in no new group.)
-    const idle = together && !gesture?.now;
+    const idle = taken && !gesture?.now;
     if (started) onChange();
-    if (idle) together.undo();
+    if (idle) taken.undo(); else together = taken?.said ?? '';
     if (started) onEnd();
-    if (together && !idle) say(`${kept?.field.name ?? 'A Field'} · ${together.said}`);
+    together = '';
+    if (idle) say('Soft selection · Nothing pulled · The shapes are as they were');
   }
   button.onpointerdown = event => {
     if (!spot || drag || softKey || event.button !== 0 || !event.isPrimary || !canEdit()) return;

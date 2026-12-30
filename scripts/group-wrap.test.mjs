@@ -139,7 +139,7 @@ test('a soft pull takes the shapes chosen together: a new group with what bends 
   assert.deepEqual([b, c, bend, other].map(object => holderOf(object, objects)), ['Group', 'Group', 'Group', 'the scene']);
   assert.deepEqual(page.selected().map(object => object.name), ['Group']); assert.match(taken.said, /^Group holds them.* · Also in it, so that nothing loses its bend: Field 1$/);
   assert.deepEqual(deformers(b, objects).map(object => object.name), ['Field 1']);
-  taken.undo(); page.done();
+  assert.equal(page.editing, true); taken.undo(); assert.equal(page.editing, false, 'its edit is ended with it');
   assert.equal(kept(objects), before); assert.deepEqual(page.selected(), [b, c]); assert.equal(page.undoable, false, 'nothing for Undo');
   // Kept: one step of Undo takes the group away.
   page.gather(); page.done(); assert.equal(objects.length, 5); assert.equal(page.undoable, true); page.undo(); assert.equal(kept(objects), before);
@@ -148,4 +148,24 @@ test('a soft pull takes the shapes chosen together: a new group with what bends 
   page.select([b, c]); taken = page.gather(); assert.equal(objects.length, 4); assert.deepEqual(page.selected(), [set]); taken.undo(); page.done(); assert.deepEqual([kept(objects), page.selected()], [before, [b, c]]);
   const third = shape('Third', { position: [2, 0, 0], parent: set }); objects.push(third); page.select([b, c]); page.gather();
   assert.deepEqual([b, c, third].map(object => holderOf(object, objects)), ['Group', 'Group', 'Set']);
+  // A group chosen with what it holds is that group; and Undo after a pull on it brings the choice back.
+  page = scenePage(objects); page.select([set, third]); taken = page.gather(); assert.deepEqual(page.selected(), [set]); assert.equal(page.editing, true); taken.undo();
+  assert.deepEqual([page.selected(), page.editing, page.undoable], [[set, third], false, false], 'its edit is ended with it, and no step left');
+});
+
+// Nobody pressed G here: what a new group would change beside the bends is refused, with the way on.
+test('a soft pull regroups nothing that would lose its mirror, its cutter, its Shell or what copies it: it says so, and begins no edit', () => {
+  const refused = (objects, chosen, words) => {
+    const page = scenePage(objects), before = JSON.stringify(objects.map(object => [object.uuid, object.userData.parentId ?? null]));
+    page.select(chosen); const answer = page.gather();
+    assert.match(answer.refused ?? `taken: ${answer.said}`, words); assert.equal(JSON.stringify(objects.map(object => [object.uuid, object.userData.parentId ?? null])), before);
+    assert.deepEqual([page.selected(), page.editing, page.undoable], [chosen, false, false]);
+  };
+  const set = holder('Set'), inside = ball(set), out = cube(); refused([set, inside, out], [inside, out], /stand in different groups: press G/);
+  const cutter = shape('Cutter', { sdf: { operation: 'subtract' } }), a = ball(), other = shape('Other', { position: [2, 0, 0] });
+  refused([a, cutter, other], [a, cutter], /^Cutter cuts all that stands beside it: press G/);
+  // With nothing else beside it to cut, it goes in.
+  const alone = scenePage([a, cutter]); alone.select([a, cutter]); assert.match(alone.gather().said, /^Group holds them/); alone.done();
+  const b = ball(), c = cube(), copy = shape('Copy', { kind: 'instance' }); copy.userData.kind = 'instance'; delete copy.userData.sdf; copy.userData.instanceSourceId = null;
+  refused([b, c, copy], [b, c], /^Copy copies one of them from beside it/);
 });

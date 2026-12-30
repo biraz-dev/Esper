@@ -20,11 +20,18 @@ On your word of 30 December: "What if you wanted to modify multiple objects at t
 1. **Shift-click in the list used to add one row**; that is Ctrl-click now, as in most programs. In the view, Shift-click still adds one shape.
 2. **Shapes that are already all of one group** are pulled as that group; no second one is made. Some of a group's shapes get a group of their own inside it.
 3. **What already bends the shapes goes into the group with them**, so nothing loses its bend; the footer names it.
-4. **With several shapes selected, Mode can now be chosen**: Volume pulls them as one clay, Object moves them whole. Before, it was always Object.
-5. **The ring's middle shows only while B is held**, since at 100% it covers the clay.
-6. **Twelve** as the limit: each Field costs about half a millisecond a frame here (below), so a form with many is slower to turn.
+4. **A pull regroups nothing that would change more than the bend.** Shapes from different groups, a cutter that also cuts something you did not select, pieces of a Scatter: the footer says why, and that **G** groups them if that is what you want.
+5. **With several shapes selected, Mode can now be chosen**: Volume pulls them as one clay, Object moves them whole. Before, it was always Object.
+6. **The ring's middle shows only while B is held**, since at 100% it covers the clay.
+7. **Twelve** as the limit: each Field costs about half a millisecond a frame here (below), so a form with many is slower to turn.
 
 **Measured** on the Radeon 8060S here, one ball pulled again and again at reach 14 mm, turning at 75% resolution: 1.5 ms of graphics work a frame with one Field, 3.1 with four, 5.2 with eight, 7.3 with twelve; 60 frames a second throughout. Nine pulls drawn live and as the finished mesh are the same but for the outline and the soft shade. Every program for a form with no pulled Field is byte for byte what it was. Nothing was measured on the Chromebook.
+
+**Limits**: a form still takes at most **two different sets** of Fields. Pull ball A alone, then ball B alone, then both with a third ball they blend with, and that is three sets: it is drawn as a mesh, and the footer says so. Pulling them together from the start keeps it at one.
+
+**The review before the pull request** found these, mended: a pull that found no hold left an edit open, so that a Cage's tools refused until the next change; a pull could take a shape out of its mirror, its Shell or its cutter without a word (pick 4); a group chosen with its own shapes got a second group round it; the footer's warning of a mesh was written over, or never came; Undo did not bring back what was selected; and Escape left the footer naming a group that was gone.
+
+**Written down for you**: the design note for the Baker, Hollower and Mesher objects, with eight questions, and the Exporter for later: `docs/generator-objects.md`.
 
 **Found, not new, and not mended yet**: **the first soft pull on a computer can freeze the view for many seconds.** The graphics driver builds the program for a bent form when it is first drawn, and here that takes about 17 seconds and then 9 more. The driver keeps the result, so it happens once, and again after an update that changes that program, as this one does. It has been so since the first soft pulls went live. The cure I recommend is to cut that program down: it holds about fifteen copies of the bending sums.
 

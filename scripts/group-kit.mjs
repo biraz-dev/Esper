@@ -107,7 +107,7 @@ export function scenePage(objects, { code = pageCode() } = {}) {
     select(list) { scope.selection.select(list); },
     group() { scope.groupSelection(); },
     // The shapes chosen taken together for a soft pull, whose edit goes on until `done` (main-arrange.ts gatherSelection).
-    gather: () => scope.gatherSelection(), done() { history.commit(); }, get undoable() { return history.canUndo; },
+    gather: () => scope.gatherSelection(), done() { history.commit(); }, get undoable() { return history.canUndo; }, get editing() { return history.editing; },
     ungroup() { scope.ungroupSelection(); },
     remove() { scope.deleteSelection(); },
     parent(children, parent) { scope.changeParent(children, parent); said(); },

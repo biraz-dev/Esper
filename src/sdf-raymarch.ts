@@ -57,7 +57,7 @@ import { createWarpPass, deformerFunctions, deformerUniforms, deformerUniformVal
 export const PREVIEW_SHAPES = 16;
 export const PREVIEW_SHAPES_MORE = 48;
 /** Rows of fragment uniforms a card must offer for the larger programs
- * (theirs take about 700; WebGL 2 promises 224, most cards give 1024 or more). */
+ * (theirs take about 700, and up to 1,000 with many Fields; WebGL 2 promises 224, most cards give 1024 or more). */
 export const ROOMY_UNIFORMS = 1024;
 export const LARGE = 'ESPER_LARGE';
 /** Solids' culls (and their mirrored copies) a group's rays are culled by at
@@ -381,6 +381,8 @@ export function boxPlane(group: Pick<PreviewGroup, 'head' | 'inverses' | 'sizes'
   return null;
 }
 
+/** Said of a group that too many deformers, or sets of them, bend. */
+export const BENDS_REFUSED = 'more lattices and Fields bend it than the graphics card bends by';
 /** Why the display leaves this group to its mesh, in a few plain words (Stats
  * says it), or null where it draws it: previewGroup's own refusals, in its order. */
 export function previewRefusal(source: PreviewSource, program: Float32Array | null, warps = true, roomy = false): string | null {
@@ -389,7 +391,7 @@ export function previewRefusal(source: PreviewSource, program: Float32Array | nu
   if (shapes.length > most) return `${shapes.length} shapes combine in it, and ${roomy ? 'the' : 'this'} graphics card draws up to ${most} together`;
   if (!program) return 'its groups nest deeper than the graphics card\'s program holds';
   if (program.length / 4 > steps) return `its shapes combine in ${program.length / 4} steps, and ${roomy ? 'the' : 'this'} graphics card's program holds ${steps}`;
-  if (source.warps?.length && !(warps && packDeformers(source.warps, roomy))) return warps ? 'more lattices and Fields bend it than the graphics card bends by' : 'this graphics card cannot bend shapes by lattices and Fields';
+  if (source.warps?.length && !(warps && packDeformers(source.warps, roomy))) return warps ? BENDS_REFUSED : 'this graphics card cannot bend shapes by lattices and Fields';
   if ((source.mirrors ?? []).length > PREVIEW_MIRRORS) return `more than ${PREVIEW_MIRRORS} mirrors mirror it`;
   if (new Set(shapes.flatMap(shape => shape.volume ?? [])).size > PREVIEW_VOLUMES) return `more than ${PREVIEW_VOLUMES} converted meshes combine in it`;
   if (shapes.some(shape => shape.row[RECORD_KIND] % 6 === 5 && shape.row[RECORD_CONTOUR + 1] > PREVIEW_CONTOUR)) return `a polygon in it has more than ${PREVIEW_CONTOUR} points`;

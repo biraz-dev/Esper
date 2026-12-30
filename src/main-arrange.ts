@@ -11,7 +11,7 @@ import { formatLength } from './hollower';
 import { dropToFloor, notDropped } from './floor';
 import { createLocatorGeometry, isLocator } from './locator';
 import { isModifier } from './modifier-objects';
-import { bendsOf, changedBendsLine, keepingBends } from './sdf-deformation';
+import { bendsOf, changedBendsLine, keepingBends, regroupingTold } from './sdf-deformation';
 import { applyObjectVisibility, setObjectsHidden, showObjects, isolateSelection, isolateRefusal, exitIsolation, showAll, isObjectHidden, isObjectVisible, formlessSaid } from './object-visibility';
 import { shellForm, defaultShellWall } from './export-selection';
 import { isSDF, normalizeSDF, sdfSolidBounds } from './sdf';
@@ -178,22 +178,26 @@ export function createArrange(deps: ArrangeDeps) {
   // comes to nothing.
   function gatherSelection(): { said: string; undo: () => void } | { refused: string } {
     const chosen = [...getSelected()], roots = chosen.filter(mesh => !chosen.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
-    const parent = parentOf(roots[0], objects), beside = roots.every(mesh => parentOf(mesh, objects) === parent);
-    if (parent && isLocator(parent) && beside && objects.every(mesh => parentOf(mesh, objects) !== parent || roots.includes(mesh) || isModifier(mesh) && !isLocator(mesh))) {
-      selection.select(parent);
-      return { said: `${parent.name} holds it, and bends together`, undo: () => selection.select(chosen) };
+    const only = roots.length === 1 && isLocator(roots[0]) ? roots[0] : null, parent = parentOf(roots[0], objects), beside = roots.every(mesh => parentOf(mesh, objects) === parent);
+    // (A group chosen with what it holds is that group.)
+    const group = only ?? (parent && isLocator(parent) && beside && objects.every(mesh => parentOf(mesh, objects) !== parent || roots.includes(mesh) || isModifier(mesh) && !isLocator(mesh)) ? parent : null);
+    // (Each way back ends the edit begun here, which nothing else may: with the scene as it was, that leaves no step.)
+    if (group) {
+      beginEdit(); selection.select(group);
+      return { said: `${group.name} holds it, and bends together`, undo() { selection.select(chosen); commitEdit(); } };
     }
     const { moving, stays } = keepingBends(roots, objects, beside), left = roots.find(mesh => !moving.includes(mesh));
-    if (left) return { refused: `${left.name} cannot go into a group with the others${stays[0] ? `: ${stays[0].why}` : ''}` };
+    const refused = left ? `${left.name} cannot go into a group with the others${stays[0] ? `: ${stays[0].why}` : ''}` : regroupingTold(roots, moving, objects);
+    if (refused) return { refused };
     const bent = bendsOf(objects), parents = moving.map(mesh => mesh.userData.parentId as string | null | undefined);
     beginEdit();
-    const group = groupUnder(moving);
-    modifiers.update(); selection.select(group); updateObjectCount();
+    const made = groupUnder(moving);
+    modifiers.update(); selection.select(made); updateObjectCount();
     const also = moving.filter(mesh => !roots.includes(mesh)), bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
-    return { said: [`${group.name} holds them, and bends together`, ...also.length ? [`Also in it, so that nothing loses its bend: ${also.map(mesh => mesh.name).join(', ')}`] : [], ...bends ? [bends] : []].join(' · '),
+    return { said: [`${made.name} holds them, and bends together`, ...also.length ? [`Also in it, so that nothing loses its bend: ${also.map(mesh => mesh.name).join(', ')}`] : [], ...bends ? [bends] : []].join(' · '),
       undo() {
         moving.forEach((mesh, i) => { mesh.userData.parentId = parents[i]; });
-        selection.select(null); removeObjects([group]); modifiers.update(); selection.select(chosen); updateObjectCount();
+        selection.select(null); removeObjects([made]); modifiers.update(); selection.select(chosen); updateObjectCount(); commitEdit();
       } };
   }
   // An SDF shell: the SDF shapes go into a new null set to Shell

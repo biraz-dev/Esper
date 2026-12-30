@@ -51,6 +51,21 @@ function neededInPlace<T extends Mesh>(roots: readonly T[], objects: T[]): Map<T
   return needed;
 }
 
+/** Why putting `roots`, which stand side by side, in a group that nobody asked for would change more than where they
+ * stand in the list, in words for the footer, or null (a soft pull over several shapes: main-arrange.ts). `moving`:
+ * all that goes. G does as it is told in each of these cases. */
+export function regroupingTold<T extends Mesh>(roots: readonly T[], moving: readonly T[], objects: T[]): string | null {
+  const level = parentOf(roots[0], objects);
+  if (roots.some(root => parentOf(root, objects) !== level)) return 'the shapes chosen stand in different groups: press G to group them first';
+  if (level?.userData.kind === 'scatter') return `they are pieces of ${level.name}`;
+  const stay = objects.filter(object => parentOf(object, objects) === level && !moving.includes(object));
+  const tied = roots.find(tiedToItsPlace), left = stay.find(object => !bender(object));
+  if (tied && (left || level)) return `${tied.name} ${tiedToItsPlace(tied)}: press G to group them first, if that is what you want`;
+  const copy = stay.find(object => isInstance(object) && typeof object.userData.instanceSourceId !== 'string');
+  if (copy && !(level && isInstanceSource(level)) && roots.includes(stay.concat(roots).sort((a, b) => objects.indexOf(a) - objects.indexOf(b)).find(object => object !== copy && isInstanceSource(object))!)) return `${copy.name} copies one of them from beside it: press G to group them first`;
+  return null;
+}
+
 /**
  * What goes into a new group with `roots` (what was asked for, none inside another) so that nothing loses its bend: a
  * Field or a Lattice bends only its parent, or what stands beside it by name.

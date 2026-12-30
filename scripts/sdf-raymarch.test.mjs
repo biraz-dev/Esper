@@ -1413,3 +1413,30 @@ test('a converted mesh rounded by Smooth is drawn in the box of its rounded form
   const beside = bead(), withPlain = sdfPreviewShapes([plain, beside], new Set([plain, beside]), undefined, textures);
   assert.deepEqual(withPlain.map(group => group?.shapes.length), [1, 1], 'apart');
 });
+
+// Every uniform a program names is counted against the card's rows, and a card with 1024 of them is the least that is
+// given the larger programs (ROOMY_UNIFORMS). Counted with nothing packed together, for the program that holds most.
+test('the largest program, many Fields and the gradient in it, fits the rows a roomy card has', async () => {
+  const { ROOMY_UNIFORMS } = await load('sdf-raymarch');
+  const renderer = { capabilities: {}, extensions: { has: () => true }, autoClear: true, getRenderTarget: () => null, getActiveCubeFace: () => 0, setRenderTarget() {}, render() {} };
+  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene, renderer), group = locator();
+  const shapes = Array.from({ length: 20 }, (_, i) => sdf('sphere', { position: [i * .3, 0, 0], parent: group })), bends = Array.from({ length: 5 }, () => deformer('field', group));
+  for (const bend of bends) bend.userData.field.flow = true;
+  const [source] = sources([group, ...shapes, ...bends], shapes), packed = previewGroup(source, previewProgram(wasm, source), undefined, true, true);
+  preview.show([packed], 1e-3);
+  const material = scene.children.find(child => child.userData.gpuPreview).material, defines = { ...material.defines, SOFT_TINT: '' };
+  for (const name of ['ESPER_LARGE', 'WARPED', 'FLOWS', 'MANY']) assert.ok(name in defines, name);
+  const kept = [], on = [];
+  for (const line of material.fragmentShader.split('\n')) {
+    const [, word, name, value] = /^\s*#\s*(\w+)\s*(\w*)\s*(.*)$/.exec(line) ?? [];
+    if (word === 'ifdef' || word === 'ifndef') on.push((name in defines) === (word === 'ifdef'));
+    else if (word === 'else') on.push(!on.pop());
+    else if (word === 'endif') on.pop();
+    else if (on.every(Boolean)) { if (word === 'define') defines[name] = value; else kept.push(line); }
+  }
+  const size = text => { let at = text; while (/[A-Z_]{2,}/.test(at)) at = at.replace(/[A-Z_][A-Z_0-9]+/g, name => { assert.ok(name in defines, name); return `(${defines[name]})`; }); return new Function(`return ${at}`)(); };
+  let rows = 0;
+  for (const [, type, names] of kept.join('\n').matchAll(/^\s*uniform\s+(?:(?:high|medium|low)p\s+)?(\w+)\s+([^;]+);/gm)) if (!/sampler/.test(type))
+    for (const name of names.split(',')) rows += (type === 'mat4' ? 4 : type === 'mat3' ? 3 : 1) * (/\[(.+)\]/.test(name) ? size(/\[(.+)\]/.exec(name)[1]) : 1);
+  assert.ok(rows > 700, `${rows} rows: it counts them`); assert.ok(rows <= ROOMY_UNIFORMS - 24, `${rows} rows`);
+});
