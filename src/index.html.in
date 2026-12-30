@@ -97,7 +97,7 @@
 <button id="add-instance" type="button" title="Linked copy of a model parent or first model sibling">Instance</button>
 <button id="add-curve" type="button" title="Draw a Bézier curve · Click knots, drag handles · Enter finishes">Bézier</button>
 <button id="add-circle" type="button" title="Add a closed circle path · Child curves duplicate their parent along the path">Circle</button></div>
-      <label class="keep-create-open"><input id="create-keep-open" type="checkbox" /> Keep open for repeated additions</label>
+      <label class="keep-create-open"><input id="create-keep-open" type="checkbox" /> Keep open</label>
       <p class="sheet-hint" id="create-availability">New objects use the active workplane.</p>
     </dialog>
     <dialog id="view-sheet" class="workspace-sheet view-sheet" aria-labelledby="view-sheet-title" hidden>

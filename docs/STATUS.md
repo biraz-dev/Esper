@@ -2,6 +2,32 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
+## 30 December: pull several shapes at once, up to twelve Fields, Shift-click in the Scene list, and the strength in the ring
+
+On your word of 30 December: "What if you wanted to modify multiple objects at the same time?", "raising the three-Field limit", "shift select another entry down the list and have it select down the list between them", and "make the center of the circle opaque at 100% and completely transparent at 0%".
+
+**What you should see**
+
+- **Several shapes pulled as one**: make three balls that overlap, select them all, press **B**, then press on any of them and drag. They go into a **Group**, and one Soft move under it bends them all, across their joins. One Undo takes back the pull and the group. Escape while dragging leaves everything as it was.
+- **No Merge object is needed**: a Group already is the sum of its shapes, and a Field under it bends that sum.
+- **Up to twelve Fields on a form** are drawn sharp and with the gradient, where it was three. On a graphics card with less room it is still three, and the footer says which.
+- **Scene list**: click a row, then **Shift-click** another: every row between is selected. **Ctrl-click** adds or takes out one.
+- **The ring** while you hold B and drag: its middle is solid at 100% and clears as the strength goes down, thinning outwards by the falloff.
+- **Create menu**: the tick now reads **Keep open**.
+
+**Picks made while building, all yours to change**:
+
+1. **Shift-click in the list used to add one row**; that is Ctrl-click now, as in most programs. In the view, Shift-click still adds one shape.
+2. **Shapes that are already all of one group** are pulled as that group; no second one is made. Some of a group's shapes get a group of their own inside it.
+3. **What already bends the shapes goes into the group with them**, so nothing loses its bend; the footer names it.
+4. **With several shapes selected, Mode can now be chosen**: Volume pulls them as one clay, Object moves them whole. Before, it was always Object.
+5. **The ring's middle shows only while B is held**, since at 100% it covers the clay.
+6. **Twelve** as the limit: each Field costs about half a millisecond a frame here (below), so a form with many is slower to turn.
+
+**Measured** on the Radeon 8060S here, one ball pulled again and again at reach 14 mm, turning at 75% resolution: 1.5 ms of graphics work a frame with one Field, 3.1 with four, 5.2 with eight, 7.3 with twelve; 60 frames a second throughout. Nine pulls drawn live and as the finished mesh are the same but for the outline and the soft shade. Every program for a form with no pulled Field is byte for byte what it was. Nothing was measured on the Chromebook.
+
+**Found, not new, and not mended yet**: **the first soft pull on a computer can freeze the view for many seconds.** The graphics driver builds the program for a bent form when it is first drawn, and here that takes about 17 seconds and then 9 more. The driver keeps the result, so it happens once, and again after an update that changes that program, as this one does. It has been so since the first soft pulls went live. The cure I recommend is to cut that program down: it holds about fifteen copies of the bending sums.
+
 ## 30 December: pull a normal shape's clay in one press and drag, and an even gradient along a Cage (live 09:54 UTC, 30 December)
 
 On your word: "if you click drag on a normal sdf object, you get the whole effect and it leaves a field", and "I did notice an unpreditable artefact in the gradient, it seems to jump the surface in an unexpected way."

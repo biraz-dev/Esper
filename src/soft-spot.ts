@@ -74,8 +74,8 @@ export type SoftSpotOptions = {
     kept: () => void;
     /** Whether `field` is still the last Field under `owner`. */
     last: (field: THREE.Mesh, owner: THREE.Mesh) => boolean;
-    /** Whether more bend `owner` now than the display can draw bent (sdf-warp.ts PREVIEW_DEFORMERS). */
-    tooMany?: (owner: THREE.Mesh) => boolean;
+    /** Where more bend `owner` now than the display can draw bent (sdf-warp.ts), how many it can; 0 where it can. */
+    tooMany?: (owner: THREE.Mesh) => number;
   };
 };
 /** The two ways: a spot on one shape's surface, whose clay bends (Volume); or whole shapes, each going its share (Object). */
@@ -279,7 +279,8 @@ export function createSoftSpot(options: SoftSpotOptions) {
     of.updateWorldMatrix(true, false);
     kept = { field: of, target: held.target, reach, data: now.data, plain: of.userData.field as FieldData, matrix: of.matrixWorld.clone(), kind: now.kind };
     fields.kept();
-    say(field && fields.tooMany?.(held.owner) ? `${of.name || SOFT_FIELD_NAMES[now.kind]} · With more than three Fields the form is drawn as a mesh, coarser and without the gradient · Bake SDF makes it one shape again, to go on from`
+    const most = field && fields.tooMany?.(held.owner) || 0;
+    say(most ? `${of.name || SOFT_FIELD_NAMES[now.kind]} · With more than ${['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'][most] ?? most} Fields the form is drawn as a mesh, coarser and without the gradient · Bake SDF makes it one shape again, to go on from`
       : field ? `${of.name || SOFT_FIELD_NAMES[now.kind]} · A Field under ${held.owner.name || 'the object'} holds this · Select it in the Scene list to change, hide or delete it`
       : `${of.name || 'Field'} · This nudge joined it · Select it in the Scene list to change, hide or delete it`);
   }

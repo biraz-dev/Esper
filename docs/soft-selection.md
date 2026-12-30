@@ -26,7 +26,7 @@ Their answers the same day:
 
 - **The Field**: a ball with a radius and a strength; it moves, turns and scales what lies inside it, fading by a smooth curve to nothing at its edge. It bends every shape, Cages too, and is aimed at its parent or at named siblings.
 - **Paint** on a Cage's points: a weight for each point, so a move carries them unequally. It changes the cage itself.
-- **A limit that matters here**: the fast display bends one form by **three Fields or Lattices at most** (two orders of bending). With more, the form is drawn from its mesh, which is slower to follow a drag. Each bend costs every pixel a search for where the clay came from.
+- **A limit that matters here**: the fast display bends one form by **three Fields or Lattices at most** (two orders of bending). With more, the form is drawn from its mesh, which is slower to follow a drag. Each bend costs every pixel a search for where the clay came from. (Raised to twelve on 30 December, where the graphics card has the room.)
 
 ## How each mode would work
 

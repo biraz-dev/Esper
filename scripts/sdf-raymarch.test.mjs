@@ -775,7 +775,8 @@ async function withoutLight(shader, ticked = 0, crisp = 0) {
     ['\n    vec3 shaded = shade(point, gradient, value.y);', '\n    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);\n    vec3 shaded = shade(point, gradient, value.y);']];
   // (A soft selection's gradient lies behind a define of its own, which no plain program sets: soft-tint.test.mjs. And a
   // Field that flows lies behind FLOWS, which only a group that holds one sets.)
-  return withoutDefine(withoutDefine(places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, shader.replace(rules, '')), 'SOFT_TINT'), 'FLOWS');
+  // (And the room for more Fields and Lattices behind MANY, taken out first: it stands within FLOWS.)
+  return withoutDefine(withoutDefine(places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, withoutDefine(shader.replace(rules, ''), 'MANY')), 'SOFT_TINT'), 'FLOWS');
 }
 
 // Crisp edges (a converted object's tick): its near texture holds two values a
@@ -1039,7 +1040,13 @@ test('only a group that holds a Field that flows is drawn by the programs that h
     preview.show([packed], 1e-3);
     return scene.children.find(child => child.userData.gpuPreview).material;
   };
+  // On a card with the room: more Fields than three, and one that flows, by the program that holds more.
+  const more = Array.from({ length: 4 }, () => deformer('field', a)), [crowded] = sources([group, a, ...more], [a]), roomy = previewGroup(crowded, previewProgram(wasm, crowded), undefined, true, true);
+  assert.equal(previewGroup(crowded, previewProgram(wasm, crowded), undefined, true, false), null, 'its mesh, on any other');
+  preview.show([roomy], 1e-3); const wide = scene.children.find(child => child.userData.gpuPreview).material;
+  assert.ok('MANY' in wide.defines && !('FLOWS' in wide.defines)); assert.equal(wide.uniforms.stackSize.value[0], 4); assert.equal(wide.uniforms.deformerInverse.value.length, 12 * 16);
   const plain = show([group, a, field]), both = show([group, a, field, lattice]);
+  assert.ok(!('MANY' in plain.defines));
   assert.equal(plain, both, 'an ordinary Field, with a lattice or without: the one bent program');
   assert.ok('WARPED' in plain.defines && !('FLOWS' in plain.defines));
   field.userData.field.flow = true;

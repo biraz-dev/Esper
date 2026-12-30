@@ -44,7 +44,6 @@ import { upgradeNumberInputs } from './number-input';
 import { normalizeScatter } from './scatter';
 import { normalizeField, patchField, type FieldData } from './field';
 import { bendTargets, deformationDescriptor, keepingBends, names, scopedModifiers } from './sdf-deformation';
-import { PREVIEW_DEFORMERS } from './sdf-warp';
 import { defaultShellWall } from './export-selection';
 import { isSDF, type SDFWasm, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF, previewMirrors } from './sdf';
 import { normalizeVolumeSettings, volumeAllowanceMB } from './volume-types';
@@ -81,6 +80,8 @@ export type ToolsDeps =
   setCylinderHandles(value: ReturnType<typeof createCylinderHandles> | null): void;
   /** The clay drawn under a point of the page, and the way it faces there. */
   clayAt: (x: number, y: number) => SoftPress | null;
+  /** How many Fields and Lattices the display draws a form bent by, on this graphics card. */
+  bendsDrawn: () => number;
   /** The shapes chosen taken together in a group (main-arrange.ts). */
   gatherSelection: () => { said: string; undo: () => void } | { refused: string };
   getSelectionModes(): ReturnType<typeof createSelectionModes> | null;
@@ -146,7 +147,7 @@ export type ToolsDeps =
 export function createMainTools(deps: ToolsDeps) {
   const {
     wasm, geometries, syncPalette, getCylinderControls, setCylinderControls, beginEdit, getHistory, editableCylinder, commitEdit, isInteracting,
-    workplane, getCylinderHandles, setCylinderHandles, renderer, view, isSceneBusy, tools, placementActive, clayAt, gatherSelection, getSelectionModes, setSelectionModes,
+    workplane, getCylinderHandles, setCylinderHandles, renderer, view, isSceneBusy, tools, placementActive, clayAt, bendsDrawn, gatherSelection, getSelectionModes, setSelectionModes,
     getLatticeHandles, setLatticeHandles, getCageHandles, setCageHandles, getSoftSpot, setSoftSpot, wholeFields, getSelected, beginTransform, modifiers, selection, syncPaletteSoon, endTransform, visibleSelected,
     componentTargets, getCurveEditor, setCurveEditor, addCurve, getCurvePenMark, setCurvePenMark, gizmoSuspended, getProjectSession, outliner,
     removeObjects, report, getPolygonEditor, setPolygonEditor, getScreenCut, setScreenCut, addPolygon, invalidate, cuttingSDFs, objects,
@@ -311,7 +312,7 @@ export function createMainTools(deps: ToolsDeps) {
     show: createSoftSpotView(document, patch => { getSoftSpot()?.set(patch); syncPaletteSoon(); }, () => renderer.domElement.focus({ preventScroll: true })),
     fields: {
       make: softField, set: setSoftField, drop: field => removeObjects([field as ModelMesh]), kept: updateObjectCount,
-      tooMany: owner => withDescendants([owner], objects).some(held => !isModifier(held) && scopedModifiers(held, objects).length > PREVIEW_DEFORMERS),
+      tooMany: owner => withDescendants([owner], objects).some(held => !isModifier(held) && scopedModifiers(held, objects).length > bendsDrawn()) ? bendsDrawn() : 0,
       last: (field, owner) => objects.includes(field as ModelMesh) && objects.filter(object => object.userData.kind === 'field' && parentOf(object, objects) === owner).at(-1) === field,
     } }));
   setCurveEditor(createCurveEditor({

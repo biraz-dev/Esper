@@ -69,7 +69,7 @@ function page() {
       make(owner, made) { const field = new THREE.Mesh(); field.name = `${SOFT_FIELD_NAMES[made.kind]} ${list.length + 1}`; field.userData = { kind: 'field', parentId: owner.uuid, field: made.data }; put(field, made.matrix); list.push(field); return field; },
       set(field, data, matrix) { field.userData.field = data; put(field, matrix); },
       drop(field) { list.splice(list.indexOf(field), 1); },
-      kept: () => log.kept++, tooMany: () => list.length > 3, last: field => log.last && list.at(-1) === field,
+      kept: () => log.kept++, tooMany: () => list.length > 3 ? 3 : 0, last: field => log.last && list.at(-1) === field,
     } });
   const button = viewport.children.at(-1).children.find(child => child.tagName === 'BUTTON'), [, disc, ring] = viewport.children.at(-1).children[0].children;
   const press = (at = [29, 0, 0], object = shape, way = new THREE.Quaternion()) => spot.pick(() => ({ object, point: new THREE.Vector3(...at), way }));

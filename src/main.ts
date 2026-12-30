@@ -73,6 +73,7 @@ import { createWireOverlay, loadWire, setWireDisplay, wireDisplay, WIRE_LABELS, 
 import { gridGeometry } from './grid';
 import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, type SDFShape, type SDFWasm } from './sdf';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
+import { PREVIEW_DEFORMERS, PREVIEW_DEFORMERS_MORE } from './sdf-warp';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { SDF_DISPLAY_SHADER } from './sdf-warp';
 import { watchShaderErrors } from './shader-errors';
@@ -1464,7 +1465,7 @@ async function main() {
     wasm, geometries, syncPalette, getCylinderControls: () => cylinderControls, setCylinderControls: value => { cylinderControls = value; },
     beginEdit: () => history?.begin(), getHistory: () => history, editableCylinder, commitEdit, isInteracting, workplane,
     getCylinderHandles: () => cylinderHandles, setCylinderHandles: value => { cylinderHandles = value; }, renderer, view,
-    isSceneBusy: () => sceneBusy, tools, clayAt, gatherSelection, placementActive, getSelectionModes: () => selectionModes,
+    isSceneBusy: () => sceneBusy, tools, clayAt, bendsDrawn: () => raymarch.roomy ? PREVIEW_DEFORMERS_MORE : PREVIEW_DEFORMERS, gatherSelection, placementActive, getSelectionModes: () => selectionModes,
     setSelectionModes: value => { selectionModes = value; }, getLatticeHandles: () => latticeHandles, getCageHandles: () => cageHandles,
     setCageHandles: value => { cageHandles = value; }, getSoftSpot: () => softSpot, setSoftSpot: value => { softSpot = value; }, wholeFields,
     setLatticeHandles: value => { latticeHandles = value; }, getSelected: () => selected, beginTransform, modifiers, selection, syncPaletteSoon,

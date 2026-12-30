@@ -423,7 +423,7 @@ Large older edits can be pruned to stay within that budget.
   appear at the active workplane origin (initially **(0, 0, 0)**), aligned with
   its axes, and the camera frames the scene after an addition.
   Overlap is allowed; move objects apart with W when needed.
-  The scene starts with Suzanne. **Keep open for repeated additions** leaves the
+  The scene starts with Suzanne. **Keep open** leaves the
   creation palette available while adding objects; drawing tools close it so
   their gestures can use the viewport.
 - Drag with the left mouse button to orbit.

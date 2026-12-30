@@ -19,6 +19,10 @@ export const PREVIEW_WARPS = 2;
 export const PREVIEW_DEFORMERS = 3;
 /** Deformers one stack applies at most, in order. */
 const STACK_DEPTH = 3;
+/** And in the programs with room for more (MANY), in all the stacks and in one: only where the card has the uniforms
+ * for them (sdf-raymarch.ts ROOMY_UNIFORMS), and only for a group of more than PREVIEW_DEFORMERS or with a Field that
+ * flows. Every other group keeps the program it had. */
+export const PREVIEW_DEFORMERS_MORE = 12;
 /** Texels of a warp texture along each axis. */
 export const WARP_RESOLUTION = 48;
 /** Lattice points per row of the offsets texture. */
@@ -31,11 +35,15 @@ const OFFSETS_WIDTH = 256;
  * lattices' offsets, four floats a point. */
 export type PreviewDeformers = {
   count: number; inverses: Float32Array; frames: Float32Array; transforms: Float32Array; lasts: Float32Array; data: Float32Array; starts: Float32Array;
-  stacks: Float32Array; stackCount: number; offsets: Float32Array;
+  stacks: Float32Array; sizes: Float32Array; stackCount: number; offsets: Float32Array;
   /** One of them is a Field that flows, however short its move so far: drawn by the programs that hold FLOWS, from the
    * start of a pull, so that none is waited for in the middle of it. */
   flows: boolean;
+  /** Drawn by the programs that hold MANY, with room for PREVIEW_DEFORMERS_MORE, each stack's order as long. */
+  many: boolean;
 };
+/** Numbers a stack's order takes in `stacks`. */
+export const stackRoom = (many: boolean) => many ? PREVIEW_DEFORMERS_MORE : 4;
 
 /** How far a deformation moves any point, in world units: a lattice no
  * farther than its farthest moved point (its weights are positive and sum
@@ -67,19 +75,24 @@ function fieldTransform(deformation: Extract<SDFDeformation, { kind: 'field' }>,
 }
 
 /** The group's deformers packed for the shaders, `stacks` each a list of
- * deformations in the order they bend; null when there are too many. */
-export function packDeformers(stacks: SDFDeformation[][]): PreviewDeformers | null {
+ * deformations in the order they bend; null when there are too many.
+ * `roomy`: the card has room for the programs that take more. */
+export function packDeformers(stacks: SDFDeformation[][], roomy = false): PreviewDeformers | null {
   const ids: string[] = [], found: SDFDeformation[] = [];
   for (const stack of stacks) for (const deformation of stack) if (!ids.includes(deformation.id)) { ids.push(deformation.id); found.push(deformation); }
-  if (!stacks.length || stacks.length > PREVIEW_WARPS || found.length > PREVIEW_DEFORMERS || stacks.some(stack => !stack.length || stack.length > STACK_DEPTH)) return null;
+  // (Fields that flow take the roomier program from the first, where there is one: a fourth pull would else wait for it
+  // to be made, seconds on some graphics cards, with the hand held out.)
+  const flows = found.some(deformation => deformation.kind === 'field' && deformation.data.flow === true);
+  const many = found.length > PREVIEW_DEFORMERS || roomy && flows, room = many ? PREVIEW_DEFORMERS_MORE : PREVIEW_DEFORMERS, order = stackRoom(many);
+  if (!stacks.length || stacks.length > PREVIEW_WARPS || many && !roomy || found.length > room || stacks.some(stack => !stack.length || stack.length > (many ? room : STACK_DEPTH))) return null;
   // A long pull squeezes space too hard for the warp's texture, and is undone step by step instead (sdf-raymarch.ts
   // warpBack), which a lattice in the same stack cannot be: past two reaches such a stack is drawn from its mesh.
   if (stacks.some(stack => stack.some(({ kind }) => kind === 'lattice') && stack.some(deformation => deformation.kind === 'field' && fieldSteps(deformation.data).count > 8))) return null;
   const packed: PreviewDeformers = {
-    count: found.length, inverses: new Float32Array(PREVIEW_DEFORMERS * 16), frames: new Float32Array(PREVIEW_DEFORMERS * 16),
-    transforms: new Float32Array(PREVIEW_DEFORMERS * 16), lasts: new Float32Array(PREVIEW_DEFORMERS * 16), data: new Float32Array(PREVIEW_DEFORMERS * 4), starts: new Float32Array(PREVIEW_DEFORMERS * 4),
-    stacks: new Float32Array(PREVIEW_WARPS * 4).fill(-1), stackCount: stacks.length, offsets: new Float32Array(0),
-    flows: found.some(deformation => deformation.kind === 'field' && deformation.data.flow === true),
+    count: found.length, inverses: new Float32Array(room * 16), frames: new Float32Array(room * 16),
+    transforms: new Float32Array(room * 16), lasts: new Float32Array(room * 16), data: new Float32Array(room * 4), starts: new Float32Array(room * 4),
+    many, stacks: new Float32Array(PREVIEW_WARPS * order).fill(-1), sizes: Float32Array.from({ length: PREVIEW_WARPS }, (_, s) => stacks[s]?.length ?? 0), stackCount: stacks.length, offsets: new Float32Array(0),
+    flows,
   };
   const points: number[] = [];
   for (const [d, deformation] of found.entries()) {
@@ -104,7 +117,7 @@ export function packDeformers(stacks: SDFDeformation[][]): PreviewDeformers | nu
       packed.lasts.set(fieldTransform(deformation, last).elements, d * 16);
     }
   }
-  stacks.forEach((stack, s) => stack.forEach((deformation, k) => { packed.stacks[s * 4 + k] = ids.indexOf(deformation.id); }));
+  stacks.forEach((stack, s) => stack.forEach((deformation, k) => { packed.stacks[s * order + k] = ids.indexOf(deformation.id); }));
   // Whole rows of the offsets texture (one row when no lattice).
   const rows = Math.max(1, Math.ceil(points.length / 4 / OFFSETS_WIDTH));
   packed.offsets = new Float32Array(OFFSETS_WIDTH * rows * 4);
@@ -114,7 +127,11 @@ export function packDeformers(stacks: SDFDeformation[][]): PreviewDeformers | nu
 
 /** The deformers' uniforms, for both shaders. */
 export const deformerUniforms = /* glsl */ `
+#ifdef MANY
+  #define DEFORMERS ${PREVIEW_DEFORMERS_MORE}
+#else
   #define DEFORMERS ${PREVIEW_DEFORMERS}
+#endif
   #define WARPS ${PREVIEW_WARPS}
   uniform mat4 deformerInverse[DEFORMERS];
   uniform mat4 deformerFrame[DEFORMERS];
@@ -131,7 +148,14 @@ export const deformerUniforms = /* glsl */ `
   // A lattice's first point in latticeOffsets.
   uniform vec4 deformerStart[DEFORMERS];
   // Each stack's deformers in the order they bend; -1 past its end.
+#ifdef MANY
+  uniform vec4 stacks[WARPS * ${PREVIEW_DEFORMERS_MORE / 4}];
+  // How many each stack holds: the loops end by it, so that a compiler does not write out all the room there is.
+  uniform float stackSize[WARPS];
+  float stackAt(int s, int k) { return stacks[s * ${PREVIEW_DEFORMERS_MORE / 4} + k / 4][k % 4]; }
+#else
   uniform vec4 stacks[WARPS];
+#endif
   uniform highp sampler2D latticeOffsets;
 `;
 
@@ -232,12 +256,22 @@ export const deformerFunctions = /* glsl */ `
   // Stack s's deformers in turn, from a rest point to where it is drawn.
   vec3 stackMove(int s, vec3 x, out mat3 jacobian) {
     jacobian = mat3(1.0);
+#ifdef MANY
+    int held = int(stackSize[s] + 0.5);
+    for (int k = 0; k < held; k++) {
+      int d = int(stackAt(s, k) + 0.5), steps = deformerSteps(d);
+#else
     vec4 order = stacks[s];
     for (int k = 0; k < ${STACK_DEPTH}; k++) {
       if (order[k] < -0.5) break;
       int d = int(order[k] + 0.5), steps = deformerSteps(d);
+#endif
+#ifdef MANY
+      for (int part = 0; part < steps; part++) {
+#else
       for (int part = 0; part < ${FIELD_STEPS}; part++) {
         if (part >= steps) break;
+#endif
         mat3 step;
         x = deformerMove(d, part, x, step);
         jacobian = step * jacobian;
@@ -275,11 +309,19 @@ export const deformerFunctions = /* glsl */ `
   // Stack s's deformers in turn, from a rest point to where it is drawn.
   vec3 stackMove(int s, vec3 x, out mat3 jacobian) {
     jacobian = mat3(1.0);
+#ifdef MANY
+    int held = int(stackSize[s] + 0.5);
+    for (int k = 0; k < held; k++) {
+      int d = int(stackAt(s, k) + 0.5);
+      mat3 step;
+      x = deformerMove(d, x, step);
+#else
     vec4 order = stacks[s];
     for (int k = 0; k < ${STACK_DEPTH}; k++) {
       if (order[k] < -0.5) break;
       mat3 step;
       x = deformerMove(int(order[k] + 0.5), x, step);
+#endif
       jacobian = step * jacobian;
     }
     return x;
@@ -353,12 +395,20 @@ const passFragment = (flows: boolean) => /* glsl */ `
   void main() {
     vec3 cell = vec3(gl_FragCoord.xy / ${WARP_RESOLUTION}.0, (layer + 0.5) / ${WARP_RESOLUTION}.0);
     vec3 p = warpMin + cell * (warpMax - warpMin), x = p;
+#ifdef MANY
+    for (int k = int(stackSize[stack] + 0.5) - 1; k >= 0; k--) {
+      int d = int(stackAt(stack, k) + 0.5);
+      ${flows ? `int steps = deformerSteps(d);
+      for (int part = steps - 1; part >= 0; part--) x = unmove(d, part, x);` : 'x = unmove(d, x);'}
+    }
+#else
     vec4 order = stacks[stack];
     // Undo the stack's deformers from the last to bend to the first.
     for (int k = ${STACK_DEPTH - 1}; k >= 0; k--) if (order[k] > -0.5) ${flows ? `{
       int d = int(order[k] + 0.5), steps = deformerSteps(d);
       for (int part = ${FIELD_STEPS - 1}; part >= 0; part--) if (part < steps) x = unmove(d, part, x);
     }` : 'x = unmove(int(order[k] + 0.5), x);'}
+#endif
     mat3 jacobian;
     stackMove(stack, x, jacobian);
     gl_FragColor = vec4(x - p, leastStretch(jacobian));
@@ -378,20 +428,22 @@ export function setDeformerUniforms(uniforms: Record<string, THREE.IUniform>, de
   if (!deformers) { (uniforms.stacks.value as Float32Array).fill(-1); return; }
   set('deformerInverse', deformers.inverses); set('deformerFrame', deformers.frames); set('deformerTransform', deformers.transforms); set('deformerLast', deformers.lasts);
   set('deformerData', deformers.data); set('deformerStart', deformers.starts); set('stacks', deformers.stacks);
+  if (deformers.many) set('stackSize', deformers.sizes);
   uniforms.latticeOffsets.value = offsets;
 }
 
 /** Default values for the deformer uniforms. */
-export function deformerUniformValues(): Record<string, THREE.IUniform> {
+export function deformerUniformValues(many = false): Record<string, THREE.IUniform> {
+  const room = many ? PREVIEW_DEFORMERS_MORE : PREVIEW_DEFORMERS;
   return {
-    deformerInverse: { value: new Float32Array(PREVIEW_DEFORMERS * 16) },
-    deformerFrame: { value: new Float32Array(PREVIEW_DEFORMERS * 16) },
-    deformerTransform: { value: new Float32Array(PREVIEW_DEFORMERS * 16) },
-    deformerLast: { value: new Float32Array(PREVIEW_DEFORMERS * 16) },
-    deformerData: { value: new Float32Array(PREVIEW_DEFORMERS * 4) },
-    deformerStart: { value: new Float32Array(PREVIEW_DEFORMERS * 4) },
-    stacks: { value: new Float32Array(PREVIEW_WARPS * 4).fill(-1) },
-    latticeOffsets: { value: null },
+    deformerInverse: { value: new Float32Array(room * 16) },
+    deformerFrame: { value: new Float32Array(room * 16) },
+    deformerTransform: { value: new Float32Array(room * 16) },
+    deformerLast: { value: new Float32Array(room * 16) },
+    deformerData: { value: new Float32Array(room * 4) },
+    deformerStart: { value: new Float32Array(room * 4) },
+    stacks: { value: new Float32Array(PREVIEW_WARPS * stackRoom(many)).fill(-1) },
+    ...(many ? { stackSize: { value: new Float32Array(PREVIEW_WARPS) } } : {}), latticeOffsets: { value: null },
   };
 }
 
@@ -416,15 +468,22 @@ export const SDF_DISPLAY_SHADER = 'ESPER_SDF_DISPLAY';
 
 /** Warp textures, solved on the GPU as the deformers change. */
 export function createWarpPass(renderer: THREE.WebGLRenderer) {
-  const uniforms = { ...deformerUniformValues(), stack: { value: 0 }, layer: { value: 0 }, warpMin: { value: new THREE.Vector3() },
-    warpMax: { value: new THREE.Vector3() }, tolerance: { value: 1e-12 } };
-  const made = (flows: boolean) => new THREE.ShaderMaterial({ uniforms, vertexShader: passVertex, fragmentShader: passFragment(flows), depthTest: false, depthWrite: false,
-    defines: { [SDF_DISPLAY_SHADER]: '', ...(flows ? { FLOWS: '' } : {}) } });
-  // (The flowing one is compiled only when first drawn with.)
-  const material = made(false), flowing = made(true);
+  const made = (flows: boolean, many: boolean) => {
+    const uniforms = { ...deformerUniformValues(many), stack: { value: 0 }, layer: { value: 0 }, warpMin: { value: new THREE.Vector3() },
+      warpMax: { value: new THREE.Vector3() }, tolerance: { value: 1e-12 } };
+    return { uniforms, material: new THREE.ShaderMaterial({ uniforms, vertexShader: passVertex, fragmentShader: passFragment(flows), depthTest: false, depthWrite: false,
+      defines: { [SDF_DISPLAY_SHADER]: '', ...(flows ? { FLOWS: '' } : {}), ...(many ? { MANY: '' } : {}) } }) };
+  };
+  // (Those for Fields that flow, and for many, are made only when first drawn with.)
+  const programs = new Map<string, ReturnType<typeof made>>();
+  const programFor = ({ flows, many }: PreviewDeformers) => {
+    const name = `${flows} ${many}`; let program = programs.get(name);
+    if (!program) programs.set(name, program = made(flows, many));
+    return program;
+  };
   // One triangle covering the target.
   const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
-  const quad = new THREE.Mesh(geometry, material), camera = new THREE.Camera();
+  const quad = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(geometry), camera = new THREE.Camera();
   quad.frustumCulled = false;
   const targets = new Map<string, { target: THREE.WebGL3DRenderTarget; signature: number[] }>();
   const same = (a: number[], b: number[]) => a.length === b.length && a.every((value, i) => value === b[i]);
@@ -442,7 +501,7 @@ export function createWarpPass(renderer: THREE.WebGLRenderer) {
       }
       // What the warp depends on: the stack's deformers (with the lattices'
       // offsets) and the box.
-      const order = Array.from(deformers.stacks.subarray(stack * 4, stack * 4 + 4));
+      const room = stackRoom(deformers.many), order = Array.from(deformers.stacks.subarray(stack * room, stack * room + room));
       const signature = [...order, ...box.min.toArray(), ...box.max.toArray()];
       for (const d of order) if (d >= 0) {
         signature.push(...deformers.inverses.subarray(d * 16, d * 16 + 16), ...deformers.transforms.subarray(d * 16, d * 16 + 16), ...deformers.lasts.subarray(d * 16, d * 16 + 16), ...deformers.data.subarray(d * 4, d * 4 + 4));
@@ -453,8 +512,8 @@ export function createWarpPass(renderer: THREE.WebGLRenderer) {
       }
       if (same(entry.signature, signature)) return entry.target.texture;
       entry.signature = signature;
-      const u = uniforms;
-      quad.material = deformers.flows ? flowing : material;
+      const { uniforms: u, material } = programFor(deformers);
+      quad.material = material;
       setDeformerUniforms(u, deformers, offsets);
       u.stack.value = stack; u.warpMin.value.copy(box.min); u.warpMax.value.copy(box.max);
       // Lands within a millionth of the box.
@@ -476,6 +535,6 @@ export function createWarpPass(renderer: THREE.WebGLRenderer) {
     retain(keep: Set<string>) {
       for (const [key, entry] of targets) if (!keep.has(key)) { entry.target.dispose(); targets.delete(key); }
     },
-    dispose() { for (const entry of targets.values()) entry.target.dispose(); targets.clear(); material.dispose(); flowing.dispose(); geometry.dispose(); },
+    dispose() { for (const entry of targets.values()) entry.target.dispose(); targets.clear(); for (const { material } of programs.values()) material.dispose(); programs.clear(); geometry.dispose(); },
   };
 }
