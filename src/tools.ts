@@ -87,7 +87,8 @@ export function createTools(
   function orientation() {
     if (space === 'world') return new THREE.Quaternion();
     const active = meshes[meshes.length - 1];
-    if (space === 'object' && active) {
+    // (A soft spot's gizmo stands on the surface: its green arrow pulls straight out, soft-spot.ts.)
+    if ((space === 'object' || active?.userData.softSpot) && active) {
       if (active.userData.pivotOwner !== undefined) return active.getWorldQuaternion(new THREE.Quaternion()).normalize();
       if (active.userData.componentOrientation) return new THREE.Quaternion().fromArray(active.userData.componentOrientation).normalize();
       if (!isComponent(active)) return worldPivotQuaternion(active);

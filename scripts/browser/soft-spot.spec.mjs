@@ -63,6 +63,17 @@ test('a spot pressed on an SDF shape and dragged leaves a Field under it, drawn 
   await key(page, 'Control+z'); await expect(rows).toHaveCount(1);
   // Escape lets go of the spot; B switches Soft off, and a press is a selection again.
   await key(page, 'Escape'); await expect(spot).toBeHidden(); await expect(rows).toHaveCount(1);
+  // In one go: a press on the clay dragged on takes hold of it there and leaves its Field, the view standing still;
+  // the spot is where the hand let go. Undo takes both back in one step.
+  const from = { x: middle.x - 14, y: middle.y - 10 }, beside = { x: middle.x - 180, y: middle.y }, sweep = async (at, x, y) => { await page.mouse.move(at.x, at.y); await page.mouse.down(); await page.mouse.move(at.x + x / 2, at.y + y / 2, { steps: 3 }); await page.mouse.move(at.x + x, at.y + y); await page.mouse.up(); await idle(page); };
+  await sweep(from, -50, -30);
+  await expect(rows).toHaveCount(2); await expect(rows.nth(1)).toContainText('Soft move'); await expect(spot).toBeVisible();
+  const there = await centre(); expect(Math.hypot(there.x - from.x + 50, there.y - from.y + 30), 'the clay goes with the hand').toBeLessThan(2);
+  // Beside the form a drag is the view's: it turns, and no Field is left.
+  await sweep(beside, 60, 0);
+  await expect(rows).toHaveCount(2); const turned = await centre(); expect(Math.hypot(turned.x - there.x, turned.y - there.y), 'the view turned').toBeGreaterThan(4);
+  await sweep(beside, -60, 0);
+  await key(page, 'Control+z'); await expect(rows).toHaveCount(1); await key(page, 'Escape'); await expect(spot).toBeHidden(); await expect(rows).toHaveCount(1);
   await key(page, 'b'); await expect(page.locator('#spot-soft-on')).not.toBeChecked();
   await page.mouse.click(middle.x + 12, middle.y - 12); await idle(page); await expect(spot).toBeHidden();
   expect(await page.evaluate(() => window.esperContextLost), 'the graphics context kept').toBe(0);

@@ -6,7 +6,8 @@ import { cagePointWorld, movedCage, pinnedPoints, type CageGestureStart } from '
 import type { CageRecord } from './cage-record';
 import { CAGE_PARTS, cageFaceEdges, cageLinks, cageOuterEdges, cagePartCount, cagePartKey, cagePartPoints, cagePartsPoints, type CagePart } from './cage-parts';
 import { SOFT_REACH_SHARE, softCore, softPoints, softReach, softReachDragged, type SoftCore, type SoftSettings } from './cage-soft';
-import { SOFT_CURVE_INDEX, softPointsShown, softStretches, softTint, type SoftTint } from './soft-tint';
+import { cageTintGrid } from './cage-tint';
+import { SOFT_CURVE_INDEX, softStretches, softTint, type SoftTint } from './soft-tint';
 import { setSoftStrength, softDragWay, softStrength, softStrengthDragged, strengthLook, strengthSaid, strengthWords } from './soft-strength';
 import { SOFT_FIELD_NAMES, cageBaseUnder, cageFieldsActing, cageFieldsOf, cageForm, previewCageField, softFieldJoined, softFieldMade, type CageField, type CageFieldPreview,
   softFieldFrame, softFieldsHold, type SoftKind } from './cage-fields';
@@ -140,16 +141,15 @@ export function createCageHandles(options: CageHandlesOptions) {
       if (!had || had.weight < stretch.weight) once.set(key, stretch);
     }
     const stretches = on ? softStretches([...once.values()].flatMap(({ a, b, weight }) => at.has(a) && at.has(b) ? [{ a: at.get(a)!.toArray(), b: at.get(b)!.toArray(), weight }] : [])) : null;
-    // (Along the cage a pixel's weight is that of the cage's points about it: those that move where their targets are.)
-    const shown = on && soft.along ? places(object!) : [], moving = new Map(points.map(point => [point.userData.cagePoint as number, point]));
-    const spots = on && soft.along ? softPointsShown((object!.userData.cage as CageRecord).verts.map((_, id) => {
+    // (Along the cage: how much each of its points moves, spread over the clay as it is drawn, cage-tint.ts.)
+    const along = on && !!soft.along, shown = along ? places(object!) : [], moving = new Map(points.map(point => [point.userData.cagePoint as number, point]));
+    const grid = along ? cageTintGrid(object!, (object!.userData.cage as CageRecord).verts.map((_, id) => {
       const point = moving.get(id);
       return { at: (point?.position ?? targetPlace(object!, id, shown)).toArray(), weight: point ? point.userData.selectionWeight as number ?? 1 : 0 };
-    }), cageLinks(object!.userData.cage as CageRecord), softReach(soft.reach), soft.curve) : undefined;
-    const alike = (one: Float32Array | undefined, other: Float32Array | undefined) => one === other || !!one && !!other && one.length === other.length && one.every((value, i) => value === other[i]);
-    const was = softTint.tint, now = spots ? { object: object!, stretches: new Float32Array(0), reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve], points: spots, look: strengthLook() } : stretches?.length ? { object: object!, stretches, reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve], look: strengthLook() } : field;
+    }), softReach(soft.reach), soft.curve) : null;
+    const was = softTint.tint, now = along ? grid && { object: object!, stretches: new Float32Array(0), reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve], grid, look: strengthLook() } : stretches?.length ? { object: object!, stretches, reach: softReach(soft.reach), curve: SOFT_CURVE_INDEX[soft.curve], look: strengthLook() } : field;
     const same = !was || !now ? was === now : was.object === now.object && was.reach === now.reach && was.curve === now.curve && was.look === now.look
-      && alike(was.points, now.points) && was.stretches.length === now.stretches.length && was.stretches.every((value, i) => value === now.stretches[i])
+      && was.grid === now.grid && was.stretches.length === now.stretches.length && was.stretches.every((value, i) => value === now.stretches[i])
       && (was.shares === now.shares || !!was.shares && !!now.shares && was.shares.size === now.shares.size && [...now.shares].every(([shape, share]) => was.shares!.get(shape) === share));
     if (!same) { softTint.tint = now; tools?.tinted?.(); }
   }

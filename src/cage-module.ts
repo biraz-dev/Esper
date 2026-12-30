@@ -215,6 +215,14 @@ export interface CageModule {
    */
   surfaceParts(): { edges: (([number, number, number] | null)[] | null)[]; faces: ([number, number, number] | null)[] };
   /**
+   * The latest build's whole outer surface, patch by patch: a place for each corner of each outer face's chart (`at`,
+   * three numbers each in the lab's units, where the patch itself has it, not brought to the form's surface as
+   * `surfaceParts` are: what is buried in another part would be brought out onto that part's), and for each face of the cage
+   * (cage-parts.ts cageOuterFaces, in its order) its chart's corners, `side` rows of `side` (`charts`), and which of
+   * the cage's points stands at the first and the last of its first row, then of its last (`corners`; -1 for none).
+   */
+  surfaceSkin(): { side: number; at: Float32Array; charts: Uint32Array; corners: Int32Array };
+  /**
    * A fresh engine of the same build in place of this one, which is not used again: the lab's
    * scripts are given to it. (An engine whose run stopped part way, out of memory, say, cannot be
    * trusted after; and an engine's memory never shrinks.)
@@ -385,6 +393,18 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
         return [0, 1, 2].map(axis => places.reduce((sum, at) => sum + at![axis], 0) / places.length) as [number, number, number];
       });
       return { edges, faces };
+    },
+    surfaceSkin: () => {
+      const { model, sampled } = built(), surface = charted(), side = surface.n + 1, faces = cageOuterFaces(model), guide = (sampled as CageSamples & { guide?: { vertices: ArrayLike<number>[] } }).guide?.vertices;
+      const at = new Float32Array(3 * surface.points.length).fill(NaN), charts = new Uint32Array(side * side * faces.length), corners = new Int32Array(4 * faces.length).fill(-1);
+      for (let i = 0; i < surface.points.length; i++) { const point = guide?.[i] ?? place(surface, i); if (point) at.set([point[0], point[1], point[2]], 3 * i); }
+      faces.forEach((ids, f) => {
+        const chart = surface.faces.get(cagePartKey(ids));
+        if (!chart || chart.length !== side * side) return;
+        charts.set(chart, side * side * f);
+        [0, side - 1, side * (side - 1), side * side - 1].forEach((i, k) => { corners[4 * f + k] = ids.find(id => surface.vertices.get(id) === chart[i]) ?? -1; });
+      });
+      return { side, at, charts, corners };
     },
     field: (x, y, z) => {
       const { origin } = built().sampled;

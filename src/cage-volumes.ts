@@ -277,7 +277,8 @@ const recordOf = (mesh: Mesh): CageRecord | undefined => isCage(mesh) ? cageForm
 /** A Cage's Detail (cage-record.ts cageDetailOf, which this module cannot reach without a loop of imports). */
 const levelOf = (mesh: Mesh): CageDetailLevel => cageDetailLevel(mesh.userData.cageDetail);
 const bytesOf = (built: CageBuilt) => built.grid.byteLength + built.triangles.byteLength + (built.points?.byteLength ?? 0) + (built.normals?.byteLength ?? 0)
-  + (built.parts ? built.parts.edges.byteLength + built.parts.edgeNormals.byteLength + built.parts.faces.byteLength + built.parts.faceNormals.byteLength : 0);
+  + (built.parts ? built.parts.edges.byteLength + built.parts.edgeNormals.byteLength + built.parts.faces.byteLength + built.parts.faceNormals.byteLength : 0)
+  + (built.skin ? built.skin.at.byteLength + built.skin.charts.byteLength + built.skin.corners.byteLength : 0);
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 /** The samples of `built`'s grid, and the cage helper's milliseconds for it, in all (none where a helper did not say). */
 const samplesOf = (built: CageBuilt) => built.dims ? built.dims[0] * built.dims[1] * built.dims[2] : undefined;

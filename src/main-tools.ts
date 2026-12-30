@@ -9,8 +9,8 @@ import { normalizeShellSDF, normalizePanelSDF, PANEL_JOINTS, sdfScopeGroups, sdf
 import { panelDefaults } from './panel-cuts';
 import { isLocator, colorLocator, createLocatorGeometry } from './locator';
 import { SOFT_FIELD_NAMES, cageCollapsed, isSoftField, softFieldAlong, softFieldPoints, softFieldShown, type SoftFieldMade } from './cage-fields';
-import { cageLinks } from './cage-parts';
-import { SOFT_CURVE_INDEX, softPointsShown, softStretches } from './soft-tint';
+import { cageTintGrid } from './cage-tint';
+import { SOFT_CURVE_INDEX, softStretches } from './soft-tint';
 import { type CylinderParameters, getCylinderParameters, normalizeCylinderParameters, createCylinderGeometry } from './cylinder';
 import { createCylinderControls } from './cylinder-controls';
 import { createCylinderHandles } from './cylinder-handles';
@@ -19,7 +19,7 @@ import { isCurve, isModifier, type LatticeData, latticeCount, latticePoint, resi
 import { createLatticeHandles } from './lattice-handles';
 import { createCageHandles } from './cage-handles';
 import { createSoftObjects } from './soft-objects';
-import { createSoftSpot, createSoftSpotView } from './soft-spot';
+import { createSoftSpot, createSoftSpotView, type SoftPress } from './soft-spot';
 import { isCarried, isWholeField, wholeShown, type createWholeFields } from './whole-fields';
 import { createCageToolsView } from './cage-tools-view';
 import { createCageSoftView } from './cage-soft-view';
@@ -43,7 +43,8 @@ import { createPivotEditor } from './pivot-editor';
 import { upgradeNumberInputs } from './number-input';
 import { normalizeScatter } from './scatter';
 import { normalizeField, patchField, type FieldData } from './field';
-import { bendTargets, deformationDescriptor, keepingBends, names } from './sdf-deformation';
+import { bendTargets, deformationDescriptor, keepingBends, names, scopedModifiers } from './sdf-deformation';
+import { PREVIEW_DEFORMERS } from './sdf-warp';
 import { defaultShellWall } from './export-selection';
 import { isSDF, type SDFWasm, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF, previewMirrors } from './sdf';
 import { normalizeVolumeSettings, volumeAllowanceMB } from './volume-types';
@@ -78,6 +79,8 @@ export type ToolsDeps =
   editableCylinder: () => ModelMesh | null;
   getCylinderHandles(): ReturnType<typeof createCylinderHandles> | null;
   setCylinderHandles(value: ReturnType<typeof createCylinderHandles> | null): void;
+  /** The clay drawn under a point of the page, and the way it faces there. */
+  clayAt: (x: number, y: number) => SoftPress | null;
   getSelectionModes(): ReturnType<typeof createSelectionModes> | null;
   setSelectionModes(value: ReturnType<typeof createSelectionModes> | null): void;
   getLatticeHandles(): ReturnType<typeof createLatticeHandles> | null;
@@ -141,7 +144,7 @@ export type ToolsDeps =
 export function createMainTools(deps: ToolsDeps) {
   const {
     wasm, geometries, syncPalette, getCylinderControls, setCylinderControls, beginEdit, getHistory, editableCylinder, commitEdit, isInteracting,
-    workplane, getCylinderHandles, setCylinderHandles, renderer, view, isSceneBusy, tools, placementActive, getSelectionModes, setSelectionModes,
+    workplane, getCylinderHandles, setCylinderHandles, renderer, view, isSceneBusy, tools, placementActive, clayAt, getSelectionModes, setSelectionModes,
     getLatticeHandles, setLatticeHandles, getCageHandles, setCageHandles, getSoftSpot, setSoftSpot, wholeFields, getSelected, beginTransform, modifiers, selection, syncPaletteSoon, endTransform, visibleSelected,
     componentTargets, getCurveEditor, setCurveEditor, addCurve, getCurvePenMark, setCurvePenMark, gizmoSuspended, getProjectSession, outliner,
     removeObjects, report, getPolygonEditor, setPolygonEditor, getScreenCut, setScreenCut, addPolygon, invalidate, cuttingSDFs, objects,
@@ -233,7 +236,7 @@ export function createMainTools(deps: ToolsDeps) {
         if (chosen.length === 1 && isWholeField(field) && field.userData.hidden !== true) return { object: field, stretches: new Float32Array(0), reach: 1, curve: 0, shares: wholeShown(field, objects) };
         if (chosen.length !== 1 || !isSoftField(field) || field.userData.hidden === true) return null;
         const cage = parentOf(field, objects), shown = cage && isCage(cage) && cage.visible ? softFieldShown(field) : null, along = shown ? softFieldPoints(cage!, field) : null;
-        if (along) return { object: cage!, stretches: new Float32Array(0), reach: shown!.reach, curve: SOFT_CURVE_INDEX[shown!.curve], points: softPointsShown(along, cageLinks(cage!.userData.cage), shown!.reach, shown!.curve) };
+        if (along) { const grid = cageTintGrid(cage!, along, shown!.reach, shown!.curve); return grid && { object: cage!, stretches: new Float32Array(0), reach: shown!.reach, curve: SOFT_CURVE_INDEX[shown!.curve], grid }; }
         return shown ? { object: cage!, stretches: softStretches(shown.stretches), reach: shown.reach, curve: SOFT_CURVE_INDEX[shown.curve] } : null;
       },
       fields: {
@@ -261,15 +264,15 @@ export function createMainTools(deps: ToolsDeps) {
   function spotPlace(object: THREE.Mesh, at: THREE.Vector3, way: THREE.Quaternion, pressed: THREE.Mesh) {
     const mirrors = previewMirrors(pressed, objects), name = object.name || 'This shape';
     if (!mirrors) return `${name} is repeated by a Radial, a Scatter or a path · Take it out to pull a soft spot, then put it back`;
-    const point = at.clone(), normal = new THREE.Vector3(0, 1, 0).applyQuaternion(way);
+    const point = at.clone(), normal = new THREE.Vector3(0, 1, 0).applyQuaternion(way), flips = new THREE.Matrix3();
     let mirrored = false;
     for (const mirror of mirrors.reverse()) {
       const frame = mirror.matrixWorld, inverse = frame.clone().invert();
       if (point.clone().applyMatrix4(inverse).x >= 0) continue;
       const flip = frame.clone().multiply(new THREE.Matrix4().makeScale(-1, 1, 1)).multiply(inverse);
-      point.applyMatrix4(flip); normal.applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(flip)); mirrored = true;
+      point.applyMatrix4(flip); normal.applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(flip)); flips.premultiply(new THREE.Matrix3().setFromMatrix4(flip)); mirrored = true;
     }
-    return { at: point, way: mirrored ? new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal) : way };
+    return { at: point, way: mirrored ? new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal) : way, flip: mirrored ? flips : undefined };
   }
   const boxOf = (rows: THREE.Mesh[]) => {
     const box = new THREE.Box3();
@@ -286,6 +289,7 @@ export function createMainTools(deps: ToolsDeps) {
     },
     fields: { make: softField, set: setSoftField, kept: updateObjectCount, settled: wholeFields.adopt } });
   setSoftSpot(createSoftSpot({ shapes: softObjects, spanOf: boxOf, canvas: renderer.domElement, getCamera: () => view.camera, getSelected: spotOwner, place: spotPlace,
+    surfaceAt: clayAt, canPress: () => (getSelectionModes()?.mode ?? 'click') === 'click',
     onTake: () => { getPolygonEditor()?.clearSelection(false); getCurveEditor()?.clearSelection(false); },
     // (Box, Lasso and Paint would take the press.)
     onOn: () => getSelectionModes()?.setMode('click'),
@@ -299,6 +303,7 @@ export function createMainTools(deps: ToolsDeps) {
     show: createSoftSpotView(document, patch => { getSoftSpot()?.set(patch); syncPaletteSoon(); }, () => renderer.domElement.focus({ preventScroll: true })),
     fields: {
       make: softField, set: setSoftField, drop: field => removeObjects([field as ModelMesh]), kept: updateObjectCount,
+      tooMany: owner => withDescendants([owner], objects).some(held => !isModifier(held) && scopedModifiers(held, objects).length > PREVIEW_DEFORMERS),
       last: (field, owner) => objects.includes(field as ModelMesh) && objects.filter(object => object.userData.kind === 'field' && parentOf(object, objects) === owner).at(-1) === field,
     } }));
   setCurveEditor(createCurveEditor({

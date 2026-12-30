@@ -15,8 +15,21 @@ import { SOFT_CURVE_INDEX, softStretches, softTint, type SoftTint } from './soft
 // it holds. It is in the scene from the drag's first step, so the form follows the hand; Escape takes it out again.
 // The next nudge of the same kind joins it, by the sums a Cage's soft Fields use (cage-fields.ts).
 //
+// Or in one go: a press on the selected shape's clay, dragged on, takes hold of it there and pulls it, and let go the
+// Field stands (the owner's word of 29 December: "if you click drag on a normal sdf object, you get the whole effect
+// and it leaves a field"). A press alone still only chooses the spot; a drag off the shape, or with a key held, still
+// turns the view, and a second finger before the clay has moved makes it the view's pinch. The clay goes with the
+// hand, or straight out along the surface's normal (Pull).
+//
 // Or whole shapes (Object, soft-objects.ts): the row's other way, and the only one with several shapes chosen. The
 // switch, the reach (one for each way), the marks and the gradient are here; what is moved, and the Field, are there.
+
+/** The clay under a press, and the way its surface faces there (its own Y). */
+export type SoftPress = { object: THREE.Object3D; point: THREE.Vector3; way: THREE.Quaternion | null };
+/** Where a Field takes hold; `flip`: how a move of the clay shown there is one of the clay taken hold of (a mirror's). */
+export type SoftHold = { at: THREE.Vector3; way: THREE.Quaternion; flip?: THREE.Matrix3 };
+/** How a dragged spot goes: with the hand, in the plane of the view; or along the surface's normal only. */
+export type SoftPull = 'free' | 'normal';
 
 export type SoftSpotOptions = {
   canvas: HTMLCanvasElement; getCamera: () => THREE.Camera;
@@ -28,7 +41,10 @@ export type SoftSpotOptions = {
   holds: (object: THREE.Mesh) => THREE.Mesh[];
   /** Where a Field takes hold of the clay shown at `at`, and which way its surface faces there: another place under a
    * Symmetry, which shows the clay of one side on both. Words instead where none would. */
-  place?: (object: THREE.Mesh, at: THREE.Vector3, way: THREE.Quaternion, pressed: THREE.Mesh) => { at: THREE.Vector3; way: THREE.Quaternion } | string;
+  place?: (object: THREE.Mesh, at: THREE.Vector3, way: THREE.Quaternion, pressed: THREE.Mesh) => SoftHold | string;
+  /** The clay drawn under a point of the page, for a press dragged on; and whether such a press is a plain one (not a
+   * Box, a Lasso or a brush). */
+  surfaceAt?: (x: number, y: number) => SoftPress | null; canPress?: () => boolean;
   /** A spot is about to be chosen: what else was chosen on the shape (a Polygon's points) is let go. */
   onTake?: () => void;
   /** Soft was switched on. */
@@ -54,14 +70,16 @@ export type SoftSpotOptions = {
     kept: () => void;
     /** Whether `field` is still the last Field under `owner`. */
     last: (field: THREE.Mesh, owner: THREE.Mesh) => boolean;
+    /** Whether more bend `owner` now than the display can draw bent (sdf-warp.ts PREVIEW_DEFORMERS). */
+    tooMany?: (owner: THREE.Mesh) => boolean;
   };
 };
 /** The two ways: a spot on one shape's surface, whose clay bends (Volume); or whole shapes, each going its share (Object). */
 export type SoftWay = 'volume' | 'object';
-type SoftSpotPatch = { on?: boolean; reach?: number; way?: SoftWay; curve?: SoftCurve; field?: boolean; strength?: number };
+type SoftSpotPatch = { on?: boolean; reach?: number; way?: SoftWay; curve?: SoftCurve; field?: boolean; strength?: number; pull?: SoftPull };
 export type SoftSpotState = { on: boolean; reach: number; chosen: boolean; way: SoftWay;
   /** Whether a spot can be pressed at all: not with several shapes chosen, nor on a cutter; and whether there are several. */
-  spots: boolean; several: boolean; curve: SoftCurve; field: boolean; carried: number };
+  spots: boolean; several: boolean; curve: SoftCurve; field: boolean; carried: number; pull: SoftPull };
 /** A spot as Undo keeps it. */
 export type SoftSpotKept = { id: string; at: number[]; way: number[] };
 
@@ -84,7 +102,7 @@ export function pixelAt(camera: THREE.Camera, at: THREE.Vector3, height: number)
 const said = (reach: number) => reach >= 100 ? reach.toFixed(0) : reach >= 10 ? reach.toFixed(1) : reach.toFixed(2);
 
 export function createSoftSpot(options: SoftSpotOptions) {
-  const { canvas, getCamera, getSelected, sizeOf, holds, onStart, onChange, onEnd, setNavigation, canEdit, isVisible, onSelectionChange, redraw, say, show, fields, place, onTake, onOn, isKeyFree, shapes, spanOf } = options;
+  const { canvas, getCamera, getSelected, sizeOf, holds, onStart, onChange, onEnd, setNavigation, canEdit, isVisible, onSelectionChange, redraw, say, show, fields, place, onTake, onOn, isKeyFree, shapes, spanOf, surfaceAt, canPress } = options;
   const overlay = document.createElement('div');
   overlay.className = 'soft-spot'; overlay.hidden = true;
   const wires = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
@@ -93,13 +111,13 @@ export function createSoftSpot(options: SoftSpotOptions) {
   wires.append(ring);
   const button = document.createElement('button');
   button.type = 'button'; button.setAttribute('aria-label', 'Soft spot'); button.setAttribute('aria-pressed', 'true');
-  button.title = 'The spot a soft move takes hold of · Drag to move it in the view plane · W/E/R with the gizmo · B held and dragged sets the reach, up and down the strength · Escape lets go of it';
+  button.title = 'The spot a soft move takes hold of · Drag to pull the clay · W/E/R with the gizmo · B held and dragged sets the reach, up and down the strength · Escape lets go of it';
   overlay.append(wires, button);
   canvas.parentElement!.append(overlay);
 
   let on = false, reach = 0;
   // The way asked for, and the one there is: whole shapes with several chosen. Each has a reach of its own.
-  let asked: SoftWay = 'volume', wide = 0, curve: SoftCurve = 'smooth', leaves = true;
+  let asked: SoftWay = 'volume', wide = 0, curve: SoftCurve = 'smooth', leaves = true, pulls: SoftPull = 'free';
   const wayNow = (): SoftWay | null => {
     const count = shapes?.roots().length ?? 0;
     // (One that can take no spot, a cutter say, still has the row, to choose Object by.)
@@ -132,7 +150,7 @@ export function createSoftSpot(options: SoftSpotOptions) {
     if (on && !gesture && !shapes?.active) startReach();
     tellShapes();
     const way = wayNow();
-    show?.(way ? { on, reach: reachNow(), chosen: !!spot && spot.owner === getSelected(), way, spots: !!getSelected(), several: (shapes?.roots().length ?? 0) > 1, curve, field: leaves, carried: way === 'object' ? shapes!.marks().filter(mark => mark.share < 1).length : 0 } : null);
+    show?.(way ? { on, reach: reachNow(), chosen: !!spot && spot.owner === getSelected(), way, spots: !!getSelected(), several: (shapes?.roots().length ?? 0) > 1, curve, field: leaves, carried: way === 'object' ? shapes!.marks().filter(mark => mark.share < 1).length : 0, pull: pulls } : null);
   }
   function choose(owner: THREE.Mesh | null, at?: THREE.Vector3, way?: THREE.Quaternion, notify = true) {
     const had = !!spot;
@@ -161,6 +179,7 @@ export function createSoftSpot(options: SoftSpotOptions) {
     if (patch.way !== undefined && patch.way !== asked) { asked = patch.way; if (asked === 'object') choose(null); if (on) startReach(); }
     if (patch.curve !== undefined) curve = patch.curve;
     if (patch.field !== undefined) leaves = patch.field;
+    if (patch.pull !== undefined) pulls = patch.pull;
     if (patch.reach !== undefined) setReach(softReach(patch.reach, reachNow()));
     if (patch.on !== undefined && patch.on !== on) {
       on = patch.on;
@@ -173,25 +192,32 @@ export function createSoftSpot(options: SoftSpotOptions) {
       : whole ? `Soft selection · Reach ${said(wide)} mm${strengthSaid()} · ${along ? `${along} more shape${along === 1 ? '' : 's'} will go along, each by its share` : 'Nothing else stands within it'} · Move, turn or scale with the gizmo · B held and dragged sets the reach, up and down the strength`
       : !getSelected() ? `Soft selection · ${object.name || 'This'} takes no soft spot · Mode: Object moves it with its neighbours`
       : spot ? `Soft selection · Reach ${said(reach)} mm${strengthSaid()} · Move, turn or scale the spot: a Field holds it · B held and dragged sets the reach, up and down the strength`
-      : `Soft selection · Reach ${said(reach)} mm${strengthSaid()} · Press a spot on ${object.name || 'the object'}'s surface to take hold of it · B switches it off`);
+      : `Soft selection · Reach ${said(reach)} mm${strengthSaid()} · Drag on ${object.name || 'the object'}'s surface to pull it, or press a spot there · Drag beside it, or with Alt held, to turn the view · B switches it off`);
     tell(); redraw();
   }
 
   /** A press in the view: true where it chose a spot, so that nothing is selected by it. `surface` finds the clay
    * under it (not a guide in front, as the ring of a Field left before). */
-  function pick(surface: () => { object: THREE.Object3D; point: THREE.Vector3; way: THREE.Quaternion | null } | null): boolean {
+  function pick(surface: () => SoftPress | null): boolean {
+    // (The end of a pull that came back to where it began.)
+    if (pulled !== null) return true;
     const object = getSelected();
     if (!on || !object || gesture || wayNow() !== 'volume' || !canEdit()) return false;
     const hit = surface();
     if (!hit || !holds(object).includes(hit.object as THREE.Mesh)) return false;
+    take(object, hit);
+    return true;
+  }
+  /** Takes hold of the clay under a press: how, or nothing where no Field would (it says why). */
+  function take(object: THREE.Mesh, hit: SoftPress): SoftHold | null {
     // (Its own Y stands out from the surface: with Axes at Object, the gizmo's green arrow pulls straight out.)
-    const way = hit.way ?? new THREE.Quaternion(), held = place ? place(object, hit.point, way, hit.object as THREE.Mesh) : { at: hit.point, way };
-    if (typeof held === 'string') { say(held); return true; }
+    const way = hit.way ?? new THREE.Quaternion(), held: SoftHold | string = place ? place(object, hit.point, way, hit.object as THREE.Mesh) : { at: hit.point, way };
+    if (typeof held === 'string') { say(held); return null; }
     onTake?.();
     choose(object, held.at, held.way);
     say(`Soft selection · Reach ${said(reach)} mm${strengthSaid()} · Move, turn or scale the spot: a Field under ${object.name || 'the object'} holds it · B held and dragged sets the reach, up and down the strength · Escape lets go of it`);
     redraw();
-    return true;
+    return held;
   }
 
   // ---- A gesture on the spot, by the gizmo, the Inspector's boxes or a drag of the spot itself ----
@@ -248,20 +274,46 @@ export function createSoftSpot(options: SoftSpotOptions) {
     of.updateWorldMatrix(true, false);
     kept = { field: of, target: held.target, reach, data: now.data, plain: of.userData.field as FieldData, matrix: of.matrixWorld.clone(), kind: now.kind };
     fields.kept();
-    say(field ? `${of.name || SOFT_FIELD_NAMES[now.kind]} · A Field under ${held.owner.name || 'the object'} holds this · Select it in the Scene list to change, hide or delete it`
+    say(field && fields.tooMany?.(held.owner) ? `${of.name || SOFT_FIELD_NAMES[now.kind]} · With more than three Fields the form is drawn as a mesh, coarser and without the gradient · Bake SDF makes it one shape again, to go on from`
+      : field ? `${of.name || SOFT_FIELD_NAMES[now.kind]} · A Field under ${held.owner.name || 'the object'} holds this · Select it in the Scene list to change, hide or delete it`
       : `${of.name || 'Field'} · This nudge joined it · Select it in the Scene list to change, hide or delete it`);
   }
 
-  // ---- The spot dragged in the view plane ----
+  // ---- The spot dragged, by its button or by the clay itself ----
   const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
-  let drag: { id: number; plane: THREE.Plane; from: THREE.Vector3; at: THREE.Vector3; x: number; y: number; started: boolean } | null = null;
+  // `along`: how far a pointer's place has pulled the clay, in the world, since the press.
+  let drag: { id: number; along: (event: PointerEvent) => THREE.Vector3 | null; at: THREE.Vector3; x: number; y: number; started: boolean } | null = null;
+  // A press on the clay that may yet be dragged on (`armed`), and the pointer whose press became a pull, until it is
+  // let go: what is left of its way is nobody else's (the view's, after Escape).
+  let armed: { event: PointerEvent; object: THREE.Mesh; hit: SoftPress } | null = null, pulled: number | null = null;
   function ray(event: PointerEvent) {
     const rect = canvas.getBoundingClientRect(), camera = getCamera();
     pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2);
     camera.updateMatrixWorld(); raycaster.setFromCamera(pointer, camera);
     return raycaster.ray;
   }
+  /** What a drag from `event`, on clay that shows at `shown` and faces `way` there, does with the pointer. */
+  function pulling(event: PointerEvent, shown: THREE.Vector3, way: THREE.Quaternion, flip?: THREE.Matrix3): ((event: PointerEvent) => THREE.Vector3 | null) | null {
+    const camera = getCamera(), done = (move: THREE.Vector3) => flip ? move.applyMatrix3(flip) : move;
+    if (pulls === 'normal') {
+      // The place on the normal's line nearest the pointer's ray. Where the surface looks at the eye, or away from it,
+      // the line is seen end on and has none worth the name: up the screen is then out.
+      const out = new THREE.Vector3(0, 1, 0).applyQuaternion(way).normalize(), sight = ray(event).direction.clone();
+      if (Math.abs(out.dot(sight)) > .94) {
+        const pixel = pixelAt(camera, shown, canvas.getBoundingClientRect().height), y = event.clientY;
+        return now => done(out.clone().multiplyScalar((y - now.clientY) * pixel));
+      }
+      const far = (now: PointerEvent) => {
+        const { origin, direction } = ray(now), off = shown.clone().sub(origin), slant = out.dot(direction);
+        return (slant * direction.dot(off) - out.dot(off)) / Math.max(1e-3, 1 - slant * slant);
+      }, from = far(event);
+      return now => done(out.clone().multiplyScalar(far(now) - from));
+    }
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), shown), from = ray(event).intersectPlane(plane, new THREE.Vector3());
+    return from && (now => { const hit = ray(now).intersectPlane(plane, new THREE.Vector3()); return hit && done(hit.sub(from)); });
+  }
   function finish(cancelled: boolean) {
+    armed = null;
     if (!drag) return;
     const { id, started } = drag; drag = null;
     if (cancelled && started) cancel();
@@ -273,28 +325,62 @@ export function createSoftSpot(options: SoftSpotOptions) {
     if (!spot || drag || softKey || event.button !== 0 || !event.isPrimary || !canEdit()) return;
     event.preventDefault(); event.stopPropagation();
     canvas.focus({ preventScroll: true });
-    const at = spot.target.position.clone(), plane = new THREE.Plane().setFromNormalAndCoplanarPoint(getCamera().getWorldDirection(new THREE.Vector3()), at);
-    const from = ray(event).intersectPlane(plane, new THREE.Vector3());
-    if (!from) return;
+    const at = spot.target.position.clone(), along = pulling(event, at, wayOf(spot.target));
+    if (!along) return;
     setNavigation(false);
-    drag = { id: event.pointerId, plane, from, at, x: event.clientX, y: event.clientY, started: false };
+    drag = { id: event.pointerId, along, at, x: event.clientX, y: event.clientY, started: false };
     button.setPointerCapture(event.pointerId);
   };
   button.onlostpointercapture = () => finish(true);
+  // (On its way up, once the gizmo has had the press: one on a handle of it is not the clay's.)
+  window.addEventListener('pointerdown', event => {
+    armed = null;
+    const object = getSelected();
+    if (!on || !object || drag || gesture || softKey || !surfaceAt || event.target !== canvas || event.button !== 0 || !event.isPrimary || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+      || wayNow() !== 'volume' || !canEdit() || !isVisible() || !(canPress?.() ?? true)) return;
+    const hit = surfaceAt(event.clientX, event.clientY);
+    if (hit && holds(object).includes(hit.object as THREE.Mesh)) armed = { event, object, hit };
+  });
+  /** The press on the clay has gone far enough to be a drag: the spot is chosen where it began, and goes with it. */
+  function pull() {
+    const { event, object, hit } = armed!;
+    armed = null;
+    if (object !== getSelected() || gesture || !canEdit()) return;
+    // (Its shape, and so the clay under the press, may have been moved since by a key.)
+    const held = take(object, hit), along = held && pulling(event, hit.point, hit.way ?? new THREE.Quaternion(), held.flip);
+    pulled = event.pointerId;
+    if (!along || !spot) return;
+    setNavigation(false);
+    drag = { id: event.pointerId, along, at: spot.target.position.clone(), x: event.clientX, y: event.clientY, started: false };
+  }
+  window.addEventListener('pointerdown', event => { if (event.isPrimary) pulled = null; }, true);
   window.addEventListener('pointermove', event => {
+    if (armed && event.pointerId === armed.event.pointerId) {
+      // (Held from the view until it is known which it is: a click's own tremble turns nothing.)
+      if (event.buttons === 0) armed = null;
+      else if (Math.hypot(event.clientX - armed.event.clientX, event.clientY - armed.event.clientY) <= 4) { event.stopPropagation(); return; }
+      else pull();
+    }
+    if (!drag && event.pointerId === pulled) { event.preventDefault(); event.stopPropagation(); return; }
     if (!drag || event.pointerId !== drag.id || !spot) return;
     event.preventDefault(); event.stopPropagation();
     if (!drag.started) {
       if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= 4) return;
       drag.started = true; onStart();
     }
-    const hit = ray(event).intersectPlane(drag.plane, new THREE.Vector3());
-    if (!hit) return;
-    spot.target.position.copy(drag.at).addScaledVector(hit.sub(drag.from), softStrength());
+    const move = drag.along(event);
+    if (!move) return;
+    spot.target.position.copy(drag.at).addScaledVector(move, softStrength());
     apply(); onChange();
   }, { capture: true, passive: false });
-  window.addEventListener('pointerup', event => { if (event.pointerId === drag?.id) { event.preventDefault(); event.stopPropagation(); finish(false); } }, true);
-  window.addEventListener('pointercancel', event => { if (event.pointerId === drag?.id) finish(true); }, true);
+  window.addEventListener('pointerup', event => {
+    if (event.pointerId === armed?.event.pointerId) armed = null;
+    if (event.pointerId !== drag?.id) return;
+    // (One that began on the clay goes on to the view, which counts the pointers that are down.)
+    if (event.pointerId !== pulled) { event.preventDefault(); event.stopPropagation(); }
+    finish(false);
+  }, true);
+  window.addEventListener('pointercancel', event => { if (event.pointerId === armed?.event.pointerId) armed = null; if (event.pointerId === drag?.id) finish(true); }, true);
 
   // ---- B: pressed and let go, Soft on or off; held with a drag sideways in the view, the reach ----
   let softKey: { dragged: boolean } | null = null, reaching: { id: number; x: number; y: number; way: 'reach' | 'strength' | null; strength: number; reach: number; perPixel: number } | null = null;
@@ -417,7 +503,8 @@ export function createSoftSpotView(root: ParentNode, set: (patch: SoftSpotPatch)
   const row = root.querySelector<HTMLElement>('#spot-soft'), on = root.querySelector<HTMLInputElement>('#spot-soft-on');
   const reach = root.querySelector<HTMLInputElement>('#spot-soft-reach'), hint = root.querySelector<HTMLElement>('#spot-soft-hint');
   if (!row || !on || !reach) return () => {};
-  const way = root.querySelector<HTMLSelectElement>('#spot-soft-way'), curve = root.querySelector<HTMLSelectElement>('#spot-soft-curve'), leaves = root.querySelector<HTMLSelectElement>('#spot-soft-leaves');
+  const way = root.querySelector<HTMLSelectElement>('#spot-soft-way'), curve = root.querySelector<HTMLSelectElement>('#spot-soft-curve'), leaves = root.querySelector<HTMLSelectElement>('#spot-soft-leaves'), pull = root.querySelector<HTMLSelectElement>('#spot-soft-pull');
+  if (pull) pull.onchange = () => { set({ pull: pull.value as SoftPull }); done(); };
   if (curve && !curve.options.length) for (const name of SOFT_CURVES) curve.add(new Option(SOFT_CURVE_NAMES[name], name));
   if (way) way.onchange = () => { set({ way: way.value as SoftWay }); done(); };
   if (curve) curve.onchange = () => { set({ curve: curve.value as SoftCurve }); done(); };
@@ -434,6 +521,7 @@ export function createSoftSpotView(root: ParentNode, set: (patch: SoftSpotPatch)
     if ((root as Document).activeElement !== reach) setValue(reach, state.reach > 0 ? String(Number(state.reach.toPrecision(4))) : '');
     if (way) { setValue(way, state.way); setProperty(way, 'disabled', state.several); }
     for (const [select, value] of [[curve, state.curve], [leaves, state.field ? 'field' : 'shapes']] as const) if (select) { setProperty(select.parentElement!, 'hidden', state.way !== 'object'); setValue(select, value); }
-    if (hint) setProperty(hint, 'textContent', !state.on ? '' : state.way === 'object' ? `${state.carried} more shape${state.carried === 1 ? ' goes' : 's go'} along` : !state.spots ? 'This takes no soft spot · Object moves it with its neighbours' : state.chosen ? 'A move leaves a Field' : 'Press a spot on the surface');
+    if (pull) { setProperty(pull.parentElement!, 'hidden', state.way === 'object' || !state.spots); setValue(pull, state.pull); }
+    if (hint) setProperty(hint, 'textContent', !state.on ? '' : state.way === 'object' ? `${state.carried} more shape${state.carried === 1 ? ' goes' : 's go'} along` : !state.spots ? 'This takes no soft spot · Object moves it with its neighbours' : state.chosen ? 'A move leaves a Field' : 'Drag on the surface to pull it');
   };
 }
