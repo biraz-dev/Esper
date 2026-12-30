@@ -2,7 +2,7 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 30 December: pull a normal shape's clay in one press and drag, and an even gradient along a Cage
+## 30 December: pull a normal shape's clay in one press and drag, and an even gradient along a Cage (live 09:54 UTC, 30 December)
 
 On your word: "if you click drag on a normal sdf object, you get the whole effect and it leaves a field", and "I did notice an unpreditable artefact in the gradient, it seems to jump the surface in an unexpected way."
 
