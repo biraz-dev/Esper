@@ -61,26 +61,39 @@ export type CageRail = [number, number, number];
  * through those chosen, where it can slide as one). */
 export type CageSlide = { rails: CageRail[]; edges: number[][];
   /** With Symmetry on: the loop's twin is among the rails, and slides with it in the mirror. */
-  both?: true };
+  both?: true;
+  /** The ends (1: the slider's right; -1: its left) at which the loop cannot be merged into the next, as it stops part way
+   * round the cage; not told where it can at both. */
+  stops?: (1 | -1)[] };
 /** How far along its rails a slide's pose goes at most, in percent: past it, letting go merges the loop into the
  * next (a pose at the very end would squeeze the cells between flat). */
 export const CAGE_SLIDE_MOST = 95;
+/** The points that come towards each other as the rails' points slide that way (by the sign of `percent`), nothing between
+ * them: a loop and its twin on either side of the middle, with Symmetry on. */
+function facing(rails: readonly CageRail[], percent: number): Set<number> {
+  const next = new Map(rails.map(rail => [rail[1], rail[percent < 0 ? 0 : 2]]));
+  return new Set(rails.map(([, id]) => id).filter(id => next.get(next.get(id)!) === id));
+}
+/** Whether a loop and its twin slid that way meet each other, and no other loop. */
+export const cageSlideMeets = (rails: readonly CageRail[], percent: number): boolean => rails.length > 0 && facing(rails, percent).size === rails.length;
 /** The record with the rails' points slid `percent` of the way to the next (below zero: to the one before), as the
- * lab's Slide places them and as a drag writes a record; the record itself at 0, or where no number is given. */
+ * lab's Slide places them and as a drag writes a record; the record itself at 0, or where no number is given. Two that
+ * face each other share the way between them: each goes to the middle, and they do not pass through one another. */
 export function cageSlid(record: CageRecord, rails: readonly CageRail[], percent: number): CageRecord {
   if (!Number.isFinite(percent) || !percent || !rails.length) return record;
-  const share = Math.min(CAGE_SLIDE_MOST, Math.abs(percent)) / 100, verts = record.verts.slice() as CageRecord['verts'];
+  const far = Math.min(CAGE_SLIDE_MOST, Math.abs(percent)) / 100, meet = facing(rails, percent), verts = record.verts.slice() as CageRecord['verts'];
   for (const [minus, id, plus] of rails) {
-    const from = record.verts[id], to = record.verts[percent < 0 ? minus : plus];
+    const from = record.verts[id], to = record.verts[percent < 0 ? minus : plus], share = meet.has(id) ? far / 2 : far;
     verts[id] = [0, 1, 2].map(axis => from[axis] + share * (to[axis] - from[axis])) as CageRecord['verts'][number];
   }
   const next: CageRecord = { ...record, verts, freeform: true };
   delete next.frozen;
   return next;
 }
-/** What is said of a loop that Symmetry would send both ways at once, and of one that nears its own twin. */
-export const CAGE_SLIDE_ACROSS = 'With Symmetry on this loop cannot slide: it crosses the middle, and its two sides would go opposite ways · Switch Symmetry off to slide it';
-export const CAGE_MERGE_TWINS = 'The loop and its twin meet in the middle, so there is no loop for them to merge into · Switch Symmetry off to merge one into the other';
+/** What is said of a loop that Symmetry would send both ways at once, and of one that comes on its own twin with a part of
+ * itself alone. */
+export const CAGE_SLIDE_ACROSS = 'With Symmetry on this loop cannot slide: it lies across the middle, and its two sides would go opposite ways · Switch Symmetry off to slide it';
+export const CAGE_MERGE_TWINS = 'Only a part of the loop meets its twin there, so the two cannot be made one · Switch Symmetry off to merge one into the other';
 /** A Slide's refusal as the footer says it: the engine's two that speak of things Esper has no word or control for,
  * said in Esper's; the rest as any tool's (cageRefusalWords). */
 export function cageSlideWords(said: string): string {

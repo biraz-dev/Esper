@@ -73,7 +73,7 @@ test('with Symmetry on, a face chosen on one horn is lit on the other, and moves
   await page.keyboard.down('Shift'); await page.mouse.move(other.x, other.y); await page.mouse.down(); await page.mouse.move(other.x - 30, other.y - 60, { steps: 6 });
   await expect(status).toHaveText(/^Extrude · [\d.]+ mm out · Let go to keep the new cells, Escape to leave them$/, { timeout: 60_000 });
   await page.mouse.up(); await page.keyboard.up('Shift'); await idle(page);
-  await expect(status).toHaveText('Extrude · 1 new face chosen · Shift+drag pulls the next out of it · Ctrl+Z undoes');
+  await expect(status).toHaveText('Extrude on both sides · 1 new face chosen · Shift+drag pulls the next out of it · Ctrl+Z undoes');
   const pulled = await rest(), end = pulled.find(face => face.chosen), twin = pulled.find(face => face.lit);
   expect(end.x, 'the new face chosen is the left one\'s').toBeLessThan(middle); expect(near(twin, over(end))).toBeLessThan(6); expect(other.y - end.y).toBeGreaterThan(15);
   if (process.env.ESPER_SYMMETRY_PICTURE) await page.screenshot({ path: `${process.env.ESPER_SYMMETRY_PICTURE}-pulled.png` });

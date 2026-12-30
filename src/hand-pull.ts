@@ -20,10 +20,15 @@ export function pixelAt(camera: THREE.Camera, at: THREE.Vector3, height: number)
  * the hand, and a line that runs away from the eye cannot carry it off. Seen aslant it goes no more than twice as far as
  * the hand; where the surface looks at the eye, or away from it, `out` has no way across the screen, and up is out. */
 export function pullAlong(camera: THREE.Camera, view: { width: number; height: number }, shown: THREE.Vector3, out: THREE.Vector3, from: { clientX: number; clientY: number }): (now: { clientX: number; clientY: number }) => number {
-  const pixel = pixelAt(camera, shown, view.height), { clientX: x, clientY: y } = from;
+  const { along, scale } = pullWay(camera, view, shown, out), { clientX: x, clientY: y } = from;
+  return now => ((now.clientX - x) * along.x + (now.clientY - y) * along.y) * scale;
+}
+/** Which way across the screen pulls the clay at `shown` along `out`, how far each pixel of it goes, and whether that is
+ * `up` because the surface shows no way of its own there. */
+export function pullWay(camera: THREE.Camera, view: { width: number; height: number }, shown: THREE.Vector3, out: THREE.Vector3): { along: THREE.Vector2; scale: number; up: boolean } {
+  const pixel = pixelAt(camera, shown, view.height);
   const onScreen = (at: THREE.Vector3) => { const p = at.project(camera); return new THREE.Vector2(p.x * view.width / 2, -p.y * view.height / 2); };
-  const seen = onScreen(shown.clone().addScaledVector(out, pixel)).sub(onScreen(shown.clone())), share = seen.length();
-  if (share < .34) seen.set(0, -1); else seen.divideScalar(share);
-  const scale = pixel / Math.min(1, Math.max(.5, share < .34 ? 1 : share));
-  return now => ((now.clientX - x) * seen.x + (now.clientY - y) * seen.y) * scale;
+  const along = onScreen(shown.clone().addScaledVector(out, pixel)).sub(onScreen(shown.clone())), share = along.length(), up = share < .34;
+  if (up) along.set(0, -1); else along.divideScalar(share);
+  return { along, scale: pixel / Math.min(1, Math.max(.5, up ? 1 : share)), up };
 }

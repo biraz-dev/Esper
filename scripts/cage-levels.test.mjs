@@ -738,6 +738,9 @@ test('a helper grown past 256 MiB is not put away during a drag, nor in front of
   }
   // Let go, and a drag begun soon after: its poses go to the helper as it is.
   const letGo = settle(); answer(started[0], big); await letGo;
+  // (Cells asked for as Shift goes down over a face, and no pull made of them: the wait begins again.)
+  const cells = requests.edit(model, { kind: 'open', faces: [] }); started[0].onmessage({ data: { id: started[0].sent.at(-1).id, type: 'edited', edited: { model } } }); await cells;
+  assert.deepEqual(time.waits.map(wait => wait.off), [true, false], 'called off by the edit, and begun again after it');
   const next = pose();
   assert.equal(started.length, 1, 'put away in front of a drag begun after letting go');
   answer(started[0], big); await next; time.quiet();

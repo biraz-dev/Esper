@@ -67,12 +67,13 @@ export function cageSlidePlan(scripts: CageScripts, cage: CageModule, model: Cag
  * its points' twins. None where part of it has no twin, where the loop is its own twin, and where the twins are no loop
  * that the engine slides by those same rails (a handle joined across below and open above: every point has its twin, and
  * yet above there is no loop round a limb).
- * It throws where the loop's two sides would go opposite ways (one that lies in the middle plane, say).
+ * It throws where the loop's two sides would go opposite ways: one that lies in the middle plane, whatever lies on either
+ * side of it (each of its points is its own twin, and would leave the plane), or that crosses it.
  */
 export function cageTwinRails(scripts: CageScripts, cage: CageModule, model: CageModel, { rails, edges }: { rails: CageRail[]; edges: number[][] }, twins: readonly number[]): CageRail[] {
   const across = (rail: readonly number[]) => rail.map(id => twins[id]) as CageRail, had = new Map(rails.map(rail => [rail[1], rail])), mirrored = rails.map(across);
+  if (rails.every(([, id]) => twins[id] === id) || mirrored.some(rail => had.get(rail[1])?.some((id, end) => rail[end] >= 0 && id !== rail[end]))) throw new Error(CAGE_SLIDE_ACROSS);
   if (mirrored.some(rail => !rail.every(id => id >= 0))) return [];
-  if (mirrored.some(rail => had.get(rail[1])?.some((id, end) => id !== rail[end]))) throw new Error(CAGE_SLIDE_ACROSS);
   const others = mirrored.filter(rail => !had.has(rail[1]));
   if (!others.length) return [];
   let own: CageRail[];
@@ -122,6 +123,20 @@ export function cageCollapsed(model: CageModel, rails: readonly CageRail[], side
   return { model: next, from, onto };
 }
 
+/** The ends (1, -1: cageCollapsed) at which the loop of `rails`, and its twin of `others`, cannot be merged into the next, being
+ * no whole layer of the cage: asked with the rails, so that the page promises nothing there. */
+export function cageMergeStops(model: CageModel, rails: readonly CageRail[], others: readonly CageRail[]): (1 | -1)[] {
+  const mine = new Set(rails.map(rail => rail[1]));
+  return ([1, -1] as const).filter(side => {
+    try {
+      const { model: next, from, onto } = cageCollapsed(model, rails, side), now = new Map(from.map((id, index) => [id, index]));
+      // (One that comes on its twin there becomes one with it: cageMerged, `middle`.)
+      if (!others.some(rail => mine.has(rail[side > 0 ? 2 : 0]))) cageCollapsed(next, others.map(rail => rail.map(id => now.get(onto[id])!) as CageRail), side);
+      return false;
+    } catch { return true; }
+  });
+}
+
 /** A cage with a loop merged away, the edges of the loop it went into, and each point's number `now` (of one that went,
  * the number of the point it went onto). */
 export type CageMergedLoop = { model: CageModel; edges: number[][]; now: number[] };
@@ -135,13 +150,22 @@ type Face = { ids: number[]; grid: ArrayLike<number> };
  * now reaches across where the loop was takes its surface from the two faces it replaces, shared out by the lengths
  * of the cage's edges there. Where the new cage's surface is the old one already (a loop that a Loop cut made and nothing moved),
  * nothing is stored. Local junction widths are carried by the engine, as through the lab's edits.
+ *
+ * `middle`: the two loops meet half way and become one there (a loop and its twin, with Symmetry on). The faces on either
+ * side then reach over half of the layer that is gone.
  */
-export function cageMerged(scripts: CageScripts, model: CageModel, rails: readonly CageRail[], side: 1 | -1): CageMergedLoop {
+export function cageMerged(scripts: CageScripts, model: CageModel, rails: readonly CageRail[], side: 1 | -1, middle = false): CageMergedLoop {
   const { Cage, Subdivision } = scripts;
   const base = Cage.checkpoint(model);
   delete base.frozen;
-  const { model: next, from, onto } = cageCollapsed(base, rails, side);
+  const { model: next, from, onto } = cageCollapsed(base, rails, side), renumbered = new Map(from.map((id, index) => [id, index]));
   const moving = new Set(rails.map(rail => rail[1]));
+  // (Each point of the layer that goes, and the one across it that it comes to; with `middle` those come as well.)
+  const across = new Map(rails.map(([, id]) => [id, onto[id]] as const)), part = middle ? .5 : 1;
+  if (middle) for (const [id, to] of [...across]) {
+    across.set(to, id);
+    next.verts[renumbered.get(to)!] = [0, 1, 2].map(axis => (base.verts[id][axis] + base.verts[to][axis]) / 2) as CageModel['verts'][number];
+  }
   const before = Cage.topology(base) as CageLabTopology, after = Cage.topology(next) as CageLabTopology;
   if (base.junctions) Cage.transferJunctions(base, next);
   const old = Subdivision.patches(Cage.pack(base, before)) as Patches;
@@ -179,12 +203,12 @@ export function cageMerged(scripts: CageScripts, model: CageModel, rails: readon
     // rails for one, so no face has all four corners slid.)
     for (let k = 0; k < 4 && !reach; k++) {
       const ends = [was[k], was[(k + 1) % 4]];
-      if (!ends.every(id => moving.has(id)) || was.filter(id => moving.has(id)).length !== 2) continue;
-      const far = ends.map(id => onto[id]), sliver = oldFaces.get(Cage.key([...ends, ...far]));
+      if (!ends.every(id => across.has(id)) || was.filter(id => across.has(id)).length !== 2) continue;
+      const far = ends.map(id => across.get(id)!), sliver = oldFaces.get(Cage.key([...ends, ...far]));
       if (!sliver) continue;
       const behind = [was[(k + 3) % 4], was[(k + 2) % 4]];
       reach = { k, sliver, far, share: ends.map((id, end) => {
-        const own = length(behind[end], id), gone = length(id, far[end]);
+        const own = length(behind[end], id), gone = part * length(id, far[end]);
         return own + gone > 0 ? own / (own + gone) : 1;
       }) };
     }
@@ -205,7 +229,7 @@ export function cageMerged(scripts: CageScripts, model: CageModel, rails: readon
           const q = t > 0 ? Math.min(1, s / t) : 1;
           point = sampled(source, new Map([[was[k], (1 - r) * q], [was[k1], r * q], [was[k2], r * (1 - q)], [was[k3], (1 - r) * (1 - q)]]));
         } else {
-          const q = (s - t) / (1 - t);
+          const q = part * (s - t) / (1 - t);
           point = sampled(sliver, new Map([[far[0], (1 - r) * q], [far[1], r * q], [was[k1], r * (1 - q)], [was[k], (1 - r) * (1 - q)]]));
         }
       }
@@ -220,7 +244,7 @@ export function cageMerged(scripts: CageScripts, model: CageModel, rails: readon
   });
   if (most > 1e-6 * (size || 1)) next.detail = detail;
   // The loop it was merged into, to be chosen: the edges the slid loop's own edges fell on.
-  const edges = new Map<string, number[]>(), renumbered = new Map(from.map((id, index) => [id, index]));
+  const edges = new Map<string, number[]>();
   for (const { ids } of before.edges) {
     if (!ids.every(id => moving.has(id))) continue;
     const [a, b] = ids.map(id => renumbered.get(onto[id])!);

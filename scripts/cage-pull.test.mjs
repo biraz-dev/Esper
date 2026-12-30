@@ -86,7 +86,8 @@ test('a turned cell grows out with the angle, all of its first step from ten deg
 
 // Seen failing on: the steps read in the record's units and not in millimetres, or without the Cage's own turn and scale;
 // each face going out by its own step's length and not the pressed one's; the weights left out; a point that two faces
-// share moved twice.
+// share moved twice; and, of two that only touch at a corner, its two steps added up and not the mean of them; as far as the
+// first of them would go, and not the one that is held.
 test('a face pulled straight out goes as far as the hand along its own first step, the others chosen with it as far; a move takes each end point by its handle\'s', () => {
   const record = cageForm('horns'), faces = cageOuterFaces(record), mesh = new THREE.Object3D();
   mesh.position.set(12, -4, 7); mesh.scale.setScalar(1.5); mesh.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), .4); mesh.updateMatrixWorld();
@@ -112,6 +113,23 @@ test('a face pulled straight out goes as far as the hand along its own first ste
     assert.deepEqual(next.verts.slice(0, record.verts.length), model.verts.slice(0, record.verts.length));
     assert.deepEqual([next.cells, next.freeform, 'frozen' in next], [model.cells, true, false]);
   }
+  // Two faces that only touch at a corner, now one of them held and now the other: that corner has an end for each, and its
+  // handle goes by the mean of their steps; the held one goes as far as the hand, and by its own steps, not the other's. (On a
+  // Cage drawn out along one axis, where the same step is longer one way than another.)
+  const long3 = new THREE.Object3D(); long3.scale.set(2.2, 1, .6); long3.rotation.set(.3, 1.1, -.4); long3.updateMatrixWorld();
+  const linear3 = new THREE.Matrix3().setFromMatrix4(long3.matrixWorld), inWorld = step => new THREE.Vector3(...step).multiplyScalar(25).applyMatrix3(linear3); let judged = 0, unlike = 0;
+  faces.forEach((one, a) => faces.forEach((two, b) => {
+    const shared = one.filter(id => two.includes(id)); if (b <= a || shared.length !== 1 || (a + b) % 3) return;
+    const pair = builder.edit(record, { kind: 'open', faces: [[...one], [...two]] }), every = [...new Set([...one, ...two])], holds = every.map(id => ({ id, handle: cagePointWorld(long3, record, id), point: cagePointWorld(long3, record, id), weight: 1, soft: false }));
+    const ends = id => pair.opened.filter(({ source }) => source === id).map(({ step }) => inWorld(step)); assert.deepEqual([ends(shared[0]).length, pair.opened.length], [2, 8]);
+    const mean = id => ends(id).reduce((sum, step) => sum.add(step), new THREE.Vector3()).divideScalar(ends(id).length), long = ids => ids.reduce((sum, id) => sum.add(mean(id)), new THREE.Vector3()).divideScalar(4).length();
+    for (const held of [one, two]) {
+      const went = pulledOut(long3, pair.opened, holds, held, 6); every.forEach((id, i) => { const off = went[i].at.distanceTo(holds[i].handle.clone().addScaledVector(mean(id), 6 / long(held))); assert.ok(off < 1e-9, `faces ${a} and ${b}: point ${id} ${off} mm off`); });
+      judged++;
+    }
+    if (Math.abs(long(one) / long(two) - 1) > .1) unlike++;
+  }));
+  assert.ok(judged > 20 && unlike > 3, `${judged} judged, ${unlike} pairs with steps of unlike length`);
   // A move: each end point goes with the handle of the point it left; nothing moved is the opened cage itself.
   const still = handles.map(({ handle }) => ({ at: handle }));
   assert.equal(pulledCage(mesh, model, opened, handles, still), model);

@@ -46,7 +46,7 @@ export function createCageSoftView(root: ParentNode, set: (patch: Partial<SoftSe
     if (way) setValue(way, state.along ? 'surface' : 'volume');
     if (leaves) {
       setValue(leaves, state.field === false || state.mirrored ? 'points' : 'field'); setProperty(leaves, 'disabled', !!state.mirrored);
-      setProperty(leaves, 'title', state.mirrored ? 'With Symmetry on, a soft move moves the points themselves, on both sides, and leaves no Field.' : '');
+      if (state.mirrored) setProperty(leaves, 'title', 'With Symmetry on, a soft move moves the points themselves, on both sides, and leaves no Field.'); else leaves.removeAttribute('title');
     }
     if (count) setProperty(count, 'textContent', state.on ? state.carried ? `${state.carried} more point${state.carried === 1 ? '' : 's'}` : 'none in reach' : '');
   };

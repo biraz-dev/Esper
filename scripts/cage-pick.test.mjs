@@ -9,7 +9,7 @@ import { load } from './load-typescript.mjs';
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build'), { cageOuterFaces } = await load('cage-parts'), { CAGE_FORMS, cageForm } = await load('cage-forms');
-const { skinFaceAt, lineNear, EDGE_NEAR, SKIN_NEAR } = await load('cage-pick');
+const { faceInSight, skinFaceAt, lineNear, EDGE_NEAR, SKIN_NEAR } = await load('cage-pick');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 /** A place on a face's patch, `u` and `v` of the way across it (0 to 1), between the skin's own places. */
@@ -66,4 +66,56 @@ test('an edge is picked by a click beside its line, the nearest of them, no fart
   const lines = [[[0, 0], [100, 0]], null, [[0, 20], null, [50, 20], [100, 20]], [[200, 200]]];
   assert.equal(EDGE_NEAR, 11);
   assert.deepEqual([[50, 4], [70, 13], [50, 10.5], [-8, 0], [-12, 0], [25, 28], [75, 30.5], [200, 200]].map(([x, y]) => lineNear(lines, x, y)), [0, 2, 2, 0, -1, -1, 2, -1]);
+});
+
+// Seen failing on: the tiles that look away taken for those that look at the eye; an eye far off taken for one at that
+// place, and one near by for a way; the first outline found and not the longest; the tiles' own way round trusted on a
+// Cage turned inside out; tiles without a place counted.
+test('what is in sight of a face is outlined on its own patch: all of its border where all of it looks at the eye, none where none does, and else the clay between, by an area taken another way', () => {
+  const minus = (a, b) => a.map((x, k) => x - b[k]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const count = { whole: 0, none: 0, part: 0, two: 0 };
+  // (And two whose every point has been pulled about, on which a face may show in two pieces.)
+  const pulled = [3, 8].map(seed => ['curl', 'handle'].map(name => { const form = cageForm(name); let now = seed * 7919; return [`${name} pulled about, ${seed}`, { ...form, freeform: true, verts: form.verts.map(at => at.map(x => x + ((now = (now * 16807) % 2147483647) / 2147483647 - .5))) }]; })).flat();
+  for (const [name, form, inside] of [...forms.flatMap(each => [[...each, false], [...each, true]]), ...pulled.map(each => [...each, false])]) {
+    // (Turned inside out as a whole: drawn in the mirror.)
+    const record = inside ? { ...form, freeform: true, verts: form.verts.map(([x, y, z]) => [-x, y, z]) } : form;
+    const { skin, parts, bounds } = builder.build(record, 0), { side } = skin, faces = cageOuterFaces(record).length, long = Math.max(...[0, 1, 2].map(k => bounds[k + 3] - bounds[k])), middle = [0, 1, 2].map(k => (bounds[k] + bounds[k + 3]) / 2);
+    const place = (f, slot) => { const at = 3 * skin.charts[side * side * f + slot]; return [...skin.at.subarray(at, at + 3)]; };
+    for (let turn = 0; turn < 7; turn++) {
+      const way = [Math.cos(turn * .9 + .2), .8 * Math.sin(turn * 1.7), Math.sin(turn * .9 + .2)], far = turn % 2 === 0;
+      const eye = far ? [...way, 0] : [...middle.map((x, k) => x + 1.6 * long * way[k]), 1];
+      for (let f = 0; f < faces; f++) {
+        const out = [...parts.faceNormals.subarray(3 * f, 3 * f + 3)], found = faceInSight(skin, f, eye, out);
+        // Each tile as its two triangles, facing the way the form does there: by the face's middle, whose normal is known.
+        const tiles = Array.from({ length: (side - 1) ** 2 }, (_, i) => { const a = side * Math.floor(i / (side - 1)) + i % (side - 1); return [a, a + 1, a + side + 1, a + side].map(slot => place(f, slot)); });
+        const area = ([a, b, c, d]) => cross(minus(c, a), minus(d, b)).map(x => x / 2), sign = Math.sign(dot(area(tiles[(side - 1) * ((side - 1) >> 1) + ((side - 1) >> 1)]), out));
+        const share = tiles.map(tile => sign * dot(area(tile), far ? way : minus(eye.slice(0, 3), [0, 1, 2].map(k => tile.reduce((sum, at) => sum + at[k], 0) / 4)))), seen = share.filter(value => value > 0).length;
+        if (!seen) { count.none++; assert.deepEqual(found, [], `${name}, face ${f}`); continue; }
+        // A closed way round, each place a step of the patch from the one before.
+        const slots = found.map(at => Array.from({ length: side * side }, (_, slot) => slot).filter(slot => minus(place(f, slot), at).every(x => x === 0)));
+        assert.ok(found.length >= 4 && slots.every(list => list.length), `${name}, face ${f}: its own places`);
+        assert.ok(slots.every((list, i) => list.some(slot => slots[(i + 1) % slots.length].some(next => [1, side].includes(Math.abs(next - slot))))), `${name}, face ${f}: step by step`);
+        if (seen === tiles.length) { count.whole++; assert.equal(found.length, 4 * (side - 1), `${name}, face ${f}: its whole border`); continue; }
+        if (!far) { count.part++; continue; }
+        // From far off, the area drawn is that of the tiles in sight (where they lie in one piece; else the most of it).
+        const drawn = sign * dot(found.reduce((sum, at, i) => sum.map((x, k) => x + cross(at, found[(i + 1) % found.length])[k] / 2), [0, 0, 0]), way), all = share.reduce((sum, value) => sum + Math.max(0, value), 0);
+        const single = Math.abs(drawn - all) < 1e-4 * all; count[single ? 'part' : 'two']++;
+        if (single) continue;
+        // (In more than one piece: the one with the longest border, each piece's told by going over its tiles; two that meet
+        // in a corner may be taken as one.)
+        const left = new Set(share.flatMap((value, i) => value > 0 ? [i] : [])), wide = side - 1, over = i => [i % wide ? i - 1 : -1, i % wide < wide - 1 ? i + 1 : -1, i - wide, i + wide < wide * wide ? i + wide : -1], borders = [];
+        for (const from of [...left]) if (left.delete(from)) {
+          const piece = [from];
+          for (const i of piece) for (const next of over(i)) if (left.delete(next)) piece.push(next);
+          borders.push(piece.reduce((sum, i) => sum + over(i).filter(next => !(next >= 0 && share[next] > 0)).length, 0));
+        }
+        assert.ok(drawn < 1.0001 * all && found.length >= Math.max(...borders) - (borders.length > 1 ? 0 : 4 * wide) && found.length <= borders.reduce((sum, border) => sum + border, 0), `${name}, face ${f}: ${drawn} of ${all}, ${found.length} places of ${borders}`);
+      }
+    }
+  }
+  assert.ok(count.whole > 300 && count.none > 300 && count.part > 200 && count.two > 5, JSON.stringify(count));
+  // A face with no patch, or no places, has none.
+  const { skin, parts } = builder.build(cageForm('box'), 0), out = parts.faceNormals.subarray(0, 3), eye = [...out, 0];
+  assert.equal(faceInSight(skin, 0, eye, out).length, 4 * (skin.side - 1));
+  assert.deepEqual(faceInSight({ ...skin, corners: skin.corners.slice().fill(-1) }, 0, eye, out), []); assert.deepEqual(faceInSight({ ...skin, at: skin.at.slice().fill(NaN) }, 0, eye, out), []);
 });

@@ -202,7 +202,9 @@ dialog .rename-fields { display: grid; gap: 12px; }
 .field-soft { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 2px 0 6px; }
 .field-soft small { flex-basis: 100%; }
 .cage-soft[hidden] { display: none; }
-.cage-soft label { display: flex; align-items: center; gap: 6px; flex: none; width: auto; }
+/* (No wider than the row: in a narrow window the longest box gives way.) */
+.cage-soft label { display: flex; align-items: center; gap: 6px; flex: none; width: auto; max-width: 100%; }
+.cage-soft select { min-width: 0; }
 .cage-soft input[type="number"] { width: 5em; }
 .cage-soft input[type="checkbox"] { width: auto; flex: none; margin: 0; }
 .cage-soft small { opacity: .75; margin: 0; }

@@ -318,7 +318,13 @@ test('on a cage pulled about by hand every face and edge takes its tools, the fo
       count[tool][0]++; if (typeof alone === 'string') count[tool][1]++; else { assert.equal(text(edited.model), text(alone), `${form} ${size} ${tool} ${i}: as the lab makes it`); if (edited.joined) met++; continue; }
       assert.equal(text(record), before); assert.equal(text(edited.model.verts.slice(0, had)), text(record.verts), 'the points it had stay');
       assert.ok(cageChosenAfter(edited.model, edited).length > 0 && edited.chosen.every(ids => ids.every(id => id >= had)), `${form} ${tool} ${i}: its new parts, of the outside`);
-      if (tool === 'extrude') { assert.deepEqual([edited.model.verts.length - had, edited.model.cells.length - record.cells.length, !!edited.joined], [4, 1, false]); continue; }
+      if (tool === 'extrude') {
+        assert.deepEqual([edited.model.verts.length - had, edited.model.cells.length - record.cells.length, !!edited.joined], [4, 1, false]);
+        // (By the lab's own first step, which the cells opened for a pull are told: they are held to the lab's Extrude below.)
+        const { model: cells, opened } = builder.edit(record, { kind: 'open', faces: ask.faces });
+        assert.deepEqual(opened.map(({ source, cap, step }) => cells.verts[cap].every((value, axis) => value === record.verts[source][axis] && Math.abs(edited.model.verts[cap][axis] - value - step[axis]) < 1e-12)), [true, true, true, true]);
+        continue;
+      }
       if (i > step) continue;
       // The form is held, sample for sample, as on a sound cage.
       grid ??= builder.build(record).grid; const after = builder.build(edited.model).grid;
@@ -340,6 +346,77 @@ test('on a cage pulled about by hand every face and edge takes its tools, the fo
   assert.ok(said.length > 3 && said.some(words => cageRefusalWords(words) !== words), `${said.length} refused`);
 });
 
+// The form after an Inset or a Loop cut is made from the surface as it was, and so tells nothing of where the new points are.
+// Each is a fixed mean of points the cage had: on a cage carried on past two sound ones, in a straight line and until it
+// folds, it is what the two sound ones have, carried on alike.
+// Seen failing on: a later try's Loop cut at 0.05 whatever was asked; its Inset's border 0.9; its new points 1.3 times too
+// far out.
+test('an Inset and a Loop cut on a cage pulled about by hand put their new points where they do on a sound one', () => {
+  let judged = { inset: 0, loop: 0 }, taken = 0;
+  for (const form of FORMS) for (const [seed, far] of [[5, 9], [21, 14]]) {
+    const plain = cageForm(form), sound = [seed, seed + 1].map(at => pulledAbout(plain, .05, at)), folded = { ...sound[0], verts: sound[0].verts.map((at, id) => at.map((value, axis) => value + far * (sound[1].verts[id][axis] - value))) };
+    const faces = cageOuterFaces(plain), edges = cageOuterEdges(plain), asks = [...faces.flatMap((ids, i) => i % 5 === 1 ? [[.05, .25, .8][i % 3]].map(amount => ({ kind: 'inset', faces: [[...ids]], amount })) : []),
+      ...edges.flatMap((ids, i) => i % 9 === 1 ? [{ kind: 'loop', edge: [...ids], at: [.2, .5, .7][i % 3] }] : [])];
+    for (const ask of asks) {
+      if (typeof byTheLab(folded, ask) !== 'string') { taken++; continue; }
+      const [a, b, now] = [sound[0], sound[1], folded].map(record => { try { return builder.edit(record, ask); } catch (error) { return error.message; } });
+      if ([a, b, now].some(each => typeof each === 'string')) continue;
+      assert.deepEqual([now.model.cells, now.chosen], [a.model.cells, a.chosen], `${form}: ${text(ask)}`);
+      const off = Math.max(...now.model.verts.flatMap((at, id) => at.map((value, axis) => Math.abs(value - a.model.verts[id][axis] - far * (b.model.verts[id][axis] - a.model.verts[id][axis])))));
+      assert.ok(off < 1e-9, `${form}: ${text(ask)}: ${off} off`); judged[ask.kind]++;
+    }
+  }
+  assert.ok(judged.inset > 12 && judged.loop > 12, `${text(judged)} judged, ${taken} taken by the lab itself`);
+});
+
+/** How much clay a cage's form has, in cubic centimetres. */
+const clay = record => {
+  const { triangles } = builder.build(record); let sum = 0;
+  for (let i = 0; i < triangles.length; i += 9) { const [a, b, c, d, e, f, g, h, k] = triangles.subarray(i, i + 9); sum += a * (e * k - f * h) + b * (f * g - d * k) + c * (d * h - e * g); }
+  return sum / 6000;
+};
+// Seen failing on: the mark left out that a cage has once a hand has moved a point of it, so that a cell folded by a later
+// try's Inset takes the whole form away at the next edit (the review of 30 December: the clay gone, with no word of the tool's).
+test('a tool that only a later try takes, on a form that nobody has moved, leaves a cage that the next tool can go on from', () => {
+  let later = 0, went = 0;
+  for (const form of FORMS) for (const face of [0, 3]) {
+    const plain = cageForm(form), first = builder.edit(plain, cageEditOf(plain, 'inset', [face])).model, had = new Set(cageOuterFaces(plain).map(cagePartKey)), size = clay(first);
+    for (const [border, ids] of cageOuterFaces(first).entries()) {
+      if (had.has(cagePartKey(ids)) || ids.every(id => id >= plain.verts.length)) continue;
+      const ask = cageEditOf(first, 'inset', [border]); if (typeof byTheLab(first, ask) !== 'string') continue;
+      later++; assert.equal(first.freeform, undefined);
+      const twice = builder.edit(first, ask).model, count = cageOuterFaces(twice).length;
+      for (const next of [builder.edit(twice, cageEditOf(twice, 'extrude', [count - 1])).model, cageCreased(twice, [later % cageOuterEdges(twice).length], 1)]) { const now = clay(next); assert.ok(now > .8 * size, `${form}, face ${face}, border ${border}: ${now} of ${size}`); went++; }
+    }
+  }
+  assert.ok(later > 12 && went === 2 * later, `${later} taken by a later try, ${went} gone on from`);
+});
+
+// Seen failing on: the cage's cells taken as they come (each new cell goes in, and takes the form away); the step alone
+// turned round; one with a surface from before stored by its faces' corners turned round as well.
+test('a cage turned over as a whole, one side pushed right through the other, takes its tools as any other: the new cells go out of the form that shows', () => {
+  let grown = 0;
+  for (const [axis, side, by] of [[1, 1, -1.9], [0, 1, -2.4], [2, -1, 2.1]]) {
+    const box = cageForm('box'), middle = [0, 1, 2].map(k => box.verts.reduce((sum, at) => sum + at[k], 0) / 8);
+    const over = { ...box, verts: box.verts.map(at => at.map((value, k) => k === axis && side * (value - middle[k]) > 0 ? value + by : value)), freeform: true }, size = clay(over), centre = [0, 1, 2].map(k => over.verts.reduce((sum, at) => sum + at[k], 0) / 8);
+    assert.ok(size > 1 && typeof byTheLab(over, cageEditOf(over, 'extrude', [0])) === 'string');
+    cageOuterFaces(over).forEach((ids, face) => {
+      const out = [0, 1, 2].map(k => ids.reduce((sum, id) => sum + over.verts[id][k], 0) / 4 - centre[k]), { model, opened } = builder.edit(over, { kind: 'open', faces: [[...ids]] });
+      assert.ok(opened.every(({ step }) => step.reduce((sum, value, k) => sum + value * out[k], 0) > 0), `face ${face}: out of the form`);
+      const now = clay(builder.edit(over, cageEditOf(over, 'extrude', [face])).model); assert.ok(now > 1.05 * size, `face ${face}: ${size} to ${now}`);
+      // Pulled as a hand pulls it, out and then in by less than the slab is thick.
+      const pulled = share => clay({ ...model, verts: model.verts.map((at, id) => { const each = opened.find(({ cap }) => cap === id); return each ? at.map((value, k) => value + share * each.step[k]) : at; }), freeform: true });
+      const [less, more] = [pulled(-.3), pulled(1.5)]; assert.ok(less > .2 * size && less < now && more > now, `face ${face}: ${less}, ${now}, ${more} of ${size}`); grown++;
+    });
+    const inset = builder.edit(over, cageEditOf(over, 'inset', [2])).model; assert.ok(Math.abs(clay(inset) - size) < .01 * size, 'an Inset holds the form');
+  }
+  assert.equal(grown, 18);
+  // With a surface from before in it: refused, in words, as before.
+  const plain = cageForm('box'), cut = builder.edit(plain, cageEditOf(plain, 'inset', [1])).model, top = Math.max(...cut.verts.map(at => at[1])), mirrored = { ...cut, verts: cut.verts.map(([x, y, z]) => [x, top - y, z]), freeform: true }; delete mirrored.frozen;
+  assert.ok(mirrored.detail);
+  for (const kind of ['extrude', 'open']) assert.notEqual(cageRefusalWords(refusal(() => builder.edit(mirrored, { kind, faces: [[...cageOuterFaces(mirrored)[0]]] })) ?? ''), refusal(() => builder.edit(mirrored, { kind, faces: [[...cageOuterFaces(mirrored)[0]]] })) ?? '', kind);
+});
+
 // Seen failing on: no third try; the engine, or the lab's scripts, left letting folds be once an edit is over.
 test('the third try lets folds in the surface\'s own charts be, and neither it nor the second is left so for the edits after it', async () => {
   const own = cageLab(), cage = await loadCageModule({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, own), tries = [];
@@ -357,6 +434,30 @@ test('the third try lets folds in the surface\'s own charts be, and neither it n
     }
   }
   assert.ok(thirds.extrude > 1 && thirds.loop > 1, `${JSON.stringify(thirds)} went to the third try`);
+});
+
+// Seen failing on: a cage that a later try made left as one whose folds are refused: the engine then makes no form of it (the
+// review of 30 December: an Extrude of a face in the border of an Inset made in the border of an Inset); one marked so
+// where the first try took the edit, which is not as the lab makes it.
+test('edit after edit on a cage never pulled about: every cage that comes back makes a form, also where only a later try took the edit; Inset and Loop cut hold it as it was', () => {
+  let later = 0, held = 0, state = 77; const random = most => { state = state * 16807 % 2147483647; return state % most; };
+  const any = tool => record => cageEditOf(record, tool, [random((tool === 'loop' ? cageOuterEdges : cageOuterFaces)(record).length)]);
+  const inset = (items, amount) => record => ({ ...cageEditOf(record, 'inset', items), amount }), extrude = (...items) => record => cageEditOf(record, 'extrude', items), loop = (...edge) => () => ({ kind: 'loop', edge, at: .5 });
+  const chains = [
+    ['box', inset([4], .25), inset([4], .25), extrude(3)], ['box', inset([4], .25), inset([2], .25), extrude(1)], ['box', inset([3], .25), loop(5, 7), inset([8], .25), extrude(15)],
+    ['horns', inset([19], .04), extrude(16)], ['handle', inset([3, 1], .03), extrude(1, 0)], ...FORMS.map(form => [form, ...['inset', 'loop', 'extrude', 'inset'].map(any)]),
+  ];
+  for (const [form, ...steps] of chains) {
+    let record = cageForm(form), grid = builder.build(record).grid;
+    steps.forEach((ask, step) => {
+      const edit = ask(record), what = `${form}, step ${step + 1}: ${text(edit)}`, alone = byTheLab(record, edit), { model } = builder.edit(record, edit);
+      if (typeof alone === 'string') { later++; assert.equal(model.freeform, true, what); } else assert.equal(model.freeform, alone.freeform, `${what}: as the lab makes it`);
+      let after; try { after = builder.build(model).grid; } catch (error) { assert.fail(`${what}: no form (${error.message})`); }
+      if (edit.kind !== 'extrude') { let differ = after.length === grid.length ? 0 : -1; for (let k = 0; !(differ < 0) && k < grid.length; k++) if (grid[k] !== after[k]) differ++; assert.equal(differ, 0, `${what}: the form as it was`); held++; }
+      record = model; grid = after;
+    });
+  }
+  assert.ok(later >= 5 && held > 15, `${later} by a later try, ${held} forms held`);
 });
 
 // Seen failing on: an engine that stopped, or a fault of the code, tried again; a refusal said in the first try's words
@@ -522,7 +623,9 @@ test('the Inspector\'s row shows the tools of the part picked: Crease and Loop c
   show({ part: 'face', chosen: 1, working: false, tools: [{ tool: 'extrude' }, { tool: 'inset' }] });
   assert.deepEqual([button('extrude').disabled, button('inset').disabled], [false, false]);
   // (Each says its key, and how the hand does the same: cage-pull.ts.)
-  assert.match(button('extrude').title, / Shift\+E\. By hand: Shift\+drag a chosen face, or the Move or Rotate gizmo\.$/); assert.match(button('inset').title, / I\. By hand, as wide as you like: Shift\+drag the Scale gizmo\.$/);
+  assert.match(button('extrude').title, / Shift\+E\. By hand: Shift\+drag a chosen face, or the gizmo, with Move or Rotate\.$/); assert.match(button('inset').title, / I\. By hand, as wide as you like: Shift\+drag a chosen face, or the gizmo, with Scale\.$/);
+  // (Half of an Inset's amount lies on each side of the face: a quarter is an eighth of the width along each.)
+  assert.equal(cageEditOf(cageForm('box'), 'inset', [0]).amount, 1 / 4); assert.match(button('inset').title, /^Puts a border inside each chosen face, an eighth of its width on each side, /);
   button('extrude').onclick(); button('inset').onclick();
   assert.deepEqual(used, ['extrude', 'inset']);
   // Edges: the crease they have in the box, Mixed where they differ, and Loop cut off with more than one chosen.

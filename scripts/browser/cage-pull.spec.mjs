@@ -79,31 +79,68 @@ for (const display of ['meshes', 'the GPU display']) test(`a click anywhere on a
   await expect(status).toHaveText(/^Extrude · [\d.]+ mm out · /, { timeout: 60_000 });
   await page.keyboard.press('Escape'); await page.mouse.up(); await page.keyboard.up('Shift'); await idle(page);
   expect(was(await rest('face'))).toBe(was(faces)); expect(await chosen()).toEqual([top.id]);
-  // The gizmo's own arrow, straight up from its middle, with Shift held: Move.
-  const hold = async (way, up, by) => {
+  // The gizmo's own arrow, straight up from its middle, with Shift held: Move. (`side`: a ring's end, to the right of it.)
+  const hold = async (way, [right, down], by, side = false) => {
     await key(page, way);
-    for (const from of [70, 55, 85, 100, 40]) {
+    for (const from of [70, 63, 55, 85, 100, 40]) {
+      const [x, y] = side ? [middle.x + from, middle.y] : [middle.x, middle.y - from];
       await page.keyboard.down('Shift');
-      await page.mouse.move(middle.x, middle.y - from); await page.mouse.down(); await page.mouse.move(middle.x, middle.y - from - up, { steps: 5 });
-      try { await expect(status).toHaveText(by, { timeout: 5_000 }); return; } catch { /* not on the arrow: let go, as nothing */ }
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + right, y + down, { steps: 5 });
+      try { await expect(status).toHaveText(by, { timeout: 5_000 }); return { x, y }; } catch { /* not on the gizmo: let go, as nothing */ }
       await page.keyboard.press('Escape'); await page.mouse.up(); await page.keyboard.up('Shift'); await idle(page);
       await page.mouse.click(clay.x, clay.y); await idle(page);
     }
-    throw new Error(`the gizmo has no arrow above its middle for ${way}`);
+    throw new Error(`the gizmo has nothing ${side ? 'beside' : 'above'} its middle for ${way}`);
   };
-  const letGo = async () => { await page.mouse.up(); await page.keyboard.up('Shift'); await idle(page); };
-  await hold('w', 45, 'Extrude · Let go to keep the new cell, Escape to leave it');
+  const letGo = async () => { await page.mouse.up(); await page.keyboard.up('Shift'); await idle(page); }, byGizmo = 'Extrude · Let go to keep the new cell, Escape to leave it';
+  await hold('w', [0, -45], byGizmo);
   await letGo(); await expect(status).toHaveText(kept);
   expect(top.y - (await rest('face')).find(face => face.chosen).y).toBeGreaterThan(20);
   await key(page, 'Control+z'); expect(was(await rest('face'))).toBe(was(faces));
   // Scale, towards the middle and past it (by a third, so that the border's own handles stand apart): the border's
   // outline, then the cut as it lets go.
+  const border = /^Inset · A border \d+% of the face's width on each side · Let go to cut it in, Escape to leave it$/, info = page.locator('#transform-info');
   await page.mouse.click(clay.x, clay.y); await idle(page);
-  await hold('e', -120, /^Inset · A border of \d+% · Let go to cut it in, Escape to leave it$/);
+  const arrow = await hold('e', [0, 120], border);
   await expect(page.locator('.cage-wires polyline[data-cut][visibility="visible"]')).toHaveCount(4);
   await letGo(); await expect(status).toHaveText('Inset · 1 new face chosen · W moves it · Ctrl+Z undoes', { timeout: 60_000 });
   await expect(page.locator('.cage-wires polyline[data-cut][visibility="visible"]')).toHaveCount(0);
   // (The border's faces nearer the view: the others look away from it.)
   expect((await rest('face')).length, 'the border\'s faces').toBeGreaterThan(faces.length);
   await key(page, 'Control+z'); expect(was(await rest('face'))).toBe(was(faces));
+  // (The rest is the same however the form is drawn.)
+  if (display !== 'meshes') return;
+  // Brought back to where it pressed: nothing, and the gizmo's own figures say so.
+  const pressed = async (at, ...steps) => { await page.keyboard.down('Shift'); await page.mouse.move(at.x, at.y); await page.mouse.down(); for (const [right, down] of steps) await page.mouse.move(at.x + right, at.y + down, { steps: 5 }); };
+  await page.mouse.click(clay.x, clay.y); await idle(page);
+  await pressed(arrow, [0, 60]); await expect(status).toHaveText(border); await expect(info).not.toHaveText(/Scale: 1\.00, 1\.00, 1\.00$/);
+  await page.mouse.move(arrow.x, arrow.y + 2); await letGo();
+  await expect(status).toHaveText('Inset · Scale the face down to give it a border'); await expect(info).toHaveText(/ · Scale: 1\.00, 1\.00, 1\.00$/);
+  expect(was(await rest('face'))).toBe(was(faces)); expect(await chosen()).toEqual([top.id]);
+  // With Scale the tool, the face itself dragged with Shift is inset as well. (Pressed near one corner after another, until it
+  // is the face that has the press and not one of the gizmo's broad arms: back where it pressed, the words say which.)
+  let ofFace = false;
+  for (const corner of points) {
+    const at = { x: top.x + .8 * (corner.x - top.x), y: top.y + .8 * (corner.y - top.y) };
+    await pressed(at, [0, -60], [0, -2]); await page.waitForTimeout(100); ofFace = await status.textContent() === 'Inset · Drag to give the face a border';
+    if (ofFace) { await page.mouse.move(at.x, at.y - 60, { steps: 5 }); break; }
+    await page.keyboard.press('Escape'); await letGo(); expect(was(await rest('face'))).toBe(was(faces));
+  }
+  expect(ofFace, 'the face itself pressed').toBe(true); await expect(status).toHaveText(border);
+  await letGo(); await expect(status).toHaveText('Inset · 1 new face chosen · W moves it · Ctrl+Z undoes', { timeout: 60_000 });
+  await key(page, 'Control+z'); expect(was(await rest('face'))).toBe(was(faces));
+  // Rotate: the flat ring's end, dragged along it, turns the new cell's end and grows it out. Dragged across, the ring turns
+  // nothing, and nothing comes of it.
+  await page.mouse.click(clay.x, clay.y); await idle(page);
+  const ring = await hold('r', [45, 0], byGizmo, true);
+  await letGo(); await expect(status).toHaveText(kept); expect(top.y - (await rest('face')).find(face => face.chosen).y, 'grown out').toBeGreaterThan(3);
+  await key(page, 'Control+z'); expect(was(await rest('face'))).toBe(was(faces));
+  await page.mouse.click(clay.x, clay.y); await idle(page);
+  await pressed(ring, [0, 24]); await expect(status).toHaveText('Extrude · Drag to pull a new cell out of the face');
+  await letGo(); expect(was(await rest('face'))).toBe(was(faces)); expect(await chosen()).toEqual([top.id]);
+  // While its pivot is edited the Cage's handles are put away, and a click on the clay ends that and chooses no face.
+  await key(page, 'Escape'); await key(page, 'w'); const squares = page.locator('.cage-handles button[data-cage-face]:not([hidden])'), target = page.locator('#tool-target');
+  await clickControl(page, '#edit-pivot'); await idle(page); await expect(target).toContainText('Pivot'); await expect(squares).toHaveCount(0);
+  await page.mouse.click(clay.x, clay.y); await idle(page);
+  await expect(target).not.toContainText('Pivot'); expect((await rest('face')).length).toBe(faces.length); expect(await chosen()).toEqual([]);
 });

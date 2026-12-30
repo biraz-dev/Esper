@@ -58,3 +58,47 @@ export function lineNear(lines: readonly (readonly ([number, number] | null)[] |
   }));
   return found;
 }
+
+/** The outline of what can be seen of `face`, on its patch of `skin`: places in the skin's own millimetres, in order round
+ * it. `eye`: where the eye is, with 1 behind it, or the way to one that is far off, with 0. `out`: the way the form's
+ * surface faces at the middle of the face. For a face chosen by the clay in sight whose middle looks away. The longest such
+ * outline; none where all of it looks away, or the skin has no place of it. (Asked at each frame for each such face.) */
+export function faceInSight(skin: Skin, face: number, [ex, ey, ez, near]: readonly [number, number, number, number], out: ArrayLike<number>): [number, number, number][] {
+  const { side, at, charts, corners } = skin, steps = side - 1, first = side * side * face;
+  if (!(corners[4 * face] >= 0)) return [];
+  /** How a tile stands to the way (x, y, z), less `w` of its own middle: above zero where it faces that way, as its
+   * corners go round (NaN where the skin has no place). */
+  const facing = (slot: number, x: number, y: number, z: number, w: number) => {
+    const a = 3 * charts[first + slot], b = 3 * charts[first + slot + 1], c = 3 * charts[first + slot + side + 1], d = 3 * charts[first + slot + side];
+    const ax = at[a], ay = at[a + 1], az = at[a + 2], bx = at[b], by = at[b + 1], bz = at[b + 2], cx = at[c], cy = at[c + 1], cz = at[c + 2], dx = at[d], dy = at[d + 1], dz = at[d + 2];
+    const ux = cx - ax, uy = cy - ay, uz = cz - az, vx = dx - bx, vy = dy - by, vz = dz - bz, q = w / 4;
+    return (uy * vz - uz * vy) * (x - q * (ax + bx + cx + dx)) + (uz * vx - ux * vz) * (y - q * (ay + by + cy + dy)) + (ux * vy - uy * vx) * (z - q * (az + bz + cz + dz));
+  };
+  // (Of a cage dragged inside out the tiles go round the other way.)
+  const middle = steps >> 1, turned = facing(side * middle + middle, out[0], out[1], out[2], 0) < 0 ? -1 : 1;
+  const seen = new Uint8Array(steps * steps), next = new Int32Array(2 * side * side).fill(-1);
+  let any = false;
+  for (let row = 0; row < steps; row++) for (let i = 0; i < steps; i++) if (turned * facing(side * row + i, ex, ey, ez, near) > 0) { seen[steps * row + i] = 1; any = true; }
+  if (!any) return [];
+  // The sides of the tiles in sight that no other of them shares, each from its first corner to its second, in order
+  // round the tile. (Two outlines may meet in a corner: so two ways on from each.)
+  const take = (from: number, to: number) => { next[2 * from + (next[2 * from] < 0 ? 0 : 1)] = to; };
+  for (let row = 0; row < steps; row++) for (let i = 0; i < steps; i++) {
+    const tile = steps * row + i, a = side * row + i;
+    if (!seen[tile]) continue;
+    if (!row || !seen[tile - steps]) take(a, a + 1);
+    if (i === steps - 1 || !seen[tile + 1]) take(a + 1, a + side + 1);
+    if (row === steps - 1 || !seen[tile + steps]) take(a + side + 1, a + side);
+    if (!i || !seen[tile - 1]) take(a + side, a);
+  }
+  let longest: number[] = [];
+  for (let from = 0; from < side * side; from++) while (next[2 * from] >= 0) {
+    const loop: number[] = [];
+    for (let slot = from; next[2 * slot] >= 0;) {
+      const way = 2 * slot + (next[2 * slot + 1] < 0 ? 0 : 1), to = next[way];
+      loop.push(slot); next[way] = -1; slot = to;
+    }
+    if (loop.length > longest.length) longest = loop;
+  }
+  return longest.map(slot => { const place = 3 * charts[first + slot]; return [at[place], at[place + 1], at[place + 2]]; });
+}

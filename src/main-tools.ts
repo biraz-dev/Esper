@@ -218,11 +218,12 @@ export function createMainTools(deps: ToolsDeps) {
     getSelected: () => getSelected().length === 1 && getSelected()[0].visible && isCage(getSelected()[0]) ? getSelected()[0] : null,
     onStart: beginTransform, onChange: () => { modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); syncPaletteSoon(); },
     onEnd: endTransform, setNavigation: view.setNavigationEnabled,
-    canEdit: () => !isSceneBusy() && !tools.interacting && !placementActive() && !getSelectionModes()?.interacting, isVisible: () => !workplane.placing,
+    // (While its pivot is edited the Cage's own handles are put away: a click on the clay is the page's, and ends that.)
+    canEdit: () => !isSceneBusy() && !tools.interacting && !placementActive() && !getSelectionModes()?.interacting && !getPivotEditor()?.editing, isVisible: () => !workplane.placing && !getPivotEditor()?.editing,
     onSelectionChange: syncComponentTools, onMoved: () => tools.sync(), isKeyFree: event => commandFor(event) === undefined,
     // The Cage's tools (cage-tools.ts): each a step of its own, said in the footer, their buttons in the Inspector.
-    tools: { edit: cageEdited, slide: cageSlide, say: words => { document.querySelector('#status')!.textContent = words; },
-      clayAt, canPress: () => (getSelectionModes()?.mode ?? 'click') === 'click',
+    tools: { edit: cageEdited, slide: cageSlide, say: (words, instead) => { const status = document.querySelector('#status')!; if (instead === undefined || status.textContent === instead) status.textContent = words; },
+      clayAt, canPress: () => (getSelectionModes()?.mode ?? 'click') === 'click', scales: () => tools.tool === 'scale',
       // (Never inside another edit: a step begun while one is open would join it, and its commit would close it early.)
       editing: () => !!getHistory()?.editing,
       step: change => { beginEdit(); try { change(); modifiers.update(); selection.invalidateSurfaceHover(); tools.sync(); } finally { commitEdit(); } syncPaletteSoon(); },

@@ -13,10 +13,10 @@ import { apart } from './cage-apart.mjs';
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const { createCageBuilder } = await load('cage-build');
-const { cageTwins, cageMirror, cageTwinned, cageTwinParts, cageAxisOf, cageSide, cageMirrored, CAGE_AXES } = await load('cage-symmetry');
+const { cageTwins, cageMirror, cageTwinned, cageTwinParts, cageAxisOf, cageSide, cageLedParts, cageMirrored, CAGE_AXES } = await load('cage-symmetry');
 const { cageOuterEdges, cageOuterFaces, cagePartKey } = await load('cage-parts');
 const { cageForm } = await load('cage-forms');
-const { cageEditOf, cageSlid, CAGE_SLIDE_ACROSS, CAGE_MERGE_TWINS } = await load('cage-tools');
+const { cageEditOf, cageSlid, cageSlideMeets, CAGE_SLIDE_ACROSS } = await load('cage-tools');
 const { CAGE_MERGE_PART } = await load('cage-merge');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 const FORMS = ['curl', 'box', 'handle', 'horns'], refusal = run => { try { run(); return null; } catch (error) { return error.message; } };
@@ -90,6 +90,66 @@ test('a side nudged a little is still the other\'s twin, and one point pulled we
   assert.ok(cuts > 20, `${cuts} loops on one side`);
 });
 
+// Seen failing on: nearness by the shortest edge alone (a face nudged by 2 mm and pulled by 6 lost its twin, and so did the
+// corners it left: the review of 30 December); nearness before the cage's edges, or from pairs that not every face at them
+// agrees on (nudged by 2 and pulled by 2, its old corners took the other side's new ones for theirs); a farther twin taken
+// with no neighbour that has one, or with a face at it that has none (a loop of one side's, for the other side's end); one
+// of a pair let go of and the other not (the foot of what one side alone has pulled out).
+test('a face nudged on one side and then pulled with its twin keeps every twin, however short the pull; what one side alone has is nobody\'s, and at its foot each point has its own still', () => {
+  const count = { pulled: 0, alone: 0, looped: 0, taken: 0 };
+  for (const [form, axis] of [['horns', 'x'], ['handle', 'x'], ['curl', 'z']]) {
+    const record = cageForm(form), k = CAGE_AXES.indexOf(axis), twins = cageTwins(record, axis), faces = cageOuterFaces(record), across = cageTwinParts(record, 'face', twins);
+    // (A pulled face's new corners have its own sides alone, and the pull's depth, to be judged by.)
+    const longest = (ids, i) => Math.max(far(record.verts[ids[i]], record.verts[ids[(i + 1) % 4]]), far(record.verts[ids[i]], record.verts[ids[(i + 3) % 4]])), one = faces.map((_, f) => f).filter(f => across[f] >= 0 && across[f] !== f && faces[f].every(id => record.verts[id][k] > 1e-6));
+    /** The faces `list` pulled by `depth` (mm), each end point along its own first step, a twin's in the mirror of it; and the points of the first, both ends, nudged by `nudge`, or straight out by as much. */
+    const pulled = (list, depth, nudge) => {
+      const { model, opened } = builder.edit(record, { kind: 'open', faces: list.map(f => [...faces[f]]) }), truth = cageTwins(model, axis), way = new Map(opened.map(({ source, cap, step }) => [source, { cap, unit: step.map(value => value / Math.hypot(...step)) }])), verts = model.verts.map(place => [...place]);
+      const go = (id, by) => { verts[id] = verts[id].map((value, a) => value + by[a]); };
+      for (const id of faces[list[0]]) {
+        const { cap, unit } = way.get(id), by = unit.map(value => value * depth / 25), off = Array.isArray(nudge) ? nudge.map(value => value / 25) : unit.map(value => value * nudge / 25);
+        go(cap, by); if (list.length > 1) go(way.get(twins[id]).cap, by.map((value, a) => a === k ? -value : value));
+        go(id, off); go(cap, off);
+      }
+      return { model: { ...model, verts }, truth };
+    };
+    for (const f of one) {
+      if ([f, across[f]].some(item => faces[item].some((_, i) => 2.1 / 25 > .25 * longest(faces[item], i)))) continue;
+      for (const [depth, nudge] of [[6, [0, 2, 0]], [3, [1.2, 0, 1.6]], [2, 2], [2.2, 2]]) {
+        const { model, truth } = pulled([f, across[f]], depth, nudge); assert.ok(Array.from(truth).every(twin => twin >= 0));
+        assert.deepEqual(Array.from(cageTwins(model, axis)), Array.from(truth), `${form}, face ${f}: nudged by ${nudge}, pulled by ${depth}`); count.pulled++;
+      }
+      // One side alone pulled out, or cut round near its end: the points there were keep their twins, and the new have none.
+      for (const depth of [.3, 2, 8]) { assert.deepEqual(Array.from(cageTwins(pulled([f], depth, 0).model, axis)), [...twins, -1, -1, -1, -1], `${form}, face ${f} alone by ${depth}`); count.alone++; }
+      const [a, b] = faces[f], cut = builder.edit(record, { kind: 'loop', edge: a < b ? [a, b] : [b, a], at: .1 }).model;
+      for (const nudge of [0, 1.5]) {
+        const verts = cut.verts.map((place, id) => nudge && faces[f].includes(id) ? place.map((value, axis) => value + (axis === 1 ? nudge / 25 : 0)) : place), found = cageTwins({ ...cut, verts }, axis), ring = cageTwins(cut, axis);
+        for (let id = 0; id < verts.length; id++) { const truth = id < twins.length ? twins[id] : ring[id] >= twins.length ? ring[id] : -1; assert.ok(found[id] === truth || found[id] < 0, `${form}, face ${f}: point ${id} has ${found[id]} and not ${truth}`); if (found[id] >= 0) count.taken++; }
+        count.looped++;
+      }
+    }
+  }
+  assert.ok(count.pulled > 60 && count.alone > 45 && count.looped > 30 && count.taken > 1200, JSON.stringify(count));
+  // Borders within borders, the innermost no wider than the nudge of all of them: never one corner for the next one's, also
+  // with one border more above. (That one goes through to the middle, where its inner corners are their own twins.)
+  let rings = cageForm('box'), ends = [1, -1].map(side => cageOuterFaces(rings).find(ids => ids.every(id => side * rings.verts[id][1] > 0))), judged = 0;
+  for (const amount of [.35, .5, .5, .4]) { const { model, chosen } = builder.edit(rings, { kind: 'inset', faces: ends, amount }); rings = model; ends = chosen; }
+  const truth = cageTwins(rings, 'y'), top = rings.verts.map((_, id) => id).filter(id => id >= 8 && rings.verts[id][1] > 0), pull = builder.edit(rings, { kind: 'inset', faces: [ends[0]], amount: .5 }).model;
+  assert.ok(Array.from(truth).every(twin => twin >= 0));
+  for (const cage of [rings, pull]) for (const way of [[1, 0, 0], [0, 0, 1], [.7, 0, .7], [-.6, .5, .6]]) for (const nudge of [.8, 1.5, 3]) {
+    const plain = cageTwins(cage, 'y'), found = cageTwins({ ...cage, verts: cage.verts.map((at, id) => top.includes(id) ? at.map((value, k) => value + way[k] * nudge / 25) : at) }, 'y');
+    Array.from(found).forEach((twin, id) => { if (twin >= 0) { assert.equal(twin, truth[id] ?? (plain[id] >= truth.length ? plain[id] : -1), `point ${id} nudged by ${nudge} along ${way}`); judged++; } });
+    if (cage === rings) assert.ok(found.every(twin => twin >= 0), `nudged by ${nudge} along ${way}`);
+  }
+  assert.ok(judged > 400, `${judged} judged`);
+  // And borders in the corners of borders, one of them on one side alone: a cage that a random search of 1,800 came to, where
+  // a ring that no neighbour holds to its own goes to the next one's, all its faces agreeing.
+  let corners = cageForm('box'); const border = (faces, amount) => { corners = builder.edit(corners, { kind: 'inset', faces, amount }).model; };
+  border([[0, 1, 5, 4], [2, 6, 7, 3]], .6); border([[12, 13, 5, 4], [14, 6, 7, 15]], .22); border([[17, 13, 5, 21], [19, 23, 7, 15]], .46);
+  const alike = cageTwins(corners, 'y'); border([[2, 10, 11, 3]], .23); const all = cageTwins(corners, 'y'), above = [2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23, 26, 27, 30, 31];
+  const askew = cageTwins({ ...corners, verts: corners.verts.map((at, id) => above.includes(id) ? at.map((value, k) => value + [-.0368, -.0092, -.0488][k]) : at) }, 'y');
+  askew.forEach((twin, id) => assert.ok(twin < 0 || twin === (id < alike.length ? alike[id] : all[id]), `point ${id} has ${twin}`)); assert.ok(cageTwinned({ twins: askew }) >= 4, `${cageTwinned({ twins: askew })} have one`);
+});
+
 // Seen failing on: the nearest or the first taken, whatever the cage's edges say.
 test('cells just opened for a pull lie on the faces they left: each new point still has the new one across as its twin', () => {
   const face = facesX.findIndex((twin, item) => twin > item), faces = [face, facesX[face]].map(item => [...cageOuterFaces(horns)[item]]);
@@ -106,12 +166,28 @@ test('cells just opened for a pull lie on the faces they left: each new point st
   assert.deepEqual(model.verts.map((_, id) => anew[now(id)]), Array.from(twins).map(now));
 });
 
-// Seen failing on: the plane always at the middle of the space, or always at that of the box.
+// Seen failing on: the plane always at the middle of the space, or always at that of the box; the plane that most points
+// share looked for without the others each alone on it counted, or taken for a half of the cage.
 test('the plane is the middle of the Cage\'s own space; a cage whose points were all moved aside has it at the middle of its box, and one side pulled out does not shift it', () => {
   const aside = { ...horns, verts: horns.verts.map(([x, y, z]) => [x + 1.7, y, z]) }, mirror = cageMirror(aside, 'x');
   assert.ok(Math.abs(mirror.at - 1.7) < 1e-12); assert.equal(cageTwinned(mirror), 52); assert.ok(uneven(aside, mirror) < 1e-9);
   const longest = horns.verts.reduce((best, at, id) => at[0] > horns.verts[best][0] ? id : best, 0), pulled = { ...horns, verts: horns.verts.map((at, id) => id === longest ? [at[0] + 3, at[1], at[2]] : at) };
   assert.equal(cageMirror(pulled, 'x').at, 0); assert.equal(cageTwinned(cageMirror(pulled, 'x')), 50);
+  // Moved aside, and one point pulled out as well, by anything from a little to a lot: the point and its twin alone.
+  for (const far of [.2, .5, 3]) for (const by of [1.7, -.4]) {
+    const both = { ...pulled, verts: horns.verts.map((at, id) => [at[0] + by + (id === longest ? far : 0), at[1], at[2]]) }, about = cageMirror(both, 'x');
+    assert.ok(Math.abs(about.at - by) < 1e-6, `${far} out, moved ${by}: the plane at ${about.at}`); assert.equal(cageTwinned(about), 50);
+  }
+  // One half pulled about, every point by itself: the other half is alike about its own middle, and that is no plane of the Cage.
+  const box = cageForm('box'), cut = builder.edit(box, { kind: 'loop', edge: [...cageOuterEdges(box).find(([a, b]) => Math.abs(box.verts[a][0] - box.verts[b][0]) > .1)], at: .5 }).model;
+  const half = { ...cut, verts: cut.verts.map((at, id) => at[0] > .1 ? at.map((value, k) => value + (k === id % 3 ? .6 * Math.sign(value) : 0)) : at) };
+  assert.deepEqual([cageMirror(half, 'x').at, cageTwinned(cageMirror(half, 'x'))], [0, 4]);
+  // Three layers of points, moved aside and one corner out: more of them are mirrored in the plane half way to the next layer,
+  // unless those that lie in the middle layer count for it too.
+  for (const by of [.8, -.8]) for (const side of [1, -1]) {
+    const corner = cut.verts.findIndex(at => side * at[0] > .1), one = { ...cut, verts: cut.verts.map((at, id) => [at[0] + by + (id === corner ? .5 * side : 0), at[1], at[2]]) }, about = cageMirror(one, 'x');
+    assert.ok(Math.abs(about.at - by) < 1e-6, `moved ${by}, the corner ${side}: the plane at ${about.at}`); assert.equal(cageTwinned(about), 10);
+  }
   // Nothing alike anywhere: no twins, and the plane where it was. A cage of no points is one too.
   const draw = noise(11), bent = { ...horns, verts: horns.verts.map(at => at.map(value => value + .3 * draw())) };
   assert.deepEqual(CAGE_AXES.map(axis => { const { at, twins } = cageMirror(bent, axis); return [at, cageTwinned({ twins })]; }), [[0, 0], [0, 0], [0, 0]]);
@@ -128,7 +204,8 @@ const free = ids => !ids.some(id => horns.pins.includes(id));
 const right = facesX.findIndex((twin, item) => twin >= 0 && free(cageOuterFaces(horns)[item]) && cageOuterFaces(horns)[item].every(id => horns.verts[id][0] > .01)), left = facesX[right];
 const [mine, theirs] = [right, left].map(item => cageOuterFaces(horns)[item]);
 
-// Seen failing on: the side of the first; the side told by the middle of the space; a side for a face across the plane.
+// Seen failing on: the side of the first; the side told by the middle of the space; a side for a face across the plane; none
+// for one of two twins that both lie in the plane.
 test('the hand\'s side is that of the part chosen or grabbed last that lies on a side; parts across the plane have none', () => {
   assert.deepEqual([[right], [left], [right, left], [left, right], [right, right]].map(items => cageSide(horns, 'face', items, sideX)), [1, -1, -1, 1, 1]);
   const across = facesX.findIndex((twin, item) => twin === item), edge = cageOuterEdges(horns).findIndex(ids => cagePartKey(ids) === cagePartKey(mine.slice(0, 2)));
@@ -141,6 +218,22 @@ test('the hand\'s side is that of the part chosen or grabbed last that lies on a
   assert.deepEqual([[right], [left], [across]].map(items => cageSide(aside, 'face', items, plane)), [1, -1, 0]);
   const nose = cageOuterFaces(horns)[across], nudged = { ...horns, verts: horns.verts.map((at, id) => nose.includes(id) ? [at[0] + .01, at[1], at[2]] : at) }, about = cageMirror(nudged, 'x');
   assert.equal(cageTwinParts(nudged, 'face', about.twins)[across], across); assert.equal(cageSide(nudged, 'face', [across], about), 0);
+  // Of twins both chosen the hand has the one on its own side; and one alone, or across the plane, whatever its side.
+  assert.deepEqual([[right, left], [left, right], [right], [left, across], [across, left, right]].map(items => cageLedParts(horns, 'face', items, sideX)), [[left], [right], [right], [left, across], [across, right]]);
+  assert.deepEqual(cageLedParts(horns, 'face', [right, left], sideX, 1), [right]);
+});
+
+// Seen failing on: the mean of the two, as before (half as far as the hand); both the hand's way.
+test('two twins brought together in the plane are two still: the one the hand has goes with it all the way, and the other mirrors it', () => {
+  const a = mine[0], b = sideX.twins[a], met = { ...horns, verts: horns.verts.map((at, id) => id === a || id === b ? [0, at[1], at[2]] : at) }, mirror = cageMirror(met, 'x'), way = [.32, .24, .16];
+  assert.deepEqual([mirror.twins[a], mirror.twins[b], met.verts[a].join()], [b, a, met.verts[b].join()], 'in one place, and each the other\'s twin');
+  for (const id of [a, b]) {
+    const side = cageSide(met, 'point', [id], mirror); assert.notEqual(side, 0);
+    assert.deepEqual(gone(met, cageMirrored(met, pushed(met, [id], () => way), mirror, shares({ [id]: 1 }), side)), { [id]: way, [mirror.twins[id]]: [-.32, .24, .16] });
+  }
+  // Both chosen: they part, one this way and one that, and not stay together.
+  const side = cageSide(met, 'point', [a, b], mirror), both = gone(met, cageMirrored(met, pushed(met, [a, b], () => way), mirror, shares({ [a]: 1, [b]: 1 }), side));
+  assert.deepEqual([both[a], both[b]].map(at => at[0]).sort((x, y) => x - y), [-.32, .32]); assert.deepEqual(cageLedParts(met, 'point', [a, b], mirror).length, 1);
 });
 
 // Seen failing on: no flip across the plane; the place mirrored, and not the move; new places, or a new record, where nothing
@@ -157,7 +250,7 @@ test('a move of one side is done on the other in the mirror, each twin from wher
   assert.equal(cageMirrored(askew, askew, mirror, shares({}), 1), askew, 'nothing moved: the record itself');
 });
 
-// Seen failing on: the hand's side ignored; the shares ignored; no allowance for two that are nearly alike.
+// Seen failing on: the hand's side ignored; the shares ignored; no allowance for two that are nearly alike, or too much.
 test('of a pair the one with the larger share of the move leads, and of two with as much the one on the hand\'s side, for each pair alike', () => {
   const whole = of => shares(Object.fromEntries([...mine, ...theirs].map(id => [id, of(id)]))), way = [.4, .3, -.2], over = [-.4, .3, -.2];
   // Both faces chosen, and the gizmo takes both the same way: the side the hand is on goes with it, the other mirrors it.
@@ -172,6 +265,9 @@ test('of a pair the one with the larger share of the move leads, and of two with
   const soft = pushed(horns, [...mine, ...theirs], id => way.map(value => share(id) * value)), out = [1, -1].map(side => gone(horns, cageMirrored(horns, soft, sideX, whole(share), side)));
   assert.deepEqual(out[0], out[1]);
   for (const id of strong) { assert.deepEqual(out[0][id], [.32, .24, -.16]); assert.deepEqual(out[0][sideX.twins[id]], [-.32, .24, -.16]); }
+  // (A tenth more is more: the side the hand is on does not decide it.)
+  const tenth = id => strong.includes(id) ? .5 : .45, close = [1, -1].map(side => gone(horns, cageMirrored(horns, pushed(horns, [...mine, ...theirs], id => way.map(value => tenth(id) * value)), sideX, whole(tenth), side)));
+  assert.deepEqual(close[0], close[1]); for (const id of strong) assert.deepEqual(close[0][id], way.map(value => .5 * value));
 });
 
 // Seen failing on: a point on the plane let go; one side leading where there is none.
@@ -185,6 +281,30 @@ test('a point on the plane stays on it, and where all that is chosen lies across
   const told = by => gone(horns, cageMirrored(horns, pushed(horns, across, by), sideX, all, 0));
   assert.deepEqual(told(() => [.3, .1, .2]), Object.fromEntries(across.map(id => [id, [0, .1, .2]])));
   assert.deepEqual(told(id => [.2 * Math.sign(horns.verts[id][0]), 0, 0]), Object.fromEntries(across.map(id => [id, [.2 * Math.sign(horns.verts[id][0]), 0, 0]])));
+});
+
+// Seen failing on: the point left where it was, as before; let past the plane; let go farther from it; the plane taken for the
+// middle of the space.
+test('a point a little beside the plane, its own twin all the same, can be brought onto it, and goes no farther to either side', () => {
+  const handle = cageForm('handle'), id = Array.from(cageMirror(handle, 'y').twins).findIndex((twin, each) => twin === each);
+  for (const aside of [0, 2.5]) for (const off of [.01, -.01]) {
+    const beside = { ...handle, verts: handle.verts.map((at, each) => [at[0], at[1] + aside + (each === id ? off : 0), at[2]]) }, mirror = cageMirror(beside, 'y');
+    assert.equal(mirror.twins[id], id); assert.ok(Math.abs(mirror.at - aside) < 1e-9);
+    // Brought on: just so (a number typed), past it, half the way; and away from it.
+    const to = by => cageMirrored(beside, pushed(beside, [id], () => [.1, by, .3]), mirror, shares({ [id]: 1 }), 0).verts[id][1] - mirror.at;
+    assert.deepEqual([-off, -8 * off, -.5 * off, 5 * off, 0].map(by => Math.round(1e9 * to(by)) / 1e9), [0, 0, off / 2, off, off]);
+  }
+});
+
+// Seen failing on: both halves led, as before; the points that the two faces share held as well.
+test('a face across the plane chosen beside an ear stays there while the ear and its twin go their two ways; but for the points it shares with them', () => {
+  const across = cageOuterFaces(horns)[facesX.findIndex((twin, item) => twin === item && free(cageOuterFaces(horns)[item]))], way = [.3, .1, .2], every = [...new Set([...across, ...mine])];
+  const told = level => gone(horns, cageMirrored(horns, pushed(horns, every, () => way), sideX, shares(Object.fromEntries(every.map(id => [id, 1]))), 1, level));
+  const out = told(new Set(across.filter(id => !mine.includes(id))));
+  for (const id of mine) assert.deepEqual([out[id], out[sideX.twins[id]]], [way, [-.3, .1, .2]]);
+  const own = across.filter(id => !mine.includes(id) && !theirs.includes(id)); assert.ok(own.length >= 2);
+  for (const id of own) assert.deepEqual(out[id], [0, .1, .2]);
+  assert.ok(own.some(id => told(undefined)[id][0] !== 0), 'without being told, it is drawn wide');
 });
 
 // Seen failing on: pins ignored; the pinned one's twin going the hand's way, or held where neither side leads; a share below
@@ -305,16 +425,19 @@ test('a slide with Symmetry takes the loop\'s twin along in the mirror, on every
 });
 
 // Seen failing on: both taken out at once; the twin's left out; the first one's edges given back by their numbers from before
-// the second went; two loops merged into each other.
-test('a loop and its twin are merged each into the next there: the cage alike on both sides, the form as it was, and one that meets its twin in the middle is refused', () => {
+// the second went; and, of what is told beforehand: nothing told, the loop's own end alone looked at, the two ends taken for
+// one another.
+test('a loop and its twin are merged each into the next there: the cage alike on both sides, the form as it was; and the ends at which a loop cannot be merged are told with its rails', () => {
   const taken = {};
   // (Run over all, 30 December: every loop of the four forms, plain and cut once more, came out as the two merged by hand
   // one after the other do, to a fiftieth of a grid step.)
   for (const [form, axis] of [['handle', 'y'], ['horns', 'x']]) {
     const record = cageForm(form), mirror = cageMirror(record, axis), before = builder.build(record), rows = [], refused = {};
     for (const { alone, both } of loopsOf(record, mirror)) if (both?.both) for (const side of [1, -1]) {
+      const stops = !!both.stops?.includes(side);
       let merged; try { merged = builder.edit(record, { kind: 'merge', edges: both.edges, side, twins: Array.from(mirror.twins) }); }
-      catch (error) { const said = error.message.split(' · ')[0]; refused[said] = (refused[said] ?? 0) + 1; continue; }
+      catch (error) { const said = error.message.split(' · ')[0]; refused[said] = (refused[said] ?? 0) + 1; assert.ok(stops, `${form}: refused, and not told so`); continue; }
+      assert.ok(!stops, `${form}: told that it cannot be, and it was`);
       const now = cageMirror(merged.model, axis);
       assert.equal(merged.model.verts.length, record.verts.length - 2 * alone.rails.length); assert.equal(cageTwinned(now), merged.model.verts.length);
       assert.ok(uneven(merged.model, now) < 1e-6);
@@ -327,8 +450,71 @@ test('a loop and its twin are merged each into the next there: the cage alike on
     for (const row of rows) assert.ok(row.most < 3 && row.mean < .1, `${form}: ${row.most.toFixed(2)} at most, ${row.mean.toFixed(3)} on average`);
     taken[`${form} ${axis}`] = [rows.length, rows.filter(row => row.most < .25).length, refused];
   }
-  const part = CAGE_MERGE_PART.split(' · ')[0], meet = CAGE_MERGE_TWINS.split(' · ')[0];
-  assert.deepEqual(taken, { 'handle y': [4, 0, { [part]: 12 }], 'horns x': [9, 8, { [part]: 16, [meet]: 3 }] });
+  const part = CAGE_MERGE_PART.split(' · ')[0];
+  assert.deepEqual(taken, { 'handle y': [4, 0, { [part]: 12 }], 'horns x': [9, 8, { [part]: 19 }] });
+  // With a cell more on one side alone, a loop that could be merged by itself has a twin that could not: told with its rails too.
+  // (Of 190,000 loops of random cages, 30 December, 45 were so; and in none did a part of a loop alone meet its twin, which
+  // the helper refuses all the same: CAGE_MERGE_TWINS.)
+  const plain = cageForm('handle'), one = builder.edit(plain, cageEditOf(plain, 'extrude', [5])).model, mirror = cageMirror(one, 'y'), twins = Array.from(mirror.twins);
+  const slid = (edge, more = {}) => { try { return builder.edit(one, { kind: 'slide', edges: [edge], ...more }); } catch { return null; } };
+  const held = cageOuterEdges(one).flatMap(edge => { const both = slid(edge, { twins }), alone = slid(edge); return both?.both ? [1, -1].filter(side => both.stops?.includes(side) && !alone.stops?.includes(side)).map(side => ({ edges: both.edges, side })) : []; }); assert.ok(held.length > 0);
+  for (const { edges, side } of held) { assert.ok(refusal(() => builder.edit(one, { kind: 'merge', edges, side, twins }))); assert.equal(refusal(() => builder.edit(one, { kind: 'merge', edges, side })), null); }
+});
+
+/** `record` with a ring cut across its longest edge along `axis`, `at` of the way along it. */
+const ringed = (record, axis, at) => {
+  const k = CAGE_AXES.indexOf(axis), long = ([a, b]) => Math.abs(record.verts[a][k] - record.verts[b][k]), edge = cageOuterEdges(record).reduce((best, each) => long(each) > long(best) + 1e-9 ? each : best);
+  return builder.edit(record, { kind: 'loop', edge: [...edge], at }).model;
+};
+// Seen failing on: the pose of before (each goes all the way to where the other was); half the way for every loop; the one
+// merged into where the other stands; the surface laid as for that; half of the layer taken by the one side alone. (Cutting
+// a ring between the two and merging both into that comes out the same, but for a cage that has no room for the ring.)
+test('a loop with nothing between it and its twin goes to the middle and no farther; let go there the two are one loop in the middle, the form as near what it was as after a merge by hand', () => {
+  const box = cageForm('box'), rows = [];
+  for (const [name, record, axis, loop] of [['handle', cageForm('handle'), 'x', 4], ...CAGE_AXES.map(axis => [`box in three along ${axis}`, ringed(ringed(box, axis, 1 / 3), axis, .5), axis, 4])]) {
+    const mirror = cageMirror(record, axis), twins = Array.from(mirror.twins), k = CAGE_AXES.indexOf(axis), before = builder.build(record);
+    const meeting = loopsOf(record, mirror).flatMap(({ both }) => both?.both ? [1, -1].filter(side => cageSlideMeets(both.rails, side) && !both.stops?.includes(side)).map(side => ({ both, side })) : []);
+    assert.equal(meeting.length, 1, name);
+    const [{ both, side }] = meeting; assert.equal(both.edges.length, loop); assert.equal(cageSlideMeets(both.rails, -side), false, 'the other way it goes to another loop');
+    for (const percent of [30, 50, 60, 95, 100]) {
+      const slid = cageSlid(record, both.rails, side * percent), share = Math.min(95, percent) / 100;
+      for (const [, id] of both.rails) assert.ok(Math.abs(slid.verts[id][k] - (1 - share) * record.verts[id][k]) < 1e-9, `${name} at ${percent}: ${slid.verts[id][k]} from ${record.verts[id][k]}`);
+      const [, id] = both.rails[0], back = cageSlid(record, both.rails, -side * percent), next = record.verts[both.rails[0][side > 0 ? 0 : 2]];
+      assert.ok(far(back.verts[id], record.verts[id].map((value, i) => value + share * (next[i] - value))) < 1e-9, 'the other way all of the way');
+    }
+    const merged = builder.edit(record, { kind: 'merge', edges: both.edges, side, twins }), now = cageMirror(merged.model, axis);
+    assert.deepEqual([merged.model.verts.length, merged.chosen.length, cageTwinned(now)], [record.verts.length - loop, loop, merged.model.verts.length], name);
+    assert.ok(merged.chosen.flat().every(id => now.twins[id] === id && Math.abs(merged.model.verts[id][k]) < 1e-9), 'the one chosen lies in the middle');
+    const byHand = builder.edit(record, { kind: 'merge', edges: both.edges, side }), [way, hand] = [merged, byHand].map(({ model }) => apart(before, builder.build(model)));
+    assert.ok(way.count >= 100 && way.most < hand.most + .02 && way.mean < hand.mean + .02, `${name}: ${way.most.toFixed(3)} and ${way.mean.toFixed(4)}, by hand ${hand.most.toFixed(3)} and ${hand.mean.toFixed(4)}`);
+    rows.push(name);
+  }
+  assert.equal(rows.length, 4);
+  // A cage so full that one more ring would take it past the most it holds: it has none too many before nor after.
+  const full = [['x', 1 / 3], ['x', .5], ['y', .5], ['y', .5], ['y', .5], ['z', .2], ['z', .25], ['z', 1 / 3], ['z', .5]].reduce((record, [axis, at]) => ringed(record, axis, at), box), mirror = cageMirror(full, 'x');
+  assert.equal(full.cells.length, 60);
+  const { both } = loopsOf(full, mirror).find(({ both }) => both?.both && [1, -1].some(side => cageSlideMeets(both.rails, side) && !both.stops?.includes(side))), side = cageSlideMeets(both.rails, 1) ? 1 : -1;
+  assert.equal(refusal(() => builder.edit(full, { kind: 'loop', edge: [both.rails[0][1], both.rails[0][side > 0 ? 2 : 0]], at: .5 })), 'This loop exceeds the 64-cell limit.');
+  assert.equal(builder.edit(full, { kind: 'merge', edges: both.edges, side, twins: Array.from(mirror.twins) }).model.cells.length, 40);
+});
+
+// Seen failing on: the loop with a lone corner beside it slid off the plane by itself, as before; so where every corner beside it is
+// alone; and a ring round a limb refused for a neighbour that has no twin.
+test('a loop that lies in the middle does not leave it, whatever lies beside it; a ring that only crosses the middle slides also where a point beside it has no twin', () => {
+  const box = cageForm('box'), cut = ringed(box, 'x', .5), middle = cageOuterEdges(cut).find(ids => ids.every(id => Math.abs(cut.verts[id][0]) < 1e-9));
+  const slide = (record, edge, axis) => refusal(() => builder.edit(record, { kind: 'slide', edges: [[...edge]], twins: Array.from(cageMirror(record, axis).twins) }));
+  assert.equal(slide(cut, middle, 'x'), CAGE_SLIDE_ACROSS);
+  // One corner of the box pulled well out, and all of those on the right each by itself.
+  const right = cut.verts.flatMap((at, id) => at[0] > .1 ? [id] : []), out = list => ({ ...cut, verts: cut.verts.map((at, id) => list.includes(id) ? at.map((value, k) => value + (k === id % 3 ? .6 : 0) * (value > 0 ? 1 : -1)) : at) });
+  for (const [list, lost] of [[right.slice(0, 1), 2], [right, 8]]) {
+    const record = out(list), { twins, at } = cageMirror(record, 'x');
+    assert.deepEqual([lone(twins).length, middle.every(id => twins[id] === id), at], [lost, true, 0]); assert.equal(slide(record, middle, 'x'), CAGE_SLIDE_ACROSS);
+  }
+  // The box cut in four along Y and once in the middle across X: each ring round it has two points in the plane.
+  const limb = [['y', .5], ['y', .5], ['y', .5], ['x', .5]].reduce((record, [axis, at]) => ringed(record, axis, at), box), high = [...new Set(limb.verts.map(at => at[1].toFixed(6)))].map(Number).sort((a, b) => a - b);
+  const level = y => limb.verts.flatMap((at, id) => Math.abs(at[1] - y) < 1e-6 ? [id] : []), ring = cageOuterEdges(limb).find(ids => ids.every(id => level(high[2]).includes(id)));
+  const beside = level(high[1]).find(id => Math.abs(limb.verts[id][0]) < 1e-9), askew = { ...limb, verts: limb.verts.map((at, id) => id === beside ? [at[0] + .3, at[1], at[2]] : at) };
+  assert.deepEqual(lone(cageMirror(askew, 'x').twins), [beside]); assert.equal(slide(askew, ring, 'x'), null);
 });
 
 test('the Inspector\'s Symmetry row shows the tick, the plane and how many of the parts picked have a twin, and passes each change on', async () => {

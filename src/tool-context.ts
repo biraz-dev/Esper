@@ -52,7 +52,9 @@ export function createToolContext(options: Options) {
       : placement === 'cut' ? 'Line Cut · Drag across the solid'
       : placement === 'curve' ? 'Draw Bézier · Click points or drag handles'
       : placement === 'polygon' ? 'Draw Polygon · Click points'
-      : `${names[tool]} · ${target}`;
+      // (With a part of a shape chosen the row has Done as well: without the tool's name, which the toolbar shows, it grows
+      // by little, and does not come to stand over the very part that was clicked.)
+      : finishing ? target[0].toUpperCase() + target.slice(1) : `${names[tool]} · ${target}`;
     done.hidden = !finishing;
     done.disabled = busy;
     done.textContent = drawing ? 'Finish' : placement ? 'Cancel' : 'Done';

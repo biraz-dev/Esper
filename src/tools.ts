@@ -37,8 +37,8 @@ export function createTools(
     abandonDuplicate?: (duplicate: Duplicate) => void;
     /** A handle is pressed on what a shape is made of (a Cage's faces, say): with Shift held, how, for its editor to make
      * more of it than a move (cage-handles.ts holdPull); without, nothing. `far`: how many pixels the pointer has gone
-     * from the press; `factor`: how far it has scaled. */
-    pull?: (pull: { way: Exclude<Tool, 'select'>; far: () => number; factor: () => number } | null) => void;
+     * from the press; `factor`: how far it has scaled. True where its editor does. */
+    pull?: (pull: { way: Exclude<Tool, 'select'>; far: () => number; factor: () => number } | null) => boolean | undefined;
     /** The handle under the pointer changed (one lit, or put out): the gizmo is to be drawn again. */
     onHover?: () => void;
     /** A press now is another tool's (a cut being drawn, say), whatever lies under it. */
@@ -167,7 +167,7 @@ export function createTools(
     } else for (const start of starts) applyWeightedTransform(start, delta);
   }
   let tool: Tool = 'select';
-  let handleGesture = false;
+  let handleGesture = false, pulls = false;
   // Ctrl (or Cmd) on a move or scale axis handle works along the other two
   // axes, as the plane handle between them does, and the gizmo lights those
   // two while the key is held. The handle is chosen on hover and again as the
@@ -290,7 +290,7 @@ export function createTools(
     if (handleGesture && event.shiftKey && !meshes.some(mesh => isComponent(mesh) || mesh.userData.pivotOwner !== undefined))
       duplicate = options.duplicate?.(event.altKey) ?? null;
     const { clientX, clientY } = event;
-    options.pull?.(handleGesture && event.shiftKey && isComponent(meshes[0]) ? { way: tool, far: () => Math.hypot(pointer.x - clientX, pointer.y - clientY),
+    pulls = !!options.pull?.(handleGesture && event.shiftKey && isComponent(meshes[0]) ? { way: tool, far: () => Math.hypot(pointer.x - clientX, pointer.y - clientY),
       factor: () => scaleGesture ? dragScaleFactor(scaleGesture.start, pointer, scaleGesture.outward) : 1 } : null);
   }, true);
   canvas.addEventListener('pointermove', event => {
@@ -309,6 +309,8 @@ export function createTools(
       pivot.scale.equals(duplicateStart.scale)) options.abandonDuplicate?.(duplicate);
     duplicate = null;
     onEditEnd();
+    // (A pull, with Shift held, turns and scales nothing: what the hand did to the gizmo is not what the points tell of.)
+    if (pulls) resetPivot();
     describe();
     softened = { share: 1 };
     resetPivot();
