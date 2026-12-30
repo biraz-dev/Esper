@@ -173,8 +173,8 @@ const scenes = {
       await edit(page, 'sdf-width', 20); await edit(page, 'sdf-height', 20); await edit(page, 'sdf-depth', 75);
       await edit(page, 'channel-px', x); await edit(page, 'channel-py', 22.5); await edit(page, 'sdf-blend', 0);
     }
-    await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Cube 2').click({ modifiers: ['Shift'] });
-    await row(page, 'Null 1').click({ modifiers: ['Shift'] }); await key(page, 'p');
+    await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Cube 2').click({ modifiers: ['Control'] });
+    await row(page, 'Null 1').click({ modifiers: ['Control'] }); await key(page, 'p');
     await row(page, 'SDF Sphere 1').click(); await idle(page);
   },
   'a sphere with a subtracting cylinder': async page => {

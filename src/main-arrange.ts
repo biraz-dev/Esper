@@ -173,6 +173,29 @@ export function createArrange(deps: ArrangeDeps) {
     report([`Group · ${group.name} holds the selection`, ...also.length ? [`Also in it, so that nothing loses its bend: ${also.map(mesh => mesh.name).join(', ')}`] : [], ...staying,
       ...bends ? [bends] : [], ...ungroup ? [`${ungroup} ungroups it`] : []].join(' · '));
   }
+  // The shapes chosen, taken together for a soft pull (soft-spot.ts): the group they are all of already, or a new one as
+  // G makes it, selected. It joins the edit of the pull, which goes on; `undo` puts all back as it was, for a pull that
+  // comes to nothing.
+  function gatherSelection(): { said: string; undo: () => void } | { refused: string } {
+    const chosen = [...getSelected()], roots = chosen.filter(mesh => !chosen.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
+    const parent = parentOf(roots[0], objects), beside = roots.every(mesh => parentOf(mesh, objects) === parent);
+    if (parent && isLocator(parent) && beside && objects.every(mesh => parentOf(mesh, objects) !== parent || roots.includes(mesh) || isModifier(mesh) && !isLocator(mesh))) {
+      selection.select(parent);
+      return { said: `${parent.name} holds it, and bends together`, undo: () => selection.select(chosen) };
+    }
+    const { moving, stays } = keepingBends(roots, objects, beside), left = roots.find(mesh => !moving.includes(mesh));
+    if (left) return { refused: `${left.name} cannot go into a group with the others${stays[0] ? `: ${stays[0].why}` : ''}` };
+    const bent = bendsOf(objects), parents = moving.map(mesh => mesh.userData.parentId as string | null | undefined);
+    beginEdit();
+    const group = groupUnder(moving);
+    modifiers.update(); selection.select(group); updateObjectCount();
+    const also = moving.filter(mesh => !roots.includes(mesh)), bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
+    return { said: [`${group.name} holds them, and bends together`, ...also.length ? [`Also in it, so that nothing loses its bend: ${also.map(mesh => mesh.name).join(', ')}`] : [], ...bends ? [bends] : []].join(' · '),
+      undo() {
+        moving.forEach((mesh, i) => { mesh.userData.parentId = parents[i]; });
+        selection.select(null); removeObjects([group]); modifiers.update(); selection.select(chosen); updateObjectCount();
+      } };
+  }
   // An SDF shell: the SDF shapes go into a new null set to Shell
   // (sdf-scope.ts), hollowed to `wall` as they are, live: they stay
   // editable, and a cutter opens the wall where it passes. With nothing
@@ -393,6 +416,6 @@ export function createArrange(deps: ArrangeDeps) {
   };
   return {
     duplicateForDrag, abandonDuplicate, changeVisibility, addPanelCut, copySelection, getClipboard: () => clipboard, pasteSelection, deleteSelection,
-    groupSelection, ungroupSelection, shellCommand,
+    groupSelection, gatherSelection, ungroupSelection, shellCommand,
   };
 }

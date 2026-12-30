@@ -7,6 +7,7 @@ import type { CageRecord } from './cage-record';
 import { CAGE_PARTS, cageFaceEdges, cageLinks, cageOuterEdges, cagePartCount, cagePartKey, cagePartPoints, cagePartsPoints, type CagePart } from './cage-parts';
 import { SOFT_REACH_SHARE, softCore, softPoints, softReach, softReachDragged, type SoftCore, type SoftSettings } from './cage-soft';
 import { cageTintGrid } from './cage-tint';
+import { createSoftRing } from './soft-ring';
 import { SOFT_CURVE_INDEX, softStretches, softTint, type SoftTint } from './soft-tint';
 import { setSoftStrength, softDragWay, softStrength, softStrengthDragged, strengthLook, strengthSaid, strengthWords } from './soft-strength';
 import { SOFT_FIELD_NAMES, cageBaseUnder, cageFieldsActing, cageFieldsOf, cageForm, previewCageField, softFieldJoined, softFieldMade, type CageField, type CageFieldPreview,
@@ -589,20 +590,16 @@ export function createCageHandles(options: CageHandlesOptions) {
   let softKey: { dragged: boolean } | null = null;
   let reaching: { id: number; x: number; y: number; way: 'reach' | 'strength' | null; strength: number; reach: number; perPixel: number } | null = null;
   const isSoftKey = (event: KeyboardEvent) => (event.key === 'b' || event.key === 'B') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-  const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-  ring.setAttribute('class', 'cage-soft-ring'); ring.style.display = 'none';
-  wires.append(ring);
+  const ring = createSoftRing(wires);
   function showRing() {
     const chosen = firm(), object = owner;
-    if (!reaching || !object || !chosen.length) { ring.style.display = 'none'; return; }
+    if (!reaching || !object || !chosen.length) { ring.hide(); return; }
     const camera = getCamera(), rect = canvas.getBoundingClientRect(), bounds = canvas.parentElement!.getBoundingClientRect(), middle = new THREE.Vector3();
     camera.updateMatrixWorld();
     for (const point of chosen) middle.add(point.position);
     const p = middle.divideScalar(chosen.length).project(camera);
     // (Placed as the handles are: by the canvas, within the view that holds it.)
-    ring.setAttribute('cx', String(rect.left - bounds.left + (p.x + 1) / 2 * rect.width)); ring.setAttribute('cy', String(rect.top - bounds.top + (1 - p.y) / 2 * rect.height));
-    ring.setAttribute('r', String(Math.max(1, soft.reach / reaching.perPixel)));
-    ring.style.display = '';
+    ring.show(rect.left - bounds.left + (p.x + 1) / 2 * rect.width, rect.top - bounds.top + (1 - p.y) / 2 * rect.height, soft.reach / reaching.perPixel, softStrength(), soft.curve);
   }
   /** How many millimetres a pixel of the screen spans at what is chosen (at the Cage's middle, with nothing chosen). */
   function screenPixel(object: THREE.Mesh, height: number): number {
@@ -618,7 +615,7 @@ export function createCageHandles(options: CageHandlesOptions) {
   function endReach() {
     if (!reaching) return;
     reaching = null;
-    ring.style.display = 'none';
+    ring.hide();
     setNavigation(true);
     // (Now the gizmo is told of the points that move, and the Inspector's row of the reach.)
     rechoose();

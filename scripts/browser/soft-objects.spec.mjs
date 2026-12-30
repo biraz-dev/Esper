@@ -48,9 +48,9 @@ test('Object takes the neighbours along whole, each by its share, and leaves a F
   await pick('Sphere 1'); await edit(page, 'channel-pz', 40); await expect(rows).toHaveCount(4);
   await pick('Sphere 2'); expect(await at('z')).toBeCloseTo(20, 3);
   await key(page, 'Control+z'); await pick('Sphere 2'); expect(await at('z')).toBeCloseTo(10, 3);
-  // Several chosen: always Object. Hidden, the Field takes the move back; collapsed, it leaves it.
-  await clickControl(page, rows.filter({ hasText: 'Sphere 1' })); await page.keyboard.down('Shift'); await rows.filter({ hasText: 'Sphere 2' }).click(); await page.keyboard.up('Shift'); await idle(page);
-  await expect(page.locator('#spot-soft-way')).toBeDisabled(); await expect(page.locator('#spot-soft-way')).toHaveValue('object');
+  // Several chosen: the way that was asked for, Object still. Hidden, the Field takes the move back; collapsed, it leaves it.
+  await clickControl(page, rows.filter({ hasText: 'Sphere 1' })); await rows.filter({ hasText: 'Sphere 2' }).click({ modifiers: ['Control'] }); await idle(page);
+  await expect(page.locator('#spot-soft-way')).toBeEnabled(); await expect(page.locator('#spot-soft-way')).toHaveValue('object');
   await page.locator('.object-node', { hasText: 'Soft move 1' }).locator('.object-visibility').click(); await idle(page); await pick('Sphere 2'); expect(await at('z')).toBeCloseTo(0, 3); await pick('Sphere 1'); expect(await at('z')).toBeCloseTo(0, 3);
   await key(page, 'Control+z'); await pick('Sphere 2'); expect(await at('z')).toBeCloseTo(10, 3); await pick('Soft move 1');
   await expect(page.locator('#field-whole')).toBeChecked(); await expect(page.locator('#field-soft-hint')).toContainText('It moves 2 shapes whole');

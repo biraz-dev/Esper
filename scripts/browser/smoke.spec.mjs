@@ -151,7 +151,7 @@ test('Slice produces independent meshes and undo restores editable SDF sources',
   await clickControl(page, '[data-add-sdf=cube]'); await settled(page); await edit(page, 'sdf-blend', 0);
   // (In millimetres: 25 times the plain units this scene was written in.)
   await edit(page, 'channel-sx', 5); await edit(page, 'channel-sy', 5); await edit(page, 'channel-pz', 15);
-  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] });
+  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Control'] });
   await clickControl(page, '#sdf-slice'); await settled(page);
   await expect(page.locator('#object-count')).toHaveText('2 objects');
   await row(page, 'SDF Sphere 1 · outside').click(); const outside = await download(page, '#export-stl');
@@ -169,7 +169,7 @@ test('editable project files and recovery preserve parameters, hierarchy, and sc
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page); await edit(page, 'sdf-blend', .4);
   await clickControl(page, '[data-add-sdf=cube]'); await settled(page); await edit(page, 'channel-px', .6);
   await clickControl(page, '#sdf-subtract'); await settled(page);
-  await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Sphere 1').click({ modifiers: ['Shift'] }); await key(page, 'p');
+  await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Sphere 1').click({ modifiers: ['Control'] }); await key(page, 'p');
   const data = await download(page, '#save-project'); const document = JSON.parse(data.toString());
   expect(document.format).toBe('esper-project'); expect(document.version).toBe(1); expect(document.scene.objects).toHaveLength(3);
   await key(page, 'Control+a'); await key(page, 'Delete'); await expect(page.locator('#object-count')).toHaveText('0 objects');

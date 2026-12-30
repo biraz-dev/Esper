@@ -91,8 +91,8 @@ test('an instance of a group shows its whole hierarchy', async ({ page }) => {
   await type(page, 'channel-px', '3');
   // Parent both shapes to the locator: select them, then the locator last, press P.
   await row(page, 'SDF Sphere').first().click();
-  await row(page, 'SDF Cube').first().click({ modifiers: ['Shift'] });
-  await row(page, 'Null 1').first().click({ modifiers: ['Shift'] }); await idle(page);
+  await row(page, 'SDF Cube').first().click({ modifiers: ['Control'] });
+  await row(page, 'Null 1').first().click({ modifiers: ['Control'] }); await idle(page);
   await key(page, 'p');
   await clickControl(page, '#add-instance'); await idle(page);
   await clickControl(page, '#instance-source-pick');

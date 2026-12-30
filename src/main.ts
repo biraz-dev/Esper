@@ -1384,7 +1384,7 @@ async function main() {
   // Copying and grouping, Drop to Floor, and the page's object keys with the Escape that stops work (main-arrange.ts).
   const {
     duplicateForDrag, abandonDuplicate, changeVisibility, addPanelCut, copySelection, getClipboard, pasteSelection, deleteSelection, groupSelection,
-    ungroupSelection, shellCommand,
+    gatherSelection, ungroupSelection, shellCommand,
   } = createArrange({
     isInteracting, placementActive, beginEdit: () => history?.begin(), getHistory: () => history, objects, selection, visibleSelected, modifiers,
     outliner, getSelected: () => selected, syncPalette, commitEdit, report, clipboardEntries, ceramics, placeCopies, componentTargets,
@@ -1464,7 +1464,7 @@ async function main() {
     wasm, geometries, syncPalette, getCylinderControls: () => cylinderControls, setCylinderControls: value => { cylinderControls = value; },
     beginEdit: () => history?.begin(), getHistory: () => history, editableCylinder, commitEdit, isInteracting, workplane,
     getCylinderHandles: () => cylinderHandles, setCylinderHandles: value => { cylinderHandles = value; }, renderer, view,
-    isSceneBusy: () => sceneBusy, tools, clayAt, placementActive, getSelectionModes: () => selectionModes,
+    isSceneBusy: () => sceneBusy, tools, clayAt, gatherSelection, placementActive, getSelectionModes: () => selectionModes,
     setSelectionModes: value => { selectionModes = value; }, getLatticeHandles: () => latticeHandles, getCageHandles: () => cageHandles,
     setCageHandles: value => { cageHandles = value; }, getSoftSpot: () => softSpot, setSoftSpot: value => { softSpot = value; }, wholeFields,
     setLatticeHandles: value => { latticeHandles = value; }, getSelected: () => selected, beginTransform, modifiers, selection, syncPaletteSoon,

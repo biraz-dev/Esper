@@ -103,7 +103,7 @@ test('Drop to floor measures visible surfaces while carrying hidden child transf
     await page.locator('#stl-file').setInputFiles({ name: `${name}.stl`, mimeType: 'model/stl', buffer: box });
     await expect(row(page, name)).toBeVisible(); await idle(page); await edit(page, 'channel-py', y);
   }
-  await row(page, 'Hidden box').click(); await row(page, 'Root box').click({ modifiers: ['Shift'] }); await key(page, 'p');
+  await row(page, 'Hidden box').click(); await row(page, 'Root box').click({ modifiers: ['Control'] }); await key(page, 'p');
   const rootId = await row(page, 'Root box').getAttribute('data-object-id');
   const childId = await row(page, 'Hidden box').getAttribute('data-object-id');
   await expect(row(page, 'Hidden box')).toHaveAttribute('data-parent-id', rootId);

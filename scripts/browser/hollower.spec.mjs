@@ -225,7 +225,7 @@ test('Bake SDF keeps a wall across what cutters cut: a sphere with a hole throug
   await edit(page, 'channel-sy', 3);
   await clickControl(page, '#sdf-subtract'); await settled(page);
   // The sphere and its cutter together.
-  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cylinder 1').click({ modifiers: ['Shift'] }); await settled(page);
+  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cylinder 1').click({ modifiers: ['Control'] }); await settled(page);
   await clickControl(page, '#hollower');
   await expect(page.locator('#hw-controls')).toBeVisible({ timeout: 120_000 });
   await shown(page);
@@ -504,7 +504,7 @@ test('a null set to Shell in the Inspector hollows what it holds, and is a null 
   await clickControl(page, '#sdf-shell'); await settled(page);
   await expect(page.locator('#sdf-shell-wall-label')).toBeVisible();
   // The cube into it: hollowed to the wall the Inspector shows.
-  await row(page, 'SDF Cube 1').click(); await row(page, 'Null 1').click({ modifiers: ['Shift'] });
+  await row(page, 'SDF Cube 1').click(); await row(page, 'Null 1').click({ modifiers: ['Control'] });
   await page.locator('#viewport > canvas').focus(); await page.keyboard.press('p'); await settled(page);
   await page.locator('#object-list button[data-object-id]').filter({ hasText: /^SDF Cube 1$/ }).click(); await settled(page);
   expect(shells(await download(page)), 'outside and cavity').toBe(2);

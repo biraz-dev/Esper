@@ -105,7 +105,7 @@ test('the flat Create palette and unified Inspector edit real geometry with norm
   expect(Math.abs(stats.dimensions[1] - 60)).toBeLessThan(25 * .05); expect(stats.signedVolume).toBeGreaterThan(25 ** 3);
   await key(page, 'Control+z'); await expect(page.locator('#sdf-topRadius')).toHaveValue('20');
   await clickControl(page, '#redo'); await idle(page); await expect(page.locator('#sdf-topRadius')).toHaveValue('10');
-  await row(page, 'SDF Sphere 1').click({ modifiers: ['Shift'] });
+  await row(page, 'SDF Sphere 1').click({ modifiers: ['Control'] });
   const x = page.locator('#channel-px'); await expect(x).toHaveAttribute('placeholder', 'Mixed');
   await page.locator('#channels .channel-group').filter({ hasText: 'Position' }).click();
   const replace = page.locator('#channel-value'); await replace.fill('0'); await replace.press('Enter'); await idle(page);
@@ -169,7 +169,7 @@ test('Outliner collapse and hierarchy navigation preserve selection, parenting a
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
   await clickControl(page, '[data-add-sdf=cube]'); await idle(page);
   await clickControl(page, '[data-add=null]'); await idle(page);
-  await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Sphere 1').click({ modifiers: ['Shift'] }); await key(page, 'p');
+  await row(page, 'SDF Cube 1').click(); await row(page, 'SDF Sphere 1').click({ modifiers: ['Control'] }); await key(page, 'p');
   const parent = await row(page, 'SDF Sphere 1').getAttribute('data-object-id'), child = await row(page, 'SDF Cube 1').getAttribute('data-object-id');
   await expect(row(page, 'SDF Cube 1')).toHaveAttribute('data-parent-id', parent);
   await row(page, 'SDF Cube 1').click(); await clickControl(page, `[data-collapse-id="${parent}"]`);
@@ -204,7 +204,7 @@ test('the Scene list\'s fold arrows and eyes answer the first press after a proj
   await start(page, true);
   await clickControl(page, '[data-add=null]'); await idle(page);
   await clickControl(page, '[data-add=null]'); await idle(page);
-  await row(page, 'Null 2').click(); await row(page, 'Null 1').click({ modifiers: ['Shift'] }); await key(page, 'p');
+  await row(page, 'Null 2').click(); await row(page, 'Null 1').click({ modifiers: ['Control'] }); await key(page, 'p');
   await clickControl(page, '[data-add-sdf=sphere]'); await idle(page);
   const saving = page.waitForEvent('download'); await clickControl(page, '#save-project');
   const saved = await readFile(await (await saving).path());
@@ -471,7 +471,7 @@ test('adding a shape keeps the camera where it was; F frames the new one', async
   // units this scene was written in.)
   await edit(page, 'channel-px', 65);
   // Unselected, as it is once the cube is added and selected: no outline.
-  await row(page, 'SDF Sphere 1').click({ modifiers: ['Shift'] }); await idle(page);
+  await row(page, 'SDF Sphere 1').click({ modifiers: ['Control'] }); await idle(page);
   const sphere = await litBox(page, await canvas(page).screenshot());
   expect(sphere, 'the moved sphere in view').not.toBeNull();
   const around = [sphere.left - 4, sphere.top - 4, sphere.right + 4, sphere.bottom + 4];

@@ -176,7 +176,7 @@ test('a cutter is cut once: left out of the bake where it goes on cutting the ne
   await key(page, 'Control+z');
   await expect(rows(page)).toHaveText(['SDF Sphere 1', 'SDF Cylinder 1', 'SDF Cube 1']);
   // Both: the cut is baked in, and the cylinder is hidden with the sphere.
-  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cylinder 1').click({ modifiers: ['Shift'] }); await settled(page);
+  await row(page, 'SDF Sphere 1').click(); await row(page, 'SDF Cylinder 1').click({ modifiers: ['Control'] }); await settled(page);
   await bake(page);
   await expect(status(page)).toHaveText(/^Bake SDF · SDF Sphere 1 and SDF Cylinder 1 · baked · /);
   await expect(rows(page)).toHaveText(['SDF Cube 1', 'SDF Sphere 1 and SDF Cylinder 1 · originals', 'SDF Sphere 1', 'SDF Cylinder 1', 'SDF Sphere 1 and SDF Cylinder 1 · baked']);
@@ -225,7 +225,7 @@ test('Bake SDF says why it will not take a form, and changes nothing: nothing sh
   await clickControl(page, '[data-add-sdf=cube]'); await settled(page);
   for (const axis of ['x', 'y', 'z']) await edit(page, `channel-s${axis}`, 3);
   await clickControl(page, '#sdf-subtract'); await settled(page);
-  await row(page, 'SDF Sphere 2').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] }); await settled(page);
+  await row(page, 'SDF Sphere 2').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Control'] }); await settled(page);
   // Where they stand, the cube also reaches Suzanne 1, hidden above: the bake would hide the cube, and Suzanne shown
   // again would have lost its cut, so the bake stops and says so first (the owner's choice of 19 December).
   await refused('Nothing changed: SDF Cube 1 may also cut Suzanne 1, which is hidden · Show Suzanne 1 and select it too, and bake again', ['Suzanne 1', 'SDF Sphere 1', 'SDF Sphere 2', 'SDF Cube 1']);
@@ -235,7 +235,7 @@ test('Bake SDF says why it will not take a form, and changes nothing: nothing sh
     const x = Number(await (await revealControl(page, '#channel-px')).inputValue());
     await edit(page, 'channel-px', x + 1000);
   }
-  await row(page, 'SDF Sphere 2').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Shift'] }); await settled(page);
+  await row(page, 'SDF Sphere 2').click(); await row(page, 'SDF Cube 1').click({ modifiers: ['Control'] }); await settled(page);
   await refused('Nothing changed: nothing of the form is left to bake (its cutters take it all away)', ['Suzanne 1', 'SDF Sphere 1', 'SDF Sphere 2', 'SDF Cube 1']);
   await expect(row(page, 'SDF Sphere 2')).toHaveAttribute('data-visible', 'true');
 });
@@ -265,7 +265,7 @@ test('a To SDF object at Extra fine keeps its voxels through a bake with its cut
   for (const axis of ['x', 'y', 'z']) await edit(page, `channel-s${axis}`, 0.1);
   await edit(page, 'channel-px', 32.5);
   await clickControl(page, '[data-add-sdf=sphere]'); await settled(page);
-  await row(page, 'Suzanne 1').click({ modifiers: ['Shift'] }); await settled(page);
+  await row(page, 'Suzanne 1').click({ modifiers: ['Control'] }); await settled(page);
   await bake(page);
   // (25 times the 0.01-odd and 0.0009-odd units these were before Esper was millimetres.)
   await expect(status(page)).toHaveText(/^SDF Cylinder 1 still cuts it · Detail lowered to voxels of 0\.(2[5-9]|3|4)\d* mm \(Suzanne 1 holds 0\.02[2-5]\d* mm\) · Bake SDF · SDF Sphere 1 and Suzanne 1 · baked · /);
@@ -379,7 +379,7 @@ test('a form with a wall already is baked as it shows: the cavity becomes part o
   await command(page, BAKE);
   await expect(status(page)).toHaveText('Bake SDF · SDF Cylinder 1 cuts this hollow form: select it too, so the cut is baked in (left cutting, it would eat into the baked wall)');
   await expect(rows(page)).toHaveText(['Shell', 'SDF Sphere 1', 'SDF Cylinder 1']);
-  await row(page, 'SDF Cylinder 1').click({ modifiers: ['Shift'] }); await settled(page);
+  await row(page, 'SDF Cylinder 1').click({ modifiers: ['Control'] }); await settled(page);
   await bake(page);
   await expect(status(page)).toHaveText(/^Its wall is now part of the form · Bake SDF · SDF Sphere 1 and SDF Cylinder 1 · baked · /);
   const baked = volume(await download(page));

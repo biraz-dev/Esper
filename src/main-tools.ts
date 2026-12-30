@@ -81,6 +81,8 @@ export type ToolsDeps =
   setCylinderHandles(value: ReturnType<typeof createCylinderHandles> | null): void;
   /** The clay drawn under a point of the page, and the way it faces there. */
   clayAt: (x: number, y: number) => SoftPress | null;
+  /** The shapes chosen taken together in a group (main-arrange.ts). */
+  gatherSelection: () => { said: string; undo: () => void } | { refused: string };
   getSelectionModes(): ReturnType<typeof createSelectionModes> | null;
   setSelectionModes(value: ReturnType<typeof createSelectionModes> | null): void;
   getLatticeHandles(): ReturnType<typeof createLatticeHandles> | null;
@@ -144,7 +146,7 @@ export type ToolsDeps =
 export function createMainTools(deps: ToolsDeps) {
   const {
     wasm, geometries, syncPalette, getCylinderControls, setCylinderControls, beginEdit, getHistory, editableCylinder, commitEdit, isInteracting,
-    workplane, getCylinderHandles, setCylinderHandles, renderer, view, isSceneBusy, tools, placementActive, clayAt, getSelectionModes, setSelectionModes,
+    workplane, getCylinderHandles, setCylinderHandles, renderer, view, isSceneBusy, tools, placementActive, clayAt, gatherSelection, getSelectionModes, setSelectionModes,
     getLatticeHandles, setLatticeHandles, getCageHandles, setCageHandles, getSoftSpot, setSoftSpot, wholeFields, getSelected, beginTransform, modifiers, selection, syncPaletteSoon, endTransform, visibleSelected,
     componentTargets, getCurveEditor, setCurveEditor, addCurve, getCurvePenMark, setCurvePenMark, gizmoSuspended, getProjectSession, outliner,
     removeObjects, report, getPolygonEditor, setPolygonEditor, getScreenCut, setScreenCut, addPolygon, invalidate, cuttingSDFs, objects,
@@ -258,6 +260,12 @@ export function createMainTools(deps: ToolsDeps) {
     // (A group, by the shapes it holds; an empty null, or one that shows pictures, has no surface to press.)
     return !isLocator(object) || withDescendants([object], objects).some(held => !isLocator(held) && !isModifier(held)) ? object : null;
   };
+  // Several shapes chosen, which a pull on one of them takes together: what a group of them would let a spot be pressed on.
+  const spotCrowd = () => {
+    const chosen = getSelected();
+    if (chosen.length < 2 || chosen.some(object => !object.visible || isModifier(object) && !isLocator(object))) return null;
+    return withDescendants(chosen, objects).some(held => !isLocator(held) && !isModifier(held) && !(isSDF(held) && normalizeSDF(held.userData.sdf).operation !== 'union')) ? chosen : null;
+  };
   // A Field bends the clay before any Symmetry over it mirrors one side, also one inside a chosen group: a spot
   // pressed on the mirrored side takes hold of the clay it shows, on the other. (By what stands over the shape that
   // was pressed, the outermost mirror first.)
@@ -288,7 +296,7 @@ export function createMainTools(deps: ToolsDeps) {
       return chosen.length && !componentTargets().length && !getPivotEditor()?.editing && chosen.every(object => object.visible && isCarried(object) && !wholeFields.isApart(object)) && !(chosen.length === 1 && isCage(chosen[0])) ? chosen : null;
     },
     fields: { make: softField, set: setSoftField, kept: updateObjectCount, settled: wholeFields.adopt } });
-  setSoftSpot(createSoftSpot({ shapes: softObjects, spanOf: boxOf, canvas: renderer.domElement, getCamera: () => view.camera, getSelected: spotOwner, place: spotPlace,
+  setSoftSpot(createSoftSpot({ shapes: softObjects, spanOf: boxOf, canvas: renderer.domElement, getCamera: () => view.camera, getSelected: spotOwner, getCrowd: spotCrowd, gather: gatherSelection, place: spotPlace,
     surfaceAt: clayAt, canPress: () => (getSelectionModes()?.mode ?? 'click') === 'click',
     onTake: () => { getPolygonEditor()?.clearSelection(false); getCurveEditor()?.clearSelection(false); },
     // (Box, Lasso and Paint would take the press.)

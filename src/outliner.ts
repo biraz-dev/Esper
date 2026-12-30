@@ -50,8 +50,8 @@ export function createOutliner(
   if (heading) heading.textContent = 'Scene';
   const hint = panel.querySelector<HTMLElement>('.outliner-hint');
   if (hint) {
-    hint.textContent = 'Shift-click adds · P parents';
-    hint.title = 'Gold marks the active parent target · ↑/↓ selects visible rows · Enter renames';
+    hint.textContent = 'Shift-click a range · Ctrl-click adds · P parents';
+    hint.title = 'Gold marks the active parent target · Shift-click selects every row from the last one chosen · Ctrl-click adds or takes out one · ↑/↓ selects visible rows · Enter renames';
   }
   let dragged: Mesh[] = [];
   const root = document.querySelector<HTMLElement>('#scene-root')!;
@@ -246,6 +246,22 @@ export function createOutliner(
     if (event.key === 'Escape') finishDrag();
   }, true);
   let selected: Mesh[] = [];
+  // Where a Shift-click's range begins: the row last pressed without Shift, while it is still selected; else the
+  // active object, however it was chosen (in the view, or by a command).
+  let rangeFrom: Mesh | null = null;
+  /** Every row on show from there to `object`, in the list's order, the pressed one last: it is the active one.
+   * A folded branch is taken as its one row. `adding`: beside what is selected already. */
+  function rangeTo(object: Mesh, adding: boolean): Mesh[] {
+    const shown = visibleButtons().map(button => button.dataset.objectId), byId = new Map(objects.map(mesh => [mesh.uuid, mesh]));
+    let from: Mesh | null | undefined = rangeFrom && selected.includes(rangeFrom) ? rangeFrom : selected[selected.length - 1];
+    // (One in a folded branch begins at the branch's row.)
+    while (from && !shown.includes(from.uuid)) from = parentOf(from, objects);
+    if (!from) { rangeFrom = object; return [object]; }
+    rangeFrom = from;
+    const a = shown.indexOf(from.uuid), b = shown.indexOf(object.uuid), step = a <= b ? 1 : -1, range: Mesh[] = [];
+    for (let i = a; i !== b + step; i += step) range.push(byId.get(shown[i]!)!);
+    return adding ? [...selected.filter(mesh => !range.includes(mesh)), ...range] : range;
+  }
   let renaming: Mesh | null = null;
 
   window.addEventListener('keydown', event => {
@@ -340,7 +356,7 @@ export function createOutliner(
     row.eye.setAttribute('aria-label', `${visible ? 'Hide' : 'Show'} ${object.name}`);
     row.eye.setAttribute('aria-pressed', String(visible));
     row.eye.title = `${visible ? 'Hide' : 'Show'} ${object.name} in viewport`;
-    row.button.title = `${object.name}${active ? ' · Active (parent target)' : ''} · Shift-click to toggle · Drop in middle to parent or lift; drop at top/bottom edge to reorder`;
+    row.button.title = `${object.name}${active ? ' · Active (parent target)' : ''} · Shift-click selects down to here · Ctrl-click adds or takes it out · Drop in middle to parent or lift; drop at top/bottom edge to reorder`;
     row.children.setAttribute('aria-label', `${object.name} children`);
   }
 
@@ -404,9 +420,9 @@ export function createOutliner(
           button.draggable = false;
           button.dataset.objectId = object.uuid;
           button.onclick = event => {
-            select(event.shiftKey
-              ? selected.includes(object) ? selected.filter(mesh => mesh !== object) : [...selected, object]
-              : [object]);
+            const adding = event.ctrlKey || event.metaKey;
+            if (event.shiftKey) select(rangeTo(object, adding));
+            else { rangeFrom = object; select(!adding ? [object] : selected.includes(object) ? selected.filter(mesh => mesh !== object) : [...selected, object]); }
             canvas.focus({ preventScroll: true });
           };
           button.ondblclick = () => beginRename(object);

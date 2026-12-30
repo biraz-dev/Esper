@@ -47,6 +47,7 @@ const GROUPS: [string, (id: string) => boolean][] = [
 const MOUSE: [string, string][] = [
   ['Drag', 'Orbit the camera'], ['Right-drag', 'Pan'], ['Scroll', 'Zoom'], ['Right-click', 'Marking menu (when enabled)'],
   ['Shift + right-drag', 'Marking menu gesture'], ['Click', 'Select'], ['Shift-click', 'Add to the selection'],
+  ['Shift-click in the Scene list', 'Select every row between'], ['Ctrl + click in the Scene list', 'Add or take out one row'],
   ['Shift + drag a handle', 'Duplicate while moving, rotating or scaling'], ['Alt + Shift + drag a handle', 'Instance while moving'],
   ['Ctrl + drag an axis handle', 'Move or scale along the other two axes'],
   ['Escape', 'Cancel the current action'],

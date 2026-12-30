@@ -99,13 +99,15 @@ export function scenePage(objects, { code = pageCode() } = {}) {
     const selection = { select(chosen) { selected = !chosen ? [] : Array.isArray(chosen) ? [...chosen] : [chosen]; }, release() {} };
     const shellShapeBounds = mesh => worldBounds(mesh);
     ${code}
-    return { selection, selected: () => selected, groupSelection, ungroupSelection, deleteSelection, changeParent, moveRow, shellCommand, addModifier, stowForm,
+    return { selection, selected: () => selected, gatherSelection: typeof gatherSelection === 'function' ? gatherSelection : null, groupSelection, ungroupSelection, deleteSelection, changeParent, moveRow, shellCommand, addModifier, stowForm,
       stowSaid: () => typeof stowBends === 'string' ? stowBends : '' };`)(...Object.values(dependencies));
   const said = () => { if (status.textContent) { reports.push(status.textContent); status.textContent = ''; } };
   return {
     reports, selected: scope.selected,
     select(list) { scope.selection.select(list); },
     group() { scope.groupSelection(); },
+    // The shapes chosen taken together for a soft pull, whose edit goes on until `done` (main-arrange.ts gatherSelection).
+    gather: () => scope.gatherSelection(), done() { history.commit(); }, get undoable() { return history.canUndo; },
     ungroup() { scope.ungroupSelection(); },
     remove() { scope.deleteSelection(); },
     parent(children, parent) { scope.changeParent(children, parent); said(); },

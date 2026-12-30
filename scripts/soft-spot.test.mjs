@@ -56,11 +56,13 @@ function page() {
   const shape = new THREE.Mesh(), other = new THREE.Mesh(), inner = new THREE.Mesh(); shape.name = 'Ball'; shape.position.set(4, 0, 0); shape.updateMatrixWorld(true);
   const list = [];
   let selected = shape;
+  const group = new THREE.Mesh(); group.name = 'Group 1'; group.updateMatrixWorld(true);
   const viewport = new Element('div'), canvas = new Element('canvas'); viewport.append(canvas);
   const put = (field, matrix) => { matrix.decompose(field.position, field.quaternion, field.scale); field.updateMatrixWorld(true); };
-  const spot = createSoftSpot({ canvas, getCamera: () => camera, getSelected: () => live === mine ? selected : null, sizeOf: () => 50,
+  const spot = createSoftSpot({ canvas, getCamera: () => camera, getSelected: () => live === mine && !Array.isArray(selected) ? selected : null, getCrowd: () => live === mine && Array.isArray(selected) ? selected : null,
+    gather: () => log.refuse ? { refused: log.refuse } : (log.gathers = (log.gathers ?? 0) + 1, log.was = selected, selected = group, spot.clearSelection(false), { said: 'Group 1 holds them', undo() { log.gathers--; selected = log.was; spot.clearSelection(false); } }), sizeOf: () => 50,
     onStart: () => { log.starts++; spot.beginTransform(); }, onChange: () => {}, onEnd: () => { log.ends++; spot.endTransform(); },
-    setNavigation: on => { log.navigation = on; }, canEdit: () => log.editable, isVisible: () => true, isKeyFree: () => !log.rebound, onTake: () => log.takes++, onOn: () => log.ons++, place: (object, at, way, pressed) => log.place?.(at, way, pressed) ?? { at, way }, holds: object => [object, inner], onSelectionChange: () => log.chosen++, redraw: () => {}, say: words => log.said.push(words),
+    setNavigation: on => { log.navigation = on; }, canEdit: () => log.editable, isVisible: () => true, isKeyFree: () => !log.rebound, onTake: () => log.takes++, onOn: () => log.ons++, place: (object, at, way, pressed) => log.place?.(at, way, pressed) ?? { at, way }, holds: object => object === group ? [group, shape, other] : [object, inner], shapes: { roots: () => live !== mine ? [] : Array.isArray(selected) ? selected : [selected], marks: () => [], set() {}, shown: () => new Map(), begin() {}, apply() {}, cancel() {}, end() {}, active: false, softens: false }, onSelectionChange: () => log.chosen++, redraw: () => {}, say: words => log.said.push(words),
     show: state => { log.shown = state; },
     surfaceAt: () => log.clay ?? null, canPress: () => !log.boxing,
     fields: {
@@ -69,11 +71,11 @@ function page() {
       drop(field) { list.splice(list.indexOf(field), 1); },
       kept: () => log.kept++, tooMany: () => list.length > 3, last: field => log.last && list.at(-1) === field,
     } });
-  const button = viewport.children.at(-1).children.find(child => child.tagName === 'BUTTON'), ring = viewport.children.at(-1).children[0].children[0];
+  const button = viewport.children.at(-1).children.find(child => child.tagName === 'BUTTON'), [, disc, ring] = viewport.children.at(-1).children[0].children;
   const press = (at = [29, 0, 0], object = shape, way = new THREE.Quaternion()) => spot.pick(() => ({ object, point: new THREE.Vector3(...at), way }));
   /** A gesture as the gizmo makes one: the target laid out in steps, then let go. */
   const nudge = (...steps) => { spot.beginTransform(); for (const step of steps) { step(spot.targets[0]); spot.applyTransforms(); } spot.endTransform(); };
-  return { spot, log, shape, other, inner, list, canvas, button, ring, press, nudge, select: object => { selected = object; } };
+  return { spot, log, shape, other, inner, group, list, canvas, button, ring, disc, press, nudge, select: object => { selected = object; } };
 }
 const by = (x, y, z) => target => { target.position.add(new THREE.Vector3(x, y, z)); };
 /** Where the Fields take a point of the world. */
@@ -169,6 +171,7 @@ test('a press on the clay dragged on pulls it in one go; a click still only choo
   spot.set({ on: true });
   log.clay = null; views('off the form'); log.clay = clay(other); views('another shape'); log.clay = clay();
   for (const key of ['altKey', 'shiftKey', 'ctrlKey', 'metaKey']) views(key, { [key]: true });
+  spot.set({ way: 'object' }); views('whole shapes'); spot.set({ way: 'volume' });
   views('another button', { button: 2 }); views('a press on something over the view', { target: { closest: () => null } });
   log.boxing = true; views('Box, Lasso or Paint'); log.boxing = false; log.editable = false; views('a handle of the gizmo has the press'); log.editable = true;
   // A second finger before the clay has moved: the view's pinch.
@@ -222,6 +225,38 @@ test('Straight out: the clay goes along its normal only, by the hand along it; s
   log.clay = { object: shape, point: new THREE.Vector3(4, 0, 0), way: null }; spot.clearSelection();
   fire('pointerdown', { target: canvas, clientX: 420, clientY: 300 }); let stopped = 0; fire('pointermove', { target: canvas, clientX: 460, clientY: 300, stopPropagation() { stopped++; } }); fire('pointerup');
   assert.deepEqual([stopped, log.starts, spot.targets.length, log.said.at(-1)], [1, starts, 0, 'no hold here']);
+});
+
+test('several shapes chosen: a pull on one takes them together in a group, whose Field holds it; one that comes to nothing leaves them as they were', () => {
+  const { spot, list, log, shape, other, group, canvas, select } = page(), many = [shape, other];
+  const down = () => fire('pointerdown', { target: canvas, clientX: 420, clientY: 300 }), move = x => fire('pointermove', { target: canvas, clientX: x, clientY: 300 });
+  log.clay = { object: other, point: new THREE.Vector3(4, 0, 0), way: new THREE.Quaternion() }; select(many);
+  spot.set({ on: true }); assert.deepEqual([log.shown.way, log.shown.spots, log.shown.several, log.shown.reach], ['volume', true, true, 17.5]); assert.match(log.said.at(-1), /pull them together/);
+  assert.equal(spot.pick(() => log.clay), false, 'a click chooses the one shape'); assert.equal(spot.tint, null);
+  down(); move(460); fire('pointerup');
+  assert.deepEqual([log.gathers, log.starts, log.ends, list.length, list[0].userData.parentId], [1, 1, 1, 1, group.uuid]); assert.match(log.said.at(-1), /^Soft move 1 · Group 1 holds them$/);
+  // The next pull is on the group.
+  down(); move(440); fire('pointerup'); assert.deepEqual([log.gathers, list.length], [1, 2]);
+  const none = why => { assert.deepEqual([log.gathers, list.length], [1, 2], why); assert.equal(log.was, many, why); assert.equal(spot.targets.length, 0, why); assert.equal(log.navigation, true, why); };
+  select(many); down(); move(460); fire('keydown', { key: 'Escape' }); fire('pointerup'); none('Escape');
+  down(); move(460); move(420); fire('pointerup'); none('brought back to where it began');
+  log.place = () => 'no hold here'; down(); move(460); fire('pointerup'); none('no Field would take hold'); assert.equal(log.said.at(-1), 'no hold here'); log.place = undefined;
+  log.refuse = 'Ball cannot go'; down(); assert.equal(move(460), false); fire('pointerup'); none('refused'); assert.match(log.said.at(-1), /Ball cannot go/); log.refuse = undefined;
+  down(); select([shape]); move(460); fire('pointerup'); assert.deepEqual([log.gathers, list.length], [1, 2], 'the selection changed under the press');
+  // Object is still there to be asked for.
+  select(many); spot.set({ way: 'object' }); assert.equal(log.shown.way, 'object'); down(); move(460); fire('pointerup'); assert.equal(log.gathers, 1);
+});
+
+test('the ring while B is dragged: its inside is as solid as the strength, thinning outwards by the falloff; empty once B is let go', () => {
+  const { spot, press, disc, ring, canvas } = page(); spot.set({ on: true }); press([4, 0, 0]); spot.update();
+  fire('keydown', { key: 'b' }); fire('pointerdown', { target: canvas, clientX: 100, clientY: 100 }); spot.update();
+  assert.deepEqual([ring.style.display, disc.style.display, disc.attributes['fill-opacity']], ['', '', '1.000']);
+  assert.deepEqual(['cx', 'cy', 'r'].map(name => disc.attributes[name]), ['cx', 'cy', 'r'].map(name => ring.attributes[name]));
+  fire('pointermove', { clientX: 100, clientY: 200 }); spot.update(); assert.equal(disc.attributes['fill-opacity'], '0.500');
+  fire('pointermove', { clientX: 100, clientY: 900 }); spot.update(); assert.equal(disc.attributes['fill-opacity'], '0.010', 'the least strength');
+  fire('pointermove', { clientX: 100, clientY: 100 }); fire('pointerup'); fire('keyup', { key: 'b' }); spot.update(); assert.equal(disc.style.display, 'none');
+  const stops = disc.parentElement.children[0].children[0].children.map(stop => Number(stop.attributes['stop-opacity']));
+  assert.deepEqual([stops[0], stops.at(-1)], [1, 0]); assert.ok(stops.every((value, i) => !i || value < stops[i - 1]));
 });
 
 test('B: a tap switches Soft, held with a drag sets the reach; not while a box holds the page, nor typed in a field', () => {

@@ -130,3 +130,22 @@ test('Shell and Create say a bend lost or gained right after their name, before 
     assert.ok(line.indexOf(lost) + lost.length <= 100, `${command}: the words end at letter ${line.indexOf(lost) + lost.length}`);
   }
 });
+
+// Several shapes chosen and pulled softly (src/soft-spot.ts) go into one group first, as part of the pull's own edit.
+test('a soft pull takes the shapes chosen together: a new group with what bends them, or the group they are all of; put back, all is as it was', () => {
+  const kept = objects => JSON.stringify(objects.map(object => [object.uuid, object.userData.parentId ?? null, object.userData.fieldTargets ?? null, object.matrix.elements]));
+  let b = ball(), c = cube(), bend = field('Field 1', [b, c]), other = shape('Other', { position: [5, 0, 0] }), objects = [b, c, bend, other], page = scenePage(objects), before = kept(objects);
+  page.select([b, c]); let taken = page.gather();
+  assert.deepEqual([b, c, bend, other].map(object => holderOf(object, objects)), ['Group', 'Group', 'Group', 'the scene']);
+  assert.deepEqual(page.selected().map(object => object.name), ['Group']); assert.match(taken.said, /^Group holds them.* · Also in it, so that nothing loses its bend: Field 1$/);
+  assert.deepEqual(deformers(b, objects).map(object => object.name), ['Field 1']);
+  taken.undo(); page.done();
+  assert.equal(kept(objects), before); assert.deepEqual(page.selected(), [b, c]); assert.equal(page.undoable, false, 'nothing for Undo');
+  // Kept: one step of Undo takes the group away.
+  page.gather(); page.done(); assert.equal(objects.length, 5); assert.equal(page.undoable, true); page.undo(); assert.equal(kept(objects), before);
+  // All that a group holds: that group, with no other made in it; a part of it: a group of their own within it.
+  const set = holder('Set'); b = ball(set); c = cube(set); bend = field('Field 1', null, { parent: set }); objects = [set, b, c, bend]; page = scenePage(objects); before = kept(objects);
+  page.select([b, c]); taken = page.gather(); assert.equal(objects.length, 4); assert.deepEqual(page.selected(), [set]); taken.undo(); page.done(); assert.deepEqual([kept(objects), page.selected()], [before, [b, c]]);
+  const third = shape('Third', { position: [2, 0, 0], parent: set }); objects.push(third); page.select([b, c]); page.gather();
+  assert.deepEqual([b, c, third].map(object => holderOf(object, objects)), ['Group', 'Group', 'Set']);
+});

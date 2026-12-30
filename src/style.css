@@ -211,6 +211,7 @@ dialog .rename-fields { display: grid; gap: 12px; }
 /* (A row's label is a flex box, which would show a hidden one.) */
 .cage-soft label[hidden] { display: none; }
 .soft-mark { fill: color-mix(in srgb, #ffd84a calc(100% * var(--selection-weight, 0)), #b3261e); stroke: var(--sj-canvas); stroke-width: 1; }
+.cage-soft-disc { stroke: none; }
 .cage-soft-ring { fill: none; stroke: #ffd84a; stroke-width: 1.5; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .cage-parts { display: flex; gap: 0; margin: 2px 0 6px; }
 .cage-parts button { flex: 1; min-height: 26px; padding: 2px 6px; border-radius: 0; }
