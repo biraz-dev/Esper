@@ -338,6 +338,12 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
     const point = index === undefined ? null : surface.points[index];
     return point ? [point[0], point[1], point[2]] : null;
   };
+  /** Where the patches themselves have the places of the charts, as SurfaceCage.build has them: the samples' own guide,
+   * but for a cage whose form is held from before a cut (`frozen`), whose guide is the old cage's, numbered otherwise. */
+  function skinPlaces(model: CageModel, top: unknown, sampled: CageSamples): ArrayLike<number>[] {
+    const guide = (sampled as CageSamples & { guide?: { vertices: ArrayLike<number>[] } }).guide;
+    return (!model.frozen && guide || scripts.Subdivision.patches({ vertices: model.verts, creases: model.creases, detail: model.detail, freeform: model.freeform, quads: (top as { surface: { ids: number[]; ci: number; fi: number }[] }).surface.map(face => ({ ids: face.ids, owner: face.ci, face: face.fi })) })).vertices;
+  }
   function read(values: () => number): CageGrid {
     const { sampled } = built();
     const dims = [0, 1, 2].map(axis => engine.grid_size(axis)) as [number, number, number];
@@ -395,9 +401,9 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
       return { edges, faces };
     },
     surfaceSkin: () => {
-      const { model, sampled } = built(), surface = charted(), side = surface.n + 1, faces = cageOuterFaces(model), guide = (sampled as CageSamples & { guide?: { vertices: ArrayLike<number>[] } }).guide?.vertices;
+      const { model, top, sampled } = built(), surface = charted(), side = surface.n + 1, faces = cageOuterFaces(model), guide = skinPlaces(model, top, sampled);
       const at = new Float32Array(3 * surface.points.length).fill(NaN), charts = new Uint32Array(side * side * faces.length), corners = new Int32Array(4 * faces.length).fill(-1);
-      for (let i = 0; i < surface.points.length; i++) { const point = guide?.[i] ?? place(surface, i); if (point) at.set([point[0], point[1], point[2]], 3 * i); }
+      for (let i = 0; i < surface.points.length; i++) { const point = guide[i] ?? place(surface, i); if (point) at.set([point[0], point[1], point[2]], 3 * i); }
       faces.forEach((ids, f) => {
         const chart = surface.faces.get(cagePartKey(ids));
         if (!chart || chart.length !== side * side) return;

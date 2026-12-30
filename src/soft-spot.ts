@@ -296,18 +296,16 @@ export function createSoftSpot(options: SoftSpotOptions) {
   function pulling(event: PointerEvent, shown: THREE.Vector3, way: THREE.Quaternion, flip?: THREE.Matrix3): ((event: PointerEvent) => THREE.Vector3 | null) | null {
     const camera = getCamera(), done = (move: THREE.Vector3) => flip ? move.applyMatrix3(flip) : move;
     if (pulls === 'normal') {
-      // The place on the normal's line nearest the pointer's ray. Where the surface looks at the eye, or away from it,
-      // the line is seen end on and has none worth the name: up the screen is then out.
-      const out = new THREE.Vector3(0, 1, 0).applyQuaternion(way).normalize(), sight = ray(event).direction.clone();
-      if (Math.abs(out.dot(sight)) > .94) {
-        const pixel = pixelAt(camera, shown, canvas.getBoundingClientRect().height), y = event.clientY;
-        return now => done(out.clone().multiplyScalar((y - now.clientY) * pixel));
-      }
-      const far = (now: PointerEvent) => {
-        const { origin, direction } = ray(now), off = shown.clone().sub(origin), slant = out.dot(direction);
-        return (slant * direction.dot(off) - out.dot(off)) / Math.max(1e-3, 1 - slant * slant);
-      }, from = far(event);
-      return now => done(out.clone().multiplyScalar(far(now) - from));
+      // By the hand's way along the normal as the view shows it at the press, at the scale it has there: so the clay
+      // stays under the hand, and a line that runs away from the eye cannot carry it off. Seen aslant it goes no more
+      // than twice as far as the hand; where the surface looks at the eye, or away from it, the normal has no way
+      // across the screen, and up is out.
+      const out = new THREE.Vector3(0, 1, 0).applyQuaternion(way).normalize(), rect = canvas.getBoundingClientRect(), pixel = pixelAt(camera, shown, rect.height);
+      const onScreen = (at: THREE.Vector3) => { const p = at.project(camera); return new THREE.Vector2(p.x * rect.width / 2, -p.y * rect.height / 2); };
+      const seen = onScreen(shown.clone().addScaledVector(out, pixel)).sub(onScreen(shown.clone())), share = seen.length(), { clientX: x, clientY: y } = event;
+      if (share < .34) seen.set(0, -1); else seen.divideScalar(share);
+      const scale = pixel / Math.min(1, Math.max(.5, share < .34 ? 1 : share));
+      return now => done(out.clone().multiplyScalar(((now.clientX - x) * seen.x + (now.clientY - y) * seen.y) * scale));
     }
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), shown), from = ray(event).intersectPlane(plane, new THREE.Vector3());
     return from && (now => { const hit = ray(now).intersectPlane(plane, new THREE.Vector3()); return hit && done(hit.sub(from)); });
@@ -331,6 +329,9 @@ export function createSoftSpot(options: SoftSpotOptions) {
     drag = { id: event.pointerId, along, at, x: event.clientX, y: event.clientY, started: false };
     button.setPointerCapture(event.pointerId);
   };
+  // (On its way up: the view's own end of the press asks `pick` first, and must still find it a pull. A mouse is the
+  // same pointer ever after, and its moves are the page's again.)
+  for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, event => { if (event.pointerId === pulled) pulled = null; });
   button.onlostpointercapture = () => finish(true);
   // (On its way up, once the gizmo has had the press: one on a handle of it is not the clay's.)
   window.addEventListener('pointerdown', event => {
@@ -361,6 +362,7 @@ export function createSoftSpot(options: SoftSpotOptions) {
       else if (Math.hypot(event.clientX - armed.event.clientX, event.clientY - armed.event.clientY) <= 4) { event.stopPropagation(); return; }
       else pull();
     }
+    if (event.buttons === 0 && event.pointerId === pulled && !drag) pulled = null;
     if (!drag && event.pointerId === pulled) { event.preventDefault(); event.stopPropagation(); return; }
     if (!drag || event.pointerId !== drag.id || !spot) return;
     event.preventDefault(); event.stopPropagation();

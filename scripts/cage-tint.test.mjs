@@ -10,7 +10,7 @@ import { load } from './load-typescript.mjs';
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
 const THREE = await import('three');
-const { createCageBuilder } = await load('cage-build'), { cageLinks, cageOuterFaces } = await load('cage-parts'), { newCageMesh } = await load('cage-record');
+const { createCageBuilder } = await load('cage-build'), { cageLinks, cageOuterEdges, cageOuterFaces } = await load('cage-parts'), { newCageMesh } = await load('cage-record');
 const { softAlong, softWeight, SOFT_CURVES } = await load('cage-soft'), { cageTintGrid, skinGrid } = await load('cage-tint');
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageBuilt } = await load('cage-volumes'), { CAGE_MM_PER_UNIT: MM } = await load('grid-shape');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
@@ -40,17 +40,21 @@ async function withCage(record, run, pose = () => {}) {
 }
 
 test('the skin the helper sends: a chart for each outer face, its corners by the cage\'s own points, each where that point shows', async () => {
-  const { record } = hand(3);
-  await withCage(record, ({ built }) => {
+  // (A Loop cut and an Inset hold the form from before them (`frozen`), whose own patches are numbered otherwise.)
+  const plain = hand(3).record, loop = builder.edit(plain, { kind: 'loop', edge: [...cageOuterEdges(plain)[0]], at: .5 }).model, inset = builder.edit(plain, { kind: 'inset', faces: [cageOuterFaces(plain)[0]] }).model;
+  assert.ok(loop.frozen && inset.frozen);
+  for (const [name, record] of Object.entries({ plain, loop, inset })) await withCage(record, ({ built }) => {
     const { side, at, charts, corners } = built.skin, faces = cageOuterFaces(record);
     assert.deepEqual([charts.length, corners.length], [side * side * faces.length, 4 * faces.length]);
     assert.ok(at.every(Number.isFinite));
+    const apart = (i, j) => Math.hypot(...[0, 1, 2].map(axis => at[3 * i + axis] - at[3 * j + axis]));
     faces.forEach((ids, f) => {
-      assert.deepEqual([...corners.subarray(4 * f, 4 * f + 4)].sort((a, b) => a - b), [...ids].sort((a, b) => a - b), `face ${f}`);
+      assert.deepEqual([...corners.subarray(4 * f, 4 * f + 4)].sort((a, b) => a - b), [...ids].sort((a, b) => a - b), `${name}, face ${f}`);
       [0, side - 1, side * (side - 1), side * side - 1].forEach((i, k) => {
         const place = charts[side * side * f + i], id = corners[4 * f + k];
-        assert.ok(Math.hypot(...[0, 1, 2].map(axis => at[3 * place + axis] - built.points[3 * id + axis])) < .1 * MM, `face ${f}, corner ${k}`);
+        assert.ok(Math.hypot(...[0, 1, 2].map(axis => at[3 * place + axis] - built.points[3 * id + axis])) < .1 * MM, `${name}, face ${f}, corner ${k}`);
       });
+      for (let i = 0; i < side * side; i++) if (i % side < side - 1) assert.ok(apart(charts[side * side * f + i], charts[side * side * f + i + 1]) < .3 * MM, `${name}, face ${f}: a chart with no leap in it`);
     });
   });
 });

@@ -22,15 +22,17 @@ class Element {
 }
 const listeners = {};
 globalThis.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelector: () => null };
-globalThis.window = { addEventListener(type, listener) { (listeners[type] ??= []).push(listener); } };
+globalThis.window = { addEventListener(type, listener, options) { (listeners[type] ??= []).push({ listener, capture: options === true || !!options?.capture }); } };
 let holding = false;
 (await load('box-presses')).showBox({ showModal() {}, isConnected: true, matches: selector => selector === 'dialog:modal' && holding });
-/** Sends an event to the window's listeners: whether one of them kept it to itself. */
+/** Sends an event to the window's listeners, those on its way down first, then `atView` (what the canvas's own do),
+ * then those on its way up: whether one of them kept it to itself. */
 const fire = (type, event = {}) => {
   let stopped = false;
-  for (const listener of listeners[type] ?? []) {
-    if (stopped) break;
-    listener({ preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { stopped = true; }, target: { closest: () => null }, button: 0, buttons: 1, isPrimary: true, pointerId: 1, ...event });
+  const { atView, ...rest } = event, told = { preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { stopped = true; }, target: { closest: () => null }, button: 0, buttons: 1, isPrimary: true, pointerId: 1, ...rest };
+  for (const capture of [true, false]) {
+    if (!capture && !stopped) atView?.();
+    for (const each of listeners[type] ?? []) if (!stopped && each.capture === capture) each.listener(told);
   }
   return stopped;
 };
@@ -177,15 +179,17 @@ test('a press on the clay dragged on pulls it in one go; a click still only choo
   assert.deepEqual([log.starts, list.length], [0, 0]); assert.equal(spot.pick(() => log.clay), true); assert.equal(spot.targets.length, 1);
   // Dragged on: the spot where the press was, under the hand, and a Field.
   spot.clearSelection(); down(); move(430, 300, hold); assert.equal(log.navigation, false); assert.equal(spot.interacting, true);
-  move(460, 280); fire('pointerup', hold);
+  move(460, 280);
+  // (Brought back to where it began, the release is no click: the view asks as the press ends.)
+  let clicked = null; fire('pointerup', { ...hold, atView() { clicked = spot.pick(() => clay()); } }); assert.equal(clicked, true);
   assert.equal(stopped, 2, 'the release goes on to the view, which counts the fingers that are down');
   assert.deepEqual([log.starts, log.ends, list.length, list[0].name, log.navigation], [1, 1, 1, 'Soft move 1', true]);
   near(list[0].position.toArray(), [4, 0, 0], 1e-6, 'the ball about the press'); near(spot.targets[0].position.toArray(), [4 + 40 * per, 20 * per, 0], 1e-4);
-  // Brought back to where it began, the release is no click.
-  assert.equal(spot.pick(() => clay()), true); near(spot.targets[0].position.toArray(), [4 + 40 * per, 20 * per, 0], 1e-4);
+  // The mouse's moves are the page's again, with no press between; also where the release was missed.
+  assert.equal(stopped, 2); move(500, 300, { ...hold, buttons: 0 }); assert.equal(stopped, 2);
   // Escape takes it out, and the rest of that pointer's way does not turn the view.
   down(); move(460, 300); assert.equal(list.length, 2); fire('keydown', { key: 'Escape' }); assert.equal(list.length, 1);
-  move(500, 300, hold); assert.equal(stopped, 3); assert.equal(list.length, 1); fire('pointerup');
+  move(500, 300, hold); assert.equal(stopped, 3); assert.equal(list.length, 1); move(500, 300, { ...hold, buttons: 0 }); assert.equal(stopped, 3); fire('pointerup');
   down(); assert.equal(spot.pick(() => clay()), true); near(spot.targets[0].position.toArray(), [4, 0, 0], 1e-6, 'and the next press is a press again');
 });
 
@@ -204,6 +208,11 @@ test('Straight out: the clay goes along its normal only, by the hand along it; s
   near(pull(facing(1, 0, 0), 40, 25), [4 + 40 * per, 0, 0], .02); near(pull(facing(1, 0, 0), -40, 0), [4 - 40 * per, 0, 0], .02);
   near(pull(facing(0, 0, 1), 5, -40), [4, 0, 40 * per], 1e-4, 'facing the eye'); near(pull(facing(0, 0, 1), 0, 40), [4, 0, -40 * per], 1e-4);
   const [x, y, z] = pull(facing(1, 0, 1), 30, 0); assert.ok(x > 4 && Math.abs(y) < 1e-6 && Math.abs(x - 4 - z) < 1e-6, 'aslant');
+  // Pushed in where the surface nearly faces the eye, it goes on evenly and never comes back out of the other side.
+  for (const lean of [10, 15, 24, 30, 40]) {
+    const way = facing(Math.sin(lean * Math.PI / 180), 0, Math.cos(lean * Math.PI / 180)); let last = 0;
+    for (const hand of [50, 100, 200, 400, 440]) { const at = lean < 20 ? pull(way, 0, hand) : pull(way, -hand, 0), gone = Math.hypot(at[0] - 4, at[1], at[2]); assert.ok(at[2] < 0 && gone > last && gone <= 2.01 * hand * per, `${lean} degrees, ${hand} pixels: ${gone}`); last = gone; }
+  }
   // The clay taken hold of is the other side's: what is shown goes with the hand, and that the other way.
   const flip = new THREE.Matrix3().set(-1, 0, 0, 0, 1, 0, 0, 0, 1);
   log.place = (at, way) => ({ at: at.clone().applyMatrix3(flip), way, flip });
