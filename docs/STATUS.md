@@ -2,7 +2,32 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 28 December: a Strength for soft selection
+## 30 December: pull a normal shape's clay in one press and drag, and an even gradient along a Cage
+
+On your word: "if you click drag on a normal sdf object, you get the whole effect and it leaves a field", and "I did notice an unpreditable artefact in the gradient, it seems to jump the surface in an unexpected way."
+
+**Press and drag on a normal shape**
+
+- **What you should see**: Create, a ball. Press **B** (Soft on), then press on the ball and drag: the clay there comes with your hand, the gradient round it, and a **Soft move** stands under the ball in the Scene list when you let go. Escape while dragging takes it back; Undo takes it back afterwards.
+- **A press alone** still only chooses the spot, for the gizmo.
+- **The normal**: the gizmo now stands square to the surface at the spot, its green arrow pointing straight out. And the Inspector's Soft row has a new choice, **Pull**: *Freely* (with your hand, as the view sees it) or *Straight out* (only along the way the surface faces, out or in).
+- **To turn the view** with Soft on: drag beside the shape, or hold **Alt** (or Shift) and drag on it.
+
+**The gradient on a Cage in Surface mode** no longer jumps to a part of the form that merely comes close. Each pixel used to go by the cage's points nearest to it, and those are far apart, so where two parts nearly touched, the one was coloured as the other. How far out the clay lies is now spread over the Cage's own skin and read from there; it is also smoother. On 300 randomly pulled tubes the stray patches went from 27 to 1, and places coloured that do not move at all from 564 to none.
+
+**Picks made while building, all yours to change**:
+
+1. **Only the shape that is selected** is pulled. A drag on any other shape turns the view, as a drag on empty space does.
+2. **Pull starts at Freely.** With Straight out, the clay follows your hand along the normal as you see it; where the surface looks straight at you, up the screen is out and down is in.
+3. **The gizmo stands along the surface** at a soft spot even with Axes at Workplane; only Axes: World overrides it.
+4. **A new press is a new Field**, wherever it is. To add to the last pull, drag its white dot: that joins it, as before.
+5. **A drag of up to 4 pixels is a press.** A second finger before that makes it the view's pinch.
+
+**Limits**: **from the fourth Field on, a shape is drawn as a mesh, coarser and without the gradient.** That limit is old (the display bends a form through three Fields at most), but quick pulls reach it soon; the footer now says so, and that Bake SDF makes the form one shape again. Raising it is what I recommend next. With one finger on a touch screen, turn by dragging beside the shape. Where two parts of a Cage run into each other, the edge of the colour follows the seam to within about a fortieth of the form's length. Nothing was measured on the Chromebook; here the gradient's sums take 3 ms at rest and 2 ms while dragging (Node), only when something about it changes.
+
+**The review before the pull request** found these, mended: after a Loop cut or an Inset the gradient was laid on the wrong parts of the Cage until a point was moved; after a pull was let go the page did not hear the mouse move until the next press, so the gizmo's arrows did not light up; and Straight out ran away, and then came back out of the other side, when pushing in on clay that nearly faces you.
+
+## 28 December: a Strength for soft selection (live 21:28 UTC, 28 December)
 
 On your word: "we need something for opacity so that you can do very subtle movements by affecting the overall strength of the falloff." Soft selection now has a **Strength**, from 1 to 100%, in all three modes.
 

@@ -22,15 +22,17 @@ class Element {
 }
 const listeners = {};
 globalThis.document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelector: () => null };
-globalThis.window = { addEventListener(type, listener) { (listeners[type] ??= []).push(listener); } };
+globalThis.window = { addEventListener(type, listener, options) { (listeners[type] ??= []).push({ listener, capture: options === true || !!options?.capture }); } };
 let holding = false;
 (await load('box-presses')).showBox({ showModal() {}, isConnected: true, matches: selector => selector === 'dialog:modal' && holding });
-/** Sends an event to the window's listeners: whether one of them kept it to itself. */
+/** Sends an event to the window's listeners, those on its way down first, then `atView` (what the canvas's own do),
+ * then those on its way up: whether one of them kept it to itself. */
 const fire = (type, event = {}) => {
   let stopped = false;
-  for (const listener of listeners[type] ?? []) {
-    if (stopped) break;
-    listener({ preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { stopped = true; }, target: { closest: () => null }, button: 0, buttons: 1, isPrimary: true, pointerId: 1, ...event });
+  const { atView, ...rest } = event, told = { preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { stopped = true; }, target: { closest: () => null }, button: 0, buttons: 1, isPrimary: true, pointerId: 1, ...rest };
+  for (const capture of [true, false]) {
+    if (!capture && !stopped) atView?.();
+    for (const each of listeners[type] ?? []) if (!stopped && each.capture === capture) each.listener(told);
   }
   return stopped;
 };
@@ -60,17 +62,18 @@ function page() {
     onStart: () => { log.starts++; spot.beginTransform(); }, onChange: () => {}, onEnd: () => { log.ends++; spot.endTransform(); },
     setNavigation: on => { log.navigation = on; }, canEdit: () => log.editable, isVisible: () => true, isKeyFree: () => !log.rebound, onTake: () => log.takes++, onOn: () => log.ons++, place: (object, at, way, pressed) => log.place?.(at, way, pressed) ?? { at, way }, holds: object => [object, inner], onSelectionChange: () => log.chosen++, redraw: () => {}, say: words => log.said.push(words),
     show: state => { log.shown = state; },
+    surfaceAt: () => log.clay ?? null, canPress: () => !log.boxing,
     fields: {
       make(owner, made) { const field = new THREE.Mesh(); field.name = `${SOFT_FIELD_NAMES[made.kind]} ${list.length + 1}`; field.userData = { kind: 'field', parentId: owner.uuid, field: made.data }; put(field, made.matrix); list.push(field); return field; },
       set(field, data, matrix) { field.userData.field = data; put(field, matrix); },
       drop(field) { list.splice(list.indexOf(field), 1); },
-      kept: () => log.kept++, last: field => log.last && list.at(-1) === field,
+      kept: () => log.kept++, tooMany: () => list.length > 3, last: field => log.last && list.at(-1) === field,
     } });
   const button = viewport.children.at(-1).children.find(child => child.tagName === 'BUTTON'), ring = viewport.children.at(-1).children[0].children[0];
   const press = (at = [29, 0, 0], object = shape, way = new THREE.Quaternion()) => spot.pick(() => ({ object, point: new THREE.Vector3(...at), way }));
   /** A gesture as the gizmo makes one: the target laid out in steps, then let go. */
   const nudge = (...steps) => { spot.beginTransform(); for (const step of steps) { step(spot.targets[0]); spot.applyTransforms(); } spot.endTransform(); };
-  return { spot, log, shape, other, inner, list, button, ring, press, nudge, select: object => { selected = object; } };
+  return { spot, log, shape, other, inner, list, canvas, button, ring, press, nudge, select: object => { selected = object; } };
 }
 const by = (x, y, z) => target => { target.position.add(new THREE.Vector3(x, y, z)); };
 /** Where the Fields take a point of the world. */
@@ -154,6 +157,71 @@ test('the spot dragged by its button: a press alone does nothing, a drag leaves 
   assert.deepEqual([log.starts, log.ends, list.length], [1, 1, 1]); near(spot.targets[0].position.toArray(), [4 + 40 * per, 0, 0], 1e-4);
   down(); fire('pointermove', { clientX: x + 90, clientY: y }); fire('keydown', { key: 'Escape' });
   assert.equal(log.ends, 2); near(spot.targets[0].position.toArray(), [4 + 40 * per, 0, 0], 1e-4); assert.equal(log.navigation, true);
+});
+
+test('a press on the clay dragged on pulls it in one go; a click still only chooses the spot; the view keeps every other drag', () => {
+  const { spot, list, log, shape, other, canvas } = page(), per = pixelAt(camera, new THREE.Vector3(4, 0, 0), 600);
+  const clay = (object = shape, way = new THREE.Quaternion()) => ({ object, point: new THREE.Vector3(4, 0, 0), way });
+  const down = extra => fire('pointerdown', { target: canvas, clientX: 420, clientY: 300, ...extra }), move = (x, y, extra) => fire('pointermove', { target: canvas, clientX: x, clientY: y, ...extra });
+  /** A drag that must be the view's own: nothing of it is kept from it, and nothing is pulled. */
+  const views = (why, extra) => { down(extra); const kept = move(470, 300); fire('pointerup', { target: canvas, clientX: 470, clientY: 300 }); assert.deepEqual([kept, log.starts, spot.targets.length], [false, 0, 0], why); };
+  log.clay = clay(); views('Soft is off');
+  spot.set({ on: true });
+  log.clay = null; views('off the form'); log.clay = clay(other); views('another shape'); log.clay = clay();
+  for (const key of ['altKey', 'shiftKey', 'ctrlKey', 'metaKey']) views(key, { [key]: true });
+  views('another button', { button: 2 }); views('a press on something over the view', { target: { closest: () => null } });
+  log.boxing = true; views('Box, Lasso or Paint'); log.boxing = false; log.editable = false; views('a handle of the gizmo has the press'); log.editable = true;
+  // A second finger before the clay has moved: the view's pinch.
+  down(); fire('pointerdown', { target: canvas, isPrimary: false, pointerId: 2 }); assert.equal(move(470, 300), false); assert.equal(log.starts, 0); fire('pointerup');
+  // A click's own tremble is kept from the view, and the click chooses the spot as it did.
+  let stopped = 0; const hold = { stopPropagation() { stopped++; } };
+  down(); move(422, 301, hold); assert.equal(stopped, 1); fire('pointerup');
+  assert.deepEqual([log.starts, list.length], [0, 0]); assert.equal(spot.pick(() => log.clay), true); assert.equal(spot.targets.length, 1);
+  // Dragged on: the spot where the press was, under the hand, and a Field.
+  spot.clearSelection(); down(); move(430, 300, hold); assert.equal(log.navigation, false); assert.equal(spot.interacting, true);
+  move(460, 280);
+  // (Brought back to where it began, the release is no click: the view asks as the press ends.)
+  let clicked = null; fire('pointerup', { ...hold, atView() { clicked = spot.pick(() => clay()); } }); assert.equal(clicked, true);
+  assert.equal(stopped, 2, 'the release goes on to the view, which counts the fingers that are down');
+  assert.deepEqual([log.starts, log.ends, list.length, list[0].name, log.navigation], [1, 1, 1, 'Soft move 1', true]);
+  near(list[0].position.toArray(), [4, 0, 0], 1e-6, 'the ball about the press'); near(spot.targets[0].position.toArray(), [4 + 40 * per, 20 * per, 0], 1e-4);
+  // The mouse's moves are the page's again, with no press between; also where the release was missed.
+  assert.equal(stopped, 2); move(500, 300, { ...hold, buttons: 0 }); assert.equal(stopped, 2);
+  // Escape takes it out, and the rest of that pointer's way does not turn the view.
+  down(); move(460, 300); assert.equal(list.length, 2); fire('keydown', { key: 'Escape' }); assert.equal(list.length, 1);
+  move(500, 300, hold); assert.equal(stopped, 3); assert.equal(list.length, 1); move(500, 300, { ...hold, buttons: 0 }); assert.equal(stopped, 3); fire('pointerup');
+  down(); assert.equal(spot.pick(() => clay()), true); near(spot.targets[0].position.toArray(), [4, 0, 0], 1e-6, 'and the next press is a press again');
+});
+
+test('the fourth Field, past what the display draws bent, is told of with the way on; the third is not', () => {
+  const { spot, press, nudge, log, list } = page(); spot.set({ on: true });
+  for (const n of [1, 2, 3, 4]) { press([n, 0, 0]); nudge(by(0, 1, 0)); assert.equal(list.length, n); assert.equal(/drawn as a mesh.*Bake SDF/.test(log.said.at(-1)), n === 4, `${n}`); }
+});
+
+test('Straight out: the clay goes along its normal only, by the hand along it; seen end on, by the hand up the screen; under a mirror, as shown', () => {
+  const { spot, log, shape, canvas } = page(), per = pixelAt(camera, new THREE.Vector3(4, 0, 0), 600);
+  const facing = (x, y, z) => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x, y, z).normalize());
+  const pull = (way, x, y) => { log.clay = { object: shape, point: new THREE.Vector3(4, 0, 0), way }; spot.clearSelection();
+    fire('pointerdown', { target: canvas, clientX: 420, clientY: 300 }); fire('pointermove', { target: canvas, clientX: 420 + x, clientY: 300 + y }); fire('pointerup');
+    return spot.targets[0].position.toArray(); };
+  spot.set({ on: true, pull: 'normal' }); assert.equal(log.shown.pull, 'normal');
+  near(pull(facing(1, 0, 0), 40, 25), [4 + 40 * per, 0, 0], .02); near(pull(facing(1, 0, 0), -40, 0), [4 - 40 * per, 0, 0], .02);
+  near(pull(facing(0, 0, 1), 5, -40), [4, 0, 40 * per], 1e-4, 'facing the eye'); near(pull(facing(0, 0, 1), 0, 40), [4, 0, -40 * per], 1e-4);
+  const [x, y, z] = pull(facing(1, 0, 1), 30, 0); assert.ok(x > 4 && Math.abs(y) < 1e-6 && Math.abs(x - 4 - z) < 1e-6, 'aslant');
+  // Pushed in where the surface nearly faces the eye, it goes on evenly and never comes back out of the other side.
+  for (const lean of [10, 15, 24, 30, 40]) {
+    const way = facing(Math.sin(lean * Math.PI / 180), 0, Math.cos(lean * Math.PI / 180)); let last = 0;
+    for (const hand of [50, 100, 200, 400, 440]) { const at = lean < 20 ? pull(way, 0, hand) : pull(way, -hand, 0), gone = Math.hypot(at[0] - 4, at[1], at[2]); assert.ok(at[2] < 0 && gone > last && gone <= 2.01 * hand * per, `${lean} degrees, ${hand} pixels: ${gone}`); last = gone; }
+  }
+  // The clay taken hold of is the other side's: what is shown goes with the hand, and that the other way.
+  const flip = new THREE.Matrix3().set(-1, 0, 0, 0, 1, 0, 0, 0, 1);
+  log.place = (at, way) => ({ at: at.clone().applyMatrix3(flip), way, flip });
+  near(pull(facing(1, 0, 0), 40, 0), [-4 - 40 * per, 0, 0], .02); spot.set({ pull: 'free' });
+  near(pull(facing(1, 0, 0), 40, -10), [-4 - 40 * per, 10 * per, 0], 1e-4);
+  log.place = () => 'no hold here'; const starts = log.starts;
+  log.clay = { object: shape, point: new THREE.Vector3(4, 0, 0), way: null }; spot.clearSelection();
+  fire('pointerdown', { target: canvas, clientX: 420, clientY: 300 }); let stopped = 0; fire('pointermove', { target: canvas, clientX: 460, clientY: 300, stopPropagation() { stopped++; } }); fire('pointerup');
+  assert.deepEqual([stopped, log.starts, spot.targets.length, log.said.at(-1)], [1, starts, 0, 'no hold here']);
 });
 
 test('B: a tap switches Soft, held with a drag sets the reach; not while a box holds the page, nor typed in a field', () => {

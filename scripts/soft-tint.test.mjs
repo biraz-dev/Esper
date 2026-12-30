@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { displayKinds, displaySources, standInRenderer, withoutDefine } from './display-sources.mjs';
 import { load } from './load-typescript.mjs';
-import { hand } from './cage-hand.mjs';
 
 // A soft selection's gradient on the clay (src/soft-tint.ts; SOFT_TINT in src/sdf-raymarch.ts, variantMaterial
 // beside it; docs/soft-selection.md).
@@ -25,7 +24,7 @@ import { hand } from './cage-hand.mjs';
 const root = new URL('..', import.meta.url);
 const { THREE, raymarch, kinds } = await displayKinds(root);
 const { createRaymarchPreview, matrixLook } = raymarch;
-const { softTint, softStretches, softPointsShown, SOFT_STRETCHES, SOFT_CURVE_INDEX } = await load('soft-tint');
+const { softTint, softStretches, SOFT_STRETCHES, SOFT_CURVE_INDEX } = await load('soft-tint');
 const { softWeight, SOFT_CURVES } = await load('cage-soft');
 
 const holds = material => 'SOFT_TINT' in material.defines;
@@ -51,7 +50,6 @@ function tintBlocks(source) {
   return blocks;
 }
 
-const { softAlong } = await load('cage-soft'), { cageLinks } = await load('cage-parts');
 
 test('with no soft selection, no program holds the gradient: the sources are the same without its lines, and nothing is compiled for it', async () => {
   const sources = await displaySources(root);
@@ -62,10 +60,11 @@ test('with no soft selection, no program holds the gradient: the sources are the
     assert.doesNotMatch(plain, /softA|softB|softLook|SOFT_TINT/, `${name}: nothing of the gradient outside its lines`);
     const blocks = tintBlocks(fragment);
     assert.equal(blocks.length, 2, `${name}: its uniforms, and the tint of a pixel`);
-    // It reads no distances and no texture, and has no march of its own: one loop over the stretches.
+    // It reads no distances, and has no march of its own: one loop over the stretches. One read of a texture, along
+    // a cage, in the grid that every program has for Matrix: no unit more.
     const lines = blocks.flat().join('\n');
     assert.doesNotMatch(lines, /\bfield\(|texture\(|texelFetch\(|volume/, `${name}: no reading`);
-    assert.equal(lines.match(/\bfor \(/g).length, 1);
+    assert.equal(lines.match(/\bfor \(/g).length, 1); assert.equal(lines.match(/textureLod\(matrixGrid,/g).length, 1); assert.doesNotMatch(lines, /sampler/);
     assert.match(lines, new RegExp(`uniform vec4 softA\\[${SOFT_STRETCHES}\\];`));
   }
   for (const [name, make] of Object.entries(kinds)) await withDisplay(({ renderer, show }) => {
@@ -231,22 +230,17 @@ test('the falloff in the shader is the one the points are weighed by, and a tint
   // their own colours, and the colours run from a dim red through orange to yellow.
   assert.deepEqual(tintBlocks(fragment)[1], [
     'if (analysis == 0 && ring.a <= 0.0 && softLook.x > 0.5) {',
-    'float most = softLook.y < 0.0 && softLook.y > -1.5 ? softOwn[int(value.y + 0.5)] : 0.0, all = 0.0;',
-    `for (int i = 0; i < ${SOFT_STRETCHES}; i++) {`,
-    'if (float(i) >= softLook.x || softLook.y < 0.0 && softLook.y > -1.5) break;',
-    'if (softLook.y < 0.0) {',
-    'vec3 one = point - softA[i].xyz, other = point - softB[i].xyz;',
-    'vec2 pull = vec2(dot(one, one), dot(other, other));',
-    'pull = 1.0 / max(pull * pull * pull * pull, vec2(1e-20));',
-    `if (float(i) + ${SOFT_STRETCHES}.0 >= softLook.x) pull.y = 0.0;`,
-    'most += dot(pull, vec2(softOut(softA[i].w, one), softOut(softB[i].w, other))); all += pull.x + pull.y;',
-    'continue;',
+    'float most = softLook.y < 0.0 && softLook.y > -1.5 ? softOwn[int(value.y + 0.5)] : 0.0;',
+    'if (softLook.y < -1.5) {',
+    'vec3 at = vec3(dot(softA[0], vec4(point, 1.0)), dot(softA[1], vec4(point, 1.0)), dot(softA[2], vec4(point, 1.0)));',
+    'most = softFall(min(1.0, 2.0 * textureLod(matrixGrid, at, 0.0).r));',
     '}',
+    `for (int i = 0; i < ${SOFT_STRETCHES}; i++) {`,
+    'if (float(i) >= softLook.x || softLook.y < 0.0) break;',
     'vec3 a = softA[i].xyz, along = softB[i].xyz - a, from = point - a;',
     'float t = clamp(length(from - along * clamp(dot(from, along) / max(dot(along, along), 1e-20), 0.0, 1.0)) / softLook.y, 0.0, 1.0);',
     'most = max(most, softA[i].w * softFall(t));',
     '}',
-    'if (all > 0.0) most = softFall(clamp(most / all, 0.0, 1.0));',
     'vec3 hue = most > 0.5 ? mix(vec3(0.89, 0.17, 0.01), vec3(1.0, 0.69, 0.033), 2.0 * most - 1.0) : mix(vec3(0.32, 0.01, 0.005), vec3(0.89, 0.17, 0.01), 2.0 * most);',
     'float light = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));',
     'gl_FragColor.rgb = mix(gl_FragColor.rgb, hue * (0.3 + 1.1 * light), softLook.w * smoothstep(0.0, 0.12, most));',
@@ -260,48 +254,20 @@ test('the falloff in the shader is the one the points are weighed by, and a tint
   assert.equal(Array.from({ length: SOFT_STRETCHES }, (_, i) => kept[7 * i + 6]).filter(weight => weight === 1).length, 30, 'all thirty of the heavier, and two of the lighter');
 });
 
-// The shader's own reading of a cage's points, line for line (the test above holds the shader's text).
-function spotTint(points, reach, curve, at) {
-  let most = 0, all = 0;
-  for (let i = 0; i < points.length; i += 4) {
-    const from = [0, 1, 2].map(k => at[k] - points[i + k]), code = points[i + 3], out = Math.floor(code / 16384) * 2 / 1023, size = Math.floor(code % 16384 / 4096) / 3;
-    const side = [Math.floor(code % 4096 / 64) * 2 / 63 - 1, code % 64 * 2 / 63 - 1], way = [...side, 1 - Math.abs(side[0]) - Math.abs(side[1])];
-    if (way[2] < 0) [way[0], way[1]] = [(1 - Math.abs(side[1])) * (side[0] >= 0 ? 1 : -1), (1 - Math.abs(side[0])) * (side[1] >= 0 ? 1 : -1)];
-    const length = Math.hypot(...way), pull = 1 / Math.max(from.reduce((sum, v) => sum + v * v, 0) ** 4, 1e-20);
-    most += pull * (out + (out + size > 0 ? size * way.reduce((sum, v, k) => sum + v / length * from[k], 0) : Math.hypot(...from)) / reach); all += pull;
-  }
-  return softWeight(Math.min(1, Math.max(0, most / all)), 1, curve);
-}
-
-test('a cage\'s points for the tint: a finger tinted evenly from its tip down, no flat spot about its points, the finger beside it not at all', () => {
-  const { record, at } = hand(5), links = cageLinks(record), tip = at.left.at(-1), up = record.verts[tip[0]][1], reach = 4;
-  for (const curve of SOFT_CURVES) {
-    const weights = softAlong(record.verts, links, tip.map(id => ({ a: record.verts[id], b: record.verts[id], weight: 1 })), reach, curve), points = softPointsShown(record.verts.map((place, id) => ({ at: place, weight: weights[id] })), links, reach, curve);
-    let last = 2, judged = 0;
-    for (let y = up; y > up - 3.5; y -= .05) {
-      const got = [0, .5, 1].map(x => spotTint(points, reach, curve, [x, y, 0])), true_ = softWeight(up - y, reach, curve);
-      // (The other finger stands half a finger's width away, nearer than the next ring of points: along that side it
-      // darkens the tint by up to a tenth.)
-      for (const w of got) assert.ok(Math.abs(w - true_) < .13, `${curve}, ${(up - y).toFixed(2)} from the tip: ${w}, not ${true_}`);
-      assert.ok(got[1] <= last + .004, `${curve}: it never brightens on the way down`); last = got[1]; judged++;
-      for (const x of [1.5, 2, 2.5]) assert.ok(spotTint(points, reach, curve, [x, y, 0]) < .12, `${curve}: the other finger at ${x}, ${y.toFixed(2)}: ${spotTint(points, reach, curve, [x, y, 0])}`);
-    }
-    assert.ok(judged > 60);
-  }
-});
-
-test('the middle of what is chosen is tinted whole, where every point about it is chosen too', () => {
-  const { record, at } = hand(5), links = cageLinks(record), chosen = at.left.slice(3).flat();
-  for (const curve of SOFT_CURVES) for (const reach of [.4, 1, 2]) {
-    const weights = softAlong(record.verts, links, chosen.map(id => ({ a: record.verts[id], b: record.verts[id], weight: 1, ends: [id, id] })), reach, curve), points = softPointsShown(record.verts.map((place, id) => ({ at: place, weight: weights[id] })), links, reach, curve);
-    // (From a fifth of a cell inside the edge: there the packed direction is a few hundredths of a cell out.)
-    for (let y = record.verts[chosen[0]][1] + .2; y < record.verts[chosen.at(-1)][1]; y += .1) for (const x of [0, .5]) assert.ok(spotTint(points, reach, curve, [x, y, 0]) > .87, `${curve}, reach ${reach}, at ${x}, ${y.toFixed(1)}: ${spotTint(points, reach, curve, [x, y, 0])}`);
-  }
-});
-
-test('more points than the display holds: the heaviest, and the nearest of those that stay; one that is no place is left out', () => {
-  const many = Array.from({ length: 200 }, (_, i) => ({ at: [i, 0, 0], weight: i < 90 ? 1 - i / 100 : 0 })), kept = softPointsShown(many, many.map((_, i) => [i - 1, i + 1].filter(j => j >= 0 && j < 200)), 100, 'linear'); assert.equal(kept.length, 4 * 2 * SOFT_STRETCHES);
-  const places = [...kept].filter((_, i) => i % 4 === 0); assert.deepEqual(places.slice(0, 48), Array.from({ length: 48 }, (_, i) => i)); assert.deepEqual(places.slice(48), Array.from({ length: 16 }, (_, i) => 90 + i));
-  assert.equal(softPointsShown([{ at: [0, NaN, 0], weight: 1 }], [[]], 1, 'smooth').length, 0);
-  for (const code of kept.filter((_, i) => i % 4 === 3)) assert.ok(Number.isInteger(code) && code >= 0 && code < 2 ** 24);
+test('along a cage the display reads how far out the clay lies from one small texture, written again only as it changes', async () => {
+  await withDisplay(({ renderer, show }) => {
+    const groups = [kinds['a ball']()], object = groups[0].shapes[0], grid = (fill, dims = [2, 3, 4]) => ({ data: new Uint8Array(dims[0] * dims[1] * dims[2]).fill(fill), dims, rows: Array.from({ length: 12 }, (_, i) => i + 1) });
+    const first = grid(7); softTint.tint = { object, stretches: new Float32Array(0), reach: 25, curve: 1, grid: first };
+    renderer.ready = () => true; for (let i = 0; i < 4; i++) show(groups);
+    const [drawn] = show(groups), u = drawn.uniforms, texture = u.matrixGrid.value;
+    assert.ok(holds(drawn));
+    assert.deepEqual([texture.image.width, texture.image.height, texture.image.depth, texture.image.data], [2, 3, 4, first.data]);
+    assert.deepEqual(u.softA.value.slice(0, 3).map(row => row.toArray()), [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]);
+    assert.deepEqual(u.softLook.value.toArray().slice(0, 3), [1, -2, 1]);
+    const version = texture.version; show(groups); assert.equal(u.matrixGrid.value.version, version, 'the same grid is not sent again');
+    const next = grid(9); softTint.tint = { ...softTint.tint, grid: next }; show(groups);
+    assert.equal(u.matrixGrid.value, texture); assert.deepEqual([texture.version > version, texture.image.data === next.data], [true, true]);
+    softTint.tint = { ...softTint.tint, grid: grid(3, [5, 5, 5]) }; show(groups); assert.notEqual(u.matrixGrid.value, texture, 'another size is another texture');
+    softTint.tint = null; show(groups); assert.equal(u.matrixGrid.value, null);
+  });
 });

@@ -1009,6 +1009,10 @@ async function main() {
   // Picking an instance's source: the next object clicked, in the view or the
   // outliner, becomes the source; the instance stays selected.
   let pickingInstance: ModelMesh | null = null;
+  const clayAt = (x: number, y: number) => {
+    const clay = selection.surfaceAt(x, y);
+    return clay ? { object: display.model(clay.object) ?? clay.object, point: clay.point, way: frameFromIntersection(clay)?.orientation ?? null } : null;
+  };
   const selection = createSelection(objects, renderer.domElement, () => view.camera, mesh => {
     // (A selection made inside a tool's own undo step, as Create selects its new shape, is that tool's and not the
     // pick: the pick ends there, as Delete ends it.)
@@ -1037,10 +1041,7 @@ async function main() {
     tools.setSelected(visibleSelected());
     syncPalette();
     outliner.sync(selected, true);
-  }, isInteracting, (hit, event) => workplane.pick(hit) || !event.shiftKey && !!softSpot?.pick(() => {
-    const clay = selection.surfaceAt(event.clientX, event.clientY);
-    return clay ? { object: display.model(clay.object) ?? clay.object, point: clay.point, way: frameFromIntersection(clay)?.orientation ?? null } : null;
-  }),
+  }, isInteracting, (hit, event) => workplane.pick(hit) || !event.shiftKey && !!softSpot?.pick(() => clayAt(event.clientX, event.clientY)),
     () => workplane.placing, hit => workplane.hover(hit), display,
     // Shapes drawn on the GPU are picked at the pixel (sdf-raymarch.ts pick),
     // where they are drawn, not by their meshes.
@@ -1463,7 +1464,7 @@ async function main() {
     wasm, geometries, syncPalette, getCylinderControls: () => cylinderControls, setCylinderControls: value => { cylinderControls = value; },
     beginEdit: () => history?.begin(), getHistory: () => history, editableCylinder, commitEdit, isInteracting, workplane,
     getCylinderHandles: () => cylinderHandles, setCylinderHandles: value => { cylinderHandles = value; }, renderer, view,
-    isSceneBusy: () => sceneBusy, tools, placementActive, getSelectionModes: () => selectionModes,
+    isSceneBusy: () => sceneBusy, tools, clayAt, placementActive, getSelectionModes: () => selectionModes,
     setSelectionModes: value => { selectionModes = value; }, getLatticeHandles: () => latticeHandles, getCageHandles: () => cageHandles,
     setCageHandles: value => { cageHandles = value; }, getSoftSpot: () => softSpot, setSoftSpot: value => { softSpot = value; }, wholeFields,
     setLatticeHandles: value => { latticeHandles = value; }, getSelected: () => selected, beginTransform, modifiers, selection, syncPaletteSoon,
