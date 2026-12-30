@@ -189,7 +189,13 @@ test('a soft pull pulls the shapes that were chosen, not one that only comes alo
 // Nobody pressed G here: what a new group would change beside the bends is refused, with the way on.
 test('a soft pull regroups nothing that would lose its bend, its mirror, its cutter, its Shell or what copies it: it says so, and begins no edit', () => {
   // Shapes of different groups, whatever kind of group: the groups are to be chosen (G would take a shape out of the bends it has there).
-  const holders = { Set: holder('Set'), Shell: holder('Shell', { sdf: { blend: 0, operation: 'shell', wall: .1 } }), 'Symmetry 1': field('Symmetry 1', []) }; holders['Symmetry 1'].userData.kind = 'symmetry';
+  // (But a Symmetry, a Radial or a Scatter is never pulled as a whole: there the shapes are to be pulled one by one.)
+  const copier = kind => { const made = field('Copier 1', []); made.userData.kind = kind; return made; };
+  const holders = { Set: holder('Set'), Shell: holder('Shell', { sdf: { blend: 0, operation: 'shell', wall: .1 } }) };
+  for (const kind of ['symmetry', 'radial', 'scatter']) {
+    const set = copier(kind), inside = ball(set), out = cube();
+    assert.equal(taken([set, inside, out], [inside, out]).refused, 'Copier 1 holds some of the shapes chosen and not the others: pull them one at a time', kind);
+  }
   for (const [name, set] of Object.entries(holders)) {
     const inside = ball(set), out = cube(), words = `the shapes chosen stand in different groups: choose ${name} and Cube to pull all they hold together`;
     assert.equal(taken([set, inside, out], [inside, out]).refused, words);
@@ -213,6 +219,16 @@ test('a soft pull takes a ball and its cutter together where that changes nothin
   const under = (parent, ...rest) => [parent, ball(parent), cutter('Cutter', { parent }), ...rest], beside = (...rest) => [ball(), cutter(), ...rest];
   const held = shapes => { const set = holder('Full'); return [set, ...shapes(set)]; }, hidden = object => { object.userData.hidden = true; return object; };
   const biting = () => holder('Bite', { sdf: { operation: 'subtract', blend: 0 } }), shell = () => holder('Shell', { sdf: { blend: 0, operation: 'shell', wall: .1 } }), mirror = () => { const made = field('Symmetry 1', []); made.userData.kind = 'symmetry'; return made; };
+  // (A group of a Body and a Handle, with the ball and its cutter far off in it, and a Saucer outside that both blend with.)
+  const numbered = (made, n) => Object.assign(made, { uuid: `0000000${n}-0000-4000-8000-000000000000` });
+  const cup = ({ outside = false, second = false, eye = true, over = null, sliced = false }) => {
+    const set = holder('Cup', { parent: over }), at = (name, n, position, sdf, parent = set) => numbered(shape(name, { position, parent, sdf: { radius: .5, blend: .25, ...sdf } }), n);
+    const list = [...over ? [over] : [], set, at('Body', 1, [2, 0, 0]), at('Handle', 3, [2.55, .1, 0]), at('Ball', 4, [-.6, 0, 0], { radius: .4, blend: .1 }), at('Cutter', 5, [-.7, .3, 0], { operation: 'subtract', radius: .3, blend: .1 })];
+    if (outside) list.push(at('Saucer', 2, [2.25, .55, 0], { blend: .4 }, over));
+    if (sliced) for (const [name, n, x] of [['Side', 7, 2.3], ['Other side', 8, 2.8]]) { list.push(at(name, n, [x, -.4, 0])); list.at(-1).userData.sliceId = 'a slice'; }
+    if (second) { list.push(at('Second', 6, [2, -9, 0], { operation: 'subtract', radius: .3 })); if (!eye) list.at(-1).userData.hidden = true; }
+    return list;
+  };
   const linked = () => { const one = ball(), copy = mesh('Copy'); copy.userData.kind = 'instance'; copy.userData.instanceSourceId = one.uuid; return [one, cutter(), copy]; };
   for (const [what, objects, goes, changes = !goes] of [
     ['nothing else', beside(), true], ['a mesh', beside(mesh('Suzanne')), true], ['an empty null', beside(holder('Empty')), true], ['a linked copy of the ball', linked(), true],
@@ -226,13 +242,19 @@ test('a soft pull takes a ball and its cutter together where that changes nothin
     ['another ball out of reach of one that keeps what is inside it', [ball(), cutter('Cutter', { operation: 'intersect' }), far()], false],
     ['a group, with an empty null', (set => under(set, holder('Empty', { parent: set })))(holder('Set')), true], ['a Symmetry', under(mirror()), true],
     ['a Shell, with an empty null', (set => under(set, holder('Empty', { parent: set })))(shell()), false], ['a shape that holds them', under(other('Body', null, [0, -.4, 0])), false],
+    // (Its last cutter gone, a group no longer folds by itself: what stays in it blends with the shape outside in another
+    // order. The review of 30 December. With nothing outside, with another cutter staying, or with one form all in it, the
+    // form is the same: too much refused there is a wrong version too.)
+    ['a group whose others blend with a shape outside', cup({ outside: true }), false], ['the same, under a Symmetry', cup({ outside: true, over: mirror() }), false],
+    ['the same, its other cutter hidden', cup({ outside: true, second: true, eye: false }), false], ['a group whose others do, with another cutter that stays', cup({ outside: true, second: true }), true],
+    ['a group whose others blend with each other alone', cup({}), true], ['a group whose others are the two sides of a Slice and a shape that blends with them', cup({ sliced: true }), true],
     ['a group that cuts', (set => [...under(set, near(set)), other('Clay', null, [.2, 0, .3])])(biting()), false],
   ]) {
     const was = formAt(objects, points), chosen = objects.filter(object => ['Ball', 'Cutter'].includes(object.name)), took = taken(objects, chosen);
     if (goes) {
       assert.equal(took.refused, undefined, what); assert.equal(differing(was, formAt(objects, points)), 0, `${what}: the form as it was`);
       // (Moved nearer later, what else there is would not be cut: said.)
-      assert.equal(took.said.endsWith(' · Cutter cuts only in Group now'), /ball, out|holds one|elsewhere/.test(what), `${what}: ${took.said}`); continue;
+      assert.equal(took.said.endsWith(' · Cutter cuts only in Group now'), /ball, out|holds one|elsewhere|whose others/.test(what), `${what}: ${took.said}`); continue;
     }
     assert.equal(took.refused, `Cutter cuts all that stands beside it: press G to group them first, if that is what you want`, what);
     took.page.group(); assert.equal(differing(was, formAt(objects, points)) > 0, changes, `${what}: ${changes ? 'G changes the form' : 'nothing to see of it'}`);

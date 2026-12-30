@@ -262,8 +262,16 @@ test('a group that holds others beside the shapes chosen: the pulls bend those c
   // The next pull too, and after an Undo, which makes every shape anew with its id; the frames between change nothing.
   spot.update(); pull(shape); assert.deepEqual([list.length, targets()], [2, [shape.uuid]]);
   const kept = spot.selection; spot.clearSelection(false); spot.restore(kept); assert.equal(spot.tint.holds.includes(other), false);
+  // An Undo past the group and a Redo: frames were drawn while there was no group, and the spot is still of those chosen
+  // (the review of 30 December: Undo kept the place alone, and the next pull bent the other too). Wrong versions tried: kept
+  // without `only`; restored without it; restored after the spot is told, whose gradient is the group's for a frame.
+  select([shape, new THREE.Mesh()]); spot.clearSelection(false); spot.update(); select(group); spot.clearSelection(false); spot.restore(kept);
+  assert.equal(spot.tint.holds.includes(other), false, 'after a Redo'); spot.update(); assert.equal(spot.tint.holds.includes(other), false);
+  pull(shape); assert.deepEqual([list.length, targets()], [3, [shape.uuid]]); list.pop();
   // Pressed on the other: all the group holds is meant, from then on.
   pull(other); assert.deepEqual([list.length, targets(), spot.tint.holds.includes(other)], [3, null, true]); pull(shape); assert.equal(targets(), null);
+  // (Undo back to before that press: those chosen again; Redo: all it holds.)
+  const all = spot.selection; spot.restore(kept); assert.equal(spot.tint.holds.includes(other), false); spot.restore(all); assert.equal(spot.tint.holds.includes(other), true);
   // The group let go of and chosen again is the group: all it holds.
   const again = page(); again.log.only = [again.shape]; again.select([again.shape, new THREE.Mesh()]); again.spot.set({ on: true }); again.log.clay = { ...log.clay, object: again.shape };
   const draw = () => { fire('pointerdown', { target: again.canvas, clientX: 420, clientY: 300 }); fire('pointermove', { target: again.canvas, clientX: 460, clientY: 300 }); fire('pointerup'); return again.list.at(-1).userData.fieldTargets; };
@@ -414,4 +422,23 @@ test('the page\'s own rule for where a spot takes hold: a Symmetry over the shap
     const top = row('null'), copies = row(kind, top), shape = row('sdf-sphere', copies);
     for (const chosen of [top, shape]) assert.match(placed([top, copies, shape], chosen, shape, [1, 0, 0]), /is repeated by a Radial, a Scatter or a path/);
   }
+});
+
+test('which shapes chosen together are pulled as one: two or more with clay among them; never a Cage with its own Fields, which is one Cage', async () => {
+  const { readFileSync } = await import('node:fs'), ts = (await import('typescript')).default;
+  const source = readFileSync(new URL('../src/main-tools.ts', import.meta.url), 'utf8');
+  const from = source.indexOf('  const spotCrowd = () => {'), to = source.indexOf('  // A Field bends the clay before any Symmetry', from);
+  assert.ok(from > 0 && to > from);
+  const needs = { ...await load('hierarchy'), ...await load('locator'), ...await load('modifier-objects'), ...await load('grid-shape'), ...await load('sdf') };
+  const { isCage, isLocator, isModifier, isSDF, normalizeSDF, topmost, withDescendants } = needs, parts = { isCage, isLocator, isModifier, isSDF, normalizeSDF, topmost, withDescendants };
+  const row = (kind, parent = null, sdf = null) => { const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()); mesh.userData = { kind, parentId: parent?.uuid ?? null, ...sdf ? { sdf } : {} }; return mesh; };
+  const crowd = (objects, chosen) => new Function(...Object.keys(parts), 'objects', 'getSelected',
+    `${ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}; return spotCrowd();`)(...Object.values(parts), objects, () => chosen);
+  const ball = row('sdf-sphere', null, { operation: 'union' }), cutter = row('sdf-sphere', null, { operation: 'subtract' }), second = row('sdf-cube', null, { operation: 'intersect' });
+  const cage = row('sdf-cage', null, { operation: 'union' }), bend = row('field', cage), set = row('null'), held = row('sdf-sphere', set, { operation: 'union' }), field = row('field', set), all = [ball, cutter, second, cage, bend, set, held, field];
+  assert.equal(isCage(cage), true);
+  for (const [what, chosen, pulled] of [['one alone', [ball], false], ['a ball and a Cage', [ball, cage], true], ['a ball and its cutter', [ball, cutter], true], ['cutters alone', [cutter, second], false],
+    ['a Cage with its own Field', [cage, bend], false], ['that and a ball', [cage, bend, ball], true], ['a group with all it holds', [set, held, field], true], ['a ball and a Field that stands beside it', [ball, field], false]])
+    assert.deepEqual(crowd(all, chosen), pulled ? chosen : null, what);
+  ball.visible = false; assert.equal(crowd(all, [ball, cage]), null, 'one of them hidden');
 });

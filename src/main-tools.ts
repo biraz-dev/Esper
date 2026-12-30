@@ -265,8 +265,9 @@ export function createMainTools(deps: ToolsDeps) {
   // Several shapes chosen, which a pull on one of them takes together: what a group of them would let a spot be pressed on.
   // (Told by the topmost of them: a group chosen with all it holds, the Field of an earlier pull among it, is that group.)
   const spotCrowd = () => {
-    const chosen = getSelected();
-    if (chosen.length < 2 || topmost(chosen, objects).some(object => !object.visible || isModifier(object))) return null;
+    const chosen = getSelected(), tops = topmost(chosen, objects);
+    // (A Cage chosen with its own Fields is one Cage, and no group is made round it: alone, it has its points to pull.)
+    if (chosen.length < 2 || tops.length === 1 && isCage(tops[0]) || tops.some(object => !object.visible || isModifier(object))) return null;
     return withDescendants(chosen, objects).some(held => !isLocator(held) && !isModifier(held) && !(isSDF(held) && normalizeSDF(held.userData.sdf).operation !== 'union')) ? chosen : null;
   };
   // A Field bends the clay before any Symmetry over it mirrors one side, also one inside a chosen group: a spot

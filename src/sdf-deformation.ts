@@ -63,7 +63,10 @@ export function regroupingTold<T extends Mesh>(roots: readonly T[], moving: read
     const lines = roots.map(root => { const line = [root]; for (let above = parentOf(root, objects); above; above = parentOf(above, objects)) line.unshift(above); return line; });
     let deep = 0;
     while (lines.every(line => line.length > deep + 1 && line[deep] === lines[0][deep])) deep++;
-    return `the shapes chosen stand in different groups: choose ${names([...new Set(lines.map(line => line[deep]))])} to pull all they hold together`;
+    const holders = [...new Set(lines.map(line => line[deep]))], copying = holders.filter(isModifier);
+    // (No pull takes hold of a Symmetry, a Radial or a Scatter as a whole: the shapes in one are pulled by themselves.)
+    return copying.length ? `${names(copying)} ${copying.length > 1 ? 'hold' : 'holds'} some of the shapes chosen and not the others: pull them one at a time`
+      : `the shapes chosen stand in different groups: choose ${names(holders)} to pull all they hold together`;
   }
   if (level?.userData.kind === 'scatter') return `they are pieces of ${level.name}`;
   const stay = objects.filter(object => parentOf(object, objects) === level && !moving.includes(object));

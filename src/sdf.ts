@@ -571,7 +571,9 @@ export function sdfCutReach(models: THREE.Mesh[], hierarchy: THREE.Mesh[], stays
  * group cuts only there, so none of theirs may reach a solid that stays (sdfCutReach). And a group with a cutter of its
  * own is folded before it joins the rest (sdf-scope.ts), so no solid that stays may make one form with theirs (its
  * fillets, and the Blend the cuts are made with, would come out otherwise), nor may a cutter that stays reach one of
- * theirs: where two rounded cuts meet, it tells which was made first. A hidden shape counts as though it were shown.
+ * theirs: where two rounded cuts meet, it tells which was made first. Nor may the group they leave lose the last cutter
+ * it was folded by itself for, where shapes that stay in it make one form with others outside it. A hidden shape counts
+ * as though it were shown.
  * With a Cage whose newest form is still to come nobody can tell, so the answer is no.
  */
 export function sdfStandsApart(going: ReadonlySet<THREE.Mesh>, objects: THREE.Mesh[]): boolean {
@@ -582,7 +584,12 @@ export function sdfStandsApart(going: ReadonlySet<THREE.Mesh>, objects: THREE.Me
   const reach = sdfCutReach(models, objects);
   if (models.some(mesh => isCage(mesh) && (cageAwaited(mesh) || cageBounds(mesh).isEmpty()))
     || cutters.some(cut => solids.some(shape => going.has(cut) !== going.has(shape) && reach(cut, shape) !== 'no'))) return false;
-  return sdfGroups(models, objects, objects, true, true).every(form => new Set(form.filter(solid).map(entry => going.has(entry.mesh))).size < 2);
+  const forms = sdfGroups(models, objects, objects, true, true).map(form => form.filter(solid).map(entry => entry.mesh));
+  if (forms.some(form => new Set(form.map(mesh => going.has(mesh))).size > 1)) return false;
+  const taking = models.filter(mesh => !cutter(mesh) || !isObjectHidden(mesh, objects)), ids = new Set(objects.map(object => object.uuid));
+  const before = sdfScopeGroups(taking, objects), after = sdfScopeGroups(taking.filter(mesh => !going.has(mesh)), objects);
+  const inside = (groups: Map<THREE.Mesh, string[]>, mesh: THREE.Mesh, id: string) => !!groups.get(mesh)?.includes(id);
+  return !forms.some(form => form.some(mesh => !going.has(mesh) && before.get(mesh)?.some(id => ids.has(id) && !inside(after, mesh, id) && form.some(other => !inside(before, other, id)))));
 }
 
 // One group's build: its records, lattice and what finishing it needs.
