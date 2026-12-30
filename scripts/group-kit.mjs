@@ -12,11 +12,11 @@ import { objectNumbers } from './object-numbers.mjs';
 // changeParent) and its drop on a row's edge (the function main.ts hands it); each one step of Undo, as the page keeps it
 // (history.ts, scene-state.ts). And a form's field at points, bent shapes and all, as the helper workers work it out
 // (src/volume.ts volumeFieldAt; the page's own field takes no bent shape).
-export const { isSDF, sdfSeed, normalizeSDF, sdfJobObjects, sdfFormParts } = await load('sdf');
+export const { isSDF, sdfSeed, normalizeSDF, sdfJobObjects, sdfFormParts, sdfStandsApart } = await load('sdf');
 const { isObjectHidden, applyObjectVisibility, setObjectsHidden, formlessSaid } = await load('object-visibility');
 const { isGridShape, isCage } = await load('grid-shape');
 const { cageBounds } = await load('cage-volumes');
-export const { withDescendants, parentOf, reparent, reorderObject, dropFromList } = await load('hierarchy');
+export const { withDescendants, parentOf, topmost, reparent, reorderObject, dropFromList } = await load('hierarchy');
 const { sourceGeometry } = await load('modifiers');
 const { primitiveBounds } = await load('sdf-primitives');
 const { isModifier } = await load('modifier-objects');
@@ -26,7 +26,7 @@ export const deformation = await load('sdf-deformation');
 export const { bendTargets, deformers } = deformation;
 const { createHistory } = await load('history');
 const { shellForm, defaultShellWall } = await load('export-selection');
-const { sdfAddingSolids, normalizeShellSDF } = await load('sdf-scope');
+const { sdfAddingSolids, normalizeShellSDF, isSDFOperator, isCuttingNull } = await load('sdf-scope');
 const { modifierFit } = await load('object-extent');
 const { DEFAULT_FIELD, normalizeField } = await load('field');
 const { DEFAULT_RADIAL } = await load('radial');
@@ -80,15 +80,16 @@ export function scenePage(objects, { code = pageCode() } = {}) {
   const reports = [], status = { textContent: '' };
   const restore = rows => { objects.length = 0; objects.push(...rows.map(row => restoreSceneObject(row, new THREE.MeshMatcapMaterial()))); };
   const history = createHistory(() => captureSceneObjects(objects), restore, rows => JSON.stringify(rows.map(({ geometry, ...row }) => row)));
-  const dependencies = { THREE, objects, isSDF, withDescendants, parentOf, reparent, dropFromList, sourceGeometry, primitiveBounds, isModifier, isLocator,
+  let began = null;
+  const dependencies = { THREE, objects, isSDF, sdfStandsApart, withDescendants, parentOf, topmost, reparent, dropFromList, sourceGeometry, primitiveBounds, isModifier, isLocator,
     configureAffineBounds, applyObjectVisibility, isObjectHidden, setObjectsHidden, formlessSaid, isGridShape, isCage, cageBounds, normalizeSDF, history, ...deformation,
     // (The page's own count of each kind, a Cage among them: object-numbers.mjs.)
     objectNumbers: objectNumbers(),
     setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },
     disposeModifierDisplay() {}, disposeSDFGuide() {}, letGo() {}, setPickingInstance() {}, updateObjectCount() {}, modifiers: { update() {} },
     shadingMaterial: () => new THREE.MeshMatcapMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
-    isInteracting: () => false, beginEdit: () => history.begin(), commitEdit: () => history.commit(), outliner: { sync() {} },
-    reorderObject, createLocatorGeometry, shellForm, defaultShellWall, sdfAddingSolids, normalizeShellSDF, formatLength: value => `${value} mm`, modifierFit, DEFAULT_FIELD, normalizeField,
+    isInteracting: () => false, beginEdit: () => { began = scope.selected(); history.begin(); }, commitEdit: () => history.commit(), outliner: { sync() {} },
+    reorderObject, createLocatorGeometry, shellForm, defaultShellWall, sdfAddingSolids, normalizeShellSDF, isSDFOperator, isCuttingNull, formatLength: value => `${value} mm`, modifierFit, DEFAULT_FIELD, normalizeField,
     DEFAULT_RADIAL, DEFAULT_SCATTER, finishDrawing() {}, getActiveShading: () => 'white', withCurrentGeometry: (label, action) => action(),
     workplane: { cancel() {}, orientation: new THREE.Quaternion(), position: new THREE.Vector3() },
     keysFor: id => ({ 'ungroup-selection': ['Alt+G'], undo: ['Ctrl+Z'] })[id] ?? [], report: message => reports.push(message),
@@ -107,7 +108,8 @@ export function scenePage(objects, { code = pageCode() } = {}) {
     select(list) { scope.selection.select(list); },
     group() { scope.groupSelection(); },
     // The shapes chosen taken together for a soft pull, whose edit goes on until `done` (main-arrange.ts gatherSelection).
-    gather: () => scope.gatherSelection(), done() { history.commit(); }, get undoable() { return history.canUndo; }, get editing() { return history.editing; },
+    // (`began`: what was selected as the last edit began, which Undo brings back.)
+    gather: () => scope.gatherSelection(), get began() { return began; }, done() { history.commit(); }, get undoable() { return history.canUndo; }, get editing() { return history.editing; },
     ungroup() { scope.ungroupSelection(); },
     remove() { scope.deleteSelection(); },
     parent(children, parent) { scope.changeParent(children, parent); said(); },

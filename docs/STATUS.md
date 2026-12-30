@@ -10,7 +10,7 @@ On your word of 30 December: "What if you wanted to modify multiple objects at t
 
 - **Several shapes pulled as one**: make three balls that overlap, select them all, press **B**, then press on any of them and drag. They go into a **Group**, and one Soft move under it bends them all, across their joins. One Undo takes back the pull and the group. Escape while dragging leaves everything as it was.
 - **No Merge object is needed**: a Group already is the sum of its shapes, and a Field under it bends that sum.
-- **Up to twelve Fields on a form** are drawn sharp and with the gradient, where it was three. On a graphics card with less room it is still three, and the footer says which.
+- **Up to twelve Fields on a form** are drawn sharp and with the gradient, where it was three. On a graphics card with less room it is still three. Past the limit the footer says that the form shows as a mesh.
 - **Scene list**: click a row, then **Shift-click** another: every row between is selected. **Ctrl-click** adds or takes out one.
 - **The ring** while you hold B and drag: its middle is solid at 100% and clears as the strength goes down, thinning outwards by the falloff.
 - **Create menu**: the tick now reads **Keep open**.
@@ -19,8 +19,8 @@ On your word of 30 December: "What if you wanted to modify multiple objects at t
 
 1. **Shift-click in the list used to add one row**; that is Ctrl-click now, as in most programs. In the view, Shift-click still adds one shape.
 2. **Shapes that are already all of one group** are pulled as that group; no second one is made. Some of a group's shapes get a group of their own inside it.
-3. **What already bends the shapes goes into the group with them**, so nothing loses its bend; the footer names it.
-4. **A pull regroups nothing that would change more than the bend.** Shapes from different groups, a cutter that also cuts something you did not select, pieces of a Scatter: the footer says why, and that **G** groups them if that is what you want.
+3. **What already bends the shapes goes into the group with them**, so nothing loses its bend; the footer names it. A shape that only comes along for that is not pulled: "Only Ball and Cube are pulled".
+4. **A pull regroups nothing that would change more than the bend.** For shapes from different groups the footer names the groups to select instead. A cutter goes with the shape it cuts only where that leaves the form as it is; otherwise, as with the pieces of a Scatter, the footer says why, and that **G** groups them if that is what you want.
 5. **With several shapes selected, Mode can now be chosen**: Volume pulls them as one clay, Object moves them whole. Before, it was always Object.
 6. **The ring's middle shows only while B is held**, since at 100% it covers the clay.
 7. **Twelve** as the limit: each Field costs about half a millisecond a frame here (below), so a form with many is slower to turn.
@@ -29,7 +29,7 @@ On your word of 30 December: "What if you wanted to modify multiple objects at t
 
 **Limits**: a form still takes at most **two different sets** of Fields. Pull ball A alone, then ball B alone, then both with a third ball they blend with, and that is three sets: it is drawn as a mesh, and the footer says so. Pulling them together from the start keeps it at one.
 
-**The review before the pull request** found these, mended: a pull that found no hold left an edit open, so that a Cage's tools refused until the next change; a pull could take a shape out of its mirror, its Shell or its cutter without a word (pick 4); a group chosen with its own shapes got a second group round it; the footer's warning of a mesh was written over, or never came; Undo did not bring back what was selected; and Escape left the footer naming a group that was gone. A second reading, of those mends, found three more, mended too: a shape held by a Field or a Symmetry beside the ones you chose was pulled along unasked; a ball and its cutter were refused only because an imported mesh or an empty null stood in the scene; and with several shapes the warning that the form shows as a mesh came last, where a narrow window cuts it off.
+**The review before the pull request** found these, mended: a pull that found no hold left an edit open, so that a Cage's tools refused until the next change; a pull could take a shape out of its mirror, its Shell or its cutter without a word (pick 4); a group chosen with its own shapes got a second group round it; the footer's warning of a mesh was written over, or never came; Undo did not bring back what was selected; and Escape left the footer naming a group that was gone. A second reading, of those mends, found more, mended too: a shape you had not chosen was pulled along, where a Field or a Symmetry beside the others held it or a Field bent it with one of them; a shape jumped back to its unbent form as the pull began, where its Field also bends a cutter that has to stay (now the footer says so, and nothing moves); a ball and its cutter were refused as soon as anything else stood in the scene (now only where the form would change: of 3,000 random scenes 487 went ahead, and none changed before the hand moved); a group selected together with all it holds could not be pulled; and the warning that a form shows as a mesh could come last, where a narrow window cuts it off, or not at all, or blame Fields for another cause.
 
 **Written down for you**: the design note for the Baker, Hollower and Mesher objects, with eight questions, and the Exporter for later: `docs/generator-objects.md`.
 

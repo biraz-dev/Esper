@@ -4,17 +4,18 @@
 // the history, which add no listeners), and hands it what it may reach (main-context.ts).
 import * as THREE from 'three';
 import { ceramicOf, type createCeramicLibrary } from './ceramic-materials';
-import { withDescendants, parentOf } from './hierarchy';
-import { sdfAddingSolids, normalizeShellSDF, isPanelNull, normalizePanelSDF } from './sdf-scope';
+import { withDescendants, parentOf, topmost } from './hierarchy';
+import { sdfAddingSolids, normalizeShellSDF, isCuttingNull, isPanelNull, isSDFOperator, normalizePanelSDF } from './sdf-scope';
 import { panelDefaults } from './panel-cuts';
 import { formatLength } from './hollower';
 import { dropToFloor, notDropped } from './floor';
 import { createLocatorGeometry, isLocator } from './locator';
 import { isModifier } from './modifier-objects';
-import { bendsOf, changedBendsLine, keepingBends, regroupingTold } from './sdf-deformation';
+import { isCage } from './grid-shape';
+import { bendsOf, changedBendsLine, keepingBends, names, regroupingTold } from './sdf-deformation';
 import { applyObjectVisibility, setObjectsHidden, showObjects, isolateSelection, isolateRefusal, exitIsolation, showAll, isObjectHidden, isObjectVisible, formlessSaid } from './object-visibility';
 import { shellForm, defaultShellWall } from './export-selection';
-import { isSDF, normalizeSDF, sdfSolidBounds } from './sdf';
+import { isSDF, normalizeSDF, sdfSolidBounds, sdfStandsApart } from './sdf';
 import { type ModelMesh, type Shading } from './scene-state';
 import { keysFor, matches } from './hotkeys';
 import { boxHoldsPage } from './box-presses';
@@ -175,28 +176,37 @@ export function createArrange(deps: ArrangeDeps) {
   }
   // The shapes chosen, taken together for a soft pull (soft-spot.ts): the group they are all of already, or a new one as
   // G makes it, selected. It joins the edit of the pull, which goes on; `undo` puts all back as it was, for a pull that
-  // comes to nothing.
-  function gatherSelection(): { said: string; undo: () => void } | { refused: string } {
-    const chosen = [...getSelected()], roots = chosen.filter(mesh => !chosen.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
-    const only = roots.length === 1 && isLocator(roots[0]) ? roots[0] : null, parent = parentOf(roots[0], objects), beside = roots.every(mesh => parentOf(mesh, objects) === parent);
-    // (A group chosen with what it holds is that group. A Field or a Symmetry beside them is no shape left out, unless
-    // it holds one: that would be pulled too.)
-    const group = only ?? (parent && isLocator(parent) && beside && objects.every(mesh => parentOf(mesh, objects) !== parent || roots.includes(mesh)
-      || withDescendants([mesh], objects).every(held => isModifier(held) && !isLocator(held))) ? parent : null);
+  // comes to nothing. `only`: the shapes to pull, where the group holds others too, which nobody chose.
+  function gatherSelection(): { said: string; only: THREE.Mesh[] | null; undo: () => void } | { refused: string } {
+    const chosen = [...getSelected()], roots = topmost(chosen, objects), parent = parentOf(roots[0], objects), beside = roots.every(mesh => parentOf(mesh, objects) === parent);
+    const { moving, stays, left } = keepingBends(roots, objects, beside);
+    // (A Field, a Symmetry or a Radial with no shape under it is no shape left out.)
+    const shapeless = (mesh: THREE.Mesh) => withDescendants([mesh], objects).every(held => isModifier(held));
+    const pulled = (rows: readonly ModelMesh[]): { only: THREE.Mesh[] | null; words: string[] } => rows.some(mesh => !roots.includes(mesh) && !shapeless(mesh)) ? { only: roots, words: [`Only ${names(roots)} ${roots.length > 1 ? 'are' : 'is'} pulled`] } : { only: null, words: [] };
+    // (A group, or a shape, chosen with what it holds is that one alone; and so is a group that would come into a new one
+    // whole. A cutter has no clay to pull, and a Cage alone has its points for it.)
+    const held = parent ? objects.filter(mesh => parentOf(mesh, objects) === parent) : [];
+    const group = roots.length === 1 && !isSDFOperator(roots[0]) && !isCage(roots[0]) ? roots[0] : parent && isLocator(parent) && beside && held.every(mesh => moving.includes(mesh) || shapeless(mesh)) ? parent : null;
     // (Each way back ends the edit begun here, which nothing else may: with the scene as it was, that leaves no step.)
     if (group) {
+      const { only, words } = pulled(group === parent ? held : []);
       beginEdit(); selection.select(group);
-      return { said: `${group.name} holds it, and bends together`, undo() { selection.select(chosen); commitEdit(); } };
+      return { said: [`${group.name} holds ${only ? 'them' : 'it, and bends together'}`, ...words].join(' · '), only, undo() { selection.select(chosen); commitEdit(); } };
     }
-    const { moving, stays } = keepingBends(roots, objects, beside), left = roots.find(mesh => !moving.includes(mesh));
-    const refused = left ? `${left.name} cannot go into a group with the others${stays[0] ? `: ${stays[0].why}` : ''}` : regroupingTold(roots, moving, objects);
+    const key = keysFor('group-selection')[0] ?? 'G', stuck = roots.find(mesh => !moving.includes(mesh)), going = new Set<THREE.Mesh>(withDescendants(moving, objects));
+    const refused = stuck ? `${stuck.name} cannot go into a group with the others${stays[0] ? `: ${stays[0].why}` : ''}`
+      : regroupingTold(roots, moving, objects, () => sdfStandsApart(going, objects), key)
+        ?? (left[0] ? `${left[0].bend.name} bends ${names(left[0].lost)} and cannot come along${left[0].why ? `: ${left[0].why}` : ''} · ${key} groups them without it` : null);
     if (refused) return { refused };
-    const bent = bendsOf(objects), parents = moving.map(mesh => mesh.userData.parentId as string | null | undefined);
+    const bent = bendsOf(objects), parents = moving.map(mesh => mesh.userData.parentId as string | null | undefined), { only, words } = pulled(moving);
     beginEdit();
     const made = groupUnder(moving);
     modifiers.update(); selection.select(made); updateObjectCount();
     const also = moving.filter(mesh => !roots.includes(mesh)), bends = changedBendsLine(bent, objects, keysFor('undo')[0] ?? 'Undo');
-    return { said: [`${made.name} holds them, and bends together`, ...also.length ? [`Also in it, so that nothing loses its bend: ${also.map(mesh => mesh.name).join(', ')}`] : [], ...bends ? [bends] : []].join(' · '),
+    // (A cutter in a group cuts only there: said where there is anything else it could come to cut.)
+    const biting = roots.filter(mesh => isSDFOperator(mesh) || isCuttingNull(mesh)), alone = !objects.some(mesh => isSDF(mesh) && !going.has(mesh));
+    if (biting.length && !alone) words.push(`${names(biting)} cut${biting.length > 1 ? '' : 's'} only in ${made.name} now`);
+    return { said: [`${made.name} holds them${only ? '' : ', and bends together'}`, ...also.length ? [`Also in it, so that nothing loses its bend: ${also.map(mesh => mesh.name).join(', ')}`] : [], ...words, ...bends ? [bends] : []].join(' · '), only,
       undo() {
         moving.forEach((mesh, i) => { mesh.userData.parentId = parents[i]; });
         selection.select(null); removeObjects([made]); modifiers.update(); selection.select(chosen); updateObjectCount(); commitEdit();

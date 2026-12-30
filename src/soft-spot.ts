@@ -37,8 +37,8 @@ export type SoftSpotOptions = {
   /** The one shape (or group of shapes) selected that a Field can bend, or nothing. */
   getSelected: () => THREE.Mesh | null;
   /** Several shapes chosen that a pull on one of them can take together, or nothing; and the taking: they are in one
-   * group, which is selected, as part of the pull's own edit. */
-  getCrowd?: () => THREE.Mesh[] | null; gather?: () => { said: string; undo: () => void } | { refused: string };
+   * group, which is selected, as part of the pull's own edit. `only`: those chosen, where it holds others too. */
+  getCrowd?: () => THREE.Mesh[] | null; gather?: () => { said: string; only?: THREE.Mesh[] | null; undo: () => void } | { refused: string };
   /** How long its longest side is, in the world: the reach starts at a share of it. */
   sizeOf: (object: THREE.Mesh) => number;
   /** It and all beneath it: what a Field under it bends. */
@@ -66,8 +66,8 @@ export type SoftSpotOptions = {
   /** The Inspector's row (createSoftSpotView), told the settings, or nothing while no such shape is selected. */
   show?: (state: SoftSpotState | null) => void;
   fields: {
-    /** A Field put under `owner`, not yet told of in the Scene list. */
-    make: (owner: THREE.Mesh, made: SoftFieldMade) => THREE.Mesh;
+    /** A Field put under `owner`, not yet told of in the Scene list: it bends all that `owner` holds, or `only` these. */
+    make: (owner: THREE.Mesh, made: SoftFieldMade, only: readonly THREE.Mesh[] | null) => THREE.Mesh;
     set: (field: THREE.Mesh, data: FieldData, matrix: THREE.Matrix4) => void;
     drop: (field: THREE.Mesh) => void;
     /** The gesture kept its Field: the Scene list shows it. */
@@ -134,9 +134,13 @@ export function createSoftSpot(options: SoftSpotOptions) {
   const setReach = (value: number) => { if (wayNow() === 'object') wide = value; else reach = value; };
   const tellShapes = () => shapes?.set({ on: on && wayNow() === 'object', reach: wide, curve, field: leaves });
   // The spot: the shape it is on, the shape's pose as it was chosen (moved by anything else, the spot is let go), all
-  // that a Field there bends, and the target the gizmo moves, which stands where the spot now shows.
-  type Spot = { owner: THREE.Mesh; pose: THREE.Matrix4; holds: THREE.Mesh[]; target: THREE.Mesh };
+  // that a Field there bends (`only`: these of what a group holds), and the target the gizmo moves, which stands where
+  // the spot now shows.
+  type Spot = { owner: THREE.Mesh; pose: THREE.Matrix4; only: THREE.Mesh[] | null; holds: THREE.Mesh[]; target: THREE.Mesh };
   let spot: Spot | null = null;
+  // The group that a pull on several shapes took, while it stays selected, and the shapes that were chosen, where it holds
+  // others too: those are not pulled (by their ids: Undo makes every shape anew).
+  let aimed: { group: string; only: string[] } | null = null;
   // The Field the last nudge left, with all that must still be so for the next to join it. `data` is the Field's with
   // what was chosen in it (`soft`), which the joining reads; `plain` is what the Field itself was given.
   type Kept = { field: THREE.Mesh; target: THREE.Mesh; reach: number; data: FieldData; plain: FieldData; matrix: THREE.Matrix4; kind: SoftKind };
@@ -165,7 +169,8 @@ export function createSoftSpot(options: SoftSpotOptions) {
       const target = new THREE.Mesh();
       target.name = 'Soft spot'; target.userData = { softSpot: true, selectionWeight: 1 };
       rest(target, at, way ?? new THREE.Quaternion());
-      spot = { owner, pose: owner.matrixWorld.clone(), holds: holds(owner), target };
+      const all = holds(owner), ids = aimed?.group === owner.uuid ? aimed.only : null, only = ids && all.filter(each => ids.includes(each.uuid));
+      spot = { owner, pose: owner.matrixWorld.clone(), only: only?.length ? only : null, holds: only?.length ? [...new Set(only.flatMap(holds))] : all, target };
     }
     if (notify && (had || spot)) onSelectionChange();
     tell();
@@ -218,6 +223,8 @@ export function createSoftSpot(options: SoftSpotOptions) {
     // (Its own Y stands out from the surface: with Axes at Object, the gizmo's green arrow pulls straight out.)
     const way = hit.way ?? new THREE.Quaternion(), held: SoftHold | string = place ? place(object, hit.point, way, hit.object as THREE.Mesh) : { at: hit.point, way };
     if (typeof held === 'string') { say(held); return null; }
+    // (Pressed on a shape of the group that was not among those chosen for it: all it holds is meant.)
+    if (aimed?.group === object.uuid && !holds(object).some(each => aimed!.only.includes(each.uuid) && holds(each).includes(hit.object as THREE.Mesh))) aimed = null;
     onTake?.();
     choose(object, held.at, held.way);
     say(`Soft selection · Reach ${said(reach)} mm${strengthSaid()} · Move, turn or scale the spot: a Field under ${object.name || 'the object'} holds it · B held and dragged sets the reach, up and down the strength · Escape lets go of it`);
@@ -253,7 +260,7 @@ export function createSoftSpot(options: SoftSpotOptions) {
     gesture.now = joined ? { ...joined, kind: join!.kind } : made;
     if (made) {
       if (gesture.field) fields.set(gesture.field, plainField(made.data), made.matrix);
-      else gesture.field = fields.make(owner, { ...made, data: plainField(made.data) });
+      else gesture.field = fields.make(owner, { ...made, data: plainField(made.data) }, gesture.spot.only);
     } else if (gesture.field) { fields.drop(gesture.field); gesture.field = null; }
   }
   /** Puts all back as it was before the gesture. */
@@ -281,7 +288,7 @@ export function createSoftSpot(options: SoftSpotOptions) {
     fields.kept();
     const name = of.name || SOFT_FIELD_NAMES[now.kind];
     // (That it is drawn as a mesh comes first: a narrow window cuts the end of the line.)
-    say(field && fields.tooMany?.(held.owner) ? `${name} · More Fields bend this form than the graphics card draws: it shows as a mesh, coarser and without the gradient · Bake SDF makes it one shape again, to go on from${together ? ` · ${together}` : ''}`
+    say(field && fields.tooMany?.(held.owner) ? `${name} · This form is bent in more ways than the graphics card draws: it shows as a mesh, coarser and without the gradient · Bake SDF makes it one shape again, to go on from${together ? ` · ${together}` : ''}`
       : field && together ? `${name} · ${together}`
       : field ? `${name} · A Field under ${held.owner.name || 'the object'} holds this · Select it in the Scene list to change, hide or delete it`
       : `${of.name || 'Field'} · This nudge joined it · Select it in the Scene list to change, hide or delete it`);
@@ -365,9 +372,13 @@ export function createSoftSpot(options: SoftSpotOptions) {
     const still = now ? [now] : crowd();
     if (still?.length !== chosen.length || still.some((each, i) => each !== chosen[i]) || gesture || !canEdit()) return;
     if (!now) {
-      const taken = gather!();
-      if ('refused' in taken) { pulled = event.pointerId; say(`Soft selection · ${taken.refused}`); return; }
-      gathered = taken;
+      // (Asked of the shape pressed, and before there is a group: one made for nothing is no name to say.)
+      const pressed = hit.object as THREE.Mesh, held = place?.(pressed, hit.point, hit.way ?? new THREE.Quaternion(), pressed);
+      const taken = typeof held === 'string' ? { refused: held } : gather!();
+      if ('refused' in taken) { pulled = event.pointerId; say(taken.refused === held ? held : `Soft selection · ${taken.refused}`); return; }
+      gathered = taken; aimed = null;
+      const group = getSelected();
+      if (group && taken.only) aimed = { group: group.uuid, only: taken.only.map(each => each.uuid) };
     }
     const object = getSelected();
     if (!object) { gathered?.undo(); gathered = null; return; }
@@ -500,6 +511,7 @@ export function createSoftSpot(options: SoftSpotOptions) {
     },
     update() {
       const object = getSelected();
+      if (aimed && aimed.group !== object?.uuid) aimed = null;
       // (The shape was moved by something else, or another is selected: the spot is no longer on its surface.)
       if (spot && !gesture && !drag) { spot.owner.updateWorldMatrix(true, false); if (spot.owner !== object || !spot.owner.matrixWorld.equals(spot.pose)) choose(null); }
       // (Off, it asks nothing of the scene at a frame.)

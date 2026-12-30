@@ -132,56 +132,109 @@ test('Shell and Create say a bend lost or gained right after their name, before 
 });
 
 // Several shapes chosen and pulled softly (src/soft-spot.ts) go into one group first, as part of the pull's own edit.
+const kept = objects => JSON.stringify(objects.map(object => [object.uuid, object.userData.parentId ?? null, object.userData.fieldTargets ?? null, object.matrix.elements]));
+const cutter = (name = 'Cutter', { parent = null, position = [-.2, .3, 0], ...sdf } = {}) => shape(name, { position, parent, sdf: { operation: 'subtract', radius: .4, ...sdf } });
+const other = (name, parent = null, position = [5, 0, 0]) => shape(name, { position, parent });
+const mesh = (name, parent = null) => { const made = shape(name, { parent }); made.userData.kind = 'suzanne'; delete made.userData.sdf; return made; };
+/** What `chosen` of `objects` are taken into: the page, what was said or refused, and that putting it back leaves no trace. */
+function taken(objects, chosen) {
+  const page = scenePage(objects), before = kept(objects);
+  page.select(chosen); const answer = page.gather();
+  if (answer.refused) assert.deepEqual([kept(objects), page.selected(), page.editing, page.undoable], [before, chosen, false, false], `${answer.refused}: nothing begun`);
+  else assert.deepEqual([page.editing, page.began], [true, chosen], 'the edit begins with the choice as it was, which Undo brings back');
+  return { page, ...answer, back() { answer.undo(); assert.deepEqual([kept(objects), page.selected(), page.editing, page.undoable], [before, chosen, false, false], 'put back, all is as it was, and no step is left'); } };
+}
+
 test('a soft pull takes the shapes chosen together: a new group with what bends them, or the group they are all of; put back, all is as it was', () => {
-  const kept = objects => JSON.stringify(objects.map(object => [object.uuid, object.userData.parentId ?? null, object.userData.fieldTargets ?? null, object.matrix.elements]));
-  let b = ball(), c = cube(), bend = field('Field 1', [b, c]), other = shape('Other', { position: [5, 0, 0] }), objects = [b, c, bend, other], page = scenePage(objects), before = kept(objects);
-  page.select([b, c]); let taken = page.gather();
-  assert.deepEqual([b, c, bend, other].map(object => holderOf(object, objects)), ['Group', 'Group', 'Group', 'the scene']);
-  assert.deepEqual(page.selected().map(object => object.name), ['Group']); assert.match(taken.said, /^Group holds them.* · Also in it, so that nothing loses its bend: Field 1$/);
+  let b = ball(), c = cube(), bend = field('Field 1', [b, c]), far = other('Other'), objects = [b, c, bend, far], took = taken(objects, [b, c]);
+  assert.deepEqual([b, c, bend, far].map(object => holderOf(object, objects)), ['Group', 'Group', 'Group', 'the scene']);
+  assert.deepEqual(took.page.selected().map(object => object.name), ['Group']); assert.equal(took.only, null);
+  assert.equal(took.said, 'Group holds them, and bends together · Also in it, so that nothing loses its bend: Field 1');
   assert.deepEqual(deformers(b, objects).map(object => object.name), ['Field 1']);
-  assert.equal(page.editing, true); taken.undo(); assert.equal(page.editing, false, 'its edit is ended with it');
-  assert.equal(kept(objects), before); assert.deepEqual(page.selected(), [b, c]); assert.equal(page.undoable, false, 'nothing for Undo');
+  took.back();
   // Kept: one step of Undo takes the group away.
-  page.gather(); page.done(); assert.equal(objects.length, 5); assert.equal(page.undoable, true); page.undo(); assert.equal(kept(objects), before);
+  const before = kept(objects); took = taken(objects, [b, c]); took.page.done(); assert.deepEqual([objects.length, took.page.undoable], [5, true]); took.page.undo(); assert.equal(kept(objects), before);
   // All that a group holds: that group, with no other made in it; a part of it: a group of their own within it.
-  const set = holder('Set'); b = ball(set); c = cube(set); bend = field('Field 1', null, { parent: set }); objects = [set, b, c, bend]; page = scenePage(objects); before = kept(objects);
-  page.select([b, c]); taken = page.gather(); assert.equal(objects.length, 4); assert.deepEqual(page.selected(), [set]); taken.undo(); page.done(); assert.deepEqual([kept(objects), page.selected()], [before, [b, c]]);
-  const third = shape('Third', { position: [2, 0, 0], parent: set }); objects.push(third); page.select([b, c]); page.gather();
-  assert.deepEqual([b, c, third].map(object => holderOf(object, objects)), ['Group', 'Group', 'Set']);
+  const set = holder('Set'); b = ball(set); c = cube(set); bend = field('Field 1', null, { parent: set }); objects = [set, b, c, bend];
+  took = taken(objects, [b, c]); assert.deepEqual([objects.length, took.page.selected(), took.only], [4, [set], null]); took.back();
+  const third = other('Third', set, [2, 0, 0]); objects.push(third); took = taken(objects, [b, c]);
+  assert.deepEqual([b, c, third].map(object => holderOf(object, objects)), ['Group', 'Group', 'Set']); took.back();
   // A shape held by a Field or a Symmetry beside them is one of the group's that was not chosen: it is not pulled.
   for (const kind of ['field', 'symmetry', 'radial']) {
-    const all = holder('Set'), one = ball(all), two = cube(all), beside = kind === 'field' ? field('Beside', [], { parent: all }) : shape('Beside', { kind, parent: all });
-    beside.userData.kind = kind;
-    const held = shape('Held', { position: [3, 0, 0], parent: beside }), list = [all, one, two, beside, held], where = scenePage(list);
-    where.select([one, two]); where.gather();
-    assert.deepEqual([where.selected().map(object => object.name), holderOf(held, list), holderOf(beside, list)], [['Group'], 'Beside', 'Set'], kind);
+    const all = holder('Set'), one = ball(all), two = cube(all), beside = field('Beside', [], { parent: all }); beside.userData.kind = kind;
+    const held = other('Held', beside, [3, 0, 0]), list = [all, one, two, beside, held], { page } = taken(list, [one, two]);
+    assert.deepEqual([page.selected().map(object => object.name), holderOf(held, list), holderOf(beside, list)], [['Group'], 'Beside', 'Set'], kind);
   }
-  // A group chosen with what it holds is that group; and Undo after a pull on it brings the choice back.
-  page = scenePage(objects); page.select([set, third]); taken = page.gather(); assert.deepEqual(page.selected(), [set]); assert.equal(page.editing, true); taken.undo();
-  assert.deepEqual([page.selected(), page.editing, page.undoable], [[set, third], false, false], 'its edit is ended with it, and no step left');
+  // A group chosen with what it holds is that group, and a shape with what stands beneath it that shape; beside another
+  // shape chosen, neither is taken without it.
+  took = taken(objects, [set, third]); assert.deepEqual([took.page.selected(), took.only], [[set], null]); took.back();
+  const body = ball(), ear = other('Ear', body); took = taken([body, ear], [body, ear]); assert.deepEqual(took.page.selected(), [body]); took.back();
+  far = other('Other'); objects.push(far); took = taken(objects, [set, third, far]);
+  assert.deepEqual([set, third, far].map(object => holderOf(object, objects)), ['Group', 'Set', 'Group']); took.back();
+});
+
+// (The review of 30 December: a Field that bends one of the chosen shapes and another brings the other along, and the pull
+// bent that too.)
+test('a soft pull pulls the shapes that were chosen, not one that only comes along so that nothing loses its bend', () => {
+  let b = ball(), c = cube(), d = other('Dome'), bend = field('Field 1', [b, d]), objects = [b, c, d, bend], took = taken(objects, [b, c]);
+  assert.deepEqual([[b, c, d, bend].map(object => holderOf(object, objects)), took.only], [['Group', 'Group', 'Group', 'Group'], [b, c]]);
+  assert.equal(took.said, 'Group holds them · Also in it, so that nothing loses its bend: Field 1, Dome · Only Ball and Cube are pulled');
+  // (The next pull on the same two is the group's still, with no other made in it.)
+  took.page.done(); took = taken(objects, [b, c]); assert.deepEqual([took.page.selected().map(object => object.name), took.only, took.said], [['Group'], [b, c], 'Group holds them · Only Ball and Cube are pulled']);
+  // So does the shape that such a Field holds, which nobody named.
+  const set = holder('Set'); b = ball(set); c = cube(set); bend = field('Field 1', [b, c], { parent: set }); d = other('Dome', bend); objects = [set, b, c, bend, d];
+  took = taken(objects, [b, c]); assert.deepEqual([took.page.selected(), took.only], [[set], [b, c]]); took.back();
 });
 
 // Nobody pressed G here: what a new group would change beside the bends is refused, with the way on.
-test('a soft pull regroups nothing that would lose its mirror, its cutter, its Shell or what copies it: it says so, and begins no edit', () => {
-  const refused = (objects, chosen, words) => {
-    const page = scenePage(objects), before = JSON.stringify(objects.map(object => [object.uuid, object.userData.parentId ?? null]));
-    page.select(chosen); const answer = page.gather();
-    assert.match(answer.refused ?? `taken: ${answer.said}`, words); assert.equal(JSON.stringify(objects.map(object => [object.uuid, object.userData.parentId ?? null])), before);
-    assert.deepEqual([page.selected(), page.editing, page.undoable], [chosen, false, false]);
-  };
-  const set = holder('Set'), inside = ball(set), out = cube(); refused([set, inside, out], [inside, out], /stand in different groups: press G/);
-  const cutter = shape('Cutter', { sdf: { operation: 'subtract' } }), a = ball(), other = shape('Other', { position: [2, 0, 0] });
-  refused([a, cutter, other], [a, cutter], /^Cutter cuts all that stands beside it: press G/);
-  // With nothing else beside it to cut, it goes in.
-  const alone = scenePage([a, cutter]); alone.select([a, cutter]); assert.match(alone.gather().said, /^Group holds them/); alone.done();
-  // Nor with what no cutter cuts beside it: a mesh, an empty null, another cutter. (A null that holds a shape is cut.)
-  for (const [beside, taken] of [[() => [shape('Suzanne', { kind: 'suzanne' })], true], [() => [holder('Empty')], true], [() => [shape('Second', { sdf: { operation: 'subtract' } })], true],
-    [() => { const full = holder('Full'); return [full, shape('Held', { position: [3, 0, 0], parent: full })]; }, false]]) {
-    const one = ball(), bite = shape('Cutter', { sdf: { operation: 'subtract' } }), rest = beside();
-    if (taken && rest[0].name === 'Suzanne') { rest[0].userData.kind = 'suzanne'; delete rest[0].userData.sdf; }
-    const page = scenePage([one, bite, ...rest]); page.select([one, bite]); const answer = page.gather();
-    assert.match(answer.refused ?? answer.said, taken ? /^Group holds them/ : /^Cutter cuts all that stands beside it/, rest[0].name);
+test('a soft pull regroups nothing that would lose its bend, its mirror, its cutter, its Shell or what copies it: it says so, and begins no edit', () => {
+  // Shapes of different groups, whatever kind of group: the groups are to be chosen (G would take a shape out of the bends it has there).
+  const holders = { Set: holder('Set'), Shell: holder('Shell', { sdf: { blend: 0, operation: 'shell', wall: .1 } }), 'Symmetry 1': field('Symmetry 1', []) }; holders['Symmetry 1'].userData.kind = 'symmetry';
+  for (const [name, set] of Object.entries(holders)) {
+    const inside = ball(set), out = cube(), words = `the shapes chosen stand in different groups: choose ${name} and Cube to pull all they hold together`;
+    assert.equal(taken([set, inside, out], [inside, out]).refused, words);
+    // (Told by the groups that differ, not by one that holds them all.)
+    const all = holder('All'), within = holder('Inner', { parent: all }), deep = ball(within), beside = cube(all); assert.match(taken([all, within, deep, beside], [deep, beside]).refused, /choose Inner and Cube to pull/);
   }
-  const b = ball(), c = cube(), copy = shape('Copy', { kind: 'instance' }); copy.userData.kind = 'instance'; delete copy.userData.sdf; copy.userData.instanceSourceId = null;
-  refused([b, c, copy], [b, c], /^Copy copies one of them from beside it/);
+  // A Field that cannot come along, for what it would bring: the shape would jump back to its unbent form.
+  const b = ball(), c = cube(), k = cutter(), bend = field('Field 1', [b, k]);
+  assert.equal(taken([b, c, k, bend], [b, c]).refused, 'Field 1 bends Ball and cannot come along: it bends Cutter too, which cuts all that stands beside it · G groups them without it');
+  // An instance with no source picked copies the first shape beside it: one of the chosen would be missed there, another would not.
+  const copy = () => { const made = mesh('Copy'); made.userData.kind = 'instance'; made.userData.instanceSourceId = null; return made; }, one = ball(), two = cube(), first = other('First');
+  assert.match(taken([one, two, first, copy()], [one, two]).refused, /^Copy copies one of them from beside it: press G/);
+  assert.equal(taken([first, one, two, copy()], [one, two]).refused, undefined, 'it copies First, which stays');
+});
+
+// A cutter in a group cuts only there, and a group with a cutter is folded before it joins the rest (src/sdf.ts
+// sdfStandsApart): a ball and its cutter go into one where the form stays as it is, sample for sample, and nowhere else.
+// (A random search, 30 December: 3,000 scenes, 487 went ahead, and the form changed in none.)
+test('a soft pull takes a ball and its cutter together where that changes nothing of the form, and refuses where it would', () => {
+  const points = spread(6000, [-1.6, -1.2, -1.2], [3.4, 1.2, 1.2]), near = parent => other('Near', parent, [.25, 0, 0]), far = (parent, position = [2.4, 0, 0]) => other('Far', parent, position);
+  const under = (parent, ...rest) => [parent, ball(parent), cutter('Cutter', { parent }), ...rest], beside = (...rest) => [ball(), cutter(), ...rest];
+  const held = shapes => { const set = holder('Full'); return [set, ...shapes(set)]; }, hidden = object => { object.userData.hidden = true; return object; };
+  const biting = () => holder('Bite', { sdf: { operation: 'subtract', blend: 0 } }), shell = () => holder('Shell', { sdf: { blend: 0, operation: 'shell', wall: .1 } }), mirror = () => { const made = field('Symmetry 1', []); made.userData.kind = 'symmetry'; return made; };
+  const linked = () => { const one = ball(), copy = mesh('Copy'); copy.userData.kind = 'instance'; copy.userData.instanceSourceId = one.uuid; return [one, cutter(), copy]; };
+  for (const [what, objects, goes, changes = !goes] of [
+    ['nothing else', beside(), true], ['a mesh', beside(mesh('Suzanne')), true], ['an empty null', beside(holder('Empty')), true], ['a linked copy of the ball', linked(), true],
+    ['another ball, out of its reach', beside(far()), true], ['a group that holds one', beside(...held(set => [far(set)])), true], ['a cutter elsewhere', beside(cutter('Second', { position: [2.4, 0, 0] })), true],
+    ['a group that cuts elsewhere', beside(...(set => [set, far(set)])(biting())), true],
+    ['another ball that it cuts', beside(near()), false], ['a group that holds one it cuts', beside(...held(set => [near(set)])), false], ['one it cuts, hidden', beside(hidden(near())), false, false],
+    // (The cut is made with the largest Blend of the form, the other ball's: grouped, with the ball's own.)
+    ['a ball that blends with it, clear of the cutter', [ball(), cutter('Cutter', { position: [.15, 0, 0], radius: .25 }), shape('Joined', { position: [-1.5, 0, 0], sdf: { radius: .4, blend: .3 } })], false],
+    // (Made first, by its id: grouped, it is made second.)
+    ['a cutter that bites it too', beside(Object.assign(cutter('Second', { position: [-.6, .3, .2], blend: .3 }), { uuid: '00000000-0000-4000-8000-000000000000' })), false],
+    ['another ball out of reach of one that keeps what is inside it', [ball(), cutter('Cutter', { operation: 'intersect' }), far()], false],
+    ['a group, with an empty null', (set => under(set, holder('Empty', { parent: set })))(holder('Set')), true], ['a Symmetry', under(mirror()), true],
+    ['a Shell, with an empty null', (set => under(set, holder('Empty', { parent: set })))(shell()), false], ['a shape that holds them', under(other('Body', null, [0, -.4, 0])), false],
+    ['a group that cuts', (set => [...under(set, near(set)), other('Clay', null, [.2, 0, .3])])(biting()), false],
+  ]) {
+    const was = formAt(objects, points), chosen = objects.filter(object => ['Ball', 'Cutter'].includes(object.name)), took = taken(objects, chosen);
+    if (goes) {
+      assert.equal(took.refused, undefined, what); assert.equal(differing(was, formAt(objects, points)), 0, `${what}: the form as it was`);
+      // (Moved nearer later, what else there is would not be cut: said.)
+      assert.equal(took.said.endsWith(' · Cutter cuts only in Group now'), /ball, out|holds one|elsewhere/.test(what), `${what}: ${took.said}`); continue;
+    }
+    assert.equal(took.refused, `Cutter cuts all that stands beside it: press G to group them first, if that is what you want`, what);
+    took.page.group(); assert.equal(differing(was, formAt(objects, points)) > 0, changes, `${what}: ${changes ? 'G changes the form' : 'nothing to see of it'}`);
+  }
 });

@@ -1440,3 +1440,22 @@ test('the largest program, many Fields and the gradient in it, fits the rows a r
     for (const name of names.split(',')) rows += (type === 'mat4' ? 4 : type === 'mat3' ? 3 : 1) * (/\[(.+)\]/.test(name) ? size(/\[(.+)\]/.exec(name)[1]) : 1);
   assert.ok(rows > 700, `${rows} rows: it counts them`); assert.ok(rows <= ROOMY_UNIFORMS - 24, `${rows} rows`);
 });
+
+// Said as a soft pull lets go (src/soft-spot.ts tooMany): main.ts asks it of the scene as it is, since a number typed for
+// a spot makes its Field and is done before any frame is drawn. (Read off the last frame's reasons until the review of 30
+// December, it missed such a Field, and named Fields for a form that was a mesh for another reason.)
+test('a form bent in more ways than the display draws is told as the scene is now, and no other form is', async () => {
+  const { default: ts } = await import('typescript'), { sdfDisplayBends, isSDF } = await load('sdf'), { packDeformers, PREVIEW_DEFORMERS, PREVIEW_DEFORMERS_MORE } = await load('sdf-warp'), { withDescendants } = await load('hierarchy');
+  const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), from = source.indexOf('  const bendsRefused = '), to = source.indexOf('  // The modelling tools, from the cylinder handles');
+  assert.ok(from > 0 && to > from, 'main.ts holds bendsRefused');
+  const card = { warps: true, roomy: true }, display = { on: true }, group = locator(), ball = sdf('sphere', { parent: group }), other = sdf('sphere', { position: [40, 0, 0] }), objects = [group, ball, other];
+  const code = ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const refused = new Function('objects', 'raymarch', 'sdfDisplayOn', 'sdfDisplayBends', 'packDeformers', 'withDescendants', 'isSDF', `${code}; return bendsRefused;`)(objects, card, () => display.on, sdfDisplayBends, packDeformers, withDescendants, isSDF);
+  const bend = (count, over = group) => { for (let i = 0; i < count; i++) objects.push(deformer('field', over, { field: { flow: true } })); };
+  bend(1, other); bend(PREVIEW_DEFORMERS_MORE); assert.deepEqual([refused(group), refused(ball), refused(other)], [false, false, false]);
+  bend(1); assert.deepEqual([refused(group), refused(ball), refused(other)], [true, true, false], 'the last one tips it over, with no frame drawn; another form is not blamed');
+  display.on = false; assert.equal(refused(group), false, 'every form is a mesh then'); display.on = true;
+  card.warps = false; assert.equal(refused(group), false, 'nor on a card that bends nothing'); card.warps = true;
+  // (A card without the room: from the fourth.)
+  card.roomy = false; assert.equal(refused(other), false); bend(PREVIEW_DEFORMERS - 1, other); assert.equal(refused(other), false); bend(1, other); assert.equal(refused(other), true);
+});

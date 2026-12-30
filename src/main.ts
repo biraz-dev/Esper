@@ -71,10 +71,10 @@ import { DEFAULT_SETTINGS, type EnvironmentSettings } from './settings-math';
 import { isInstance, resolveInstanceSources } from './instances';
 import { createWireOverlay, loadWire, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
-import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, type SDFShape, type SDFWasm } from './sdf';
-import { BENDS_REFUSED, createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
+import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfDisplayBends, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, type SDFShape, type SDFWasm } from './sdf';
+import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
-import { SDF_DISPLAY_SHADER } from './sdf-warp';
+import { packDeformers, SDF_DISPLAY_SHADER } from './sdf-warp';
 import { watchShaderErrors } from './shader-errors';
 import { createGPUTimer } from './gpu-timer';
 import { bendsOf, changedBendsLine, deformers, reaimAtRemoved } from './sdf-deformation';
@@ -1459,12 +1459,16 @@ async function main() {
     tools.sync();
     if (!sliding) { cageHandles?.endTransform(); softSpot?.endTransform(); commitEdit(); }
   };
+  // Whether the display cannot bend a form that holds any of `owner`, and so shows it as a mesh: as the scene is now, and
+  // not as the last frame had it, which a number just typed is not yet in.
+  const bendsRefused = (owner: THREE.Mesh) => sdfDisplayOn() && raymarch.warps && sdfDisplayBends(objects, new Set(withDescendants([owner], objects).filter(isSDF)))
+    .some(stacks => stacks.length > 0 && !packDeformers(stacks, raymarch.roomy));
   // The modelling tools, from the cylinder handles to snapping (main-tools.ts).
   const { chooseDrawShape } = createMainTools({
     wasm, geometries, syncPalette, getCylinderControls: () => cylinderControls, setCylinderControls: value => { cylinderControls = value; },
     beginEdit: () => history?.begin(), getHistory: () => history, editableCylinder, commitEdit, isInteracting, workplane,
     getCylinderHandles: () => cylinderHandles, setCylinderHandles: value => { cylinderHandles = value; }, renderer, view,
-    isSceneBusy: () => sceneBusy, tools, clayAt, bendsRefused: owner => meshedWhy.includes(BENDS_REFUSED) && withDescendants([owner], objects).some(mesh => meshedForms?.sources.some((source, i) => source && !meshedForms!.groups[i] && source.shapes.some(shape => shape.mesh === mesh))), gatherSelection, placementActive, getSelectionModes: () => selectionModes,
+    isSceneBusy: () => sceneBusy, tools, clayAt, bendsRefused, gatherSelection, placementActive, getSelectionModes: () => selectionModes,
     setSelectionModes: value => { selectionModes = value; }, getLatticeHandles: () => latticeHandles, getCageHandles: () => cageHandles,
     setCageHandles: value => { cageHandles = value; }, getSoftSpot: () => softSpot, setSoftSpot: value => { softSpot = value; }, wholeFields,
     setLatticeHandles: value => { latticeHandles = value; }, getSelected: () => selected, beginTransform, modifiers, selection, syncPaletteSoon,
@@ -1588,7 +1592,7 @@ async function main() {
   const checkGroups = new URLSearchParams(location.search).get('groups') === 'check' || (() => { try { return localStorage.getItem('esper-groups-check') === 'on'; } catch { return false; } })();
   const previewGroups = createPreviewMemo<{ undrawable: Set<THREE.Mesh>; sources: (PreviewSource | null)[]; groups: (PreviewGroup | null)[]; shortcuts: (Uint8Array | null)[]; why: string[] }>();
   // Why the groups the display leaves to their meshes are left to them (Stats → Display).
-  let meshedWhy: string[] = [], meshedForms: { sources: (PreviewSource | null)[]; groups: (PreviewGroup | null)[] } | null = null;
+  let meshedWhy: string[] = [];
   const raymarch = createRaymarchPreview(scene, renderer, { compiled: () => compiledAllowed && compiledSDF, onCompiled: invalidate });
   // Light & environment (light-controls.ts), made once the display is: the
   // shadows of the shapes the GPU draws, from the greyball's key light.
@@ -2024,7 +2028,7 @@ async function main() {
         viewport.dataset.groupsChecked = String(Number(viewport.dataset.groupsChecked ?? 0) + 1);
       }
       const { undrawable, sources, groups, shortcuts } = kept;
-      if (pure) { meshedWhy = kept.why; meshedForms = kept; }
+      if (pure) meshedWhy = kept.why;
       // (Drawing them turns a box's plane back into a box while the view is close: show.)
       groups.forEach((group, i) => { if (group) group.shortcuts.set(shortcuts[i]!); });
       previewed = groups.flatMap(group => group ?? []);

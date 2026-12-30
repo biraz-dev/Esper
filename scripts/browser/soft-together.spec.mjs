@@ -33,6 +33,11 @@ test('Shift-click takes every row between, Ctrl-click one more; three shapes cho
   await expect(rows(page)).toHaveCount(5); expect(await chosen(page)).toEqual(['Group']);
   await expect(page.locator('.object-node', { has: page.locator('button', { hasText: 'Group' }) }).first().locator('.object-children button[data-object-id]')).toHaveCount(4);
   await expect(page.locator('#status')).toContainText('Group holds them');
+  // Everything chosen, the group and all it holds with the Field of that pull: the group is pulled again, as itself.
+  await key(page, 'Control+a'); await expect(page.locator('#spot-soft')).toBeVisible();
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 20, y - 20, { steps: 3 }); await page.mouse.move(x + 30, y - 30); await page.mouse.up(); await idle(page);
+  await expect(rows(page)).toHaveCount(6); expect(await chosen(page)).toEqual(['Group']); await expect(page.locator('#status')).toContainText('Soft move 2 · Group holds it');
+  await key(page, 'Control+z'); await expect(rows(page)).toHaveCount(5);
   await key(page, 'Control+z'); await expect(rows(page)).toHaveCount(3); expect(await chosen(page)).toEqual(names(1, 2, 3));
   // Escape in the drag: no group is left.
   await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 40, y - 20, { steps: 3 }); await expect(rows(page)).not.toHaveCount(3); await page.keyboard.press('Escape'); await page.mouse.up(); await idle(page);
