@@ -69,7 +69,7 @@ function page() {
       make(owner, made) { const field = new THREE.Mesh(); field.name = `${SOFT_FIELD_NAMES[made.kind]} ${list.length + 1}`; field.userData = { kind: 'field', parentId: owner.uuid, field: made.data }; put(field, made.matrix); list.push(field); return field; },
       set(field, data, matrix) { field.userData.field = data; put(field, matrix); },
       drop(field) { list.splice(list.indexOf(field), 1); },
-      kept: () => log.kept++, tooMany: () => list.length > 3, last: field => log.last && list.at(-1) === field,
+      kept: () => log.kept++, tooMany: () => !!log.many || list.length > 3, last: field => log.last && list.at(-1) === field,
     } });
   const button = viewport.children.at(-1).children.find(child => child.tagName === 'BUTTON'), [, disc, ring] = viewport.children.at(-1).children[0].children;
   const press = (at = [29, 0, 0], object = shape, way = new THREE.Quaternion()) => spot.pick(() => ({ object, point: new THREE.Vector3(...at), way }));
@@ -245,6 +245,10 @@ test('several shapes chosen: a pull on one takes them together in a group, whose
   down(); select([shape]); move(460); fire('pointerup'); assert.deepEqual([log.gathers, list.length], [1, 2], 'the selection changed under the press');
   // Object is still there to be asked for.
   select(many); spot.set({ way: 'object' }); assert.equal(log.shown.way, 'object'); down(); move(460); fire('pointerup'); assert.equal(log.gathers, 1);
+  // Drawn as a mesh from now on: that is said first, within the first 100 letters, where no window cuts it, and the group after it.
+  const full = page(); full.log.clay = { ...log.clay, object: full.other }; full.log.many = true; full.select([full.shape, full.other]); full.spot.set({ on: true });
+  fire('pointerdown', { target: full.canvas, clientX: 420, clientY: 300 }); fire('pointermove', { target: full.canvas, clientX: 460, clientY: 300 }); fire('pointerup');
+  const line = full.log.said.at(-1); assert.match(line, /^Soft move 1 · More Fields bend this form.* · Group 1 holds them$/); assert.ok(line.indexOf('it shows as a mesh') + 'it shows as a mesh'.length <= 100, line);
 });
 
 test('the ring while B is dragged: its inside is as solid as the strength, thinning outwards by the falloff; empty once B is let go', () => {

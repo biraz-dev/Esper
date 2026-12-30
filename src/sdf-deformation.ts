@@ -59,8 +59,10 @@ export function regroupingTold<T extends Mesh>(roots: readonly T[], moving: read
   if (roots.some(root => parentOf(root, objects) !== level)) return 'the shapes chosen stand in different groups: press G to group them first';
   if (level?.userData.kind === 'scatter') return `they are pieces of ${level.name}`;
   const stay = objects.filter(object => parentOf(object, objects) === level && !moving.includes(object));
-  const tied = roots.find(tiedToItsPlace), left = stay.find(object => !bender(object));
-  if (tied && (left || level)) return `${tied.name} ${tiedToItsPlace(tied)}: press G to group them first, if that is what you want`;
+  // (A cutter loses nothing by it where all that stays is what no cutter cuts: a mesh, an empty null, another cutter.)
+  const cut = (object: T) => withDescendants([object], objects).some(held => !cuts(held) && (isInstance(held) || String(held.userData.kind).startsWith('sdf-')));
+  const tied = roots.find(root => tiedToItsPlace(root) && (level || stay.some(object => cuts(root) ? cut(object) : !bender(object))));
+  if (tied) return `${tied.name} ${tiedToItsPlace(tied)}: press G to group them first, if that is what you want`;
   const copy = stay.find(object => isInstance(object) && typeof object.userData.instanceSourceId !== 'string');
   if (copy && !(level && isInstanceSource(level)) && roots.includes(stay.concat(roots).sort((a, b) => objects.indexOf(a) - objects.indexOf(b)).find(object => object !== copy && isInstanceSource(object))!)) return `${copy.name} copies one of them from beside it: press G to group them first`;
   return null;

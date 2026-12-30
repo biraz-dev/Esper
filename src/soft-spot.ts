@@ -280,7 +280,8 @@ export function createSoftSpot(options: SoftSpotOptions) {
     kept = { field: of, target: held.target, reach, data: now.data, plain: of.userData.field as FieldData, matrix: of.matrixWorld.clone(), kind: now.kind };
     fields.kept();
     const name = of.name || SOFT_FIELD_NAMES[now.kind];
-    say(field && fields.tooMany?.(held.owner) ? `${name} · ${together ? `${together} · ` : ''}More Fields bend this form than the graphics card draws: it shows as a mesh, coarser and without the gradient · Bake SDF makes it one shape again, to go on from`
+    // (That it is drawn as a mesh comes first: a narrow window cuts the end of the line.)
+    say(field && fields.tooMany?.(held.owner) ? `${name} · More Fields bend this form than the graphics card draws: it shows as a mesh, coarser and without the gradient · Bake SDF makes it one shape again, to go on from${together ? ` · ${together}` : ''}`
       : field && together ? `${name} · ${together}`
       : field ? `${name} · A Field under ${held.owner.name || 'the object'} holds this · Select it in the Scene list to change, hide or delete it`
       : `${of.name || 'Field'} · This nudge joined it · Select it in the Scene list to change, hide or delete it`);

@@ -179,8 +179,10 @@ export function createArrange(deps: ArrangeDeps) {
   function gatherSelection(): { said: string; undo: () => void } | { refused: string } {
     const chosen = [...getSelected()], roots = chosen.filter(mesh => !chosen.some(other => other !== mesh && withDescendants([other], objects).includes(mesh)));
     const only = roots.length === 1 && isLocator(roots[0]) ? roots[0] : null, parent = parentOf(roots[0], objects), beside = roots.every(mesh => parentOf(mesh, objects) === parent);
-    // (A group chosen with what it holds is that group.)
-    const group = only ?? (parent && isLocator(parent) && beside && objects.every(mesh => parentOf(mesh, objects) !== parent || roots.includes(mesh) || isModifier(mesh) && !isLocator(mesh)) ? parent : null);
+    // (A group chosen with what it holds is that group. A Field or a Symmetry beside them is no shape left out, unless
+    // it holds one: that would be pulled too.)
+    const group = only ?? (parent && isLocator(parent) && beside && objects.every(mesh => parentOf(mesh, objects) !== parent || roots.includes(mesh)
+      || withDescendants([mesh], objects).every(held => isModifier(held) && !isLocator(held))) ? parent : null);
     // (Each way back ends the edit begun here, which nothing else may: with the scene as it was, that leaves no step.)
     if (group) {
       beginEdit(); selection.select(group);
