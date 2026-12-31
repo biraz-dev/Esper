@@ -2125,9 +2125,12 @@ async function main() {
       const flat = !renderMode.active && (surfaceAnalysis.enabled || !!matrixPreview.shading());
       const straight = !(renderMode.active && still) && ambientOcclusion.straight(motionFrame.scale, flat, () => !!light?.shadow(view.camera));
       // (A form that goes over to its mesh is drawn as it was last until that mesh has come: held-groups.ts. It counts in
-      // what goes by what is seen, below, and in nothing told above, which goes by the scene as it is.)
-      const holding = heldGroups.count;
-      if (pure) previewed = heldGroups.frame(kept, { objects, cannot: undrawn, selection, larger: raymarch.larger, asked: sdf.askedRevision, meshed: sdf.meshedSince });
+      // what goes by what is seen, below, and in nothing told above, which goes by the scene as it is. Where the mesher has
+      // failed, none is coming, and what has a mesh to show, its import or an older one, shows that. One that was made with
+      // nothing in it is none: its shape lay buried then, and may be out in the open now.)
+      const holding = heldGroups.count, meshed = (mesh: THREE.Mesh, since: number) => sdf.meshedSince(mesh, since)
+        || sdf.failedSince(mesh, since) && !!display.surface(mesh).geometry.getAttribute('position')?.count;
+      if (pure) previewed = heldGroups.frame(kept, { objects, cannot: undrawn, selection, larger: raymarch.larger, asked: sdf.askedRevision, meshed });
       // The outline is about 1.5 CSS pixels wide, as selection.ts draws it.
       previewed = raymarch.show(previewed, pixel, renderMode.active ? 0 : 1.5 * rows / Math.max(1, renderer.domElement.clientHeight),
         camera instanceof THREE.PerspectiveCamera ? camera.getWorldPosition(new THREE.Vector3()) : undefined,

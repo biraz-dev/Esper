@@ -41,6 +41,7 @@ After each new Cage the form's own programs are built while your hand rests, and
 - **A graphics card with little room for a program's numbers** still draws three. Stats → Display says when a form is drawn from its mesh, and why.
 - **A project opened with such a form in it** builds the first of these programs as it opens (about 0.3 s here).
 - **While a form waits for its mesh**, a shape of it that you delete or hide takes the rest off the screen until the mesh comes, and a shape that goes straight from one full form into another is seen nowhere until then.
+- **Where a form's mesh cannot be made** (a converted mesh given a Detail too fine, say), the line at the bottom says why, and its converted meshes show as they were last meshed, or as they were imported, as before. A form with a Cage or a plain shape in it that has no mesh from before (or an empty one, since it lay inside another shape then) has nothing else to show: it stands as you last saw it until that is put right, even if you move it. Until now it was gone.
 - **The larger picture takes 10 to 18 MB for eight Cages**, as a rule, on the card and in the page. Stats → Display counts it.
 - **A card that really runs out of memory for it was not tried**: only a stand-in for one.
 - **A frame of such a form** costs the graphics card up to about a tenth more than with a coarse picture for each Cage, which only a card that lets a program read more than sixteen could do.
@@ -60,6 +61,7 @@ After each new Cage the form's own programs are built while your hand rests, and
 - While a form waited for its mesh, a Shell made on it began with a wall for a form of another size, and Box, Lasso and Paint took its shapes by their middles alone. With Draw meshes ticked, a Shell made straight after an Undo went by the size from before it.
 - After an Undo of anything, blue boxes stood round every shape of a form that is drawn from its mesh, until it was meshed again.
 - With nothing else on the screen than forms waiting for their meshes, something in your hand that the display does not draw got no mesh until you let go.
+- And one that GitHub's own tests found after them: a converted mesh given a Detail that cannot be made stayed as it was last drawn for good, even when it was moved. It shows its import again, as before, and goes with your hand. A fifth reader looked at that mend and found two small faults, both mended: such a form lost a ball that had once been meshed while it lay inside another shape, though it stood outside now; and a form could stay as it was last drawn, its mesh there, until your next edit.
 
 **Found on the way, and mended**: a blue box stood round a new shape that you could see, until it was meshed, where a linked copy shows its group or Stats was open. And **a cut could be made too small**, for the size its shape had when it was last meshed: a ball put on the floor while small, and made large afterwards, kept 54% of itself where a line through its middle should have left half.
 

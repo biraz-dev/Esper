@@ -37,7 +37,7 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
   let quality = { ...DEFAULT_SDF_MESHING }, serial = 0, epoch = 0, disposed = false;
   let translationProof: { rows: Row[]; quality: string } | undefined;
   let desired: Input | undefined, active: Promise<void> | undefined, activeInput: Input | undefined;
-  let attempted = '', previous = '', structure = '', identities: THREE.Mesh[] = [], failure: Error | undefined;
+  let attempted = '', previous = '', structure = '', identities: THREE.Mesh[] = [];
   let clones: THREE.Mesh[] = [], originals = new Map<THREE.Mesh, THREE.Mesh>();
   let core: ReturnType<typeof createSDF> | undefined, modifiers: ReturnType<typeof createModifiers> | undefined;
   let observed = 0, published = 0, output = new Map<THREE.Mesh, THREE.BufferGeometry>(), captures = new Map<THREE.Mesh, CapturedSurface>();
@@ -49,8 +49,10 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
   // many evaluations have been asked for by a change of the scene's own, not by Cages' grids alone (see `withCurrent`).
   let asked: { matrices: string; rest: string } | undefined, changes = 0;
   // The models that the evaluation begun last left to the GPU (`attempted` is its key); and which the one published last
-  // was, with those it left there, while its surfaces are here (`meshedSince`).
-  let leftOut: readonly THREE.Mesh[] = [], made: { revision: number; without: ReadonlySet<THREE.Mesh> } | undefined;
+  // was, with those it left there, while its surfaces are here (`meshedSince`); and the one begun last, once it has failed
+  // (`failedSince`).
+  type Taken = { revision: number; without: ReadonlySet<THREE.Mesh> };
+  let leftOut: readonly THREE.Mesh[] = [], made: Taken | undefined, failure: Taken & { error: Error } | undefined;
   function clearGraph() {
     core?.dispose(); modifiers?.dispose();
     for (const clone of clones) for (const material of new Set(Array.isArray(clone.material) ? clone.material : [clone.material])) material.dispose();
@@ -133,7 +135,9 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
       stats = { triangles: evaluator.triangles, limited: evaluator.limited, limitReason: evaluator.limitReason };
       groups = mappedGroups();
     }).catch(error => {
-      if (generation === epoch && !disposed && !input.superseded) { translationProof = undefined; failure = error instanceof Error ? error : new Error(String(error)); }
+      if (generation === epoch && !disposed && !input.superseded) {
+        translationProof = undefined; failure = { error: error instanceof Error ? error : new Error(String(error)), revision: input.revision, without: new Set(input.skipped) };
+      }
     }).finally(() => {
       input.release();
       if (generation !== epoch || disposed || input.superseded) return;
@@ -143,9 +147,12 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
       // (One of the same scene is begun all the same where it needs a model that the one just made left to the GPU: a
       // command asked for that model's mesh meanwhile. Let go of as nothing new, it left the command to read the
       // surface the model was born with, and Drop to Floor put a 24 mm ball down as the 50 mm ball it was made as.)
+      // What is let go of so has been made, or has failed, with the one before it: what waits for it by its number
+      // (`meshedSince`, `failedSince`) would wait for good.
       if (desired) {
         const next = desired, spared = new Set(next.skipped); desired = undefined;
-        if (next.key !== attempted || leftOut.some(mesh => !spared.has(mesh))) start(next); else next.release();
+        if (next.key !== attempted || leftOut.some(mesh => !spared.has(mesh))) start(next);
+        else { const told = failure ?? made; if (told?.revision === input.revision) told.revision = next.revision; next.release(); }
       }
     });
     active = pending;
@@ -219,6 +226,9 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
      * away whole, has been made too.) */
     get askedRevision() { return serial; },
     meshedSince: (mesh: THREE.Mesh, revision: number) => !!made && made.revision >= revision && !made.without.has(mesh),
+    /** Whether that has failed instead, with nothing begun since: no surface of it is coming until something changes. (One
+     * form that cannot be meshed keeps the surfaces of all the scene from being given out.) */
+    failedSince: (mesh: THREE.Mesh, revision: number) => !!failure && failure.revision >= revision && !failure.without.has(mesh),
     get pendingInputs() { return Number(!!activeInput) + Number(!!desired); },
     get busy() { return !!active; },
     get meshing() { return { ...quality }; },
@@ -335,7 +345,7 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
     async whenIdle() {
       api.update(false);
       while (active) await active;
-      if (failure) throw failure;
+      if (failure) throw failure.error;
     },
     dispose() { disposed = true; reset(); },
   };

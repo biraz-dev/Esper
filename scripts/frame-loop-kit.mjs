@@ -144,6 +144,8 @@ export function openScene(objects, { between = true, links = () => true, ...of }
     /** The mesher's helper answers what it was asked, and what that lets the mesher ask. `none(id)`: whether a shape comes out
      * without a surface (cut away whole). */
     async answer(none = () => false) { for (const { job, resolve } of requests.splice(0)) resolve(job.objects.map(({ id }) => ({ id, limited: false, index: null, vertices: new Float32Array(none(id) ? [] : [0, 0, 0, 0, 0, 1, .1, 0, 0, 0, 0, 1, 0, .1, 0, 0, 0, 1]) }))); await page.settle(); },
+    /** It answers that it cannot make them, as where a Detail asks for more than it can hold. */
+    async fail() { for (const { reject } of requests.splice(0)) reject(new Error('more than it can hold')); await page.settle(); },
     async settle() { for (let turn = 0; turn < 60; turn++) await Promise.resolve(); },
     /** The queue's timers, as time passes with no frame. */
     pass(ms = 60_000) { const until = clock.now + ms; for (;;) { const next = due.reduce((first, entry) => !first || entry.at < first.at ? entry : first, null); if (!next || next.at > until) break; due.splice(due.indexOf(next), 1); clock.now = Math.max(clock.now, next.at); next.run(); } clock.now = until; },

@@ -7,7 +7,10 @@ import type { PreviewGroup, PreviewSource } from './sdf-raymarch';
 // a soft pull bends one of six. That mesh is asked for only then, and a form
 // of many Cages takes a few seconds to mesh. Until its mesh has come, the form
 // is drawn as it was drawn last. (Before this it was gone at once, from under
-// the hand that pulled it, and came back seconds later.)
+// the hand that pulled it, and came back seconds later.) Where the mesher
+// fails there is none to wait for: the form is then shown by the meshes its
+// shapes have, an import or an older one, as it would be without this, and one
+// with a shape that has none stays as it was, not to be gone from the screen.
 //
 // What is held is a picture of a moment ago. So nothing that the page reckons
 // from the scene's own groups counts it, and it is drawn without a soft
@@ -25,7 +28,8 @@ type Scene = {
   selection: (mesh: THREE.Mesh) => number;
   /** What the page has of the larger programs. */
   larger: Larger;
-  /** The scene's number for the mesher, and whether a model has been meshed since one (progressive-sdf.ts). */
+  /** The scene's number for the mesher (progressive-sdf.ts), and whether a model waits no longer for its mesh since one: it has
+   * come, or none is coming and it has another to show (main.ts). */
   asked: number; meshed: (mesh: THREE.Mesh, since: number) => boolean;
 };
 /** A form as it was drawn last: its group, its shortcuts as they were made; and, once it is held (its group is then a copy,
