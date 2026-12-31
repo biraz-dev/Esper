@@ -58,7 +58,7 @@ export function createInspector(options: Options) {
   const visibility = section('inspector-visibility');
   for (const id of ['hide-selection', 'show-selection', 'isolate-selection', 'show-all']) move(id, visibility);
   move('drop-to-floor', section('inspector-floor'));
-  for (const id of ['lattice-hint', 'cage-tools', 'cage-soft', 'spot-soft', 'cage-hint', 'curve-hint']) move(id, section('inspector-hints'));
+  for (const id of ['lattice-hint', 'cage-tools', 'cage-symmetry', 'cage-soft', 'spot-soft', 'cage-hint', 'curve-hint']) move(id, section('inspector-hints'));
   // Quality is a view preference, not a property of an ordinary selected mesh.
   const mesher = document.getElementById('sdf-mesher');
   if (mesher) document.querySelector('#view-quality')?.append(mesher);

@@ -56,14 +56,14 @@ async function start(page, preview, query = '') {
   await closeWorkspaceSheets(page);
 }
 // Grabs the selection's X arrow in the front view (orthographic, or in
-// perspective), `from` right of the centre, and holds it 40 px to the left of where it was grabbed;
+// perspective), `from` right of the centre and `below` it, and holds it 40 px to the left of where it was grabbed;
 // returns the release, and (as its \`at\`) where the pointer is held.
-async function hold(page, perspective = false, from = 0) {
+async function hold(page, perspective = false, { from = 0, below = 0 } = {}) {
   await closeWorkspaceSheets(page);
   await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click');
   if (perspective) await clickControl(page, '#lens');
   await key(page, 'f'); await key(page, 'w');
-  const rect = await canvas(page).boundingBox(), cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
+  const rect = await canvas(page).boundingBox(), cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2 + below;
   const px = () => page.locator('#channel-px').inputValue(), before = await px();
   for (const dx of [30, 45, 60, 80, 100, 120, 140].map(right => right + from)) {
     await page.mouse.move(cx + dx, cy); await page.mouse.down(); await page.mouse.move(cx + dx - 40, cy, { steps: 4 });
@@ -266,8 +266,9 @@ for (const [name, build] of Object.entries(scenes)) test.describe(() => {
     if (name.includes('soft spot')) await page.addInitScript(() => localStorage.setItem('esper-motion-quality-v1', 'full'));
     await start(page, true);
     await build(page);
-    // (The cube, with the gizmo, stands to the right of its horn.)
-    const release = await hold(page, name.endsWith('perspective'), name.includes('soft spot') ? 215 : 0);
+    // (The cube, with the gizmo, stands to the right of its horn; and the ball's gizmo below the middle of what the
+    // Fields have drawn up out of it.)
+    const release = await hold(page, name.endsWith('perspective'), name.includes('soft spot') ? { from: 215 } : name.includes('five Fields') ? { below: 47 } : {});
     expect(await previews(page), 'drawn by the preview while dragged').toBe('1');
     const during = await canvas(page).screenshot();
     await release();

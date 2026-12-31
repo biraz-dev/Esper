@@ -62,6 +62,10 @@ export interface CageScripts {
     /** The structural edits (cage-build.ts editedCage): each changes `model` itself, and throws, in the lab's words,
      * where it refuses. Faces as the topology names them (`ci`, `fi`: the cell and which of its faces). */
     extrudeRegion(model: CageModel, faces: CageLabFace[], distance?: number): CageLabFace[];
+    /** An Extrude as it begins (extrudeRegion's own first part, which joins nothing to a facing part): `model` gets the
+     * new cells, their end faces `caps` a first step out (`distance`, the lab's own). `frame.corners`: each point of
+     * the end faces with the point it left and the way it goes, for each unit of the distance. */
+    beginExtrusion(model: CageModel, faces: CageLabFace[]): { caps: CageLabFace[]; distance: number; frame: { corners: { source: number; cap: number; dir: number[] }[] } };
     insetRegion(model: CageModel, faces: CageLabFace[], amount?: number): CageLabFace[];
     split(model: CageModel, edge: { ids: number[] }, at?: number): number;
     /** `base`'s local junction widths and welds carried to `next`, by the engine. */
@@ -101,6 +105,8 @@ export interface CageEngine {
   prepare_exact_edit(triangles: number, pairs: number, blend: number): void;
   set_detail(factor: number): void;
   set_least_round(steps: number): void;
+  set_folds_allowed(allowed: number): void;
+  subdivision_folded(plan: number, vertices: number): number;
   grid_layout(triangles: number, pairs: number, factor: number): number;
   field(x: number, y: number, z: number): number;
   grid_size(axis: number): number;
@@ -231,6 +237,9 @@ export interface CageModule {
   /** The lab's Slide planned for `edges` of `model` (each by its two points); folds allowed, as Esper's drags are
    * free. It throws, in the lab's words, where the edges are no chain or loop that can slide. */
   slide(model: CageModel, edges: number[][]): CageSlide;
+  /** `edit` run with the lab's scripts told that cells may be folded, as Esper's drags leave them (`cells`), or that the
+   * surface's own charts may be too (`charts`): for an edit they have refused. */
+  folding<T>(may: 'cells' | 'charts', edit: () => T): T;
   /** The latest build's field at a point in the lab's units, the frame included: below zero inside. */
   field(x: number, y: number, z: number): number;
   /**
@@ -374,6 +383,12 @@ function startCageModule(compiled: WebAssembly.Module, simd: boolean, scripts: C
     },
     restart: () => startCageModule(compiled, simd, scripts),
     slide: (model, edges) => scripts.EdgeSlideTool.plan(engine, model, edges.map(ids => ({ ids: [...ids] })), model.pins as number[] | undefined, true),
+    folding: (may, edit) => {
+      engine.set_folds_allowed(1);
+      // (An engine of another name to the scripts: what they keep of the charts was made with folds told of.)
+      if (may === 'charts') scripts.Subdivision.setKernel({ ...engine, subdivision_folded: () => 0 });
+      try { return edit(); } finally { engine.set_folds_allowed(0); if (may === 'charts') scripts.Subdivision.setKernel(engine); }
+    },
     grid: () => read(() => engine.orbit_distances()),
     trueGrid: () => read(() => engine.true_distances()),
     // cage/editor.js, buildSurfaceCage: the engine places each corner of the surface's charts.

@@ -6,8 +6,9 @@ import { SOFT_CURVES, SOFT_CURVE_NAMES, type SoftCurve, type SoftSettings } from
 // picked, with a tick, the reach in millimetres and the falloff curve. The handles (cage-handles.ts) hold the
 // settings; this file only shows them and passes the changes on.
 
-/** What the row shows: the settings, and how many points are carried along now. */
-export type CageSoftState = SoftSettings & { carried: number };
+/** What the row shows: the settings, how many points are carried along now, and whether Symmetry is on, when a soft move
+ * moves the points themselves (a Field holds one side's). */
+export type CageSoftState = SoftSettings & { carried: number; mirrored?: boolean };
 
 const TITLE = 'Soft selection: the points near what you choose move with it, less the farther they lie. B switches it; B held and dragged in the view sets the reach (sideways) or the strength (up and down).';
 
@@ -43,7 +44,10 @@ export function createCageSoftView(root: ParentNode, set: (patch: Partial<SoftSe
     if ((root as Document).activeElement !== reach) setValue(reach, state.reach > 0 ? String(Number(state.reach.toPrecision(4))) : '');
     setValue(curve, state.curve);
     if (way) setValue(way, state.along ? 'surface' : 'volume');
-    if (leaves) setValue(leaves, state.field === false ? 'points' : 'field');
+    if (leaves) {
+      setValue(leaves, state.field === false || state.mirrored ? 'points' : 'field'); setProperty(leaves, 'disabled', !!state.mirrored);
+      if (state.mirrored) setProperty(leaves, 'title', 'With Symmetry on, a soft move moves the points themselves, on both sides, and leaves no Field.'); else leaves.removeAttribute('title');
+    }
     if (count) setProperty(count, 'textContent', state.on ? state.carried ? `${state.carried} more point${state.carried === 1 ? '' : 's'}` : 'none in reach' : '');
   };
 }

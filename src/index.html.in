@@ -337,6 +337,11 @@
         <button type="button" id="cage-tool-extrude">Extrude</button>
         <button type="button" id="cage-tool-inset">Inset</button>
       </div>
+      <div id="cage-symmetry" class="cage-soft" role="group" aria-label="Symmetry" title="Symmetry: what you choose on one side of the Cage is lit on the other, and every move and tool is done on both. The middle is the Cage's own, and turns with it. Points with no twin on the other side are moved alone." hidden>
+        <label for="cage-symmetry-on"><input id="cage-symmetry-on" type="checkbox" aria-label="Symmetry" /> Symmetry</label>
+        <small id="cage-symmetry-count"></small>
+        <label for="cage-symmetry-axis">Across <select id="cage-symmetry-axis" aria-label="Symmetry across"><option value="x">X · left and right</option><option value="y">Y · top and bottom</option><option value="z">Z · front and back</option></select></label>
+      </div>
       <div id="cage-soft" class="cage-soft" role="group" aria-label="Soft selection" hidden>
         <label for="cage-soft-on"><input id="cage-soft-on" type="checkbox" aria-label="Soft selection" /> Soft</label>
         <label for="cage-soft-reach">Reach <input id="cage-soft-reach" type="number" min="0.01" step="any" aria-label="Soft selection reach in millimetres" /> mm</label>
@@ -356,7 +361,7 @@
         <label for="spot-soft-leaves" title="What a soft move of whole shapes leaves. A Field: a row in the Scene list holds the move, to change, hide or delete later. Moved shapes: the shapes stay where they are put and nothing is left behind." hidden>Leaves <select id="spot-soft-leaves" aria-label="What a soft move of shapes leaves"><option value="field">A Field</option><option value="shapes">Moved shapes</option></select></label>
         <small id="spot-soft-hint"></small>
       </div>
-      <small id="cage-hint" hidden>Cage · <span id="cage-selection">Whole cage</span> · 1, 2, 3 pick points, edges, faces · Click / Shift-click to select · W/E/R transforms selection · Shift+E, I and L are the tools' keys · B is soft selection · Escape returns to the whole cage</small>
+      <small id="cage-hint" hidden>Cage · <span id="cage-selection">Whole cage</span> · 1, 2, 3 pick points, edges, faces · Click / Shift-click to select · W/E/R transforms selection · Shift+drag pulls new cells out of faces, or insets them with E · Shift+E, I and L are the tools' keys · B is soft selection · Escape returns to the whole cage</small>
       <small id="curve-hint" hidden>Bézier · Click / Shift-click knots or handles · W/E/R edits selection · Copy count is in Inspector · Escape returns to the curve</small>
     </div>
     <dialog id="rename-dialog" aria-labelledby="rename-title">

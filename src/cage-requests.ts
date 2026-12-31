@@ -67,14 +67,16 @@ export function createCageRequests(geometry: Uint8Array, start: () => Worker, bu
       if (data.type === 'built') { heap = data.built.heap ?? heap; job.resolve(data.built as CageBuilt & CageEdited); }
       else if (data.type === 'edited') job.resolve(data.edited as CageBuilt & CageEdited);
       else job.reject(new Error(data.error));
-      next(settles(job));
+      // (A tool's edit, or cells asked for ahead of a pull as Shift goes down, may be all that is asked for a while: it
+      // called off the wait for a quiet moment, which then begins again, as after a settle.)
+      next(settles(job) || job.request.type === 'edit');
     };
     made.onerror = event => { event.preventDefault(); putAway(made, cageHelperTrouble(event.message || 'The cage helper stopped.')); };
     made.postMessage({ type: 'init', simd: builds.simd, plain: builds.plain, geometry: geometry.slice().buffer, ...(engine ? { engine } : {}) } satisfies CageRequest);
     return made;
   }
-  /** The next grid waiting, given to the helper. With none just after a settle (`settled`), a helper grown too large is
-   * looked at again at a quiet moment (quiet). */
+  /** The next grid waiting, given to the helper. With none just after a settle or an edit (`settled`), a helper grown too
+   * large is looked at again at a quiet moment (quiet). */
   function next(settled = false) {
     if (running) return;
     const job = queue.shift();

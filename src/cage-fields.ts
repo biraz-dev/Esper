@@ -340,6 +340,13 @@ export function softFieldsHold(mesh: THREE.Object3D, before: CageRecord | null =
   }
 }
 
+/** What the Cage's soft Fields hold now, hidden ones too: calling it puts that back (a gesture that changed the Cage's
+ * cells, taken back: cage-handles.ts). */
+export function softFieldsKept(mesh: THREE.Object3D, objects: readonly THREE.Mesh[] = scene()): () => void {
+  const kept = objects.filter(field => field.userData.parentId === mesh.uuid && isSoftField(field)).map(field => [field, field.userData.field as FieldData] as const);
+  return () => { for (const [field, data] of kept) field.userData.field = data; };
+}
+
 const shownPoints = new WeakMap<THREE.Object3D, { base: CageRecord; data: FieldData; pose: string; points: { at: Point; weight: number }[] }>();
 /** Of a soft Field whose reach goes along the cage: every point of its Cage where it shows now, in the world, with how
  * much of the move it takes. The same list while nothing of it changes (the page asks at every frame). Null for any

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { hand } from './cage-hand.mjs';
 import { load } from './load-typescript.mjs';
+import { read } from './soft-tint-read.mjs';
 
 // A soft selection's gradient where the reach goes along the cage (src/cage-tint.ts, docs/soft-selection.md): spread
 // over the clay's own skin and read from a grid, on forms the engine itself makes. Each check below is of clay on
@@ -15,16 +16,6 @@ const { softAlong, softWeight, SOFT_CURVES } = await load('cage-soft'), { cageTi
 const { setCageGridMaker, clearCageGrids, cagesSettled, cageShown, cageBuilt } = await load('cage-volumes'), { CAGE_MM_PER_UNIT: MM } = await load('grid-shape');
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 
-/** What the display reads at a place of the world, as it filters a texture; beyond the sides, the edge's own. */
-function read({ data, dims, rows }, at) {
-  const p = [0, 1, 2].map(k => (rows[4 * k] * at[0] + rows[4 * k + 1] * at[1] + rows[4 * k + 2] * at[2] + rows[4 * k + 3]) * dims[k] - .5), low = p.map(Math.floor), held = (value, k) => Math.min(dims[k] - 1, Math.max(0, value));
-  let sum = 0;
-  for (let c = 0; c < 8; c++) {
-    const o = [c & 1, c >> 1 & 1, c >> 2], share = o.reduce((all, one, k) => all * (one ? p[k] - low[k] : 1 - p[k] + low[k]), 1);
-    sum += share * data[held(low[0] + o[0], 0) + dims[0] * (held(low[1] + o[1], 1) + dims[1] * held(low[2] + o[2], 2))] / 255;
-  }
-  return sum;
-}
 const tinted = (grid, at, curve) => softWeight(Math.min(1, 2 * read(grid, at)), 1, curve);
 /** A Cage of `record` with its form made, `run` on it: its mesh, the clay's places in the world, and its gradient. */
 async function withCage(record, run, pose = () => {}) {

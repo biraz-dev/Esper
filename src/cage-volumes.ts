@@ -185,10 +185,11 @@ export async function cageEdited(record: CageRecord, edit: Exclude<CageEdit, { k
   return edited;
 }
 /** The rails the loop through `edges` of `record` slides along, and the edges of that loop (cage-tools.ts, Slide):
- * asked of the cage helper once, as a slide begins. Refused as an edit is. */
-export async function cageSlide(record: CageRecord, edges: number[][]): Promise<CageSlide> {
+ * asked of the cage helper once, as a slide begins; with `twins` (Symmetry, every point's twin) its twin's too. Refused
+ * as an edit is. */
+export async function cageSlide(record: CageRecord, edges: number[][], twins?: number[]): Promise<CageSlide> {
   if (!maker?.edit) throw new Error('The Cage\'s tools are not here.');
-  const planned = await maker.edit(structuredClone(record) as unknown as CageModel, { kind: 'slide', edges });
+  const planned = await maker.edit(structuredClone(record) as unknown as CageModel, { kind: 'slide', edges, ...(twins ? { twins } : {}) });
   if (!('rails' in planned)) throw new Error('The Cage\'s tools gave no rails back.');
   return planned;
 }
