@@ -225,8 +225,10 @@ Stats → **To SDF display** says what is drawn and, where that is coarser than
 stored, why; Detail says so there too. `?near=4194304` in the
 address keeps those textures to 4 million texels, as they were (Extra fine then
 drawn from every second node), for comparing frames on a graphics card. Groups
-it cannot draw keep their meshes: more than 16
-shapes or 3 converted meshes, more deformers than above, or a shape under a
+it cannot draw keep their meshes: more than 48
+shapes or 8 converted meshes and Cages in one form (5 where a Field or a lattice
+bends any part of it; 16 and 3 on a card without the room), more deformers than
+above, or a shape under a
 radial array or Scatter, or with a path array (those copy the finished mesh,
 which the shader does not see). Mirrors it draws: a mirror keeps its local +X
 side and reflects it, as its mesh does, so the shader folds space onto that side

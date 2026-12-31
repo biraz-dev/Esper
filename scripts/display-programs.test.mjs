@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { asCompiled, displayKinds, programName, standInRenderer, standInTimer } from './display-sources.mjs';
+import { load } from './load-typescript.mjs';
 
 // Which of the display's programs are built when (src/sdf-raymarch.ts; the queue itself: program-queue.test.mjs). A
 // graphics driver takes a tenth of a second or more over each, and the screen stands still for as long. So:
@@ -12,7 +13,8 @@ import { asCompiled, displayKinds, programName, standInRenderer, standInTimer } 
 //
 // The stand-in renderer here says by `ready` which programs the driver is done with (all, unless a test says otherwise).
 const root = new URL('..', import.meta.url);
-const { THREE, raymarch, sdf, drawn, kinds } = await displayKinds(root), { PREVIEW_SHAPES } = raymarch;
+const { THREE, raymarch, sdf, drawn, converted, bending, kinds } = await displayKinds(root), { PREVIEW_SHAPES, PREVIEW_VOLUMES } = raymarch;
+const { ALL_LARGER } = await load('grid-slots');
 const ball = kinds['a ball'], bent = kinds['a ball bent by a lattice'];
 const row = count => drawn(Array.from({ length: count }, (_, i) => sdf(i % 2 ? 'sphere' : 'cube', { position: [i * .3, 0, 0] })), { roomy: true });
 // (The colour twice: three.js makes the one for the canvas another than the one for a render target.)
@@ -29,7 +31,7 @@ function display({ roomy = true, card = 'ANGLE (Qualcomm, Adreno (TM) X1-85, Ope
   // gone from its list is made anew.)
   const made = material => { if (programOf(material).listed && !renderer.info.programs.includes(programOf(material))) living.delete(material);
     const program = programOf(material); if (!program.listed) { program.listed = true; renderer.info.programs.push(program); } };
-  Object.assign(renderer, { ready: () => true, info: { programs: [] }, outputColorSpace: THREE.SRGBColorSpace, getRenderTarget: () => target, setRenderTarget: next => { target = next; },
+  Object.assign(renderer, { ready: () => true, info: { programs: [] }, outputColorSpace: THREE.SRGBColorSpace, readRenderTargetPixels() {}, getClearColor: color => color, getClearAlpha: () => 0, setClearColor() {}, clear() {}, getRenderTarget: () => target, setRenderTarget: next => { target = next; },
     compile({ material }) { compiles.push(programName(material)); compiled.push(material); made(material); }, properties: { get: material => ({ currentProgram: programOf(material) }) },
     render(mesh, camera) { if (!mesh.material) return; into.push([programName(mesh.material), target]); made(mesh.material); mesh.onBeforeRender(renderer, mesh, camera, mesh.geometry, mesh.material); mesh.onAfterRender(renderer, mesh, camera, mesh.geometry, mesh.material); } });
   renderer.capabilities.maxFragmentUniforms = roomy ? 1024 : 224;
@@ -54,6 +56,8 @@ function display({ roomy = true, card = 'ANGLE (Qualcomm, Adreno (TM) X1-85, Ope
       const drew = into.splice(from); assert.ok(drew.every(([, to]) => to === plain), 'each into the target that the page has set');
       return [...colours, ...drew.map(([name]) => name)];
     },
+    /** A click, and what is read of the surface beside the picture (Matrix): what they drew with. */
+    asked(groups) { show(...groups); const from = into.length; preview.pick(camera, 1, 1, 4, 4); target = plain; for (const pass of [1, 3]) preview.drawData(renderer, camera, pass); target = null; return into.splice(from).map(([name]) => name); },
     /** What has been handed to the driver since this was last asked, in order. */
     get built() { const all = compiles; compiles = []; return all; },
     get frames() { const all = frames; frames = 0; return all; } };
@@ -107,7 +111,7 @@ test('what a frame lacks is built before all else, and a frame asked for; each o
 });
 
 // (Wrong versions seen to fail here: the bent ones asked for by every page; asked for over an empty scene; the bend's own
-// solver left out, which the first pull then waits for.)
+// solver left out, which the first pull then waits for; the larger ones asked for by the number of shapes alone.)
 test('the programs for bent groups are built once a pull may come, and the larger ones once a group nears what the usual ones hold; neither before', () => {
   let bends = false;
   const s = display({ bends: () => bends });
@@ -126,6 +130,94 @@ test('the programs for bent groups are built once a pull may come, and the large
   many.show(row(PREVIEW_SHAPES - 4)); many.pass(); assert.deepEqual(large(many.built), as(PLAIN, 'large'));
   small.show(row(PREVIEW_SHAPES - 4)); small.pass(); assert.deepEqual(large(small.built), [], 'a card without the room has none');
   many.preview.dispose(); small.preview.dispose();
+  // Of converted meshes: with as many as the usual ones hold, for the one more that would ask for them. That one is then drawn at once.
+  const grids = display(), PICTURES = ['general large', 'general large DEPTH_PASS', 'general large SETUP_PASS', 'general large TRACE_PASS', 'general large SHADOW_PASS'];
+  grids.show(converted(PREVIEW_VOLUMES - 1)); grids.pass(); assert.deepEqual(large(grids.built), []);
+  grids.frame([converted(PREVIEW_VOLUMES)]); grids.pass(); assert.deepEqual(large(grids.built), as(PLAIN, 'large'));
+  for (const count of [PREVIEW_VOLUMES + 1, PREVIEW_VOLUMES + 2]) assert.deepEqual(grids.frame([converted(count)]), PICTURES, `${count}`);
+  assert.deepEqual(grids.built, [], 'nothing was built for them in their frames'); grids.pass(); assert.deepEqual(ofOwn(grids.built).slice(0, 2), ['own large', 'own large DEPTH_PASS']);
+  grids.preview.dispose();
+});
+
+// One form can come to hold every Cage and converted mesh of the scene from one frame to the next: two forms drawn into each
+// other, a ball set between them, a project opened, one of nine taken away. (Wrong versions seen to fail here: the larger ones
+// asked for by each form alone, as until the review of 31 December, so that a drag that joined two forms built them in its
+// frames; asked for by as many as the usual ones hold; not over a scene whose forms are not drawn yet; the bent ones left to
+// the pull; asked for on a card without the room.)
+test('the larger programs are built ahead once the scene holds more Cages and converted meshes than the usual ones can, in however many forms', () => {
+  let grids = PREVIEW_VOLUMES, bends = false;
+  const of = (more = {}) => display({ grids: () => grids, bends: () => bends, ...more }), large = names => names.filter(name => name.includes('large')).sort(), two = () => [converted(2), converted(2)];
+  const PICTURES = ['general large', 'general large DEPTH_PASS', 'general large SETUP_PASS', 'general large TRACE_PASS', 'general large SHADOW_PASS'];
+  const s = of(); s.frame(two()); s.pass(); assert.deepEqual(large(s.built), [], 'no more than the usual ones hold');
+  grids++; s.frame(two()); s.pass(); assert.deepEqual(large(s.built), as(PLAIN, 'large'));
+  assert.deepEqual(s.frame([converted(4)]), PICTURES, 'the two are one form'); assert.deepEqual(s.built, [], 'and nothing is built in its frame');
+  bends = true; s.frame(two()); s.pass(); const bent = s.built; assert.deepEqual(bent.slice(0, 3), ['general', 'general bent', 'general bent large'], 'what solves a bend, and what a pull\'s first frame draws with, before all the rest'); assert.deepEqual(large(bent).filter(name => name.includes('bent')), [...as(PLAIN, 'bent large'), 'general bent large SOFT_TINT'].sort(), 'for a pull that bends them all'); bends = false;
+  s.preview.dispose();
+  // None drawn yet: their textures are being made, or they are too many for one form.
+  const opened = of(); opened.show(); opened.pass(); assert.deepEqual(large(opened.built), as(PLAIN, 'large')); opened.preview.dispose();
+  const small = of({ roomy: false }); small.show(); small.pass(); small.frame(two()); small.pass(); assert.deepEqual(large(small.built), []); small.preview.dispose();
+  // Given up, whole or for its texture, a kind is built ahead no more. (Wrong version seen to fail here: asked for by the room alone.)
+  const { warn } = console; console.warn = () => {};
+  try {
+    const poor = of(); poor.renderer.links = material => programName(material) !== 'general large'; poor.show(); poor.pass(); assert.deepEqual(large(poor.built), ['general large']);
+    for (let frame = 0; frame < 2; frame++) { poor.show(); poor.pass(); poor.frame(two()); poor.pass(); } assert.deepEqual(large(poor.built), []); poor.preview.dispose();
+    const bare = of({ bends: () => true }); bare.preview.giveUpAtlas(); for (let frame = 0; frame < 2; frame++) { bare.show(); bare.pass(); bare.frame(two()); bare.pass(); } assert.deepEqual(large(bare.built), []); bare.preview.dispose();
+  } finally { console.warn = warn; }
+});
+
+// (Wrong versions seen to fail here: the fourth Cage drawn with programs that did not link, which costs the page its display
+// for the session (main.ts standDown); given up for a look's program alone, or for a form's own, or for one of the usual ones;
+// asked for again; the programs that bend through many Fields given up with them, which an ordinary form is drawn by; no frame asked for, so that a
+// form drawn by them stays as it is.)
+test('the larger programs are given up where one of them does not link, before anything is drawn with them; the usual ones go on', () => {
+  const said = [], warn = console.warn; console.warn = line => said.push(line.split('\n')[0]);
+  try {
+    for (const failing of ['general large', 'general large TRACE_PASS', 'general large PICK_PASS']) {
+      const s = display(), three = () => [converted(PREVIEW_VOLUMES)]; s.renderer.links = material => programName(material) !== failing;
+      s.frame(three()); assert.deepEqual([s.preview.larger, s.preview.roomy], [ALL_LARGER, true]); s.frames; s.pass();
+      assert.deepEqual([s.preview.larger, s.preview.roomy], [{ ...ALL_LARGER, unbent: false }, true], failing); s.built;
+      for (let frame = 0; frame < 3; frame++) { s.frame(three()); s.pass(); }
+      assert.deepEqual(s.built.filter(name => name.includes('large')), [], 'none of them is asked for again'); assert.deepEqual([s.frame(three())[0], s.preview.settled], ['own', true]);
+      s.preview.dispose();
+    }
+    assert.deepEqual(said, ['The display\'s general program did not link here.', 'The display\'s general program for its occlusion did not link here.', 'The display\'s general program for a pick did not link here.']);
+    // With such a form on show a frame is asked for, in which the page finds another way to draw it (here one more than where the
+    // program that no frame waits for links).
+    const frames = failing => { const s = display({ compiled: () => false }); s.renderer.links = material => programName(material) !== failing;
+      s.frame([converted(PREVIEW_VOLUMES + 1)]); s.frames; s.pass(); assert.equal(s.preview.larger.unbent, failing === 'none'); const { frames } = s; s.preview.dispose(); return frames; };
+    assert.equal(frames('general large PICK_PASS'), frames('none') + 1);
+    // A look that does not link is left out, and a form's own is stood in for: the others draw.
+    for (const failing of ['general large SOFT_TINT', 'own large', 'general DEPTH_PASS']) {
+      const other = display({ bends: () => true }); other.renderer.links = material => programName(material) !== failing;
+      other.show(); other.pass(); for (let frame = 0; frame < 3; frame++) { other.frame([converted(PREVIEW_VOLUMES + 1)]); other.pass(); }
+      assert.ok(other.compiled.some(material => programName(material) === failing), `${failing} was built`); assert.deepEqual(other.preview.larger, ALL_LARGER, failing); other.preview.dispose();
+    }
+  } finally { console.warn = warn; }
+});
+
+// One can be needed before it was built ahead: a pull at the first moment, a click, a render, and every picture where frames
+// build what they draw with. So it is asked in the frame that first draws with it. (Wrong versions seen to fail here: drawn
+// with unasked, for the colour, for another picture, for a click or for a render's data; the box it was to fill left on show
+// with what it drew before, or a form after it left out with it; said to be drawn; the other kind given up too.)
+test('a larger program that a frame needs before it was built ahead is asked whether it links: what it was to draw is left out, and all the rest is drawn', () => {
+  const { warn } = console, bentMany = () => { const [group, lattice] = bending(); return converted(PREVIEW_VOLUMES + 1, [group, lattice], group); }; let said = []; console.warn = line => said.push(line);
+  const PICTURES = ['', ' DEPTH_PASS', ' SETUP_PASS', ' TRACE_PASS', ' SHADOW_PASS'], ASKED = [' PICK_PASS', ' PICK_PASS', ' PICK_PASS', ' DATA_PASS'];
+  try {
+    for (const [many, kind, part] of [[() => converted(PREVIEW_VOLUMES + 1), 'general large', 'unbent'], [bentMany, 'general bent large', 'bent']]) for (const between of [true, false]) {
+      // (With the queue a frame draws none of the other pictures before their programs are built, a larger one's or another's.)
+      for (const fails of ['none', '', ' PICK_PASS', ' DATA_PASS', ...between ? [] : PICTURES.slice(1)]) {
+        const s = display({ between, compiled: () => false }), scene = [ball(), many(), ball()], of = pictures => pictures.flatMap(picture => ['general', kind, 'general'].filter(name => !(name === kind && (picture === fails || gone))).map(name => `${name}${picture}`)); let gone = false;
+        s.renderer.links = material => programName(material) !== `${kind}${fails}`; said = []; s.frame(scene.slice(0, 1)); s.built; s.frames;
+        // (A box that drew a form in the frame before stands where the failing one comes.)
+        if (fails === '') s.frame([ball(), ball(), ball()]);
+        const shown = s.preview.show(scene, 1e-3); gone = fails === '';
+        assert.deepEqual(shown.map(group => scene.indexOf(group)), gone ? [0, 2] : [0, 1, 2], `${kind}${fails}`); assert.equal(s.preview.boxes.length, shown.length);
+        assert.deepEqual(s.frame(scene), of(between ? [''] : PICTURES), `${kind}${fails}`); assert.deepEqual(s.asked(scene), of(ASKED), `${kind}${fails}, asked`);
+        assert.deepEqual(s.preview.larger, fails === 'none' ? ALL_LARGER : { ...ALL_LARGER, [part]: false }); assert.equal(said.length, fails === 'none' ? 0 : 1, said.join()); assert.ok(fails === 'none' || s.frames > 0, 'a frame is asked for, in which it is a mesh');
+        assert.ok(!s.into.some(([name]) => name === `${kind}${fails}`), 'nothing is drawn with it, seen or unseen'); s.preview.dispose();
+      }
+    }
+  } finally { console.warn = warn; }
 });
 
 // What a frame goes without, and a group's own colour, are built after two seconds of a movement all the same; and then an

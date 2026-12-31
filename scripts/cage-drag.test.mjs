@@ -165,17 +165,20 @@ test('a Cage changed again before its new grid has come asks for its newest reco
 // and kept by nobody, whether found ready or made now. Seen failing on volumeFor with either of its two
 // `!isCagePreviewKey(...)` made `true` (a reviewer's mutants: the previews' textures then kept), and on one that
 // keeps no Cage's textures at all.
-test('the display keeps a Cage\'s settled textures in the browser and never a drag preview\'s', () => {
-  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-  const from = main.indexOf('  const volumeFor = (mesh: THREE.Mesh'), to = main.indexOf('  // Whether the GPU did not take `textures`', from);
+const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+function volumeForText() {
+  const from = main.indexOf('  const volumeFor = (mesh: THREE.Mesh'), to = main.indexOf('  // Which of `textures`, sent in the frame just drawn', from);
   assert.ok(from >= 0 && to > from, 'main.ts still has volumeFor where it was');
-  const body = `${ts.transpileModule(main.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}\nreturn volumeFor;`;
+  return `${ts.transpileModule(main.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}\nreturn volumeFor;`;
+}
+test('the display keeps a Cage\'s settled textures in the browser and never a drag preview\'s', () => {
+  const body = volumeForText();
   /** Whether the browser is to keep the textures volumeFor asks for, for a Cage whose grid is under `key`. */
   const kept = (key, state) => {
     const asked = [];
     const reaches = {
       volumeDescriptor: () => ({ settings: { voxelSize: 0.5, bandVoxels: 13 }, source: { key, grid: new Uint8Array(4), positions: new Float32Array(9) } }),
-      objects: [], volumeCrisp: () => false, crispKey: shown => shown, sourceGeometry: () => ({ uuid: 'its geometry' }), displayConversions: new Map(),
+      objects: [], volumeCrisp: () => false, crispKey: shown => shown, gridsAsked: new Set(), sourceGeometry: () => ({ uuid: 'its geometry' }), displayConversions: new Map(),
       // (get's last argument: whether the browser keeps them, volume-textures.ts.)
       volumeTextures: { state: () => state, building: () => false, get: (...given) => { asked.push(given.at(-1)); return {}; } },
       volumesHeld: new Set(), heldVolumeGrid: () => undefined, isCagePreviewKey, sdf: { drawn: new Set() }, convertForDisplay() {},
@@ -187,4 +190,18 @@ test('the display keeps a Cage\'s settled textures in the browser and never a dr
     assert.deepEqual(kept('cage:0123456789abcdef:420', state), [true], `its settled grid's, ${state}`);
     assert.deepEqual(kept('cage-preview:cage:0123456789abcdef:420:0.01', state), [false], `a drag preview's, ${state}`);
   }
+});
+
+// What the display builds its larger programs by, ahead of the form that needs them (sdf-raymarch.ts `grids`): how many
+// different textures the frame has asked for. (Wrong versions seen to fail here: every copy counted; those still being made
+// left out, as in a project just opened, whose first frame then built those programs; one that no program could draw counted.)
+test('the page counts the Cages and converted meshes that a frame asks for, copies once, and those still being made too', () => {
+  const body = volumeForText(), gridsAsked = new Set();
+  const reaches = { volumeDescriptor: ({ key, unsupported }) => ({ settings: { voxelSize: .5, bandVoxels: 13 }, source: { key, positions: new Float32Array(9) }, unsupported }), objects: [], volumeCrisp: mesh => !!mesh.crisp, crispKey: (key, crisp) => crisp ? `${key} crisp` : key,
+    sourceGeometry: () => ({ uuid: 'its geometry' }), displayConversions: new Map(), volumeTextures: { state: () => 'none', building: () => false, get: () => undefined }, volumesHeld: new Set(), heldVolumeGrid: () => undefined, isCagePreviewKey, sdf: { drawn: new Set() }, convertForDisplay() {}, gridsAsked };
+  const ask = new Function(...Object.keys(reaches), body)(...Object.values(reaches));
+  for (const [i, mesh] of [{ key: 'a' }, { key: 'a' }, { key: 'b' }, { key: 'b', crisp: true }, { key: 'c', unsupported: ['a Radial'] }].entries()) assert.ok(!ask({ uuid: `shape ${i}`, ...mesh }, 1), 'none is there yet');
+  assert.deepEqual([...gridsAsked], ['a', 'b', 'b crisp']);
+  // Anew with every frame, and told to the display.
+  assert.match(main, /volumesShown\.clear\(\); gridsAsked\.clear\(\);/); assert.match(main, /createRaymarchPreview\(scene, renderer, \{[^\n]* grids: \(\) => gridsAsked\.size,/);
 });

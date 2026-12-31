@@ -70,7 +70,7 @@ function page() {
       make(owner, made, only) { const field = new THREE.Mesh(); field.name = `${SOFT_FIELD_NAMES[made.kind]} ${list.length + 1}`; field.userData = { kind: 'field', parentId: owner.uuid, field: made.data, fieldTargets: only?.map(each => each.uuid) ?? null }; put(field, made.matrix); list.push(field); return field; },
       set(field, data, matrix) { field.userData.field = data; put(field, matrix); },
       drop(field) { list.splice(list.indexOf(field), 1); },
-      kept: () => log.kept++, tooMany: () => !!log.many || list.length > 3, last: field => log.last && list.at(-1) === field,
+      kept: () => log.kept++, tooMany: () => log.many || list.length > 3 ? log.why ?? 'This form is bent in more ways than the graphics card draws' : null, last: field => log.last && list.at(-1) === field,
     } });
   const button = viewport.children.at(-1).children.find(child => child.tagName === 'BUTTON'), [, disc, ring] = viewport.children.at(-1).children[0].children;
   const press = (at = [29, 0, 0], object = shape, way = new THREE.Quaternion()) => spot.pick(() => ({ object, point: new THREE.Vector3(...at), way }));
@@ -209,6 +209,22 @@ test('a press on the clay dragged on pulls it in one go; a click still only choo
 test('the fourth Field, past what the display draws bent, is told of with the way on; the third is not', () => {
   const { spot, press, nudge, log, list } = page(); spot.set({ on: true });
   for (const n of [1, 2, 3, 4]) { press([n, 0, 0]); nudge(by(0, 1, 0)); assert.equal(list.length, n); assert.equal(/shows as a mesh.*Bake SDF/.test(log.said.at(-1)), n === 4, `${n}`); }
+});
+
+// The form then stands as it was, under the hand, until its mesh has come (held-groups.ts), so the reason is said as the pull
+// begins, and taken back where nothing is left of the pull. (Wrong versions seen to fail here: said only as the hand lets go, as
+// until 31 December; said again with each pose; left standing after Escape, or after the hand came back; said for a pull whose
+// Field the display draws; for one that joins a Field that is there, whose form is a mesh already.)
+test('a pull that takes the form off the display says so at its first move, once; one that comes to nothing takes it back', () => {
+  const { spot, press, nudge, log, list } = page(), WHY = 'A bent form is drawn live with up to 5 Cages or converted meshes', at = 'Soft move 1 · ' + WHY + ': it goes on as a mesh, coarser and without the gradient', none = 'Soft selection · Nothing pulled · Ball is as it was';
+  /** What is said from here on, with each step of a gesture. */
+  const said = step => { const from = log.said.length; step(); return log.said.slice(from); }, begin = () => { spot.beginTransform(); by(5, 0, 0)(spot.targets[0]); spot.applyTransforms(); }, on = x => { by(x, 0, 0)(spot.targets[0]); spot.applyTransforms(); };
+  spot.set({ on: true }); press(); assert.deepEqual(said(begin), [], 'the display draws it'); assert.deepEqual(said(() => on(1)), []); spot.cancelTransform(); assert.deepEqual(said(() => spot.endTransform()), [], 'and there is nothing to take back');
+  log.many = true; log.why = WHY; press();
+  assert.deepEqual(said(begin), [at]); assert.deepEqual(said(() => { on(1); on(1); }), [], 'once'); assert.deepEqual(said(() => on(-7)), [], 'the hand back where it began'); assert.equal(list.length, 0); assert.deepEqual(said(() => spot.endTransform()), [none]);
+  assert.deepEqual(said(begin), [at]); spot.cancelTransform(); assert.deepEqual(said(() => spot.endTransform()), [none], 'Escape'); assert.equal(list.length, 0);
+  assert.deepEqual(said(begin), [at]); const [last, ...more] = said(() => spot.endTransform()); assert.match(last, /^Soft move 1 · A bent form is drawn live .*: it shows as a mesh.*Bake SDF/); assert.deepEqual([more, list.length], [[], 1]);
+  assert.deepEqual(said(() => nudge(by(1, 0, 0))).length, 1, 'the next joins it, and only its end is told of'); assert.match(log.said.at(-1), /This nudge joined it/); assert.equal(list.length, 1);
 });
 
 test('Straight out: the clay goes along its normal only, by the hand along it; seen end on, by the hand up the screen; under a mirror, as shown', () => {

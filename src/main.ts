@@ -74,8 +74,9 @@ import { gridGeometry } from './grid';
 import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfDisplayBends, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, type SDFShape, type SDFWasm } from './sdf';
 import { createPointerHeld } from './pointer-held';
 import { QUIET_MS } from './program-queue';
-import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
+import { createRaymarchPreview, matrixLook, matrixRayWhole, mostGrids, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
+import { createHeldGroups } from './held-groups';
 import { packDeformers, SDF_DISPLAY_SHADER } from './sdf-warp';
 import { watchShaderErrors } from './shader-errors';
 import { createGPUTimer } from './gpu-timer';
@@ -427,6 +428,10 @@ async function main() {
   // showed it); and which were drawn coarser than they are stored.
   const volumesShown = new Map<string, { volume: PreviewVolume; own: boolean; mesh: THREE.Mesh }>();
   let volumesWaiting = false, volumesCoarse = '';
+  // The textures a converted mesh or a Cage is drawn from once they are made: copies of one share them. (With Crisp edges
+  // they are others of the same grid, under a key of their own, the grid's key marked: those without stand in while they
+  // are built, and come back at once when the tick is taken off.) And how many the frame has asked for, no two alike.
+  const gridShown = (mesh: THREE.Mesh) => crispKey(volumeDescriptor(mesh, objects).source.key, volumeCrisp(mesh)), gridsAsked = new Set<string>();
   // (`near`: how far outside and inside its surface its near texture must hold exact distances, sdf.ts volumeReach.)
   const volumeFor = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {
     const descriptor = volumeDescriptor(mesh, objects);
@@ -434,9 +439,8 @@ async function main() {
     // cannot apply to it keeps its mesh.
     if (descriptor.unsupported?.length) return null;
     const { voxelSize } = descriptor.settings, own = descriptor.source.key, band = descriptor.settings.bandVoxels * voxelSize;
-    // With Crisp edges its textures are others of the same grid, under a key of their own (the grid's key, marked):
-    // those without stand in while they are built, and come back at once when the tick is taken off.
     const crisp = volumeCrisp(mesh), shown = crispKey(own, crisp);
+    gridsAsked.add(shown);
     // (The textures it was last drawn with stand in for the same source
     // only: an object of its id in another project, or one converted again
     // from an edited mesh, is another shape.)
@@ -480,24 +484,42 @@ async function main() {
     // (Meshed, the mesher makes its grid.)
     return standIn;
   };
-  // Whether the GPU did not take `textures`, sent in the frame just drawn
-  // (volume-textures.ts `drawn`: asked after such a frame only, as reading
-  // an error waits for the GPU). One with no memory for a texture says so in
-  // an error, which may come with others the calls after it raised: each is
-  // read, a few at most. Another may leave the texture without storage and
-  // say something else (seen in software WebGL), so after any error the
-  // textures themselves are asked. Untried on a GPU that really ran out.
-  const volumeRefused = (textures: THREE.Texture[]) => {
-    if (gl.isContextLost()) return false;
+  // Which of `textures`, sent in the frame just drawn, the GPU may not have
+  // taken (volume-textures.ts `drawn`: asked after such a frame only, as
+  // reading an error waits for the GPU). One with no memory for a texture says
+  // so in an error, but not for which: any of them, then. It may come with
+  // others the calls after it raised: each is read, a few at most. Another
+  // may leave the texture without storage and say something else (seen in
+  // software WebGL), so after any error the textures themselves are asked.
+  // Untried on a GPU that really ran out.
+  const volumesRefused = (textures: THREE.Texture[]) => {
+    if (gl.isContextLost()) return [];
     const errors = new Set<number>();
     for (let reads = 0, error; reads < 8 && (error = gl.getError()) !== gl.NO_ERROR; reads++) errors.add(error);
-    if (errors.has(gl.OUT_OF_MEMORY)) return true;
-    return errors.size > 0 && textures.some(texture => {
+    if (errors.has(gl.OUT_OF_MEMORY)) return textures;
+    return !errors.size ? [] : textures.filter(texture => {
       const handle = (renderer.properties.get(texture) as { __webglTexture?: WebGLTexture }).__webglTexture;
       if (!handle) return false;
       renderer.state.bindTexture(gl.TEXTURE_3D, handle);
       return gl.getTexParameter(gl.TEXTURE_3D, gl.TEXTURE_IMMUTABLE_FORMAT) === false;
     });
+  };
+  // After a frame: whether the card took the textures it was sent, a larger form's far ones together in one among them. Where
+  // it may have had no memory for that one, such forms are drawn from their meshes from then on; and what was sent beside it,
+  // which the error may have meant as well, is sent again and asked about by itself.
+  const askTextures = () => {
+    const packed = raymarch.takeAtlases(), atlasRefused = (refused: THREE.Texture[]) => {
+      const its = packed.some(atlas => refused.includes(atlas));
+      if (its) raymarch.giveUpAtlas();
+      return its;
+    };
+    let asked = false;
+    volumeTextures.drawn(textures => {
+      asked = true;
+      const refused = volumesRefused([...textures, ...packed]), its = atlasRefused(refused);
+      return textures.some(texture => refused.includes(texture)) && (its ? 'again' : true);
+    });
+    if (packed.length && !asked) atlasRefused(volumesRefused(packed));
   };
   const previewVolume = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {
     const found = volumeFor(mesh, reach, near);
@@ -537,7 +559,7 @@ async function main() {
   // Edges drawn over the surfaces whose wireframe display asks for them.
   const wireOverlay = createWireOverlay(letGo);
   // A shape drawn without a mesh frames by its own extent (worldBounds).
-  const frameDisplayed = (meshes: THREE.Mesh[]) => view.frameObjects(meshes.map(mesh => !sdf.drawn.has(mesh) ? display.surface(mesh)
+  const frameDisplayed = (meshes: THREE.Mesh[]) => view.frameObjects(meshes.map(mesh => !shownBare(mesh) ? display.surface(mesh)
     : isObjectVisible(mesh, objects) && normalizeSDF(mesh.userData.sdf).operation === 'union' ? worldBounds(mesh) : new THREE.Box3()));
   // What framing all frames: not the mood board behind the scene (framed when selected).
   const framedAll = () => objects.filter(mesh => !boards?.isBoard(mesh));
@@ -552,7 +574,12 @@ async function main() {
   // without a mesh (see `meshlessModels` below), and those the GPU could not
   // draw in the last frame.
   let undrawn = new Set<THREE.Mesh>();
-  let meshlessModels = (): ReadonlySet<THREE.Mesh> => new Set(), hudShown = () => false;
+  // The forms drawn as they were last, until the meshes they go over to have come.
+  const heldGroups = createHeldGroups();
+  // Whether a model shows with no surface of its own: the card draws it, as it is now or, held, as it was last. (One that is
+  // meshed besides, for a linked copy, say, or while Stats is open, has none until its first mesh has come.)
+  const shownBare = (mesh: THREE.Mesh) => sdf.drawn.has(mesh) || heldGroups.has(mesh) || cardDraws(mesh) && !display.made(mesh);
+  let meshlessModels = (): ReadonlySet<THREE.Mesh> => new Set(), cardDraws = (_mesh: THREE.Mesh) => false, hudShown = () => false;
   sdf.setDrawn(() => meshlessModels());
   // Panels due a sync in the next frame (see syncPaletteSoon), and whether
   // the full panel sync is running (it syncs Options and the Inspector itself).
@@ -560,11 +587,12 @@ async function main() {
   const modifiers = { update() {
     const visibilityChanged = applyObjectVisibility(objects);
     const changed = sdf.update(meshingBusy(), previewHolds && meshingBusy()); meshModifiers.update();
-    display.update(sdf.displayGroups);
+    display.update(sdf.displayGroups, sdf.begun);
     // An assembly's shapes only cut: their guides show it (sdf-scope.ts).
     const held = sdfAssemblies(objects.filter(isSDF), objects);
-    // One drawn without a mesh shows on the GPU: no cage for a buried one.
-    for (const mesh of objects) if (isSDF(mesh)) updateSDFGuide(mesh, held.get(mesh)?.[0]?.operation ?? null, sdf.drawn.has(mesh));
+    // One drawn without a mesh shows on the GPU: no cage for a buried one. (Nor for one whose mesh is on show: after an
+    // Undo that is the one from before it, and the new object has none yet.)
+    for (const mesh of objects) if (isSDF(mesh)) updateSDFGuide(mesh, held.get(mesh)?.[0]?.operation ?? null, shownBare(mesh) || !!display.surface(mesh).geometry.getAttribute('position')?.count);
     viewport.dataset.sdfBusy = String(sceneBusy || sdf.busy); viewport.setAttribute('aria-busy', String(sceneBusy || sdf.busy));
     // A new mesh shows in Options and the Inspector as the busy flag clears,
     // once: a full panel sync does both just after this.
@@ -1130,9 +1158,11 @@ async function main() {
   function sceneDefaults(): SceneDefaults {
     return { activeShading, activeCeramic: { ...activeCeramic }, defaultWireframe: false, spawnScale };
   }
-  function restoreScene(state: SceneState) {
+  // (`another`: the scene of another project, opened, or come back to by an Undo. In the same one the objects are made anew
+  // under the ids they had, and what is seen of them stays until they are drawn or meshed again.)
+  function restoreScene(state: SceneState, another = false) {
     selection.select(null);
-    sdf.invalidate(); display.dispose();
+    sdf.invalidate(); if (another) { display.dispose(); heldGroups.clear(); }
     for (const mesh of objects) { selection.release(mesh); disposeModifierDisplay(mesh); disposeSDFGuide(mesh); mesh.removeFromParent(); letGo(mesh.material); }
     objects.length = 0;
     ({ activeShading, spawnScale } = state.defaults);
@@ -1150,6 +1180,7 @@ async function main() {
       objects.push(mesh);
       scene.add(mesh);
     }
+    if (!another) { meshModifiers.renew(); display.renew(); }
     wholeFields.adopt();
     selection.select(state.selected.map(id => objects.find(mesh => mesh.uuid === id)!).filter(Boolean));
     if (state.points && selected.length === 1 && selected[0].uuid === state.points.id) latticeHandles?.selectPoints(state.points.indices, state.points.weights);
@@ -1230,8 +1261,9 @@ async function main() {
   function newCage(form: CageFormName) {
     return newCageMesh(cageForm(form), modelMaterial(false), activeShading) as ModelMesh;
   }
-  // A shape's world box for a new shell's wall (defaultShellWall): a shape drawn without a mesh by its own extent.
-  function shellShapeBounds(mesh: THREE.Mesh) { return sdf.drawn.has(mesh) ? worldBounds(mesh) : new THREE.Box3().setFromObject(mesh); }
+  // A shape's world box for a new shell's wall (defaultShellWall): by its own extent, but where it is a mesh, and that of
+  // the shape as it is now. (While that is on its way there is none, or the one from before an Undo.)
+  function shellShapeBounds(mesh: THREE.Mesh) { return sdf.drawn.has(mesh) || !sdf.meshedSince(mesh, sdf.askedRevision) ? worldBounds(mesh) : new THREE.Box3().setFromObject(mesh); }
   // SDFs that only cut: cutters, and the shapes inside a null set to
   // Subtract or Intersect (an assembly, see sdf-scope.ts); not the hidden
   // ones, which take no part.
@@ -1376,8 +1408,8 @@ async function main() {
   history = createHistory<HistoryState>(() => (wholeFields.keep(), { ...captureScene(), cagePoints: cageHandles?.selection ?? null, softSpot: softSpot?.selection ?? null, board: boards?.historyState() ?? null,
     references: boards?.references ?? null, matrix: matrixPins, project }),
     state => {
-      if (state.project !== project) enterProject(state.project);
-      restoreScene(state); boards?.restoreHistory(state.board, state.references); matrixPins = state.matrix ?? NO_PINS; matrixPinsChanged();
+      const another = state.project !== project; if (another) enterProject(state.project);
+      restoreScene(state, another); boards?.restoreHistory(state.board, state.references); matrixPins = state.matrix ?? NO_PINS; matrixPinsChanged();
       const cagePoints = state.cagePoints;
       if (cagePoints && selected.length === 1 && selected[0].uuid === cagePoints.id) cageHandles?.restore(cagePoints);
       if (state.softSpot && selected.length === 1) softSpot?.restore(state.softSpot);
@@ -1463,10 +1495,14 @@ async function main() {
     tools.sync();
     if (!sliding) { cageHandles?.endTransform(); softSpot?.endTransform(); commitEdit(); }
   };
-  // Whether the display cannot bend a form that holds any of `owner`, and so shows it as a mesh: as the scene is now, and
-  // not as the last frame had it, which a number just typed is not yet in.
-  const bendsRefused = (owner: THREE.Mesh) => sdfDisplayOn() && raymarch.warps && sdfDisplayBends(objects, new Set(withDescendants([owner], objects).filter(isSDF)))
-    .some(stacks => stacks.length > 0 && !packDeformers(stacks, raymarch.roomy));
+  // Why the display cannot bend a form that holds any of `owner`, and so shows it as a mesh (null where it can): as the
+  // scene is now, and not as the last frame had it, which a number just typed is not yet in.
+  const bendsRefused = (owner: THREE.Mesh): string | null => {
+    if (!sdfDisplayOn() || !raymarch.warps) return null;
+    const bent = sdfDisplayBends(objects, new Set(withDescendants([owner], objects).filter(isSDF))).filter(({ warps }) => warps.length > 0), most = mostGrids(true, raymarch.larger);
+    return bent.some(({ warps }) => !packDeformers(warps, raymarch.roomy)) ? 'This form is bent in more ways than the graphics card draws'
+      : bent.some(({ shapes }) => new Set(shapes.filter(isGridShape).map(gridShown)).size > most) ? `A bent form is drawn live with up to ${most} Cages or converted meshes` : null;
+  };
   // The modelling tools, from the cylinder handles to snapping (main-tools.ts).
   const { chooseDrawShape } = createMainTools({
     wasm, geometries, syncPalette, getCylinderControls: () => cylinderControls, setCylinderControls: value => { cylinderControls = value; },
@@ -1483,7 +1519,7 @@ async function main() {
     getSurfaceDraw: () => surfaceDraw, setSurfaceDraw: value => { surfaceDraw = value; }, hasActiveGesture, groupUnder, shadingMaterial,
     getActiveShading: () => activeShading, registerObject, objectNumbers, clipboardEntries, placeCopies, updateObjectCount, display, newSDF, newCage,
     getSpawnScale: () => spawnScale, getAlignmentControls: () => alignmentControls, setAlignmentControls: value => { alignmentControls = value; },
-    withCurrentGeometry, addPanelCut, getMatrixPreview: () => matrixPreview, makeBlocks, sdf, worldBounds, getChannels: () => channels,
+    withCurrentGeometry, addPanelCut, getMatrixPreview: () => matrixPreview, makeBlocks, sdf, shownBare, worldBounds, getChannels: () => channels,
     setChannels: value => { channels = value; }, applyComponents, duplicateForDrag, abandonDuplicate, getObjectOptions: () => objectOptions,
     setObjectOptions: value => { objectOptions = value; }, meshModifiers, volumesShown, shellShapeBounds, cutSDF, makePanels, makePanelsReady,
     getPickingInstance: () => pickingInstance, setPickingInstance: value => { pickingInstance = value; }, setScatterTarget, setInstanceSource,
@@ -1557,7 +1593,7 @@ async function main() {
       ...(hasPins(matrixPins) ? { matrix: normalizePins(matrixPins) } : {}) } }),
     restore: async document => {
       // (A project of its own: an undo across this opening brings back the settings of the one it replaces.)
-      history?.begin(); leaveProject(); project = ++projects; restoreScene(document.scene);
+      history?.begin(); leaveProject(); project = ++projects; restoreScene(document.scene, true);
       if (document.extras.workplane) workplane.restore(document.extras.workplane.position, document.extras.workplane.orientation);
       if (document.extras.meshing) sdf.setMeshing(document.extras.meshing);
       boards?.restore(document.extras.images);
@@ -1601,7 +1637,7 @@ async function main() {
   // ones ahead, once a soft pull may leave the first Field.)
   let lastMoved = -Infinity;
   const pointerHeld = createPointerHeld(window);
-  const raymarch = createRaymarchPreview(scene, renderer, { compiled: () => compiledAllowed && compiledSDF, onCompiled: invalidate, bends: () => !!softSpot?.bends,
+  const raymarch = createRaymarchPreview(scene, renderer, { compiled: () => compiledAllowed && compiledSDF, onCompiled: invalidate, bends: () => !!softSpot?.bends, grids: () => gridsAsked.size,
     // (?sdf-build=between: as with a graphics card, where the browser has none. For tests.)
     between: new URLSearchParams(location.search).get('sdf-build') === 'between' || undefined,
     quiet: () => !pointerHeld() && performance.now() - lastMoved > QUIET_MS && !hasActiveGesture() && !sliderDragging() && !placementActive(),
@@ -1748,6 +1784,7 @@ async function main() {
   // unless an instance copies them or a Scatter covers them, snapping or the
   // Stats panel reads their surfaces, or a command needs them (progressive-
   // sdf.ts withCurrent). Without GPU picks, selecting needs their meshes.
+  cardDraws = mesh => sdfDisplayOn() && isSDF(mesh) && !undrawn.has(mesh);
   meshlessModels = () => {
     if (!sdfDisplayOn() || !raymarch.picks || hudShown() || snapping?.point || snapping?.surface) return new Set();
     const needed = copiedModels(objects);
@@ -1896,7 +1933,7 @@ async function main() {
   const frameTimes: { interval: number; script: number }[] = [];
   // The view's resize and the Stats panel (main-stats.ts).
   const { hud } = createStats({
-    viewport, renderer, ambientOcclusion, view, invalidate, sharper, getFlatShown: () => flatShown, volumesShown, volumeTextures, nearTexels, gpuAxis,
+    viewport, renderer, ambientOcclusion, view, invalidate, sharper, getFlatShown: () => flatShown, volumesShown, volumeTextures, getAtlasBytes: () => raymarch.atlasBytes, nearTexels, gpuAxis,
     getMotionMode: () => motionMode, sharperActive, motion, gpuTimer, getSharperMoving: () => sharperMoving, matrixPreview, objects,
     getFrameTimes: () => frameTimes, sdf, sdfDisplayOn, aoButton, getHelperChoice: () => helperChoice, cores, compiledAllowed,
     getCompiledSDF: () => compiledSDF, meshedLine, surfaceAnalysis, getPureSDF: () => pureSDF, getSdfDisplayProblem: () => sdfDisplayProblem,
@@ -1983,6 +2020,7 @@ async function main() {
     if (viewport.dataset.hollower !== hollowed) viewport.dataset.hollower = hollowed;
     if (meshMaster.showing || hollower.showing) {
       if (raymarch.shown) raymarch.hide();
+      heldGroups.clear();
       renderer.setRenderTarget(null);
       if (meshMaster.showing) renderer.render(meshMaster.scene, view.camera);
       else { hollower.frame(view.camera); renderer.render(hollower.scene, view.camera); }
@@ -1997,11 +2035,12 @@ async function main() {
     // follow triangles.)
     let previewed: PreviewGroup[] = [], refining = false, rayRows = '';
     const pure = sdfDisplayOn();
+    if (!pure) heldGroups.clear();
     // (Matrix colours only the GPU display; it checks edits while that draws.)
     // (Off for the session where it stood down: Draw meshes is no cure then, a reload is. With Draw meshes on as
     // well, turning it off comes first, as Stats → Display says.)
     matrixPreview.setAvailable(pure, pureSDF && sdfDisplayProblem ? sdfDisplayProblem : undefined); matrixPreview.observe();
-    volumesShown.clear(); volumesWaiting = false;
+    volumesShown.clear(); gridsAsked.clear(); volumesWaiting = false;
     if (pure || gpuPreview.checked && !sdfDisplayProblem && !surfaceAnalysis.enabled && (meshingBusy() || previewing && sdf.busy)) {
       const moving = new Set<THREE.Mesh>(withDescendants(selected, objects).filter(isSDF)), drawn = pure ? new Set<THREE.Mesh>(objects.filter(isSDF)) : moving;
       // A lattice or Field being changed changes the shapes it bends.
@@ -2020,9 +2059,9 @@ async function main() {
         const sources = drawn.size ? sdfPreviewShapes(objects, drawn, undrawable, previewVolume, pure ? new Set() : undefined, why) : [];
         const groups = sources.map(source => {
           if (!source) return null;
-          const program = previewProgram(wasm, source), group = previewGroup(source, program, selection, raymarch.warps, raymarch.roomy, tightVolumes);
+          const program = previewProgram(wasm, source), group = previewGroup(source, program, selection, raymarch.warps, raymarch.roomy, tightVolumes, raymarch.larger);
           // (A group of cutters alone has nothing to draw, and nothing to say.)
-          if (!group && source.shapes.some(shape => shape.solid)) why.push(previewRefusal(source, program, raymarch.warps, raymarch.roomy) ?? 'the graphics card cannot draw it');
+          if (!group && source.shapes.some(shape => shape.solid)) why.push(previewRefusal(source, program, raymarch.warps, raymarch.roomy, raymarch.larger) ?? 'the graphics card cannot draw it');
           return group;
         });
         return { undrawable, sources, groups, shortcuts: groups.map(group => group && group.shortcuts.slice()), why };
@@ -2035,7 +2074,7 @@ async function main() {
       // preview's groups (what moves).
       let regrouped = false;
       const keeps = pure && !objects.some(isGridShape);
-      let kept = keeps ? previewGroups.get(objects, [renderMode.active, raymarch.warps, ...selected], () => { regrouped = true; return regroup(); }) : regroup();
+      let kept = keeps ? previewGroups.get(objects, [renderMode.active, raymarch.warps, raymarch.larger, ...selected], () => { regrouped = true; return regroup(); }) : regroup();
       // (Asked to check: groups kept from an earlier frame are compared with ones made now; any difference is
       // said, and the fresh ones drawn.)
       if (checkGroups && keeps) viewport.dataset.groupsFrames = String(Number(viewport.dataset.groupsFrames ?? 0) + 1);
@@ -2085,16 +2124,24 @@ async function main() {
       // (Where this frame goes, for which its programs are chosen: a render at rest, into targets of its own.)
       const flat = !renderMode.active && (surfaceAnalysis.enabled || !!matrixPreview.shading());
       const straight = !(renderMode.active && still) && ambientOcclusion.straight(motionFrame.scale, flat, () => !!light?.shadow(view.camera));
+      // (A form that goes over to its mesh is drawn as it was last until that mesh has come: held-groups.ts. It counts in
+      // what goes by what is seen, below, and in nothing told above, which goes by the scene as it is.)
+      const holding = heldGroups.count;
+      if (pure) previewed = heldGroups.frame(kept, { objects, cannot: undrawn, selection, larger: raymarch.larger, asked: sdf.askedRevision, meshed: sdf.meshedSince });
       // The outline is about 1.5 CSS pixels wide, as selection.ts draws it.
-      raymarch.show(previewed, pixel, renderMode.active ? 0 : 1.5 * rows / Math.max(1, renderer.domElement.clientHeight),
+      previewed = raymarch.show(previewed, pixel, renderMode.active ? 0 : 1.5 * rows / Math.max(1, renderer.domElement.clientHeight),
         camera instanceof THREE.PerspectiveCamera ? camera.getWorldPosition(new THREE.Vector3()) : undefined,
         renderMode.active ? null : matrixPreview.shading() ?? (surfaceAnalysis.enabled ? surfaceAnalysis.shading : null), straight);
+      if (pure) heldGroups.drew(kept, previewed);
+      // (The blue boxes of buried shapes were set before the groups were made: a frame more as a form is held no longer.)
+      if (heldGroups.count < holding) invalidate();
       // (What each Cage drawn was drawn from, its own textures or others standing in: a new form while it is dragged,
       // Stats' Cages line counts. Only those drawn from textures are looked at, a few, not every object: a scene
       // without a Cage spends nothing on it.)
       for (const shown of volumesShown.values()) if (isCage(shown.mesh)) cageDrawn(shown.mesh, shown.volume, shown.own);
     } else if (raymarch.shown) raymarch.hide();
-    if (!previewed.length) previewHolds = false;
+    // (Those held are pictures of a moment ago: with nothing else drawn here, what the hand is on is meshed as it moves.)
+    if (previewed.length <= heldGroups.count) previewHolds = false;
     previewing = previewed.length > 0;
     const matrixShown = previewing && !renderMode.active && !!matrixPreview.shading();
     // (What a moving frame's cost follows besides the view: the picture's size, how many shapes are drawn and
@@ -2113,6 +2160,8 @@ async function main() {
     if (selected.some(mesh => gpuDrawn.has(mesh) && !drawnNow.has(mesh))) invalidate();
     gpuDrawn = drawnNow;
     if (viewport.dataset.gpuPreview !== String(previewed.length)) viewport.dataset.gpuPreview = String(previewed.length);
+    // (How many of those are held until their meshes have come: for tests.)
+    if (viewport.dataset.gpuHeld !== String(heldGroups.count)) viewport.dataset.gpuHeld = String(heldGroups.count);
     // (Converted meshes drawn from a grid held for other settings, their own on its way: for tests.)
     for (const id of volumesHeld) if (!objects.some(mesh => mesh.uuid === id)) volumesHeld.delete(id);
     if (viewport.dataset.volumesHeld !== String(volumesHeld.size)) viewport.dataset.volumesHeld = String(volumesHeld.size);
@@ -2253,7 +2302,7 @@ async function main() {
     restFrames = moving ? 0 : restFrames + 1;
     if (flatShown && viewport.dataset.flatRestFrames !== String(restFrames)) viewport.dataset.flatRestFrames = String(restFrames);
     // (A frame that sent a converted mesh's new textures to the GPU: whether it took them, asked once.)
-    volumeTextures.drawn(volumeRefused);
+    askTextures();
     // (The first frame since a project was opened with nothing of it still on its way.)
     if (opening && opening.opened !== undefined && opening.drawn === undefined && opening.fence === undefined && !sceneBusy && !sdf.busy && !volumesWaiting
       && ![...displayConversions.values()].includes(true) && [...volumesShown.values()].every(shown => shown.own)) watchOpening(opening);

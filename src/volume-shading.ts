@@ -1,5 +1,6 @@
 import { DataUtils } from 'three';
 import type { GridTexture } from './volume-kernel';
+import { PREVIEW_VOLUMES_MORE, slotsGLSL } from './grid-slots';
 
 // Smooth shading of a converted mesh (the Inspector's Smooth shading, off
 // unless ticked; display only, and the normal only: the surface stays where
@@ -122,20 +123,24 @@ export const volumeShadeGLSL = (slot: number, crisp: boolean, nearest = false, t
  * the crease rule there (a bent group's shader holds none of this:
  * sdf-raymarch.ts chosenMaterial). Nor while draft Analysis or Matrix
  * colours the form: they judge by the normal they always had.
- * `slots`: the slots shaded smooth, a bit each, and `count` bits further up
- * those shaded by the nearest readings alone, a Cage's; `crisp`: those read
- * with Crisp edges. Or 'told', the general program's: every slot, how told
- * as it runs. */
-export function litSlopeGLSL(slots: number | 'told', crisp: number, count: number): string {
-  const told = slots === 'told', cages = told ? 0 : slots >> count, all = Array.from({ length: count }, (_, slot) => slot), lit = told ? all : all.filter(slot => (slots | cages) >> slot & 1);
-  return `${lit.map(slot => volumeShadeGLSL(slot, (crisp >> slot & 1) === 1, (cages >> slot & 1) === 1, told)).join('')}
+ * `slots`: the slots shaded smooth, a bit each, and PREVIEW_VOLUMES_MORE
+ * bits further up those shaded by the nearest readings alone, a Cage's;
+ * `crisp`: those read with Crisp edges. Or 'told', the general program's:
+ * every slot it holds, how told as it runs. */
+export function litSlopeGLSL(slots: number | 'told', crisp: number): string {
+  const told = slots === 'told', cages = told ? 0 : slots >> PREVIEW_VOLUMES_MORE;
+  const each = (text: (slot: number) => string) => told ? slotsGLSL(text)
+    : Array.from({ length: PREVIEW_VOLUMES_MORE }, (_, slot) => slot).filter(slot => (slots | cages) >> slot & 1).map(text).join('\n');
+  return `
+${each(slot => volumeShadeGLSL(slot, (crisp >> slot & 1) === 1, (cages >> slot & 1) === 1, told).replace(/^\n/, ''))}
   float litSlope(vec3 p, vec2 value, out vec3 lit) {
     int i = int(value.y + 0.5);
     lit = vec3(0.0);
     if (analysis != 0 || mirrorCount != 0 || head[i].x < 5.5 || sizes[i].y < 0.5) return 0.0;
     float stretch, took = 0.0;
     vec3 slope = vec3(0.0), q = shapePoint(i, p, stretch);
-${lit.map(slot => `    if (abs(sizes[i].x - ${slot}.0) < 0.5) took = volumeShade${slot}(q, value.x / head[i].w, ${told ? 'sizes[i].z > 0.5, sizes[i].y > 1.5, ' : ''}slope);\n`).join('')}    // (Its own space's slope, in the world's: by its inverse's rows, and its scale.)
+${each(slot => `    if (abs(sizes[i].x - ${slot}.0) < 0.5) took = volumeShade${slot}(q, value.x / head[i].w, ${told ? 'sizes[i].z > 0.5, sizes[i].y > 1.5, ' : ''}slope);`)}
+    // (Its own space's slope, in the world's: by its inverse's rows, and its scale.)
     lit = (inverseRows[3 * i].xyz * slope.x + inverseRows[3 * i + 1].xyz * slope.y + inverseRows[3 * i + 2].xyz * slope.z) * head[i].w;
     return took;
   }`;
@@ -146,7 +151,7 @@ ${lit.map(slot => `    if (abs(sizes[i].x - ${slot}.0) < 0.5) took = volumeShade
  * crease rule's, and both by the rule's share between. (The crease rule is
  * asked in one place: each more would be one more copy of the field in the
  * shader.) */
-export const shadedGradientGLSL = (slots: number, crisp: number, count: number): string => `${litSlopeGLSL(slots, crisp, count)}
+export const shadedGradientGLSL = (slots: number, crisp: number): string => `${litSlopeGLSL(slots, crisp)}
   vec3 shadedGradient(vec3 p, float fine, float h, vec2 value) {
     vec3 lit;
     float took = litSlope(p, value, lit);

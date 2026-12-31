@@ -47,7 +47,7 @@ function heldBlocks(source) {
 
 test('with the tick off, no program holds the look along a pull: the sources are the same without its lines, and nothing is compiled for it', async () => {
   const sources = await displaySources(root);
-  assert.equal(sources.length, 10, 'the general program and its own, for a ball, five shapes, a converted mesh, twenty shapes and a bent ball');
+  assert.equal(sources.length, 12, 'the general program and its own, for a ball, five shapes, a converted mesh, twenty shapes, a bent ball and five converted meshes');
   for (const { name, fragment, defines } of sources) {
     assert.ok(!('MATRIX_HELD' in defines), `${name}: not defined for a plain program`);
     const plain = withoutDefine(fragment, 'MATRIX_HELD');

@@ -48,8 +48,9 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
   // The matrices and the rest of the key the last evaluation was asked for with (none after a reset or a retry), and how
   // many evaluations have been asked for by a change of the scene's own, not by Cages' grids alone (see `withCurrent`).
   let asked: { matrices: string; rest: string } | undefined, changes = 0;
-  // The models that the evaluation begun last left to the GPU (`attempted` is its key).
-  let leftOut: readonly THREE.Mesh[] = [];
+  // The models that the evaluation begun last left to the GPU (`attempted` is its key); and which the one published last
+  // was, with those it left there, while its surfaces are here (`meshedSince`).
+  let leftOut: readonly THREE.Mesh[] = [], made: { revision: number; without: ReadonlySet<THREE.Mesh> } | undefined;
   function clearGraph() {
     core?.dispose(); modifiers?.dispose();
     for (const clone of clones) for (const material of new Set(Array.isArray(clone.material) ? clone.material : [clone.material])) material.dispose();
@@ -60,7 +61,7 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
     epoch++; desired?.release(); desired = undefined; activeInput?.release(); activeInput = undefined; active = undefined;
     clearGraph(); releases.forEach(release => release()); releases = []; captures = new Map(); output = new Map(); groups = [];
     previous = ''; attempted = ''; failure = undefined; stats = { triangles: 0, limited: false, limitReason: undefined }; unmeshed = new Set();
-    asked = undefined;
+    asked = undefined; made = undefined;
   }
   function start(input: Input) {
     const generation = epoch; attempted = input.key; leftOut = input.skipped; activeInput = input; failure = undefined;
@@ -120,11 +121,12 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
           frame.updateWorldMatrix(true, false); frames.set(origin.get(frame)!, frame.matrixWorld.clone());
         }
         clone.updateWorldMatrix(true, false);
-        next.set(model, { geometry: clone.geometry, pose: clone.matrixWorld.clone(), frames }); retained.push(pinGeometry(clone.geometry));
+        const unmade = evaluator.standsIn(clone);
+        next.set(model, { geometry: clone.geometry, pose: clone.matrixWorld.clone(), frames, ...unmade && { unmade } }); retained.push(pinGeometry(clone.geometry));
         if (clone.userData.volumeMetrics) model.userData.volumeMetrics = structuredClone(clone.userData.volumeMetrics);
       }
       releases.forEach(release => release()); releases = retained;
-      shared = nextShared; output = raw; captures = next; published = input.revision;
+      shared = nextShared; output = raw; captures = next; published = input.revision; made = { revision: input.revision, without: new Set(input.skipped) };
       translationProof = evaluator.displayGroups.length === input.rows.length &&
         evaluator.displayGroups.every(group => group.members.length === 1 && group.dependencies.length === 1)
         ? { rows: input.rows, quality: JSON.stringify(input.quality) } : undefined;
@@ -207,7 +209,16 @@ export function createProgressiveSDF(wasm: SDFWasm, objects: THREE.Mesh[], repor
     get drawn() { return drawn; },
     geometry: (mesh: THREE.Mesh) => output.get(mesh),
     get displayGroups() { return groups; },
+    /** Whether those are of the scene as it is made up now. Not once all has been let go of (an Undo, an object more or less)
+     * and nothing has been begun since, in a `hold`: what is on show then stays as it is (display-snapshots.ts). */
+    get begun() { return !!core; },
     get publishedRevision() { return published; },
+    /** The number of the scene as the latest update found it: a surface made for it, or for a later one, bears that number
+     * or a higher. And whether the surface of `mesh` has been made since `revision`: the latest evaluation whose surfaces
+     * are here is of that scene or a later one, and did not leave the model to the GPU. (One with no surface left, cut
+     * away whole, has been made too.) */
+    get askedRevision() { return serial; },
+    meshedSince: (mesh: THREE.Mesh, revision: number) => !!made && made.revision >= revision && !made.without.has(mesh),
     get pendingInputs() { return Number(!!activeInput) + Number(!!desired); },
     get busy() { return !!active; },
     get meshing() { return { ...quality }; },

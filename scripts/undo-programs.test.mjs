@@ -107,7 +107,7 @@ function studio({ instances = false } = {}) {
   const shadingButtons = ['white', 'chrome', 'gold', 'redClay', 'greenClay', 'normals', 'silhouette'].map(shading => ({ dataset: { shading }, append() {} }));
   // (What takes a surface off the card once no model shows it, as in the page: geometry-resources.ts.)
   const geometryResources = createGeometryResources();
-  const meshModifiers = instances ? createModifiers(objects, () => {}, undefined, undefined, letGo) : { update() {} };
+  const meshModifiers = instances ? createModifiers(objects, () => {}, undefined, undefined, letGo) : { update() {}, renew() {} };
   let history = null;
   // (The two pieces a Slice is given by the mesher: here a triangle each, apart.)
   const slices = () => [-1, 1].map(side => { const piece = triangle(); piece.translate(side, 0, 0); piece.computeBoundingBox(); return piece; });
@@ -116,7 +116,7 @@ function studio({ instances = false } = {}) {
     THREE, wholeFields: createWholeFields(objects), objects, scene, renderer, display, materials, ceramics, shadingButtons, letGo,
     DEFAULT_CERAMIC, parseCeramic, setWireDisplay, loadWire, wireDisplay, captureSceneObjects, restoreSceneObject, isSDF, isLocator, isModifier, isInstance,
     resolveInstanceSources, configureAffineBounds, setupLocator, setupModifier, setupSDFGuide, disposeSDFGuide, disposeModifierDisplay, colorSDFGuide, parentOf, dropFromList, reaimAtRemoved,
-    sdf: { invalidate() {} }, modifiers: { update: () => meshModifiers.update() }, geometryResources, projectSession: null,
+    sdf: { invalidate() {} }, meshModifiers, modifiers: { update: () => meshModifiers.update() }, geometryResources, projectSession: null,
     latticeHandles: null, cageHandles: null, curveEditor: null, polygonEditor: null, pivotEditor: null,
     updateObjectCount() {}, drawCeramicPins() {}, invalidate() {}, syncPalette: () => meshModifiers.update(), swatch: () => ({}), isInteracting: () => false,
     history: { begin: () => history.begin() }, commitEdit: () => history.commit(),

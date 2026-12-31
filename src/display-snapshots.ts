@@ -2,12 +2,16 @@ import { configureAffineBounds } from './affine-bounds';
 import * as THREE from 'three';
 import { pinGeometry, geometryBytes, isRetiredGeometry } from './geometry-leases';
 import { resolveInstanceSources, isInstance } from './instances';
+import { sourceGeometry } from './modifiers';
 
-export type CapturedSurface = { geometry: THREE.BufferGeometry; pose: THREE.Matrix4; frames: Map<THREE.Mesh, THREE.Matrix4> };
+/** `unmade`: the model has not been meshed, and this only stands in (its import, or nothing). */
+export type CapturedSurface = { geometry: THREE.BufferGeometry; pose: THREE.Matrix4; frames: Map<THREE.Mesh, THREE.Matrix4>; unmade?: boolean };
 export type DisplayGroup = { members: THREE.Mesh[]; dependencies?: THREE.Mesh[]; ready: boolean; captured?: Map<THREE.Mesh, CapturedSurface> };
 type Snapshot = {
   proxy: THREE.Mesh; geometry: THREE.BufferGeometry; release: () => void;
   capture?: CapturedSurface;
+  /** It was on the screen in the last frame, with nothing drawn in its place. */
+  seen?: boolean;
   pose: THREE.Matrix4; frames: Map<THREE.Mesh, THREE.Matrix4>;
 };
 const equal = (a: THREE.Matrix4, b: THREE.Matrix4) => a.elements.every((n, i) => Math.abs(n - b.elements[i]) < 1e-9);
@@ -18,12 +22,19 @@ const equal = (a: THREE.Matrix4, b: THREE.Matrix4) => a.elements.every((n, i) =>
 export function createDisplaySnapshots(scene: THREE.Scene, objects: THREE.Mesh[], frames: (mesh: THREE.Mesh) => THREE.Mesh[] = () => []) {
   const records = new Map<THREE.Mesh, Snapshot>(), models = new WeakMap<THREE.Object3D, THREE.Mesh>();
   const rendered: THREE.Mesh[] = [];
+  // The surfaces told of so far that only stand in for models not meshed yet.
+  const standIns = new WeakSet<THREE.BufferGeometry>();
   let revision = 0;
   function remove(mesh: THREE.Mesh, record: Snapshot) {
     record.proxy.removeFromParent(); record.release(); records.delete(mesh);
   }
+  /** Whether a surface was made of the model: it neither stands in nor is the model's own import. (Asked of the surface,
+   * which can have come here without a capture.) */
+  const made = (mesh: THREE.Mesh, record: Snapshot) => !standIns.has(record.geometry) && record.geometry !== sourceGeometry(mesh);
   const api = {
     surface: (mesh: THREE.Mesh) => records.get(mesh)?.proxy ?? mesh,
+    /** Whether the model has a surface that was made of it, be it an empty one, where it lies buried in others. */
+    made: (mesh: THREE.Mesh) => { const record = records.get(mesh); return !!record && made(mesh, record); },
     selectionCandidate(mesh: THREE.Mesh) {
       const displayed = api.surface(mesh);
       // Empty SDF owners can still expose a live operand cage on the model.
@@ -37,7 +48,8 @@ export function createDisplaySnapshots(scene: THREE.Scene, objects: THREE.Mesh[]
     get retainedBytes() { return geometryBytes([...records.values()].map(record => record.geometry)); },
     get retiredBytes() { return geometryBytes([...records.values()].map(record => record.geometry).filter(isRetiredGeometry)); },
     get snapshotCount() { return records.size; },
-    update(groups: DisplayGroup[]) {
+    /** `begun`: whether the mesher has taken the scene in since it let go of all (progressive-sdf.ts). */
+    update(groups: DisplayGroup[], begun = true) {
       let changed = false;
       const readiness = new Map<THREE.Mesh, boolean>(), peers = new Map<THREE.Mesh, THREE.Mesh[]>(), dependencies = new Map<THREE.Mesh, THREE.Mesh[]>();
       for (const group of groups) {
@@ -45,6 +57,7 @@ export function createDisplaySnapshots(scene: THREE.Scene, objects: THREE.Mesh[]
         for (const mesh of group.members) { readiness.set(mesh, group.ready); peers.set(mesh, group.members); dependencies.set(mesh, operands); }
       }
       const captured = new Map(groups.flatMap(group => [...group.captured ?? []]));
+      for (const { geometry, unmade } of captured.values()) if (unmade) standIns.add(geometry);
       const links = resolveInstanceSources(objects);
       const visit = (mesh: THREE.Mesh, seen = new Set<THREE.Mesh>()): boolean | undefined => {
         if (readiness.has(mesh)) return readiness.get(mesh);
@@ -54,7 +67,7 @@ export function createDisplaySnapshots(scene: THREE.Scene, objects: THREE.Mesh[]
         return ready;
       };
       objects.forEach(mesh => visit(mesh));
-      for (const [mesh, record] of records) if (!objects.includes(mesh) || !readiness.has(mesh)) { remove(mesh, record); changed = true; }
+      for (const [mesh, record] of records) if (!objects.includes(mesh) || begun && !readiness.has(mesh)) { remove(mesh, record); changed = true; }
       // Capture all complete members before deriving common transforms.
       for (const [mesh, ready] of readiness) {
         mesh.updateWorldMatrix(true, false);
@@ -66,7 +79,10 @@ export function createDisplaySnapshots(scene: THREE.Scene, objects: THREE.Mesh[]
           records.set(mesh, record); changed = true;
         }
         const capture = captured.get(mesh);
-        if (capture && record.capture !== capture) {
+        // (A made surface that is seen makes way for a made one only. After an Undo the page first hears from the display
+        // what it can draw, and the mesher, asked before that, has left everything to it.)
+        const stays = capture?.unmade && record.seen && made(mesh, record);
+        if (capture && record.capture !== capture && !stays) {
           const release = pinGeometry(capture.geometry); record.release(); record.release = release;
           record.geometry = capture.geometry; record.pose.copy(capture.pose); record.frames = new Map(capture.frames); record.capture = capture;
         } else if (!capture && ready) {
@@ -116,11 +132,23 @@ export function createDisplaySnapshots(scene: THREE.Scene, objects: THREE.Mesh[]
       if (changed) revision++;
       rendered.splice(0, rendered.length, ...objects.map(api.surface));
     },
+    /** The scene's objects have been made anew, each under the id it had (Undo, Redo: main.ts restoreScene). What shows of
+     * them stays on show, as after any other change, until they are meshed again: a form of many Cages takes seconds. */
+    renew() {
+      const made = new Map(objects.map(mesh => [mesh.uuid, mesh])), shown = [...records]; records.clear();
+      for (const [mesh, record] of shown) {
+        const now = made.get(mesh.uuid);
+        if (!now) { remove(mesh, record); continue; }
+        records.set(now, record); models.set(record.proxy, now);
+        record.frames = new Map([...record.frames].map(([frame, pose]) => [made.get(frame.uuid) ?? frame, pose]));
+      }
+    },
     // `hidden`: models another drawing stands in for this frame (the GPU
     // drag preview, sdf-raymarch.ts); their surfaces and outlines are left out.
     render(draw: () => void, hidden: readonly THREE.Mesh[] = []) {
       // Only suppress duplicate model surfaces during the synchronous draw.
       // Clipboard/history/input always see the authoritative layer mask.
+      const elsewhere = new Set(hidden); for (const [mesh, record] of records) record.seen = mesh.visible && !elsewhere.has(mesh);
       const masks = new Map<THREE.Object3D, number>();
       const mask = (object: THREE.Object3D) => { if (!masks.has(object)) { masks.set(object, object.layers.mask); object.layers.mask = 0; } };
       try {

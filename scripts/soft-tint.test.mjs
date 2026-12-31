@@ -54,7 +54,7 @@ function tintBlocks(source) {
 
 test('with no soft selection, no program holds the gradient: the sources are the same without its lines, and nothing is compiled for it', async () => {
   const sources = await displaySources(root);
-  assert.equal(sources.length, 10);
+  assert.equal(sources.length, 12);
   for (const { name, fragment, defines } of sources) {
     assert.ok(!('SOFT_TINT' in defines), `${name}: not defined for a plain program`);
     const plain = withoutDefine(fragment, 'SOFT_TINT');

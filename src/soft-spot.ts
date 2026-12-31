@@ -75,8 +75,8 @@ export type SoftSpotOptions = {
     kept: () => void;
     /** Whether `field` is still the last Field under `owner`. */
     last: (field: THREE.Mesh, owner: THREE.Mesh) => boolean;
-    /** Whether the display draws `owner`'s form as a mesh, for all that bends it. */
-    tooMany?: (owner: THREE.Mesh) => boolean;
+    /** Why the display draws `owner`'s form as a mesh now that it is bent, in a few words; null where it draws it itself. */
+    tooMany?: (owner: THREE.Mesh) => string | null;
   };
 };
 /** The two ways: a spot on one shape's surface, whose clay bends (Volume); or whole shapes, each going its share (Object). */
@@ -137,7 +137,8 @@ export function createSoftSpot(options: SoftSpotOptions) {
   // what was chosen in it (`soft`), which the joining reads; `plain` is what the Field itself was given.
   type Kept = { field: THREE.Mesh; target: THREE.Mesh; reach: number; data: FieldData; plain: FieldData; matrix: THREE.Matrix4; kind: SoftKind };
   let kept: Kept | null = null;
-  type Gesture = { spot: Spot; at: THREE.Vector3; way: THREE.Quaternion; join: Kept | null; made: object; joined: object; field: THREE.Mesh | null; now: Omit<SoftFieldMade, 'kind'> & { kind: SoftKind } | null; cancelled: boolean };
+  type Gesture = { spot: Spot; at: THREE.Vector3; way: THREE.Quaternion; join: Kept | null; made: object; joined: object; field: THREE.Mesh | null; now: Omit<SoftFieldMade, 'kind'> & { kind: SoftKind } | null; cancelled: boolean;
+    /** Its Field takes the form off the display, and that has been said. */ told: boolean };
   let gesture: Gesture | null = null;
 
   const wayOf = (target: THREE.Mesh) => new THREE.Quaternion().fromArray(target.userData.componentOrientation as number[]);
@@ -231,7 +232,7 @@ export function createSoftSpot(options: SoftSpotOptions) {
     rest(target, target.position.clone(), way);
     const join = kept && kept.target === target && kept.reach === reach && kept.field.userData.field === kept.plain && kept.field.matrixWorld.equals(kept.matrix)
       && fields.last(kept.field, owner) ? kept : null;
-    gesture = { spot, at: target.position.clone(), way, join, made: {}, joined: {}, field: null, now: null, cancelled: false };
+    gesture = { spot, at: target.position.clone(), way, join, made: {}, joined: {}, field: null, now: null, cancelled: false, told: false };
   }
   function apply() {
     // (After Escape the page lays the target out once more and then ends the gesture: nothing is made of that.)
@@ -252,7 +253,12 @@ export function createSoftSpot(options: SoftSpotOptions) {
     gesture.now = joined ? { ...joined, kind: join!.kind } : made;
     if (made) {
       if (gesture.field) fields.set(gesture.field, plainField(made.data), made.matrix);
-      else gesture.field = fields.make(owner, { ...made, data: plainField(made.data) }, gesture.spot.only);
+      else {
+        gesture.field = fields.make(owner, { ...made, data: plainField(made.data) }, gesture.spot.only);
+        // (Said at once, not only as the pull ends: the form stays as it was under the hand until its mesh has come.)
+        const refused = fields.tooMany?.(owner);
+        if (refused) { gesture.told = true; say(`${gesture.field.name || SOFT_FIELD_NAMES[made.kind]} · ${refused}: it goes on as a mesh, coarser and without the gradient`); }
+      }
     } else if (gesture.field) { fields.drop(gesture.field); gesture.field = null; }
   }
   /** Puts all back as it was before the gesture. */
@@ -266,21 +272,22 @@ export function createSoftSpot(options: SoftSpotOptions) {
   }
   function end() {
     if (!gesture) return;
-    const { spot: held, now, join, field, way, cancelled } = gesture;
+    const { spot: held, now, join, field, way, cancelled, told } = gesture, none = () => { if (told) say(`Soft selection · Nothing pulled · ${held.owner.name || 'The object'} is as it was`); };
     gesture = null;
-    if (cancelled) return;
+    if (cancelled) { none(); return; }
     // (The spot stands where the hand left it, turned as it was turned, ready for the next nudge.)
     // (A scale turns nothing, whatever its matrix, taken apart, says.)
     const turned = now?.kind === 'scale' ? way : held.target.quaternion.clone().multiply(way).normalize();
     rest(held.target, held.target.position.clone(), turned);
     const of = field ?? (now && join ? join.field : null);
-    if (!of || !now) return;
+    if (!of || !now) { none(); return; }
     of.updateWorldMatrix(true, false);
     kept = { field: of, target: held.target, reach, data: now.data, plain: of.userData.field as FieldData, matrix: of.matrixWorld.clone(), kind: now.kind };
     fields.kept();
     const name = of.name || SOFT_FIELD_NAMES[now.kind];
     // (That it is drawn as a mesh comes first: a narrow window cuts the end of the line.)
-    say(field && fields.tooMany?.(held.owner) ? `${name} · This form is bent in more ways than the graphics card draws: it shows as a mesh, coarser and without the gradient · Bake SDF makes it one shape again, to go on from${together ? ` · ${together}` : ''}`
+    const refused = field && fields.tooMany?.(held.owner);
+    say(refused ? `${name} · ${refused}: it shows as a mesh, coarser and without the gradient · Bake SDF makes it one shape again, to go on from${together ? ` · ${together}` : ''}`
       : field && together ? `${name} · ${together}`
       : field ? `${name} · A Field under ${held.owner.name || 'the object'} holds this · Select it in the Scene list to change, hide or delete it`
       : `${of.name || 'Field'} · This nudge joined it · Select it in the Scene list to change, hide or delete it`);

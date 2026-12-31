@@ -309,12 +309,15 @@ export function createVolumeTextures(bytes: Uint8Array, onReady: () => void, max
      * dropped and built again, no near texture as large as the largest of
      * them made again this session (that one comes back at least a step
      * coarser); if that was already small, they are given up instead
-     * (their meshes show them). */
-    drawn(refusal: (textures: THREE.Data3DTexture[]) => boolean) {
+     * (their meshes show them). 'again': it may have been another that went
+     * with them; these are sent once more, as they are, and asked about then. */
+    drawn(refusal: (textures: THREE.Data3DTexture[]) => boolean | 'again') {
       if (!sent.size) return;
       const asked = [...sent].filter(entry => entry.volume);
       sent.clear();
-      if (!asked.length || !refusal(asked.flatMap(entry => [entry.volume!.near, entry.volume!.far]))) return;
+      const answer = asked.length > 0 && refusal(asked.flatMap(entry => [entry.volume!.near, entry.volume!.far]));
+      if (!answer) return;
+      if (answer === 'again') { for (const { volume } of asked) { volume!.near.dispose(); volume!.far.dispose(); } onReady(); return; }
       const largest = Math.max(...asked.map(entry => entry.volume!.nearCounts.x * entry.volume!.nearCounts.y * entry.volume!.nearCounts.z));
       for (const entry of asked) {
         const cap = entry.volume!.cap;

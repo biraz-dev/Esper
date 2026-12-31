@@ -4,14 +4,15 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
-import { asCompiled, codeOf, programName, standInRenderer, standInTimer } from './display-sources.mjs';
+import { asCompiled, codeOf, programName, standInRenderer, standInTimer, texturesRead } from './display-sources.mjs';
 
 // What the GPU drag preview's shader is given (src/sdf-raymarch.ts): the
 // records Rust reads, in the mesher's group order, and the program Rust makes
 // of the group (rust/src/sdf.rs preview_program; its test checks it against
 // the field point by point); and the groups it declines.
 const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).exports;
-const { createRaymarchPreview, previewGroup, previewProgram, PREVIEW_SHAPES, PREVIEW_SHAPES_MORE, PREVIEW_VOLUMES, LARGE, previewRefusal } = await load('sdf-raymarch');
+const { createRaymarchPreview, previewGroup, previewProgram, PREVIEW_SHAPES, PREVIEW_SHAPES_MORE, PREVIEW_VOLUMES, PREVIEW_VOLUMES_BENT, PREVIEW_VOLUMES_MORE, LARGE, mostGrids, previewRefusal } = await load('sdf-raymarch');
+const { ALL_LARGER, NO_LARGER } = await load('grid-slots'), without = part => ({ ...ALL_LARGER, [part]: false });
 const { ANALYSIS_COLORS } = await load('surface-analysis');
 const { setWireDisplay } = await load('wire-display');
 const { sdfPreviewShapes, sdfSeed } = await load('sdf');
@@ -282,6 +283,15 @@ test('a group of more shapes than the usual programs hold is drawn by the larger
   const [far] = sources(beyond), farProgram = previewProgram(wasm, far);
   assert.equal(previewGroup(far, farProgram, undefined, true, true), null);
   assert.equal(previewRefusal(far, farProgram, true, true), `${PREVIEW_SHAPES_MORE + 1} shapes combine in it, and the graphics card draws up to ${PREVIEW_SHAPES_MORE} together`);
+  // Where a part of what the larger ones need is not to be had here, what does not need it is drawn by them all the same, and
+  // the reason says what of a group does. (Wrong version seen to fail here: the texture for the grids asked of every group.)
+  const parent = locator(), plain = Array.from({ length: 20 }, (_, i) => sdf('sphere', { position: [i * .3, 0, 0], parent })), taken = (others, larger) => {
+    const objects = [parent, ...plain, ...others], textures = texturesFor(objects.filter(isGridShape)), [source] = sdfPreviewShapes(objects, new Set(objects.filter(mesh => mesh.userData.kind.startsWith('sdf-'))), undefined, mesh => textures.get(mesh)), program = previewProgram(wasm, source);
+    const made = previewGroup(source, program, undefined, true, true, true, larger), said = previewRefusal(source, program, true, true, larger); assert.equal(!!made, said === null); return made ? made.large : said;
+  };
+  const field = deformer('field', parent), grid = volumeMesh([.3, .4, 0], .2); grid.userData.parentId = parent.uuid;
+  for (const [others, unbent, bent, atlas] of [[[], '', true, true], [[field], true, ' where a Field or a lattice bends them', true], [[grid], '', true, ' where converted meshes or Cages are among them'], [[grid, field], true, ' where a Field or a lattice bends them', ' where converted meshes or Cages are among them']])
+    for (const [part, expected] of Object.entries({ unbent, bent, atlas })) assert.equal(taken(others, without(part)), expected === true ? true : `${20 + others.filter(isGridShape).length} shapes combine in it, and this graphics card draws up to 16 together${expected}`, `${part}, ${others.length}`);
   // Drawn: a material with the larger arrays, by the define; then a small group again, with the usual one.
   const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
   preview.show([group], 1e-3);
@@ -777,13 +787,159 @@ test('a converted mesh without textures yet, or a group with too many, is left t
   assert.equal(drawn(crowded), null, `more than ${PREVIEW_VOLUMES} converted meshes in a group`);
 });
 
+// A card need offer a program no more than sixteen textures, and a grid has two: beside what else a group is drawn with, three
+// fill the usual programs. The larger ones read every far texture from one (far-atlas.ts), and hold eight, or five in a group that
+// is bent. Those for unbent groups, those for bent ones and the one texture are each given up by themselves. (Wrong versions seen
+// to fail here: a bent group let up to eight; a card without the room given the larger programs; one with the room for them that
+// cannot have them all the same; one kind given up with the other; the texture asked of a group that holds no grid.)
+test('a group of more than three converted meshes is drawn by the larger programs where the card has room: up to eight, or five where it is bent; past that by its mesh, and Stats says how many', () => {
+  const of = (count, { bent = false, roomy = true, larger = roomy ? ALL_LARGER : NO_LARGER } = {}) => {
+    const group = locator(), grids = Array.from({ length: count }, (_, i) => { const mesh = volumeMesh([i * .3, 0, 0], .2); mesh.userData.parentId = group.uuid; return mesh; });
+    const objects = [group, ...grids, ...(bent ? [deformer('field', group)] : [])], textures = texturesFor(grids), [source] = sdfPreviewShapes(objects, new Set(grids), undefined, mesh => textures.get(mesh));
+    const program = previewProgram(wasm, source), made = previewGroup(source, program, undefined, true, roomy, true, larger), why = previewRefusal(source, program, true, roomy, larger);
+    assert.equal(!!made, why === null, `${count}: drawn, or said why not`); assert.equal(source.warps?.length ?? 0, bent ? 1 : 0);
+    if (made) {
+      assert.deepEqual(new Set(made.volumes), new Set(textures.values())); assert.equal(made.volumes.length, count);
+      assert.deepEqual(Array.from({ length: count }, (_, i) => made.sizes[i * 4]).sort((a, b) => a - b), Array.from({ length: count }, (_, slot) => slot), 'a slot each');
+    }
+    return made ? made.large ? 'larger' : 'usual' : why;
+  };
+  const upTo = (most, options) => Array.from({ length: most }, (_, i) => of(i + 1, options));
+  assert.deepEqual(upTo(9), ['usual', 'usual', 'usual', 'larger', 'larger', 'larger', 'larger', 'larger', 'more than 8 converted meshes or Cages combine in it']);
+  assert.deepEqual(upTo(6, { bent: true }), ['usual', 'usual', 'usual', 'larger', 'larger', 'more than 5 converted meshes or Cages combine in it, and a Field or a lattice bends it']);
+  for (const bent of [false, true]) for (const cannot of [{ roomy: false }, { larger: NO_LARGER }, { larger: without('atlas') }]) assert.deepEqual(upTo(4, { ...cannot, bent }), ['usual', 'usual', 'usual', 'more than 3 converted meshes or Cages combine in it']);
+  assert.deepEqual([...upTo(4, { larger: without('unbent') }), of(5, { bent: true, larger: without('unbent') })], ['usual', 'usual', 'usual', 'more than 3 converted meshes or Cages combine in it', 'larger']);
+  assert.deepEqual([of(8, { larger: without('bent') }), ...upTo(4, { bent: true, larger: without('bent') })], ['larger', 'usual', 'usual', 'usual', 'more than 3 converted meshes or Cages combine in it, and a Field or a lattice bends it']);
+  // One form shown several times is one grid.
+  const [one, ...rest] = Array.from({ length: 9 }, (_, i) => volumeMesh([i * .3, 0, 0], .2)), shared = { cap: 1 }, [source] = sdfPreviewShapes([one, ...rest], new Set([one, ...rest]), undefined, () => shared);
+  assert.deepEqual(previewGroup(source, previewProgram(wasm, source)).volumes, [shared]);
+});
+
+// A card without the memory for a texture says so in an error, once: whoever asks first hears it. (Wrong versions seen to fail
+// here: the texture of a larger form's far ones never asked about, so that the form was drawn from one without storage; asked
+// about by itself after the others, whose question had taken the error; asked after every frame, which waits for the card; the
+// others sent in that frame condemned with it, or let pass unasked.)
+test('a card that has no memory for a larger form\'s far textures together draws such forms from their meshes; the others go on', async () => {
+  const { default: ts } = await import('typescript'), main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), from = main.indexOf('  const volumesRefused = '), to = main.indexOf('  const previewVolume = ', from);
+  const code = ts.transpileModule(main.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const near = { of: 'near', handle: 1 }, atlas = { of: 'atlas', handle: 2 }, gl = { NO_ERROR: 0, OUT_OF_MEMORY: 1285, TEXTURE_3D: 1, TEXTURE_IMMUTABLE_FORMAT: 2, isContextLost: () => false };
+  /** A frame that sent these, and the errors it left; what came of it. */
+  const after = (sent, atlases, errors, bare = null) => {
+    let asked = 0, bound = null; const told = { dropped: false, givenUp: 0 };
+    Object.assign(gl, { getError: () => { asked++; return errors.shift() ?? 0; }, getTexParameter: () => bound !== bare?.handle });
+    new Function('gl', 'renderer', 'volumeTextures', 'raymarch', `${code}; return askTextures;`)(gl, { properties: { get: texture => ({ __webglTexture: texture.handle }) }, state: { bindTexture: (_, handle) => { bound = handle; } } },
+      { drawn(refusal) { if (sent.length) told.dropped = refusal(sent); } }, { takeAtlases: () => atlases, giveUpAtlas: () => told.givenUp++ })();
+    return [told.dropped, told.givenUp, asked > 0];
+  };
+  const kept = [false, 0], both = ['again', 1, true];
+  assert.deepEqual(after([], [], [1285]), [...kept, false], 'nothing sent: the card is not waited for');
+  assert.deepEqual(after([near], [], []), [...kept, true]); assert.deepEqual(after([near], [], [1285]), [true, 0, true]);
+  assert.deepEqual(after([], [atlas], []), [...kept, true]); assert.deepEqual(after([], [atlas], [1285]), [false, 1, true]); assert.deepEqual(after([], [atlas], [1282], atlas), [false, 1, true], 'left without storage, and another error');
+  assert.deepEqual(after([near], [atlas], []), [...kept, true]); assert.deepEqual(after([near], [atlas], [1285]), both, 'either may have been meant'); assert.deepEqual(after([near], [atlas], [1282], atlas), [false, 1, true], 'the other has its storage'); assert.deepEqual(after([near], [atlas], [1282], near), [true, 0, true]);
+  assert.deepEqual(after([near], [atlas], [1282]), [...kept, true]);
+});
+
+// Each slot has a text of its own (an index into arrays drew speckles on an Adreno), so one slot's could come to say what the
+// others' do not. And in the larger programs each reads its far texels at its own place in the one texture that holds them all.
+test('every slot\'s lookup, and its light, is the first one\'s but for its number; the larger programs\' are the usual ones\' but for where they read the far texels', () => {
+  const group = locator(), grids = Array.from({ length: PREVIEW_VOLUMES_MORE }, (_, i) => { const mesh = volumeMesh([i * .3, 0, 0], .2); mesh.userData.parentId = group.uuid; mesh.userData.volume.smoothShading = true; return mesh; });
+  const made = (count, bent) => { const some = grids.slice(0, count), textures = new Map(some.map(mesh => [mesh, heldGrid()])), objects = [group, ...some, ...(bent ? [deformer('field', group)] : [])];
+    const [source] = sdfPreviewShapes(objects, new Set(some), undefined, mesh => textures.get(mesh)); return materialsOf(previewGroup(source, previewProgram(wasm, source), undefined, true, true)); };
+  /** One slot's functions in a program (`names`), its number taken out of them. */
+  const slotText = (text, names, slot) => names.map(name => { const from = text.indexOf(`float ${name}${slot}(`); assert.ok(from > 0, `${name}${slot}`); const end = text.indexOf('\n  }', from); return text.slice(from, end); })
+    .join('\n').replace(new RegExp(`((?:volume[A-Za-z]+))${slot}\\b`, 'g'), '$1#');
+  const FAR = [/textureLod\(volumeFars, \(index \+ volumeFarPlace#\) \/ volumeFarsSize, 0\.0\)/g, 'textureLod(volumeFar#, (index + 0.5) / counts, 0.0)'];
+  let judged = 0;
+  for (const bent of [false, true]) {
+    const usual = made(PREVIEW_VOLUMES, bent), larger = made(bent ? PREVIEW_VOLUMES_BENT : PREVIEW_VOLUMES_MORE, bent);
+    for (const whose of ['general', 'own']) {
+      const names = ['volumeDistance', 'volumeBound', ...(bent ? [] : ['volumeNearAt', 'volumeShade'])], text = read(usual[whose]), wide = read(larger[whose]), first = slotText(text, names, 0);
+      assert.ok(first.includes('volumeFar#, ')); assert.equal(first.includes('volumeFars'), false);
+      for (let slot = 1; slot < PREVIEW_VOLUMES; slot++) { assert.equal(slotText(text, names, slot), first, `${whose}, slot ${slot}`); judged++; }
+      for (let slot = 0; slot < (bent ? PREVIEW_VOLUMES_BENT : PREVIEW_VOLUMES_MORE); slot++) {
+        const its = slotText(wide, names, slot); assert.equal(its.match(FAR[0])?.length, 1); assert.equal(its.replace(...FAR), first, `${whose}, larger, slot ${slot}`); judged++;
+      }
+      assert.equal(/volumeDistance[89]\(/.test(wide), false); if (bent) assert.equal(wide.includes(`volumeDistance${PREVIEW_VOLUMES_BENT}(`), false, 'no more than its textures allow');
+    }
+  }
+  assert.equal(judged, 2 * (2 + PREVIEW_VOLUMES_MORE) + 2 * (2 + PREVIEW_VOLUMES_BENT));
+});
+
+// (Wrong versions seen to fail here: places left at those of the group before; an atlas for every frame; one shared by all groups;
+// the slots of converted meshes that are gone left as they were; those of the larger programs left when a group goes back to the
+// usual ones, those of the usual ones when it leaves them, or a group's own when it is gone, sixteen megabytes each at the finest Detail.)
+test('a group drawn by the larger programs reads its converted meshes\' far texels from one texture of its own, each at its place, kept from frame to frame; a smaller one reads each from its own', () => {
+  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene), empty = u => Array.from({ length: PREVIEW_VOLUMES_MORE }, (_, slot) => [u[`volumeNear${slot}`]?.value, u[`volumeFar${slot}`]?.value]).flat().every(texture => !texture) && !u.volumeFars?.value;
+  const of = (count, textures) => { const grids = Array.from({ length: count }, (_, i) => volumeMesh([i * .3, 0, 0], .2)); grids.forEach((mesh, i) => { mesh.uuid = `00000000-0000-4000-8000-00000000000${i}`; });
+    const [source] = sdfPreviewShapes(grids, new Set(grids), undefined, mesh => textures[grids.indexOf(mesh)]); return previewGroup(source, previewProgram(wasm, source), undefined, true, true); };
+  const held = Array.from({ length: 6 }, (_, i) => { const grid = heldGrid(4 + i); grid.far.image.data.fill(100 + i); return grid; }), boxes = () => scene.children.filter(child => child.userData.gpuPreview && child.visible);
+  const [, , , , , sixth] = held, five = held.slice(0, 5), show = (...groups) => { preview.show(groups, 1e-3); return boxes().map(box => box.material.uniforms); };
+  /** That each slot's far texels are found where the program will look for them. */
+  const holds = (u, grids) => {
+    const { data, width, height } = u.volumeFars.value.image; assert.deepEqual(u.volumeFarsSize.value.toArray(), [width, height, u.volumeFars.value.image.depth]);
+    grids.forEach(({ far, near }, slot) => {
+      const [x, y, z] = u[`volumeFarPlace${slot}`].value.toArray().map(at => at - .5), size = far.image.width; assert.equal(u[`volumeNear${slot}`].value, near);
+      for (const at of [0, size - 1]) assert.equal(data[((z + at) * height + y + at) * width + x + at], far.image.data[0], `slot ${slot}`);
+    });
+    for (let slot = grids.length; slot < PREVIEW_VOLUMES_MORE; slot++) assert.equal(u[`volumeNear${slot}`].value, null);
+  };
+  try {
+    const [first] = show(of(5, five)), texture = first.volumeFars.value; holds(first, five);
+    const [again] = show(of(5, five)); assert.equal(again.volumeFars.value, texture, 'the one it had');
+    // Another pose of one of them: the same texture, those texels changed.
+    const moved = heldGrid(5); moved.far.image.data.fill(777); const [posed] = show(of(5, [held[0], moved, ...held.slice(2, 5)])); assert.equal(posed.volumeFars.value, texture); holds(posed, [held[0], moved, ...held.slice(2, 5)]);
+    // Two such groups: a texture each. One converted mesh more: another texture, the old one let go of.
+    let gone = 0; texture.addEventListener('dispose', () => gone++);
+    const [one, two] = show(of(5, five), of(4, held)); assert.equal(one.volumeFars.value, texture); assert.notEqual(two.volumeFars.value, texture); holds(one, five); holds(two, held.slice(0, 4)); assert.equal(gone, 0);
+    let second = 0; two.volumeFars.value.addEventListener('dispose', () => second++);
+    const [six] = show(of(6, [...five, sixth])); assert.notEqual(six.volumeFars.value, texture); holds(six, held); assert.equal(gone, 1);
+    assert.ok(empty(two), 'and nothing is held on to for the group that is gone'); assert.equal(second, 1);
+    // Two of them gone: nothing of theirs is held on to.
+    const [four] = show(of(4, held)); holds(four, held.slice(0, 4));
+    // Three of them: the usual programs, and each far texture by itself.
+    let larger = 0; four.volumeFars.value.addEventListener('dispose', () => larger++);
+    const [three] = show(of(3, held)); assert.equal('volumeFars' in three, false); assert.ok(empty(four), 'the larger ones hold nothing now'); assert.equal(larger, 1); held.slice(0, 3).forEach(({ near, far }, slot) => { assert.equal(three[`volumeFar${slot}`].value, far); assert.equal(three[`volumeNear${slot}`].value, near); });
+    // Many shapes and no converted mesh: none, and the texture the group had is let go of.
+    let unread = 0; show(of(4, held))[0].volumeFars.value.addEventListener('dispose', () => unread++);
+    const many = Array.from({ length: 20 }, (_, i) => sdf('sphere', { position: [i * .3, 0, 0] })), [source] = sources(many), [none] = show(previewGroup(source, previewProgram(wasm, source), undefined, true, true));
+    assert.equal(none.volumeFars.value, null); assert.equal(none.volumeNear0.value, null); assert.ok(empty(three), 'nor do the usual ones'); assert.equal(unread, 1);
+    // Back again: all of it is there.
+    const [back] = show(of(3, held)); assert.equal(back, three); held.slice(0, 3).forEach(({ near, far }, slot) => { assert.equal(back[`volumeFar${slot}`].value, far); assert.equal(back[`volumeNear${slot}`].value, near); });
+    holds(show(of(4, held))[0], held.slice(0, 4)); show(); assert.ok(empty(back) && empty(four), 'and nothing with no group on show');
+    const last = show(of(6, [...five, sixth]))[0].volumeFars.value; let end = 0; last.addEventListener('dispose', () => end++); preview.dispose(); assert.equal(end, 1, 'let go of with the display');
+  } finally { preview.dispose(); }
+});
+
+/** A converted mesh's textures as the display takes them, `size` texels each way in the far one. */
+const heldGrid = (size = 4) => ({ near: new THREE.Data3DTexture(new Uint16Array(8), 2, 2, 2), far: new THREE.Data3DTexture(new Uint16Array(size ** 3), size, size, size), nearOrigin: new THREE.Vector3(), nearSpacing: .05,
+  nearCounts: new THREE.Vector3(8, 8, 8), farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(size, size, size), band: .2, threshold: .15, cap: 1, stride: 1 });
+
+test('no program reads more than sixteen textures, which is all a card need offer, whichever picture it draws of however many converted meshes, bent or not', () => {
+  const most = { usual: 0, larger: 0 };
+  for (const [count, bent] of [[PREVIEW_VOLUMES, false], [PREVIEW_VOLUMES, true], [PREVIEW_VOLUMES_MORE, false], [PREVIEW_VOLUMES_BENT, true]]) {
+    const group = locator(), grids = Array.from({ length: count }, (_, i) => { const mesh = volumeMesh([i * .3, 0, 0], .2); mesh.userData.parentId = group.uuid; return mesh; }), outline = sdf('sphere', { position: [.5, 0, 0], parent: group });
+    const field = deformer('field', group), lattice = deformer('lattice', group, { offsets: lifted(), scale: [9, 3, 3] }); field.userData.field.flow = true;
+    // (Converted meshes take Fields alone; a Lattice over a neighbour of theirs is what reads the lattices' own texture.)
+    lattice.userData.lattice.targets = [outline.uuid];
+    const objects = [group, ...grids, outline, ...(bent ? [field, lattice] : [])], textures = new Map(grids.map(mesh => [mesh, heldGrid()])), [source] = sdfPreviewShapes(objects, new Set([...grids, outline]), undefined, mesh => textures.get(mesh) ?? null);
+    const made = previewGroup(source, previewProgram(wasm, source), undefined, true, true); assert.ok(made, `${count} ${bent ? 'bent' : ''}: ${previewRefusal(source, previewProgram(wasm, source), true, true)}`);
+    for (const [whose, material] of Object.entries(materialsOf(made))) for (const picture of ['', 'DEPTH_PASS', 'SETUP_PASS', 'TRACE_PASS', 'SHADOW_PASS', 'PICK_PASS', 'DATA_PASS', 'SOFT_TINT', 'MATRIX_HELD']) {
+      const read = texturesRead(asCompiled(material.fragmentShader, picture ? { ...material.defines, [picture]: '' } : material.defines));
+      assert.ok(read.length <= 16, `${programName(material)} ${picture}: ${read.length}, ${read}`);
+      assert.ok(read.filter(name => name.startsWith('volume')).length === (made.large ? count + 1 : 2 * count), `${programName(material)} ${picture}: every converted mesh's, ${read}`);
+      most[made.large ? 'larger' : 'usual'] = Math.max(most[made.large ? 'larger' : 'usual'], read.length);
+    }
+  }
+  assert.deepEqual(most, { usual: 16, larger: 16 }, 'and it counts them');
+});
+
 /** What the graphics card's compiler reads of a program (its colour, or another `picture`). */
 const read = (material, picture) => asCompiled(material.fragmentShader, picture ? { ...material.defines, [picture]: '' } : material.defines);
 /** A group's own program without the rule that lights the grids of the slots in `smooth` (volume-shading.ts; `crisp`: those
  * read with Crisp edges): the crease rule's light in its place, as in a program that has no such grid. */
 async function withoutLight(shader, smooth, crisp = 0) {
   const { shadedGradientGLSL } = await load('volume-shading');
-  const crease = 'surfaceGradient(point, fineStep, h, value.x)', places = [[shadedGradientGLSL(smooth, crisp, PREVIEW_VOLUMES), ''],
+  const crease = 'surfaceGradient(point, fineStep, h, value.x)', places = [[shadedGradientGLSL(smooth, crisp), ''],
     [/\n    \/\/ \(Asked for once[^\n]*\n[^\n]*\n    vec2 there = value;\n    if \(pickPass > 0\.5\) there = field\(point\);\n    vec3 gradient = shadedGradient\(point, fineStep, h, there\);\n/, '\n'],
     ['vec4(normalize(gradient), thickness)', `vec4(normalize(${crease}), thickness)`], ['\n    vec3 shaded = shade(', `\n    vec3 gradient = ${crease};\n    vec3 shaded = shade(`]];
   return places.reduce((text, [is, was]) => { assert.equal(text.split(is).length, 2, `it holds this once: ${is}`); return text.replace(is, was); }, shader);
@@ -818,7 +974,7 @@ const PLAIN_PAIR = { length: 31140, sha: '7170af10f1b679a40b5b902e583410aab67262
 // pixel thinner, a thickness measured from the eye, a shadow no wider with its way), they saw 8, and at least 23 of the
 // others changed the pictures. So any change to it is stopped here, to be looked at: compare the display's pictures before
 // it and after, on a real graphics card and by the display comparisons (test.yml with gpu_preview), and then take this anew.
-const WHOLE_TEXT = { length: 74840, sha: '8e1a212428fff389ec42bb7710900d2649f610f7b243d88dba1a6a4622733a18' };
+const WHOLE_TEXT = { length: 92561, sha: 'f69ec0a14bc96e833b1360b4b918ade299b1355a1571e69545390764123334d2' };
 test('the text of the display\'s programs is the one whose pictures were last compared', () => {
   assert.deepEqual(digest(materialsOf(gridPair()()).general.fragmentShader), WHOLE_TEXT, 'a change that is meant: compare the pictures before it and after (the comment above), then write the new digest here');
 });
@@ -860,7 +1016,7 @@ test('a group with no Smooth shading has none of its lines in its own program; o
   assert.equal(smoothSlots(smooth), 2); assert.equal(programKey(smooth), '0 1.0.6s0 1.1.6s1h 1.2.0S ');
   assert.equal(specializedProgram(smooth).code, specializedProgram(plain).code, 'the group\'s own steps are the same: the field is what it was');
   // The rule for that slot alone, and one place asks for it, for the picture and a render's normals.
-  const rule = shadedGradientGLSL(2, 0, PREVIEW_VOLUMES);
+  const rule = shadedGradientGLSL(2, 0);
   assert.match(rule, /float volumeShade1\(/); assert.equal(/volumeShade[02]\(|volumeNear[02]\b/.test(rule), false);
   assert.ok(shaded.includes(volumeShadeGLSL(1, false)));
   assert.equal(await withoutLight(shaded, 2), text, 'nothing else in the program differs: the ray finds the surface by the same lookups, with the same reads in its loop');
@@ -908,11 +1064,11 @@ test('converted meshes in groups left to their meshes are not among those the di
   // Blended into an ear under a Symmetry it is not under: the group is left to its mesh.
   const head = volumeMesh(), mirror = locator({ kind: 'symmetry' }), ear = sdf('sphere', { position: [.7, 0, 0], scale: [.3, .3, .3], blend: .2, parent: mirror });
   assert.deepEqual(frame([head, mirror, ear]), { shown: [], drawn: 0, why: ['some of its shapes are mirrored and others are not'] });
-  // Four blended into one: more than the card draws together.
-  const four = Array.from({ length: PREVIEW_VOLUMES + 1 }, (_, i) => volumeMesh([i * .3, 0, 0], .2)), crowded = frame(four);
-  assert.deepEqual([crowded.shown, crowded.drawn, crowded.why], [[], 0, [`more than ${PREVIEW_VOLUMES} converted meshes combine in it`]]);
+  // Nine blended into one: more than the card draws together.
+  const nine = Array.from({ length: PREVIEW_VOLUMES_MORE + 1 }, (_, i) => volumeMesh([i * .3, 0, 0], .2)), crowded = frame(nine);
+  assert.deepEqual([crowded.shown, crowded.drawn, crowded.why], [[], 0, [`more than ${PREVIEW_VOLUMES_MORE} converted meshes or Cages combine in it`]]);
   // Beside one left to its mesh, one drawn is still shown.
-  const apart = volumeMesh([10, 0, 0]), beside = frame([...four, apart]);
+  const apart = volumeMesh([10, 0, 0]), beside = frame([...nine, apart]);
   assert.deepEqual([beside.shown, beside.drawn], [[apart.uuid], 1]);
   // One whose textures are still being made waits by itself, and nothing is said of it: what it touches is drawn
   // meanwhile. In the drag preview, for when meshes are drawn, its whole group waits.
@@ -1396,9 +1552,9 @@ test('a converted mesh rounded by Smooth is drawn in the box of its rounded form
 
 // Every uniform a program names is counted against the card's rows, and a card with 1024 of them is the least that is
 // given the larger programs (ROOMY_UNIFORMS). Counted with nothing packed together, for the programs that hold most.
-test('the largest programs, many Fields in them, fit the rows a roomy card has, in every picture they draw', async () => {
+test('the largest programs, many Fields in them or none, fit the rows a roomy card has, in every picture they draw', async () => {
   const { ROOMY_UNIFORMS } = await load('sdf-raymarch'), group = locator(), field = deformer('field', group); field.userData.field.flow = true;
-  const shapes = Array.from({ length: 20 }, (_, i) => sdf('sphere', { position: [i * .3, 0, 0], parent: group })), [source] = sources([group, ...shapes, field], shapes);
+  const shapes = Array.from({ length: 20 }, (_, i) => sdf('sphere', { position: [i * .3, 0, 0], parent: group }));
   const rows = text => {
     const defines = Object.fromEntries([...text.matchAll(/^\s*#\s*define\s+(\w+)\s*(.*)$/gm)].map(([, name, value]) => [name, value]));
     const size = asked => { let at = asked; while (/[A-Z_]{2,}/.test(at)) at = at.replace(/[A-Z_][A-Z_0-9]+/g, name => { assert.ok(name in defines, name); return `(${defines[name]})`; }); return new Function(`return ${at}`)(); };
@@ -1407,10 +1563,10 @@ test('the largest programs, many Fields in them, fit the rows a roomy card has, 
       for (const name of names.split(',')) total += (type === 'mat4' ? 4 : type === 'mat3' ? 3 : 1) * (/\[(.+)\]/.test(name) ? size(/\[(.+)\]/.exec(name)[1]) : 1);
     return total;
   };
-  for (const [name, material] of Object.entries(materialsOf(previewGroup(source, previewProgram(wasm, source), undefined, true, true)))) {
-    assert.equal(programName(material), `${name} bent large`); for (const define of ['FLOWS', 'MANY']) assert.ok(define in material.defines, define);
+  for (const bent of [true, false]) for (const [name, material] of Object.entries(materialsOf((source => previewGroup(source, previewProgram(wasm, source), undefined, true, true))(sources([group, ...shapes, ...(bent ? [field] : [])], shapes)[0])))) {
+    assert.equal(programName(material), `${name} ${bent ? 'bent ' : ''}large`); for (const define of ['FLOWS', 'MANY']) assert.equal(define in material.defines, bent, define);
     const counted = ['', 'DEPTH_PASS', 'SETUP_PASS', 'TRACE_PASS', 'SHADOW_PASS', 'PICK_PASS', 'DATA_PASS', 'SOFT_TINT'].map(picture => rows(read(material, picture)));
-    assert.ok(Math.min(...counted) > 700, `${counted}: it counts them`); assert.ok(Math.max(...counted) <= ROOMY_UNIFORMS - 24, `${name}: ${counted} rows`);
+    assert.ok(Math.min(...counted) > 600, `${counted}: it counts them`); assert.ok(Math.max(...counted) <= ROOMY_UNIFORMS - 24, `${programName(material)}: ${counted} rows`);
   }
 });
 
@@ -1421,14 +1577,22 @@ test('a form bent in more ways than the display draws is told as the scene is no
   const { default: ts } = await import('typescript'), { sdfDisplayBends, isSDF } = await load('sdf'), { packDeformers, PREVIEW_DEFORMERS, PREVIEW_DEFORMERS_MORE } = await load('sdf-warp'), { withDescendants } = await load('hierarchy');
   const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'), from = source.indexOf('  const bendsRefused = '), to = source.indexOf('  // The modelling tools, from the cylinder handles');
   assert.ok(from > 0 && to > from, 'main.ts holds bendsRefused');
-  const card = { warps: true, roomy: true }, display = { on: true }, group = locator(), ball = sdf('sphere', { parent: group }), other = sdf('sphere', { position: [40, 0, 0] }), objects = [group, ball, other];
+  const WAYS = 'This form is bent in more ways than the graphics card draws', card = { warps: true, roomy: true, larger: ALL_LARGER }, display = { on: true }, group = locator(), ball = sdf('sphere', { parent: group }), other = sdf('sphere', { position: [40, 0, 0] }), objects = [group, ball, other];
   const code = ts.transpileModule(source.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const refused = new Function('objects', 'raymarch', 'sdfDisplayOn', 'sdfDisplayBends', 'packDeformers', 'withDescendants', 'isSDF', `${code}; return bendsRefused;`)(objects, card, () => display.on, sdfDisplayBends, packDeformers, withDescendants, isSDF);
+  const refused = new Function('objects', 'raymarch', 'sdfDisplayOn', 'sdfDisplayBends', 'packDeformers', 'withDescendants', 'isSDF', 'isGridShape', 'gridShown', 'mostGrids', `${code}; return bendsRefused;`)(objects, card, () => display.on, sdfDisplayBends, packDeformers, withDescendants, isSDF, isGridShape, mesh => mesh.userData.copyOf ?? mesh.uuid, mostGrids);
   const bend = (count, over = group) => { for (let i = 0; i < count; i++) objects.push(deformer('field', over, { field: { flow: true } })); };
-  bend(1, other); bend(PREVIEW_DEFORMERS_MORE); assert.deepEqual([refused(group), refused(ball), refused(other)], [false, false, false]);
-  bend(1); assert.deepEqual([refused(group), refused(ball), refused(other)], [true, true, false], 'the last one tips it over, with no frame drawn; another form is not blamed');
-  display.on = false; assert.equal(refused(group), false, 'every form is a mesh then'); display.on = true;
-  card.warps = false; assert.equal(refused(group), false, 'nor on a card that bends nothing'); card.warps = true;
+  bend(1, other); bend(PREVIEW_DEFORMERS_MORE); assert.deepEqual([refused(group), refused(ball), refused(other)], [null, null, null]);
+  bend(1); assert.deepEqual([refused(group), refused(ball), refused(other)], [WAYS, WAYS, null], 'the last one tips it over, with no frame drawn; another form is not blamed');
+  display.on = false; assert.equal(refused(group), null, 'every form is a mesh then'); display.on = true;
+  card.warps = false; assert.equal(refused(group), null, 'nor on a card that bends nothing'); card.warps = true;
   // (A card without the room: from the fourth.)
-  card.roomy = false; assert.equal(refused(other), false); bend(PREVIEW_DEFORMERS - 1, other); assert.equal(refused(other), false); bend(1, other); assert.equal(refused(other), true);
+  card.roomy = false; assert.equal(refused(other), null); bend(PREVIEW_DEFORMERS - 1, other); assert.equal(refused(other), null); bend(1, other); assert.equal(refused(other), WAYS); card.roomy = true;
+  // Cages and converted meshes: a form that nothing bends holds more of them than one that is bent, so the first pull can
+  // take it off the display. (Wrong versions seen to fail here, and not before the review of 31 December: said by nobody; said
+  // of a form that nothing bends yet; every copy of one counted.)
+  const pot = locator(), grids = Array.from({ length: PREVIEW_VOLUMES_BENT + 1 }, (_, i) => { const mesh = volumeMesh([i * .3, 80, 0], .2); mesh.userData.parentId = pot.uuid; return mesh; }), most = count => `A bent form is drawn live with up to ${count} Cages or converted meshes`;
+  objects.push(pot, ...grids); assert.equal(refused(pot), null, 'not bent');
+  bend(1, pot); assert.deepEqual([refused(pot), refused(grids[2]), refused(group)], [most(PREVIEW_VOLUMES_BENT), most(PREVIEW_VOLUMES_BENT), WAYS]);
+  grids[1].userData.copyOf = grids[0].uuid; assert.equal(refused(pot), null, 'two are copies of one'); for (const part of ['bent', 'atlas']) { card.larger = without(part); assert.equal(refused(pot), most(PREVIEW_VOLUMES), part); } card.larger = without('unbent'); assert.equal(refused(pot), null); card.larger = ALL_LARGER;
+  bend(PREVIEW_DEFORMERS_MORE, pot); delete grids[1].userData.copyOf; assert.equal(refused(pot), WAYS, 'where both are so, the one that Bake SDF cures for good');
 });

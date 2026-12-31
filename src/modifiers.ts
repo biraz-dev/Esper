@@ -98,6 +98,18 @@ export function createModifiers(objects: THREE.Mesh[], report: (message: string)
       for (const object of owned) { const state = evaluated.get(object)!; if (state.owned) retireGeometry(state.output); state.release?.(); evaluated.delete(object); }
       owned.clear(); arrayCosts.clear(); previous = ''; identities = []; previousTargets = [];
     },
+    /** The scene's objects have been made anew, each under the id it had (Undo, Redo: main.ts restoreScene). Those whose
+     * surfaces the mesher supplies (`shared`) keep the one they had until it supplies the next, as after any other
+     * change: a linked copy of a group is made of what the group's shapes have. */
+    renew() {
+      const made = new Map(objects.map(mesh => [mesh.uuid, mesh]));
+      for (const object of [...owned]) {
+        const state = evaluated.get(object)!, now = made.get(object.uuid);
+        if (!state.release || !now || now === object) continue;
+        evaluated.delete(object); owned.delete(object);
+        evaluated.set(now, { ...state, source: now.geometry, frames: state.frames.flatMap(frame => made.get(frame.uuid) ?? []) }); now.geometry = state.output; owned.add(now);
+      }
+    },
     update(targets: THREE.Mesh[] = objects) {
       // The signature: every matrix written out (most of its length), then
       // the rest. The matrices are written again only when one differs from

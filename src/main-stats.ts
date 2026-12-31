@@ -11,6 +11,7 @@ import { eyeClosed, isObjectVisible } from './object-visibility';
 import { helpersFor, type storedSharperMoving, type storedHelpers, type storedCompiledSDF, type storedPureSDF, type storedKeepGrids, type storedTightVolumes } from './performance-choices';
 import { createHUD } from './hud';
 import { type PreviewVolume } from './sdf-raymarch';
+import { PREVIEW_VOLUMES } from './grid-slots';
 import { gridCounts } from './volume-source';
 import { isCage } from './grid-shape';
 import { cageReport } from './cage-volumes';
@@ -33,6 +34,8 @@ export type StatsDeps =
   getFlatShown(): 'Matrix' | 'Analysis' | null;
   volumesShown: Map<string, { volume: PreviewVolume; own: boolean; }>;
   volumeTextures: ReturnType<typeof createVolumeTextures>;
+  /** The bytes of the textures in which larger forms' far ones lie together. */
+  getAtlasBytes(): number;
   nearTexels: number | undefined;
   gpuAxis: number;
   getMotionMode(): MotionMode;
@@ -66,8 +69,8 @@ export type StatsDeps =
 
 export function createStats(deps: StatsDeps) {
   const {
-    viewport, renderer, ambientOcclusion, view, invalidate, sharper, getFlatShown, volumesShown, volumeTextures, nearTexels, gpuAxis, getMotionMode,
-    sharperActive, motion, gpuTimer, getSharperMoving, matrixPreview, objects, getFrameTimes, sdf, sdfDisplayOn, aoButton, getHelperChoice, cores,
+    viewport, renderer, ambientOcclusion, view, invalidate, sharper, getFlatShown, volumesShown, volumeTextures, getAtlasBytes, nearTexels, gpuAxis,
+    getMotionMode, sharperActive, motion, gpuTimer, getSharperMoving, matrixPreview, objects, getFrameTimes, sdf, sdfDisplayOn, aoButton, getHelperChoice, cores,
     compiledAllowed, getCompiledSDF, meshedLine, surfaceAnalysis, getPureSDF, getSdfDisplayProblem, getKeepGrids, getOpening, openingReadout,
     getVolumeBoxes, getTightVolumes, getPaintSaid, GPU_STAGES, GPU_STAGE_NAMES, getHudShown, setHudShown, getSelected,
   } = deps;
@@ -120,7 +123,7 @@ export function createStats(deps: StatsDeps) {
       : maxCount < gpuAxis ? `the display takes ${maxCount} texels a side at most` : `this GPU takes ${maxCount} texels a side`;
     return `${shown.length > 1 ? `${shown.length} objects, the largest ` : ''}${volume.nearCounts.x} × ${volume.nearCounts.y} × ${volume.nearCounts.z} texels, ${
       volume.stride > 1 ? `every ${ordinal} node (${why})` : 'every node'} · ${megabytes(2 * ((volume.crisp ? 2 : 1) * texels(volume) + volume.farCounts.x * volume.farCounts.y * volume.farCounts.z))} MB · ${
-      Math.round(bytes / 1048576)} of ${limit / 1048576} MB held${crispShown ? ` · Crisp edges on ${crispShown === shown.length ? (crispShown > 1 ? 'all' : 'it') : `${crispShown} of them`} (two values a texel)` : ''}`;
+      Math.round(bytes / 1048576)} of ${limit / 1048576} MB held${getAtlasBytes() ? `, and ${megabytes(getAtlasBytes())} MB for forms of more than ${PREVIEW_VOLUMES}` : ''}${crispShown ? ` · Crisp edges on ${crispShown === shown.length ? (crispShown > 1 ? 'all' : 'it') : `${crispShown} of them`} (two values a texel)` : ''}`;
   };
   const median = (values: number[]) => values.length ? [...values].sort((a, b) => a - b)[values.length >> 1] : NaN;
   // What Stats → Performance says of the resolution while moving. With Matrix's colours or Analysis's on screen

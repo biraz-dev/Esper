@@ -2,7 +2,68 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 31 December: a new shape or Cage shows at once, and the first soft pull no longer freezes
+## 31 December: up to eight Cages in one form, drawn live
+
+On your word of 30 December: "There is a delay in display feedback with the cage objects. … it takes a minute for the shape to pop into view when there is a bunch going on in the scene. Anyway to improve this?" This is its second half.
+
+**What you should see**
+
+- **A form of up to eight Cages or converted shapes shows every change at once**, as one of three has until now. From the fourth on, each change waited for the whole form's mesh.
+- **It keeps its shadows and its soft shade.** Until now a form lost both at its fourth Cage.
+- **Nothing leaves the screen while its mesh is being made.** Until now a form was gone for that long at its fourth Cage. And an Undo, of anything, took away every form that was a mesh and every linked copy, until they were meshed again. Now what you saw stays until the mesh is there.
+- **To try it**: a hard refresh first (Ctrl+Shift+R). Add one Cage of each of the four kinds from the Create menu so that they blend, then a fifth, and move a point on it. Then drag the whole form about, or cut into it. (Two Cages of one kind are alike until a point of one is moved, and count as one.)
+
+**What was in the way.** The shapes are drawn by programs on the graphics card, and a card need let a program read no more than sixteen pictures at a time. Each Cage takes two, a fine one of its surface and a coarse one of the space around it, and the page needs some for itself. So three was the most. Now a form of more puts all the coarse ones into one picture.
+
+**Measured** here on the Radeon, in a new session with nothing remembered by the graphics driver: Cages that all differ, added one after another to one blended form.
+
+| | shown after, with the last update | now |
+|---|---|---|
+| the fourth Cage | 1.3 s | 0.4 s |
+| the sixth | 1.5 to 4.6 s | 0.07 s |
+| the last of eight, moved | 2.3 s | 0.05 s |
+| a ball blended into them, moved | 1.4 s | 0.04 s |
+
+After each new Cage the form's own programs are built while your hand rests, and the picture stands still for up to 0.35 s at a time.
+
+**Picks made while building, all yours to change**
+
+1. **Eight, and five where a Field, a Lattice or a soft pull bends the form**: what sixteen pictures leave room for.
+2. **Cages that are alike count once**: two of one kind from the Create menu, or a duplicate, until a point of one is moved. So a form can hold more than eight.
+3. **The programs for so many are built once a form holds three, or once the whole scene holds four**, while your hand rests. So neither a fourth Cage nor two forms dragged into each other wait for them.
+4. **A soft pull on a form of six to eight takes it to its mesh**, since a bent form holds five. The line at the bottom says why as the pull begins, and names Bake SDF as the way to go on when you let go.
+5. **A form on its way to its mesh stands as you last saw it** until the mesh has come: about three seconds for six Cages here. So two forms dragged together past eight stand where they met, though your hand has gone on, and a pull shows nothing of itself on the clay for that long.
+6. **A graphics card that cannot build one of the larger programs, or has no memory for the larger picture**, draws the forms that need it from their meshes, and everything else as before.
+
+**Limits**
+
+- **Past eight (or five), a form is drawn from its mesh as before**, and each change waits for it.
+- **A graphics card with little room for a program's numbers** still draws three. Stats → Display says when a form is drawn from its mesh, and why.
+- **A project opened with such a form in it** builds the first of these programs as it opens (about 0.3 s here).
+- **While a form waits for its mesh**, a shape of it that you delete or hide takes the rest off the screen until the mesh comes, and a shape that goes straight from one full form into another is seen nowhere until then.
+- **The larger picture takes 10 to 18 MB for eight Cages**, as a rule, on the card and in the page. Stats → Display counts it.
+- **A card that really runs out of memory for it was not tried**: only a stand-in for one.
+- **A frame of such a form** costs the graphics card up to about a tenth more than with a coarse picture for each Cage, which only a card that lets a program read more than sixteen could do.
+- **In a browser without a graphics card** (not yours), a click waits for the picture under way: 25 s with eight Cages in one form, and 7.4 s with three, where it was 6.2.
+- Nothing was measured on the Chromebook.
+
+**Reviewed four times before this**, for what the page does, for the drawing itself, the whole, and what stays on the screen. No reader found a wrong picture. What they found is mended:
+
+- A soft pull on a form of six to eight took it off the screen until its mesh came, about three seconds, and said why only when you let go.
+- Two forms dragged together so that they held more than three built the programs in the middle of the drag, and the first click after it waited too.
+- A larger program that a card could not build cost the page its whole display. A card is now asked before anything is drawn with one, and what it refuses is given up by itself: the programs for plain forms, those for bent ones, or the one picture.
+- Where the card had no memory for the one picture, what the same frame had sent for other forms was given up with it.
+- The textures of a large form stayed in memory after it was deleted.
+- Some graphics cards would have lost their forms of 17 to 48 plain shapes, which have nothing to do with Cages.
+- Eight Cages alike took nearly twice the room they need in the one picture, and Stats did not count it.
+- Where the one picture is made, a set of shapes that found no room in it would have stopped the page. None was found in 1.2 million tries, and now it is given the room.
+- While a form waited for its mesh, a Shell made on it began with a wall for a form of another size, and Box, Lasso and Paint took its shapes by their middles alone. With Draw meshes ticked, a Shell made straight after an Undo went by the size from before it.
+- After an Undo of anything, blue boxes stood round every shape of a form that is drawn from its mesh, until it was meshed again.
+- With nothing else on the screen than forms waiting for their meshes, something in your hand that the display does not draw got no mesh until you let go.
+
+**Found on the way, and mended**: a blue box stood round a new shape that you could see, until it was meshed, where a linked copy shows its group or Stats was open. And **a cut could be made too small**, for the size its shape had when it was last meshed: a ball put on the floor while small, and made large afterwards, kept 54% of itself where a line through its middle should have left half.
+
+## 31 December: a new shape or Cage shows at once, and the first soft pull no longer freezes (live 12:19 UTC, 31 December)
 
 On your word of 30 December: "There is a delay in display feedback with the cage objects. I know we've been asking for a lot. But it takes a minute for the shape to pop into view when there is a bunch going on in the scene. Anyway to improve this?"
 
