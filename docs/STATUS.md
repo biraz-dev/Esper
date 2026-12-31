@@ -63,6 +63,8 @@ After each new Cage the form's own programs are built while your hand rests, and
 - With nothing else on the screen than forms waiting for their meshes, something in your hand that the display does not draw got no mesh until you let go.
 - And one that GitHub's own tests found after them: a converted mesh given a Detail that cannot be made stayed as it was last drawn for good, even when it was moved. It shows its import again, as before, and goes with your hand. A fifth reader looked at that mend and found two small faults, both mended: such a form lost a ball that had once been meshed while it lay inside another shape, though it stood outside now; and a form could stay as it was last drawn, its mesh there, until your next edit.
 
+(On that mend one of GitHub's tests of Matrix failed, by a fault of its own that is as old as the test: it could compare a picture taken while the line over the view still said "updating…" with one taken after. It waits for that now.)
+
 **Found on the way, and mended**: a blue box stood round a new shape that you could see, until it was meshed, where a linked copy shows its group or Stats was open. And **a cut could be made too small**, for the size its shape had when it was last meshed: a ball put on the floor while small, and made large afterwards, kept 54% of itself where a line through its middle should have left half.
 
 ## 31 December: a new shape or Cage shows at once, and the first soft pull no longer freezes (live 12:19 UTC, 31 December)

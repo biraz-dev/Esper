@@ -723,8 +723,13 @@ test('the piece that is out, with Blocked surface per pixel ticked: blocked surf
   await settled(page);
   // Two blocks only: they leave the top hole's wall trapped, each its half.
   await revealControl(page, '#matrix-pieces');
+  const answers = Number(await line(page).getAttribute('data-results'));
   await page.locator('#matrix-pieces').fill('2');
   await expect(line(page)).toHaveAttribute('data-pieces', '2');
+  // (The two are checked as solids a moment after the slider moved. Waited for: the line says "· updating…" meanwhile,
+  // which stood over the first of the pictures compared below and not the second, on GitHub on 31 December.)
+  await expect(line(page)).toHaveAttribute('data-results', String(answers + 1), { timeout: 120_000 });
+  await settled(page);
   // The tick box, on to begin with (the owner's Stats of 22 November 2026 hold 60 fps with it); unticked here first.
   await expect(page.locator('#matrix-blocked')).toBeChecked();
   await page.locator('#matrix-blocked').evaluate(box => box.click());
