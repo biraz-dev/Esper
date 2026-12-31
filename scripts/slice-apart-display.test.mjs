@@ -16,7 +16,7 @@ import { makeScene, samples, own, blended, cutBy, sdfFieldAt, sdfFormParts, JUST
 // What this does not see: the shapes' distances as the graphics card works them out, which differ from the mesher's
 // in their last bits as they always have. That takes a browser (the GPU display comparison).
 const { sdfPreviewShapes } = await load('sdf');
-const { previewProgram, previewGroup, holdsSlicedPieces, specializedProgram } = await load('sdf-raymarch');
+const { previewProgram, previewGroup, specializedProgram } = await load('sdf-raymarch');
 const f = Math.fround;
 // (A material the display draws, as the page's shapes have: with any other it draws no group at all.)
 const drawable = new THREE.MeshMatcapMaterial({ matcap: new THREE.Texture() });
@@ -70,8 +70,8 @@ function displayed(scene, points, counted) {
     if (!source) return null;
     const program = previewProgram(wasm, source), group = program && previewGroup(source, program, () => 0, true, true);
     if (!group) { counted.refused = (counted.refused ?? 0) + 1; return null; }
-    const apart = holdsSlicedPieces(group);
-    assert.equal(apart, program.some((value, at) => at % 4 === 0 && value === 6));
+    const holds = steps => steps.some((value, at) => at % 4 === 0 && value === 6), apart = holds(program);
+    assert.equal(holds(group.program.subarray(0, group.steps * 4)), apart, 'the graphics card is handed that step');
     if (apart) {
       counted.forms = (counted.forms ?? 0) + 1;
       counted.deepest = Math.max(counted.deepest ?? 0, depth(program));

@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
-import { withoutDefine } from './display-sources.mjs';
+import { asCompiled, codeOf, programName, standInRenderer, standInTimer } from './display-sources.mjs';
 
 // What the GPU drag preview's shader is given (src/sdf-raymarch.ts): the
 // records Rust reads, in the mesher's group order, and the program Rust makes
@@ -32,6 +33,21 @@ function locator(extra = {}) {
 }
 const sources = (objects, moving = objects) => sdfPreviewShapes(objects, new Set(moving));
 const drawn = (source, selection) => previewGroup(source, previewProgram(wasm, source), selection);
+/** The materials the display draws `group` with: the general program's, as it is first drawn, and its own, once that is
+ * built; on a card with the uniforms for the larger programs, or (`roomy` false) without. */
+function materialsOf(group, roomy = true) {
+  const scene = new THREE.Scene(), renderer = standInRenderer(), { later, now, pass } = standInTimer();
+  renderer.capabilities.maxFragmentUniforms = roomy ? 1024 : 224;
+  const preview = createRaymarchPreview(scene, renderer, { later, now });
+  const draw = () => { preview.show([group], 1e-3); return scene.children.find(child => child.userData.gpuPreview).material; };
+  try {
+    const general = draw();
+    renderer.ready = () => true; pass();
+    const own = draw();
+    assert.ok(!('ESPER_SDF_COMPILED' in general.defines) && 'ESPER_SDF_COMPILED' in own.defines);
+    return { general, own };
+  } finally { preview.dispose(); }
+}
 
 // Every model has its own copy of its material: copies that look the same
 // (matcap and colour, all the shader reads) share a slot, so where their
@@ -516,8 +532,8 @@ test('a converted mesh is drawn across the hand-over to its far texture graduall
   } finally { preview.dispose(); }
 });
 
-// The few GLSL statements a hand-over's lines are made of, run here: declarations of floats and vectors,
-// `if` with a block, `return`; arithmetic on floats and vectors (one float with a vector: each component), the
+// The few GLSL statements a hand-over's lines are made of, run here: declarations of floats and vectors, a new
+// value for one, `if` with a block, `return`; arithmetic on floats and vectors (one float with a vector: each component), the
 // comparisons, `?:`, swizzles (.x, .xyz, .w), and abs, min, max, clamp, mix and step. Enough to run the lines
 // themselves against volumeHandOver, not a GLSL compiler: anything else throws.
 function runGLSL(code, variables) {
@@ -565,6 +581,7 @@ function runGLSL(code, variables) {
     if (token === '{') { let done = null; while (peek() !== '}') done = statement(run && !done) ?? done; take('}'); return done; }
     if (token === 'if') { take('('); const condition = expression(); take(')'); return statement(run && !!condition); }
     if (token === 'return') { const value = expression(); take(';'); return run ? { value } : null; }
+    if (peek() === '=') { take('='); const value = expression(); take(';'); if (run) scope[token] = value; return null; }
     if (!['float', 'vec2', 'vec3', 'vec4'].includes(token)) throw new Error(`GLSL: ${token}`);
     do { const name = take(); take('='); const value = expression(); if (run) scope[name] = value; } while (peek() === ',' && take(','));
     take(';');
@@ -580,18 +597,15 @@ function runGLSL(code, variables) {
 test('a converted mesh\'s hand-over to its far texture: the plain switch unflagged, and flagged no step, no value under the hand-over or over both reads', async () => {
   const { volumeHandOver, VOLUME_HAND_OVER_GLSL } = await load('sdf-raymarch');
   const band = .2, threshold = .15, reads = [-.3, -.17, -.12, -.05, 0, .05, .12, .149, .15, .17, .2, .3, .6];
-  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
-  try {
-    const objects = [volumeMesh(), sdf('sphere', { position: [.6, 0, 0], blend: .2 })];
-    const [source] = sdfPreviewShapes(objects, new Set(objects), undefined, () => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05,
-      nearCounts: new THREE.Vector3(8, 8, 8), farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band, threshold, cap: 1, stride: 1 }));
-    preview.show([previewGroup(source, previewProgram(wasm, source))], 1e-3);
-    const text = scene.children.find(child => child.userData.gpuPreview).material.fragmentShader;
-    for (let slot = 0; slot < PREVIEW_VOLUMES; slot++) {
-      const lookup = text.slice(text.indexOf(`float volumeDistance${slot}(`), text.indexOf(`float volumeBound${slot}(`));
-      assert(lookup.includes(`${VOLUME_HAND_OVER_GLSL(slot)}\n  }`), `slot ${slot}'s lookup ends with the lines volumeHandOver follows`);
-    }
-  } finally { preview.dispose(); }
+  const objects = [volumeMesh(), sdf('sphere', { position: [.6, 0, 0], blend: .2 })];
+  const [source] = sdfPreviewShapes(objects, new Set(objects), undefined, () => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05,
+    nearCounts: new THREE.Vector3(8, 8, 8), farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band, threshold, cap: 1, stride: 1 }));
+  // (The general program's lookup is told whether the slot is widened by the shape that asks; a group's own holds the lines for one or the other.)
+  const { general, own: compiled } = materialsOf(previewGroup(source, previewProgram(wasm, source)));
+  for (const [{ fragmentShader: text }, wide] of [[general, 'told'], [compiled, false]]) for (let slot = 0; slot < PREVIEW_VOLUMES; slot++) {
+    const lookup = text.slice(text.indexOf(`float volumeDistance${slot}(`), text.indexOf(`float volumeBound${slot}(`));
+    assert(lookup.includes(`${VOLUME_HAND_OVER_GLSL(slot, wide)}\n  }`), `slot ${slot}'s lookup ends with the lines volumeHandOver follows`);
+  }
   for (const stored of [-.3, -.2, -.17, -.12, -.01, 0, .01, .12, .149, .15, .17, .2, .3]) for (const extended of reads) {
     const plain = volumeHandOver(stored, extended, band, threshold, 0), flagged = volumeHandOver(stored, extended, band, threshold, 1);
     const sign = stored < 0 ? -1 : 1, own = Math.abs(stored);
@@ -622,9 +636,11 @@ test('a converted mesh\'s hand-over to its far texture: the plain switch unflagg
     const top = wide ? reachAt : [bandAt, bandAt], c = p.map((v, axis) => (v - origin[axis]) / spacing);
     const edge = wide ? Math.min(...c.map((v, axis) => Math.min(v, counts[axis] - 1 - v))) : Infinity;
     const expected = volumeHandOver(stored, extended, bandAt, thresholdAt, flagged, top, spacing, edge);
-    const got = runGLSL(VOLUME_HAND_OVER_GLSL(slot, wide), { stored, extended, p, near: [...origin, spacing], range: [bandAt, thresholdAt, 1, flagged],
-      [`volumeNearCounts${slot}`]: [...counts, top[0]], [`volumeFarCounts${slot}`]: [4, 4, 4, top[1]] });
-    assert(Math.abs(got - expected) < 1e-9, `the shader's lines give what volumeHandOver gives (${JSON.stringify({ stored, extended, flagged, wide, top, edge })}: ${got} against ${expected})`);
+    const given = { stored, extended, p, near: [...origin, spacing], range: [bandAt, thresholdAt, 1, flagged],
+      [`volumeNearCounts${slot}`]: [...counts, top[0]], [`volumeFarCounts${slot}`]: [4, 4, 4, top[1]] };
+    // (Both ways the lines are written: for a slot known to be widened or not, and where the shape that asks says so.)
+    for (const got of [runGLSL(VOLUME_HAND_OVER_GLSL(slot, wide), given), runGLSL(VOLUME_HAND_OVER_GLSL(slot, 'told'), { ...given, wide: wide ? 1 : 0 })])
+      assert(Math.abs(got - expected) < 1e-9, `the shader's lines give what volumeHandOver gives (${JSON.stringify({ stored, extended, flagged, wide, top, edge })}: ${got} against ${expected})`);
   }
   // A near texture holding exact distances past its band (volume-texture.ts widen), .5 outside and .3 inside:
   // its own hand-over lies a texel short of each, and it is always flagged.
@@ -652,7 +668,9 @@ test('a converted mesh\'s hand-over to its far texture: the plain switch unflagg
 });
 
 // Only a slot whose near texture reaches past its band outside reads how far
-// inside its box the point is: every other draws by the lines it had.
+// inside its box the point is: in a group's own program that slot's lookup
+// holds the lines for it, and every other draws by the lines it had. The
+// general program, one for every group, is told by the shape that asks.
 test('a widened converted mesh\'s lookup goes over to its far texture past its near texture\'s box; no other lookup changes', async () => {
   const { VOLUME_HAND_OVER_GLSL } = await load('sdf-raymarch');
   // (A blend of .8 asks it to hold exact distances .2 out, which with two texels passes its band.)
@@ -660,30 +678,26 @@ test('a widened converted mesh\'s lookup goes over to its far texture past its n
   // (Its hand-over as volume-textures.ts upload gives it: a texel short of the farther reach.)
   const textures = reach => () => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8),
     farOrigin: new THREE.Vector3(), farSpacing: .1, farCounts: new THREE.Vector3(4, 4, 4), band, threshold: reach ? Math.max(band, ...reach) - .05 : threshold, cap: 1, stride: 1, ...(reach ? { reach } : {}) });
-  const shader = (reach, shapes = objects, uniforms) => {
-    const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
-    try {
-      const [source] = sdfPreviewShapes(shapes, new Set(shapes), undefined, textures(reach));
-      preview.show([previewGroup(source, previewProgram(wasm, source))], 1e-3);
-      const { material } = scene.children.find(child => child.userData.gpuPreview);
-      uniforms?.(material.uniforms);
-      return material.fragmentShader;
-    } finally { preview.dispose(); }
+  // What each program draws it with, and what the converted mesh's record tells the general one (its fourth size).
+  const drawnWith = (reach, shapes = objects) => {
+    const [source] = sdfPreviewShapes(shapes, new Set(shapes), undefined, textures(reach)), group = previewGroup(source, previewProgram(wasm, source)), { general, own } = materialsOf(group);
+    return { general: general.fragmentShader, own: own.fragmentShader, uniforms: own.uniforms, told: group.sizes[group.shapes.indexOf(shapes[0]) * 4 + 3] };
   };
   const lookup = (text, slot) => text.slice(text.indexOf(`float volumeDistance${slot}(`), text.indexOf(`float volumeBound${slot}(`));
-  const plain = shader(), inside = shader([band, .35]), outside = shader([.3, band]);
+  const plain = drawnWith(), inside = drawnWith([band, .35]), outside = drawnWith([.3, band]);
   assert.notEqual(VOLUME_HAND_OVER_GLSL(0, true), VOLUME_HAND_OVER_GLSL(0));
-  assert.equal(inside, plain, 'widened inside alone: no box to pass, the same shader');
-  assert(lookup(outside, 0).includes(`${VOLUME_HAND_OVER_GLSL(0, true)}\n  }`), 'widened outside: its lookup reads its box');
-  for (let slot = 1; slot < PREVIEW_VOLUMES; slot++) assert.equal(lookup(outside, slot), lookup(plain, slot), `slot ${slot}'s as it was`);
-  assert.equal(outside.replace(lookup(outside, 0), ''), plain.replace(lookup(plain, 0), ''), 'and the rest of the shader');
-  // In a bent group (software WebGL lost the page its graphics context drawing those lines there, through the
-  // bent shader that stands in for its own program) a widened near texture is drawn as one of its band: its
-  // values to the band are the same, and past it the far one is taken, as it was.
+  assert.equal(inside.own, plain.own, 'widened inside alone: no box to pass, the same program');
+  assert(lookup(outside.own, 0).includes(`${VOLUME_HAND_OVER_GLSL(0, true)}\n  }`), 'widened outside: its lookup reads its box');
+  for (let slot = 1; slot < PREVIEW_VOLUMES; slot++) assert.equal(lookup(outside.own, slot), lookup(plain.own, slot), `slot ${slot}'s as it was`);
+  assert.equal(outside.own.replace(lookup(outside.own, 0), ''), plain.own.replace(lookup(plain.own, 0), ''), 'and the rest of the program');
+  assert.deepEqual([plain, inside, outside].map(({ told }) => told), [0, 0, 1], 'the general one is told');
+  assert.ok([inside, outside].every(({ general }) => general === plain.general), 'and is one for them all');
+  // In a bent group a widened near texture is drawn as one of its band (software WebGL lost the page its graphics
+  // context drawing those lines there): its values to the band are the same, and past it the far one is taken.
   const pushed = volumeMesh(), bent = [pushed, sdf('sphere', { position: [.6, 0, 0], blend: .8 }), deformer('field', pushed)];
-  let reaches;
-  const widened = shader([.3, .35], bent, uniforms => { reaches = [uniforms.volumeNearCounts0.value.w, uniforms.volumeFarCounts0.value.w, ...uniforms.volumeRange0.value.toArray().slice(1, 2), uniforms.volumeRange0.value.w]; });
-  assert.equal(lookup(widened, 0), lookup(shader(undefined, bent), 0), 'bent: its lookup as its band\'s');
+  const widened = drawnWith([.3, .35], bent), { uniforms } = widened;
+  const reaches = [uniforms.volumeNearCounts0.value.w, uniforms.volumeFarCounts0.value.w, uniforms.volumeRange0.value.y, uniforms.volumeRange0.value.w];
+  assert.equal(lookup(widened.own, 0), lookup(drawnWith(undefined, bent).own, 0), 'bent: its lookup as its band\'s'); assert.equal(widened.told, 0, 'and so told');
   assert.deepEqual(reaches.map(v => Math.round(v * 1e9) / 1e9), [band, band, threshold, 1], 'its band both ways, and its hand-over, gradually');
 });
 
@@ -763,129 +777,104 @@ test('a converted mesh without textures yet, or a group with too many, is left t
   assert.equal(drawn(crowded), null, `more than ${PREVIEW_VOLUMES} converted meshes in a group`);
 });
 
-/** An unbent group's interpreter without the rules that light its shapes smoothly (volume-shading.ts): the shader it had
- * before there were any. It holds a Cage's in each texture slot, a Cage in the group or not, but in those of `ticked`
- * meshes, which have a rule of their own; `crisp`: the slots read with Crisp edges. */
-async function withoutLight(shader, ticked = 0, crisp = 0) {
-  const { shadedGradientGLSL } = await load('volume-shading'), slots = 2 ** PREVIEW_VOLUMES - 1, rules = shadedGradientGLSL(ticked | (slots & ~ticked) << PREVIEW_VOLUMES, crisp, PREVIEW_VOLUMES);
-  assert.equal(shader.split(rules).length, 2, 'it holds those rules, once');
-  // (They are asked for in one place, before the picture and a render's normals part: each had the crease rule's for itself.)
-  const asked = /\n    \/\/ \(Asked for once[^\n]*\n[^\n]*\n    vec2 there = value;\n    if \(pickPass > 0\.5\) there = field\(point\);\n    vec3 gradient = shadedGradient\(point, fineStep, h, there\);\n/;
-  const places = [[asked, '\n'], ['vec4(normalize(gradient), thickness)', 'vec4(normalize(surfaceGradient(point, fineStep, h, value.x)), thickness)'],
-    ['\n    vec3 shaded = shade(point, gradient, value.y);', '\n    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);\n    vec3 shaded = shade(point, gradient, value.y);']];
-  // (A soft selection's gradient lies behind a define of its own, which no plain program sets: soft-tint.test.mjs. And a
-  // Field that flows lies behind FLOWS, which only a group that holds one sets.)
-  // (And the room for more Fields and Lattices behind MANY, taken out first: it stands within FLOWS.)
-  return withoutDefine(withoutDefine(places.reduce((text, [asks, was]) => { assert.equal(text.split(asks).length, 2, String(asks)); return text.replace(asks, was); }, withoutDefine(shader.replace(rules, ''), 'MANY')), 'SOFT_TINT'), 'FLOWS');
+/** What the graphics card's compiler reads of a program (its colour, or another `picture`). */
+const read = (material, picture) => asCompiled(material.fragmentShader, picture ? { ...material.defines, [picture]: '' } : material.defines);
+/** A group's own program without the rule that lights the grids of the slots in `smooth` (volume-shading.ts; `crisp`: those
+ * read with Crisp edges): the crease rule's light in its place, as in a program that has no such grid. */
+async function withoutLight(shader, smooth, crisp = 0) {
+  const { shadedGradientGLSL } = await load('volume-shading');
+  const crease = 'surfaceGradient(point, fineStep, h, value.x)', places = [[shadedGradientGLSL(smooth, crisp, PREVIEW_VOLUMES), ''],
+    [/\n    \/\/ \(Asked for once[^\n]*\n[^\n]*\n    vec2 there = value;\n    if \(pickPass > 0\.5\) there = field\(point\);\n    vec3 gradient = shadedGradient\(point, fineStep, h, there\);\n/, '\n'],
+    ['vec4(normalize(gradient), thickness)', `vec4(normalize(${crease}), thickness)`], ['\n    vec3 shaded = shade(', `\n    vec3 gradient = ${crease};\n    vec3 shaded = shade(`]];
+  return places.reduce((text, [is, was]) => { assert.equal(text.split(is).length, 2, `it holds this once: ${is}`); return text.replace(is, was); }, shader);
 }
-
-// Crisp edges (a converted object's tick): its near texture holds two values a
-// texel, and its slot's lookup joins them after its one read. A group with no
-// such mesh is drawn by the shader it always had, to the letter: the digests
-// below were taken from the source before Crisp edges existed (and taken again
-// on 13 December, when each slot's lookup gained its gradual hand-over to the
-// far texture, volumeDistances: those lines and a comment are all that changed;
-// and again when that hand-over learnt of a near texture widened past its band:
-// those lines alone; since 25 December, when it came to hold the rule that
-// lights a Cage's curves, that rule is taken out first: withoutLight).
-test('a group with no Crisp edges is drawn by the shader it always had; one with them joins two values in that mesh\'s lookup alone, with no further read', async () => {
-  const { createHash } = await import('node:crypto');
-  const { specializedProgram, programKey, crispSlots } = await load('sdf-raymarch');
-  const sha = text => createHash('sha256').update(text).digest('hex');
-  const held = crisp => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8), farOrigin: new THREE.Vector3(), farSpacing: .1,
-    farCounts: new THREE.Vector3(4, 4, 4), band: .2, threshold: .15, cap: 1, stride: 1, ...(crisp ? { crisp: true } : {}) });
-  const a = volumeMesh(), b = volumeMesh([.4, 0, 0], .2), ball = sdf('sphere', { position: [.6, 0, 0], blend: .3 });
-  // (Shapes fold in the order of their ids: named, so that the group's own code is the one whose digest was taken.)
-  [a, b, ball].forEach((mesh, index) => { mesh.uuid = `00000000-0000-4000-8000-00000000000${index}`; });
-  const group = ticked => {
-    const textures = new Map([[a, held(false)], [b, held(ticked)]]);
-    const [source] = sdfPreviewShapes([a, b, ball], new Set([a, b, ball]), undefined, mesh => textures.get(mesh) ?? null);
+const sha = text => createHash('sha256').update(text).digest('hex');
+/** A digest of a program's code, whatever its comments say. */
+const digest = source => { const code = codeOf(source); return { length: code.length, sha: sha(code) }; };
+/** Two converted meshes and a ball, blended: named, since shapes fold in the order of their ids, so that the group's own
+ * code is the one whose digest was taken. */
+function gridPair() {
+  const all = [volumeMesh(), volumeMesh([.4, 0, 0], .2), sdf('sphere', { position: [.6, 0, 0], blend: .3 })];
+  all.forEach((mesh, index) => { mesh.uuid = `00000000-0000-4000-8000-00000000000${index}`; });
+  const held = (crisp, band = .2) => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8), farOrigin: new THREE.Vector3(), farSpacing: .1,
+    farCounts: new THREE.Vector3(4, 4, 4), band, threshold: band - .05, cap: 1, stride: 1, ...(crisp ? { crisp: true } : {}) });
+  /** The group with the second mesh's ticks: Crisp edges, Smooth shading. */
+  return ({ crisp = false, smooth = false, band } = {}) => {
+    const [a, b] = all, textures = new Map([[a, held(false)], [b, held(crisp, band)]]);
+    b.userData.volume = { ...b.userData.volume, smoothShading: smooth };
+    const [source] = sdfPreviewShapes(all, new Set(all), undefined, mesh => textures.get(mesh) ?? null);
+    assert.equal(source.shapes[1].shaded, smooth || undefined); assert.equal('shaded' in source.shapes[0], false);
     return previewGroup(source, previewProgram(wasm, source));
   };
-  const plain = group(false), crisp = group(true);
-  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
-  preview.show([plain], 1e-3);
-  const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, drawn = before.fragmentShader, text = await withoutLight(drawn);
-  assert.equal(text.length, 101890); assert.equal(sha(text), '60209afe227189152ce80e9cf779482c3e3bf26f655ab8cda17c72fb64c76f8d');
+}
+// What the compiler reads of that group's own program with neither tick: no line of theirs. Taken on 30 December, when one
+// text came to serve every group and each picture had a program of its own (by the pictures drawn before and after on a
+// real graphics card, the same to a few millionths); a change to the display that is meant takes it anew. (Last on 31
+// December: all of it inside a condition, no picture of 19 forms any different.)
+const PLAIN_PAIR = { length: 31140, sha: '7170af10f1b679a40b5b902e583410aab672629cfbd85f6508d54f794f3be668' };
+
+// The text that every program is made from (the general ones', before its defines are looked at). The tests see little of
+// what it draws: of 34 wrong changes to it that a reviewer made on 31 December (a march that gives up sooner, an outline a
+// pixel thinner, a thickness measured from the eye, a shadow no wider with its way), they saw 8, and at least 23 of the
+// others changed the pictures. So any change to it is stopped here, to be looked at: compare the display's pictures before
+// it and after, on a real graphics card and by the display comparisons (test.yml with gpu_preview), and then take this anew.
+const WHOLE_TEXT = { length: 74840, sha: '8e1a212428fff389ec42bb7710900d2649f610f7b243d88dba1a6a4622733a18' };
+test('the text of the display\'s programs is the one whose pictures were last compared', () => {
+  assert.deepEqual(digest(materialsOf(gridPair()()).general.fragmentShader), WHOLE_TEXT, 'a change that is meant: compare the pictures before it and after (the comment above), then write the new digest here');
+});
+
+// Crisp edges (a converted object's tick): its near texture holds two values a texel, and its slot's lookup joins them
+// after its one read. A group with no such mesh has none of it in its own program.
+test('a group with no Crisp edges has none of its lines in its own program; one with them joins two values in that mesh\'s lookup alone, with no further read; the general program is told which', async () => {
+  const { specializedProgram, programKey, crispSlots } = await load('sdf-raymarch'), group = gridPair();
+  const plain = group(), crisp = group({ crisp: true }), [first, second] = [plain, crisp].map(materialsOf), text = read(first.own), joined = read(second.own);
+  assert.deepEqual(digest(text), PLAIN_PAIR);
   assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S '); assert.equal(sha(specializedProgram(plain).code), 'e69144cbfc9aa7e38df715ad687327fbd0e2c68158cfe992b928cf930a2499f3');
   assert.equal(crispSlots(plain.volumes), 0); assert.equal(text.includes('vec2 faces'), false);
-  // With the tick on the second mesh: another material, whose shader differs in that slot's lookup alone.
+  // With the tick on the second mesh: another program, which differs in that slot's lookup alone.
   assert.equal(crispSlots(crisp.volumes), 2); assert.equal(programKey(crisp), '0 1.0.6s0 1.1.6s1c 1.2.0S ');
   assert.equal(specializedProgram(crisp).code, specializedProgram(plain).code, 'the group\'s own steps are the same: they call the slot\'s lookup');
-  preview.show([crisp], 1e-3);
-  const joined = await withoutLight(box.material.fragmentShader, 0, 2);
-  assert.notEqual(box.material, before); assert.equal(box.material.userData.crisp, 2);
   const lookup = (shader, slot) => shader.slice(shader.indexOf(`float volumeDistance${slot}(`), shader.indexOf(`float volumeBound${slot}(`));
   assert.equal(lookup(joined, 0), lookup(text, 0)); assert.equal(lookup(joined, 2), lookup(text, 2));
   assert.match(lookup(joined, 1), /vec2 faces = textureLod\(volumeNear1, [^;]+\)\.rg;\s+float stored = range\.x \* min\(max\(faces\.x, faces\.y - 1\.0\), faces\.y \+ 1\.0\);/);
   const reads = shader => shader.match(/textureLod\(/g).length;
   assert.equal(reads(lookup(joined, 1)), reads(lookup(text, 1)), 'one near read and one far, as before');
-  assert.equal(joined.replace(lookup(joined, 1), lookup(text, 1)), text, 'nothing else in the shader differs');
-  // And back: the material it had, with the shader it had.
-  preview.show([plain], 1e-3);
-  assert.equal(box.material, before); assert.equal(box.material.fragmentShader, drawn);
-  preview.dispose();
+  assert.equal(joined.replace(lookup(joined, 1), lookup(text, 1)), text, 'nothing else in the program differs');
+  // The general program is the same for both: each mesh tells it, by its third size, and it reads no more either.
+  const general = read(first.general); assert.equal(read(second.general), general);
+  assert.deepEqual([plain, crisp].map(({ sizes }) => [sizes[2], sizes[6]]), [[0, 0], [0, 1]]);
+  for (const slot of [0, 1, 2]) assert.equal(reads(lookup(general, slot)), reads(lookup(text, slot)));
 });
 
-// Smooth shading (a converted object's tick): where the mesh alone decides
-// the surface its normal is read from its near texture by a rule of its own
-// (volume-shading.ts), after the ray has found the surface as it always did.
-// A group with no such mesh is drawn by the shader it always had, to the
-// letter (the same digest as above, taken before either tick existed; a Cage's
-// rule, which every interpreter of an unbent group holds, taken out first).
+// Smooth shading (a converted object's tick): where the mesh alone decides the surface its normal is read from its near
+// texture by a rule of its own (volume-shading.ts), after the ray has found the surface as it always did.
 // Seen failing with a Cage's rule in a ticked mesh's slot too.
-test('a group with no Smooth shading is drawn by the shader it always had; one with it shades that mesh by the rule, and reads nothing more to find the surface', async () => {
-  const { createHash } = await import('node:crypto');
-  const { specializedProgram, programKey, smoothSlots, crispSlots } = await load('sdf-raymarch');
-  const { shadedGradientGLSL, volumeShadeGLSL } = await load('volume-shading');
-  const sha = text => createHash('sha256').update(text).digest('hex');
-  const held = (crisp, band = .2) => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(8, 8, 8), farOrigin: new THREE.Vector3(), farSpacing: .1,
-    farCounts: new THREE.Vector3(4, 4, 4), band, threshold: band - .05, cap: 1, stride: 1, ...(crisp ? { crisp: true } : {}) });
-  const a = volumeMesh(), b = volumeMesh([.4, 0, 0], .2), ball = sdf('sphere', { position: [.6, 0, 0], blend: .3 });
-  [a, b, ball].forEach((mesh, index) => { mesh.uuid = `00000000-0000-4000-8000-00000000000${index}`; });
-  const group = (ticked, crisp = false, band) => {
-    b.userData.volume = { ...b.userData.volume, smoothShading: ticked };
-    const textures = new Map([[a, held(false)], [b, held(crisp, band)]]);
-    const [source] = sdfPreviewShapes([a, b, ball], new Set([a, b, ball]), undefined, mesh => textures.get(mesh) ?? null);
-    assert.equal(source.shapes[1].shaded, ticked || undefined); assert.equal('shaded' in source.shapes[0], false);
-    return previewGroup(source, previewProgram(wasm, source));
-  };
-  const plain = group(false), smooth = group(true);
-  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
-  preview.show([plain], 1e-3);
-  const box = scene.children.find(child => child.userData.gpuPreview), before = box.material, drawn = before.fragmentShader, text = await withoutLight(drawn);
-  assert.equal(text.length, 101890); assert.equal(sha(text), '60209afe227189152ce80e9cf779482c3e3bf26f655ab8cda17c72fb64c76f8d');
+test('a group with no Smooth shading has none of its lines in its own program; one with it shades that mesh by the rule, and reads nothing more to find the surface; the general program is told which', async () => {
+  const { specializedProgram, programKey, smoothSlots, crispSlots } = await load('sdf-raymarch'), { shadedGradientGLSL, volumeShadeGLSL } = await load('volume-shading'), group = gridPair();
+  const plain = group(), smooth = group({ smooth: true }), [first, second] = [plain, smooth].map(materialsOf), text = read(first.own), shaded = read(second.own);
+  assert.deepEqual(digest(text), PLAIN_PAIR); assert.doesNotMatch(text, /volumeShade|shadedGradient|litSlope/);
   assert.equal(smoothSlots(plain), 0); assert.equal(programKey(plain), '0 1.0.6s0 1.1.6s1 1.2.0S ');
   assert.deepEqual([...plain.sizes.subarray(0, 8)], [0, 0, 0, 0, 1, 0, 0, 0]);
-  // With the tick on the second mesh: its second size says so, and the group is drawn by another material.
-  assert.deepEqual([...smooth.sizes.subarray(0, 8)], [0, 0, 0, 0, 1, 1, 0, 0]);
+  // With the tick on the second mesh: its second size says so (all the general program is told), and the group's own program is another.
+  assert.deepEqual([...smooth.sizes.subarray(0, 8)], [0, 0, 0, 0, 1, 1, 0, 0]); assert.equal(read(second.general), read(first.general));
   assert.equal(smoothSlots(smooth), 2); assert.equal(programKey(smooth), '0 1.0.6s0 1.1.6s1h 1.2.0S ');
   assert.equal(specializedProgram(smooth).code, specializedProgram(plain).code, 'the group\'s own steps are the same: the field is what it was');
-  preview.show([smooth], 1e-3);
-  const shaded = box.material.fragmentShader;
-  assert.notEqual(box.material, before); assert.equal(box.material.userData.smooth, 2 + 8 * 5, 'its own rule, and a Cage\'s in the two other slots'); assert.equal('crisp' in box.material.userData, false);
-  // The rule for that slot alone (its group's own program holds no other), and one place asks for it, for the picture and a render's normals.
-  const rule = shadedGradientGLSL(2, 0, 3);
+  // The rule for that slot alone, and one place asks for it, for the picture and a render's normals.
+  const rule = shadedGradientGLSL(2, 0, PREVIEW_VOLUMES);
   assert.match(rule, /float volumeShade1\(/); assert.equal(/volumeShade[02]\(|volumeNear[02]\b/.test(rule), false);
   assert.ok(shaded.includes(volumeShadeGLSL(1, false)));
-  assert.equal(await withoutLight(shaded, 2), text, 'nothing else in the shader differs: the ray finds the surface by the same lookups, with the same reads in its loop');
+  assert.equal(await withoutLight(shaded, 2), text, 'nothing else in the program differs: the ray finds the surface by the same lookups, with the same reads in its loop');
   // (Where it stands aside, the crease rule as it was; and it is asked for the mesh that owns the point, under no mirror, and not
-  // while draft Analysis or Matrix colours the form by its normal. A bent group's shader never holds it: cage-lighting.test.mjs.)
-  assert.match(rule, /vec2 value\) \{\s+int i = int\(value\.y \+ 0\.5\);\s+float took = 0\.0;\s+vec3 lit = vec3\(0\.0\);\s+if \(analysis == 0 && mirrorCount == 0 && head\[i\]\.x > 5\.5 && sizes\[i\]\.y > 0\.5\) \{/);
-  assert.match(rule, /return mix\(surfaceGradient\(p, fine, h, value\.x\), lit, took\);\s+\}$/);
+  // while draft Analysis or Matrix colours the form by its normal. A bent group's program never holds it: cage-lighting.test.mjs.)
+  assert.match(rule, /float litSlope\(vec3 p, vec2 value, out vec3 lit\) \{\s+int i = int\(value\.y \+ 0\.5\);\s+lit = vec3\(0\.0\);\s+if \(analysis != 0 \|\| mirrorCount != 0 \|\| head\[i\]\.x < 5\.5 \|\| sizes\[i\]\.y < 0\.5\) return 0\.0;/);
+  assert.match(rule, /float took = litSlope\(p, value, lit\);\s+if \(took > 0\.9999\) return lit;\s+return mix\(surfaceGradient\(p, fine, h, value\.x\), lit, took\);\s+\}$/);
   // With Crisp edges too: the rule's readings join the two values, as the lookup does.
-  const both = group(true, true);
+  const both = group({ smooth: true, crisp: true });
   assert.equal(smoothSlots(both), 2); assert.equal(crispSlots(both.volumes), 2); assert.equal(programKey(both), '0 1.0.6s0 1.1.6s1ch 1.2.0S ');
-  preview.show([both], 1e-3);
-  assert.deepEqual(box.material.userData, { crisp: 2, smooth: 2 + 8 * 5 });
-  assert.match(box.material.fragmentShader, /float volumeNearAt1\(vec3 c\) \{\s+vec2 faces = textureLod\(volumeNear1, c, 0\.0\)\.rg;\s+return min\(max\(faces\.x, faces\.y - 1\.0\), faces\.y \+ 1\.0\);/);
+  assert.match(read(materialsOf(both).own), /float volumeNearAt1\(vec3 c\) \{\s+vec2 faces = textureLod\(volumeNear1, c, 0\.0\)\.rg;\s+return min\(max\(faces\.x, faces\.y - 1\.0\), faces\.y \+ 1\.0\);/);
   // A texture whose band is under two of its texels cannot hold the rule's readings: drawn as without the tick.
-  const thin = group(true, false, .09);
+  const thin = group({ smooth: true, band: .09 });
   assert.equal(smoothSlots(thin), 0); assert.equal(programKey(thin), programKey(plain));
-  // And back: the material it had, with the shader it had.
-  preview.show([group(false)], 1e-3);
-  assert.equal(box.material, before); assert.equal(box.material.fragmentShader, drawn);
-  preview.dispose();
 });
 
 // The frame's grouping (src/main.ts previewVolume and the frame loop's
@@ -904,11 +893,11 @@ test('converted meshes in groups left to their meshes are not among those the di
   };
   const lookup = cut('  const previewVolume = (mesh: THREE.Mesh, reach: number, near?: readonly [number, number]) => {', '  // A converted mesh drawn without a mesh, whose textures need a grid the');
   const grouping = cut('      const regroup = () => {', '      // What it cannot draw is meshed (meshlessModels), from the next frame,');
-  const frame = objects => {
+  const frame = (objects, coming = [], pure = true) => {
     const volumesShown = new Map();
     const scope = { objects, drawn: new Set(objects.filter(mesh => mesh.userData.kind.startsWith('sdf-'))), volumesShown,
-      volumeFor: mesh => ({ volume: { cap: 1, name: mesh.uuid }, own: true }), sdfPreviewShapes, previewProgram, wasm, previewGroup, previewRefusal,
-      selection: () => 0, raymarch: { warps: true, roomy: true }, tightVolumes: true, pure: true, previewGroups: null, renderMode: { active: false },
+      volumeFor: mesh => coming.includes(mesh) ? undefined : { volume: { cap: 1, name: mesh.uuid }, own: true }, sdfPreviewShapes, previewProgram, wasm, previewGroup, previewRefusal,
+      selection: () => 0, raymarch: { warps: true, roomy: true }, tightVolumes: true, pure, previewGroups: null, renderMode: { active: false },
       selected: [], checkGroups: false, viewport: { dataset: {} }, groupsDiffer: () => null, meshedWhy: [], previewed: [], isGridShape };
     const run = new Function(...Object.keys(scope), `let volumesWaiting = false;\n${lookup}\n${grouping}\nreturn { previewed, why: meshedWhy };`);
     const { previewed, why } = run(...Object.values(scope));
@@ -925,6 +914,13 @@ test('converted meshes in groups left to their meshes are not among those the di
   // Beside one left to its mesh, one drawn is still shown.
   const apart = volumeMesh([10, 0, 0]), beside = frame([...four, apart]);
   assert.deepEqual([beside.shown, beside.drawn], [[apart.uuid], 1]);
+  // One whose textures are still being made waits by itself, and nothing is said of it: what it touches is drawn
+  // meanwhile. In the drag preview, for when meshes are drawn, its whole group waits.
+  const cage = volumeMesh([.3, 0, 0]);
+  assert.deepEqual(frame([alone, cage], [cage]), { shown: [alone.uuid], drawn: 1, why: [] });
+  assert.equal(frame([alone, cage], [cage], false).drawn, 0);
+  // (Shapes fold in the order of their ids, which are drawn at random here.)
+  assert.deepEqual(frame([alone, cage]), { shown: [alone.uuid, cage.uuid].sort(), drawn: 1, why: [] }, 'come: one form');
 });
 
 // Deformers (sdf-warp.ts): a lattice or Field, as main.ts makes them.
@@ -1029,35 +1025,29 @@ test('a Field and a lattice: a stack for each set of deformers, in order; more t
 });
 
 // (28 December: with the lines of a Field that flows in every bent group's program, software WebGL lost the page its
-// graphics context over groups that hold none.)
-test('only a group that holds a Field that flows is drawn by the programs that hold its lines, from the start of its pull', () => {
-  const renderer = { capabilities: {}, extensions: { has: () => true }, autoClear: true,
-    getRenderTarget: () => null, getActiveCubeFace: () => 0, setRenderTarget() {}, render() {} };
-  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene, renderer);
-  const group = locator(), a = sdf('sphere', { parent: group }), field = deformer('field', a), lattice = deformer('lattice', group, { offsets: lifted(), scale: [2, 2, 2] });
-  const show = objects => {
-    const packed = drawn(sources(objects, [a])[0]); assert.ok(packed, 'drawn on the GPU');
-    preview.show([packed], 1e-3);
-    return scene.children.find(child => child.userData.gpuPreview).material;
-  };
-  // On a card with the room: more Fields than three, and one that flows, by the program that holds more.
-  const more = Array.from({ length: 4 }, () => deformer('field', a)), [crowded] = sources([group, a, ...more], [a]), roomy = previewGroup(crowded, previewProgram(wasm, crowded), undefined, true, true);
-  assert.equal(previewGroup(crowded, previewProgram(wasm, crowded), undefined, true, false), null, 'its mesh, on any other');
-  preview.show([roomy], 1e-3); const wide = scene.children.find(child => child.userData.gpuPreview).material;
-  assert.ok('MANY' in wide.defines && !('FLOWS' in wide.defines)); assert.equal(wide.uniforms.stackSize.value[0], 4); assert.equal(wide.uniforms.deformerInverse.value.length, 12 * 16);
-  const plain = show([group, a, field]), both = show([group, a, field, lattice]);
-  assert.ok(!('MANY' in plain.defines));
-  assert.equal(plain, both, 'an ordinary Field, with a lattice or without: the one bent program');
-  assert.ok('WARPED' in plain.defines && !('FLOWS' in plain.defines));
-  field.userData.field.flow = true;
-  const flowing = show([group, a, field]);
-  assert.ok('WARPED' in flowing.defines && 'FLOWS' in flowing.defines, 'however short its move');
-  assert.equal(show([group, a, field, lattice]), flowing);
-  assert.equal(show([group, a, lattice]), plain, 'and the other again without it');
-  assert.ok(!('WARPED' in show([group, a]).defines));
+// graphics context over groups that hold none. Each of those programs read the field in fifteen places. Since 30
+// December a bent program reads it in one, and the general one holds those lines, so that a first pull finds it built.)
+test('a group\'s own program holds the lines of a Field that flows only where it has one; the general program of bent groups always does; both have the room for more than three wherever the card has', () => {
+  const group = locator(), a = sdf('sphere', { parent: group }), field = deformer('field', a), lattice = deformer('lattice', group, { offsets: lifted(), scale: [2, 2, 2] }), more = Array.from({ length: 4 }, () => deformer('field', a));
+  const make = (objects, roomy) => { const [source] = sources([group, a, ...objects], [a]); return previewGroup(source, previewProgram(wasm, source), undefined, true, roomy); };
+  const holds = material => ['WARPED', 'FLOWS', 'MANY'].filter(name => name in material.defines).join(' '), both = (objects, roomy) => { const { general, own } = materialsOf(make(objects, roomy), roomy); return [general, own].map(holds); };
+  assert.equal(make(more, false), null, 'more Fields than three: its mesh, on a card without the room');
+  for (const roomy of [true, false]) {
+    const [flowing, bent] = roomy ? ['WARPED FLOWS MANY', 'WARPED MANY'] : ['WARPED FLOWS', 'WARPED'];
+    field.userData.field.flow = false;
+    assert.deepEqual(both([], roomy), ['', '']);
+    for (const bends of [[field], [lattice], [field, lattice]]) assert.deepEqual(both(bends, roomy), [flowing, bent]);
+    field.userData.field.flow = true;
+    for (const bends of [[field], [field, lattice]]) assert.deepEqual(both(bends, roomy), [flowing, flowing], 'however short its move');
+  }
+  const { own } = materialsOf(make(more, true));
+  assert.equal(holds(own), 'WARPED MANY'); assert.equal(own.uniforms.stackSize.value[0], 4); assert.equal(own.uniforms.deformerInverse.value.length, 12 * 16);
+  // Either reads the field in one place (its two halves, the calls that find where a point came from, are in the text once).
+  for (const material of Object.values(materialsOf(make([field], true)))) assert.equal(read(material).slice(read(material).indexOf('void picture()')).match(/\bfield\(/g).length, 1);
   // Pulled on within one count of steps only the last step differs: the soft shade and the shadows are drawn anew all the same.
-  const revisions = [2.05, 2.1, 2.15, 2.2].map(up => { field.userData.field.translation = [0, up * 2, 0]; show([group, a, field]); const key = []; preview.depthKey(key); return key.join(); });
-  assert.equal(new Set(revisions).size, 4, 'each pose of a pull is a surface of its own');
+  const preview = createRaymarchPreview(new THREE.Scene(), standInRenderer());
+  const revisions = [2.05, 2.1, 2.15, 2.2].map(up => { field.userData.field.translation = [0, up * 2, 0]; preview.show([make([field], false)], 1e-3); const key = []; preview.depthKey(key); return key.join(); });
+  assert.equal(new Set(revisions).size, 4, 'each pose of a pull is a surface of its own'); preview.dispose();
 });
 
 test('a drawn box keeps a material for bent groups and one for the rest, and solves its warp again only when its deformers change', () => {
@@ -1105,14 +1095,14 @@ test('for the occlusion, each shown group draws its depth alone, and its key fol
   a.position.x = .5; a.updateMatrixWorld();
   preview.show(make(() => 0), 1e-3);
   assert.notDeepEqual(key(), first, 'a moved shape is');
-  // Each shown box drawn alone, in its depth mode, then as it was (the
-  // occlusion's pass hides what is not a model).
-  const boxes = scene.children.filter(child => child.userData.gpuPreview);
+  // Each shown box drawn alone, by the program of its depth alone, then as it
+  // was (the occlusion's pass hides what is not a model).
+  const boxes = scene.children.filter(child => child.userData.gpuPreview), was = boxes.map(box => box.material);
   for (const box of boxes) box.visible = false;
   const rendered = [], camera = new THREE.PerspectiveCamera();
-  preview.drawDepth({ render(object, view) { rendered.push([object, object.material.uniforms.depthPass.value, object.visible, view]); } }, camera);
-  assert.deepEqual(rendered, boxes.map(box => [box, 1, true, camera]));
-  for (const box of boxes) { assert.equal(box.material.uniforms.depthPass.value, 0); assert.equal(box.visible, false); }
+  preview.drawDepth({ render(object, view) { rendered.push([object, Object.keys(object.material.defines).filter(name => /PASS/.test(name)), object.visible, view]); } }, camera);
+  assert.deepEqual(rendered, boxes.map(box => [box, ['DEPTH_PASS'], true, camera]));
+  boxes.forEach((box, i) => { assert.equal(box.material, was[i]); assert.equal(box.visible, false); });
   preview.hide();
   const none = []; preview.drawDepth({ render(object) { none.push(object); } }, camera);
   assert.deepEqual(none, [], 'nothing shown, nothing drawn');
@@ -1329,35 +1319,25 @@ test('a group\'s shadows are drawn over where they can fall: to the far end of t
   } finally { preview.dispose(); }
 });
 
-test('the shadow pass keeps its discs to a row each, in its own program, and marches them through one copy of the field', async () => {
-  const { SHADOW_CONES } = await load('sdf-raymarch');
-  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene);
-  try {
-    const white = new THREE.MeshMatcapMaterial({ matcap: new THREE.Texture() });
-    const mesh = new THREE.Mesh(sdfSeed(), white);
-    mesh.userData = { kind: 'sdf-sphere', sdf: { operation: 'union', blend: .25 }, parentId: null }; mesh.updateMatrixWorld();
-    const wasm = new WebAssembly.Instance(new WebAssembly.Module((await import('node:fs')).readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).exports;
-    const [source] = sdfPreviewShapes([mesh], new Set([mesh]));
-    preview.show([previewGroup(source, previewProgram(wasm, source))], 1e-3);
-    const box = scene.children.find(child => child.userData.gpuPreview), shader = box.material.fragmentShader;
-    assert.equal(SHADOW_CONES, 7, 'the key and six discs of a room\'s lights');
-    const block = shader.slice(shader.indexOf('#ifdef SHADOW_PASS'), shader.indexOf('void traceShadow()')), before = shader.slice(0, shader.indexOf('#ifdef SHADOW_PASS'));
-    assert.match(block, /uniform vec4 shadowLights\[SHADOW_CONES\];/);
-    assert.equal((block.match(/^\s*uniform /gm) ?? []).length, 2, 'its discs and how the light divides among them: no more');
-    assert.doesNotMatch(before, /shadowLights|shadowShares/, 'not in the display\'s program');
-    const march = shader.slice(shader.indexOf('void traceShadow()'), shader.indexOf('gl_FragColor = 1.0 - taken'));
-    // (The point's own field and normal, then one march for every disc.)
+test('a shadow\'s program keeps its discs to a row each, in it alone, and marches them all in one loop that reads the field in one place', async () => {
+  const { SHADOW_CONES } = await load('sdf-raymarch'), group = locator(), a = sdf('sphere', { parent: group }), field = deformer('field', a);
+  field.userData.field.flow = true;
+  assert.equal(SHADOW_CONES, 7, 'the key and six discs of a room\'s lights');
+  for (const [name, objects] of [['plain', []], ['flowing', [field]]]) for (const material of Object.values(materialsOf(drawn(sources([group, a, ...objects], [a])[0])))) {
+    assert.doesNotMatch(read(material), /shadowLights|shadowShares/, 'not in the display\'s program');
+    const shader = read(material, 'SHADOW_PASS'), march = shader.slice(shader.indexOf('void traceShadow()'), shader.indexOf('gl_FragColor = 1.0 - taken')), what = `${name}, ${programName(material)}`;
+    assert.match(shader, /uniform vec4 shadowLights\[SHADOW_CONES\];/); assert.match(shader, /uniform sampler2D shadowShares;/);
+    // (No uniform more than the colour's program and the occlusion's have: a card's room for them is tight, of a bent group above all.)
+    const uniforms = (...pass) => [...read(material, ...pass).matchAll(/^\s*uniform \w+ (\w+)/gm)].map(([, uniform]) => uniform), others = new Set([...uniforms(), ...uniforms('TRACE_PASS')]);
+    assert.ok(others.size > 20, `${others.size} read`);
+    assert.deepEqual(uniforms('SHADOW_PASS').filter(uniform => !others.has(uniform)).sort(), ['shadowLights', 'shadowShares'], `its discs and how the light divides among them, no more: ${what}`);
     // (The key's row is made a unit before its facing is read, and a key left out of a frame is not marched.)
     assert.match(march, /key = keyLong > 0\.5 \? key \/ keyLong : vec3\(0\.0\);/);
     assert.match(march, /keyShare > 0\.004 && shadowLights\[0\]\.w >= 0\.0/);
-    // (As each program is compiled: those with a Field that flows read it in a line of their own, in place of the plain one.)
-    const flowing = march.replace(/#ifdef FLOWS\n([\s\S]*?)(?:#else\n[\s\S]*?)?#endif/g, (_, lines) => lines);
-    for (const [name, text] of [['plain', withoutDefine(march, 'FLOWS')], ['flowing', flowing]]) {
-      assert.doesNotMatch(text, /FLOWS/);
-      const places = (text.match(/\bfield\(/g) ?? []).length; assert.equal(places, 2, `field() in traceShadow, ${name}: ${places} places`);
-      assert.equal((text.match(/\bfor \(/g) ?? []).length, 2, `one loop for the discs' shares, one for all their marches, ${name}`);
-    }
-  } finally { preview.dispose(); }
+    // The point's own field and normal, then every disc's march, by the same line.
+    const places = (march.match(/\bfield\(/g) ?? []).length; assert.equal(places, 1, `field() in traceShadow, ${what}: ${places} places`);
+    assert.equal((march.match(/\bfor \(/g) ?? []).length, 2, `one loop for the discs' shares, one for all their marches, ${what}`);
+  }
 });
 
 // A shell's cut is rounded by a blend, and a rounded cut changes up to √2
@@ -1415,30 +1395,23 @@ test('a converted mesh rounded by Smooth is drawn in the box of its rounded form
 });
 
 // Every uniform a program names is counted against the card's rows, and a card with 1024 of them is the least that is
-// given the larger programs (ROOMY_UNIFORMS). Counted with nothing packed together, for the program that holds most.
-test('the largest program, many Fields and the gradient in it, fits the rows a roomy card has', async () => {
-  const { ROOMY_UNIFORMS } = await load('sdf-raymarch');
-  const renderer = { capabilities: {}, extensions: { has: () => true }, autoClear: true, getRenderTarget: () => null, getActiveCubeFace: () => 0, setRenderTarget() {}, render() {} };
-  const scene = new THREE.Scene(), preview = createRaymarchPreview(scene, renderer), group = locator();
-  const shapes = Array.from({ length: 20 }, (_, i) => sdf('sphere', { position: [i * .3, 0, 0], parent: group })), bends = Array.from({ length: 5 }, () => deformer('field', group));
-  for (const bend of bends) bend.userData.field.flow = true;
-  const [source] = sources([group, ...shapes, ...bends], shapes), packed = previewGroup(source, previewProgram(wasm, source), undefined, true, true);
-  preview.show([packed], 1e-3);
-  const material = scene.children.find(child => child.userData.gpuPreview).material, defines = { ...material.defines, SOFT_TINT: '' };
-  for (const name of ['ESPER_LARGE', 'WARPED', 'FLOWS', 'MANY']) assert.ok(name in defines, name);
-  const kept = [], on = [];
-  for (const line of material.fragmentShader.split('\n')) {
-    const [, word, name, value] = /^\s*#\s*(\w+)\s*(\w*)\s*(.*)$/.exec(line) ?? [];
-    if (word === 'ifdef' || word === 'ifndef') on.push((name in defines) === (word === 'ifdef'));
-    else if (word === 'else') on.push(!on.pop());
-    else if (word === 'endif') on.pop();
-    else if (on.every(Boolean)) { if (word === 'define') defines[name] = value; else kept.push(line); }
+// given the larger programs (ROOMY_UNIFORMS). Counted with nothing packed together, for the programs that hold most.
+test('the largest programs, many Fields in them, fit the rows a roomy card has, in every picture they draw', async () => {
+  const { ROOMY_UNIFORMS } = await load('sdf-raymarch'), group = locator(), field = deformer('field', group); field.userData.field.flow = true;
+  const shapes = Array.from({ length: 20 }, (_, i) => sdf('sphere', { position: [i * .3, 0, 0], parent: group })), [source] = sources([group, ...shapes, field], shapes);
+  const rows = text => {
+    const defines = Object.fromEntries([...text.matchAll(/^\s*#\s*define\s+(\w+)\s*(.*)$/gm)].map(([, name, value]) => [name, value]));
+    const size = asked => { let at = asked; while (/[A-Z_]{2,}/.test(at)) at = at.replace(/[A-Z_][A-Z_0-9]+/g, name => { assert.ok(name in defines, name); return `(${defines[name]})`; }); return new Function(`return ${at}`)(); };
+    let total = 0;
+    for (const [, type, names] of text.matchAll(/^\s*uniform\s+(?:(?:high|medium|low)p\s+)?(\w+)\s+([^;]+);/gm)) if (!/sampler/.test(type))
+      for (const name of names.split(',')) total += (type === 'mat4' ? 4 : type === 'mat3' ? 3 : 1) * (/\[(.+)\]/.test(name) ? size(/\[(.+)\]/.exec(name)[1]) : 1);
+    return total;
+  };
+  for (const [name, material] of Object.entries(materialsOf(previewGroup(source, previewProgram(wasm, source), undefined, true, true)))) {
+    assert.equal(programName(material), `${name} bent large`); for (const define of ['FLOWS', 'MANY']) assert.ok(define in material.defines, define);
+    const counted = ['', 'DEPTH_PASS', 'SETUP_PASS', 'TRACE_PASS', 'SHADOW_PASS', 'PICK_PASS', 'DATA_PASS', 'SOFT_TINT'].map(picture => rows(read(material, picture)));
+    assert.ok(Math.min(...counted) > 700, `${counted}: it counts them`); assert.ok(Math.max(...counted) <= ROOMY_UNIFORMS - 24, `${name}: ${counted} rows`);
   }
-  const size = text => { let at = text; while (/[A-Z_]{2,}/.test(at)) at = at.replace(/[A-Z_][A-Z_0-9]+/g, name => { assert.ok(name in defines, name); return `(${defines[name]})`; }); return new Function(`return ${at}`)(); };
-  let rows = 0;
-  for (const [, type, names] of kept.join('\n').matchAll(/^\s*uniform\s+(?:(?:high|medium|low)p\s+)?(\w+)\s+([^;]+);/gm)) if (!/sampler/.test(type))
-    for (const name of names.split(',')) rows += (type === 'mat4' ? 4 : type === 'mat3' ? 3 : 1) * (/\[(.+)\]/.test(name) ? size(/\[(.+)\]/.exec(name)[1]) : 1);
-  assert.ok(rows > 700, `${rows} rows: it counts them`); assert.ok(rows <= ROOMY_UNIFORMS - 24, `${rows} rows`);
 });
 
 // Said as a soft pull lets go (src/soft-spot.ts tooMany): main.ts asks it of the scene as it is, since a number typed for

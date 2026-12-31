@@ -926,12 +926,13 @@ export function volumeAsk(objects: THREE.Mesh[], mesh: THREE.Mesh): { reach: num
   return asked;
 }
 
-/** What the display draws, and its groups that hold any of `moving` (sdfPreviewShapes). */
-function displayGroups(objects: THREE.Mesh[], moving: ReadonlySet<THREE.Mesh>) {
+/** What the display draws, and its groups that hold any of `moving` (sdfPreviewShapes). `without`: shapes that take no
+ * part, as hidden ones take none. */
+function displayGroups(objects: THREE.Mesh[], moving: ReadonlySet<THREE.Mesh>, without?: ReadonlySet<THREE.Mesh>) {
   const models = objects.filter(isSDF), held = sdfAssemblies(models, objects);
   // (Cutters whose eye is closed take no part: see `update`.)
   const operators = models.filter(mesh => (normalizeSDF(mesh.userData.sdf).operation !== 'union' || held.has(mesh)) && !isObjectHidden(mesh, objects));
-  const displayed = models.filter(mesh => isObjectVisible(mesh, objects) || operators.includes(mesh));
+  const displayed = models.filter(mesh => (isObjectVisible(mesh, objects) || operators.includes(mesh)) && !without?.has(mesh));
   return { displayed, groups: sdfGroups(displayed, objects, objects, true, true).filter(group => group.some(entry => moving.has(entry.mesh))) };
 }
 /** Each distinct stack of deformers that bends a group's shapes, in the order they bend, and which of them bends each. */
@@ -961,75 +962,101 @@ export function sdfDisplayBends(objects: THREE.Mesh[], shapes: ReadonlySet<THREE
  * bend its finished surface, as sdfBentWhole finds). A group holding what
  * the preview cannot draw (a kind it has no shader for, a converted mesh
  * `volumes` has no textures for) is null, its shapes added to `undrawable`
- * when given, or to `waiting` instead when all it lacks is textures being
- * made. */
+ * when given; so is one that lacks only textures being made, its shapes
+ * added to neither. But where `waiting` is given, the shapes those textures
+ * are for are added to it and left out until they come, as hidden ones are:
+ * the others are grouped and drawn as they were before, with a null at the
+ * end for each group that waits. (A Cage added to a scene took the blends
+ * and the other Cages of the group it came into off the screen, for as long
+ * as its form and that group's next program took.) */
 export function sdfPreviewShapes(objects: THREE.Mesh[], moving: Set<THREE.Mesh>, undrawable?: Set<THREE.Mesh>, volumes?: PreviewVolumes,
   waiting?: Set<THREE.Mesh>, why?: string[]): (PreviewSource | null)[] {
   return inUpdatePass(() => {
-    const { displayed, groups } = displayGroups(objects, moving), whole = sdfBentWhole(displayed, objects);
-    return groups.map(group => {
-      const { warps, warpOf } = groupStacks(group, objects);
-      // For each converted mesh, how far its textures must reach and whether
-      // its lookup goes over to the far texture gradually (volumeReach). In a
-      // bent group its near texture is not widened (sdf-raymarch.ts
-      // widenedSlots: software WebGL lost the page its graphics context
-      // drawing such a lookup through the bent shader), and one widened
-      // already is drawn as one of its band.
-      const reaches = new Map(group.filter(entry => isGridShape(entry.mesh)).map(entry => [entry.mesh, volumeReach(group, entry)]));
-      const textures = new Map<THREE.Mesh, PreviewVolume>(), coming = new Set<THREE.Mesh>();
-      for (const [mesh, { textures: reach, near }] of reaches) {
-        const found = volumes ? volumes(mesh, reach, warps.length ? [0, 0] : near) : null;
-        if (found) textures.set(mesh, found); else if (found === undefined) coming.add(mesh);
-      }
-      // Every shape mirrored alike, or the group's mesh is not one surface mirrored.
-      const mirrored = group.map(entry => previewMirrors(entry.mesh, objects)), mirrors = mirrored[0];
-      const alike = mirrored.every(list => list && mirrors && list.length === mirrors.length && list.every((mirror, i) => mirror === mirrors[i]));
-      const cannot = !alike || group.some(entry => isGridShape(entry.mesh)
-        ? !textures.has(entry.mesh) && !coming.has(entry.mesh) : !PREVIEW_KINDS.has(entry.mesh.userData.kind));
-      if (cannot || coming.size) {
-        for (const entry of group) (cannot ? undrawable : waiting)?.add(entry.mesh);
-        // (Why, for Stats: `why`, a line a group left to its mesh. Every
-        // shape mirrored, not alike: by different Symmetries, or one inside another.)
-        if (cannot) why?.push(mirrored.some(list => !list) ? 'a Radial array, a path or a Scatter copies it, and the graphics card draws no copies'
-          : !alike ? mirrored.every(list => list?.length) ? 'its shapes are mirrored by different Symmetries' : 'some of its shapes are mirrored and others are not'
-          : group.some(entry => isGridShape(entry.mesh)) ? volumeLacks(group.filter(entry => !textures.has(entry.mesh)).map(entry => entry.mesh), objects)
-          : 'a shape in it is of a kind the graphics card does not draw');
-        return null;
-      }
-      // One stack bending the finished surface: the group blends at rest, then bends.
-      const bentWhole = warps.length === 1 && group.every(entry => whole.has(entry.mesh) && warpOf.get(entry.mesh) === 0);
-      // The scopes and the records refuse what the mesher refuses too (more
-      // groups with their own cutters than can meet, a polygon whose outline
-      // crosses itself). This runs in every frame, which must go on: such a
-      // group is left to its mesh, and the mesher's message says what is wrong.
-      try {
-        const encoded = sdfScopeEncode(group.map(entry => ({ groups: entry.groups, operator: entry.operation !== 0, assemblies: entry.assemblies, shells: entry.shells })));
-        const contour: number[] = [];
-        const shapes = group.map((entry, i) => {
-          // Rust makes the group's program from its records' operations and
-          // scopes alone: a converted mesh's record is a sphere's for that.
-          const volume = textures.get(entry.mesh);
-          const packed = primitiveRecord(volume ? 'sdf-sphere' : entry.mesh.userData.kind, volume ? {} : entry.primitive, entry.operation, entry.blend, entry.scale,
-            entry.inverse.elements, contour.length / 2, encoded.masks[i]);
-          contour.push(...packed.contour);
-          const warp = warpOf.get(entry.mesh);
-          // (Gradually where the group's surface can lie as far from it as its near texture hands over, and
-          // always where it is drawn holding exact distances past its band.)
-          const reach = volume && drawnReach(volume, reaches.get(entry.mesh)!.near, warps.length > 0);
-          const widened = !!reach && (reach[0] > volume.band || reach[1] > volume.band);
-          const gradual = volume && (reaches.get(entry.mesh)!.surface > (volume.reach ? Math.max(0, volume.band - volume.nearSpacing) : volume.threshold) || widened);
-          return { mesh: entry.mesh, bounds: entry.bounds, localBounds: entry.localBounds, row: packed.row, solid: solid(entry),
-            ...(volume ? { volume } : {}), ...(gradual ? { gradual: true } : {}), ...(widened ? { reach } : {}), ...(volume && smoothLight(entry.mesh) ? { shaded: smoothLight(entry.mesh) } : {}), ...(warp !== undefined ? { warp } : {}) };
-        });
-        return { shapes, contour, assemblies: encoded.assemblies, ...(warps.length ? { warps, whole: bentWhole } : {}),
-          ...(mirrors?.length ? { mirrors: [...mirrors].reverse().map(mirror => mirror.matrixWorld.toArray()) } : {}) };
-      } catch {
-        for (const entry of group) undrawable?.add(entry.mesh);
-        why?.push('its groups and cutters do not combine (the message below the view says what is wrong)');
-        return null;
-      }
-    });
+    // (Each group asks for its shapes' textures once a frame, as far as it needs them: a cutter is in the group of every
+    // form it may cut, and their blends differ. Grouped again without those that wait, nothing is asked anew: each group
+    // is told what the one it is a part of was, the nearest answer that reaches as far.)
+    const answers: { mesh: THREE.Mesh; reach: number; found: PreviewVolume | null | undefined }[] = [];
+    const ask: PreviewVolumes = (mesh, reach, near) => { const found = volumes ? volumes(mesh, reach, near) : null; answers.push({ mesh, reach, found }); return found; };
+    const told: PreviewVolumes = (mesh, reach) => answers.find(answer => answer.mesh === mesh && answer.reach >= reach)?.found;
+    let made = previewSources(displayGroups(objects, moving), objects, ask), waits = 0;
+    if (waiting && made.coming.size) {
+      for (const mesh of made.coming) waiting.add(mesh);
+      answers.sort((a, b) => a.reach - b.reach);
+      waits = made.waits; made = previewSources(displayGroups(objects, moving, made.coming), objects, told);
+    }
+    if (undrawable) for (const mesh of made.cannot) undrawable.add(mesh);
+    why?.push(...made.why);
+    return [...made.sources, ...Array.from({ length: waits }, () => null)];
   });
+}
+/** Each of the display's groups as it is drawn, or null (sdfPreviewShapes); the shapes of those it cannot draw, and why; the
+ * shapes whose textures are being made, and how many groups wait for them. */
+function previewSources({ displayed, groups }: ReturnType<typeof displayGroups>, objects: THREE.Mesh[], volumes: PreviewVolumes) {
+  const cannot = new Set<THREE.Mesh>(), coming = new Set<THREE.Mesh>(), why: string[] = [], whole = sdfBentWhole(displayed, objects);
+  let waits = 0;
+  const sources = groups.map((group): PreviewSource | null => {
+    const { warps, warpOf } = groupStacks(group, objects);
+    // For each converted mesh, how far its textures must reach and whether
+    // its lookup goes over to the far texture gradually (volumeReach). In a
+    // bent group its near texture is not widened (sdf-raymarch.ts
+    // widenedSlots: software WebGL lost the page its graphics context
+    // drawing such a lookup through the bent shader), and one widened
+    // already is drawn as one of its band.
+    const reaches = new Map(group.filter(entry => isGridShape(entry.mesh)).map(entry => [entry.mesh, volumeReach(group, entry)]));
+    const textures = new Map<THREE.Mesh, PreviewVolume>(), late: THREE.Mesh[] = [];
+    for (const [mesh, { textures: reach, near }] of reaches) {
+      const found = volumes(mesh, reach, warps.length ? [0, 0] : near);
+      if (found) textures.set(mesh, found); else if (found === undefined) late.push(mesh);
+    }
+    // Every shape mirrored alike, or the group's mesh is not one surface mirrored.
+    const mirrored = group.map(entry => previewMirrors(entry.mesh, objects)), mirrors = mirrored[0];
+    const alike = mirrored.every(list => list && mirrors && list.length === mirrors.length && list.every((mirror, i) => mirror === mirrors[i]));
+    if (!alike || group.some(entry => isGridShape(entry.mesh)
+      ? !textures.has(entry.mesh) && !late.includes(entry.mesh) : !PREVIEW_KINDS.has(entry.mesh.userData.kind))) {
+      for (const entry of group) cannot.add(entry.mesh);
+      // (Why, for Stats: a line a group left to its mesh. Every shape
+      // mirrored, not alike: by different Symmetries, or one inside another.)
+      why.push(mirrored.some(list => !list) ? 'a Radial array, a path or a Scatter copies it, and the graphics card draws no copies'
+        : !alike ? mirrored.every(list => list?.length) ? 'its shapes are mirrored by different Symmetries' : 'some of its shapes are mirrored and others are not'
+        : group.some(entry => isGridShape(entry.mesh)) ? volumeLacks(group.filter(entry => !textures.has(entry.mesh)).map(entry => entry.mesh), objects)
+        : 'a shape in it is of a kind the graphics card does not draw');
+      return null;
+    }
+    if (late.length) { waits++; for (const mesh of late) coming.add(mesh); return null; }
+    // One stack bending the finished surface: the group blends at rest, then bends.
+    const bentWhole = warps.length === 1 && group.every(entry => whole.has(entry.mesh) && warpOf.get(entry.mesh) === 0);
+    // The scopes and the records refuse what the mesher refuses too (more
+    // groups with their own cutters than can meet, a polygon whose outline
+    // crosses itself). This runs in every frame, which must go on: such a
+    // group is left to its mesh, and the mesher's message says what is wrong.
+    try {
+      const encoded = sdfScopeEncode(group.map(entry => ({ groups: entry.groups, operator: entry.operation !== 0, assemblies: entry.assemblies, shells: entry.shells })));
+      const contour: number[] = [];
+      const shapes = group.map((entry, i) => {
+        // Rust makes the group's program from its records' operations and
+        // scopes alone: a converted mesh's record is a sphere's for that.
+        const volume = textures.get(entry.mesh);
+        const packed = primitiveRecord(volume ? 'sdf-sphere' : entry.mesh.userData.kind, volume ? {} : entry.primitive, entry.operation, entry.blend, entry.scale,
+          entry.inverse.elements, contour.length / 2, encoded.masks[i]);
+        contour.push(...packed.contour);
+        const warp = warpOf.get(entry.mesh);
+        // (Gradually where the group's surface can lie as far from it as its near texture hands over, and
+        // always where it is drawn holding exact distances past its band.)
+        const reach = volume && drawnReach(volume, reaches.get(entry.mesh)!.near, warps.length > 0);
+        const widened = !!reach && (reach[0] > volume.band || reach[1] > volume.band);
+        const gradual = volume && (reaches.get(entry.mesh)!.surface > (volume.reach ? Math.max(0, volume.band - volume.nearSpacing) : volume.threshold) || widened);
+        return { mesh: entry.mesh, bounds: entry.bounds, localBounds: entry.localBounds, row: packed.row, solid: solid(entry),
+          ...(volume ? { volume } : {}), ...(gradual ? { gradual: true } : {}), ...(widened ? { reach } : {}), ...(volume && smoothLight(entry.mesh) ? { shaded: smoothLight(entry.mesh) } : {}), ...(warp !== undefined ? { warp } : {}) };
+      });
+      return { shapes, contour, assemblies: encoded.assemblies, ...(warps.length ? { warps, whole: bentWhole } : {}),
+        ...(mirrors?.length ? { mirrors: [...mirrors].reverse().map(mirror => mirror.matrixWorld.toArray()) } : {}) };
+    } catch {
+      for (const entry of group) cannot.add(entry.mesh);
+      why.push('its groups and cutters do not combine (the message below the view says what is wrong)');
+      return null;
+    }
+  });
+  return { sources, cannot, coming, waits, why };
 }
 
 // `groups`: group paths of the meshes evaluated together (sdfScopeGroups);

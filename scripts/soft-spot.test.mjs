@@ -98,6 +98,15 @@ test('Soft on, a press on the shape chooses a spot; off, on another shape, or on
   assert.deepEqual([spot.targets.length, spot.tint, log.shown.chosen], [0, null, false]);
 });
 
+// What the display makes ready for (sdf-raymarch.ts bends): a pull may leave its first Field at any moment, and a group's
+// first Field needs programs of its own.
+test('it says when a pull would bend clay: with Soft on, one shape or several chosen; not in Object mode, nor with nothing chosen', () => {
+  const { spot, shape, other, select } = page(), bends = () => spot.bends;
+  assert.equal(bends(), false, 'Soft is off'); spot.set({ on: true }); assert.equal(bends(), true, 'before any spot is chosen');
+  select([shape, other]); assert.equal(bends(), true, 'pulled together, in a group'); spot.set({ way: 'object' }); assert.equal(bends(), false, 'shapes moved whole');
+  spot.set({ way: 'volume' }); select(null); assert.equal(bends(), false); select(shape); spot.set({ on: false }); assert.equal(bends(), false);
+});
+
 test('a move leaves one Field, which takes the spot along with the hand; the next move joins it; a turn leaves its own', () => {
   const { spot, list, press, nudge, log, shape } = page();
   spot.set({ on: true }); press();

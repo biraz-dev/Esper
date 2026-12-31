@@ -103,3 +103,33 @@ test('keeping ambient occlusion while moving draws moving frames like still ones
   const smooth = createMotionQuality({ mode: () => 'smooth', aoWhileMoving: () => true });
   assert.deepEqual(move(smooth, 0, 5, 16.7).frame, { scale: MOTION_SCALES.at(-1), ao: true });
 });
+
+// Frames that a program drew in the place of a form's own, still on its way (sdf-raymarch.ts slower), took longer than the
+// form's own will: each counts for so many times less. A form just made and turned about at once had Auto at three quarters
+// for good, by the stand-in's pace (30 December). But one too slow even so is too heavy for this card, and is learned from:
+// not judged at all, it stayed at full resolution, at 15 frames a second, for as long as it was turned (31 December).
+// (Wrong versions seen to fail here: such frames not counted; counted in full; counted for less only where a dozen decide.)
+test('frames that a stand-in for a form\'s own program drew are judged by the least that its own would have taken', () => {
+  const turned = (interval, slower, frames = 60) => { const motion = createMotionQuality({ mode: () => 'auto' }); for (let i = 0; i < frames; i++) motion.frame(i * interval, true, 2, true, slower); return motion.level; };
+  assert.equal(turned(33.3, 1), 2); assert.equal(turned(33.3, 2), 0, 'late by the stand-in alone'); assert.equal(turned(50, 2), 2, 'late even so');
+  // (Four decide when they are far too slow: three times the budget, by what is counted of them.)
+  assert.equal(turned(100, 1, 6), 1); assert.equal(turned(100, 2, 6), 0); assert.equal(turned(200, 2, 6), 1);
+  // Its own come in the middle of a turn: what was counted before stands beside what comes after.
+  const motion = createMotionQuality({ mode: () => 'auto' }); let time = 0;
+  for (let i = 0; i < 40; i++, time += i < 20 ? 33.3 : 16.7) motion.frame(time, true, 2, true, i < 20 ? 2 : 1);
+  assert.equal(motion.level, 0);
+});
+
+// What Auto learns is kept in the browser, so the page tells it which frames are not to be judged by (src/main.ts, the
+// line cut out and run): one that tried something out, one drawn sharper than its level, one of flat colours; and for how
+// much less one counts that a program drew in the place of a form's own. That is noted of each frame once it is drawn.
+test('Auto is told to judge by no frame that is not as the form\'s frames will be', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+  const told = /motion\.frame\(time, moving, scriptMs, (.+)\);\n/.exec(source)?.[1]; assert.ok(told, 'main.ts holds the line');
+  const judged = (probation, sharpened, flatFrames, slower = 1) => new Function('ambientOcclusion', 'sharpened', 'flatFrames', 'slower', `return [${told}];`)({ probation: () => probation }, sharpened, flatFrames, slower);
+  assert.deepEqual(judged(false, false, false), [true, 1]); assert.deepEqual(judged(false, false, false, 2), [true, 2]);
+  for (const other of [[true, false, false], [false, true, false], [false, false, true]]) assert.deepEqual(judged(...other), [false, 1], `${other}`);
+  const noted = source.indexOf('slower = raymarch.slower;'), judgedAt = source.indexOf(told), drawn = source.lastIndexOf('ambientOcclusion.render(view.camera, motionFrame.scale');
+  assert.ok(judgedAt > 0 && judgedAt < drawn && drawn < noted, 'after the frame\'s draws, for the next');
+});

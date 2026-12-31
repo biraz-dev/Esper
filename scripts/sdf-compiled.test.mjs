@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
+import { asCompiled, programName, standInRenderer, standInTimer } from './display-sources.mjs';
 
 // A group's own compiled program (src/sdf-raymarch.ts specializedProgram)
 // computes what the shader's interpreter computes: the interpreter is ported
@@ -10,7 +11,7 @@ import { load } from './load-typescript.mjs';
 // JavaScript but for its declarations), and both are run on programs made
 // as rust/src/sdf.rs preview_program makes them, with every shape's
 // distance a number: the same values and owners, exactly.
-const { specializedProgram, programKey, previewGroup, previewProgram, createRaymarchPreview, holdsSlicedPieces } = await load('sdf-raymarch');
+const { specializedProgram, programKey, previewGroup, previewProgram, createRaymarchPreview } = await load('sdf-raymarch');
 const { sdfPreviewShapes, sdfSeed } = await load('sdf');
 const OPEN = 0, OPERAND = 1, CLOSE = 2, CUT = 3, CLOSE_CUT = 4, SHELL = 5, CLOSE_APART = 6, DEPTH = 10;
 // Where two pieces of a Slice both read exactly nothing, their join is just inside (rust/src/sdf.rs apart_min).
@@ -34,9 +35,8 @@ const vec4s = (array, count) => Array.from({ length: count }, (_, i) => ({ x: ar
 // `distance(i)`, and for a converted mesh how near its grid's box lies (in
 // its own units, 0 within the box): `bound(i)`. One whose box lies strictly
 // farther than the value and blend is left out (volumeSkips).
-// With the interpreter's changes for groups that hold a Slice's pieces
-// (INTERPRETER_APART: step 6, a piece closing into the pieces as a close does,
-// but with no blend), which no other program reaches.
+// (Step 6: a piece of a Slice closes into the pieces as a close does, but
+// with no blend.)
 function interpret(program, steps, head, distance, bound = () => 0) {
   const skips = (i, value, k) => bound(i) * head[i].w > Math.max(value, 0) + k;
   const values = Array(DEPTH).fill(0), owners = Array(DEPTH).fill(0), blends = Array(DEPTH).fill(0), empty = Array(DEPTH).fill(false);
@@ -194,7 +194,6 @@ test('a compiled program that holds the pieces of a Slice gives the values and o
     }
     steps.forEach((step, k) => program.set(step, k * 4));
     const group = { head, program, steps: steps.length, sizes, shortcuts }, { code, key } = specializedProgram(group);
-    assert.equal(holdsSlicedPieces(group), pieces);
     assert.equal(key.split(' ').includes('6.0'), pieces, 'the key tells the step apart');
     const heads = vec4s(head, 16), instructions = vec4s(program, 48);
     for (let sample = 0; sample < 6; sample++) {
@@ -313,41 +312,21 @@ test('a sliced form\'s program from Rust has the step that joins its pieces, and
   const program = previewProgram(wasm, source);
   assert.ok(program, 'a form that holds a set has a program');
   const group = previewGroup(source, program);
-  assert.ok(holdsSlicedPieces(group));
-  assert.equal(Array.from({ length: group.steps }, (_, k) => group.program[k * 4]).filter(op => op === CLOSE_APART).length, 2);
+  const closes = group => Array.from({ length: group.steps }, (_, k) => group.program[k * 4]).filter(op => op === CLOSE_APART).length;
+  assert.equal(closes(group), 2);
   const { code } = specializedProgram(group), heads = vec4s(group.head, 16), instructions = vec4s(group.program, 48);
   const random = seeded(11);
   for (let sample = 0; sample < 200; sample++) {
     const distances = Array.from({ length: group.count }, () => random() < .2 ? 0 : (random() - .5) * 3), distance = i => distances[i] * heads[i].w;
     assert.deepEqual(runCompiled(code, heads, instructions, distance), interpret(instructions, group.steps, heads, distance));
   }
-  // Unmarked, the same shapes have the program they always had: no such step, and the plain interpreter.
+  // Unmarked, the same shapes have the program they always had, with no such step.
   delete one.userData.sliceId; delete two.userData.sliceId; delete one.userData.sliceFirst;
   const [plain] = sdfPreviewShapes(objects, new Set(objects));
-  assert.ok(!holdsSlicedPieces(previewGroup(plain, previewProgram(wasm, plain))));
+  assert.equal(closes(previewGroup(plain, previewProgram(wasm, plain))), 0);
 });
 
-// A stand-in for the renderer: it compiles a material into a program that is
-// ready, and links, when the test says so.
-function compilingRenderer() {
-  const programs = new Map(), properties = new Map();
-  let ready = false, links = true, compiles = 0;
-  const renderer = {
-    capabilities: {}, extensions: { has: () => false }, autoClear: true, getActiveCubeFace: () => 0, render() {},
-    getRenderTarget: () => null, setRenderTarget() {},
-    compile(holder) {
-      compiles++;
-      // Once done, a program stays done.
-      const material = holder.material, program = { done: false, isReady() { this.done ||= ready; return this.done; }, program: material };
-      programs.set(material, program); properties.set(material, { currentProgram: program });
-    },
-    properties: { get: material => properties.get(material) ?? {} },
-    getContext: () => ({ LINK_STATUS: 1, getProgramParameter: () => links, getProgramInfoLog: () => 'a test failure' }),
-  };
-  return { renderer, set ready(value) { ready = value; }, set links(value) { links = value; }, get compiles() { return compiles; } };
-}
-
-test('a box draws with the interpreter until its group\'s program is compiled, then with it; it keeps its latest few, and one that fails to link is never used', async () => {
+test('a box is drawn by the general program until its group\'s own is built, then by that; it keeps its latest few, and one that fails to link is never used', async () => {
   const white = new THREE.MeshMatcapMaterial({ matcap: new THREE.Texture() });
   const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).exports;
   const sdf = (kind, x = 0, operation = 'union') => {
@@ -356,52 +335,54 @@ test('a box draws with the interpreter until its group\'s program is compiled, t
     mesh.position.x = x; mesh.updateMatrixWorld(); return mesh;
   };
   const drawn = objects => { const [source] = sdfPreviewShapes(objects, new Set(objects)); return previewGroup(source, previewProgram(wasm, source)); };
-  const stand = compilingRenderer(), scene = new THREE.Scene();
-  let compiledCalls = 0;
-  const preview = createRaymarchPreview(scene, stand.renderer, { onCompiled: () => compiledCalls++ });
+  const renderer = standInRenderer(), scene = new THREE.Scene(), isOwn = material => programName(material).startsWith('own');
+  let asked = 0;
+  // (`pass`: the time between frames, in which programs are built. An own colour is what this test follows.)
+  const { later, now, pass } = standInTimer(), preview = createRaymarchPreview(scene, renderer, { onCompiled: () => asked++, later, now });
+  const colours = () => renderer.compiled.filter(material => programName(material) === 'own');
   try {
-  const sphere = sdf('sphere'), cube = sdf('cube', .5), pair = [sphere, cube];
-  preview.show([drawn(pair)], 1e-3);
-  const box = scene.children.find(child => child.userData.gpuPreview);
-  assert.equal(box.material.defines.ESPER_SDF_COMPILED, undefined, 'the interpreter while it compiles');
-  assert.equal(preview.compiled, 0);
-  assert.equal(stand.compiles, 2, 'compiled for a render target and for the screen');
-  stand.ready = true;
-  await new Promise(resolve => setTimeout(resolve, 80));
-  assert.equal(compiledCalls, 1, 'a frame is asked for once it is done');
-  preview.show([drawn(pair)], 1e-3);
-  const own = box.material;
-  assert.notEqual(own.defines.ESPER_SDF_COMPILED, undefined, 'its own program');
-  assert.match(own.fragmentShader, /d = sphereAt\(\d+, p\)/); assert.match(own.fragmentShader, /boxDistance\(\d+, q\)/);
-  assert.equal(preview.compiled, 1);
-  // A drag changes uniforms, not code: the same program, nothing compiled.
-  cube.position.x = .7; cube.updateMatrixWorld();
-  preview.show([drawn(pair)], 1e-3);
-  assert.equal(box.material, own); assert.equal(stand.compiles, 2);
-  // Another kind of shape: another program; then back to the first at once.
-  stand.ready = false;
-  const torus = sdf('torus', .5);
-  preview.show([drawn([sphere, torus])], 1e-3);
-  assert.equal(box.material.defines.ESPER_SDF_COMPILED, undefined, 'the interpreter until the new one is ready');
-  assert.notEqual(programKey(drawn([sphere, torus])), programKey(drawn(pair)));
-  preview.show([drawn(pair)], 1e-3);
-  assert.equal(box.material, own, 'the earlier program is kept');
-  // One that does not link is never drawn with.
-  stand.ready = true; stand.links = false;
-  const warnings = [], warn = console.warn;
-  console.warn = message => warnings.push(message);
-  try {
+    const sphere = sdf('sphere'), cube = sdf('cube', .5), pair = [sphere, cube];
+    renderer.ready = material => !isOwn(material);
+    preview.show([drawn(pair)], 1e-3);
+    const box = scene.children.find(child => child.userData.gpuPreview);
+    assert.equal(programName(box.material), 'general', 'while its own is built'); assert.equal(preview.compiled, 0);
+    assert.equal(renderer.compiled.length, 0, 'nothing is asked for in the frame itself: what it shows would wait behind the program');
+    pass({ ms: 1000 });
+    assert.equal(colours().length, 1); assert.equal(asked, 0);
+    assert.ok(!renderer.compiled.some(material => isOwn(material) && programName(material) !== 'own'), 'its other pictures come after it');
+    renderer.ready = () => true; pass({ ms: 1000 });
+    assert.equal(asked, 1, 'a frame is asked for once it is built, and none for the pictures that come after it');
+    preview.show([drawn(pair)], 1e-3);
+    const own = box.material;
+    assert.equal(programName(own), 'own'); assert.equal(preview.compiled, 1);
+    assert.match(own.fragmentShader, /d = sphereAt\(\d+, p\)/); assert.match(own.fragmentShader, /boxDistance\(\d+, q\)/);
+    // A drag changes uniforms, not code: the same program, nothing compiled.
+    pass({ ms: 1000 });
+    const before = renderer.compiled.length;
+    cube.position.x = .7; cube.updateMatrixWorld(); preview.show([drawn(pair)], 1e-3); pass({ ms: 1000 }); preview.show([drawn(pair)], 1e-3);
+    assert.equal(box.material, own); assert.equal(renderer.compiled.length, before); assert.equal(asked, 1);
+    // Another kind of shape: another program; then back to the first at once.
+    renderer.ready = material => !isOwn(material);
+    const torus = sdf('torus', .5);
+    preview.show([drawn([sphere, torus])], 1e-3); pass({ ms: 1000 }); assert.equal(colours().length, 2);
     preview.show([drawn([sphere, torus])], 1e-3);
-    assert.equal(box.material.defines.ESPER_SDF_COMPILED, undefined, 'a program that failed: the interpreter');
-    preview.show([drawn([sphere, torus])], 1e-3);
-    assert.equal(stand.compiles, 4, 'and it is not tried again');
-  } finally { console.warn = warn; }
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /did not link/);
+    assert.equal(programName(box.material), 'general', 'until the new one is built');
+    assert.notEqual(programKey(drawn([sphere, torus])), programKey(drawn(pair)));
+    preview.show([drawn(pair)], 1e-3);
+    assert.equal(box.material, own, 'the earlier program is kept');
+    // One that does not link is never drawn with.
+    renderer.ready = () => true; renderer.links = () => false;
+    const warnings = [], warn = console.warn;
+    console.warn = message => warnings.push(message);
+    try {
+      for (let frame = 0; frame < 3; frame++) { preview.show([drawn([sphere, torus])], 1e-3); assert.equal(programName(box.material), 'general'); pass({ ms: 1000 }); }
+      assert.equal(colours().length, 2, 'and it is not tried again'); assert.equal(renderer.compiled.length, before + 1, 'nor its other pictures');
+    } finally { console.warn = warn; }
+    assert.equal(warnings.length, 1); assert.match(warnings[0], /did not link/);
   } finally { preview.dispose(); }
 });
 
-test('a form that holds a Slice\'s pieces draws with an interpreter of its own until its program is compiled; every other form keeps the interpreter it had', async () => {
+test('a form that holds a Slice\'s pieces is drawn by the general program every other form has, which knows the step that joins them, until its own is built', async () => {
   const white = new THREE.MeshMatcapMaterial({ matcap: new THREE.Texture() });
   const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url)))).exports;
   const sdf = (kind, x = 0) => {
@@ -410,47 +391,26 @@ test('a form that holds a Slice\'s pieces draws with an interpreter of its own u
     mesh.position.x = x; mesh.updateMatrixWorld(); return mesh;
   };
   const drawn = objects => { const [source] = sdfPreviewShapes(objects, new Set(objects)); return previewGroup(source, previewProgram(wasm, source)); };
-  const stand = compilingRenderer(), scene = new THREE.Scene();
-  const preview = createRaymarchPreview(scene, stand.renderer, {});
+  const renderer = standInRenderer(), scene = new THREE.Scene();
+  const { later, now, pass } = standInTimer(), preview = createRaymarchPreview(scene, renderer, { later, now });
   try {
+    renderer.ready = material => !programName(material).startsWith('own');
     const one = sdf('sphere'), two = sdf('sphere', .6), cube = sdf('cube', .3), form = [one, two, cube];
-    // Not marked: the interpreter every group starts with.
-    preview.show([drawn(form)], 1e-3);
-    const box = scene.children.find(child => child.userData.gpuPreview), plain = box.material, text = plain.fragmentShader;
-    assert.equal(plain.defines.ESPER_SDF_COMPILED, undefined);
-    assert.doesNotMatch(text, /closes into the pieces/);
-    // The two balls marked as the pieces of one Slice: an interpreter that has the step, while its own program compiles.
+    preview.show([drawn(form)], 1e-3); pass({ ms: 1000 }); preview.show([drawn(form)], 1e-3);
+    const box = scene.children.find(child => child.userData.gpuPreview), general = box.material, text = asCompiled(general.fragmentShader, general.defines);
+    assert.equal(programName(general), 'general');
+    // The two balls marked as the pieces of one Slice: the same program, and nothing new built before they show.
     one.userData.sliceId = two.userData.sliceId = one.uuid; one.userData.sliceFirst = true;
-    const marked = drawn(form);
-    assert.ok(holdsSlicedPieces(marked));
-    preview.show([marked], 1e-3);
-    const standIn = box.material;
-    assert.notEqual(standIn, plain);
-    assert.equal(standIn.defines.ESPER_SDF_COMPILED, undefined, 'an interpreter while it compiles');
-    assert.match(standIn.fragmentShader, /closes into the pieces with no blend/);
-    // But for that step it is the interpreter every group has, with no block of its own (a bent group's shader holds
-    // the interpreter wherever it reads the field, and a block of its own lost the software renderer its graphics
-    // context: gpu-preview.spec.mjs). The close takes the step too, and for it alone its fold has no blend and is just
-    // inside where both read exactly nothing. Those three put back, and the line that says so taken out, it is the
-    // plain interpreter to the letter.
-    const back = standIn.fragmentShader
-      .replace('\n        // (Or 6: a piece of a Slice closes into the pieces with no blend.)', '')
-      .replace('instruction.x < 2.5 || instruction.x > 5.5)', 'instruction.x < 2.5)')
-      .replace('smoothMin(values[top], value, instruction.x > 5.5 ? 0.0 : k)', 'smoothMin(values[top], value, k)')
-      .replace(`values[top] = instruction.x > 5.5 && value == 0.0 && m.x == 0.0 && m.y > 0.5 ? ${JUST_INSIDE} : m.x;`, 'values[top] = m.x;');
-    assert.equal(back, text);
-    // Compiled, it draws with its own program.
-    stand.ready = true;
-    await new Promise(resolve => setTimeout(resolve, 80));
-    preview.show([drawn(form)], 1e-3);
+    preview.show([drawn(form)], 1e-3); assert.equal(box.material, general);
+    // Its step closes as an ordinary close does, but with no blend, and just inside where both read exactly nothing.
+    assert.match(text, /instruction\.x < 2\.5 \|\| instruction\.x > 5\.5\)/);
+    assert.match(text, /smoothMin\(values\[top\], value, instruction\.x > 5\.5 \? 0\.0 : k\)/);
+    assert.ok(text.includes(`instruction.x > 5.5 && value == 0.0 && m.x == 0.0 && m.y > 0.5 ? ${JUST_INSIDE} : m.x`));
+    // Then its own program draws it.
+    renderer.ready = () => true; pass({ ms: 1000 }); preview.show([drawn(form)], 1e-3);
     const own = box.material;
-    assert.notEqual(own.defines.ESPER_SDF_COMPILED, undefined, 'its own program once compiled');
+    assert.equal(programName(own), 'own');
     assert.match(own.fragmentShader, /if \(v\d == 0\.0 && v\d == 0\.0\) v\d = -1\.17549435e-38; else if \(v\d < v\d\)/);
     assert.doesNotMatch(own.fragmentShader, /instruction\.x/, 'no interpreter in it');
-    // Another form with no mark: the interpreter it always had, the very same text.
-    stand.ready = false;
-    preview.show([drawn([sdf('sphere'), sdf('torus', .5)])], 1e-3);
-    assert.equal(box.material.defines.ESPER_SDF_COMPILED, undefined);
-    assert.equal(box.material.fragmentShader, text);
   } finally { preview.dispose(); }
 });

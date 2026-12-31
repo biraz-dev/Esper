@@ -3,6 +3,7 @@
 // and hands it what it may reach (main-context.ts). The motion quality (Settings → resolution while moving) stays in
 // main.ts: the frame loop reads and writes its state.
 import type * as THREE from 'three';
+import { cardName } from './graphics-card';
 import { LOWER_ABOVE, type createMovingResolution } from './moving-resolution';
 import { isLocator } from './locator';
 import { isModifier } from './modifier-objects';
@@ -96,10 +97,13 @@ export function createStats(deps: StatsDeps) {
       case 'traced': return ambientOcclusion.still
         ? `ray-traced, ${ambientOcclusion.tracedScale === 1 ? 'full' : 'half'} resolution · ${frames} ray${frames === 1 ? '' : 's'} a pixel${done ? '' : `, refining${ambientOcclusion.tracedRays > 1 ? ` (${ambientOcclusion.tracedRays} a frame)` : ''}`}`
         : 'ray-traced, carried along as the view moves';
-      case 'field': return ambientOcclusion.tracesMoving ? 'read from the distance field while shapes change'
+      // (A view at rest goes without what a program has yet to be built for: ambient-occlusion.ts ready.)
+      case 'field': return ambientOcclusion.still ? 'read from the distance field until its shader programs are built'
+        : ambientOcclusion.tracesMoving ? 'read from the distance field while shapes change'
         : 'read from the distance field while moving (ray-traced moving frames came too slowly at this resolution)';
       case 'screen': return 'screen space (meshes are drawn)';
-      default: return 'off while moving';
+      // (A render's greyball, and its shadows alone, are drawn without any.)
+      default: return !ambientOcclusion.still ? 'off while moving' : ambientOcclusion.lacking ? 'none until its shader program is built' : 'none in this picture';
     }
   };
   // What the GPU draws converted meshes from, for Stats: the near texture of
@@ -243,8 +247,7 @@ export function cagesReadout(objects: THREE.Mesh[], selected: readonly THREE.Mes
 /** The graphics adapter's name, as the browser reports it ("Intel(R) Iris(R) Xe Graphics"). */
 function graphicsName(renderer: THREE.WebGLRenderer): string {
   try {
-    const gl = renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info');
-    const name = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    const name = cardName(renderer.getContext());
     // ANGLE wraps it as "ANGLE (vendor, renderer, driver)", the renderer
     // with a device id and an API: "Intel(R) Iris(R) Xe Graphics (0x9A49) Direct3D11 vs_5_0 ps_5_0".
     const inner = /^ANGLE \((.*)\)$/.exec(name)?.[1], parts = inner?.split(', ');

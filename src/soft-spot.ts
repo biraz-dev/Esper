@@ -475,6 +475,8 @@ export function createSoftSpot(options: SoftSpotOptions) {
     get interacting() { return !!drag || !!reaching; },
     /** Whether the gizmo's drag under way is a soft one: of the spot, or of whole shapes. */
     get softened() { return !!gesture || !!shapes?.softens; },
+    /** Whether a pull now would bend a shape's clay: Soft is on, for what a spot can be pressed on. */
+    get bends() { return on && wayNow() === 'volume' && !!(getSelected() ?? crowd()); },
     get targets() { return spot && spot.owner === getSelected() ? [spot.target] : []; },
     get selection(): SoftSpotKept | null {
       return spot ? { id: spot.owner.uuid, at: spot.target.position.toArray(), way: wayOf(spot.target).toArray(), ...aimed?.group === spot.owner.uuid ? { only: [...aimed.only] } : {} } : null;

@@ -72,68 +72,87 @@ const float = (value: number) => Number.isInteger(value) ? `${value}.0` : String
  * holds two values a texel, joined as volumeDistances joins them; `nearest`:
  * by the six nearest readings alone, a Cage's): its share of the light, 0
  * where it stands aside, and the slope of the mesh's distance in its own
- * space, at `q` there, where the form's value in its units is `own`. */
-export const volumeShadeGLSL = (slot: number, crisp: boolean, nearest = false) => /* glsl */ `
+ * space, at `q` there, where the form's value in its units is `own`.
+ * `told`: the general program's (sdf-raymarch.ts), which draws any group:
+ * both are told as it runs. */
+export const volumeShadeGLSL = (slot: number, crisp: boolean, nearest = false, told = false) => {
+  const fewest = `slope = (high - low) * volumeRange${slot}.x / near.w;`, at = (c: string) => `volumeNearAt${slot}(${c}${told ? ', crisp' : ''})`;
+  const all = `vec3 wide = vec3(0.0);
+    for (int k = 0; k < 8; k++) {
+      vec3 e = vec3(k < 4 ? -1.0 : 1.0, k == 2 || k == 3 || k > 5 ? 1.0 : -1.0, k == 1 || k == 3 || k == 5 || k == 7 ? 1.0 : -1.0);
+      wide += e * ${at('c + e * texel')};
+    }
+    slope = (1.5 * (high - low) - 0.0625 * wide) * volumeRange${slot}.x / near.w;`;
+  return /* glsl */ `
   // Smooth shading (volume-shading.ts): slot ${slot}'s near texture at a texture coordinate, in bands.
-  float volumeNearAt${slot}(vec3 c) {${crisp ? `
-    vec2 faces = textureLod(volumeNear${slot}, c, 0.0).rg;
+  float volumeNearAt${slot}(vec3 c${told ? ', bool crisp' : ''}) {${crisp || told ? `
+    vec2 faces = textureLod(volumeNear${slot}, c, 0.0).rg;${told ? `
+    if (!crisp) return faces.x;` : ''}
     return min(max(faces.x, faces.y - 1.0), faces.y + 1.0);` : `
     return textureLod(volumeNear${slot}, c, 0.0).r;`}
   }
-  float volumeShade${slot}(vec3 q, float own, out vec3 slope) {
+  float volumeShade${slot}(vec3 q, float own, ${told ? 'bool crisp, bool nearest, ' : ''}out vec3 slope) {
     slope = vec3(0.0);
     vec4 near = volumeNearFrame${slot};
-    vec3 texel = 1.0 / volumeNearCounts${slot}.xyz, c = ((q - near.xyz) / near.w + 0.5) * texel;${crisp ? `
+    vec3 texel = 1.0 / volumeNearCounts${slot}.xyz, c = ((q - near.xyz) / near.w + 0.5) * texel;${crisp || told ? `
     vec2 both = textureLod(volumeNear${slot}, c, 0.0).rg;
-    if (abs(both.x - both.y) > ${float(SHADE_MARKED)}) return 0.0;
+    if (${told ? 'crisp && ' : ''}abs(both.x - both.y) > ${float(SHADE_MARKED)}) return 0.0;
     float at = both.x;` : `
-    float at = volumeNearAt${slot}(c);`}
+    float at = ${at('c')};`}
     float off = abs(volumeRange${slot}.x * at - own) / near.w;
     if (off > ${float(SHADE_OTHER)}) return 0.0;
     vec3 low = vec3(0.0), high = vec3(0.0);
     for (int a = 0; a < 3; a++) {
       vec3 e = (a == 0 ? vec3(0.5, 0.0, 0.0) : a == 1 ? vec3(0.0, 0.5, 0.0) : vec3(0.0, 0.0, 0.5)) * texel;
-      low[a] = volumeNearAt${slot}(c - e); high[a] = volumeNearAt${slot}(c + e);
-    }${nearest ? `
-    slope = (high - low) * volumeRange${slot}.x / near.w;` : `
-    vec3 wide = vec3(0.0);
-    for (int k = 0; k < 8; k++) {
-      vec3 e = vec3(k < 4 ? -1.0 : 1.0, k == 2 || k == 3 || k > 5 ? 1.0 : -1.0, k == 1 || k == 3 || k == 5 || k == 7 ? 1.0 : -1.0);
-      wide += e * volumeNearAt${slot}(c + e * texel);
+      low[a] = ${at('c - e')}; high[a] = ${at('c + e')};
     }
-    slope = (1.5 * (high - low) - 0.0625 * wide) * volumeRange${slot}.x / near.w;`}
+    ${told ? `if (nearest) ${fewest}
+    else {
+    ${all}
+    }` : nearest ? fewest : all}
     return 1.0 - smoothstep(${float(SHADE_OWN)}, ${float(SHADE_OTHER)}, off);
   }`;
+};
 
-/** The gradient a surface is shaded by where some slots are shaded smooth
- * (`slots`, a bit each, and `count` bits further up those shaded by the
- * nearest readings alone, a Cage's; `crisp`, those read with Crisp edges):
- * the rule's where the point's owner is a converted mesh with the tick or a
- * Cage (its second size, sdf-raymarch.ts previewGroup) and the rule takes
- * it, else the crease rule's, and both by the rule's share between. Not
- * under a mirror or a bend, whose folds the rule's slope would have to
- * follow back: the crease rule there (a bent group's shader holds none of
- * this: sdf-raymarch.ts chosenMaterial). Nor while draft Analysis or Matrix
- * colours the form: they judge by the normal they always had. (The crease
- * rule is asked in one place: each more would be one more copy of the field
- * in the shader.) */
-export function shadedGradientGLSL(slots: number, crisp: number, count: number): string {
-  const cages = slots >> count, lit = Array.from({ length: count }, (_, slot) => slot).filter(slot => (slots | cages) >> slot & 1);
-  return `${lit.map(slot => volumeShadeGLSL(slot, (crisp >> slot & 1) === 1, (cages >> slot & 1) === 1)).join('')}
-  vec3 shadedGradient(vec3 p, float fine, float h, vec2 value) {
+/** The rule's share of the light at a point `p` of the surface where the
+ * form's value and owner are `value`, and its slope there in the world: none
+ * where the owner is no converted mesh with the tick and no Cage (its second
+ * size, sdf-raymarch.ts previewGroup), or where the rule stands aside. Not
+ * under a mirror or a bend, whose folds the slope would have to follow back:
+ * the crease rule there (a bent group's shader holds none of this:
+ * sdf-raymarch.ts chosenMaterial). Nor while draft Analysis or Matrix
+ * colours the form: they judge by the normal they always had.
+ * `slots`: the slots shaded smooth, a bit each, and `count` bits further up
+ * those shaded by the nearest readings alone, a Cage's; `crisp`: those read
+ * with Crisp edges. Or 'told', the general program's: every slot, how told
+ * as it runs. */
+export function litSlopeGLSL(slots: number | 'told', crisp: number, count: number): string {
+  const told = slots === 'told', cages = told ? 0 : slots >> count, all = Array.from({ length: count }, (_, slot) => slot), lit = told ? all : all.filter(slot => (slots | cages) >> slot & 1);
+  return `${lit.map(slot => volumeShadeGLSL(slot, (crisp >> slot & 1) === 1, (cages >> slot & 1) === 1, told)).join('')}
+  float litSlope(vec3 p, vec2 value, out vec3 lit) {
     int i = int(value.y + 0.5);
-    float took = 0.0;
-    vec3 lit = vec3(0.0);
-    if (analysis == 0 && mirrorCount == 0 && head[i].x > 5.5 && sizes[i].y > 0.5) {
-      float stretch;
-      vec3 slope = vec3(0.0), q = shapePoint(i, p, stretch);
-${lit.map(slot => `      if (abs(sizes[i].x - ${slot}.0) < 0.5) took = volumeShade${slot}(q, value.x / head[i].w, slope);\n`).join('')}      // (Its own space's slope, in the world's: by its inverse's rows, and its scale.)
-      lit = (inverseRows[3 * i].xyz * slope.x + inverseRows[3 * i + 1].xyz * slope.y + inverseRows[3 * i + 2].xyz * slope.z) * head[i].w;
-      if (took > 0.9999) return lit;
-    }
-    return mix(surfaceGradient(p, fine, h, value.x), lit, took);
+    lit = vec3(0.0);
+    if (analysis != 0 || mirrorCount != 0 || head[i].x < 5.5 || sizes[i].y < 0.5) return 0.0;
+    float stretch, took = 0.0;
+    vec3 slope = vec3(0.0), q = shapePoint(i, p, stretch);
+${lit.map(slot => `    if (abs(sizes[i].x - ${slot}.0) < 0.5) took = volumeShade${slot}(q, value.x / head[i].w, ${told ? 'sizes[i].z > 0.5, sizes[i].y > 1.5, ' : ''}slope);\n`).join('')}    // (Its own space's slope, in the world's: by its inverse's rows, and its scale.)
+    lit = (inverseRows[3 * i].xyz * slope.x + inverseRows[3 * i + 1].xyz * slope.y + inverseRows[3 * i + 2].xyz * slope.z) * head[i].w;
+    return took;
   }`;
 }
+
+/** The gradient a surface is shaded by where some slots are shaded smooth
+ * (litSlopeGLSL's): the rule's where the rule takes the point, else the
+ * crease rule's, and both by the rule's share between. (The crease rule is
+ * asked in one place: each more would be one more copy of the field in the
+ * shader.) */
+export const shadedGradientGLSL = (slots: number, crisp: number, count: number): string => `${litSlopeGLSL(slots, crisp, count)}
+  vec3 shadedGradient(vec3 p, float fine, float h, vec2 value) {
+    vec3 lit;
+    float took = litSlope(p, value, lit);
+    if (took > 0.9999) return lit;
+    return mix(surfaceGradient(p, fine, h, value.x), lit, took);
+  }`;
 
 /** A near texture as the rule reads it here: its values in bands, one a node or two (Crisp edges). */
 export type ShadingTexture = { origin: readonly number[]; spacing: number; counts: readonly number[]; band: number; values: Float32Array; channels: 1 | 2 };

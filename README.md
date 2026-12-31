@@ -242,15 +242,27 @@ Each group is drawn by its own compiled program: the group's program (Rust's
 `preview_program`) becomes straight-line shader code, its stack of partial
 groups named variables and each shape's kind fixed, while transforms, sizes and
 blends stay uniforms, so a drag changes no code (`specializedProgram` in
-`src/sdf-raymarch.ts`). A new structure (a shape added, a kind or operation
-changed) compiles in the background, where the browser can, and the shader's
-general interpreter draws that group until it is ready; each drawn box keeps its
-latest four. In software WebGL, frames took a tenth of the time (one sphere
-876 → 68 ms, eight shapes in one group 2,946 → 346 ms). Settings →
-Troubleshooting → **Draw SDF shapes with the general shader (slower)** keeps the
-interpreter for every group, should a graphics card draw the compiled programs
-wrong (Stats → Display then says "by the general shader"); `?sdf-compiled=off`
-does the same for one visit, for comparing.
+`src/sdf-raymarch.ts`). In software WebGL, frames took a tenth of the time (one
+sphere 876 → 68 ms, eight shapes in one group 2,946 → 346 ms). But a graphics
+driver takes a tenth of a second or more to build a program, and nothing else is
+drawn meanwhile. So a new structure (a shape added, a kind or operation changed)
+is drawn at once by the display's general program, which draws any group, and the
+group's own takes over when it has been built: one program at a time, between
+frames, while nothing on the page moves (`src/program-queue.ts`). There are two
+general programs, one for groups that a lattice or Field bends, and of each a
+larger one for a group of many shapes; each is built ahead, as soon as the scene
+shows that it may be needed. Every picture of a group has a program of its own
+(its colour, its depth, the rays of its occlusion, its shadow), in the general
+kind and in the group's, and a frame goes without an occlusion or a shadow whose
+program is still to come; a pick is always read by the general one. Each drawn
+box keeps its group's latest four sets. Settings → Troubleshooting → **Draw SDF
+shapes with the general shader (slower)** keeps the general programs for every
+group, should a graphics card draw the compiled ones wrong (Stats → Display then
+says "by the general shader"); `?sdf-compiled=off` does the same for one visit,
+for comparing. Where the browser draws without a graphics card, as in the tests,
+a program is built in the frame that first draws with it, a group's own from the
+group's first frame: there that takes less time than one frame of a general one
+(`?sdf-build=between` asks for the other way).
 The groups themselves (which shapes meet which, and each group's records) are
 kept from frame to frame while the scene is as it was: its objects, their places
 and settings, their looks and the selection (`src/preview-memo.ts`). A view that

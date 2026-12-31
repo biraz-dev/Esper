@@ -105,6 +105,7 @@ export function sameKey(){ return false; }
 const passes = await import(passesURL);
 const { createAmbientOcclusion } = await load('ambient-occlusion', {
   'three/addons/postprocessing/EffectComposer.js': passesURL, 'three/addons/postprocessing/RenderPass.js': passesURL, './occlusion-pass': passesURL,
+  './display-targets': await moduleURL('display-targets'),
 });
 test('AO keeps null displays in beauty only and restores them even on a pass error', () => {
   const marker = locator(), model = new THREE.Mesh(new THREE.BoxGeometry());

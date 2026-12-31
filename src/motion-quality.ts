@@ -48,15 +48,18 @@ export function createMotionQuality(options: {
     /**
      * Called for each frame drawn: its time, whether the view is moving (a
      * camera change or a gesture), the script time the previous frame took,
-     * and whether the previous frame is one to judge the level by (not one
-     * that tried something out, ambient-occlusion.ts probation()).
+     * whether the previous frame is one to judge the level by (not one that
+     * tried something out, ambient-occlusion.ts probation()), and how many
+     * times as long as the frames to come it can have taken, at most (drawn
+     * by a program that stood in for a form's own, sdf-raymarch.ts slower):
+     * it counts for that much less, and one too slow even so is too slow.
      */
-    frame(time: number, moving: boolean, scriptMs = 0, measured = true): MotionFrame {
+    frame(time: number, moving: boolean, scriptMs = 0, measured = true, slower = 1): MotionFrame {
       const mode = options.mode();
       if (moving) {
         // Consecutive moving frames measure the level in use.
         if (lastFrame !== null && mode === 'auto' && level < MOTION_SCALES.length - 1) {
-          if (scriptMs < SCRIPT_BUDGET_MS && measured) intervals.push(time - lastFrame);
+          if (scriptMs < SCRIPT_BUDGET_MS && measured) intervals.push((time - lastFrame) / slower);
           if (intervals.length > WINDOW) intervals.shift();
           // A dozen frames decide; four decide when they are far too slow.
           const slow = intervals.length >= WINDOW && median(intervals) > FRAME_BUDGET_MS

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Pass } from 'three/addons/postprocessing/Pass.js';
+import { depthTarget, occlusionBuffer, shadowTarget } from './display-targets';
 
 // Ambient occlusion drawn after the scene, in four steps:
 //
@@ -167,7 +168,7 @@ export const TRACED_PROBATION = 8;
 export function createMovingTrace() {
   // The resolutions while moving at which tracing came too slowly (it is
   // allowed below the lowest of them) and kept up (no probation there or below).
-  let slowAt = Infinity, keptUpAt = 0, measuring = 0, last = -1;
+  let slowAt = Infinity, keptUpAt = 0, measuring = 0, counted = 1, last = -1;
   let intervals: number[] = [];
   const probing = (scale: number) => scale < slowAt && scale > keptUpAt;
   return {
@@ -180,17 +181,21 @@ export function createMovingTrace() {
      * traced (moving as Auto measures it: a camera change or a gesture, not a
      * frame settling after one), and the resolution while moving. The time
      * between consecutive such frames is measured; a change of resolution
-     * starts the probation over.
+     * starts the probation over. `slower`: how many times as long as they
+     * should these frames can have taken, at most (DepthExtra slower): too
+     * slow even so, tracing is too slow; but that it keeps up is told only
+     * by frames that took as long as they should.
      */
-    frame(time: number, tracedMoving: boolean, scale: number) {
+    frame(time: number, tracedMoving: boolean, scale: number, slower = 1) {
       if (!tracedMoving || !probing(scale)) { last = -1; return; }
-      if (scale !== measuring) { measuring = scale; intervals = []; last = -1; }
-      if (last >= 0) intervals.push(time - last);
+      if (scale !== measuring || slower !== counted) { measuring = scale; counted = slower; intervals = []; last = -1; }
+      if (last >= 0) intervals.push((time - last) / slower);
       last = time;
+      if (intervals.length > TRACED_PROBATION) intervals.shift();
       if (intervals.length < 4) return;
       const typical = [...intervals].sort((a, b) => a - b)[intervals.length >> 1];
       if (intervals.length >= TRACED_PROBATION && typical > TRACED_MOVING_BUDGET_MS || typical > 3 * TRACED_MOVING_BUDGET_MS) slowAt = scale;
-      else if (intervals.length >= TRACED_PROBATION) keptUpAt = scale;
+      else if (intervals.length >= TRACED_PROBATION && slower === 1) keptUpAt = scale;
       else return;
       intervals = []; last = -1;
     },
@@ -241,6 +246,17 @@ export type DepthExtra = {
    * `depth`): every surface marches each pixel's ray toward the light that
    * crosses it through its own shapes, the darkest kept (MIN). */
   shadow?(renderer: THREE.WebGLRenderer, camera: THREE.Camera, o: ShadowInputs): void;
+  /** Whether what a frame wants of them can be drawn at once: their depth, the ray-traced occlusion or the cast shadows
+   * (each with the depth it starts from). Not so while a program for it has yet to be built, which would hold the frame
+   * up: it is then asked for, and another frame with it, and this frame goes without. */
+  ready?(what: 'depth' | 'occlusion' | 'shadow'): boolean;
+  /** Whether how long the frames of a view at rest take tells of these surfaces: not while programs are built between
+   * them. What is learned from a rest's frames, for the session or for as long as it lasts, waits for it. */
+  timed?(): boolean;
+  /** How many times as long as it should the last frame can have taken, at most: more than once where a program that
+   * stands in for the surfaces' own, on its way, drew some of it. What is learned for good from the frames of a moving
+   * view counts their times for that much less, and learns from none of them that it keeps up. */
+  slower?(): number;
 };
 /** A disc of light that casts shadows: toward it in the world (a unit
  * vector), its angular radius (radians; 0 casts sharp shadows), which light
@@ -975,13 +991,6 @@ function viewUniforms() {
     unproject: { value: new THREE.Vector4() }, perspective: { value: 1 }, pixelScale: { value: 1 },
   };
 }
-// A half-float buffer of the occlusion's, read texel by texel.
-function buffer(width: number, height: number, format: THREE.PixelFormat) {
-  return new THREE.WebGLRenderTarget(width, height, {
-    type: THREE.HalfFloatType, format, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
-    depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
-  });
-}
 // Ray-traced running averages, drawn at once: the averages (RGBA), and the
 // counts (RG: rays, carries).
 function averagesBuffer(width: number, height: number) {
@@ -997,14 +1006,6 @@ function fullScreen(name: string, fragmentShader: string, uniforms: Record<strin
   return new THREE.RawShaderMaterial({
     name, glslVersion: THREE.GLSL3, vertexShader: quadVertex, fragmentShader, uniforms, defines,
     depthTest: false, depthWrite: false, blending: THREE.NoBlending,
-  });
-}
-// A view depth target: 32-bit float (the depth buffer itself is too coarse
-// with the view's near and far planes for small creases), with a depth buffer.
-function depthTarget() {
-  return new THREE.WebGLRenderTarget(1, 1, {
-    type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
-    depthBuffer: true, stencilBuffer: false, generateMipmaps: false,
   });
 }
 // Linear view depth of the model surfaces.
@@ -1352,7 +1353,7 @@ export class OcclusionPass extends Pass {
     const width = Math.max(1, Math.round(this.width * scale)), height = Math.max(1, Math.round(this.height * scale));
     let buffers = this.buffers[quality];
     if (!buffers) {
-      buffers = this.buffers[quality] = { width, height, shown: buffer(width, height, THREE.RGFormat), latest: 0, frames: 0, started: 0, done: false, key: null };
+      buffers = this.buffers[quality] = { width, height, shown: occlusionBuffer(width, height, THREE.RGFormat), latest: 0, frames: 0, started: 0, done: false, key: null };
     } else if (buffers.width !== width || buffers.height !== height) {
       buffers.width = width; buffers.height = height;
       if (buffers.traced && this.tracedHistory.average === buffers.traced.textures[0]) {
@@ -1404,8 +1405,8 @@ export class OcclusionPass extends Pass {
     const quality = this.quality, still = quality === 'still';
     if (this.rayTraced && this.depthExtra?.occlude) {
       const { width, height } = buffers, camera = this.camera, last = this.tracedHistory, depth = this.coarseDepth!;
-      const rays = buffers.rays ??= buffer(width, height, THREE.RGBAFormat);
-      const hits = buffers.hits ??= buffer(width, height, THREE.RedFormat);
+      const rays = buffers.rays ??= occlusionBuffer(width, height, THREE.RGBAFormat);
+      const hits = buffers.hits ??= occlusionBuffer(width, height, THREE.RedFormat);
       const carried = buffers.carried ??= averagesBuffer(width, height);
       const traced = buffers.traced ??= averagesBuffer(width, height);
       // The last traced frame's averages, carried into this view.
@@ -1465,7 +1466,7 @@ export class OcclusionPass extends Pass {
       if (filter) timedStage(this.timing, 'filter', () => this.denoise(renderer, buffers, frames, traced, rays, traced.textures[1]));
       return;
     }
-    const averages = buffers.averages ??= [buffer(buffers.width, buffers.height, THREE.RGFormat), buffer(buffers.width, buffers.height, THREE.RGFormat)];
+    const averages = buffers.averages ??= [occlusionBuffer(buffers.width, buffers.height, THREE.RGFormat), occlusionBuffer(buffers.width, buffers.height, THREE.RGFormat)];
     const history = averages[buffers.latest], next = averages[1 - buffers.latest];
     const material = this.occlusionMaterials[quality], uniforms = material.uniforms;
     this.setView(uniforms);
@@ -1500,7 +1501,7 @@ export class OcclusionPass extends Pass {
     denoise.tCounts.value = counts ?? null;
     const settled = frames + 1;
     const passes: [number, number, THREE.WebGLRenderTarget, THREE.WebGLRenderTarget][] = counts
-      ? [[1, 1, next, history], [2, 1, history, buffers.filtered ??= buffer(buffers.width, buffers.height, THREE.RGBAFormat)], [4, 1, buffers.filtered, buffers.shown]]
+      ? [[1, 1, next, history], [2, 1, history, buffers.filtered ??= occlusionBuffer(buffers.width, buffers.height, THREE.RGBAFormat)], [4, 1, buffers.filtered, buffers.shown]]
       : [[1, 0.35, next, history], [2, 0.8, history, buffers.shown]];
     for (const [stride, weight, source, target] of passes) {
       denoise.tOcclusion.value = source.texture; denoise.stride.value = stride;
@@ -1549,10 +1550,7 @@ export class OcclusionPass extends Pass {
         drawnFor = this.shadowDepthKey;
       }
     }
-    const target = this.shadowTarget ??= new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
-      depthBuffer: false, stencilBuffer: false, generateMipmaps: false, count: 2,
-    });
+    const target = this.shadowTarget ??= shadowTarget(true);
     const kept = this.shadowKept ??= new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
       depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
@@ -1575,8 +1573,9 @@ export class OcclusionPass extends Pass {
     // Refining is for a graphics card with time to spare: each frame of it
     // costs about what the first did. Where two in a row come slowly
     // (SHADOW_REFINE_SLOW_MS apart or more), the rest keeps the mean it has.
+    // (One that waited for a program to be built is none of them.)
     if (refines && !this.hold && this.shadowFrames > 0 && !this.shadowEnough) {
-      if (time - this.shadowDrawn > SHADOW_REFINE_SLOW_MS) { if (++this.shadowSlow >= 2) this.shadowEnough = true; }
+      if (time - this.shadowDrawn > SHADOW_REFINE_SLOW_MS && this.depthExtra?.timed?.() !== false) { if (++this.shadowSlow >= 2) this.shadowEnough = true; }
       else this.shadowSlow = 0;
     }
     const frames = refines && !this.hold && !this.shadowEnough ? 1 + SHADOW_REFINE : refines && !this.hold ? Math.max(1, this.shadowFrames) : 1;
@@ -1602,10 +1601,7 @@ export class OcclusionPass extends Pass {
     try {
       if (lighter) {
         from = this.refineDepth ??= depthTarget();
-        into = this.refineTarget ??= new THREE.WebGLRenderTarget(1, 1, {
-          type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
-          depthBuffer: false, stencilBuffer: false, generateMipmaps: false, count: 2,
-        });
+        into = this.refineTarget ??= shadowTarget(false);
         const width = Math.max(1, Math.round(depth.width * this.shadowRefineScale)), height = Math.max(1, Math.round(depth.height * this.shadowRefineScale));
         if (from.width !== width || from.height !== height) { from.setSize(width, height); into.setSize(width, height); this.refineDepthKey = null; }
         const extra = [-2, 0];
