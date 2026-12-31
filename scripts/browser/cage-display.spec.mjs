@@ -5,8 +5,9 @@ import { test as base, expect } from '@playwright/test';
 // few lines that light it smoothly (volume-shading.ts) are left out of a bent group's shader. Then it is pushed and
 // turned by a Field: a bent group's shader is longer, and software WebGL loses its graphics context over a shader grown
 // too long (gpu-preview.spec.mjs, the bent groups). Drawn small, as those are, by the shader that stands in for its
-// program and then by its own: the context is never lost, and the Cage is drawn on the GPU throughout, not as meshes
-// instead. (With the display comparisons, which CI runs when asked for.)
+// program and then by its own, as with a graphics card (?sdf-build=between: without one a group's own is built at once,
+// sdf-raymarch.ts): the context is never lost, and the Cage is drawn on the GPU throughout, not as meshes instead.
+// (With the display comparisons, which CI runs when asked for.)
 const test = base.extend({
   page: async ({ page }, use) => {
     const errors = [];
@@ -35,7 +36,7 @@ comparison('a Cage is drawn on the GPU from its grid, and pushed and turned by a
   test.setTimeout(360_000);
   const end = Date.now() + 330_000, within = most => Math.max(1_000, Math.min(most, end - Date.now()));
   await page.addInitScript(() => { window.esperContextLost = 0; document.addEventListener('webglcontextlost', () => window.esperContextLost++, true); });
-  await page.goto('./'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
+  await page.goto('./?sdf-build=between'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
   if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
   await key(page, 'Control+a'); await key(page, 'Delete');
   // The GPU draws the SDF shapes (the tests otherwise draw their meshes: playwright.config.mjs).
@@ -72,6 +73,45 @@ comparison('a Cage is drawn on the GPU from its grid, and pushed and turned by a
   expect(await page.evaluate(() => window.esperContextLost), 'the graphics context is never lost').toBe(0);
   expect(await previews(page), 'still drawn on the GPU').toBe('1');
   await expect(page.locator('#status')).not.toContainText('drawn as meshes for this session');
+});
+
+// The browser of these tests draws without a graphics card, and there each program is built in the frame that first draws
+// with it (sdf-raymarch.ts, `between`). With a card they are built between frames, one at a time, and a new form is drawn by
+// the program that stands in until its own is there. ?sdf-build=between asks for that way here, so that a real WebGL goes
+// through it with every pull request: the card's marks, a program linked and first drawn unseen, and the frame it is drawn
+// again for. (What is built when: scripts/display-programs.test.mjs.)
+for (const between of [true, false]) test(`${between ? 'with programs built between frames, a new form is drawn by the one that stands in, and then by its own' : 'without a graphics card a new form is drawn by its own program from its first frame'}`, async ({ page }) => {
+  // (34 and 4 s here: a frame of the program that stands in takes software WebGL two seconds. Each wait ends half a minute
+  // before the test's own limit at the latest, so that a slow runner is told what it was waiting for.)
+  test.setTimeout(300_000);
+  const end = Date.now() + 270_000, within = most => Math.max(1_000, Math.min(most, end - Date.now()));
+  await page.addInitScript(() => { window.esperContextLost = 0; document.addEventListener('webglcontextlost', () => window.esperContextLost++, true); });
+  await page.goto(between ? './?sdf-build=between' : './'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
+  if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');
+  await key(page, 'Control+a'); await key(page, 'Delete');
+  // The GPU draws the SDF shapes (the tests otherwise draw their meshes: playwright.config.mjs).
+  if (!await page.locator('#settings-performance').isVisible()) await clickControl(page, '#show-settings');
+  if (!await page.locator('#settings-troubleshooting').evaluate(details => details.open)) await clickControl(page, '#settings-troubleshooting > summary');
+  await page.locator('#settings-draw-meshes').setChecked(false); await idle(page);
+  await clickControl(page, '#hide-settings'); await idle(page);
+  const view = page.locator('#viewport');
+  // Each form as frames have drawn it: how many groups, and how many of them by their own programs.
+  await page.evaluate(() => {
+    const view = document.querySelector('#viewport'); window.esperDrawn = [];
+    const note = () => { const drawn = `${view.dataset.gpuPreview} drawn, ${view.dataset.gpuCompiled} by its own`; if (window.esperDrawn.at(-1) !== drawn) window.esperDrawn.push(drawn); };
+    new MutationObserver(note).observe(view, { attributes: true, attributeFilter: ['data-gpu-preview', 'data-gpu-compiled'] });
+  });
+  // A ball, and then a cylinder cut out of it: another form, with another program.
+  for (const make of [() => clickControl(page, '[data-add-sdf=sphere]'), async () => { await clickControl(page, '[data-add-sdf=cylinder]'); await clickControl(page, '#sdf-subtract'); }]) {
+    await page.evaluate(() => { window.esperDrawn.length = 0; });
+    await make(); await idle(page);
+    await expect(view, 'by its own program').toHaveAttribute('data-gpu-compiled', '1', { timeout: within(120_000) });
+    await expect(view, 'with all that the frame shows').toHaveAttribute('data-display-whole', 'true', { timeout: within(120_000) });
+    const drawn = await page.evaluate(() => window.esperDrawn); expect(drawn.at(-1) ?? '1 drawn, 1 by its own').toBe('1 drawn, 1 by its own');
+    if (!between) expect(drawn.filter(each => /^[1-9]/.test(each) && each !== '1 drawn, 1 by its own'), 'at once').toEqual([]);
+    else expect(drawn, 'first by the one that stands in').toContain('1 drawn, 0 by its own');
+  }
+  expect(await page.evaluate(() => window.esperContextLost), 'the graphics context is never lost').toBe(0);
 });
 
 // Stats' Cages line (main-stats.ts cagesReadout; scripts/cage-stats.test.mjs) counts a drag's new forms where the GPU

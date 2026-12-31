@@ -866,7 +866,7 @@ test.describe('with no choice stored', () => {
     await expect(page.locator('#settings-general-shader')).not.toBeChecked();
     await clickControl(page, '#hide-settings');
     await expect.poll(() => page.locator('#viewport').getAttribute('data-gpu-compiled'), { timeout: 120_000 }).toBe('1');
-    // The general shader: still on the GPU, by the interpreter.
+    // The general shader: still on the GPU, by the program that draws any group.
     await settings(page, async () => {
       await clickControl(page, '#settings-troubleshooting > summary');
       await page.locator('#settings-general-shader').check();
@@ -885,14 +885,16 @@ test.describe('with no choice stored', () => {
 });
 
 // Each group is drawn by its own compiled program once that is ready
-// (sdf-raymarch.ts specializedProgram), by the shader's interpreter until
-// then; ?sdf-compiled=off keeps the interpreter. The same scenes both ways,
-// blended, cut, and bent by a lattice: the same pictures. One test a scene,
-// each with its own time: software WebGL draws the interpreter slowly (a
-// lattice's bend, two minutes here), CI runners are up to four times slower,
-// and the four in one test ran past its ten minutes there.
+// (sdf-raymarch.ts specializedProgram), and by the general program, which
+// draws any group, until then; ?sdf-compiled=off keeps to the general one.
+// Every new form is seen drawn by both, the one after the other: so the same
+// scenes both ways, blended, cut, and bent by a lattice, and the same
+// pictures. One test a scene, each with its own time: software WebGL draws
+// the general program slowly (a lattice's bend, two minutes here), CI runners
+// are up to four times slower, and the four in one test ran past its ten
+// minutes there.
 for (const name of ['a cube and a blended sphere', 'a sphere with a subtracting cylinder', 'a sphere bent by its lattice', 'a sphere shelled and opened by a cylinder']) {
-  comparison(`a group drawn by its own compiled program looks as the interpreter draws it: ${name}`, async ({ page }, testInfo) => {
+  comparison(`a group drawn by its own compiled program looks as the general one draws it: ${name}`, async ({ page }, testInfo) => {
     test.setTimeout(900_000);
     const picture = async compiled => {
       await page.goto(compiled ? './' : './?sdf-compiled=off'); await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
@@ -903,12 +905,14 @@ for (const name of ['a cube and a blended sphere', 'a sphere with a subtracting 
       await pure(page, true);
       await expect.poll(() => page.locator('#viewport').getAttribute('data-gpu-compiled'), { timeout: 120_000 }).toBe(compiled ? '1' : '0');
       expect(await previews(page)).toBe('1');
+      // (With its shadows: a frame goes without them until their program is there.)
+      await expect(page.locator('#viewport'), 'the frame has its shadows').toHaveAttribute('data-display-whole', 'true', { timeout: 240_000 });
       return canvas(page).screenshot();
     };
-    const interpreted = await picture(false), compiled = await picture(true);
-    await testInfo.attach(`${name}, interpreter`, { body: interpreted, contentType: 'image/png' });
+    const general = await picture(false), compiled = await picture(true);
+    await testInfo.attach(`${name}, general`, { body: general, contentType: 'image/png' });
     await testInfo.attach(`${name}, compiled`, { body: compiled, contentType: 'image/png' });
-    const { both, either, difference } = await overlap(page, interpreted, compiled);
+    const { both, either, difference } = await overlap(page, general, compiled);
     console.log('compiled program', name, JSON.stringify({ both, either, difference }));
     expect(either, `${name}: a shape fills part of the view`).toBeGreaterThan(5_000);
     expect(both / either, `${name}: the same silhouette`).toBeGreaterThan(.995);
@@ -1215,8 +1219,18 @@ test('a form of twenty shapes is drawn on the GPU as its finished mesh shows it,
   expect(await previews(page), 'drawn on the GPU').toBe('1');
   await expect(display).toHaveText(/1 group drawn/); await expect(display).not.toHaveText(/drawn as/);
   await clickControl(page, '#hud-toggle'); await closeWorkspaceSheets(page); await idle(page);
-  await page.waitForTimeout(1500);
-  const drawn = await canvas(page).screenshot();
+  // By the general program first (Settings keeps to it), then by the form's own: each once the frame has its shadows and its soft shade.
+  const by = async own => {
+    await settings(page, async () => {
+      if (!await page.locator('#settings-troubleshooting').evaluate(details => details.open)) await clickControl(page, '#settings-troubleshooting > summary');
+      await page.locator('#settings-general-shader').setChecked(!own);
+    });
+    await expect(page.locator('#viewport'), own ? 'by its own program' : 'by the general one').toHaveAttribute('data-gpu-compiled', own ? '1' : '0', { timeout: 240_000 });
+    await expect(page.locator('#viewport'), 'the frame has all it shows').toHaveAttribute('data-display-whole', 'true', { timeout: 240_000 });
+    await page.waitForTimeout(1500);
+    return canvas(page).screenshot();
+  };
+  const drawn = await by(false);
   await testInfo.attach('finished mesh', { body: meshed, contentType: 'image/png' });
   await testInfo.attach('on the GPU', { body: drawn, contentType: 'image/png' });
   const { both, either, difference } = await overlap(page, meshed, drawn);
@@ -1224,10 +1238,8 @@ test('a form of twenty shapes is drawn on the GPU as its finished mesh shows it,
   expect(either, 'the form fills part of the view').toBeGreaterThan(5_000);
   expect(both / either, "the display's silhouette is the finished mesh's").toBeGreaterThan(.95);
   expect(difference, 'shaded as the finished mesh is').toBeLessThan(20);
-  // Its own compiled program too, once made, draws the same.
-  await expect.poll(() => page.locator('#viewport').getAttribute('data-gpu-compiled'), { timeout: 240_000 }).toBe('1');
-  await page.waitForTimeout(1500);
-  const compiled = await overlap(page, drawn, await canvas(page).screenshot());
+  // Its own compiled program draws the same.
+  const compiled = await overlap(page, drawn, await by(true));
   console.log('twenty shapes, compiled', JSON.stringify(compiled));
   expect(compiled.both / compiled.either, 'the same silhouette by its own program').toBeGreaterThan(.995);
   expect(compiled.difference, 'the same shading by its own program').toBeLessThan(3);
@@ -1440,7 +1452,9 @@ comparison('with Analysis on, the pure SDF display colours what it draws per pix
 });
 
 // What the pure SDF display draws of the scene (converted meshes from their
-// grids), against its finished meshes: the same silhouette and shading.
+// grids), against its finished meshes: the same silhouette and shading. Drawn
+// by the group's own program, once that is built (until then the general one
+// draws it), or by the general one where Settings keeps to it.
 // Returns how many of the groups drawn were drawn by their own programs.
 async function drawnAsMeshed(page, testInfo, name) {
   const deselect = async () => { const box = await canvas(page).boundingBox(); await page.mouse.click(box.x + box.width - 200, box.y + box.height - 120); await idle(page); };
@@ -1450,6 +1464,8 @@ async function drawnAsMeshed(page, testInfo, name) {
   await pure(page, true); await deselect();
   // Its textures are built in a worker: drawn once they arrive.
   await expect.poll(() => previews(page), { timeout: 60_000, message: 'drawn from its grid' }).toBe('1');
+  const own = await page.locator('#settings-general-shader').isChecked() ? '0' : '1';
+  await expect(page.locator('#viewport'), own === '1' ? 'by its own program' : 'by the general one').toHaveAttribute('data-gpu-compiled', own, { timeout: 240_000 });
   await idle(page);
   const drawn = await canvas(page).screenshot();
   const compiled = await page.locator('#viewport').getAttribute('data-gpu-compiled');
@@ -1613,13 +1629,14 @@ test('a converted mesh blended into a sphere by a wide blend draws no seam where
 });
 
 // A converted mesh whose near texture is widened outside for a wide blend reads how far inside the texture's
-// box the point is (sdf-raymarch.ts widenedSlots), in a shader of its own. Through a bent group's shader that
-// stands in for its own program, those lines lost the page its graphics context in software WebGL (as they
-// did drawing a lattice's bend when every slot had them): in a bent group the texture is drawn as one of its
-// band (drawnReach). Drawn widened, then bent, by that stand-in (?sdf-compiled=off keeps it) and by the
-// group's own program, the view turned under each: the context is never lost, nothing is drawn as meshes
-// instead, and no bent program has the lines. (And how long the graphics card took over each program's first
-// draw, the widened ones apart: logged.)
+// box the point is (sdf-raymarch.ts widenedSlots), in lines that a group's own program holds only where it needs
+// them. In the shader that stood in for a bent group's own until 31 December, which read the form in a dozen
+// places, those lines lost the page its graphics context in software WebGL (as they did drawing a lattice's bend
+// when every slot had them): so in a bent group the texture is drawn as one of its band (drawnReach). The general
+// program, which stands in now, holds them for any group and reads the form in one place. Drawn widened, then bent,
+// by that one (?sdf-compiled=off keeps to it) and by the group's own, the view turned under each: the context is
+// never lost, nothing is drawn as meshes instead, and no bent group's own program has the lines. (And how long the
+// graphics card took over each program's first draw: logged.)
 // (A Lattice bends no converted mesh, sdf.ts volumeLacks: one bends the sphere blended into it, and the group
 // is drawn bent. A Field bends either.)
 const bends = {
@@ -1634,13 +1651,13 @@ const bends = {
     await row(page, 'Suzanne').first().click(); await idle(page); await clickControl(page, '#add-field'); await idle(page); await edit(page, 'field-ty', 7.5);
   },
 };
-// (Measured here: 1.7, 1.7 and 1.4 minutes; at 1200 by 900 they took 12.8, 15.1 and 9.1, and on GitHub's runner,
-// about 2.6 times slower, two of them ran past half an hour. The view is small because a bent group's frames in
-// software WebGL are paid by the pixel, the stand-in's above all (its first bent frame 207 s at 1200 by 900, 40 s
-// here), and its compile, which is what lost the context, is not: drawn on the smallest desktop layout at a
-// quarter of its pixels each way (175 by 177), the same programs are made and drawn, and with drawnReach's bent
-// rule taken out each of the three still loses its context. A turn is three moves: twelve queued as many frames
-// of the stand-in. With the comparisons, which CI runs when asked for.)
+// (Measured here: 1.1, 0.9 and 0.8 minutes. From before 31 December, when a program read the form in a dozen places:
+// 1.7, 1.7 and 1.4; at 1200 by 900 they took 12.8, 15.1 and 9.1, and on GitHub's runner, about 2.6 times slower, two of
+// them ran past half an hour. The view is small because a bent group's frames in software WebGL are paid by the pixel,
+// the stand-in's above all (its first bent frame 207 s at 1200 by 900, 40 s here), and its compile, which is what lost
+// the context, is not: drawn on the smallest desktop layout at a quarter of its pixels each way (175 by 177), the same
+// programs are made and drawn, and with drawnReach's bent rule taken out each of the three still lost its context. A
+// turn is three moves: twelve queued as many frames of the stand-in. With the comparisons, which CI runs when asked for.)
 test.describe(() => {
 test.use({ viewport: { width: 1024, height: 768 }, deviceScaleFactor: .25 });
 for (const [name, bend] of Object.entries(bends)) {
@@ -1656,7 +1673,7 @@ for (const [name, bend] of Object.entries(bends)) {
       const { linkProgram, useProgram } = proto;
       proto.linkProgram = function (program) {
         const source = (this.getAttachedShaders(program) ?? []).map(shader => this.getShaderSource(shader)).join('\n');
-        if (source.includes('float volumeDistance0(')) linked.set(program, { length: source.length, wide: source.includes('e = min(c, volumeNearCounts'), bent: source.includes('#define WARPED') });
+        if (source.includes('float volumeDistance0(')) linked.set(program, { length: source.length, own: source.includes('#define ESPER_SDF_COMPILED'), wide: source.includes('e = min(c, volumeNearCounts'), bent: source.includes('#define WARPED') });
         return linkProgram.call(this, program);
       };
       // (A program is made at its first draw here: from its first use to the end of that frame.)
@@ -1703,8 +1720,8 @@ for (const [name, bend] of Object.entries(bends)) {
       expect(await page.locator('.view-cube-body').getAttribute('style'), 'the view turned').not.toBe(facing);
       expect(await page.evaluate(() => window.esperContextLost), `${name}, ${compiled ? 'its own program' : 'the stand-in'}: the graphics context is never lost`).toBe(0);
       expect(programs.some(record => record.wide && !record.bent), 'drawn widened before it was bent').toBe(true);
-      expect(programs.some(record => record.bent), 'and bent').toBe(true);
-      expect(programs.filter(record => record.bent && record.wide), 'no bent program with the widened lines').toEqual([]);
+      expect(programs.some(record => record.bent && record.own === compiled), 'and bent').toBe(true);
+      expect(programs.filter(record => record.bent && record.own && record.wide), 'no bent group\'s own program with the widened lines').toEqual([]);
       expect(await previews(page), 'still drawn on the GPU').toBe('1');
       await expect(page.locator('#status')).not.toContainText('drawn as meshes for this session');
     }
@@ -1748,22 +1765,22 @@ function surfaceDistance(triangles, [px, py, pz]) {
 
 // A ball sliced in place inside a group that a Field or a Lattice bends, drawn by the GPU: the group's program closes
 // each piece into the pieces with no blend (a step 6, rust/src/sdf.rs preview_program; docs/slice-pieces-apart.md).
-// The shader that stands in for a bent group's own program runs that step in a variant of its own (sdf-raymarch.ts
-// INTERPRETER_APART; ?sdf-compiled=off keeps it), the plain one being at the edge of what software WebGL compiles
-// (the test above), and the group's own program in its own code. Drawn by each as the owner works, bent and whole,
-// then sliced, on the small view of the test above (for its reasons): the graphics context is never lost, the form
-// is drawn on the GPU by a program for a Slice's pieces (not as meshes), and there is no welt at the cut. A click
-// picks the surface where the GPU draws it (sdf-raymarch.ts pick: where the display's ray meets it). Clicks just
-// either side of the cut, and well away from it, are measured against the mesher's surface of the ball before the
-// Slice (its STL export), and lie as near it at the cut as away from it: in place, the two pieces are that ball,
-// exactly, outside it. Two that blended into each other would stand out by a quarter of their Blend along the cut
-// (1.5 mm, a new ball's Blend being 6), as far for a millimetre and a half either side.
+// The general program, which stands in for a bent group's own, runs that step for any group (?sdf-compiled=off keeps
+// to it; until 31 December in a variant of its own, the plain one being at the edge of what software WebGL compiled),
+// and the group's own program in its own code. Drawn by each as the owner works, bent and whole, then sliced, on the
+// small view of the test above (for its reasons): the graphics context is never lost, the form is drawn on the GPU by
+// a program for a Slice's pieces (not as meshes), and there is no welt at the cut. A click picks the surface where
+// the GPU draws it (sdf-raymarch.ts pick: where the display's ray meets it). Clicks just either side of the cut, and
+// well away from it, are measured against the mesher's surface of the ball before the Slice (its STL export), and lie
+// as near it at the cut as away from it: in place, the two pieces are that ball, exactly, outside it. Two that
+// blended into each other would stand out by a quarter of their Blend along the cut (1.5 mm, a new ball's Blend being
+// 6), as far for a millimetre and a half either side.
 // As first released, the stand-in ran the step in a block of its own, thirteen lines, and lost the graphics context
 // at the first click after the Slice, with the Field and with the Lattice. Tried on a wrong version too (the page's
 // shaders rewritten as it gave them): the pieces closed with a blend, by either program, stood 1.5 to 1.8 mm proud
-// of the mesher's surface at the cut, against under 0.1 mm away from it. Each test takes 40 to 100 seconds here: by
-// the shader that stands in, the first click waits 43 to 49 seconds while the software renderer compiles the copy of
-// the shader a pick draws with (as first released, the context was lost after 30 to 34 seconds of it).
+// of the mesher's surface at the cut, against under 0.1 mm away from it. Each test takes 28 to 45 seconds here. (Until
+// 31 December the first click by the shader that stands in waited 43 to 49 seconds, while the software renderer compiled
+// the copy of the shader a pick draws with; as first released, the context was lost after 30 to 34 seconds of it.)
 const slicedBends = {
   // (A push and a stretch upwards: they keep each point's x and z, so the cut drawn upright in the front view stays
   // there, upright.)

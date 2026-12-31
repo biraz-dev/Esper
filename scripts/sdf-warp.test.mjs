@@ -88,10 +88,14 @@ test('deformers are packed once for every stack that holds them, within the shad
   assert.deepEqual([full.many, full.count, Array.from(full.sizes)], [true, PREVIEW_DEFORMERS_MORE, [PREVIEW_DEFORMERS_MORE, 2]]);
   assert.deepEqual(Array.from(full.stacks), [...most.keys(), most.length - 1, 0, ...Array(room - 2).fill(-1)]);
   assert.deepEqual(most.map((_, i) => full.data[i * 4 + 1]), most.map(({ data }) => data.radius));
-  // Three that do not flow keep the program they had on any card; one that flows takes the roomy one from the first.
-  assert.deepEqual([packDeformers([[a, b]], true).many, packDeformers([[a, b]], true).stacks.length], [false, 8]);
+  // A card with the room takes the roomy programs from the first deformer, whether it flows or not: one general program
+  // then draws every bent group there (sdf-raymarch.ts generalKind). A card without has the small ones alone.
   const flowing = { ...b, data: { ...b.data, flow: true } };
-  assert.deepEqual([packDeformers([[flowing]], true).many, packDeformers([[flowing]]).many], [true, false]);
+  for (const stack of [[a], [a, b], [flowing]]) {
+    assert.deepEqual([packDeformers([stack], true).many, packDeformers([stack], true).stacks.length], [true, 2 * room]);
+    assert.deepEqual([packDeformers([stack]).many, packDeformers([stack]).stacks.length], [false, 8]);
+  }
+  assert.deepEqual([packDeformers([[a, b]], true).flows, packDeformers([[a, flowing]], true).flows], [false, true]);
   assert.equal(packDeformers([[{ ...a, offsets: [0, 0, 0] }]]), null, 'offsets that do not fit its size');
   assert.equal(packDeformers([[{ ...a, matrix: new THREE.Matrix4().makeScale(0, 1, 1).toArray() }]]), null, 'a flat frame');
   assert.equal(packDeformers([]), null);

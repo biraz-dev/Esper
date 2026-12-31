@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { displayKinds, displaySources, standInRenderer, withoutDefine } from './display-sources.mjs';
+import { displayKinds, displaySources, programName, standInRenderer, standInTimer, withoutDefine } from './display-sources.mjs';
 
-// Matrix's look along a pull at each pixel (src/sdf-raymarch.ts: matrixHeld in the shader, heldMaterial beside
+// Matrix's look along a pull at each pixel (src/sdf-raymarch.ts: matrixHeld in the shader, variantMaterial beside
 // it; the View panel's "Blocked surface per pixel", off until ticked).
 // - Nobody with the tick off pays for it: the march lies between `#ifdef MATRIX_HELD` and its `#endif`, which only
 //   a variant program defines, compiled in the background while the tick is on and a piece is out.
@@ -25,11 +25,12 @@ const { createRaymarchPreview, matrixLook, matrixRayWhole } = raymarch;
 const shading = (solo, extra = {}) => ({ mode: 3, direction: new THREE.Vector3(0, 1, 0), threshold: 0, pieces: { grid: new THREE.Data3DTexture(new Uint8Array(8), 2, 2, 2),
   origin: new THREE.Vector3(), cell: 1, dims: new THREE.Vector3(2, 4, 2), pulls: [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0)], comfortable: .05, stale: false, solo, allowance: .3, ...extra } });
 const holds = material => 'MATRIX_HELD' in material.defines;
-/** A display over a renderer that compiles in the background, with the tick as `ticked` while `run` runs. */
+/** A display over a renderer that compiles in the background, with the tick as `ticked` while `run` runs. `pass`: the time
+ * between frames, in which programs are asked for and looked at (standInTimer). */
 async function withDisplay(ticked, run) {
-  const was = { ...matrixLook }, scene = new THREE.Scene(), renderer = standInRenderer(), preview = createRaymarchPreview(scene, renderer);
+  const was = { ...matrixLook }, scene = new THREE.Scene(), renderer = standInRenderer(), { later, now, pass } = standInTimer(), preview = createRaymarchPreview(scene, renderer, { later, now });
   const boxes = () => scene.children.filter(child => child.userData.gpuPreview && child.visible);
-  try { matrixLook.blocked = ticked; matrixLook.whole = true; await run({ scene, renderer, preview, boxes, show: (groups, solo, extra) => { preview.show(groups, 1e-3, 1.5, undefined, shading(solo, extra)); return boxes().map(box => box.material); } }); }
+  try { matrixLook.blocked = ticked; matrixLook.whole = true; await run({ scene, renderer, preview, boxes, pass, show: (groups, solo, extra) => { preview.show(groups, 1e-3, 1.5, undefined, shading(solo, extra)); return boxes().map(box => box.material); } }); }
   finally { Object.assign(matrixLook, was); preview.dispose(); }
 }
 /** The lines of each stretch of `source` between `#ifdef MATRIX_HELD` and its `#endif`, comments left out. */
@@ -46,7 +47,7 @@ function heldBlocks(source) {
 
 test('with the tick off, no program holds the look along a pull: the sources are the same without its lines, and nothing is compiled for it', async () => {
   const sources = await displaySources(root);
-  assert.equal(sources.length, 10, 'the interpreter and its own program, for a ball, five shapes, a converted mesh, twenty shapes and a bent ball');
+  assert.equal(sources.length, 10, 'the general program and its own, for a ball, five shapes, a converted mesh, twenty shapes and a bent ball');
   for (const { name, fragment, defines } of sources) {
     assert.ok(!('MATRIX_HELD' in defines), `${name}: not defined for a plain program`);
     const plain = withoutDefine(fragment, 'MATRIX_HELD');
@@ -59,38 +60,39 @@ test('with the tick off, no program holds the look along a pull: the sources are
     assert.equal(heldBlocks(fragment).length, 3, 'the march, its use for a pixel, and how far over the surface the pixel stopped');
   }
   // Matrix on with a piece out, the tick off: the plain programs, and nothing asked of the compiler but them.
-  for (const [name, make] of Object.entries(kinds)) await withDisplay(false, ({ renderer, preview, show }) => {
-    show([make()], 1); renderer.ready = () => true;
-    const [material] = show([make()], 1);
+  for (const [name, make] of Object.entries(kinds)) await withDisplay(false, ({ renderer, preview, show, pass }) => {
+    renderer.ready = () => true; show([make()], 1); pass();
+    const [material] = show([make()], 1); pass();
     assert.ok(!holds(material) && 'ESPER_SDF_COMPILED' in material.defines, `${name}: its own plain program draws`);
-    assert.deepEqual(renderer.compiled.map(holds), [false], `${name}: one program compiled, the group's own`);
+    assert.ok(renderer.compiled.includes(material) && !renderer.compiled.some(holds), `${name}: its own is compiled, and none with the look`);
     assert.equal(preview.matrixRay, 'off');
     assert.equal(material.uniforms.matrixSolo.value, 1, 'the piece that is out, as a number');
   });
 });
 
 test('ticked, with a piece out: a variant program is compiled in the background, the plain one draws until it is linked, and it is kept with the program it was made from', async () => {
-  await withDisplay(true, ({ renderer, preview, show, boxes }) => {
+  await withDisplay(true, ({ renderer, preview, show, boxes, pass }) => {
     const ball = kinds['a ball'];
     // No piece out: nothing is asked for, though the tick is on.
-    show([ball()], -1); renderer.ready = material => !holds(material);
-    let [material] = show([ball()], -1);
-    assert.ok(!holds(material)); assert.equal(preview.matrixRay, 'off'); assert.deepEqual(renderer.compiled.map(holds), [false]);
+    renderer.ready = material => !holds(material); show([ball()], -1); pass();
+    let [material] = show([ball()], -1); pass();
+    assert.equal(programName(material), 'own'); assert.equal(preview.matrixRay, 'off'); assert.ok(!renderer.compiled.some(holds));
     const plain = material;
-    // A piece out. Its first frame asks for nothing yet (that frame's own passes come first); the next asks for the
-    // variant, and the plain program draws (the cells' answer) while it compiles.
+    // A piece out. Nothing is asked for in the frame itself (a program is built between frames); after it the variant
+    // is, and the plain program draws (the cells' answer) until it is built.
     [material] = show([ball()], 1);
-    assert.equal(material, plain); assert.equal(preview.matrixRay, 'waiting'); assert.deepEqual(renderer.compiled.map(holds), [false], 'not in its first frame');
+    assert.equal(material, plain); assert.equal(preview.matrixRay, 'waiting'); assert.ok(!renderer.compiled.some(holds), 'not in the frame itself');
+    assert.equal(pass({ ms: 1000 }), 1, 'it is looked at until it is done');
     [material] = show([ball()], 1);
     assert.equal(material, plain, 'the plain program meanwhile'); assert.equal(preview.matrixRay, 'waiting');
-    assert.deepEqual(renderer.compiled.map(holds), [false, true], 'the variant: compiled in the background');
-    const variant = renderer.compiled[1];
+    assert.deepEqual(renderer.compiled.filter(holds).map(programName), ['own MATRIX_HELD'], 'the variant: compiled in the background');
+    const variant = renderer.compiled.find(holds);
     assert.equal(variant.fragmentShader, plain.fragmentShader, 'the same source, with MATRIX_HELD defined');
     assert.deepEqual(Object.keys(variant.defines).sort(), [...Object.keys(plain.defines), 'MATRIX_HELD'].sort());
     assert.equal(variant.uniforms, plain.uniforms, 'on the display\'s own uniforms');
     assert.deepEqual([variant.side, variant.alphaToCoverage], [plain.side, plain.alphaToCoverage]);
-    // Linked: it draws.
-    renderer.ready = () => true;
+    // Built: it draws.
+    renderer.ready = () => true; pass();
     [material] = show([ball()], 1);
     assert.equal(material, variant); assert.equal(preview.matrixRay, 'ready'); assert.equal(preview.compiled, 1, 'still the group\'s own program, to Stats');
     // The ray decides for one group that is the whole form, and is told the check's allowance; it only adds stripes
@@ -118,9 +120,9 @@ test('ticked, with a piece out: a variant program is compiled in the background,
     assert.equal(renderer.compiled.filter(holds).length, 1, 'one variant, however often the tick is turned');
   });
   // Several groups: each its own variant; a bent group has none, and its cells stand.
-  await withDisplay(true, ({ renderer, preview, show }) => {
+  await withDisplay(true, ({ renderer, preview, show, pass }) => {
     const groups = () => [kinds['a ball'](), kinds['five shapes, cut and kept'](), kinds['a ball bent by a lattice']()];
-    show(groups(), 0); renderer.ready = () => true; show(groups(), 0);
+    renderer.ready = () => true; show(groups(), 0); pass(); show(groups(), 0); pass();
     const materials = show(groups(), 0);
     assert.deepEqual(materials.map(holds), [true, true, false]); assert.ok('WARPED' in materials[2].defines);
     assert.ok(!renderer.compiled.some(material => holds(material) && 'WARPED' in material.defines), 'no bent program with the march in it is ever compiled');
@@ -136,14 +138,14 @@ test('a variant that does not link is not drawn or tried again: the plain progra
   const warn = console.warn, warned = [];
   console.warn = message => warned.push(String(message));
   try {
-    await withDisplay(true, ({ renderer, preview, show }) => {
+    await withDisplay(true, ({ renderer, preview, show, pass }) => {
       const ball = kinds['a ball'];
-      renderer.links = material => !holds(material);
-      show([ball()], 1); renderer.ready = () => true; show([ball()], 1);
+      renderer.links = material => !holds(material); renderer.ready = () => true;
+      show([ball()], 1); pass(); show([ball()], 1); pass();
       const [material] = show([ball()], 1);
       assert.ok(!holds(material), 'the plain program draws'); assert.equal(preview.matrixRay, 'unavailable');
       assert.equal(warned.length, 1); assert.match(warned[0], /^Matrix's look along a pull at each pixel did not compile here; the check's cells are drawn instead\.\nno room$/);
-      for (let turn = 0; turn < 3; turn++) { matrixLook.blocked = false; show([ball()], 1); matrixLook.blocked = true; assert.ok(!holds(show([ball()], 1)[0])); }
+      for (let turn = 0; turn < 3; turn++) { matrixLook.blocked = false; show([ball()], 1); matrixLook.blocked = true; assert.ok(!holds(show([ball()], 1)[0])); pass(); }
       assert.equal(warned.length, 1, 'said once'); assert.equal(renderer.compiled.filter(holds).length, 1, 'and compiled once');
       assert.equal(preview.matrixRay, 'unavailable');
     });
@@ -154,64 +156,68 @@ test('where the march does not compile, two variants are tried and no more this 
   const warn = console.warn, warned = [];
   console.warn = message => warned.push(String(message));
   try {
-    await withDisplay(true, ({ renderer, preview, show }) => {
+    await withDisplay(true, ({ renderer, preview, show, pass }) => {
       renderer.ready = () => true; renderer.links = material => !holds(material);
       // Six forms in turn, each another program (one more shape each time), as shapes are added with a piece out.
       const said = [];
       for (let count = 1; count <= 6; count++) {
         const group = () => drawn(Array.from({ length: count }, (_, i) => sdf(i % 2 ? 'cube' : 'sphere', { position: [i * .4, 0, 0] })));
-        show([group()], 0); said.push(preview.matrixRay);
-        for (let frame = 0; frame < 3; frame++) assert.ok(!holds(show([group()], 0)[0]), `${count} shapes: the plain program draws`);
+        // (The interpreter's frame, its own program's first, and those after it.)
+        show([group()], 0); pass(); show([group()], 0); said.push(preview.matrixRay); pass();
+        for (let frame = 0; frame < 3; frame++) { assert.ok(!holds(show([group()], 0)[0]), `${count} shapes: the plain program draws`); pass(); }
         assert.equal(preview.matrixRay, 'unavailable', `${count} shapes`);
         assert.equal(renderer.compiled.filter(holds).length, Math.min(count, 2), `${count} shapes: variants asked for so far`);
       }
       assert.equal(warned.length, 1, 'said once');
-      // (The first two programs wait their turn and are tried; from the third on, nothing waits and nothing is asked.)
+      // (The first two programs' variants wait their turn and are tried; from the third on, nothing waits and nothing is asked.)
       assert.deepEqual(said, ['waiting', 'waiting', 'unavailable', 'unavailable', 'unavailable', 'unavailable']);
-      assert.equal(renderer.compiled.filter(material => !holds(material)).length, 6, 'the groups\' own programs, compiled as ever');
+      assert.equal(renderer.compiled.filter(material => programName(material) === 'own').length, 6, 'the groups\' own programs, compiled as ever');
     });
   } finally { console.warn = warn; }
 });
 
-test('a variant waits its turn: nothing is asked for while another program compiles, so shapes added in quick succession queue one compile each', async () => {
+test('a variant waits its turn: shapes added in quick succession ask for none, and it comes after its group\'s own colour and its shadow', async () => {
   const group = count => drawn(Array.from({ length: count }, (_, i) => sdf(i % 2 ? 'cube' : 'sphere', { position: [i * .4, 0, 0] })));
   const shadowed = { cones: [{ direction: new THREE.Vector3(0, 1, 0), radius: .07, light: 0, part: 1 }], strength: 1, floor: true, floorY: 0, shares: null, sharesVersion: 0, depth: null, depthSize: new THREE.Vector2(4, 4), unproject: new THREE.Vector4(1, 1, 0, 0), perspective: 1 };
-  await withDisplay(true, ({ renderer, preview, show }) => {
-    const done = new Set(), asked = () => renderer.compiled.map(material => holds(material) ? 'variant' : 'SHADOW_PASS' in material.defines ? 'shadow' : 'own');
-    renderer.ready = material => done.has(material);
-    const finish = () => { for (const material of renderer.compiled) done.add(material); };
-    // Shapes added one after another, each before the last one's program has had its turn: no variant for any of them.
-    for (let count = 1; count <= 4; count++) {
-      show([group(count)], 0); assert.equal(preview.matrixRay, 'waiting');
-      finish();
-      assert.ok(!holds(show([group(count)], 0)[0]), 'its own program, linked: drawn, and the variant not asked for in that frame');
-    }
-    assert.deepEqual(asked(), ['own', 'own', 'own', 'own'], 'one compile an edit');
-    // The form rests: the next frame asks for the variant of the program now drawn, and of no other.
-    show([group(4)], 0);
-    assert.deepEqual(asked(), ['own', 'own', 'own', 'own', 'variant']);
-    assert.equal(renderer.compiled[4].fragmentShader, renderer.compiled[3].fragmentShader, 'the last program\'s');
-    // An earlier form again while that variant compiles: its own variant waits.
-    for (let frame = 0; frame < 3; frame++) show([group(3)], 0);
-    assert.deepEqual(asked(), ['own', 'own', 'own', 'own', 'variant'], 'nothing more while one compiles'); assert.equal(preview.matrixRay, 'waiting');
-    finish(); show([group(3)], 0);
-    assert.deepEqual(asked(), ['own', 'own', 'own', 'own', 'variant', 'variant']);
-    finish();
-    assert.ok(holds(show([group(3)], 0)[0])); assert.ok(holds(show([group(4)], 0)[0])); assert.equal(preview.matrixRay, 'ready');
+  // (Of the groups' own programs those that are not `done` go on compiling; the general ones, which every group shares, never keep them waiting.)
+  const slowly = ({ renderer }) => {
+    const done = new Set(), own = material => programName(material).startsWith('own');
+    renderer.ready = material => !own(material) || done.has(material);
+    return { asked: () => renderer.compiled.filter(own).map(programName), finish: () => { for (const material of renderer.compiled) done.add(material); } };
+  };
+  await withDisplay(true, display => {
+    const { renderer, preview, show, pass } = display, { asked, finish } = slowly(display);
+    // Shapes added one after another, each before the last one's program has had its turn: none for any of them.
+    for (let count = 1; count <= 4; count++) { show([group(count)], 0); assert.equal(preview.matrixRay, 'waiting'); pass({ ms: 100 }); }
+    assert.deepEqual(asked(), []);
+    // The form rests: the last one's own colour, and nothing more while it compiles.
+    pass({ ms: 1000 }); assert.deepEqual(asked(), ['own']);
+    show([group(4)], 0); pass({ ms: 1000 }); assert.deepEqual(asked(), ['own']); assert.equal(preview.matrixRay, 'waiting');
+    // Built, it draws, and its variant is asked for: of the program now drawn.
+    finish(); pass({ ms: 1000 });
+    const [plain] = show([group(4)], 0);
+    assert.equal(programName(plain), 'own'); assert.deepEqual(asked(), ['own'], 'not in the frame itself');
+    pass({ ms: 1000 }); assert.deepEqual(asked(), ['own', 'own MATRIX_HELD']);
+    assert.equal(renderer.compiled.find(holds).fragmentShader, plain.fragmentShader);
+    // Another form meanwhile: that variant is waited for no more. The form's own colour, then its own variant.
+    show([group(3)], 0); pass({ ms: 1000 }); assert.deepEqual(asked(), ['own', 'own MATRIX_HELD', 'own']);
+    finish(); pass({ ms: 1000 }); show([group(3)], 0); pass({ ms: 1000 }); finish(); pass({ ms: 1000 });
+    assert.deepEqual(asked(), ['own', 'own MATRIX_HELD', 'own', 'own MATRIX_HELD']);
+    assert.ok(holds(show([group(3)], 0)[0])); assert.equal(preview.matrixRay, 'ready');
+    // Back at the form before: its colour is kept, and its variant, let go of on its way, is asked for again.
+    assert.equal(show([group(4)], 0)[0], plain); pass({ ms: 1000 });
+    assert.ok(holds(show([group(4)], 0)[0])); assert.equal(preview.matrixRay, 'ready');
+    assert.equal(renderer.compiled.filter(holds).length, 2);
   });
-  // A frame's shadow pass is asked for before the variant, which waits for it.
-  await withDisplay(true, ({ renderer, preview, show }) => {
-    const done = new Set(), camera = new THREE.PerspectiveCamera();
-    renderer.ready = material => done.has(material);
-    const finish = () => { for (const material of renderer.compiled) done.add(material); };
-    const frame = () => { const [material] = show([group(2)], 0); preview.drawShadow(renderer, camera, shadowed); return material; };
-    frame(); finish(); frame();
-    assert.deepEqual(renderer.compiled.map(material => Object.keys(material.defines).filter(name => /PASS|HELD/.test(name)).join()), ['', 'SHADOW_PASS'], 'the shadow\'s program first');
-    for (let turn = 0; turn < 3; turn++) frame();
-    assert.equal(renderer.compiled.length, 2, 'no variant while the shadow\'s program compiles'); assert.equal(preview.matrixRay, 'waiting');
+  // With shadows drawn, that picture's program comes before the variant.
+  await withDisplay(true, display => {
+    const { renderer, preview, show, pass } = display, { asked, finish } = slowly(display), camera = new THREE.PerspectiveCamera();
+    const frame = () => { const [material] = show([group(2)], 0); preview.drawShadow(renderer, camera, shadowed); pass({ ms: 1000 }); return material; };
+    frame(); finish(); frame(); frame();
+    assert.deepEqual(asked(), ['own', 'own SHADOW_PASS'], 'no variant while the shadow\'s compiles'); assert.equal(preview.matrixRay, 'waiting');
+    finish(); frame(); frame();
+    assert.deepEqual(asked(), ['own', 'own SHADOW_PASS', 'own MATRIX_HELD']);
     finish(); frame();
-    assert.deepEqual(renderer.compiled.map(holds), [false, false, true]);
-    finish();
     assert.ok(holds(frame())); assert.equal(preview.matrixRay, 'ready');
   });
 });
@@ -231,14 +237,14 @@ test('the ray decides only where it reads the form the check read: one group, al
 });
 
 test('variants are let go with the programs they were made from: shapes that change leave none behind', async () => {
-  await withDisplay(true, ({ renderer, preview, show }) => {
+  await withDisplay(true, ({ renderer, preview, show, pass }) => {
     renderer.ready = () => true;
     const disposed = new Set(), watched = new Set();
     const watch = () => { for (const material of renderer.compiled) if (holds(material) && !watched.has(material)) { watched.add(material); material.addEventListener('dispose', () => disposed.add(material)); } };
     // Eight forms in turn, each another program (one more shape each time), each drawn with a piece out.
     for (let count = 1; count <= 8; count++) {
       const group = () => drawn(Array.from({ length: count }, (_, i) => sdf(i % 2 ? 'cube' : 'sphere', { position: [i * .4, 0, 0] })));
-      show([group()], 0); show([group()], 0);
+      show([group()], 0); pass(); show([group()], 0); pass();
       assert.ok(holds(show([group()], 0)[0]), `${count} shapes: drawn with its variant`);
       watch();
     }

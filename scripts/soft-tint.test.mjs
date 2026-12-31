@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { displayKinds, displaySources, standInRenderer, withoutDefine } from './display-sources.mjs';
+import { displayKinds, displaySources, programName, standInRenderer, standInTimer, withoutDefine } from './display-sources.mjs';
 import { load } from './load-typescript.mjs';
 
 // A soft selection's gradient on the clay (src/soft-tint.ts; SOFT_TINT in src/sdf-raymarch.ts, variantMaterial
 // beside it; docs/soft-selection.md).
 // - Nobody without a soft selection pays for it: its lines lie between `#ifdef SOFT_TINT` and its `#endif`, which
-//   only a variant program defines, compiled in the background for the group that holds the shape being edited.
+//   only a variant program defines, built between frames for the group that holds the shape being edited; until a
+//   group's own is, the general program's variant draws it, built ahead from when Soft is on.
 //   (`node scripts/display-sources.mjs <commit> SOFT_TINT` compares the sources with another commit's, to the byte.)
 // - It reads no distances and no texture: a pixel's place against at most 32 stretches, once, after the march.
 // - The falloff in the shader is the one the points are weighed by (cage-soft.ts softWeight): its GLSL is read out
@@ -30,12 +31,12 @@ const { softWeight, SOFT_CURVES } = await load('cage-soft');
 const holds = material => 'SOFT_TINT' in material.defines;
 /** A tint of `object`: one point chosen at (1, 2, 3), and an edge at half weight. */
 const tintOf = (object, more = {}) => ({ object, stretches: softStretches([{ a: [1, 2, 3], b: [1, 2, 3], weight: 1 }, { a: [0, 0, 0], b: [4, 0, 0], weight: .5 }]), reach: 25, curve: SOFT_CURVE_INDEX.sharp, ...more });
-/** A display over a renderer that compiles in the background. */
-async function withDisplay(run) {
-  const scene = new THREE.Scene(), renderer = standInRenderer(), preview = createRaymarchPreview(scene, renderer);
+/** A display over a renderer that compiles in the background. `pass`: the time between frames, in which programs are asked for and looked at. */
+async function withDisplay(run, options = {}) {
+  const scene = new THREE.Scene(), renderer = standInRenderer(), { later, now, pass } = standInTimer(), preview = createRaymarchPreview(scene, renderer, { later, now, onCompiled: () => renderer.told?.(), ...options });
   const boxes = () => scene.children.filter(child => child.userData.gpuPreview && child.visible);
   const boxesOf = () => boxes().map(box => box.material);
-  try { softTint.tint = null; await run({ renderer, preview, boxesOf, show: (groups, analysis = null) => { preview.show(groups, 1e-3, 1.5, undefined, analysis); return boxes().map(box => box.material); } }); }
+  try { softTint.tint = null; await run({ renderer, preview, boxesOf, pass, show: (groups, analysis = null) => { preview.show(groups, 1e-3, 1.5, undefined, analysis); return boxes().map(box => box.material); } }); }
   finally { softTint.tint = null; softTint.shown = 'off'; preview.dispose(); }
 }
 /** The lines of each stretch of `source` between `#ifdef SOFT_TINT` and its `#endif`, comments left out. */
@@ -67,31 +68,37 @@ test('with no soft selection, no program holds the gradient: the sources are the
     assert.equal(lines.match(/\bfor \(/g).length, 1); assert.equal(lines.match(/textureLod\(matrixGrid,/g).length, 1); assert.doesNotMatch(lines, /sampler/);
     assert.match(lines, new RegExp(`uniform vec4 softA\\[${SOFT_STRETCHES}\\];`));
   }
-  for (const [name, make] of Object.entries(kinds)) await withDisplay(({ renderer, show }) => {
-    show([make()]); renderer.ready = () => true;
-    const [material] = show([make()]);
+  for (const [name, make] of Object.entries(kinds)) await withDisplay(({ renderer, show, pass }) => {
+    renderer.ready = () => true; show([make()]); pass();
+    const [material] = show([make()]); pass();
     assert.ok(!holds(material), `${name}: its own plain program draws`);
-    assert.deepEqual(renderer.compiled.map(holds), [false], `${name}: one program compiled, the group's own`);
+    assert.ok(renderer.compiled.includes(material) && !renderer.compiled.some(holds), `${name}: its own is compiled, and none with the gradient`);
     assert.equal(softTint.shown, 'off');
     assert.equal(material.uniforms.softLook.value.x, 0, 'no stretch counted');
   });
 });
 
 test('a tint asked for: the variant is compiled in the background for the group that holds the shape, the plain one draws until it is linked, and it is kept', async () => {
-  await withDisplay(({ renderer, preview, show }) => {
+  await withDisplay(({ renderer, preview, show, pass }) => {
     const ball = kinds['a ball'], group = ball();
-    softTint.tint = tintOf(group.shapes[0]);
-    show([group]); renderer.ready = material => !holds(material);
+    renderer.ready = material => !holds(material); show([group]); pass();
     const [plain] = show([group]);
-    assert.ok(!holds(plain)); assert.equal(softTint.shown, 'waiting'); assert.deepEqual(renderer.compiled.map(holds), [false], 'not in its first frame');
-    const [still] = show([group]);
-    assert.equal(still, plain, 'the plain program until the variant is linked'); assert.equal(softTint.shown, 'waiting');
-    assert.deepEqual(renderer.compiled.map(holds), [false, true], 'the variant: compiled in the background');
-    const variant = renderer.compiled[1];
+    assert.equal(programName(plain), 'own'); assert.ok(!renderer.compiled.some(holds));
+    softTint.tint = tintOf(group.shapes[0]);
+    assert.equal(show([group])[0], plain); assert.equal(softTint.shown, 'waiting'); assert.ok(!renderer.compiled.some(holds), 'not in the frame itself');
+    // (The general one's first: a group's own waits a moment, to be sure that the group stays as it is.)
+    pass({ ms: 1000 });
+    assert.equal(show([group])[0], plain, 'the plain program until a variant is built'); assert.equal(softTint.shown, 'waiting');
+    assert.deepEqual(renderer.compiled.filter(holds).map(programName), ['general SOFT_TINT'], 'and nothing more while one compiles');
+    let asked = 0; renderer.told = () => asked++;
+    renderer.ready = material => programName(material) !== 'own SOFT_TINT'; pass({ ms: 1000 });
+    assert.equal(asked, 1, 'a frame is asked for');
+    assert.equal(programName(show([group])[0]), 'general SOFT_TINT', 'which draws until the group\'s own is built'); assert.equal(softTint.shown, 'ready'); assert.ok(preview.slower > 1, 'and slower: said of the frame');
+    const variant = renderer.compiled.find(material => programName(material) === 'own SOFT_TINT');
     assert.equal(variant.fragmentShader, plain.fragmentShader, 'the same source, with SOFT_TINT defined');
     assert.deepEqual(Object.keys(variant.defines).sort(), [...Object.keys(plain.defines), 'SOFT_TINT'].sort());
     assert.equal(variant.uniforms, plain.uniforms, 'on the same uniforms');
-    renderer.ready = () => true;
+    renderer.ready = () => true; pass();
     assert.equal(show([group])[0], variant); assert.equal(softTint.shown, 'ready');
     // The tint's own numbers: how many stretches, the reach, the falloff, the strength; each stretch's ends and weight.
     const look = variant.uniforms.softLook.value, a = variant.uniforms.softA.value, b = variant.uniforms.softB.value;
@@ -108,16 +115,57 @@ test('a tint asked for: the variant is compiled in the background for the group 
     softTint.tint = null;
     assert.equal(show([group])[0], plain); assert.equal(softTint.shown, 'off'); assert.equal(look.x, 0);
     // Asked for again: the same variant, compiled once however often soft selection is switched.
-    for (let turn = 0; turn < 3; turn++) { softTint.tint = tintOf(group.shapes[0]); assert.equal(show([group])[0], variant); softTint.tint = null; show([group]); }
-    assert.equal(renderer.compiled.filter(holds).length, 1);
+    for (let turn = 0; turn < 3; turn++) { softTint.tint = tintOf(group.shapes[0]); assert.equal(show([group])[0], variant); softTint.tint = null; show([group]); pass(); }
+    assert.equal(renderer.compiled.filter(material => programName(material) === 'own SOFT_TINT').length, 1);
+  });
+});
+
+// Without a graphics card each program is built in the frame that first draws with it (display-programs.test.mjs): the
+// gradient's too, the group's own at once, and the general one's only where that does not link.
+test('where nothing is built between frames, the gradient is there in its first frame', async () => {
+  const said = [], { warn } = console; console.warn = (...what) => said.push(what.join(' ').split('\n')[0]);
+  try {
+    for (const [name, own, general] of [['a ball', 'own SOFT_TINT', 'general SOFT_TINT'], ['a ball bent by a lattice', 'own bent SOFT_TINT', 'general bent SOFT_TINT']]) for (const fails of [[], [own], [own, general]]) await withDisplay(({ renderer, preview, show, pass }) => {
+      let asked = 0; renderer.told = () => asked++; renderer.links = material => !fails.includes(programName(material)); said.length = 0;
+      const group = kinds[name](), [plain] = show([group]); assert.equal(programName(plain), own.replace(' SOFT_TINT', ''));
+      softTint.tint = tintOf(group.shapes[0]);
+      for (let frame = 0; frame < 3; frame++) {
+        const [drawn] = show([group]); assert.equal(programName(drawn), [own, general, programName(plain)][fails.length], `${name}, ${fails.length} fail`);
+        assert.equal(softTint.shown, fails.length < 2 ? 'ready' : 'unavailable'); assert.equal(preview.slower, 1);
+      }
+      assert.deepEqual(renderer.compiled.map(programName).filter(each => each.endsWith('SOFT_TINT')), [own, general].slice(0, Math.min(2, fails.length + 1)), 'each tried once');
+      assert.deepEqual([pass(), asked, said.length], [0, 0, Math.min(1, fails.length)]);
+      softTint.tint = null; assert.equal(show([group])[0], plain); assert.equal(softTint.shown, 'off');
+    }, { between: false });
+  } finally { console.warn = warn; }
+});
+
+// A soft pull leaves a Field, and a shape added or joined makes another group of it: each new to the display, whose own
+// programs are built after the next frames. Wrong versions seen to fail here: the general program drawing the gradient
+// only where a group may have no program of its own; its own plain colour, once built, drawn before its variant is; the
+// general one's variant built in the frame that first wants it.
+test('under a soft selection a new group shows the gradient in its first frame, and in every one after it', async () => {
+  await withDisplay(({ renderer, show, pass }) => {
+    const first = kinds['a ball'](), next = kinds['five shapes, cut and kept'](), drawnBy = group => programName(show([group])[0]);
+    renderer.ready = () => true;
+    softTint.tint = tintOf(first.shapes[0]);
+    // The first tint of a session waits for a program, like the first of anything (its handles are tinted meanwhile).
+    assert.equal(drawnBy(first), 'general'); assert.equal(softTint.shown, 'waiting');
+    pass(); assert.equal(drawnBy(first), 'general SOFT_TINT'); pass(); assert.equal(drawnBy(first), 'own SOFT_TINT');
+    // From then on the general one's stands in.
+    softTint.tint = tintOf(next.shapes[0]);
+    const seen = [];
+    for (let frame = 0; frame < 60; frame++) { seen.push(drawnBy(next)); assert.equal(softTint.shown, 'ready'); pass({ ms: 25 }); }
+    assert.deepEqual([...new Set(seen)], ['general SOFT_TINT', 'own SOFT_TINT']); assert.equal(seen.lastIndexOf('general SOFT_TINT') + 1, seen.indexOf('own SOFT_TINT'));
+    assert.ok(renderer.compiled.map(programName).filter(name => name === 'own').length === 2, 'its own plain colour was built, and never drawn');
   });
 });
 
 test('only the group that holds the shape is tinted; a bent group has a variant of its own; Analysis and Matrix keep their colours', async () => {
-  await withDisplay(({ renderer, preview, show, boxesOf }) => {
+  await withDisplay(({ renderer, preview, show, boxesOf, pass }) => {
     const groups = [kinds['a ball'](), kinds['five shapes, cut and kept']()];
     softTint.tint = tintOf(groups[1].shapes[0]);
-    show(groups); renderer.ready = () => true; show(groups);
+    renderer.ready = () => true; show(groups); pass(); show(groups); pass();
     const materials = show(groups);
     assert.deepEqual(materials.map(holds), [false, true]); assert.equal(softTint.shown, 'ready');
     assert.deepEqual(materials.map(material => material.uniforms.softLook.value.x), [0, 2], 'the other group counts no stretch');
@@ -145,10 +193,10 @@ test('only the group that holds the shape is tinted; a bent group has a variant 
     softTint.tint = tintOf(new THREE.Mesh());
     assert.deepEqual(show(groups).map(holds), [false, false]); assert.equal(softTint.shown, 'unavailable');
   });
-  await withDisplay(({ renderer, show }) => {
+  await withDisplay(({ renderer, show, pass }) => {
     const bent = kinds['a ball bent by a lattice']();
     softTint.tint = tintOf(bent.shapes[0]);
-    show([bent]); renderer.ready = () => true; show([bent]);
+    renderer.ready = () => true; show([bent]); pass(); show([bent]); pass();
     const [material] = show([bent]);
     // (Since soft spots, 27 December: a Field is left under the shape, and the gradient goes on over it.)
     assert.ok(holds(material) && 'WARPED' in material.defines); assert.equal(softTint.shown, 'ready');
@@ -164,31 +212,33 @@ test('the gradient\'s variant and Matrix\'s are two: each program has one of eac
   const held = material => 'MATRIX_HELD' in material.defines, look = { ...matrixLook };
   try {
     matrixLook.blocked = true; matrixLook.whole = true;
-    await withDisplay(({ renderer, show }) => {
+    await withDisplay(({ renderer, show, pass }) => {
       const group = kinds['a ball']();
       softTint.tint = tintOf(group.shapes[0]);
-      show([group]); renderer.ready = () => true; show([group]);
+      renderer.ready = () => true; show([group]); pass(); show([group]); pass();
       const [soft] = show([group]);
       assert.ok(holds(soft) && !held(soft));
       // Matrix with a piece out, on the same program: its own variant, another material.
-      show([group], shading(1)); show([group], shading(1));
+      show([group], shading(1)); pass();
       const [matrix] = show([group], shading(1));
       assert.ok(held(matrix) && !holds(matrix) && matrix !== soft, 'Matrix\'s own');
       assert.equal(show([group])[0], soft, 'and the gradient\'s again');
-      assert.deepEqual(renderer.compiled.map(material => [holds(material), held(material)]), [[false, false], [true, false], [false, true]], 'the program, and one variant of each kind');
+      assert.deepEqual(renderer.compiled.map(programName).filter(name => /^own (SOFT|MATRIX)/.test(name)), ['own SOFT_TINT', 'own MATRIX_HELD'], 'one variant of each kind');
     });
     // Where the gradient does not compile (two tried, then none asked for), Matrix's look is still to be had.
     const warn = console.warn, warned = [];
     console.warn = message => warned.push(String(message));
     try {
-      await withDisplay(({ renderer, show }) => {
+      await withDisplay(({ renderer, show, pass }) => {
         const makers = [kinds['a ball'], kinds['five shapes, cut and kept'], kinds['a converted mesh']];
         renderer.links = material => !holds(material); renderer.ready = () => true;
-        for (const make of makers) { const group = make(); softTint.tint = tintOf(group.shapes[0]); show([group]); show([group]); assert.ok(!holds(show([group])[0])); }
-        assert.equal(renderer.compiled.filter(holds).length, 2, 'two tried, the third not asked for'); assert.equal(warned.length, 1);
+        for (const make of makers) { const group = make(); softTint.tint = tintOf(group.shapes[0]); for (let frame = 0; frame < 3; frame++) { show([group]); pass(); } assert.ok(!holds(show([group])[0])); }
+        // (The bent groups' is a kind of its own, tried ahead.)
+        assert.deepEqual(renderer.compiled.filter(holds).map(programName).sort(), ['general SOFT_TINT', 'general bent SOFT_TINT', 'own SOFT_TINT'], 'two tried, those of the two groups after not asked for');
+        assert.equal(warned.length, 1, 'said once');
         softTint.tint = null;
         const group = kinds['a ball']();
-        show([group], shading(1)); show([group], shading(1));
+        show([group], shading(1)); pass(); show([group], shading(1)); pass();
         assert.ok(held(show([group], shading(1))[0]), 'Matrix\'s variant, made and drawn');
       });
     } finally { console.warn = warn; }
@@ -199,15 +249,15 @@ test('a variant that does not link is not drawn or tried again: the plain progra
   const warn = console.warn, warned = [];
   console.warn = message => warned.push(String(message));
   try {
-    await withDisplay(({ renderer, show }) => {
+    await withDisplay(({ renderer, show, pass }) => {
       const group = kinds['a ball']();
       softTint.tint = tintOf(group.shapes[0]);
-      renderer.links = material => !holds(material);
-      show([group]); renderer.ready = () => true; show([group]);
+      renderer.links = material => !holds(material); renderer.ready = () => true;
+      show([group]); pass(); show([group]); pass();
       assert.ok(!holds(show([group])[0]), 'the plain program draws'); assert.equal(softTint.shown, 'unavailable');
       assert.equal(warned.length, 1); assert.match(warned[0], /^The soft selection's gradient on the surface did not compile here; the points' own tint shows it instead\.\nno room$/);
-      for (let turn = 0; turn < 3; turn++) { softTint.tint = null; show([group]); softTint.tint = tintOf(group.shapes[0]); assert.ok(!holds(show([group])[0])); }
-      assert.equal(warned.length, 1, 'said once'); assert.equal(renderer.compiled.filter(holds).length, 1, 'and compiled once');
+      for (let turn = 0; turn < 3; turn++) { softTint.tint = null; show([group]); softTint.tint = tintOf(group.shapes[0]); assert.ok(!holds(show([group])[0])); pass(); }
+      assert.equal(warned.length, 1, 'said once'); assert.deepEqual(renderer.compiled.filter(holds).map(programName).sort(), ['general SOFT_TINT', 'general bent SOFT_TINT', 'own SOFT_TINT'], 'and each compiled once');
     });
   } finally { console.warn = warn; }
 });
@@ -255,10 +305,10 @@ test('the falloff in the shader is the one the points are weighed by, and a tint
 });
 
 test('along a cage the display reads how far out the clay lies from one small texture, written again only as it changes', async () => {
-  await withDisplay(({ renderer, show }) => {
+  await withDisplay(({ renderer, show, pass }) => {
     const groups = [kinds['a ball']()], object = groups[0].shapes[0], grid = (fill, dims = [2, 3, 4]) => ({ data: new Uint8Array(dims[0] * dims[1] * dims[2]).fill(fill), dims, rows: Array.from({ length: 12 }, (_, i) => i + 1) });
     const first = grid(7); softTint.tint = { object, stretches: new Float32Array(0), reach: 25, curve: 1, grid: first };
-    renderer.ready = () => true; for (let i = 0; i < 4; i++) show(groups);
+    renderer.ready = () => true; for (let i = 0; i < 4; i++) { show(groups); pass(); }
     const [drawn] = show(groups), u = drawn.uniforms, texture = u.matrixGrid.value;
     assert.ok(holds(drawn));
     assert.deepEqual([texture.image.width, texture.image.height, texture.image.depth, texture.image.data], [2, 3, 4, first.data]);

@@ -29,12 +29,15 @@ import { sdfDistanceScale } from './sdf-distance';
 import { partsFor, VOLUME_PARTS } from './volume-parts';
 import { setAssemblies, type LayersWasm } from './sdf-layers';
 import { wireDisplay } from './wire-display';
-import { shadedGradientGLSL } from './volume-shading';
+import { litSlopeGLSL, shadedGradientGLSL } from './volume-shading';
 import { ANALYSIS_COLORS, type AnalysisShading } from './surface-analysis';
 import { ANALYSIS_DOT_EPSILON } from './surface-analysis-math';
 import { R4_STEP, R5_START, TRACED_CONVERGED, TRACED_MIN_RAYS, TRACED_REACH, type ShadowInputs, type TracedInputs } from './occlusion-pass';
 import type { SDFDeformation } from './sdf-job';
 import { SOFT_STRETCHES, softTint, type SoftTintGrid, softTintShown } from './soft-tint';
+import { drawsInSoftware } from './graphics-card';
+import { SCENE_SAMPLES, canvasTarget, depthTarget, occlusionBuffer, pickTarget, sceneTarget, shadowTarget } from './display-targets';
+import { createProgramQueue, type ProgramJob } from './program-queue';
 import { createWarpPass, deformerFunctions, deformerUniforms, deformerUniformValues, offsetsTexture, packDeformers, PREVIEW_WARPS,
   SDF_DISPLAY_SHADER, setDeformerUniforms, WARP_RESOLUTION, warpsSupported, type PreviewDeformers } from './sdf-warp';
 
@@ -49,15 +52,16 @@ import { createWarpPass, deformerFunctions, deformerUniforms, deformerUniformVal
 // a mesh's triangles instead); depth is written per pixel, so other objects
 // hide it and it hides them as a mesh would.
 
-/** Shapes one preview draws at most, in the programs every graphics card
- * takes. A group with more (to PREVIEW_SHAPES_MORE, and its steps to
- * PREVIEW_STEPS_MORE) is drawn by programs with room for it (LARGE), where
- * the card has the uniforms for them (ROOMY_UNIFORMS): small groups keep
- * the programs they always had. */
+/** Shapes one preview draws at most, in the usual programs. A group with
+ * more (to PREVIEW_SHAPES_MORE, and its steps to PREVIEW_STEPS_MORE) is
+ * drawn by programs with room for it (LARGE), where the card has the
+ * uniforms for them (ROOMY_UNIFORMS): small groups keep the programs they
+ * always had. */
 export const PREVIEW_SHAPES = 16;
 export const PREVIEW_SHAPES_MORE = 48;
 /** Rows of fragment uniforms a card must offer for the larger programs
- * (theirs take about 700, and up to 1,000 with many Fields; WebGL 2 promises 224, most cards give 1024 or more). */
+ * (theirs take about 700, and up to 1,000 with many Fields; most cards give 1024 or more). The usual ones take 300 to
+ * 350: a card that gives only the 224 that WebGL 2 promises links none of them, and draws the shapes' meshes. */
 export const ROOMY_UNIFORMS = 1024;
 export const LARGE = 'ESPER_LARGE';
 /** Solids' culls (and their mirrored copies) a group's rays are culled by at
@@ -81,8 +85,26 @@ export const PREVIEW_VOLUMES = 3;
 export const PREVIEW_MIRRORS = 2;
 /** Readings of the distances a Matrix pixel's ray along its piece's pull takes at most (matrixHeld). */
 const MATRIX_HELD_STEPS = 20;
-/** How many of Matrix's variant programs may fail to link before none is asked for again this session (heldMaterial). */
+/** How many of Matrix's variant programs may fail to link before none is asked for again this session (variantMaterial). */
 const HELD_TRIES = 2;
+/** What each of a group's other pictures is called where one's program does not link (createRaymarchPreview, Pass). */
+const PICTURE_NAMES = { DEPTH_PASS: 'its depth', SETUP_PASS: 'its occlusion\'s rays', TRACE_PASS: 'its occlusion', SHADOW_PASS: 'its shadow', PICK_PASS: 'a pick', DATA_PASS: 'a render\'s data' };
+/** A group's own program is asked for this long after the group last changed (ms): shapes added one after another, or
+ * dragged through each other, then have none built that the next would let go of. */
+const SETTLE_MS = 250;
+/** One that a frame goes without meanwhile, or a group's own colour, is built in the middle of a movement after this long (ms). */
+const PATIENCE_MS = 2000;
+/** An unbent group's other pictures follow its colour there after this long (ms), one by one: each is a wait of two or
+ * three frames, and the general program takes up to five times as long over every frame. (A bent group's wait for the
+ * movement's end: they take several times as long to build, and save less.) */
+const FOLLOWS_MS = 500;
+/** A group of so many shapes is near the most the usual programs hold: the larger ones are built ahead. */
+const NEAR_LARGE = PREVIEW_SHAPES - 4;
+/** How many times as long as a group's own programs a general one takes over a picture, at most or nearly: of an unbent
+ * group (1.6 to 5.1 measured, more with more shapes) and of a bent one (1 to 2.3); and over a whole frame whose colour
+ * is by its own already (`beside`). What a frame took that one stood in for is counted for that much less, where
+ * something is learned from it for good (`slower`): one that comes too late even so would have come too late anyway. */
+const STANDS_IN_SLOWER = { unbent: { colour: 5, beside: 3.5 }, bent: { colour: 2.5, beside: 1.6 } };
 /** How much of a soft selection's tint lies over the clay's own colour where it is whole. */
 const SOFT_TINT_STRENGTH = 0.8;
 /** Discs of light the shadow pass marches toward at most: the key, and the
@@ -454,6 +476,8 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
     group.inverses.set(row.slice(RECORD_INVERSE, RECORD_INVERSE + 16), i * 16);
     // (Its second, 1 where it is shaded smooth, 2 for a Cage: volume-shading.ts. Not from a texture whose band is
     // under two of its texels, which the rule's readings would leave.)
+    // (And its third and fourth, for the general program, a group's own having them in its text: 1 where it is read with
+    // Crisp edges, 1 where its texture is drawn reaching past its band outside. Below, once that reach is known.)
     group.sizes.set(shape.volume ? [volumes.indexOf(shape.volume), shape.shaded && shape.volume.band >= 2 * shape.volume.nearSpacing ? shape.shaded === 'nearest' ? 2 : 1 : 0, 0, 0] : p.slice(0, 4), i * 4);
     // A polygon (kind 5) has no radii: its contour's offset and length there.
     group.radii.set(row[RECORD_KIND] % 6 === 5 ? [row[RECORD_CONTOUR], row[RECORD_CONTOUR + 1], 0, 0] : p.slice(4, 8), i * 4);
@@ -500,6 +524,12 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
   // its textures' reach in the same place).
   group.volumeWide = volumes.map(volume => shapes.some(shape => shape.volume === volume && shape.gradual) ? 1 : 0);
   group.volumeReach = volumes.map(volume => [0, 1].map(side => Math.max(volume.band, ...shapes.map(shape => shape.volume === volume ? shape.reach?.[side] ?? 0 : 0))) as [number, number]);
+  const crisp = crispSlots(volumes), widened = widenedSlots(group);
+  shapes.forEach((shape, i) => {
+    if (!shape.volume) return;
+    const slot = volumes.indexOf(shape.volume);
+    group.sizes[i * 4 + 2] = crisp >> slot & 1; group.sizes[i * 4 + 3] = widened >> slot & 1;
+  });
   // A smooth union reaches at most its largest blend beyond the solids;
   // primitives' exact distances tell how much less (blendReach). Converted
   // meshes' interpolated distances, and bent shapes', keep all of it.
@@ -638,8 +668,12 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
 // crispJoin: the larger beside a convex crease, the smaller beside a
 // concave one, the first itself everywhere else). Without any, the code is
 // what it always was, to the letter.
-const volumeDistances = (crisp = 0, wide = 0) => Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => /* glsl */ `
-  float volumeDistance${slot}(vec3 p) {
+//
+// `told`: the general program's, which draws any group: whether its slot is
+// read with Crisp edges, and whether it is widened outside, are told as it
+// runs, by the shape that asks (its third size and its fourth: previewGroup).
+const volumeDistances = (crisp = 0, wide = 0, told = false) => Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => /* glsl */ `
+  float volumeDistance${slot}(vec3 p${told ? ', float crisp, float wide' : ''}) {
     vec4 far = volumeFarFrame${slot}, range = volumeRange${slot};
     vec3 counts = volumeFarCounts${slot}.xyz;
     vec3 index = (p - far.xyz) / far.w;
@@ -647,10 +681,12 @@ const volumeDistances = (crisp = 0, wide = 0) => Array.from({ length: PREVIEW_VO
     if (outside.x + outside.y + outside.z > 0.0) return length(outside) + range.z;
     float extended = range.z * textureLod(volumeFar${slot}, (index + 0.5) / counts, 0.0).r;
     if (abs(extended) > range.y + 1.75 * far.w + range.z * 0.001) return extended;
-    vec4 near = volumeNearFrame${slot};${crisp >> slot & 1 ? `
+    vec4 near = volumeNearFrame${slot};${told ? `
+    vec2 faces = textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).rg;
+    float stored = range.x * (crisp > 0.5 ? min(max(faces.x, faces.y - 1.0), faces.y + 1.0) : faces.x);` : crisp >> slot & 1 ? `
     vec2 faces = textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).rg;
     float stored = range.x * min(max(faces.x, faces.y - 1.0), faces.y + 1.0);` : `
-    float stored = range.x * textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).r;`}${VOLUME_HAND_OVER_GLSL(slot, (wide >> slot & 1) === 1)}
+    float stored = range.x * textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).r;`}${VOLUME_HAND_OVER_GLSL(slot, told ? 'told' : (wide >> slot & 1) === 1)}
   }
   float volumeBound${slot}(vec3 p) {
     vec4 near = volumeNearFrame${slot};
@@ -681,23 +717,25 @@ export function volumeHandOver(stored: number, extended: number, band: number, t
 }
 /** The shader's lines volumeHandOver follows, in slot `slot`'s lookup, and
  * how far inside its near texture's box the point is where it is widened
- * outside (`wide`). (As few as may be: software WebGL inlines every lookup at
+ * outside (`wide`; 'told': where the shape that asks says so). (As few as may be: software WebGL inlines every lookup at
  * every call, and a longer form lost the page its graphics context drawing a
  * lattice's bend.) */
-export const VOLUME_HAND_OVER_GLSL = (slot: number, wide = false) => `
+export const VOLUME_HAND_OVER_GLSL = (slot: number, wide: boolean | 'told' = false) => `
     if (range.w < 0.5) {
       if (abs(stored) < range.y) return stored;
       return (stored < 0.0 ? -1.0 : 1.0) * max(range.y, abs(extended));
     }
-    float own = abs(stored), top = stored < 0.0 ? volumeFarCounts${slot}.w : volumeNearCounts${slot}.w, hand = max(top - near.w, 0.0);${wide ? `
+    float own = abs(stored), top = stored < 0.0 ? volumeFarCounts${slot}.w : volumeNearCounts${slot}.w, hand = max(top - near.w, 0.0);${wide === 'told' ? `
+    float edge = 1.0;
+    if (wide > 0.5) { vec3 c = (p - near.xyz) / near.w, e = min(c, volumeNearCounts${slot}.xyz - 1.0 - c); edge = min(min(e.x, e.y), e.z); }
+    return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(min(own, hand), abs(extended)), clamp(max((own - hand) / max(top - hand, 1e-6), 1.0 - edge), 0.0, 1.0));` : wide ? `
     vec3 c = (p - near.xyz) / near.w, e = min(c, volumeNearCounts${slot}.xyz - 1.0 - c);
     return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(min(own, hand), abs(extended)), clamp(max((own - hand) / max(top - hand, 1e-6), 1.0 - min(min(e.x, e.y), e.z)), 0.0, 1.0));` : `
     return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(min(own, hand), abs(extended)), clamp((own - hand) / max(top - hand, 1e-6), 0.0, 1.0));`}`;
-// The interpreter's: the shape's slot (its first size, the same for every
+// The general program's: the shape's slot (its first size, the same for every
 // pixel) picks its lookup. A group's own program calls its slot's directly.
-const volumeDispatch = Array.from({ length: PREVIEW_VOLUMES }, (_, slot) =>
-  slot < PREVIEW_VOLUMES - 1 ? `    if (slot < ${slot}.5) return volumeDistance${slot}(p);` : `    return volumeDistance${slot}(p);`).join('\n');
-const volumeBoundDispatch = volumeDispatch.replace(/volumeDistance/g, 'volumeBound');
+const volumeDispatch = (lookup: string, asks: string) => Array.from({ length: PREVIEW_VOLUMES }, (_, slot) =>
+  `    ${slot < PREVIEW_VOLUMES - 1 ? `if (slot < ${slot}.5) ` : ''}return ${lookup}${slot}(${asks});`).join('\n');
 
 const vertexShader = /* glsl */ `
   varying vec3 vWorld;
@@ -708,10 +746,50 @@ const vertexShader = /* glsl */ `
   }
 `;
 
-// The field's program as the shader runs it, for any group: the program in
-// uniforms, run on a stack of partial groups. A group's own compiled code
-// (specializedProgram) takes its place once compiled.
+// The field's program as the general program runs it, for any group: the
+// program in uniforms, run on a stack of partial groups. A group's own
+// compiled code (specializedProgram) takes its place once compiled.
+//
+// One text serves every group, the pieces of a Slice among them, whose
+// program has a step 6 (rust/src/sdf.rs preview_program): a member of the
+// pieces closes into them as any group closes, but with no blend: the plain
+// lesser (the one there first where they are equal), just inside where both
+// read exactly nothing (apart_min). (Both read exactly nothing just when the
+// piece does and the lesser kept is the one already there, so that it does
+// too.) While a program read the field in a dozen places, each with all of
+// this in it, those lines were held apart: a bent group's lost the software
+// renderer its graphics context with them. It reads it in one place now.
+const JUST_INSIDE = '-1.17549435e-38';
 const INTERPRETER = /* glsl */ `
+  float volumeShapeDistance(int i, vec3 p) {
+    float slot = sizes[i].x;
+${volumeDispatch('volumeDistance', 'p, sizes[i].z, sizes[i].w')}
+  }
+  float volumeShapeBound(int i, vec3 p) {
+    float slot = sizes[i].x;
+${volumeDispatch('volumeBound', 'p')}
+  }
+  // A converted mesh's lookups are the dearest: one whose grid lies farther
+  // than a group's value, beyond its blend, cannot change that value (a
+  // union's smooth minimum, a subtraction's), and is left out (its blend still
+  // counts). k: the blend. Strictly farther: a point in its grid's box (0)
+  // may be inside it, however the value and blend stand.
+  bool volumeSkips(int i, vec3 world, float value, float k) {
+    float st; vec3 q = shapePoint(i, world, st);
+    return volumeShapeBound(i, q) * head[i].w * st > max(value, 0.0) + k;
+  }
+  float shapeDistance(int i, vec3 world) {
+    float stretch, kind = head[i].x, d;
+    vec3 p = shapePoint(i, world, stretch);
+    if (kind < 0.5) d = sphereDistance(i, p);
+    else if (kind < 1.5) d = boxDistance(i, p);
+    else if (kind < 3.5) d = coneShapeDistance(i, p);
+    else if (kind < 4.5) d = torusDistance(i, p);
+    else if (kind < 5.5) d = polygonShapeDistance(i, p);
+    else d = volumeShapeDistance(i, p);
+    return d * head[i].w * stretch;
+  }
+
   // The field and the shape that owns it: the group's program run on a
   // stack of partial groups (rust/src/sdf.rs preview_program).
   vec2 runProgram(vec3 p) {
@@ -734,7 +812,8 @@ const INTERPRETER = /* glsl */ `
           blends[top] = max(blends[top], head[i].z); continue;
         }
         value = shapeDistance(i, p); owner = instruction.y; blend = head[i].z; folds = true;
-      } else if (instruction.x < 2.5) {
+      } else if (instruction.x < 2.5 || instruction.x > 5.5) {
+        // (Or 6: a piece of a Slice closes into the pieces with no blend.)
         bool none = empty[top];
         value = values[top]; owner = owners[top]; blend = blends[top]; top--;
         if (none) continue;
@@ -761,8 +840,8 @@ const INTERPRETER = /* glsl */ `
           values[top] = value; owners[top] = owner; blends[top] = blend; empty[top] = false;
         } else {
           float k = max(blends[top], blend);
-          vec2 m = smoothMin(values[top], value, k);
-          values[top] = m.x; blends[top] = k;
+          vec2 m = smoothMin(values[top], value, instruction.x > 5.5 ? 0.0 : k);
+          values[top] = instruction.x > 5.5 && value == 0.0 && m.x == 0.0 && m.y > 0.5 ? ${JUST_INSIDE} : m.x; blends[top] = k;
           if (m.y < 0.5) owners[top] = owner;
         }
       } else if (!empty[top]) {
@@ -779,31 +858,6 @@ const INTERPRETER = /* glsl */ `
   }
 
 `;
-
-// The same for a group that holds the pieces of a Slice (its program has a step 6, rust/src/sdf.rs preview_program):
-// a member of the pieces closes into them as any group closes, but with no blend: the plain lesser (the one there
-// first where they are equal), just inside where both read exactly nothing (apart_min). Only such groups run it, so
-// every other group's shader is what it was, to the letter. The step rides on the close (2) and its fold, changed in
-// three places, with no block of its own: a bent group's shader inlines the interpreter wherever it reads the field,
-// and a block of its own (thirteen lines) lost the software renderer its graphics context there (gpu-preview.spec.mjs,
-// a ball sliced in place in a group a Field or a Lattice bends). (Both read exactly nothing just when the piece does
-// and the lesser kept is the one already there, so that it does too.)
-const JUST_INSIDE = '-1.17549435e-38';
-const APART_CHANGES: [string, string][] = [
-  ['      } else if (instruction.x < 2.5) {\n', `      } else if (instruction.x < 2.5 || instruction.x > 5.5) {
-        // (Or 6: a piece of a Slice closes into the pieces with no blend.)\n`],
-  ['vec2 m = smoothMin(values[top], value, k);', 'vec2 m = smoothMin(values[top], value, instruction.x > 5.5 ? 0.0 : k);'],
-  ['values[top] = m.x; blends[top] = k;', `values[top] = instruction.x > 5.5 && value == 0.0 && m.x == 0.0 && m.y > 0.5 ? ${JUST_INSIDE} : m.x; blends[top] = k;`],
-];
-const INTERPRETER_APART = APART_CHANGES.reduce((text, [plain, apart]) => {
-  if (text.split(plain).length !== 2) throw new Error('The interpreter for sliced pieces could not be made.');
-  return text.replace(plain, apart);
-}, INTERPRETER);
-/** Whether a group's program holds the pieces of a Slice (a step 6): such a group is drawn by INTERPRETER_APART until its own program is compiled. */
-export function holdsSlicedPieces(group: Pick<PreviewGroup, 'program' | 'steps'>): boolean {
-  for (let step = 0; step < group.steps; step++) if (Math.round(group.program[step * 4]) === 6) return true;
-  return false;
-}
 
 /** Each shape kind's distance function in the shader (previewGroup's head:
  * a converted mesh is 6; cones and cylinders share one). */
@@ -870,7 +924,7 @@ export function specializedProgram(group: Pick<PreviewGroup, 'head' | 'program' 
       continue;
     }
     if (op === 6) {
-      // A piece of a Slice closes into the pieces with no blend, as INTERPRETER_APART closes it.
+      // A piece of a Slice closes into the pieces with no blend, as INTERPRETER closes it.
       const from = top--;
       if (empty[from] || top < 0) continue;
       if (empty[top]) { body.push(`v${top} = v${from}; o${top} = o${from}; b${top} = b${from};`); empty[top] = false; continue; }
@@ -933,10 +987,6 @@ export function smoothSlots(group: Pick<PreviewGroup, 'head' | 'sizes' | 'count'
   }
   return slots;
 }
-/** Those of them that are converted meshes'. */
-const meshesLit = (smooth: number) => smooth & (1 << PREVIEW_VOLUMES) - 1;
-/** A Cage's bit at every slot but those meshes' (`lit`): what each interpreter of an unbent group holds beside theirs, a Cage in the group or not. */
-const cagesLit = (lit = 0) => ((1 << PREVIEW_VOLUMES) - 1 & ~lit) << PREVIEW_VOLUMES;
 
 /** What a group's compiled code depends on (specializedProgram): its steps,
  * their shapes and operations, those shapes' kinds (a converted mesh's
@@ -961,7 +1011,78 @@ export function programKey(group: Pick<PreviewGroup, 'head' | 'program' | 'steps
 // `crisp`: the texture slots read with Crisp edges (volumeDistances): none, and the shader is what it always was.
 // `smooth`: those of converted meshes shaded smooth, and of Cages (smoothSlots; volume-shading.ts): none, and it is what it always was too.
 // `wide`: those widened outside (widenedSlots): none, and it is what it always was too.
-const fragmentShader = (run: string, crisp = 0, smooth = 0, wide = 0) => /* glsl */ `
+/** What a ray's march makes of one sample of the field, `value` at `t`: the text both loops hold, the unbent programs' and
+ * the bent ones' (`marched`). `arrived`: what stands there for a ray at the surface, `left` for one past the exit; and
+ * `again` for one whose last step was too long, which is to be looked at from its new `t`. Else `t` is where to look next. */
+const marchSample = (arrived: string, again: string, left: string) => /* glsl */ `\
+      float footprint = pixel * (isOrthographic ? 1.0 : max(t, 1e-3));
+      // A step longer than the last sample's distance stands only where this
+      // sample's sphere and the last's (their distances' reach) overlap, and
+      // the ray between them keeps farther from the surface than the edge and
+      // outline show: nothing lies between them, and the nearest pass there
+      // is of no account. Otherwise the plain step from the last sample.
+      if (stepped > plain) {
+        float r = value.x / lipschitz, last = previous / lipschitz;
+        float y = (r * r - last * last + stepped * stepped) / (2.0 * stepped);
+        float clearance = y > 0.0 && y < stepped ? sqrt(max(r * r - y * y, 0.0)) : r;
+        if (r + last < stepped || min(r, clearance) < shown * footprint) { t += plain - stepped; stepped = plain; ${again} }
+      }
+#ifdef FLOWS
+      // Where a Field that flows has swept, distances are told too short, by as much as space is squeezed there: a ray
+      // has arrived when the distance as it was says so, and goes on by half a pixel at least until then.
+      float apart = swept ? value.x / squeezed(value.y) : value.x;
+      if (apart < 0.5 * footprint) ${arrived}
+#else
+      if (value.x < 0.5 * footprint) ${arrived}
+#endif
+      // The nearest pass between this sample and the last, from their two
+      // distances (as soft shadows estimate it, for steps of any length):
+      // the surface lies outside both spheres, so it comes no nearer than
+      // where they meet. Steadier than the samples alone, so the outline
+      // and the antialiased edge are even.
+      float y = stepped > 0.0 ? clamp((value.x * value.x - previous * previous + stepped * stepped) / (2.0 * stepped), 0.0, min(stepped, value.x)) : 0.0;
+      float closest = sqrt(max(value.x * value.x - y * y, 0.0));
+#ifdef FLOWS
+      if (closest / footprint < nearest) nearest = closest / footprint;
+      // (Where the ray passes nearest is told by the distances as they were, and not from two that were scaled unlike.)
+      if (swept || before) { closest = apart; y = 0.0; }
+      before = swept;
+      if (closest / footprint < passing) { passing = closest / footprint; nearestT = max(t - y, 0.0); }
+#else
+      if (closest / footprint < nearest) { nearest = closest / footprint; nearestT = max(t - y, 0.0); }
+#endif
+      // Over-relaxed (Keinert et al. 2014, "Enhanced Sphere Tracing"), by how
+      // fast the field fell over the last step: approaching a surface slowly
+      // (slope near 0), the next sample's sphere still meets this one's from
+      // nearly twice as far; head on (1), from no farther. Nine tenths of that,
+      // only more than eight pixels from the surface, and landing no nearer
+      // than that as the field falls now: there, plain steps find the hit and
+      // the nearest pass as ever.
+      float slope = stepped > 0.0 ? clamp((previous - value.x) / (lipschitz * stepped), 0.0, 1.0) : 1.0;
+      previous = value.x;
+      plain = value.x / lipschitz;
+      float longer = plain * (1.0 + 0.9 * (1.0 - slope) / (1.0 + slope));
+      if (slope > 0.0) longer = min(longer, (plain - 8.0 * footprint) / slope);
+      stepped = value.x > 8.0 * footprint ? max(plain, longer) : plain;
+#ifdef WARPED
+#ifdef FLOWS
+      if (swept) { plain = max(plain, 0.5 * footprint); stepped = max(stepped, plain); }
+      plain = min(plain, room); stepped = min(stepped, room);
+#else
+      plain = min(plain, stepCap); stepped = min(stepped, stepCap);
+#endif
+#endif
+      t += stepped;
+      // Past the exit, a plain step left nothing behind it; a longer one has
+      // not stood yet (its next sample tells): the plain step is taken instead.
+      if (t > exit) {
+        if (stepped <= plain) ${left}
+        t += plain - stepped; stepped = plain;
+        if (t > exit) ${left}
+      }
+`;
+
+const fragmentShader = (run: string | null, crisp = 0, smooth = 0, wide = 0) => /* glsl */ `
 #ifdef ${LARGE}
   #define SHAPES ${PREVIEW_SHAPES_MORE}
   #define STEPS ${PREVIEW_STEPS_MORE}
@@ -1001,8 +1122,29 @@ const fragmentShader = (run: string, crisp = 0, smooth = 0, wide = 0) => /* glsl
   uniform float lipschitz;
   uniform float pixel;
   uniform float normalStep;
-  // 1: the occlusion's depth (occlusion-pass.ts), not the colour.
-  uniform float depthPass;
+  // Which picture this program draws, and that one alone (sdf-raymarch.ts
+  // materialFor): the colour, unless one of these is set. Each place the
+  // field is read is another copy of the whole form in the program, and a
+  // graphics driver takes as long to build it as it is long, some of them
+  // anew for each kind of picture it is drawn into: one program for all of
+  // them was built four times over before a new shape's first still frame.
+  // DEPTH_PASS: the occlusion's depth (occlusion-pass.ts). SETUP_PASS,
+  // TRACE_PASS: the ray-traced occlusion's two steps (drawOcclusion).
+  // PICK_PASS: a pick, or a render's data (pickPass); DATA_PASS: its third.
+  // SHADOW_PASS: cast shadows (traceShadow).
+  // ONE_READING: main() reads the field in one place, in one loop. So does a
+  // bent group's, whose every reading is its whole bend, the general
+  // program's, whose every reading holds all that any group can be made of,
+  // and what sets up the occlusion's rays. An unbent group's own colour,
+  // which every frame draws, keeps a march of its own, a little faster.
+  // LIT: the general program holds the rule that lights a grid smoothly
+  // (volume-shading.ts), where a slope is told by it.
+#if defined(WARPED) || defined(SETUP_PASS) || !defined(ESPER_SDF_COMPILED)
+  #define ONE_READING
+#endif
+#if !defined(ESPER_SDF_COMPILED) && !defined(WARPED) && !defined(DEPTH_PASS) && !defined(SETUP_PASS) && !defined(TRACE_PASS) && !defined(SHADOW_PASS)
+  #define LIT
+#endif
   // Occlusion from the distance field itself (occlusionAt), when every
   // surface drawn is the GPU display's: how strongly it darkens (0: none),
   // how far it reaches in world units, and its darkening curve, as the
@@ -1010,14 +1152,13 @@ const fragmentShader = (run: string, crisp = 0, smooth = 0, wide = 0) => /* glsl
   uniform float aoStrength;
   uniform float aoRadius;
   uniform float aoPower;
-  // Ray-traced occlusion (drawOcclusion): 1 sets up the rays of the
+  // Ray-traced occlusion (drawOcclusion): SETUP_PASS sets up the rays of the
   // occlusion buffer's pixels where this group's surface lies in its depth
-  // (setupOcclusion), 2 marches every pixel's ray through this group's
-  // shapes (traceOcclusion). aoHistory: the running averages carried into
-  // this frame while setting up, the rays while tracing (one sampler for
+  // (main), TRACE_PASS marches every pixel's ray through this
+  // group's shapes (traceOcclusion). aoHistory: the running averages carried
+  // into this frame while setting up, the rays while tracing (one sampler for
   // both: the program has the sixteen a graphics card need allow). aoFrame:
   // the frame's place in the low-discrepancy sequence.
-  uniform float occlusionPass;
   uniform sampler2D aoDepth;
   uniform vec2 aoDepthSize;
   uniform vec2 aoBufferSize;
@@ -1029,9 +1170,24 @@ const fragmentShader = (run: string, crisp = 0, smooth = 0, wide = 0) => /* glsl
   uniform mat4 cameraWorld;
   // A pick (pick()): 1 writes where the ray meets the surface and whose it
   // is (1 + its shape + 32 times pickIndex), 2 the surface's normal there,
-  // 3 the normal and the solid's thickness along the ray (drawData).
+  // 3 the normal and the solid's thickness along the ray (drawData; the
+  // DATA_PASS program's). A constant where the program draws no pick, so
+  // that its lines there are no part of it.
+#ifdef PICK_PASS
   uniform float pickPass;
+#else
+#ifdef DATA_PASS
+  const float pickPass = 3.0;
+#else
+  const float pickPass = 0.0;
+#endif
+#endif
   uniform float pickIndex;
+#ifdef DEPTH_PASS
+  const float depthPass = 1.0;
+#else
+  const float depthPass = 0.0;
+#endif
   uniform sampler2D matcap0;
   uniform sampler2D matcap1;
   uniform sampler2D matcap2;
@@ -1056,7 +1212,7 @@ const fragmentShader = (run: string, crisp = 0, smooth = 0, wide = 0) => /* glsl
   // comfortable draft's sine, negative while the labels are stale); up to
   // twelve pieces' pulls, xyz after xyz in nine rows; their colours are
   // constants (MATRIX_PALETTE). Packed: eleven rows, as every row counts
-  // against the smaller programs' 224.
+  // against what a card gives (ROOMY_UNIFORMS).
   uniform highp sampler3D matrixGrid;
   uniform vec4 matrixFrame;
   uniform vec4 matrixSize;
@@ -1158,7 +1314,7 @@ ${deformerUniforms}
   }
 
   // A converted mesh's distance, from its slot's textures (volumeDistances).
-${volumeDistances(crisp, wide)}
+${volumeDistances(crisp, wide, !run)}
 
 #ifdef WARPED
 ${deformerFunctions}
@@ -1383,35 +1539,6 @@ ${deformerFunctions}
   // boxPlane) is as far as from that plane.
   float sphereAt(int i, vec3 world) { return length(world - radii[i].xyz) - radii[i].w; }
   float planeAt(int i, vec3 world) { return dot(radii[i].xyz, world) + radii[i].w; }
-  float volumeShapeDistance(int i, vec3 p) {
-    float slot = sizes[i].x;
-${volumeDispatch}
-  }
-  float volumeShapeBound(int i, vec3 p) {
-    float slot = sizes[i].x;
-${volumeBoundDispatch}
-  }
-  // A converted mesh's lookups are the dearest: one whose grid lies farther
-  // than a group's value, beyond its blend, cannot change that value (a
-  // union's smooth minimum, a subtraction's), and is left out (its blend still
-  // counts). k: the blend. Strictly farther: a point in its grid's box (0)
-  // may be inside it, however the value and blend stand.
-  bool volumeSkips(int i, vec3 world, float value, float k) {
-    float st; vec3 q = shapePoint(i, world, st);
-    return volumeShapeBound(i, q) * head[i].w * st > max(value, 0.0) + k;
-  }
-  float shapeDistance(int i, vec3 world) {
-    float stretch, kind = head[i].x, d;
-    vec3 p = shapePoint(i, world, stretch);
-    if (kind < 0.5) d = sphereDistance(i, p);
-    else if (kind < 1.5) d = boxDistance(i, p);
-    else if (kind < 3.5) d = coneShapeDistance(i, p);
-    else if (kind < 4.5) d = torusDistance(i, p);
-    else if (kind < 5.5) d = polygonShapeDistance(i, p);
-    else d = volumeShapeDistance(i, p);
-    return d * head[i].w * stretch;
-  }
-
   // rust/src/sdf.rs smooth_min, and whether the earlier value wins.
   vec2 smoothMin(float a, float b, float k) {
     if (k <= 0.0 || abs(a - b) >= k) return a <= b ? vec2(a, 1.0) : vec2(b, 0.0);
@@ -1430,7 +1557,7 @@ ${volumeBoundDispatch}
     return rim > 0.0 && k > 0.0 ? roundMax(value, other, min(k, rim)) : -smoothMin(-value, -other, k).x;
   }
 
-${run}
+${run ?? INTERPRETER}
   // Each mirror keeps its +X side and reflects it: a point on the other
   // side samples the field at its reflection.
   vec3 fold(vec3 p) {
@@ -1462,16 +1589,10 @@ ${run}
 #endif
   }
 
-  // The field's gradient, from four samples h away (four times h times
-  // the gradient), in a loop: one copy of the field in the shader, not four.
-  vec3 gradientAt(vec3 p, float h) {
-    vec3 sum = vec3(0.0);
-    for (int k = 0; k < 4; k++) {
-      vec3 e = k == 0 ? vec3(1.0, -1.0, -1.0) : k == 1 ? vec3(-1.0, -1.0, 1.0) : k == 2 ? vec3(-1.0, 1.0, -1.0) : vec3(1.0);
-      sum += e * field(p + e * h).x;
-    }
-    return sum;
-  }
+  // The four places about a point that a slope is read at: the samples there,
+  // each times its place, add up to four times h times the field's gradient,
+  // h away. Read in a loop: one copy of the field in the shader, not four.
+  vec3 corner(int k) { return k == 0 ? vec3(1.0, -1.0, -1.0) : k == 1 ? vec3(-1.0, -1.0, 1.0) : k == 2 ? vec3(-1.0, 1.0, -1.0) : vec3(1.0); }
 
   // The gradient a surface is shaded by. A converted mesh's field is read
   // with a step about its voxel's size (normalStep: its own gradient, from
@@ -1490,7 +1611,7 @@ ${run}
     vec4 wide = vec4(0.0);
     for (int k = 0; k < 8; k++) {
       int c = k < 4 ? k : k - 4;
-      vec3 e = c == 0 ? vec3(1.0, -1.0, -1.0) : c == 1 ? vec3(-1.0, -1.0, 1.0) : c == 2 ? vec3(-1.0, 1.0, -1.0) : vec3(1.0);
+      vec3 e = corner(c);
       float f = field(p + e * (k < 4 ? h : fine)).x;
       if (k < 4) {
         broad += e * f; wide[c] = f;
@@ -1510,12 +1631,11 @@ ${run}
     }
     sharp /= 4.0 * fine;
     float off = 0.0;
-    for (int c = 0; c < 4; c++) {
-      vec3 e = c == 0 ? vec3(1.0, -1.0, -1.0) : c == 1 ? vec3(-1.0, -1.0, 1.0) : c == 2 ? vec3(-1.0, 1.0, -1.0) : vec3(1.0);
-      off = max(off, abs(wide[c] - at - dot(sharp, e) * h));
-    }
+    for (int c = 0; c < 4; c++) off = max(off, abs(wide[c] - at - dot(sharp, corner(c)) * h));
     return mix(broad, sharp, smoothstep(0.1, 0.3, off / (h * max(length(sharp), 1e-6))));
-  }${smooth ? shadedGradientGLSL(smooth, crisp, PREVIEW_VOLUMES) : ''}
+  }${smooth ? shadedGradientGLSL(smooth, crisp, PREVIEW_VOLUMES) : ''}${run ? '' : `
+#ifdef LIT${litSlopeGLSL('told', 0, PREVIEW_VOLUMES)}
+#endif`}
 
   // surface-analysis.ts's colour for a surface whose normal meets the pull
   // at a (their dot product), the colours' borders a pixel wide: width is
@@ -1625,7 +1745,7 @@ ${run}
 #ifdef MATRIX_HELD
   // Matrix's own look along a pull (the View panel's "Blocked surface per pixel", off until ticked). Everything
   // between MATRIX_HELD's lines is compiled only into the program a piece that is out is drawn with while that
-  // tick is on (createRaymarchPreview, heldMaterial below); every other program is the same without it, to the
+  // tick is on (createRaymarchPreview, variantMaterial); every other program is the same without it, to the
   // letter, and nobody else pays for it.
   //
   // Whether surface that faces its piece's pull is held all the same by the form further along that pull, told at
@@ -1934,34 +2054,17 @@ ${run}
   // At heights along the normal, how much nearer the surfaces are than the
   // height (none of it on a lone convex shape), the nearer heights weighing
   // more (after Quilez's distance-field occlusion).
-#ifdef FLOWS
-  // field()'s distance, as it was before it was told short where a Field that flows has swept.
-  float unsqueezed(vec3 p) {
-    vec2 value = field(p);
-    bool swept;
-    warpRoom(p, swept);
-    return swept ? value.x / squeezed(value.y) : value.x;
-  }
-#endif
   float occlusionAt(vec3 p, vec3 n, float radius) {
     // Open all along, exactly, where the farthest height is far enough from
     // every surface: the field's slope is at most lipschitz, so each nearer
     // height is then at least its own height away (one evaluation instead
     // of five, over most of a convex shape).
-#ifdef FLOWS
-    float far = unsqueezed(p + n * radius);
-#else
     float far = field(p + n * radius).x;
-#endif
     if (far >= radius * (0.8 * max(lipschitz, 1.0) + 0.2)) return 0.0;
     float closed = 0.0, weight = 1.0, total = 0.0;
     for (int i = 1; i <= 5; i++) {
       float height = radius * float(i) * 0.2;
-#ifdef FLOWS
-      closed += weight * clamp(1.0 - (i == 5 ? far : unsqueezed(p + n * height)) / height, 0.0, 1.0);
-#else
       closed += weight * clamp(1.0 - (i == 5 ? far : field(p + n * height).x) / height, 0.0, 1.0);
-#endif
       total += weight;
       weight *= 0.7;
     }
@@ -2038,51 +2141,15 @@ ${run}
     return normalize(tangent * (r * cos(angle)) + cross(normal, tangent) * (r * sin(angle)) + normal * sqrt(max(0.0, 1.0 - u.x)));
   }
 
-  // Ray-traced occlusion, step 1: a pixel of this group's surface sets up
-  // its ray (the normal at its spot, octahedral; how far off the spot it
-  // starts, two pixels off the surface wherever the spot lies; and where its
-  // point is new to the traced occlusion, the occlusion read from the field
-  // there, which the filter joins to its rays: the traced occlusion grows out
-  // of what the field showed). A pixel whose rays have converged (the 95%
-  // interval of their mean within ${TRACED_CONVERGED.toFixed(4)} either way, after ${TRACED_MIN_RAYS}),
-  // as its carried average says (occlusion-pass.ts), is marked done (-1).
-  void setupOcclusion() {
-    ivec2 cell = ivec2(gl_FragCoord.xy);
-    float z, footprint;
-    vec3 point = occlusionPoint(cell, z, footprint);
-    if (z <= 0.0) discard;
-    // Done: its mean square negated, less one; new: no depth.
-    vec4 carried = texelFetch(aoHistory, cell, 0);
-    if (carried.a < 0.0) { gl_FragColor = vec4(0.0, 0.0, -1.0, 1.0); return; }
-    // While the view moves, one pixel of each two by two traces a frame (a
-    // point new to the occlusion, at once); the others keep what they carry (-2).
-    if (aoShare > 1.5 && carried.g > 0.0 && (cell.x & 1) + 2 * (cell.y & 1) != int(mod(aoFrame, 4.0))) { gl_FragColor = vec4(0.0, 0.0, -2.0, 1.0); return; }
-    // Another group's surface (or none of this one's): its own pass sets it
-    // up. Judged at the pixel's point, on the surface its depth was drawn
-    // from, not at the spot its ray leaves from: on a surface seen edge on,
-    // the spot lies off it by its slope times the spot's offset, and judged
-    // there such a pixel was set up by no group, and so started afresh every
-    // frame it was (its rays never added up: a band of noise along walls
-    // seen edge on).
-    if (abs(field(point).x) > 2.0 * footprint * lipschitz) discard;
-    vec4 u = occlusionTurn(cell);
-    vec3 spot = occlusionSpot(point, footprint, u);
-    float near = field(spot).x;
-    // (Where the field has no slope, as at the bottom of a slit, the ray
-    // starts toward the eye: a NaN would stay in the average.) A converted
-    // mesh's normal is read a voxel wide (normalStep), which along a crisp
-    // edge a cutter leaves is neither face's: within a voxel of a cut rim's
-    // edges the rays leaned over the edge and met the wall beside it, and
-    // the flat rim was shaded darker toward both, as if hollowed. There the
-    // surface's own normal is the fine one, as the display shades it
-    // (surfaceGradient: with no voxel-wide step it reads the field as before,
-    // four samples, and this pass holds one copy of the field for it still).
-    float fine = 0.25 * footprint;
-    vec3 slope = surfaceGradient(spot, fine, max(fine, normalStep), near);
-    vec3 normal = dot(slope, slope) > 1e-30 ? normalize(slope) : normalize(cameraPosition - spot);
-    float prior = carried.g <= 0.0 ? occlusionAt(spot - normal * near, normal, aoRadius / ${TRACED_REACH.toFixed(1)}) : 0.0;
-    gl_FragColor = vec4(octahedral(normal), max(2.0 * footprint - near, footprint), prior);
-  }
+  // Ray-traced occlusion, step 1 (main, SETUP_PASS): a pixel of this group's
+  // surface sets up its ray (the normal at its spot, octahedral; how far off
+  // the spot it starts, two pixels off the surface wherever the spot lies;
+  // and where its point is new to the traced occlusion, the occlusion read
+  // from the field there, which the filter joins to its rays: the traced
+  // occlusion grows out of what the field showed). A pixel whose rays have
+  // converged (the 95% interval of their mean within ${TRACED_CONVERGED.toFixed(4)} either way,
+  // after ${TRACED_MIN_RAYS}), as its carried average says (occlusion-pass.ts), is marked
+  // done (-1).
 
   // Step 2: every pixel's ray (from step 1, in aoHistory's place) marched
   // through this group's shapes where it crosses their box within the
@@ -2117,6 +2184,10 @@ ${run}
       float room = warpRoom(origin + direction * t, swept);
       if (swept && d > 0.0) d = max(d, epsilon);
       d = min(d, max(room, epsilon));
+#else
+#ifdef WARPED
+      d = min(d, max(stepCap, epsilon));
+#endif
 #endif
       if (d < epsilon) { float share = t / aoRadius; gl_FragColor = vec4(share * share, 0.0, 0.0, 1.0); return; }
       t += max(d, least);
@@ -2192,6 +2263,9 @@ ${run}
   // terminator. Written: what each disc keeps of all the light here (the
   // key, then the room's lights' discs, a value each); MIN over the groups
   // keeps each disc's darkest, and the display adds up what all have taken.
+  // (One loop holds all of it, and the one place it reads the field: whether
+  // the point is on this group's surface, that surface's slope, then each
+  // disc's march in turn.)
   void traceShadow() {
     ivec2 at = min(ivec2(gl_FragCoord.xy), ivec2(aoDepthSize) - 1);
     float z = texelFetch(aoDepth, at, 0).r, footprint;
@@ -2217,60 +2291,16 @@ ${run}
     // march would start inside it, wholly shadowed (a black speck). A point
     // seen is never deep in a solid, which would hide it. Elsewhere the
     // surface is another's, its normal read from the depth about it.
-    float owner = -1.0;
     // (Outside this group's box the surface is another's: no field read for it.)
-    if (z > 0.0 && all(greaterThan(point, boxMin - 4.0 * footprint)) && all(lessThan(point, boxMax + 4.0 * footprint))) {
-      vec2 here = field(point);
-      if (here.x / lipschitz < 4.0 * footprint) {
-        normal = normalize(gradientAt(point, max(footprint, normalStep))); point -= normal * (here.x / lipschitz); owner = here.y;
-      }
-    }
-    // (The normal in the view's frame: cameraWorld's rotation, transposed.
-    // The map is stereographic: even out to the ball's rim, where a floor's
-    // normal lies.)
-    vec3 seen = normal * mat3(cameraWorld);
-    vec4 shares = textureLod(shadowShares, clamp(seen.xy / (1.0 + max(seen.z, 0.0)) * 0.5 + 0.5, 0.0, 1.0), 0.0);
-    // The key's share of the light here, from its exact facing; the rest is the others'.
-    // (Its row holds its direction as long as 1 and its radius; no key: nothing.)
-    vec3 key = shadowLights[0].xyz;
-    float keyLong = length(key);
-    key = keyLong > 0.5 ? key / keyLong : vec3(0.0);
-    float keyFacing = max(dot(normal, key), 0.0), keyShare = keyFacing / max(keyFacing + shares.a, 1e-6), take = keyShare;
-    // On this group's own surface its material is known: the key's shadow
-    // leaves it no darker than its own picture at the key's terminator (the
-    // normal turned there, the rest of its bearing kept). In a hollow the
-    // shadow then meets the side turned away, and a soft clay's softened
-    // terminator, without a lighter band between them. (Both read from a
-    // blurred level of the picture, 16 texels across: its broad light, not a
-    // window's sharp reflection, which would let a sliver of light into the
-    // shadow. The picture is read as light, as the display reads it: its
-    // texture is sRGB's, decoded by the read; what is kept here is a share of
-    // the light too, encoded when the shadows are laid over the view.)
-    // (Not where the key is left out of this frame: a refining frame's, its shadow drawn already.)
-    if (owner >= 0.0 && keyShare > 0.004 && shadowLights[0].w >= 0.0) {
-      vec3 edge = normal - dot(normal, key) * key;
-      float across = length(edge);
-      if (across > 1e-3) {
-        const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-        float lit = dot(shadeAt(point, normal, owner, 4.0), LUMA), turned = dot(shadeAt(point, edge / across, owner, 4.0), LUMA);
-        take = min(take, 1.0 - clamp(turned / max(lit, 1e-4), 0.0, 1.0));
-      }
-    }
-    // Each light's share of all the light here: the key's, and the room's lights' of the rest.
-    vec4 owned = vec4(take, clamp(shares.rgb, 0.0, 1.0) * (1.0 - keyShare));
-    // A room light's share divides among its discs by how much each lights the surface.
-    vec4 facings = vec4(0.0);
-    for (int c = 1; c < SHADOW_CONES; c++) {
-      vec4 toward = shadowLights[c];
-      float span = length(toward.xyz);
-      if (span < 0.5) continue;
-      facings += vec4(equal(vec4(floor(toward.w)), vec4(0.0, 1.0, 2.0, 3.0))) * (fract(toward.w) * discFacing(dot(normal, toward.xyz) / span, sin(span - 1.0)));
-    }
-    vec3 origin = point + normal * (2.0 * footprint), light = vec3(0.0);
+    const int WHOSE = 0, SLOPE = 1, LIGHTS = 2, MARCH = 3;
+    int task = z > 0.0 && all(greaterThan(point, boxMin - 4.0 * footprint)) && all(lessThan(point, boxMax + 4.0 * footprint)) ? WHOSE : LIGHTS, k = 0;
+    float owner = -1.0, off = 0.0, lean = max(footprint, normalStep);
+    vec3 slope = vec3(0.0);
+    vec4 owned = vec4(0.0), facings = vec4(0.0), taken = vec4(0.0), more = vec4(0.0), mask = vec4(0.0);
+    vec3 origin = point, light = vec3(0.0);
     // (None of this group's shapes lies farther than away from here; breadth: about how wide they are, as a radius.)
-    vec3 extent = boxMax - boxMin, middle = 0.5 * (boxMin + boxMax) - origin;
-    float epsilon = 0.5 * footprint, bound = 0.5 * length(extent), away = length(middle) + bound, breadth = (extent.x + extent.y + extent.z) / 6.0;
-    vec4 taken = vec4(0.0), more = vec4(0.0), mask = vec4(0.0);
+    vec3 extent = boxMax - boxMin, middle = vec3(0.0);
+    float epsilon = 0.5 * footprint, bound = 0.5 * length(extent), away = 0.0, breadth = (extent.x + extent.y + extent.z) / 6.0;
 #ifdef FLOWS
     bool before = false;
 #endif
@@ -2278,15 +2308,59 @@ ${run}
     // (The last sample's place, and the one before it with its distance: what an estimate is checked against.)
     float last = 0.0, beforeT = -1e9, beforeD = 0.0;
     int cone = -1, steps = 0, most = 0;
-    // One loop for every disc's march, one after another: one copy of the
-    // field in the shader, however many discs.
-#ifdef FLOWS
-    // (Through squeezed space a ray goes finely: four times the steps, or it would run out of them there and count as lit.)
-    for (int i = 0; i < ${4 * SHADOW_STEPS + 1 + (SHADOW_CONES - 1) * (4 * ROOM_STEPS + 1) + 1}; i++) {
+#ifdef WARPED
+    // (Through squeezed space a ray goes finely, and along a bent form's side in short steps: four times the steps, or it
+    // would run out of them there and count as lit. For every bent form, or its shadow would change as its own program
+    // takes over.)
+    for (int i = 0; i < ${5 + 4 * SHADOW_STEPS + 1 + (SHADOW_CONES - 1) * (4 * ROOM_STEPS + 1) + 1}; i++) {
 #else
-    for (int i = 0; i < ${SHADOW_STEPS + 1 + (SHADOW_CONES - 1) * (ROOM_STEPS + 1) + 1}; i++) {
+    for (int i = 0; i < ${5 + SHADOW_STEPS + 1 + (SHADOW_CONES - 1) * (ROOM_STEPS + 1) + 1}; i++) {
 #endif
-      if (t > leave) {
+      if (task == LIGHTS) {
+        // (The normal in the view's frame: cameraWorld's rotation, transposed.
+        // The map is stereographic: even out to the ball's rim, where a floor's
+        // normal lies.)
+        vec3 seen = normal * mat3(cameraWorld);
+        vec4 shares = textureLod(shadowShares, clamp(seen.xy / (1.0 + max(seen.z, 0.0)) * 0.5 + 0.5, 0.0, 1.0), 0.0);
+        // The key's share of the light here, from its exact facing; the rest is the others'.
+        // (Its row holds its direction as long as 1 and its radius; no key: nothing.)
+        vec3 key = shadowLights[0].xyz;
+        float keyLong = length(key);
+        key = keyLong > 0.5 ? key / keyLong : vec3(0.0);
+        float keyFacing = max(dot(normal, key), 0.0), keyShare = keyFacing / max(keyFacing + shares.a, 1e-6), take = keyShare;
+        // On this group's own surface its material is known: the key's shadow
+        // leaves it no darker than its own picture at the key's terminator (the
+        // normal turned there, the rest of its bearing kept). In a hollow the
+        // shadow then meets the side turned away, and a soft clay's softened
+        // terminator, without a lighter band between them. (Both read from a
+        // blurred level of the picture, 16 texels across: its broad light, not a
+        // window's sharp reflection, which would let a sliver of light into the
+        // shadow. The picture is read as light, as the display reads it: its
+        // texture is sRGB's, decoded by the read; what is kept here is a share of
+        // the light too, encoded when the shadows are laid over the view.)
+        // (Not where the key is left out of this frame: a refining frame's, its shadow drawn already.)
+        if (owner >= 0.0 && keyShare > 0.004 && shadowLights[0].w >= 0.0) {
+          vec3 edge = normal - dot(normal, key) * key;
+          float across = length(edge);
+          if (across > 1e-3) {
+            const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+            float lit = dot(shadeAt(point, normal, owner, 4.0), LUMA), turned = dot(shadeAt(point, edge / across, owner, 4.0), LUMA);
+            take = min(take, 1.0 - clamp(turned / max(lit, 1e-4), 0.0, 1.0));
+          }
+        }
+        // Each light's share of all the light here: the key's, and the room's lights' of the rest.
+        owned = vec4(take, clamp(shares.rgb, 0.0, 1.0) * (1.0 - keyShare));
+        // A room light's share divides among its discs by how much each lights the surface.
+        for (int c = 1; c < SHADOW_CONES; c++) {
+          vec4 toward = shadowLights[c];
+          float span = length(toward.xyz);
+          if (span < 0.5) continue;
+          facings += vec4(equal(vec4(floor(toward.w)), vec4(0.0, 1.0, 2.0, 3.0))) * (fract(toward.w) * discFacing(dot(normal, toward.xyz) / span, sin(span - 1.0)));
+        }
+        origin = point + normal * (2.0 * footprint); middle = 0.5 * (boxMin + boxMax) - origin; away = length(middle) + bound;
+        task = MARCH;
+      }
+      if (task == MARCH && t > leave) {
         // A march is over (or none has begun): what its disc took, then the
         // next disc. (Shapes far enough to look smaller than the disc hide
         // only part of it, however near its middle the ray passes them: no
@@ -2349,14 +2423,25 @@ ${run}
         share = mine; t = enter; leave = depart;
         continue;
       }
+      vec3 place = task == MARCH ? origin + light * t : task == WHOSE ? point : point + corner(k) * lean;
 #ifdef FLOWS
-      bool swept;
-      float room = warpRoom(origin + light * t, swept);
-      vec2 here = field(origin + light * t);
+      bool swept = false;
+      float room = task == MARCH ? warpRoom(place, swept) : stepCap;
+#endif
+      vec2 here = field(place);
+      if (task == WHOSE) {
+        off = here.x / lipschitz;
+        if (off < 4.0 * footprint) { owner = here.y; task = SLOPE; } else task = LIGHTS;
+        continue;
+      }
+      if (task == SLOPE) {
+        slope += corner(k) * here.x;
+        if (++k == 4) { normal = normalize(slope); point -= normal * off; task = LIGHTS; }
+        continue;
+      }
       float d = here.x / lipschitz;
+#ifdef FLOWS
       if (swept && d > 0.0) d = max(d, epsilon);
-#else
-      float d = field(origin + light * t).x / lipschitz;
 #endif
       if (d < epsilon) { visible = 0.0; passed = t; t = leave + 1.0; continue; }
       // The nearest pass between this sample and the last, from their two
@@ -2402,7 +2487,7 @@ ${run}
 #endif
 #endif
       t += max(d, footprint);
-#ifdef FLOWS
+#ifdef WARPED
       if (++steps >= most * 4) t = leave + 1.0;
 #else
       if (++steps >= most) t = leave + 1.0;
@@ -2413,12 +2498,44 @@ ${run}
   }
 #endif
 
-  void main() {
+#ifdef ONE_READING
+  // What the one reading of the field is for (main). Those up to SHADE ask how much room there is at the place.
+  const int MARCH = 0, NEARER = 1, PASSED = 2, THROUGH = 3, SHADE = 4, POINT = 5, SPOT = 6, THERE = 7, SLOPE = 8;
+#ifdef WARPED
+  // (Looking along a long pull a ray crosses many pixels of squeezed space, half a pixel at a time; and along any bent
+  // form's flat side it goes in short steps, its distances being told short. One that gives up draws an edge too soft
+  // and an outline too wide. The same for every bent form, or its picture would change as its own program takes over.)
+  const int MARCH_MOST = 512, THROUGH_MOST = 512;
+#else
+  const int MARCH_MOST = 192, THROUGH_MOST = 128;
+#endif
+#ifdef SETUP_PASS
+  const int READINGS = 2 + 8 + 5;
+#else
+#ifdef DATA_PASS
+  const int READINGS = MARCH_MOST + 3 + THROUGH_MOST + 8;
+#else
+  const int READINGS = MARCH_MOST + 3 + 5 + 8 + 5;
+#endif
+#endif
+  // One sample of the march: 1 where the ray is at the surface, 2 where it has left, else 0, and t is where to look next.
+  int marched(vec2 value, float exit, float shown, inout float t, inout float nearest, inout float nearestT, inout float previous, inout float stepped, inout float plain
+#ifdef FLOWS
+    , bool swept, float room, inout float passing, inout bool before
+#endif
+  ) {
+${marchSample('return 1;', 'return 0;', 'return 2;')}      return 0;
+  }
+#endif
+
+  void picture() {
 #ifdef SHADOW_PASS
     traceShadow();
 #else
-    if (occlusionPass > 1.5) { traceOcclusion(); return; }
-    if (occlusionPass > 0.5) { setupOcclusion(); return; }
+#ifdef TRACE_PASS
+    traceOcclusion();
+#else
+#ifndef SETUP_PASS
     vec3 direction, origin;
     if (isOrthographic) {
       direction = normalize(-vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]));
@@ -2461,6 +2578,227 @@ ${run}
       if (t > exit) discard;
     }
 #endif
+#endif
+#ifdef ONE_READING
+    // Each place that reads the field holds the whole form, inlined: in a bent group's program its whole bend, in the
+    // general program all that any group can be made of. With six of them (the march, the nearest pass, a look beside
+    // it, the slope, the soft shade's two) the graphics driver took seconds to build the program, the page standing
+    // still the while. So here is one, in one loop, each reading for the task in hand. The arithmetic is that of an
+    // unbent group's own colour (below, surfaceGradient, occlusionAt), where its reasons stand.
+    vec3 at, point = vec3(0.0), gradient = vec3(0.0), broad = vec3(0.0), sharp = vec3(0.0), normal = vec3(0.0);
+    vec4 four = vec4(0.0);
+    bool gone = false, told = false;
+    float fineStep = 1e-5, h = 1e-5, own = 0.0, occluded = 0.0, reach = aoRadius, far = 0.0, closed = 0.0, weight = 1.0, total = 0.0;
+    int task = MARCH, k = 0;
+#ifdef SETUP_PASS
+    ivec2 cell = ivec2(gl_FragCoord.xy);
+    float z, footprint;
+    point = occlusionPoint(cell, z, footprint);
+    if (z <= 0.0) discard;
+    // Done: its mean square negated, less one; new: no depth.
+    vec4 carried = texelFetch(aoHistory, cell, 0);
+    if (carried.a < 0.0) { gl_FragColor = vec4(0.0, 0.0, -1.0, 1.0); return; }
+    // While the view moves, one pixel of each two by two traces a frame (a
+    // point new to the occlusion, at once); the others keep what they carry (-2).
+    if (aoShare > 1.5 && carried.g > 0.0 && (cell.x & 1) + 2 * (cell.y & 1) != int(mod(aoFrame, 4.0))) { gl_FragColor = vec4(0.0, 0.0, -2.0, 1.0); return; }
+    vec3 spot = occlusionSpot(point, footprint, occlusionTurn(cell));
+    task = POINT; at = point;
+#else
+    vec4 ring = vec4(0.0);
+    vec2 value = vec2(1.0, 0.0);
+    bool hit = false;
+    float nearest = 1e9, nearestT = t, previous = 1e9, stepped = 0.0, plain = 0.0, shown = max(1.5, 0.5 + outline) + 1.0;
+    float coverage = 1.0, thickness = 1.0;
+    at = origin + direction * t;
+#endif
+#ifdef FLOWS
+    float passing = 1e9, apart = 0.0;
+    bool before = false;
+#endif
+#ifdef DATA_PASS
+    float s = 0.0;
+#endif
+#ifdef LIT
+    vec3 lit = vec3(0.0);
+    float took = 0.0;
+#endif
+    for (int reading = 0; reading < READINGS; reading++) {
+      vec2 here = field(at);
+#ifdef FLOWS
+      bool swept = false;
+      float room = stepCap;
+      if (task <= SHADE) room = warpRoom(at, swept);
+#endif
+#ifdef SETUP_PASS
+      if (task == POINT) {
+        // Another group's surface (or none of this one's): its own pass sets it
+        // up. Judged at the pixel's point, on the surface its depth was drawn
+        // from, not at the spot its ray leaves from: on a surface seen edge on,
+        // the spot lies off it by its slope times the spot's offset, and judged
+        // there such a pixel was set up by no group, and so started afresh every
+        // frame it was (its rays never added up: a band of noise along walls
+        // seen edge on).
+        if (abs(here.x) > 2.0 * footprint * lipschitz) { gone = true; break; }
+        task = SPOT; at = spot; continue;
+      }
+      if (task == SPOT) {
+        // A converted mesh's normal is read a voxel wide (normalStep), which
+        // along a crisp edge a cutter leaves is neither face's: within a voxel
+        // of a cut rim's edges the rays leaned over the edge and met the wall
+        // beside it, and the flat rim was shaded darker toward both, as if
+        // hollowed. There the surface's own normal is the fine one, as the
+        // display shades it (surfaceGradient).
+        point = spot; own = here.x; fineStep = 0.25 * footprint; h = max(fineStep, normalStep);
+        task = SLOPE; at = point + corner(0) * h; continue;
+      }
+#else
+      float footprint = pixel * (isOrthographic ? 1.0 : max(t, 1e-3));
+      if (task == MARCH) {
+        value = here;
+#ifdef FLOWS
+        int now = marched(value, exit, shown, t, nearest, nearestT, previous, stepped, plain, swept, room, passing, before);
+#else
+        int now = marched(value, exit, shown, t, nearest, nearestT, previous, stepped, plain);
+#endif
+        if (now == 0 && reading < MARCH_MOST - 1) { at = origin + direction * t; continue; }
+        hit = now == 1;
+        if (!hit) {
+          // (Analysis softens its lines by how its angle turns from one pixel to the next: a pixel just beside the
+          // form's edge has one too, drawn or not.)
+          gone = nearest >= max(1.5, 0.5 + outline) || depthPass > 0.5 || pickPass > 0.5;
+          if (gone && (analysis == 0 || nearest >= 4.0 || depthPass > 0.5 || pickPass > 0.5)) break;
+          t = nearestT; task = PASSED; at = origin + direction * t; continue;
+        }
+        if (depthPass > 0.5 || pickPass > 0.5) { task = NEARER; at = origin + direction * t; continue; }
+      } else if (task == NEARER) {
+        value = here;
+#ifdef LIT
+        // (And for a slope, the field at the point itself, which the rule that lights a grid judges by.)
+        if (k < 2) t += value.x / lipschitz;
+        if (++k < (pickPass > 1.5 ? 3 : 2)) { at = origin + direction * t; continue; }
+#else
+        t += value.x / lipschitz;
+        if (++k < 2) { at = origin + direction * t; continue; }
+#endif
+      } else if (task == PASSED) {
+        value = here;
+#ifdef FLOWS
+        // Where a Field that flows has swept, distances are told too short, by as much as space is squeezed there, and the
+        // outline and the edge would swell: how near the ray passes is judged by the field and its slope at the pass. By
+        // the distance as it was before it was told short; and as that can grow a hundredfold in a pixel or two, not by
+        // its slope alone: that says which way the surface lies, and a look as far that way as the outline is wide,
+        // whether it is there.
+        if (!swept) nearest = passing;
+        else { apart = value.x / squeezed(value.y); task = THERE; k = 0; at = origin + direction * t + corner(0) * footprint; continue; }
+      } else if (task == THERE) {
+        float beside = here.x / squeezed(here.y), wide = max(1.5, 0.5 + outline);
+        if (k < 4) {
+          sharp += corner(k) * beside; k++;
+          at = origin + direction * t + (k < 4 ? corner(k) : -wide * sharp / max(length(sharp), 1e-12)) * footprint; continue;
+        }
+        nearest = max(nearest, beside <= 0.0 && apart > 0.0 ? wide * apart / (apart - beside) : 1e9);
+        sharp = vec3(0.0);
+#endif
+      }
+#ifdef DATA_PASS
+      else if (task == THROUGH) {
+        float inside = -here.x;
+#ifdef FLOWS
+        // (Where a Field that flows has swept, depths are told too short: out only where the form says so.)
+        bool out_ = s > exit || (swept ? inside <= 0.0 : inside < 0.25 * footprint);
+#else
+#ifdef WARPED
+        float room = stepCap;
+#else
+        float room = 1e30;
+#endif
+        bool out_ = s > exit || inside < 0.25 * footprint;
+#endif
+        if (!out_) s += min(max(inside / lipschitz, 0.5 * footprint), room);
+        if (!out_ && ++k < THROUGH_MOST) { at = origin + direction * s; continue; }
+        thickness = min(s, exit) - t;
+        task = SLOPE; k = 0; at = point + corner(0) * h;
+        if (!told) continue;
+      }
+#endif
+      // The surface found, or an edge or an outline beside it.
+      if (task < SLOPE && task != SHADE) {
+        if (!hit) {
+          coverage = clamp(1.5 - nearest, 0.0, 1.0);
+          float selected = extras[int(value.y + 0.5)].w;
+          if (selected > 0.5 && nearest < 0.5 + outline) {
+            ring = selected > 1.5 ? outlineActive : outlineSelected;
+            coverage = clamp(1.5 + outline - nearest, 0.0, 1.0);
+          }
+          if (coverage <= 0.0) { gone = true; if (analysis == 0) break; }
+        }
+        point = origin + direction * t;
+        // (A depth, or a pick's place: no slope is asked for.)
+        if (depthPass > 0.5 || (pickPass > 0.5 && pickPass < 1.5)) break;
+        own = value.x; fineStep = max(0.5 * pixel * (isOrthographic ? 1.0 : t), 1e-5); h = max(fineStep, normalStep);
+        k = 0;
+#ifdef LIT
+        // (Where the rule that lights a grid has all of the light, the slope is told: volume-shading.ts.)
+        took = litSlope(point, value, lit);
+        if (took > 0.9999) { gradient = lit; told = true; }
+#endif
+#ifdef DATA_PASS
+        s = t + pixel * (isOrthographic ? 1.0 : max(t, 1e-3)); task = THROUGH; at = origin + direction * s; continue;
+#else
+        task = SLOPE; at = point + corner(0) * h;
+        if (!told) continue;
+#endif
+      }
+#endif
+      if (task == SLOPE) {
+        if (!told) {
+          if (k < 4) { broad += corner(k) * here.x; four[k] = here.x; } else sharp += corner(k - 4) * here.x;
+          k++;
+          if (k == 4) {
+            broad /= 4.0 * h; gradient = broad;
+            told = h <= 1.5 * fineStep || abs(0.25 * (four.x + four.y + four.z + four.w) - own) <= 0.025 * h * length(broad);
+          } else if (k == 8) {
+            sharp /= 4.0 * fineStep;
+            float off = 0.0;
+            for (int c = 0; c < 4; c++) off = max(off, abs(four[c] - own - dot(sharp, corner(c)) * h));
+            gradient = mix(broad, sharp, smoothstep(0.1, 0.3, off / (h * max(length(sharp), 1e-6))));
+            told = true;
+          }
+          if (!told) { at = point + corner(k < 4 ? k : k - 4) * (k < 4 ? h : fineStep); continue; }
+#ifdef LIT
+          gradient = mix(gradient, lit, took);
+#endif
+        }
+#ifdef SETUP_PASS
+        // (Where the field has no slope, as at the bottom of a slit, the ray
+        // starts toward the eye: a NaN would stay in the average.)
+        normal = dot(gradient, gradient) > 1e-30 ? normalize(gradient) : normalize(cameraPosition - spot);
+        if (carried.g > 0.0) break;
+        point = spot - normal * own; reach = aoRadius / ${TRACED_REACH.toFixed(1)};
+#else
+        if (pickPass > 0.5 || !(aoStrength > 0.0 && analysis == 0)) break;
+        normal = normalize(gradient);
+#endif
+        task = SHADE; k = 0; at = point + normal * reach; continue;
+      }
+      // SHADE: the farthest height first, which may tell that all is open.
+#ifdef FLOWS
+      float height = swept ? here.x / squeezed(here.y) : here.x;
+#else
+      float height = here.x;
+#endif
+      if (k == 0) { far = height; if (far >= reach * (0.8 * max(lipschitz, 1.0) + 0.2)) break; }
+      else { closed += weight * clamp(1.0 - height / (reach * float(k) * 0.2), 0.0, 1.0); total += weight; weight *= 0.7; }
+      if (++k < 5) { at = point + normal * (reach * float(k) * 0.2); continue; }
+      closed += weight * clamp(1.0 - far / (reach * float(k) * 0.2), 0.0, 1.0); total += weight;
+      occluded = closed / total;
+      break;
+    }
+    if (gone) discard;
+#ifdef SETUP_PASS
+    gl_FragColor = vec4(octahedral(normal), max(2.0 * footprint - own, footprint), occluded);
+#endif
+#else
     // A ray that passes within a pixel of the surface still covers part of
     // it: the nearest pass, in pixels, sets the coverage (alpha to coverage),
     // so the outline is antialiased like a mesh's.
@@ -2470,82 +2808,9 @@ ${run}
     // taken from it, longer far from the surface (below); shown: how near, in
     // pixels, the edge's antialiasing and the outline can show.
     float nearest = 1e9, nearestT = t, previous = 1e9, stepped = 0.0, plain = 0.0, shown = max(1.5, 0.5 + outline) + 1.0;
-#ifdef FLOWS
-    float passing = 1e9;
-    bool before = false;
-    // (Looking along a long pull a ray crosses many pixels of squeezed space, half a pixel at a time.)
-    for (int iteration = 0; iteration < 512; iteration++) {
-#else
     for (int iteration = 0; iteration < 192; iteration++) {
-#endif
       value = field(origin + direction * t);
-      float footprint = pixel * (isOrthographic ? 1.0 : max(t, 1e-3));
-      // A step longer than the last sample's distance stands only where this
-      // sample's sphere and the last's (their distances' reach) overlap, and
-      // the ray between them keeps farther from the surface than the edge and
-      // outline show: nothing lies between them, and the nearest pass there
-      // is of no account. Otherwise the plain step from the last sample.
-      if (stepped > plain) {
-        float r = value.x / lipschitz, last = previous / lipschitz;
-        float y = (r * r - last * last + stepped * stepped) / (2.0 * stepped);
-        float clearance = y > 0.0 && y < stepped ? sqrt(max(r * r - y * y, 0.0)) : r;
-        if (r + last < stepped || min(r, clearance) < shown * footprint) { t += plain - stepped; stepped = plain; continue; }
-      }
-#ifdef FLOWS
-      // Where a Field that flows has swept, distances are told too short, by as much as space is squeezed there: a ray
-      // has arrived when the distance as it was says so, and goes on by half a pixel at least until then.
-      bool swept;
-      float room = warpRoom(origin + direction * t, swept), apart = swept ? value.x / squeezed(value.y) : value.x;
-      if (apart < 0.5 * footprint) { hit = true; break; }
-#else
-      if (value.x < 0.5 * footprint) { hit = true; break; }
-#endif
-      // The nearest pass between this sample and the last, from their two
-      // distances (as soft shadows estimate it, for steps of any length):
-      // the surface lies outside both spheres, so it comes no nearer than
-      // where they meet. Steadier than the samples alone, so the outline
-      // and the antialiased edge are even.
-      float y = stepped > 0.0 ? clamp((value.x * value.x - previous * previous + stepped * stepped) / (2.0 * stepped), 0.0, min(stepped, value.x)) : 0.0;
-      float closest = sqrt(max(value.x * value.x - y * y, 0.0));
-#ifdef FLOWS
-      if (closest / footprint < nearest) nearest = closest / footprint;
-      // (Where the ray passes nearest is told by the distances as they were, and not from two that were scaled unlike.)
-      if (swept || before) { closest = apart; y = 0.0; }
-      before = swept;
-      if (closest / footprint < passing) { passing = closest / footprint; nearestT = max(t - y, 0.0); }
-#else
-      if (closest / footprint < nearest) { nearest = closest / footprint; nearestT = max(t - y, 0.0); }
-#endif
-      // Over-relaxed (Keinert et al. 2014, "Enhanced Sphere Tracing"), by how
-      // fast the field fell over the last step: approaching a surface slowly
-      // (slope near 0), the next sample's sphere still meets this one's from
-      // nearly twice as far; head on (1), from no farther. Nine tenths of that,
-      // only more than eight pixels from the surface, and landing no nearer
-      // than that as the field falls now: there, plain steps find the hit and
-      // the nearest pass as ever.
-      float slope = stepped > 0.0 ? clamp((previous - value.x) / (lipschitz * stepped), 0.0, 1.0) : 1.0;
-      previous = value.x;
-      plain = value.x / lipschitz;
-      float longer = plain * (1.0 + 0.9 * (1.0 - slope) / (1.0 + slope));
-      if (slope > 0.0) longer = min(longer, (plain - 8.0 * footprint) / slope);
-      stepped = value.x > 8.0 * footprint ? max(plain, longer) : plain;
-#ifdef WARPED
-#ifdef FLOWS
-      if (swept) { plain = max(plain, 0.5 * footprint); stepped = max(stepped, plain); }
-      plain = min(plain, room); stepped = min(stepped, room);
-#else
-      plain = min(plain, stepCap); stepped = min(stepped, stepCap);
-#endif
-#endif
-      t += stepped;
-      // Past the exit, a plain step left nothing behind it; a longer one has
-      // not stood yet (its next sample tells): the plain step is taken instead.
-      if (t > exit) {
-        if (stepped <= plain) break;
-        t += plain - stepped; stepped = plain;
-        if (t > exit) break;
-      }
-    }
+${marchSample('{ hit = true; break; }', 'continue;', 'break;')}    }
     // A hit is within half a pixel of the surface; for the occlusion's depth,
     // two more steps take it far closer, so neighbouring pixels' depths are
     // as smooth as the surface (the occlusion reads small steps in them as
@@ -2559,30 +2824,6 @@ ${run}
       // Neither an antialiased edge nor an outline (nor a depth or a pick, which only a hit has).
       if (nearest >= max(1.5, 0.5 + outline) || depthPass > 0.5 || pickPass > 0.5) discard;
       t = nearestT; value = field(origin + direction * t);
-#ifdef FLOWS
-      // Where a Field that flows has swept, distances are told too short, by as much as space is squeezed there, and the
-      // outline and the edge would swell: how near the ray passes is judged by the field and its slope at the pass.
-      bool swept;
-      warpRoom(origin + direction * t, swept);
-      if (!swept) { nearest = passing; coverage = clamp(1.5 - nearest, 0.0, 1.0); }
-      else {
-        // By the distance as it was before it was told short; and as that can grow a hundredfold in a pixel or two, not
-        // by its slope alone: that says which way the surface lies, and a look as far that way as the outline is wide,
-        // whether it is there.
-        float footprint = pixel * (isOrthographic ? 1.0 : max(t, 1e-3)), apart = value.x / squeezed(value.y), wide = max(1.5, 0.5 + outline);
-        float found = 1e9;
-        vec3 slope = vec3(0.0);
-        for (int k = 0; k < 5; k++) {
-          vec3 e = k == 0 ? vec3(1.0, -1.0, -1.0) : k == 1 ? vec3(-1.0, -1.0, 1.0) : k == 2 ? vec3(-1.0, 1.0, -1.0) : k == 3 ? vec3(1.0) : -wide * slope / max(length(slope), 1e-12);
-          vec2 there = field(origin + direction * t + e * footprint);
-          there.x /= squeezed(there.y);
-          if (k < 4) slope += e * there.x;
-          else if (there.x <= 0.0 && apart > 0.0) found = wide * apart / (apart - there.x);
-        }
-        nearest = max(nearest, found);
-        coverage = clamp(1.5 - nearest, 0.0, 1.0);
-      }
-#endif
       float selected = extras[int(value.y + 0.5)].w;
       if (selected > 0.5 && nearest < 0.5 + outline) {
         ring = selected > 1.5 ? outlineActive : outlineSelected;
@@ -2592,6 +2833,8 @@ ${run}
     }
     if (coverage <= 0.0) discard;
     vec3 point = origin + direction * t;
+#endif
+#ifndef SETUP_PASS
     vec4 view = viewMatrix * vec4(point, 1.0);
     // For the occlusion, the surface's view depth where a ray meets it, as a
     // mesh's covers the pixels whose centres it covers (occlusion-pass.ts):
@@ -2604,56 +2847,51 @@ ${run}
       gl_FragDepth = 0.5 * clip.z / clip.w + 0.5;
       return;
     }
+#ifndef ONE_READING
     float fineStep = max(0.5 * pixel * (isOrthographic ? 1.0 : t), 1e-5), h = max(fineStep, normalStep);${smooth ? `
     // (Asked for once, for the picture and for a render's normals: with a copy in each branch, and in the second one
     // more of the field, the shader took an eighth longer to compile.)
     vec2 there = value;
     if (pickPass > 0.5) there = field(point);
     vec3 gradient = shadedGradient(point, fineStep, h, there);` : ''}
+#endif
     if (pickPass > 0.5) {
       if (!hit) discard;
       // (3: the normal, and how far the ray runs inside the solid before it
       // leaves it, marched by the field's distances inside, a render pass's
       // thickness: render-mode.ts.)
+#ifndef ONE_READING
       float thickness = 1.0;
 #ifdef DATA_PASS
       if (pickPass > 2.5) {
         float footprint = pixel * (isOrthographic ? 1.0 : max(t, 1e-3)), s = t + footprint;
-#ifdef FLOWS
-        for (int i = 0; i < 512; i++) {
-          bool swept;
-          float room = warpRoom(origin + direction * s, swept);
-          vec2 here = field(origin + direction * s);
-          float inside = -here.x;
-          // (Where a Field that flows has swept, depths are told too short: out only where the form says so.)
-          if (swept ? inside <= 0.0 : inside < 0.25 * footprint) break;
-          if (s > exit) break;
-#else
         for (int i = 0; i < 128; i++) {
           float inside = -field(origin + direction * s).x;
           if (inside < 0.25 * footprint || s > exit) break;
-#endif
-          float advance = max(inside / lipschitz, 0.5 * footprint);
-#ifdef WARPED
-#ifdef FLOWS
-          advance = min(advance, room);
-#else
-          advance = min(advance, stepCap);
-#endif
-#endif
-          s += advance;
+          s += max(inside / lipschitz, 0.5 * footprint);
         }
         thickness = min(s, exit) - t;
       }
 #endif
+#else
+      gl_FragColor = pickPass < 1.5 ? vec4(point, 1.0 + value.y + 32.0 * pickIndex) : vec4(normalize(gradient), thickness);
+#endif
+#ifndef ONE_READING
       gl_FragColor = pickPass < 1.5 ? vec4(point, 1.0 + value.y + 32.0 * pickIndex) : vec4(normalize(${smooth ? 'gradient' : 'surfaceGradient(point, fineStep, h, value.x)'}), thickness);
+#endif
       vec4 clip = projectionMatrix * view;
       gl_FragDepth = 0.5 * clip.z / clip.w + 0.5;
       return;
     }
-${smooth ? '' : `    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);
+${smooth ? '' : `#ifndef ONE_READING
+    vec3 gradient = surfaceGradient(point, fineStep, h, value.x);
+#endif
 `}    vec3 shaded = shade(point, gradient, value.y);
+#ifdef ONE_READING
+    if (aoStrength > 0.0 && analysis == 0) shaded *= mix(1.0, pow(1.0 - occluded, aoPower), aoStrength);
+#else
     if (aoStrength > 0.0 && analysis == 0) shaded *= mix(1.0, pow(1.0 - occlusionAt(point, normalize(gradient), aoRadius), aoPower), aoStrength);
+#endif
     gl_FragColor = ring.a > 0.0 ? vec4(ring.rgb, coverage) : vec4(shaded, coverage);
     #include <tonemapping_fragment>
     // Analysis colours by the exact normal instead, as surface-analysis.ts
@@ -2701,12 +2939,35 @@ ${smooth ? '' : `    vec3 gradient = surfaceGradient(point, fineStep, h, value.x
     vec4 clip = projectionMatrix * view;
     gl_FragDepth = 0.5 * clip.z / clip.w + 0.5;
 #endif
+#endif
+#endif
   }
+  // All of it inside a condition that always holds. Mesa's OpenGL driver for Radeon cards looks for a loop that each pixel
+  // leaves by itself, as these march, but not inside conditions. Where it finds one it runs the program on 32 pixels at a time
+  // and not on 64, and these then took a third longer (measured on 31 December). (Nor does the condition ask a uniform: that
+  // driver bakes such values into its programs, another one for each.)
+  void main() { if (vWorld.x < 1e30) picture(); }
 `;
 
 /** The preview's drawable objects, one per group, kept for reuse. With a
  * renderer that can solve warps (sdf-warp.ts), bent shapes are drawn too. */
-export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGLRenderer, options: { compiled?: boolean | (() => boolean); onCompiled?: () => void } = {}) {
+export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGLRenderer, options: {
+  /** Whether groups may be drawn by programs of their own (Settings → Troubleshooting). */
+  compiled?: boolean | (() => boolean);
+  /** Asks for a frame: a program that this one lacked is built. */
+  onCompiled?: () => void;
+  /** Whether programs are built between frames, or each in the frame that first draws with it: not told, that goes by whether the browser has a graphics card to draw with. */
+  between?: boolean;
+  /** Whether nothing on the page is moving: a program that can wait is built then (program-queue.ts). */
+  quiet?: () => boolean;
+  /** Whether a hand or a tool holds the page: it is drawn again once they let go. */
+  held?: () => boolean;
+  /** Whether a bend is on its way (a soft pull would leave a Field): the programs for bent groups are then built ahead. */
+  bends?: () => boolean;
+  /** The page's timer, and its clock; stand-ins in tests. `later` hands back what calls it off. */
+  later?: (run: () => void, ms: number) => () => void; now?: () => number;
+} = {}) {
+  const later = options.later ?? ((run: () => void, ms: number) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); });
   const box = new THREE.BoxGeometry(1, 1, 1);
   const warpPass = renderer && warpsSupported(renderer) ? createWarpPass(renderer) : null;
   const pool: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>[] = [];
@@ -2725,238 +2986,349 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   // PICK_ROW, so its later shapes are not read as the next group's.
   const PICK_ROW = 32;
   let shownShapes: THREE.Mesh[][] = [], shownRows: number[] = [];
-  // A drawn box's material for unbent groups, or for bent ones (the WARPED
-  // variant, sdf-warp.ts). A box keeps both once made, so each keeps its
-  // compiled program: three.js frees a program no material holds, and a
-  // scene going from bent to unbent and back would compile it again.
-  // (And one for each set of slots read with Crisp edges, shaded smooth or widened outside that it has drawn, under a name of its own: crispSlots, smoothSlots, widenedSlots.)
-  const variants = new WeakMap<THREE.Mesh, { plain: THREE.ShaderMaterial; warped?: THREE.ShaderMaterial; large?: THREE.ShaderMaterial; largeWarped?: THREE.ShaderMaterial } & Record<string, THREE.ShaderMaterial | undefined>>();
-  // `run`: a group's own program (specializedProgram) in place of the interpreter.
-  // `crisp`: the texture slots it reads with Crisp edges; `smooth`: those shaded smooth; `wide`: those widened outside
-  // (all kept in its userData, for its passes' shaders).
-  // `apart`: for a group that holds a Slice's pieces, whose interpreter is INTERPRETER_APART (kept in its userData too).
-  // `flows`: a bent group's with a Field that flows in it (field.ts fieldSteps), whose lines (FLOWS) every other bent
-  // group's program is spared: it is as long as software WebGL can take already. `many`: with room for more than three (MANY).
-  function material(warped = false, run?: string, large = false, crisp = 0, smooth = 0, wide = 0, apart = false, flows = false, many = false) {
+  // What a group is drawn with. A program of its own (specializedProgram),
+  // which holds that group's shapes and steps and nothing else, is several
+  // times faster than the general program, which can draw any group; but a
+  // graphics driver takes a tenth of a second or more to build one, and
+  // everything on the screen waits behind it. So the general program draws
+  // whatever is new or changed, at once, and a group's own takes over as soon
+  // as it has been built, between frames, while nothing moves
+  // (program-queue.ts). Adding a shape, or changing how one combines, changes
+  // a group's own program; a drag only changes its uniforms.
+  //
+  // One general program draws every unbent group, another every bent one, and
+  // each has a larger one for a group of many shapes: once a session has built
+  // them, nothing that is added, joined or bent waits for a program again.
+  //
+  // Each picture has a program that draws it alone (Picture): every place the
+  // field is read is the whole form, inlined, and a program that held every
+  // picture was built as many times over as there are pictures.
+  /** Which general program draws a group, and which lines its own holds: bent, by a Field that flows
+   * (field.ts fieldSteps, FLOWS), by more than three deformers (MANY); and of more shapes than the usual programs hold. */
+  type Kind = { warped: boolean; large: boolean; flows: boolean; many: boolean };
+  /** What a program draws, by the shader's define of that name: the group's colour (none), its other pictures, and the
+   * colour with Matrix's look along a pull or a soft selection's gradient in it. */
+  type Pass = 'DEPTH_PASS' | 'SETUP_PASS' | 'TRACE_PASS' | 'SHADOW_PASS' | 'PICK_PASS' | 'DATA_PASS';
+  type Picture = 'COLOUR' | Pass | 'MATRIX_HELD' | 'SOFT_TINT';
+  type Uniforms = Record<string, THREE.IUniform>;
+  /** A general program, or a group's own (`source`: its steps, and the texture slots read with Crisp edges, shaded
+   * smooth or widened outside: crispSlots, smoothSlots, widenedSlots): a material a picture, made when first asked for,
+   * all on the same uniforms, a box's. Two of one name are the same programs: three.js shares what is the same text. */
+  type Programs = { name: string; kind: Kind; source: { code: string; crisp: number; smooth: number; wide: number } | null; uniforms: Uniforms; materials: Map<Picture, THREE.ShaderMaterial> };
+  /** Where a program draws: three.js makes the one for the screen another than the one for a render target. */
+  type Place = 'target' | 'screen';
+  // (Bent groups are all of one kind to the general program: with the lines for a Field that flows and, where the card
+  // has the room, for many. The first pull, the first Field and the first Lattice then find the same one built.)
+  const roomy = (renderer?.capabilities?.maxFragmentUniforms ?? 0) >= ROOMY_UNIFORMS;
+  const generalKind = (warped: boolean, large: boolean): Kind => ({ warped, large, flows: warped, many: warped && roomy });
+  let generalText: string | null = null;
+  function materialFor(programs: Programs, picture: Picture = 'COLOUR'): THREE.ShaderMaterial {
+    const kept = programs.materials.get(picture);
+    if (kept) return kept;
+    const { kind, source } = programs;
+    const made = new THREE.ShaderMaterial({
+      vertexShader, fragmentShader: source ? fragmentShader(source.code, source.crisp, source.smooth, source.wide) : generalText ??= fragmentShader(null), side: THREE.BackSide,
+      defines: { [SDF_DISPLAY_SHADER]: '', ...(kind.warped ? { WARPED: '' } : {}), ...(kind.flows ? { FLOWS: '' } : {}), ...(kind.many ? { MANY: '' } : {}), ...(source ? { ESPER_SDF_COMPILED: '' } : {}),
+        ...(kind.large ? { [LARGE]: '' } : {}), ...(picture === 'COLOUR' ? {} : { [picture]: '' }) },
+    });
+    made.uniforms = programs.uniforms;
+    // (Another picture's alpha is no coverage: what they write are numbers, one sample a pixel. A shadow's values are
+    // discs of light's, and each disc's darkest of the groups' is kept (MIN); of the occlusion's rays, the nearest hit.
+    // Set here, not at the draw: the program built ahead is then the one drawn, for three.js keys a program by whether
+    // its material is opaque.)
+    made.alphaToCoverage = picture === 'COLOUR' || picture === 'MATRIX_HELD' || picture === 'SOFT_TINT';
+    if (picture === 'SHADOW_PASS' || picture === 'TRACE_PASS') {
+      made.blending = THREE.CustomBlending; made.blendEquation = THREE.MinEquation;
+      made.blendSrc = THREE.OneFactor; made.blendDst = THREE.OneFactor;
+    }
+    programs.materials.set(picture, made);
+    whose.set(made, { programs, picture });
+    return made;
+  }
+  const whose = new WeakMap<THREE.Material, { programs: Programs; picture: Picture }>();
+  function makeUniforms(large: boolean): Uniforms {
     const shapes = large ? PREVIEW_SHAPES_MORE : PREVIEW_SHAPES, steps = large ? PREVIEW_STEPS_MORE : PREVIEW_STEPS, culls = large ? PREVIEW_CULLS_MORE : PREVIEW_CULLS;
-    return new THREE.ShaderMaterial({
-      ...(crisp || smooth || wide || apart ? { userData: { ...(crisp ? { crisp } : {}), ...(smooth ? { smooth } : {}), ...(wide ? { wide } : {}), ...(apart ? { apart } : {}) } } : {}),
-      vertexShader, fragmentShader: fragmentShader(run ?? (apart ? INTERPRETER_APART : INTERPRETER), crisp, smooth, wide), side: THREE.BackSide, alphaToCoverage: true,
-      defines: { [SDF_DISPLAY_SHADER]: '', ...(warped ? { WARPED: '' } : {}), ...(flows ? { FLOWS: '' } : {}), ...(many ? { MANY: '' } : {}), ...(run ? { ESPER_SDF_COMPILED: '' } : {}), ...(large ? { [LARGE]: '' } : {}) },
-      uniforms: {
-        // Arrays as the shader takes them, filled in place each frame: three.js
-        // uploads typed arrays as they are (arrays of vectors it flattens anew).
-        head: { value: new Float32Array(shapes * 4) }, inverseRows: { value: new Float32Array(shapes * 12) },
-        sizes: { value: new Float32Array(shapes * 4) }, radii: { value: new Float32Array(shapes * 4) }, extras: { value: new Float32Array(shapes * 4) },
-        program: { value: new Float32Array(steps * 4) }, steps: { value: 0 },
-        boxMin: { value: new THREE.Vector3() }, boxMax: { value: new THREE.Vector3() },
-        cullLow: { value: new Float32Array(culls * 4) }, cullHigh: { value: new Float32Array(culls * 4) }, cullCount: { value: 0 },
-        lipschitz: { value: 1 }, pixel: { value: 1e-3 }, normalStep: { value: 0 }, depthPass: { value: 0 },
-        aoStrength: { value: 0 }, aoRadius: { value: 12.5 }, aoPower: { value: 2.2 },
-        occlusionPass: { value: 0 }, aoDepth: { value: null }, aoDepthSize: { value: new THREE.Vector2(1, 1) }, aoBufferSize: { value: new THREE.Vector2(1, 1) },
-        aoUnproject: { value: new THREE.Vector4() }, aoPerspective: { value: 1 }, aoHistory: { value: null }, aoFrame: { value: 0 }, aoShare: { value: 1 },
-        cameraWorld: { value: new THREE.Matrix4() }, shadowLights: { value: shadowLights }, shadowShares: { value: null },
-        pickPass: { value: 0 }, pickIndex: { value: 0 },
-        matcap0: { value: null }, matcap1: { value: null }, matcap2: { value: null }, matcap3: { value: null },
-        colors: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()] },
-        outline: { value: 1.5 }, outlineSelected: { value: new THREE.Vector4(0.871, 0.188, 0.048, 0.8) }, outlineActive: { value: new THREE.Vector4(1, 0.62, 0.18, 0.95) },
-        contour: { value: null },
-        analysis: { value: 0 }, pull: { value: new THREE.Vector3(0, 0, 1) }, threshold: { value: 0 },
-        softA: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softB: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softLook: { value: new THREE.Vector4() }, softOwn: { value: new Float32Array(shapes) },
-        matrixGrid: { value: null }, matrixFrame: { value: new THREE.Vector4(0, 0, 0, 1) }, matrixSize: { value: new THREE.Vector4() },
-        matrixPulls: { value: Array.from({ length: 9 }, () => new THREE.Vector4()) }, matrixPulls0: { value: Array.from({ length: 9 }, () => new THREE.Vector4()) }, matrixTurn: { value: new THREE.Vector2(0, 0) }, matrixSolo: { value: -1 }, matrixRay: { value: new THREE.Vector2(1, 0) }, matrixShade: { value: new THREE.Vector3(matrixLook.shade, 1, matrixLook.thermal ? 1 : 0) }, matrixLive: { value: Array.from({ length: MATRIX_LIVE_POINTS }, () => new THREE.Vector4()) }, matrixLiveCount: { value: 0 }, matrixLivePiece: { value: -1 },
-        ...Object.fromEntries(Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => [
-          [`volumeNear${slot}`, { value: null }], [`volumeFar${slot}`, { value: null }],
-          [`volumeNearFrame${slot}`, { value: new THREE.Vector4(0, 0, 0, 1) }], [`volumeNearCounts${slot}`, { value: new THREE.Vector4(1, 1, 1, 0) }],
-          [`volumeFarFrame${slot}`, { value: new THREE.Vector4(0, 0, 0, 1) }], [`volumeFarCounts${slot}`, { value: new THREE.Vector4(1, 1, 1, 0) }],
-          [`volumeRange${slot}`, { value: new THREE.Vector4(1, 0, 1, 0) }]]).flat()),
-        ...deformerUniformValues(many), warp0: { value: null }, warp1: { value: null },
-        warpMin: { value: Array.from({ length: PREVIEW_WARPS }, () => new THREE.Vector3()) },
-        warpMax: { value: Array.from({ length: PREVIEW_WARPS }, () => new THREE.Vector3(1, 1, 1)) },
-        mirrorCount: { value: 0 }, mirrorInverses: { value: [new THREE.Matrix4(), new THREE.Matrix4()] }, mirrorFrames: { value: [new THREE.Matrix4(), new THREE.Matrix4()] },
-        warpCount: { value: 0 }, warpWhole: { value: 0 }, stepCap: { value: 1e9 }, warpTolerance: { value: 0 }, warpMargin: { value: 0 },
-        zones: { value: [ANALYSIS_COLORS.positive, ANALYSIS_COLORS.negative, ANALYSIS_COLORS.near, ANALYSIS_COLORS.neutral, ANALYSIS_COLORS.severe]
-          .map(color => new THREE.Color(color)) },
-      },
+    return {
+      // Arrays as the shader takes them, filled in place each frame: three.js
+      // uploads typed arrays as they are (arrays of vectors it flattens anew).
+      head: { value: new Float32Array(shapes * 4) }, inverseRows: { value: new Float32Array(shapes * 12) },
+      sizes: { value: new Float32Array(shapes * 4) }, radii: { value: new Float32Array(shapes * 4) }, extras: { value: new Float32Array(shapes * 4) },
+      program: { value: new Float32Array(steps * 4) }, steps: { value: 0 },
+      boxMin: { value: new THREE.Vector3() }, boxMax: { value: new THREE.Vector3() },
+      cullLow: { value: new Float32Array(culls * 4) }, cullHigh: { value: new Float32Array(culls * 4) }, cullCount: { value: 0 },
+      lipschitz: { value: 1 }, pixel: { value: 1e-3 }, normalStep: { value: 0 },
+      aoStrength: { value: 0 }, aoRadius: { value: 12.5 }, aoPower: { value: 2.2 },
+      aoDepth: { value: null }, aoDepthSize: { value: new THREE.Vector2(1, 1) }, aoBufferSize: { value: new THREE.Vector2(1, 1) },
+      aoUnproject: { value: new THREE.Vector4() }, aoPerspective: { value: 1 }, aoHistory: { value: null }, aoFrame: { value: 0 }, aoShare: { value: 1 },
+      cameraWorld: { value: new THREE.Matrix4() }, shadowLights: { value: shadowLights }, shadowShares: { value: null },
+      pickPass: { value: 0 }, pickIndex: { value: 0 },
+      matcap0: { value: null }, matcap1: { value: null }, matcap2: { value: null }, matcap3: { value: null },
+      colors: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()] },
+      outline: { value: 1.5 }, outlineSelected: { value: new THREE.Vector4(0.871, 0.188, 0.048, 0.8) }, outlineActive: { value: new THREE.Vector4(1, 0.62, 0.18, 0.95) },
+      contour: { value: null },
+      analysis: { value: 0 }, pull: { value: new THREE.Vector3(0, 0, 1) }, threshold: { value: 0 },
+      softA: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softB: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softLook: { value: new THREE.Vector4() }, softOwn: { value: new Float32Array(shapes) },
+      matrixGrid: { value: null }, matrixFrame: { value: new THREE.Vector4(0, 0, 0, 1) }, matrixSize: { value: new THREE.Vector4() },
+      matrixPulls: { value: Array.from({ length: 9 }, () => new THREE.Vector4()) }, matrixPulls0: { value: Array.from({ length: 9 }, () => new THREE.Vector4()) }, matrixTurn: { value: new THREE.Vector2(0, 0) }, matrixSolo: { value: -1 }, matrixRay: { value: new THREE.Vector2(1, 0) }, matrixShade: { value: new THREE.Vector3(matrixLook.shade, 1, matrixLook.thermal ? 1 : 0) }, matrixLive: { value: Array.from({ length: MATRIX_LIVE_POINTS }, () => new THREE.Vector4()) }, matrixLiveCount: { value: 0 }, matrixLivePiece: { value: -1 },
+      ...Object.fromEntries(Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => [
+        [`volumeNear${slot}`, { value: null }], [`volumeFar${slot}`, { value: null }],
+        [`volumeNearFrame${slot}`, { value: new THREE.Vector4(0, 0, 0, 1) }], [`volumeNearCounts${slot}`, { value: new THREE.Vector4(1, 1, 1, 0) }],
+        [`volumeFarFrame${slot}`, { value: new THREE.Vector4(0, 0, 0, 1) }], [`volumeFarCounts${slot}`, { value: new THREE.Vector4(1, 1, 1, 0) }],
+        [`volumeRange${slot}`, { value: new THREE.Vector4(1, 0, 1, 0) }]]).flat()),
+      ...deformerUniformValues(roomy), warp0: { value: null }, warp1: { value: null },
+      warpMin: { value: Array.from({ length: PREVIEW_WARPS }, () => new THREE.Vector3()) },
+      warpMax: { value: Array.from({ length: PREVIEW_WARPS }, () => new THREE.Vector3(1, 1, 1)) },
+      mirrorCount: { value: 0 }, mirrorInverses: { value: [new THREE.Matrix4(), new THREE.Matrix4()] }, mirrorFrames: { value: [new THREE.Matrix4(), new THREE.Matrix4()] },
+      warpCount: { value: 0 }, warpWhole: { value: 0 }, stepCap: { value: 1e9 }, warpTolerance: { value: 0 }, warpMargin: { value: 0 },
+      zones: { value: [ANALYSIS_COLORS.positive, ANALYSIS_COLORS.negative, ANALYSIS_COLORS.near, ANALYSIS_COLORS.neutral, ANALYSIS_COLORS.severe]
+        .map(color => new THREE.Color(color)) },
+    };
+  }
+  /** What a box draws with: its uniforms, one set for the usual programs and one for the larger (every program of the box
+   * reads the same), the general programs on them, its group's latest few of its own (so that going back is instant),
+   * and what draws it now: its own only once built (`own`). */
+  type Drawn = { uniforms: (Uniforms | undefined)[]; general: Map<string, Programs>; own: Map<string, Programs>; now: { general: Programs; own: Programs | null } };
+  const boxes = new WeakMap<THREE.Mesh, Drawn>();
+  const KEPT_PROGRAMS = 4;
+  // (The general programs as they are built ahead: on uniforms no box reads, and held on to, so that they are never let go of.)
+  const keeper = { uniforms: [] as (Uniforms | undefined)[], general: new Map<string, Programs>() };
+  function generalPrograms(of: Pick<Drawn, 'uniforms' | 'general'>, warped: boolean, large: boolean): Programs {
+    const name = `general ${large ? 'large ' : ''}${warped ? 'bent' : 'plain'}`;
+    let programs = of.general.get(name);
+    if (!programs) of.general.set(name, programs = { name, kind: generalKind(warped, large), source: null, uniforms: of.uniforms[Number(large)] ??= makeUniforms(large), materials: new Map() });
+    return programs;
+  }
+  // Whether programs can be built apart from drawing with them. (Not by a stand-in renderer: there each is built where it is
+  // first drawn, and no group has its own.)
+  const builds = typeof renderer?.compile === 'function';
+  // And whether that is done between frames. Not where the browser draws without a graphics card, on the processor: there a
+  // general program takes ten times as long over a frame as an unbent form's own (1.9 s against 0.2), more than its own
+  // takes to be built, and the browser lets seventeen such frames pile up under a hand that holds the form. So there each
+  // is built in the frame that first draws with it (`drawable`), and a group has its own from its first.
+  const between = builds && (options.between ?? !drawsInSoftware(renderer!.getContext()));
+  const owns = () => builds && options.compiled !== false && (typeof options.compiled === 'function' ? options.compiled() : true);
+  /** A group's own programs; none where they are not allowed, or did not link. */
+  function ownPrograms(drawn: Drawn, group: PreviewGroup, warped: boolean): Programs | null {
+    if (!owns()) return null;
+    const kind: Kind = { warped, large: group.large, flows: warped && !!group.deformers?.flows, many: warped && !!group.deformers?.many };
+    const name = `own ${kind.large ? 'large ' : ''}${kind.many ? 'much ' : ''}${kind.flows ? 'flowing' : warped ? 'bent' : 'plain'} ${programKey(group)}`;
+    if (failed.has(`${name} COLOUR`)) return null;
+    let own = drawn.own.get(name);
+    if (own) drawn.own.delete(name);
+    else {
+      // (Under a bend a grid's smooth light stands aside: volume-shading.ts.)
+      own = { name, kind, source: { code: specializedProgram(group).code, crisp: crispSlots(group.volumes), smooth: warped ? 0 : smoothSlots(group), wide: widenedSlots(group) },
+        uniforms: drawn.uniforms[Number(group.large)]!, materials: new Map() };
+      for (const [old, entry] of drawn.own) {
+        if (drawn.own.size < KEPT_PROGRAMS) break;
+        letGo(entry); drawn.own.delete(old);
+      }
+    }
+    drawn.own.set(name, own);
+    return own;
+  }
+  function letGo(programs: Programs) {
+    queue?.forget(job => job.of === programs);
+    for (const material of programs.materials.values()) material.dispose();
+    programs.materials.clear();
+    // (three.js has let go of those that no other material holds. What is kept of them here holds on to their whole text.)
+    const living = renderer?.info?.programs;
+    if (living) for (const [name, program] of built) if (!living.includes(program as never)) built.delete(name);
+  }
+
+  // The turns that programs are built in: the general programs' pictures that a frame goes without meanwhile (its traced
+  // occlusion, its cast shadows: ready); what the next press or turn of the view reads (a pick; the general colour in a
+  // moving view's target); a group's own colour; its other pictures; a variant of its colour; what is not needed yet but
+  // may be at any moment (ahead); and last a colour's copy for where frames do not go now, so that Matrix finds one for
+  // the screen.
+  const LACKED = 0, NEXT = 1, COLOUR = 2, PICTURE = 3, VARIANT = 4, AHEAD = 5, ELSEWHERE = 6;
+  // (What a frame goes without, or shows otherwise, until its program is built: it is then drawn again.)
+  const redraws = (turn: number) => turn === COLOUR || turn === VARIANT || turn === LACKED && without.size > 0;
+  type Job = ProgramJob & { of: Programs | null };
+  const queue = between ? createProgramQueue<Job>({ gl: () => renderer!.getContext() as WebGL2RenderingContext, later, now: options.now ?? (() => performance.now()), quiet: options.quiet ?? (() => true), held: options.held }) : null;
+  const reset = () => queue?.lose();
+  renderer?.domElement?.addEventListener?.('webglcontextlost', reset);
+  type Program = { isReady(): boolean; program: WebGLProgram };
+  // Those that cost a frame nothing more, built ahead or by a frame that drew with them, by what they are and for where;
+  // and those that did not link. (three.js lets a program go once no material holds it.)
+  const built = new Map<string, Program>(), failed = new Set<string>();
+  // Whether frames draw the groups' colour straight to the screen: what the page says of the one it is about to draw
+  // (show), and what the last one did.
+  let toScreen = false;
+  const elsewhere = (): Place => toScreen ? 'target' : 'screen';
+  const placeOf = (picture: Picture): Place => toScreen && (picture === 'COLOUR' || picture === 'MATRIX_HELD' || picture === 'SOFT_TINT') ? 'screen' : 'target';
+  function isBuilt(programs: Programs, picture: Picture, place = placeOf(picture)): boolean {
+    const name = `${programs.name} ${picture} ${place}`, program = built.get(name), living = renderer?.info?.programs;
+    if (!program) return false;
+    if (!living || living.includes(program as never)) return true;
+    built.delete(name);
+    return false;
+  }
+  /** Whether a frame can draw with it now. Where nothing is built between frames, or the picture waits for it (`here`: a
+   * render's), it is built here, if it was not. */
+  function drawable(programs: Programs, picture: Picture, place = placeOf(picture), here = !between): boolean {
+    if (isBuilt(programs, picture, place)) return true;
+    if (!here || !builds || failed.has(`${programs.name} ${picture}`)) return false;
+    const program = handOver(materialFor(programs, picture), place);
+    if (hasLinked(program)) { if (program) built.set(`${programs.name} ${picture} ${place}`, program); return true; }
+    // (The asking can be what finds the card gone, which says nothing of the program.)
+    if (!renderer!.getContext().isContextLost?.()) notToBeHad(programs, picture, logOf(program));
+    return false;
+  }
+  /** A frame has drawn with `material`: its program is built, if it was not. */
+  function drawnWith(renderer: THREE.WebGLRenderer, material: THREE.Material) {
+    const entry = whose.get(material), program = entry && (renderer.properties.get(material) as { currentProgram?: Program }).currentProgram;
+    if (program) built.set(`${entry.programs.name} ${entry.picture} ${renderer.getRenderTarget() ? 'target' : 'screen'}`, program);
+  }
+  // What every box tells as it is drawn. (Drawn with the scene, that is its colour: its other pictures are drawn by
+  // themselves. Made here and not in `show`, where they would hold on to the group they were made for: a deleted
+  // Cage's textures then stayed for the session.)
+  const beforeDrawn: THREE.Object3D['onBeforeRender'] = (renderer, drawn) => { if (drawn === scene) toScreen = renderer.getRenderTarget() === null; };
+  const afterDrawn: THREE.Object3D['onAfterRender'] = (renderer, _scene, _camera, _geometry, material) => drawnWith(renderer, material);
+  // What builds one: a box behind the camera, which covers no pixel, drawn into a small target of each kind that its
+  // picture is drawn into, one a step: some drivers build it again for each. (Never into the canvas itself, which would
+  // then show an empty view.)
+  const compileTarget = builds ? new THREE.WebGLRenderTarget(1, 1) : null, compileCamera = new THREE.PerspectiveCamera();
+  const unseen = new THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>(box); unseen.frustumCulled = false; unseen.position.z = 1e3;
+  const unseenTargets = new Map<Picture | 'screen', THREE.WebGLRenderTarget[]>();
+  function targetsFor(picture: Picture, place: Place): THREE.WebGLRenderTarget[] {
+    const kind = place === 'screen' ? place : picture === 'MATRIX_HELD' || picture === 'SOFT_TINT' ? 'COLOUR' : picture;
+    let targets = unseenTargets.get(kind);
+    if (!targets) unseenTargets.set(kind, targets = kind === 'COLOUR' ? SCENE_SAMPLES.map(sceneTarget) : [kind === 'screen' ? canvasTarget(renderer!) : kind === 'DEPTH_PASS' ? depthTarget()
+      : kind === 'SETUP_PASS' ? occlusionBuffer(1, 1, THREE.RGBAFormat) : kind === 'TRACE_PASS' ? occlusionBuffer(1, 1, THREE.RedFormat) : kind === 'SHADOW_PASS' ? shadowTarget(true) : pickTarget()]);
+    return targets;
+  }
+  function drawUnseen(material: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget) {
+    const previous = renderer!.getRenderTarget(), layer = renderer!.getActiveCubeFace(), autoClear = renderer!.autoClear;
+    unseen.material = material; renderer!.autoClear = false;
+    try { renderer!.setRenderTarget(target); renderer!.render(unseen, compileCamera); }
+    finally { renderer!.setRenderTarget(previous, layer); renderer!.autoClear = autoClear; }
+  }
+  /** Hands `material`'s program to the driver, as it is drawn into a render target or to the screen. */
+  function handOver(material: THREE.ShaderMaterial, place: Place, target = compileTarget): Program | undefined {
+    const previous = renderer!.getRenderTarget(), layer = renderer!.getActiveCubeFace();
+    unseen.material = material;
+    try {
+      renderer!.setRenderTarget(place === 'screen' ? null : target);
+      renderer!.compile(unseen, compileCamera, scene);
+      return (renderer!.properties.get(unseen.material) as { currentProgram?: Program }).currentProgram;
+    } finally { renderer!.setRenderTarget(previous, layer); }
+  }
+  /** (Asking waits until the driver is done with it.) */
+  const hasLinked = (program: Program | undefined) => { const gl = renderer!.getContext(); return !program || !!gl.getProgramParameter(program.program, gl.LINK_STATUS); };
+  const logOf = (program: Program | undefined) => (program && renderer!.getContext().getProgramInfoLog(program.program)) ?? '';
+  /** It did not link here, and is not asked for again. */
+  function notToBeHad(programs: Programs, picture: Picture, log: string) {
+    failed.add(`${programs.name} ${picture}`);
+    didNotLink(programs, picture, log);
+    programs.materials.get(picture)?.dispose(); programs.materials.delete(picture);
+  }
+  /** Asks for a program, in its turn: `material`'s, for `place` (a render target: like `target`), first drawn into each of `draws`. */
+  function ask(job: Pick<Job, 'name' | 'turn' | 'of'>, material: () => THREE.ShaderMaterial, place: Place, target: THREE.WebGLRenderTarget | null, draws: THREE.WebGLRenderTarget[],
+    done: (program: Program | null, log: string, turn: number) => void) {
+    let program: Program | undefined;
+    const asked: Job = { ...job, patience: job.turn === LACKED || job.turn === COLOUR ? PATIENCE_MS : job.turn === PICTURE && !job.of?.kind.warped ? FOLLOWS_MS : Infinity, rest: job.of?.source ? SETTLE_MS : 0,
+      quickens: job.turn === COLOUR,
+      build() { program = handOver(material(), place, target); },
+      finished: () => program?.isReady() !== false,
+      linked: () => hasLinked(program),
+      draws: draws.map(each => () => drawUnseen(material(), each)),
+      done(well) {
+        if (well) { if (program) done(program, '', asked.turn); }
+        else done(null, logOf(program), asked.turn);
+        // (What a frame goes without comes in pieces, a program each: only the last of them shows anything.)
+        let news = redraws(asked.turn);
+        if (well && asked.turn === LACKED) { news = false; for (const what of without) if (!lacking(what).length) { without.delete(what); news = true; } }
+        if (news) options.onCompiled?.();
+      } };
+    queue!.add(asked);
+  }
+  /** Asks for the program of a group's picture; it is built once (one of its name that waits already is that one). */
+  function want(programs: Programs, picture: Picture, turn: number, place = placeOf(picture)) {
+    const name = `${programs.name} ${picture} ${place}`, asked = queue?.find(name);
+    if (!queue || asked && asked.turn <= turn || failed.has(`${programs.name} ${picture}`)) return;
+    ask({ name, turn, of: programs }, () => materialFor(programs, picture), place, compileTarget, targetsFor(picture, place), (program, log, turn) => {
+      if (!program) { notToBeHad(programs, picture, log); return; }
+      built.set(name, program);
+      // (A colour's other pictures follow, those that frames have drawn: at rest none may be drawn again before the next
+      // movement, which would then begin without them.)
+      if (turn === COLOUR) for (const pass of drawnPictures) if (!isBuilt(programs, pass)) want(programs, pass, PICTURE);
     });
   }
-  // Each group's own program (specializedProgram), compiled in the
-  // background: a group is drawn by the interpreter until its program is
-  // compiled and linked for both places it is drawn (render targets, and the
-  // screen), then by its own, several times faster. Adding a shape, or
-  // changing how one combines, changes the program; a drag only changes its
-  // uniforms. A box keeps its latest few, so going back is instant; one that
-  // fails to link is not used (the interpreter draws that group instead).
-  type Compiled = { material: THREE.ShaderMaterial; programs: { isReady(): boolean; program: WebGLProgram }[]; started: number; linked?: boolean;
-    /** Its shadow pass's program (SHADOW_PASS), compiled in the background once shadows are first cast. */
-    shadow?: Compiled; failed?: boolean };
-  const compiled = new WeakMap<THREE.Mesh, Map<string, Compiled>>(), failed = new Set<string>();
-  // A group's own program, by its material (for its passes' programs).
-  const runs = new WeakMap<THREE.ShaderMaterial, Compiled>();
-  const KEPT_PROGRAMS = 4;
-  // Whether groups may draw with their own programs (Settings → Troubleshooting).
-  const compiles = typeof renderer?.compile === 'function' && options.compiled !== false;
-  const allowed = () => typeof options.compiled === 'function' ? options.compiled() : true;
-  const compileTarget = compiles ? new THREE.WebGLRenderTarget(1, 1) : null, compileCamera = new THREE.PerspectiveCamera();
-  // Compiles in progress, looked at between frames (the look does not wait
-  // for them): one that is done asks for a frame, which then draws with it.
-  // One still not done after a minute (a lost context never finishes) is
-  // left to the frames, which look at it whenever they draw its group.
-  const pending = new Set<Compiled>();
-  let polling: ReturnType<typeof setTimeout> | null = null;
-  // (Set by heldMaterial: a frame is wanted for Matrix's variant to be asked for, with nothing else compiling.)
-  let heldNudge = false;
-  function poll() {
-    polling = null;
-    let done = heldNudge;
-    heldNudge = false;
-    for (const run of pending) {
-      if (run.programs.every(program => program.isReady())) { pending.delete(run); done = true; }
-      else if (performance.now() - run.started > 60_000) pending.delete(run);
-    }
-    if (done) options.onCompiled?.();
-    if (pending.size) polling = setTimeout(poll, 30);
+  const said = new Set<string>();
+  function didNotLink(programs: Programs, picture: Picture, log: string) {
+    const kind = [heldKind, programs.kind.warped ? softBentKind : softKind].find(kind => kind.picture === picture);
+    // (Of a variant, said once a session: the next that fails is the last asked for.)
+    if (kind) { kind.failures++; if (!said.has(kind.failed)) { said.add(kind.failed); console.warn(`${kind.failed}\n${log}`); } return; }
+    const what = picture === 'COLOUR' ? '' : ` for ${PICTURE_NAMES[picture as Pass]}`;
+    console.warn(programs.source ? `A group's own program${what} did not link here; the general one draws it.\n${log}` : `The display's general program${what} did not link here.\n${log}`);
   }
-  function compile(run: Compiled, targets: (THREE.WebGLRenderTarget | null)[] = [compileTarget, null]) {
-    pending.add(run);
-    polling ??= setTimeout(poll, 30);
-    const holder = new THREE.Mesh(box, run.material), previous = renderer!.getRenderTarget();
-    try {
-      for (const target of targets) {
-        renderer!.setRenderTarget(target);
-        renderer!.compile(holder, compileCamera, scene);
-        const program = (renderer!.properties.get(run.material) as { currentProgram?: Compiled['programs'][number] }).currentProgram;
-        if (program) run.programs.push(program);
-      }
-    } finally { renderer!.setRenderTarget(previous); }
-  }
-  // (Set by chosenMaterial: the interpreter it has just chosen only stands in for a group's own program on its way.)
-  let standingIn = false;
-  /** The material a box draws its group with: its own program once ready, the interpreter until then.
-   * (Every interpreter of an unbent group holds the rule that lights a Cage's curves smoothly, a Cage in the group or
-   * not: the one that drew the scene before the first Cage lights it so at once, with nothing more to compile, and no
-   * Cage goes back to flat tiles for the moment that its group's next program takes. No other shape's light asks for it.) */
-  function chosenMaterial(mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>, group: PreviewGroup, warped: boolean) {
-    // (Under a bend that light stands aside, a ticked mesh's too: a bent group's shader holds nothing of it. It is the longest there is, and software WebGL can lose the page its graphics context over one grown longer.)
-    const variant = variants.get(mesh)!, large = group.large, crisp = crispSlots(group.volumes), smooth = warped ? 0 : smoothSlots(group), wide = widenedSlots(group), apart = holdsSlicedPieces(group), flows = warped && !!group.deformers?.flows, many = warped && !!group.deformers?.many;
-    const lit = meshesLit(smooth), held = warped ? 0 : lit | cagesLit(lit);
-    const interpreter = () => crisp || lit || wide || apart || flows || many ? variant[`crisp ${crisp}${lit ? ` smooth ${lit}` : ''}${wide ? ` wide ${wide}` : ''}${warped ? ' bent' : ''}${flows ? ' flows' : ''}${many ? ' many' : ''}${large ? ' large' : ''}${apart ? ' apart' : ''}`] ??= material(warped, undefined, large, crisp, held, wide, apart, flows, many)
-      : large ? warped ? variant.largeWarped ??= material(true, undefined, true) : variant.large ??= material(false, undefined, true, 0, held)
-      : warped ? variant.warped ??= material(true) : variant.plain;
-    standingIn = false;
-    if (!renderer || !compiles || !allowed()) return interpreter();
-    const name = `${large ? 'large ' : ''}${warped ? `${many ? 'much ' : ''}${flows ? 'flowing' : 'bent'}` : 'plain'} ${programKey(group)}`;
-    if (failed.has(name)) return interpreter();
-    let kept = compiled.get(mesh);
-    if (!kept) compiled.set(mesh, kept = new Map());
-    let run = kept.get(name);
-    if (run) kept.delete(name);
-    else {
-      run = { material: material(warped, specializedProgram(group).code, large, crisp, smooth, wide, apart, flows, many), programs: [], started: performance.now() };
-      runs.set(run.material, run);
-      compile(run);
-      for (const [old, entry] of kept) {
-        if (kept.size < KEPT_PROGRAMS) break;
-        entry.material.dispose(); pending.delete(entry); if (entry.shadow) pending.delete(entry.shadow); kept.delete(old);
-      }
+  // The pictures besides the colour that frames have drawn: what a group's own program is followed by. (Until a first
+  // frame has drawn any: those of a view with its occlusion and shadows, as a new page has.)
+  const drawnPictures = new Set<Pass>(), USUAL_PICTURES: readonly Pass[] = ['DEPTH_PASS', 'SETUP_PASS', 'TRACE_PASS', 'SHADOW_PASS'];
+  // What a frame can go without, each with the pictures it is made of, and which of them the last one did (ready).
+  const NEEDS = { depth: ['DEPTH_PASS'], occlusion: ['DEPTH_PASS', 'SETUP_PASS', 'TRACE_PASS'], shadow: ['DEPTH_PASS', 'SHADOW_PASS'] } satisfies Record<string, Pass[]>;
+  type Need = keyof typeof NEEDS;
+  const without = new Set<Need>();
+  /** The pictures it is made of that some group shown has no program for yet, neither its own nor a general one. */
+  function lacking(what: Need) {
+    const missing: { own: Programs | null; general: Programs; pass: Pass }[] = [];
+    for (let i = 0; i < shown; i++) {
+      const { own, general } = boxes.get(pool[i])!.now;
+      for (const pass of NEEDS[what]) if (!(own && isBuilt(own, pass)) && !isBuilt(general, pass)) missing.push({ own, general, pass });
     }
-    kept.set(name, run);
-    if (run.linked) return run.material;
-    if (run.programs.length < 2 || !run.programs.every(program => program.isReady())) { standingIn = true; return interpreter(); }
-    // Asked once: a question to the GPU process each frame would cost more than it tells.
-    const gl = renderer.getContext();
-    if (run.programs.every(program => gl.getProgramParameter(program.program, gl.LINK_STATUS))) { run.linked = true; return run.material; }
-    console.warn(`A group's compiled SDF program did not link here; the interpreter draws it.\n${gl.getProgramInfoLog(run.programs[0].program) ?? ''}`);
-    failed.add(name); kept.delete(name); pending.delete(run); run.material.dispose();
-    return interpreter();
+    return missing;
   }
-  // One pass's own program: a material's shader with that pass's code
-  // alone (SHADOW_PASS, cast shadows; DATA_PASS, a render's normal and
-  // thickness), sharing its uniforms. The display's program holds neither,
-  // and stays the size it was: in a bent group's, each place the field is
-  // read is the whole warp, inlined, and a program much larger compiles
-  // past the graphics card's patience (software WebGL lost its context).
-  // (`interpreted`: the interpreter's shader on a group's own program's
-  // uniforms, which each frame fills whole, the interpreter's program too.
-  // Shaders alike share their program, so this compiles once a session. The
-  // rules that light a shape smoothly are left out of an interpreter's
-  // shadow, whichever way it is made: a shadow asks nothing of them, and the
-  // two ways are then one program, a ticked mesh in the scene or not.)
-  const passMaterials = new WeakMap<THREE.ShaderMaterial, Map<string, THREE.ShaderMaterial>>();
-  function passMaterial(base: THREE.ShaderMaterial, pass: 'SHADOW_PASS' | 'DATA_PASS', interpreted = false) {
-    let kept = passMaterials.get(base);
-    if (!kept) {
-      const made = kept = new Map<string, THREE.ShaderMaterial>();
-      passMaterials.set(base, made);
-      base.addEventListener('dispose', () => { for (const variant of made.values()) variant.dispose(); made.clear(); });
+  // (Set by chosenMaterial: the general program it has just chosen only stands in for a group's own on its way. And how
+  // many times as long the pictures drawn by one since the frame began can have taken, at most.)
+  let standingIn = false, slower = 1;
+  const standsIn = ({ kind }: Programs, where: 'colour' | 'beside') => { slower = Math.max(slower, STANDS_IN_SLOWER[kind.warped ? 'bent' : 'unbent'][where]); };
+  // The names of the groups' own programs this frame draws with, or waits for: one whose group is drawn no more waits no more (show).
+  const inUse = new Set<string>();
+  /** The material a box draws its group with: its own program once built, the general one until then. */
+  function chosenMaterial(mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>, group: PreviewGroup, warped: boolean): THREE.ShaderMaterial {
+    const drawn = boxes.get(mesh)!, general = generalPrograms(drawn, warped, group.large), own = ownPrograms(drawn, group, warped);
+    const ready = !!own && drawable(own, 'COLOUR');
+    if (own) {
+      inUse.add(own.name);
+      // (Its copy for where frames do not go now, last: Matrix, or a frame without soft shade and shadows, then finds it.)
+      if (!ready) want(own, 'COLOUR', COLOUR); else if (!isBuilt(own, 'COLOUR', elsewhere())) want(own, 'COLOUR', ELSEWHERE, elsewhere());
     }
-    const name = interpreted ? `${pass} interpreted` : pass;
-    let variant = kept.get(name);
-    if (!variant) {
-      variant = base.clone();
-      variant.uniforms = base.uniforms; variant.defines = { ...base.defines, [pass]: '' };
-      // A shadow's values are discs of light's: its alpha is no coverage, and
-      // each disc's darkest of the groups' is kept (MIN). Set here, not at the
-      // draw: the program compiled in the background is then the one drawn
-      // (three keys a program by whether its material is opaque).
-      if (pass === 'SHADOW_PASS') {
-        variant.alphaToCoverage = false;
-        variant.blending = THREE.CustomBlending; variant.blendEquation = THREE.MinEquation;
-        variant.blendSrc = THREE.OneFactor; variant.blendDst = THREE.OneFactor;
-      }
-      if (interpreted || pass === 'SHADOW_PASS' && !runs.has(base)) { variant.fragmentShader = fragmentShader(base.userData.apart ? INTERPRETER_APART : INTERPRETER, base.userData.crisp ?? 0, 0, base.userData.wide ?? 0); delete variant.defines.ESPER_SDF_COMPILED; }
-      kept.set(name, variant);
-    }
-    return variant;
+    drawn.now = { general, own: ready ? own : null };
+    // (Where each is built in its frame, one that is not there now did not link: the general one stands in for none.)
+    standingIn = between && !!own && !ready; if (standingIn) standsIn(general, 'colour');
+    return materialFor(drawn.now.own ?? general);
   }
-  /** The material a box casts its shadow with: its group's own program's
-   * shadow pass once compiled (in the background, as its display's was),
-   * the interpreter's until then. */
-  function shadowMaterial(mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>) {
-    const base = plainOf(mesh.material), run = runs.get(base);
-    if (!run || !renderer || !compileTarget) return passMaterial(base, 'SHADOW_PASS');
-    const fallback = passMaterial(base, 'SHADOW_PASS', true);
-    if (!run.shadow) {
-      run.shadow = { material: passMaterial(base, 'SHADOW_PASS'), programs: [], started: performance.now() };
-      compile(run.shadow, [compileTarget]);
-    }
-    const shadow = run.shadow;
-    if (shadow.linked) return shadow.material;
-    if (shadow.failed || !shadow.programs.length || !shadow.programs.every(program => program.isReady())) return fallback;
-    const gl = renderer.getContext();
-    if (shadow.programs.every(program => gl.getProgramParameter(program.program, gl.LINK_STATUS))) { shadow.linked = true; return shadow.material; }
-    console.warn(`A group's compiled shadow program did not link here; the interpreter casts its shadow.\n${gl.getProgramInfoLog(shadow.programs[0].program) ?? ''}`);
-    shadow.failed = true; pending.delete(shadow);
-    return fallback;
+  /** The material a box draws one of its other pictures with: its group's own program's once built, the general one's
+   * until then (built in the frame, where it has not been: `ready` says so before a frame asks for a picture it can do without). */
+  function pictureMaterial(mesh: THREE.Mesh, pass: Pass): THREE.ShaderMaterial {
+    const { own, general } = boxes.get(mesh)!.now;
+    drawnPictures.add(pass);
+    if (own && drawable(own, pass)) return materialFor(own, pass);
+    if (own && !failed.has(`${own.name} ${pass}`)) { standsIn(general, 'beside'); want(own, pass, PICTURE); }
+    return materialFor(general, pass);
   }
-  // Matrix's look along a pull (matrixHeld in the shader, behind MATRIX_HELD): a display program with that march
-  // in it, on the display's own uniforms. It is made, and compiled in the background as a group's own program
-  // is, only when a frame asks for it: the tick is on (matrixLook.blocked) and Matrix has a piece out. Until it
-  // is linked for both places it is drawn, the plain program draws, with the cells' answer. It is kept with the
-  // program it was made from and let go with it (a group's latest few, the interpreters'), so ticking and
-  // unticking compiles nothing twice and shapes that change leave none behind. Bent groups have none: their
-  // distances cost too much to march here, and their cells stand.
-  // - It waits its turn. A variant is asked for only for the program now drawn, a frame after that program first
-  //   could have one (so that frame's own passes, its shadow's, are asked for first), and only while nothing else
-  //   is being compiled: shapes added one after another each bring a new program, and a variant for each as it
-  //   linked doubled what the graphics driver had waiting.
+  // Two of a colour's variants, each behind a define of its own, on the display's own uniforms: Matrix's look along a
+  // pull (matrixHeld in the shader, MATRIX_HELD), while its tick is on (matrixLook.blocked) and Matrix has a piece out;
+  // and a soft selection's gradient on the clay (SOFT_TINT, soft-tint.ts), for a group that holds the shape being
+  // edited. Until one is built the clay is drawn without it: the check's cells answer for the first, the handles' own
+  // tint shows for the second. A group's own is let go of with its other programs, so ticking and unticking builds
+  // nothing twice and shapes that change leave none behind.
+  // - A group's own variant is asked for only once its own colour is built: shapes added one after another each bring a
+  //   new program, and a variant for each doubled what the graphics driver had waiting.
+  // - The gradient is drawn by the general program meanwhile, once that has its variant (ahead): slower, but it stays
+  //   under the hand when a pull changes what the group is. Matrix's look costs too much for that.
+  // - Bent groups have none of Matrix's: their distances cost too much to march here, and their cells stand.
   // - One that does not link is not tried again, and a warning says so. After ${HELD_TRIES} that did not, none is asked for
   //   again this session: where the march does not compile, every new program's variant would fail alike, each
-  //   another wait and another warning. The plain programs draw, and Stats says the look is not to be had here.
-  const heldPlains = new WeakMap<THREE.ShaderMaterial, THREE.ShaderMaterial>();
-  /** A kind of variant: the define that sets its lines in, each program's variant, the programs that have had their
-   * first frame, how many did not link this session, the frame's tally, and what is said of the first that fails. */
-  type Variants = { define: string; made: WeakMap<THREE.ShaderMaterial, Compiled>; seen: WeakSet<THREE.ShaderMaterial>; failures: number;
-    shown: { wanted: boolean; drawn: number; waiting: number; without: number }; failed: string };
-  /** The display's own material where `material` is its Matrix variant (the passes' programs are made from it). */
-  const plainOf = (material: THREE.ShaderMaterial) => heldPlains.get(material) ?? material;
+  //   another wait. The plain programs draw, and Stats says the look is not to be had here.
+  /** A kind of variant: how many did not link this session, the frame's tally, and what is said of the first that fails;
+   * `both`: drawn on the screen and in a render target from one frame to the next (Matrix, as its resolution adapts). */
+  type Variants = { picture: 'MATRIX_HELD' | 'SOFT_TINT'; both: boolean; failures: number; shown: { wanted: boolean; drawn: number; waiting: number; without: number }; failed: string };
   // (What the shown groups' rays came to this frame: how many draw with the variant, wait for it, or cannot have it.)
   const heldShown = { wanted: false, drawn: 0, waiting: 0, without: 0 };
-  const heldKind: Variants = { define: 'MATRIX_HELD', made: new WeakMap(), seen: new WeakSet(), failures: 0, shown: heldShown,
+  const heldKind: Variants = { picture: 'MATRIX_HELD', both: true, failures: 0, shown: heldShown,
     failed: 'Matrix\'s look along a pull at each pixel did not compile here; the check\'s cells are drawn instead.' };
-  // A soft selection's gradient on the clay (SOFT_TINT in the shader, soft-tint.ts): a variant made and kept in the
-  // same way, asked for only for a group that holds the shape being edited, and only while a tint is asked for.
-  // Until it is linked the clay is drawn plain (the handles' own tint shows at once).
   const softShown = { wanted: false, drawn: 0, waiting: 0, without: 0 };
   // (The ways out along a cage, told in a grid: one texture, written again as they change.)
   let tintGrid: { of: SoftTintGrid; texture: THREE.Data3DTexture } | null = null;
@@ -2970,53 +3342,75 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     tintGrid = { of: grid, texture };
     return texture;
   }
-  const softKind: Variants = { define: 'SOFT_TINT', made: new WeakMap(), seen: new WeakSet(), failures: 0, shown: softShown,
+  const softKind: Variants = { picture: 'SOFT_TINT', both: false, failures: 0, shown: softShown,
     failed: 'The soft selection\'s gradient on the surface did not compile here; the points\' own tint shows it instead.' };
   // (A bent group's own, counted apart: its programs are the longest there are, and where one does not link here the
   // plain groups' still may.)
-  const softBentKind: Variants = { ...softKind, made: new WeakMap(), seen: new WeakSet() };
-  /** Whether a program asked for is still being compiled (a group's own, a shadow's, another variant). */
-  const compiling = () => { for (const run of pending) if (!run.programs.every(program => program.isReady())) return true; return false; };
-  /** The material a box draws Matrix's piece that is out with: `base`'s variant once linked, `base` until then. */
-  const heldMaterial = (base: THREE.ShaderMaterial) => variantMaterial(base, heldKind);
-  /** `base`'s variant of a kind once it is linked, `base` until then, the frame's tally kept. */
-  function variantMaterial(base: THREE.ShaderMaterial, kind: Variants): THREE.ShaderMaterial {
-    const helds = kind.made, tally = kind.shown;
-    let held = helds.get(base);
-    if (!held) {
-      if (kind.failures >= HELD_TRIES) { tally.without++; return base; }
-      const ahead = !!renderer && !!compileTarget;
-      if (ahead && (!kind.seen.has(base) || compiling())) {
-        // (Its first frame: one more is asked for. While something else compiles, the frame its end asks for comes back here.)
-        if (!kind.seen.has(base)) { kind.seen.add(base); if (!compiling()) { heldNudge = true; polling ??= setTimeout(poll, 30); } }
-        tally.waiting++;
-        return base;
+  const softBentKind: Variants = { ...softKind };
+  /** The material a box draws its group with in a variant of its colour, or without it until that is built; the frame's tally kept. */
+  function variantMaterial(mesh: THREE.Mesh, kind: Variants): THREE.ShaderMaterial {
+    const { own, general } = boxes.get(mesh)!.now, tally = kind.shown, { picture } = kind;
+    const can = (programs: Programs) => kind.failures < HELD_TRIES && !failed.has(`${programs.name} ${picture}`);
+    const first = own ?? (standingIn ? null : general), stands = picture === 'SOFT_TINT' && first !== general && can(general);
+    // (Nothing shows the gradient yet. The general program's variant is the sooner built: it need not wait to see whether
+    // the group stays as it is.)
+    if (stands && !isBuilt(general, picture)) want(generalPrograms(keeper, general.kind.warped, general.kind.large), picture, VARIANT);
+    if (first && can(first)) {
+      if (!builds || drawable(first, picture)) {
+        if (kind.both && builds && !isBuilt(first, picture, elsewhere())) want(first, picture, ELSEWHERE, elsewhere());
+        tally.drawn++;
+        return materialFor(first, picture);
       }
-      const variant = new THREE.ShaderMaterial({ vertexShader: base.vertexShader, fragmentShader: base.fragmentShader, side: base.side, alphaToCoverage: base.alphaToCoverage,
-        defines: { ...base.defines, [kind.define]: '' } });
-      variant.uniforms = base.uniforms;
-      const made: Compiled = held = { material: variant, programs: [], started: performance.now() };
-      heldPlains.set(variant, base);
-      base.addEventListener('dispose', () => { variant.dispose(); pending.delete(made); helds.delete(base); });
-      // (Where nothing can be compiled ahead, it is compiled where it is first drawn, as the passes' programs are.)
-      if (ahead) compile(made); else made.linked = true;
-      helds.set(base, held);
+      want(first, picture, VARIANT);
     }
-    if (held.failed) { tally.without++; return base; }
-    if (!held.linked) {
-      if (held.programs.length < 2 || !held.programs.every(program => program.isReady())) { tally.waiting++; return base; }
-      const gl = renderer!.getContext();
-      if (held.programs.every(program => gl.getProgramParameter(program.program, gl.LINK_STATUS))) held.linked = true;
-      else {
-        // (Said once a session: the next that fails is the last asked for.)
-        if (!kind.failures++) console.warn(`${kind.failed}\n${gl.getProgramInfoLog(held.programs[0].program) ?? ''}`);
-        held.failed = true; pending.delete(held); held.material.dispose();
-        tally.without++;
-        return base;
+    if (stands && drawable(general, picture)) { if (first && can(first)) standsIn(general, 'colour'); tally.drawn++; return materialFor(general, picture); }
+    if (!first || can(first)) tally.waiting++; else tally.without++;
+    return materialFor(own ?? general);
+  }
+  // General programs that will be wanted at any moment, each asked for once: they are built when all that the view waits
+  // for has been, and only while nothing moves. (Also one that a frame has drawn with already: into one kind of target,
+  // where the next frame may draw into another.)
+  const foreseen = new Set<string>();
+  let foreseenFor: unknown = null;
+  function foresee(warped: boolean, large: boolean, picture: Picture, turn = AHEAD, place = placeOf(picture)) {
+    const programs = generalPrograms(keeper, warped, large), name = `${programs.name} ${picture} ${place}`;
+    if (foreseen.has(name)) return;
+    foreseen.add(name);
+    want(programs, picture, turn, place);
+  }
+  function lookAhead(groups: PreviewGroup[], tinted: boolean) {
+    if (!queue) return;
+    // (A graphics card that was reset has forgotten them all.)
+    if (foreseenFor !== renderer!.info?.programs) { foreseenFor = renderer!.info?.programs; foreseen.clear(); }
+    // (One that fell over a program with nothing on show would be asked for it again after every reset, for ever: from
+    // then on each is built where it is first needed, and the page draws meshes if it falls with a shape on show.)
+    if (queue.fell) return;
+    // (Before there is anything to draw: the first shape of a session then waits for nothing.)
+    if (!groups.length) { foreseeAll(false, false, false); return; }
+    const kinds = pool.slice(0, groups.length).map(mesh => boxes.get(mesh)!.now.general.kind), soon = tinted || !!options.bends?.();
+    for (const { warped, large } of kinds) {
+      foresee(warped, large, 'PICK_PASS', NEXT);
+      foresee(warped, large, 'COLOUR', NEXT);
+      foresee(warped, large, 'COLOUR', ELSEWHERE, elsewhere());
+      if (soon) foresee(warped, large, 'SOFT_TINT');
+    }
+    // (A soft pull leaves a Field, and its group is bent from the first of it; a group near the most that the usual
+    // programs hold goes over to the larger with its next shape or two.)
+    if (warpPass && soon) {
+      if (!foreseen.has('bend')) {
+        foreseen.add('bend');
+        const { material, target } = warpPass.ahead(roomy);
+        ask({ name: 'bend', turn: AHEAD, of: null }, () => material, 'target', target, [target], () => {});
       }
+      for (const large of new Set(groups.map(group => group.large))) foreseeAll(true, large, true);
     }
-    tally.drawn++;
-    return held.material;
+    if (roomy) for (const [i, { warped }] of kinds.entries()) if (groups[i].count >= NEAR_LARGE) foreseeAll(warped, true, tinted);
+  }
+  function foreseeAll(warped: boolean, large: boolean, tinted: boolean) {
+    foresee(warped, large, 'COLOUR'); foresee(warped, large, 'COLOUR', ELSEWHERE, elsewhere());
+    if (tinted) foresee(warped, large, 'SOFT_TINT');
+    for (const pass of drawnPictures.size ? drawnPictures : USUAL_PICTURES) foresee(warped, large, pass);
+    foresee(warped, large, 'PICK_PASS');
   }
   // Each drawn box's contour texture, replaced only when it needs more rows,
   // and its lattices' offsets.
@@ -3080,16 +3474,20 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     ...group.materials.flatMap(source => [source.matcap?.id ?? -1, source.matcap?.version ?? -1, source.color.getHex()]),
     ...Array.from({ length: group.count }, (_, i) => group.extras[i * 4 + 2] % 4),
   ];
-  let pickTarget: THREE.WebGLRenderTarget | null = null;
+  let pickedInto: THREE.WebGLRenderTarget | null = null;
   const api = {
     /** Groups drawn this frame; `pixel`: a pixel's size one unit from the camera
      * (perspective) or in world units (orthographic); `outline`: the selection
      * outline's width in pixels; `camera`: where it is, for perspective
      * (none for orthographic); `analysis`: Analysis's colours instead of the
-     * matcaps (surface-analysis.ts), or none. Others are hidden. */
-    show(groups: PreviewGroup[], pixel: number, outline = 1.5, camera?: THREE.Vector3, analysis: AnalysisShading | null = null) {
+     * matcaps (surface-analysis.ts), or none; `straight`: whether the frame
+     * goes straight to the canvas, whose programs are others than a render
+     * target's (as the last one did, where that is not said). Others are hidden. */
+    show(groups: PreviewGroup[], pixel: number, outline = 1.5, camera?: THREE.Vector3, analysis: AnalysisShading | null = null, straight = toScreen) {
       const warps = new Set<string>();
-      // Matrix's piece that is out looks along its pull at each pixel only while its tick is on (heldMaterial).
+      toScreen = straight; slower = 1; without.clear(); queue?.look();
+      inUse.clear();
+      // Matrix's piece that is out looks along its pull at each pixel only while its tick is on (variantMaterial, heldKind).
       heldShown.wanted = matrixLook.blocked && !!analysis?.pieces && analysis.pieces.solo >= 0;
       heldShown.drawn = heldShown.waiting = heldShown.without = 0;
       // A soft selection's gradient, on the groups that hold the shape being edited (variantMaterial, softKind):
@@ -3101,8 +3499,10 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
       groups.forEach((group, i) => {
         let mesh = pool[i];
         if (!mesh) {
-          mesh = new THREE.Mesh(box, material(false, undefined, false, 0, cagesLit())); mesh.frustumCulled = false; mesh.name = 'GPU drag preview';
-          mesh.userData.gpuPreview = true; pool.push(mesh); scene.add(mesh); variants.set(mesh, { plain: mesh.material });
+          const drawn: Pick<Drawn, 'uniforms' | 'general'> = { uniforms: [], general: new Map() }, general = generalPrograms(drawn, false, false);
+          mesh = new THREE.Mesh(box, materialFor(general)); mesh.frustumCulled = false; mesh.name = 'GPU drag preview';
+          mesh.userData.gpuPreview = true; pool.push(mesh); scene.add(mesh); boxes.set(mesh, { ...drawn, own: new Map(), now: { general, own: null } });
+          mesh.onBeforeRender = beforeDrawn; mesh.onAfterRender = afterDrawn;
         }
         // Bent shapes need the bent variant, and this renderer's warps.
         const deformers = warpPass ? group.deformers : null;
@@ -3114,11 +3514,9 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         // it, lie where their plane holds (boxPlane); beyond, boxes again.
         if (1.5 * edge > group.planeReach) group.shortcuts.forEach((shortcut, index) => { if (shortcut === 2) group.shortcuts[index] = 0; });
         const plain = chosenMaterial(mesh, group, !!deformers);
-        // (No variant for an interpreter that only stands in while the group's own program is on its way: that
-        // program's variant is the one wanted, and the cells answer meanwhile.)
         const tinted = !!tint && (tint.shares ? group.shapes.some(shape => tint.shares!.has(shape)) : tint.holds ? tint.holds.some(shape => group.shapes.includes(shape as THREE.Mesh)) : group.shapes.includes(tint.object as THREE.Mesh));
-        const chosen = heldShown.wanted ? (deformers ? (heldShown.without++, plain) : standingIn ? (heldShown.waiting++, plain) : heldMaterial(plain))
-          : !tinted ? plain : standingIn ? (softShown.waiting++, plain) : variantMaterial(plain, deformers ? softBentKind : softKind);
+        const chosen = heldShown.wanted ? (deformers ? (heldShown.without++, plain) : variantMaterial(mesh, heldKind))
+          : tinted ? variantMaterial(mesh, deformers ? softBentKind : softKind) : plain;
         if (mesh.material !== chosen) mesh.material = chosen;
         const u = mesh.material.uniforms;
         // (The tint's own numbers, on the uniforms the variant shares with the program it was made from.)
@@ -3222,6 +3620,8 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         if (!same(looks.get(mesh), seen)) { looks.set(mesh, seen); looked++; }
       });
       for (let i = groups.length; i < pool.length; i++) pool[i].visible = false;
+      // (A program of a group no longer drawn, a shape since added or changed, waits no more.)
+      queue?.drop(job => !!job.of?.source && !inUse.has(job.of.name));
       shown = groups.length; shownShapes = []; shownRows = [];
       softTintShown(!softShown.wanted || !shown ? 'off' : softShown.waiting ? 'waiting' : softShown.drawn ? 'ready' : 'unavailable');
       for (const group of groups) {
@@ -3229,14 +3629,39 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         if (group.shapes.length <= PICK_ROW) shownShapes.push(group.shapes);
         else for (let at = 0; at < group.shapes.length; at += PICK_ROW) shownShapes.push(group.shapes.slice(at, at + PICK_ROW));
       }
-      shownCompiled = pool.slice(0, shown).filter(mesh => mesh.material.defines.ESPER_SDF_COMPILED !== undefined).length;
+      shownCompiled = pool.slice(0, shown).filter(mesh => boxes.get(mesh)!.now.own).length;
       warpPass?.retain(warps);
+      lookAhead(groups, softShown.wanted);
     },
+    /** Whether every shown group can draw what an occlusion or cast shadows need without a program built in the frame,
+     * which would hold it up. Those that are missing are asked for, before any other: a frame goes without that
+     * picture meanwhile, and another is asked for once they are built. ('depth': the depth alone, which the
+     * screen-space occlusion reads too.) */
+    ready(what: Need): boolean {
+      if (!queue) return true;
+      const missing = lacking(what);
+      if (missing.length) without.add(what);
+      for (const { own, general, pass } of missing) {
+        // (Where the general one did not link here, the group's own, much the shorter, still may.)
+        if (own && failed.has(`${general.name} ${pass}`)) want(own, pass, LACKED);
+        else want(generalPrograms(keeper, general.kind.warped, general.kind.large), pass, LACKED);
+      }
+      return !missing.length;
+    },
+    /** Whether no program is on its way that a frame will be drawn again with. */
+    get settled() { return !queue?.jobs.some(job => redraws(job.turn)); },
+    /** Whether the frames of a view at rest come as fast as they can, so that something may be learned from their times
+     * for good: not while any program waits, since those drawn between two steps of its building come late, and a
+     * general one, which is slower, may stand in for it. */
+    get timed() { return !queue?.jobs.length; },
+    /** How many times as long as its groups' own programs would the last frame can have taken, at most: more than once
+     * where a general one stood in for one on its way. (While the view moves, a bent group's other pictures wait for its rest.) */
+    get slower() { return slower; },
     /** Whether bent shapes can be drawn here (their warps solved on this GPU). */
     get warps() { return !!warpPass; },
     /** Whether this card has the uniforms for the larger programs (a group of more than PREVIEW_SHAPES shapes). */
-    get roomy() { return (renderer?.capabilities?.maxFragmentUniforms ?? 0) >= ROOMY_UNIFORMS; },
-    hide() { for (const mesh of pool) mesh.visible = false; shown = 0; shownCompiled = 0; shownShapes = []; shownRows = []; softTintShown(softTint.tint ? 'unavailable' : 'off'); },
+    get roomy() { return roomy; },
+    hide() { queue?.drop(job => !!job.of?.source); without.clear(); slower = 1; for (const mesh of pool) mesh.visible = false; shown = 0; shownCompiled = 0; shownShapes = []; shownRows = []; softTintShown(softTint.tint ? 'unavailable' : 'off'); },
     /** Whether picks can read the shown groups here (float render targets). */
     get picks() { return !!renderer && typeof renderer.readRenderTargetPixels === 'function' && renderer.extensions.has('EXT_color_buffer_float'); },
     /** The shape the pixel at (x, y) (from the top left of a view `width` ×
@@ -3246,7 +3671,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
      * as they are drawn on screen, and read back: it waits for the GPU. */
     pick(camera: THREE.Camera, x: number, y: number, width: number, height: number): PreviewPick | null {
       if (!renderer || !shown || !api.picks) return null;
-      pickTarget ??= new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType, depthBuffer: true });
+      pickedInto ??= pickTarget();
       // The camera's view of that pixel alone: rays as the full view casts them.
       const view = (camera as THREE.PerspectiveCamera | THREE.OrthographicCamera).clone();
       view.matrixWorldAutoUpdate = false;
@@ -3255,15 +3680,18 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
       const previous = renderer.getRenderTarget(), autoClear = renderer.autoClear, color = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
       const read = new Float32Array(4), found: number[][] = [];
       try {
-        renderer.setRenderTarget(pickTarget); renderer.autoClear = false; renderer.setClearColor(0x000000, 0);
+        renderer.setRenderTarget(pickedInto); renderer.autoClear = false; renderer.setClearColor(0x000000, 0);
         for (const pass of [1, 2]) {
           renderer.clear(true, true, false);
           pool.slice(0, shown).forEach((mesh, index) => {
-            const u = mesh.material.uniforms;
+            // (By the general program always: for a pixel its speed is nothing, and it is built once a session, where a
+            // group's own would be built anew for the first click after every shape added.)
+            const display = mesh.material, u = display.uniforms;
             u.pickPass.value = pass; u.pickIndex.value = shownRows[index];
-            try { renderer.render(mesh, view); } finally { u.pickPass.value = 0; }
+            mesh.material = materialFor(boxes.get(mesh)!.now.general, 'PICK_PASS');
+            try { renderer.render(mesh, view); } finally { u.pickPass.value = 0; mesh.material = display; }
           });
-          renderer.readRenderTargetPixels(pickTarget, 0, 0, 1, 1, read);
+          renderer.readRenderTargetPixels(pickedInto, 0, 0, 1, 1, read);
           found.push([...read]);
         }
       } finally { renderer.setRenderTarget(previous); renderer.autoClear = autoClear; renderer.setClearColor(color, alpha); }
@@ -3281,10 +3709,11 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
      * how far the ray runs inside the solid. */
     drawData(renderer: THREE.WebGLRenderer, camera: THREE.Camera, pass: 1 | 3) {
       pool.slice(0, shown).forEach((mesh, index) => {
-        // (3 by its own program: the thickness's march is not the display's.)
+        // (3 by a program of its own, which a render waits for: the thickness's march is no other picture's.)
         const display = mesh.material, u = display.uniforms;
         u.pickPass.value = pass; u.pickIndex.value = shownRows[index];
-        if (pass === 3) mesh.material = passMaterial(plainOf(display), 'DATA_PASS');
+        const { own, general } = boxes.get(mesh)!.now;
+        mesh.material = pass === 3 ? materialFor(own && (!builds || drawable(own, 'DATA_PASS', 'target', true)) ? own : general, 'DATA_PASS') : materialFor(general, 'PICK_PASS');
         try { renderer.render(mesh, camera); } finally { u.pickPass.value = 0; mesh.material = display; }
       });
     },
@@ -3326,10 +3755,10 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
      * meshes, for the ambient occlusion (occlusion-pass.ts DepthExtra). */
     drawDepth(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
       for (const mesh of pool.slice(0, shown)) {
-        const u = mesh.material.uniforms, visible = mesh.visible;
+        const display = mesh.material, visible = mesh.visible;
         // The occlusion's own pass hides what is not a model; this draws it alone.
-        u.depthPass.value = 1; mesh.visible = true;
-        try { renderer.render(mesh, camera); } finally { u.depthPass.value = 0; mesh.visible = visible; }
+        mesh.material = pictureMaterial(mesh, 'DEPTH_PASS'); mesh.visible = true;
+        try { renderer.render(mesh, camera); } finally { mesh.material = display; mesh.visible = visible; }
       }
     },
     /** What the shown groups' surfaces are, for the occlusion's key. */
@@ -3362,30 +3791,22 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         Math.max(0, Math.abs(a.position[axis] - b.position[axis]) - (a.scale[axis] + b.scale[axis]) / 2);
       const neighboured = (mesh: THREE.Mesh) => meshes.some(other => other !== mesh && Math.hypot(gap(mesh, other, 'x'), gap(mesh, other, 'y'), gap(mesh, other, 'z')) < reach);
       for (const mesh of meshes) {
-        const material = mesh.material, u = material.uniforms, visible = mesh.visible, radius = u.aoRadius.value;
-        const { blending, blendEquation, blendSrc, blendDst } = material;
-        u.occlusionPass.value = trace ? 2 : 1; u.aoDepth.value = o.depth; u.aoHistory.value = o.input;
+        const display = mesh.material, u = display.uniforms, visible = mesh.visible, radius = u.aoRadius.value;
+        u.aoDepth.value = o.depth; u.aoHistory.value = o.input;
         (u.aoDepthSize.value as THREE.Vector2).copy(o.depthSize); (u.aoBufferSize.value as THREE.Vector2).copy(o.bufferSize);
         (u.aoUnproject.value as THREE.Vector4).copy(o.unproject); u.aoPerspective.value = o.perspective;
         u.aoFrame.value = o.frame; u.aoShare.value = o.share; u.aoRadius.value = Math.max(o.radius, 1e-6);
         (u.cameraWorld.value as THREE.Matrix4).copy(camera.matrixWorld);
         const grown = trace && neighboured(mesh);
-        if (trace) {
-          size.copy(mesh.scale); if (grown) { mesh.scale.addScalar(2 * reach); mesh.updateMatrixWorld(); }
-          material.blending = THREE.CustomBlending; material.blendEquation = THREE.MinEquation;
-          material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneFactor;
-        }
-        mesh.visible = true;
+        if (grown) { size.copy(mesh.scale); mesh.scale.addScalar(2 * reach); mesh.updateMatrixWorld(); }
+        mesh.material = pictureMaterial(mesh, trace ? 'TRACE_PASS' : 'SETUP_PASS'); mesh.visible = true;
         try { renderer.render(mesh, camera); }
         finally {
           // Unbound once drawn: the depth pass draws into the depth read
           // here, and a texture a draw reads from where it draws (a
           // feedback loop) makes the graphics card refuse the draw.
-          u.occlusionPass.value = 0; u.aoRadius.value = radius; mesh.visible = visible; u.aoDepth.value = null; u.aoHistory.value = null;
-          if (trace) {
-            if (grown) { mesh.scale.copy(size); mesh.updateMatrixWorld(); }
-            material.blending = blending; material.blendEquation = blendEquation; material.blendSrc = blendSrc; material.blendDst = blendDst;
-          }
+          mesh.material = display; u.aoRadius.value = radius; mesh.visible = visible; u.aoDepth.value = null; u.aoHistory.value = null;
+          if (grown) { mesh.scale.copy(size); mesh.updateMatrixWorld(); }
         }
       }
     },
@@ -3429,8 +3850,8 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         sweeps[c * 3] = Math.min(reach, 50 * across); sweeps[c * 3 + 1] = Math.sin(fade); sweeps[c * 3 + 2] = rise;
       }
       for (const mesh of meshes) {
-        // Cast by the shadow pass's own program (shadowMaterial), on the display's uniforms.
-        const display = mesh.material, material = shadowMaterial(mesh), u = display.uniforms, visible = mesh.visible;
+        // Cast by the shadow's own program, on the display's uniforms.
+        const display = mesh.material, material = pictureMaterial(mesh, 'SHADOW_PASS'), u = display.uniforms, visible = mesh.visible;
         const frame = u.aoFrame.value, share = u.aoShare.value;
         u.aoDepth.value = o.depth;
         (u.aoDepthSize.value as THREE.Vector2).copy(o.depthSize); (u.aoBufferSize.value as THREE.Vector2).copy(o.depthSize);
@@ -3472,13 +3893,16 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     get shown() { return shown; },
     dispose() {
       for (const mesh of pool) {
-        mesh.removeFromParent(); for (const made of Object.values(variants.get(mesh) ?? {})) made?.dispose();
-        for (const run of compiled.get(mesh)?.values() ?? []) run.material.dispose();
+        mesh.removeFromParent();
+        const { general, own } = boxes.get(mesh)!;
+        for (const programs of [...general.values(), ...own.values()]) letGo(programs);
         contours.get(mesh)?.dispose(); offsets.get(mesh)?.dispose();
       }
-      pending.clear(); if (polling) clearTimeout(polling);
+      renderer?.domElement?.removeEventListener?.('webglcontextlost', reset);
+      queue?.dispose(); for (const programs of keeper.general.values()) letGo(programs);
+      for (const target of [...unseenTargets.values()].flat()) target.dispose();
       tintGrid?.texture.dispose(); tintGrid = null;
-      warpPass?.dispose(); box.dispose(); compileTarget?.dispose(); pickTarget?.dispose(); pool.length = 0;
+      warpPass?.dispose(); box.dispose(); compileTarget?.dispose(); pickedInto?.dispose(); pool.length = 0;
     },
   };
   return api;

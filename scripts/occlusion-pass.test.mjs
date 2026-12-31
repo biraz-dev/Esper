@@ -609,6 +609,21 @@ test('moving views trace where they keep up: a probation at each resolution whil
   assert.equal(switched.allowed(.25), true);
 });
 
+// A form just made is drawn by a program that stands in for its own (sdf-raymarch.ts slower), and takes up to twice as long.
+// Its frames can tell that tracing is too slow, where it is so even at half their time; never that it keeps up, or a
+// form whose own come late would be traced for the session. (Wrong versions seen to fail here: such frames not judged at
+// all; judged as they come; taken for a proof that it keeps up; counted together with those that came before or after.)
+test('frames that a stand-in drew can end a moving view\'s tracing, by half their time, but not its probation', () => {
+  const turn = (trace, interval, frames, slower, from = 0) => { for (let i = 0; i < frames; i++) trace.frame(from + i * interval, true, 1, slower); };
+  const slowly = TRACED_MOVING_BUDGET_MS * 1.5;
+  const heavy = createMovingTrace(); turn(heavy, 2 * slowly, TRACED_PROBATION + 1, 2); assert.equal(heavy.allowed(1), false, 'too slow even so');
+  const later = createMovingTrace(); turn(later, slowly, 60, 2); assert.deepEqual([later.allowed(1), later.probing(1)], [true, true], 'late by the stand-in alone: nothing is told yet');
+  turn(later, slowly, TRACED_PROBATION + 1, 1, 1e5); assert.equal(later.allowed(1), false, 'its own are late too');
+  const quick = createMovingTrace(); turn(quick, 16, 60, 2); assert.equal(quick.probing(1), true); turn(quick, 16, TRACED_PROBATION, 1, 1e5); assert.equal(quick.probing(1), true, 'counted from its own first frame'); turn(quick, 16, 3, 1, 2e5); assert.deepEqual([quick.allowed(1), quick.probing(1)], [true, false]);
+  // It grows heavy while the stand-in still draws it: the last few are what it goes by.
+  const grown = createMovingTrace(); turn(grown, 16, 60, 2); turn(grown, 2 * slowly, TRACED_PROBATION, 2, 1e5); assert.equal(grown.allowed(1), false);
+});
+
 // Stats → GPU work by pass: a frame times one stage on the graphics card
 // (OcclusionPass.timing), the card timing one stretch at a time; each stage
 // brackets its own draws and no others, and a stage the frame does not draw
@@ -801,6 +816,12 @@ test('a still view refines the shadows of a room\'s lights over SHADOW_REFINE fr
   assert.equal(rest([16, 16, 16, 300, 16]), 1 + SHADOW_REFINE, 'one slow frame among quick ones: carried on');
   assert.equal(rest([16, 16, 16, 100, 100, 16]), 4, 'two in a row: enough, with the mean of the four drawn');
   assert.equal(rest([16]), 1 + SHADOW_REFINE, 'and the next view is refined again');
+  // Nor do frames that come late for a program built between them (a new shape's, sdf-raymarch.ts timed); but slow ones
+  // after that do.
+  let building = Infinity; pass.depthExtra.timed = () => --building < 0;
+  assert.equal(rest([120]), 1 + SHADOW_REFINE, 'however many');
+  building = 5; assert.equal(rest([120, 120, 120, 120, 120, 16]), 1 + SHADOW_REFINE); building = 5; assert.equal(rest([120]), 1 + 6, 'five of them, and two of its own');
+  delete pass.depthExtra.timed; assert.equal(rest([120]), 2, 'none told: judged as they come');
 });
 
 // Turning a view in strokes stops it for a moment between them. A room's

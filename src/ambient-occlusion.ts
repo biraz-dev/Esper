@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { OcclusionPass, RADIUS_MULTIPLIER, TracedHistory, createMovingTrace, createTracedRays, createTracedResolution, sameKey, sceneKey, timedStage, type DepthExtra, type ShadowSettings } from './occlusion-pass';
+import { SCENE_SAMPLES, sceneTarget } from './display-targets';
 
 type Camera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 type Chain = { composer: EffectComposer; beauty: RenderPass; ao: OcclusionPass; scale: number };
@@ -47,7 +48,7 @@ export function createAmbientOcclusion(
   // occlusion-pass.ts). `samples` is the multisampling of the scene target.
   function chain(samples: number): Chain {
     // Selection outlines use stencil, including when rendering into the composer.
-    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, stencilBuffer: true, samples });
+    const target = sceneTarget(samples);
     const composer = new EffectComposer(renderer, target);
     const beauty = new RenderPass(scene, camera);
     const ao = new OcclusionPass(scene, camera, objects);
@@ -95,7 +96,7 @@ export function createAmbientOcclusion(
   // Of the last still frames that refined a traced occlusion, which drew the
   // scene's image again rather than reuse it (Stats).
   const redrawn: boolean[] = [];
-  const full = chain(4);
+  const full = chain(SCENE_SAMPLES[0]);
   // Whether the full chain's read buffer holds the last frame's scene image:
   // only then can a frame that changed nothing but the occlusion reuse it.
   let fullScene = false, reusedLast = false;
@@ -124,8 +125,21 @@ export function createAmbientOcclusion(
   let mode: 'traced' | 'field' | 'screen' | 'none' = 'none', stillLast = true;
   // What the last frame drew the scene into: a chain's target, or the canvas itself (null).
   let drawnInto: Chain | null = null;
+  // Whether the last frame went without an occlusion or shadows that the surfaces drawn besides the meshes could not
+  // draw yet (DepthExtra ready): it is not done, and another comes.
+  let lacking = false;
+  const ready = (what: 'depth' | 'occlusion' | 'shadow') => {
+    if (options.depthExtra?.ready?.(what) !== false) return true;
+    lacking = true;
+    return false;
+  };
+  // How many times as long as it should the last frame can have taken (DepthExtra slower).
+  let slower = 1;
   const canvasSize = new THREE.Vector2();
   const measure = (traced: boolean) => {
+    slower = options.depthExtra?.slower?.() ?? 1;
+    // (Nothing is learned from frames that programs were built between: they came late for that.)
+    if (options.depthExtra?.timed?.() === false) traced = false;
     const now = performance.now(), rays = traced ? full.ao.lastRays : 0;
     // (Frames of several rays a pixel are not judged for the resolution:
     // they come as fast as the display's, or the rays are halved.)
@@ -145,11 +159,15 @@ export function createAmbientOcclusion(
   // gesture never reallocates targets. Lighter multisampling.
   let reduced: Chain | null = null;
   function reducedChain(scale: number) {
-    if (!reduced) { reduced = chain(2); reduced.scale = scale; size(reduced); }
+    if (!reduced) { reduced = chain(SCENE_SAMPLES[1]); reduced.scale = scale; size(reduced); }
     else if (reduced.scale !== scale) { reduced.scale = scale; size(reduced); }
     return reduced;
   }
   const chains = () => [full, reduced].filter((target): target is Chain => !!target);
+  /** Whether a frame at this resolution goes straight to the canvas, with nothing after it: one of `flat` colours
+   * (renderFlat), or of a view with neither an occlusion nor cast shadows (render). Any other is drawn into a target
+   * first, and three.js makes other programs for the one than for the other. */
+  const straight = (scale: number, flat: boolean, casting: () => boolean) => scale >= 1 && (flat || !enabled && !casting());
   // Occlusion eases in after frames without it rather than appearing at
   // once, asking for the frames that takes (one or two on a slow card).
   let hidden = false, since = 0;
@@ -230,29 +248,35 @@ export function createAmbientOcclusion(
      * moves (a camera change or a gesture, as motion-quality.ts measures
      * frames), rather than settling after it. */
     render(currentCamera: Camera, scale = 1, ao = true, still = true, unchanged = false, worldSpace = false, moving = !still) {
-      reusedLast = false;
+      reusedLast = false; lacking = false;
+      // (Screen space's occlusion starts from every surface's depth: without it, none.)
+      if (enabled && ao && !worldSpace && !ready('depth')) ao = false;
       const fade = easeIn(enabled && ao);
       // With every surface the GPU display's, the occlusion is ray-traced
       // through the shapes themselves (OcclusionPass rayTraced): a still
       // view's refining while it rests, and a moving one's carried from
       // frame to frame while only the view changes (as the shapes' points
-      // keep their occlusion). While the shapes change, it is read from their
-      // distance field as the colour is drawn, with no screen-space passes.
+      // keep their occlusion). While the shapes change, or their rays have no
+      // program yet, it is read from their distance field as the colour is
+      // drawn, with no screen-space passes.
       const surfaces = [spread];
       options.depthExtra?.key(surfaces);
       sceneKey(currentCamera, objects, surfaces, sceneNow, false);
       const steady = sameKey(lastScene, sceneNow);
       lastScene = sceneNow.slice();
-      const traced = worldSpace && (still ? scale >= 1 : ao && steady && movingTrace.allowed(scale));
+      const traced = worldSpace && (still ? scale >= 1 : ao && steady && movingTrace.allowed(scale)) && (!enabled || !ao || ready('occlusion'));
       const tracedMoving = traced && !still && enabled;
       if (!still) movingScale = scale;
       probing = tracedMoving && movingTrace.probing(scale);
-      movingTrace.frame(performance.now(), tracedMoving && moving, scale);
+      movingTrace.frame(performance.now(), tracedMoving && moving, scale, slower);
       mode = !enabled || !ao ? 'none' : traced ? 'traced' : worldSpace ? 'field' : 'screen'; stillLast = still;
       const fieldStrength = worldSpace && !traced && enabled && ao ? strength * fade : 0, fieldRadius = spread * RADIUS_MULTIPLIER, fieldPower = full.ao.power;
       options.worldSpace?.(fieldStrength, fieldRadius, fieldPower);
-      // Cast shadows are drawn whether or not the occlusion is (the same chain composites them).
-      const shadow = options.shadow?.() ?? null;
+      // Cast shadows are drawn whether or not the occlusion is (the same chain composites them, also while their program
+      // has yet to be built: a frame that went straight to the canvas for that alone would need other programs again).
+      let shadow = options.shadow?.() ?? null;
+      const casting = !!shadow;
+      if (shadow && shadow.strength > 0 && !ready('shadow')) shadow = null;
       if (scale < 1) {
         fullScene = false;
         const target = reducedChain(scale);
@@ -266,7 +290,7 @@ export function createAmbientOcclusion(
         return;
       }
       // (To the screen, whatever was drawn into last.)
-      if (!enabled && !shadow) { fullScene = false; renderer.setRenderTarget(null); renderer.render(scene, currentCamera); drawnInto = null; measure(false); return; }
+      if (straight(scale, false, () => casting)) { fullScene = false; renderer.setRenderTarget(null); renderer.render(scene, currentCamera); drawnInto = null; measure(false); return; }
       aim(full, currentCamera);
       full.ao.occlusion = enabled && ao && (!worldSpace || traced); full.ao.quality = still ? 'still' : 'moving';
       full.ao.rayTraced = traced; full.ao.tracedScale = still ? tracedScale : tracedScale * MOVING_TRACED;
@@ -291,8 +315,8 @@ export function createAmbientOcclusion(
      * resolution it goes straight to the canvas, smoothed by the canvas's own samples: one draw of the scene
      * and no pass after it, so a still frame costs what the scene costs, and there is nothing to refine. */
     renderFlat(currentCamera: Camera, scale = 1) {
-      reusedLast = false; fullScene = false; mode = 'none'; probing = false;
-      if (scale < 1) {
+      reusedLast = false; fullScene = false; mode = 'none'; probing = false; lacking = false;
+      if (!straight(scale, true, () => false)) {
         const target = reducedChain(scale);
         aim(target, currentCamera);
         target.ao.occlusion = false; target.ao.quality = 'moving'; target.ao.rayTraced = false; target.ao.shadow = null; target.ao.timing = timing;
@@ -309,7 +333,7 @@ export function createAmbientOcclusion(
      * alone at full strength, or neither ('plain', a greyball's). The
      * occlusion is drawn for its own look even while switched off. */
     renderStill(currentCamera: Camera, look: 'combined' | 'occlusion' | 'shadow' | 'plain', worldSpace: boolean, target: THREE.WebGLRenderTarget | null, sample = 0, samples = 1) {
-      reusedLast = false; fullScene = false;
+      reusedLast = false; fullScene = false; lacking = false;
       aim(full, currentCamera);
       const ao = full.ao, kept = { strength: ao.strength, output: ao.output };
       const occluding = (enabled || look === 'occlusion') && (look === 'combined' || look === 'occlusion');
@@ -332,6 +356,7 @@ export function createAmbientOcclusion(
       drawnInto = full;
       mode = !occluding ? 'none' : worldSpace ? 'traced' : 'screen'; stillLast = true;
     },
+    straight,
     /** What the occlusion is set to (a render starts over when it changes). */
     get settings(): [boolean, number, number, number] { return [enabled, strength, spread, bounce]; },
     /** The size in pixels of what the last frame drew the scene into: the canvas, or a chain's target (smaller
@@ -369,7 +394,10 @@ export function createAmbientOcclusion(
     get tracedScale() { return tracedScale; },
     /** Rays a traced pixel adds in a still frame. */
     get tracedRays() { return tracedRays; },
-    /** How many frames a still view's occlusion adds up so far, and whether it is done (for tests). */
-    get refined() { return { frames: full.ao.refined, done: full.ao.settled }; },
+    /** How many frames a still view's occlusion adds up so far, and whether it is done (for tests): not while the last
+     * frame went without what is on its way. */
+    get refined() { return { frames: full.ao.refined, done: full.ao.settled && !lacking }; },
+    /** Whether the last frame went without its soft shade or its shadows, their program being on its way. */
+    get lacking() { return lacking; },
   };
 }

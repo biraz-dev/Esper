@@ -1,14 +1,15 @@
-// The GPU display's shader sources as the page would hand them to the graphics card (src/sdf-raymarch.ts): the
-// interpreter's and each group's own program's, for unbent, bent, large and converted groups. For proving that a
-// change leaves the plain programs alone, to the byte:
+// The GPU display's programs as the page would hand them to the graphics card (src/sdf-raymarch.ts): the general ones and
+// each group's own, for unbent, bent, large and converted groups. For proving that a change leaves the plain programs
+// alone, to the byte:
 //
 //   node scripts/display-sources.mjs <commit> [define]
 //
-// builds them from <commit>'s src (taken from git into a temporary folder) and from the src here, and says
-// whether each is the same once the lines between `#ifdef MATRIX_HELD` and its `#endif` are taken out of the ones
-// here (Matrix's look along a pull, which only its own variant program defines), or those of another define named
-// (SOFT_TINT: a soft selection's gradient, against a commit from before it). It needs the Wasm built
-// (npm run wasm). scripts/matrix-held.test.mjs and scripts/soft-tint.test.mjs use the same sources.
+// builds them from <commit>'s src (taken from git into a temporary folder) and from the src here, and says whether each is
+// the same once the lines between `#ifdef MATRIX_HELD` and its `#endif` are taken out of the ones here (Matrix's look along
+// a pull, which only its own variant program defines), or those of another define named (SOFT_TINT: a soft selection's
+// gradient, against a commit from before it). (Against a commit from before each picture had a program of its own, every
+// text is another.) It needs the Wasm built (npm run wasm). Many tests use the same sources, and the stand-in renderer and
+// clock below.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,6 +31,53 @@ export function withoutDefine(source, name) {
     else if (half === 'else') kept.push(line);
   }
   return kept.join('\n');
+}
+
+/** `source` as the graphics card's compiler reads it with `defines` (an object of names) set: without the lines of every
+ * `#ifdef`, `#ifndef` or `#if` (over `defined(NAME)`, all the display's text has) that does not hold, nor those directives. */
+export function asCompiled(source, defines) {
+  const set = new Set(Object.keys(defines)), kept = [], on = [];
+  for (const line of source.split('\n')) {
+    const [, word, rest = ''] = /^\s*#\s*(\w+)\s*(.*?)\s*$/.exec(line) ?? [], name = rest.split(/\s/)[0];
+    if (word === 'ifdef' || word === 'ifndef') on.push(set.has(name) === (word === 'ifdef'));
+    else if (word === 'if') on.push(!!new Function('defined', `return ${rest.replace(/defined\s*\(\s*(\w+)\s*\)/g, 'defined("$1")')}`)(asked => set.has(asked)));
+    else if (word === 'else') on.push(!on.pop());
+    else if (word === 'endif') on.pop();
+    else if (on.every(Boolean)) { if (word === 'define') set.add(name); kept.push(line); }
+  }
+  return kept.join('\n');
+}
+
+/** The code of `source` alone, without its comments and its layout: for a digest that only a change to what is drawn alters. */
+export const codeOf = source => source.replace(/\/\/[^\n]*/g, '').split('\n').map(line => line.trim().replace(/\s+/g, ' ')).filter(Boolean).join('\n');
+
+/** What one of the display's programs is, by its defines (src/sdf-raymarch.ts materialFor): whose ('general', or a group's
+ * 'own'), for which groups ('bent', 'large'), and the picture it draws where that is not the colour. */
+export function programName({ defines }) {
+  const picture = Object.keys(defines).filter(name => /_PASS$|^MATRIX_HELD$|^SOFT_TINT$/.test(name));
+  return ['ESPER_SDF_COMPILED' in defines ? 'own' : 'general', ...('WARPED' in defines ? ['bent'] : []), ...('ESPER_LARGE' in defines ? ['large'] : []), ...picture].join(' ');
+}
+
+/** The page's timer and clock for a display here (createRaymarchPreview's `later` and `now`): what it is asked to run is run by
+ * `pass`, one after another as they come due, the clock going on to each, until nothing waits, `most` have been run (a program that is
+ * never done is looked at for ever) or, where `ms` is given, so much time has passed. */
+export function standInTimer() {
+  const due = [];
+  let clock = 0;
+  return {
+    now: () => clock,
+    later(run, ms = 0) { const entry = { run, at: clock + ms }; due.push(entry); return () => { const at = due.indexOf(entry); if (at >= 0) due.splice(at, 1); }; },
+    pass({ most = 2000, ms = Infinity } = {}) {
+      const until = clock + ms;
+      for (let n = 0; due.length && n < most; n++) {
+        const next = due.reduce((first, entry) => entry.at < first.at ? entry : first);
+        if (next.at > until) break;
+        due.splice(due.indexOf(next), 1); clock = Math.max(clock, next.at); next.run();
+      }
+      if (ms !== Infinity) clock = Math.max(clock, until);
+      return due.length;
+    },
+  };
 }
 
 /** A renderer as far as the display asks of one here: warps solved, and programs compiled in the background.
@@ -99,19 +147,19 @@ export async function displayKinds(root) {
   return { THREE, raymarch, sdf, drawn, kinds: Object.fromEntries(Object.entries(kinds).map(([name, make]) => [name, () => { made = 0; return make(); }])) };
 }
 
-/** The sources of the tree at `root`: a list of { name, vertex, fragment, defines }, the interpreter's then the
- * group's own program's for each kind of group. */
+/** The sources of the tree at `root`, as they draw the colour: a list of { name, vertex, fragment, defines }, the general
+ * program's then the group's own for each kind of group. */
 export async function displaySources(root) {
   const { THREE, raymarch, kinds } = await displayKinds(root), out = [];
   for (const [name, make] of Object.entries(kinds)) {
-    const scene = new THREE.Scene(), renderer = standInRenderer(), preview = raymarch.createRaymarchPreview(scene, renderer);
+    const scene = new THREE.Scene(), renderer = standInRenderer(), timer = standInTimer(), preview = raymarch.createRaymarchPreview(scene, renderer, { later: timer.later, now: timer.now });
     try {
-      // The first frame draws with the interpreter (the group's own program is asked for); the next, with its own.
-      for (const which of ['the interpreter', 'its own program']) {
+      // The first frame draws with the general program (the group's own is asked for after it); the next, with its own.
+      for (const which of ['the general program', 'its own program']) {
         preview.show([make()], 1e-3);
         const material = scene.children.find(child => child.userData.gpuPreview).material;
         out.push({ name: `${name}, ${which}`, vertex: material.vertexShader, fragment: material.fragmentShader, defines: { ...material.defines } });
-        renderer.ready = () => true;
+        renderer.ready = () => true; timer.pass();
       }
     } finally { preview.dispose(); }
   }

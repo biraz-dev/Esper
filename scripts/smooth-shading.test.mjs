@@ -99,7 +99,8 @@ test('where a blend with another shape begins, the light passes from the rule to
     assert.match(code, /\{\s+slope = vec3\(0\.0\);[\s\S]+float off = abs\(volumeRange0\.x \* at - own\) \/ near\.w;\s+if \(off > 0\.05\) return 0\.0;/);
     assert.match(code, /return 1\.0 - smoothstep\(0\.001, 0\.05, off\);\s+\}$/);
     const whole = shadedGradientGLSL(nearest ? 8 : 1, 0, 3);
-    assert.match(whole, /if \(took > 0\.9999\) return lit;\s+\}\s+return mix\(surfaceGradient\(p, fine, h, value\.x\), lit, took\);\s+\}$/);
+    assert.match(whole, /float took = litSlope\(p, value, lit\);\s+if \(took > 0\.9999\) return lit;\s+return mix\(surfaceGradient\(p, fine, h, value\.x\), lit, took\);\s+\}$/);
+    assert.equal(whole.match(/surfaceGradient\(/g).length, 1);
   }
 });
 

@@ -199,9 +199,90 @@ test('the GPU display tells a converted mesh waiting for its textures from one i
   const undrawable = new Set(), waiting = new Set();
   const lookup = mesh => mesh === v ? undefined : null;
   const sources = sdfPreviewShapes([v, a, apart], new Set([v, a, apart]), undrawable, lookup, waiting);
-  assert(sources.every(source => source === null));
-  assert.deepEqual([...waiting].map(mesh => mesh.uuid).sort(), ids(v, a), 'its group waits whole');
+  assert.deepEqual([...waiting], [v], 'it waits, by itself');
   assert.deepEqual([...undrawable], [apart], 'one with no textures to come cannot be drawn');
+  // (In the order of the shapes' ids, as every group is gathered: which of the first two comes first changes from run to run.)
+  assert.deepEqual(sources.filter(Boolean).map(source => source.shapes.map(entry => entry.mesh.uuid)), [[a.uuid]], 'what it touches is drawn without it');
+  assert.equal(sources.length, 3, 'the one that cannot be drawn is not, and one group still waits'); assert.equal(sources[2], null);
+  // Asked without it (the drag preview): the group waits whole, and neither of its shapes is said to be past drawing.
+  const past = new Set();
+  assert.deepEqual(sdfPreviewShapes([v, a, apart], new Set([v, a, apart]), past, lookup), [null, null]); assert.deepEqual([...past], [apart]);
+});
+
+test('a shape waiting for its textures is left out of its form until they come, as a hidden one is', () => {
+  // (A Cage added to a scene took the form it came into off the screen, its blends and its other Cages with it, until its
+  // textures were made. Wrong versions run here, each failing: the whole group waits, as it did; the shape left out, but
+  // no word that a group waits, which Matrix's ray along a pull must know, or a word for each shape in place of each
+  // group; its textures asked for again as the others are grouped, which would count a frame's asking twice; a group that
+  // cannot be drawn counted as waiting for one of its shapes; only the first that waits left out; a shape left out of the
+  // whole scene, not only of what is drawn, and its Field with it, so that the others were bent no more.)
+  const texture = mesh => ({ near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(2, 2, 2), farOrigin: new THREE.Vector3(),
+    farSpacing: .2, farCounts: new THREE.Vector3(2, 2, 2), band: .2, threshold: .15, cap: 1, stride: 1, name: mesh.uuid });
+  const told = (objects, coming, shapes = objects) => {
+    const undrawable = new Set(), waiting = new Set(), why = [], asks = new Map();
+    const sources = sdfPreviewShapes(objects, new Set(shapes), undrawable, mesh => {
+      asks.set(mesh, (asks.get(mesh) ?? 0) + 1);
+      return coming.includes(mesh) ? undefined : mesh.userData.none ? null : texture(mesh);
+    }, waiting, why);
+    assert.deepEqual([...asks.values()].filter(count => count !== 1), [], 'each is asked about once');
+    return { groups: sources.filter(Boolean).map(source => ids(...source.shapes.map(entry => entry.mesh)).join(' ')).sort(), nulls: sources.filter(source => !source).length,
+      waiting: ids(...waiting), undrawable: ids(...undrawable), why, bends: sources.map(source => source?.warps?.length ?? 0) };
+  };
+  const drawn = (...groups) => groups.map(group => ids(...group).join(' ')).sort();
+  const same = (objects, coming, groups, nulls, waits = coming) => {
+    const { groups: found, nulls: none, waiting, undrawable, why } = told(objects, coming);
+    assert.deepEqual({ found, none, waiting, undrawable, why }, { found: drawn(...groups), none: nulls, waiting: ids(...waits), undrawable: [], why: [] });
+  };
+  // In the middle of a row: the two it joins are drawn apart until it comes, then all three as one.
+  const left = shape(0), late = volume(.8), right = shape(1.6), row = [left, late, right];
+  same(row, [late], [[left], [right]], 1); same(row, [], [row], 0);
+  // A cutter: what it cuts is drawn whole until then, as with a hidden one.
+  const cutter = volume(.5); cutter.userData.sdf = { operation: 'subtract', blend: 0 };
+  same([left, cutter], [cutter], [[left]], 1); same([left, cutter], [], [[left, cutter]], 0);
+  // Alone, nothing is drawn, and it is said to wait. Two that wait in one form: one group waits. Two in two: two.
+  same([late], [late], [], 1);
+  const other = volume(1.4), far = volume(20);
+  same([left, late, other], [late, other], [[left]], 1); same([left, late, far], [late, far], [[left]], 2);
+  // One of two is there: it is drawn, with what it touches.
+  same([left, late, other], [other], [[left, late]], 1);
+  // Beside one that can have no textures the whole form is left to its mesh, and nothing of it waits.
+  const never = volume(1.4); never.userData.none = true;
+  const stuck = told([left, late, never], [late]);
+  assert.deepEqual([stuck.groups, stuck.nulls, stuck.waiting, stuck.undrawable, stuck.why.length], [[], 1, [], ids(left, late, never), 1]);
+  // Under one Field with it, the others are bent as they were.
+  const parent = new THREE.Mesh(new THREE.BufferGeometry()); parent.userData = { kind: 'null' };
+  const field = new THREE.Mesh(new THREE.BufferGeometry()); field.userData = { kind: 'field', parentId: parent.uuid, fieldTargets: null,
+    field: { radius: 3, strength: 1, translation: [0, .3, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } }; field.updateMatrixWorld();
+  const bent = shape(0), coming = volume(.8); bent.userData.parentId = coming.userData.parentId = parent.uuid;
+  const scene = [parent, field, bent, coming], before = told(scene, [coming], [bent, coming]), after = told(scene, [], [bent, coming]);
+  assert.deepEqual([before.groups, before.bends], [drawn([bent]), [1, 0]], 'bent already'); assert.deepEqual([after.groups, after.bends], [drawn([bent, coming]), [1]]);
+});
+
+test('a converted cutter is asked for its textures by each form it may cut, as far as that form\'s blend reaches', () => {
+  // (It is in the group of every form of its scope. Asked by the first alone, whose edges were hard, its far texture stopped
+  // at its own band, and the soft cut through the other form was drawn as much as 3 mm too deep, for good. Wrong versions
+  // run here, each failing: the first form's ask for them all; the last answer for them all, and the first given, once
+  // something else of the scene waits and the forms are grouped again; each asked again then.)
+  for (const hardFirst of [true, false]) for (const [late, refused] of [[false, false], [true, false], [false, true], [true, true]]) {
+    const hard = shape(-1), soft = shape(1, .3), cutter = volume(), coming = volume(30), [first, second] = ids(hard, soft);
+    cutter.geometry = new THREE.BoxGeometry(4, .2, .2).toNonIndexed(); cutter.userData.sdf = { operation: 'subtract', blend: 0 };
+    // (Groups are gathered in the order of their shapes' ids.)
+    [hard.uuid, soft.uuid] = hardFirst ? [first, second] : [second, first];
+    const texture = { near: null, far: null, nearOrigin: new THREE.Vector3(), nearSpacing: .05, nearCounts: new THREE.Vector3(2, 2, 2), farOrigin: new THREE.Vector3(),
+      farSpacing: .2, farCounts: new THREE.Vector3(2, 2, 2), band: .2, threshold: .15, cap: 1, stride: 1, name: 'cutter' };
+    const objects = [hard, soft, cutter, ...(late ? [coming] : [])], asks = [], undrawable = new Set(), waiting = new Set();
+    const sources = sdfPreviewShapes(objects, new Set(objects), undrawable, (mesh, reach, near) => {
+      if (mesh === coming) return undefined;
+      asks.push([reach, ...near].map(value => +value.toFixed(3)).join(' '));
+      return refused && reach > 0 ? null : texture;
+    }, waiting, []);
+    const told = `${hardFirst ? 'the hard' : 'the soft'} form first${late ? ', a Cage on its way' : ''}${refused ? ', its farther textures not to be had' : ''}`;
+    // (A shape on its way is a form of the scene as well, and the cutter is in its group.)
+    assert.deepEqual(asks.sort(), [...(late ? ['0 0 0'] : []), '0 0 0', '0.3 0.075 0.075'], told);
+    assert.deepEqual(sources.filter(Boolean).map(source => ids(...source.shapes.map(entry => entry.mesh)).join(' ')).sort(),
+      [hard, ...(refused ? [] : [soft])].map(form => ids(form, cutter).join(' ')).sort(), told);
+    assert.deepEqual([ids(...waiting), ids(...undrawable)], [late ? ids(coming) : [], refused ? ids(soft, cutter) : []], told);
+  }
 });
 
 // A row of groups that touch, each a shape with a cutter of its own: one connected shape.

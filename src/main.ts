@@ -72,6 +72,8 @@ import { isInstance, resolveInstanceSources } from './instances';
 import { createWireOverlay, loadWire, setWireDisplay, wireDisplay, WIRE_LABELS, type WireDisplay } from './wire-display';
 import { gridGeometry } from './grid';
 import { convertSDFVolumes, isSDF, NEW_SDF, normalizeSDF, normalizeSDFMeshing, sdfAddingParts, sdfDisplayBends, sdfFormOutOfView, sdfFormParts, sdfFormSignature, sdfJobObjects, sdfNearestShape, sdfPreviewShapes, sdfShapeAt, sdfSeed, type SDFShape, type SDFWasm } from './sdf';
+import { createPointerHeld } from './pointer-held';
+import { QUIET_MS } from './program-queue';
 import { createRaymarchPreview, matrixLook, matrixRayWhole, previewGroup, previewProgram, previewRefusal, type PreviewGroup, type PreviewSource, type PreviewVolume } from './sdf-raymarch';
 import { createPreviewMemo, groupsDiffer } from './preview-memo';
 import { packDeformers, SDF_DISPLAY_SHADER } from './sdf-warp';
@@ -1595,14 +1597,22 @@ async function main() {
   const previewGroups = createPreviewMemo<{ undrawable: Set<THREE.Mesh>; sources: (PreviewSource | null)[]; groups: (PreviewGroup | null)[]; shortcuts: (Uint8Array | null)[]; why: string[] }>();
   // Why the groups the display leaves to their meshes are left to them (Stats → Display).
   let meshedWhy: string[] = [];
-  const raymarch = createRaymarchPreview(scene, renderer, { compiled: () => compiledAllowed && compiledSDF, onCompiled: invalidate });
+  // (Its programs are built while nothing moves and no hand is on the page: a moment's wait then is not felt. The bent
+  // ones ahead, once a soft pull may leave the first Field.)
+  let lastMoved = -Infinity;
+  const pointerHeld = createPointerHeld(window);
+  const raymarch = createRaymarchPreview(scene, renderer, { compiled: () => compiledAllowed && compiledSDF, onCompiled: invalidate, bends: () => !!softSpot?.bends,
+    // (?sdf-build=between: as with a graphics card, where the browser has none. For tests.)
+    between: new URLSearchParams(location.search).get('sdf-build') === 'between' || undefined,
+    quiet: () => !pointerHeld() && performance.now() - lastMoved > QUIET_MS && !hasActiveGesture() && !sliderDragging() && !placementActive(),
+    held: () => pointerHeld() || placementActive() });
   // Light & environment (light-controls.ts), made once the display is: the
   // shadows of the shapes the GPU draws, from the greyball's key light.
   let light: ReturnType<typeof createLightControls> | null = null;
   const ambientOcclusion = createAmbientOcclusion(renderer, scene, view.camera, display.rendered, { refine: refineFrame,
     depthExtra: { draw: (target, camera) => raymarch.drawDepth(target, camera), key: out => raymarch.depthKey(out), shadowKey: out => raymarch.shadowKey(out),
       occlude: (target, camera, stage, o) => raymarch.drawOcclusion(target, camera, stage, o),
-      shadow: (target, camera, o) => raymarch.drawShadow(target, camera, o) },
+      shadow: (target, camera, o) => raymarch.drawShadow(target, camera, o), ready: what => raymarch.ready(what), timed: () => raymarch.timed, slower: () => raymarch.slower },
     worldSpace: (strength, radius, power) => raymarch.setOcclusion(strength, radius, power),
     motionMode: () => motionMode,
     shadow: always => light && sdfDisplayOn() && raymarch.shown ? light.shadow(view.camera, always) : null });
@@ -1898,6 +1908,8 @@ async function main() {
   // Whether the last frame was a moving one drawn sharper than Auto's resolution, the last frame's resolution, and
   // whether it was a moving one.
   let sharpened = false, drawnScale = 1, movedLast = false;
+  // How many times as long as it should the last frame can have taken: a program stood in for a form's own (sdf-raymarch.ts slower).
+  let slower = 1;
   // How frames of flat colours are followed (moving-resolution.ts): told afresh each frame.
   const flatFollowed = { climbs: false, script: 0 };
   // Frames drawn at rest since the last moving one, while flat colours are shown (for tests).
@@ -1929,6 +1941,7 @@ async function main() {
     // A moving view may be drawn at a lower resolution; once still, a full frame.
     const moving = cameraChanged || hasActiveGesture() || sliderDragging();
     if (moving) {
+      lastMoved = performance.now();
       if (lastMovingFrame !== null && time - lastMovingFrame < 250) {
         frameTimes.push({ interval: time - lastMovingFrame, script: scriptMs });
         if (frameTimes.length > 60) frameTimes.shift();
@@ -1941,7 +1954,8 @@ async function main() {
     // (Nor a frame of flat colours, Matrix's or Analysis's: those have a level of their own, below, kept for the
     // scene and no longer. What Auto learns is stored, and a heavy Matrix scene must not leave every later one soft.)
     const flatFrames = flatShown !== null;
-    const motionFrame = motion.frame(time, moving, scriptMs, !ambientOcclusion.probation() && !sharpened && !flatFrames);
+    // (One drawn by a program that stood in for a form's own, on its way, was slower than the frames to come: it counts for less.)
+    const motionFrame = motion.frame(time, moving, scriptMs, !ambientOcclusion.probation() && !sharpened && !flatFrames, slower);
     // Under Auto the resolution while moving follows the frames themselves (moving-resolution.ts), told of every
     // frame so that it knows the display's pace.
     // - Sharper while moving: the frames Auto draws below full resolution, at the step the card's time allows.
@@ -1957,6 +1971,7 @@ async function main() {
     if (flatFrames) { if (moving || motionFrame.settleIn !== undefined) motionFrame.scale = flatMovingScale(motionMode, motionFrame.scale, step); }
     else if (adapting && motionFrame.scale < 1) motionFrame.scale = step;
     sharpened = adapting && moving && motionFrame.scale > motion.movingScale;
+    const still = !moving && motionFrame.settleIn === undefined;
     clearTimeout(settleTimer);
     if (motionFrame.settleIn !== undefined) settleTimer = setTimeout(invalidate, motionFrame.settleIn);
     // Script time before drawing: a draw call can block when the GPU is behind,
@@ -1995,12 +2010,14 @@ async function main() {
       const active = selected[selected.length - 1], marked = new Set(selected);
       // (A render shows no selection.)
       const selection = (mesh: THREE.Mesh) => renderMode.active ? 0 : mesh === active ? 2 : marked.has(mesh as ModelMesh) ? 1 : 0;
-      // Shapes in groups no preview draws (converted meshes until their textures are ready, too many deformers).
-      // (Not a converted mesh whose textures are being made: it waits.)
+      // Shapes in groups no preview draws (too many deformers, or converted meshes that can have no textures).
+      // (Not a converted mesh or a Cage whose textures are being made: it waits, and what it will blend with is
+      // drawn without it until then, as it was before it came. In the drag preview its whole group waits, and shows
+      // its meshes.)
       volumeTextures.frame();
       const regroup = () => {
         const undrawable = new Set<THREE.Mesh>(), why: string[] = [];
-        const sources = drawn.size ? sdfPreviewShapes(objects, drawn, undrawable, previewVolume, undefined, why) : [];
+        const sources = drawn.size ? sdfPreviewShapes(objects, drawn, undrawable, previewVolume, pure ? new Set() : undefined, why) : [];
         const groups = sources.map(source => {
           if (!source) return null;
           const program = previewProgram(wasm, source), group = previewGroup(source, program, selection, raymarch.warps, raymarch.roomy, tightVolumes);
@@ -2065,10 +2082,13 @@ async function main() {
       // (The rows the rays' width is reckoned for: for tests, beside the pixels the frame is drawn at, below.)
       rayRows = String(Math.round(rows));
       if (viewport.dataset.rayRows !== rayRows) viewport.dataset.rayRows = rayRows;
+      // (Where this frame goes, for which its programs are chosen: a render at rest, into targets of its own.)
+      const flat = !renderMode.active && (surfaceAnalysis.enabled || !!matrixPreview.shading());
+      const straight = !(renderMode.active && still) && ambientOcclusion.straight(motionFrame.scale, flat, () => !!light?.shadow(view.camera));
       // The outline is about 1.5 CSS pixels wide, as selection.ts draws it.
       raymarch.show(previewed, pixel, renderMode.active ? 0 : 1.5 * rows / Math.max(1, renderer.domElement.clientHeight),
         camera instanceof THREE.PerspectiveCamera ? camera.getWorldPosition(new THREE.Vector3()) : undefined,
-        renderMode.active ? null : matrixPreview.shading() ?? (surfaceAnalysis.enabled ? surfaceAnalysis.shading : null));
+        renderMode.active ? null : matrixPreview.shading() ?? (surfaceAnalysis.enabled ? surfaceAnalysis.shading : null), straight);
       // (What each Cage drawn was drawn from, its own textures or others standing in: a new form while it is dragged,
       // Stats' Cages line counts. Only those drawn from textures are looked at, a few, not every object: a scene
       // without a Cage spends nothing on it.)
@@ -2165,7 +2185,6 @@ async function main() {
         // With no mesh drawn, every surface is the GPU display's: it reads the
         // occlusion from the distance field (world space) as it draws.
         const worldSpace = previewed.length > 0 && !display.rendered.some(drawsSurface);
-        const still = !moving && motionFrame.settleIn === undefined;
         flatShown = null;
         // A render: refining at rest, the display's own frame while moving.
         if (renderMode.active) {
@@ -2199,10 +2218,15 @@ async function main() {
         const occlusionMode = ambientOcclusion.mode, occlusionStill = String(ambientOcclusion.still);
         if (viewport.dataset.occlusion !== occlusionMode) viewport.dataset.occlusion = occlusionMode;
         if (viewport.dataset.occlusionStill !== occlusionStill) viewport.dataset.occlusionStill = occlusionStill;
-        // And how far a still view's has refined: the frames it adds up, and whether it is done.
-        const { frames, done } = ambientOcclusion.refined;
+        // And how far a still view's has refined: the frames it adds up, and whether it is done (with no program on its
+        // way that the shapes would be drawn again with: another frame follows it).
+        const { frames, done: refined } = ambientOcclusion.refined, done = refined && raymarch.settled;
         if (viewport.dataset.occlusionFrames !== String(frames)) viewport.dataset.occlusionFrames = String(frames);
         if (viewport.dataset.occlusionDone !== String(done)) viewport.dataset.occlusionDone = String(done);
+        // (And whether the frame had all that it asked for, also with the occlusion off: nothing it went without, and no
+        // form drawn by a program that only stands in.)
+        const whole = String(raymarch.settled && !ambientOcclusion.lacking);
+        if (viewport.dataset.displayWhole !== whole) viewport.dataset.displayWhole = whole;
         // And a still view's shadows of a room's lights: the refining frames drawn so far.
         const shadowsRefined = String(ambientOcclusion.shadowRefinement.frames);
         if (viewport.dataset.shadowsRefined !== shadowsRefined) viewport.dataset.shadowsRefined = shadowsRefined;
@@ -2218,6 +2242,7 @@ async function main() {
       for (const object of guidesHidden) object.visible = true;
       if (stage) ambientOcclusion.time(null); else gpuTimer.end();
     }
+    slower = raymarch.slower;
     // (What this frame drew the scene into, in pixels: the canvas's own, or fewer while moving. And the same,
     // with its rays' rows, of the last frame drawn while the view moved, which stays to be read once it rests. For tests.)
     const { width: drawnWidth, height: drawnHeight } = ambientOcclusion.drawn, framePixels = `${drawnWidth}x${drawnHeight}`;

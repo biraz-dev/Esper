@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
-import { standInRenderer } from './display-sources.mjs';
+import { asCompiled, programName, standInRenderer, standInTimer } from './display-sources.mjs';
 
 // How a Cage's curves are lit. The display's crease rule (src/sdf-raymarch.ts surfaceGradient) reads a surface's slope
 // a pixel wide wherever the form curves tighter than about seven of its grid's cells, and so lit a Cage there as flat
 // tiles, one a cell, along the edge of every shade (the owner's tube, 24 December). A Cage is lit by the rule a
 // converted mesh has for its Smooth shading tick (src/volume-shading.ts), without a tick, and by its six nearest
-// readings alone. Its group's own program holds the rule, and so does every interpreter of an unbent group, a Cage in it
-// or not: the one that drew the scene before the first Cage lights it so at once, with nothing more to compile, and
-// stands in for each new program without a change of light.
+// readings alone. Its group's own program holds the rule, and so does the general program of unbent groups, which is
+// told by each shape whether to use it: the one that drew the scene before the first Cage lights it so at once, with
+// nothing more to compile, and stands in for each new program without a change of light.
 
 const generated = name => readFileSync(new URL(`../src/generated/${name}`, import.meta.url));
 const { cageLab } = await import('../src/generated/cage-scripts.js');
@@ -21,7 +21,7 @@ const { newCageMesh } = await load('cage-record');
 const { setCageGridMaker, clearCageGrids, cagesSettled } = await load('cage-volumes');
 const { smoothLight } = await load('grid-shape');
 const { sdfPreviewShapes, sdfSeed } = await load('sdf');
-const { SHADE_READS_NEAREST, shadedGradientGLSL, shadedSlope, volumeShadeGLSL } = await load('volume-shading');
+const { SHADE_READS_NEAREST, litSlopeGLSL, shadedGradientGLSL, shadedSlope, volumeShadeGLSL } = await load('volume-shading');
 const { createRaymarchPreview, previewGroup, previewProgram, PREVIEW_VOLUMES, programKey, smoothSlots } = await load('sdf-raymarch');
 const wasm = new WebAssembly.Instance(new WebAssembly.Module(generated('sphere.wasm'))).exports;
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
@@ -44,12 +44,13 @@ const textures = { near: null, far: null, nearOrigin: new THREE.Vector3(), nearS
 /** One shape's group as the display takes it, a new one each time as each frame makes it. */
 const drawn = (mesh, objects = [mesh], held = textures) => { const [source] = sdfPreviewShapes(objects, new Set([mesh]), undefined, () => ({ ...held })); return previewGroup(source, previewProgram(wasm, source)); };
 const holds = (slots, material) => material.fragmentShader.includes(shadedGradientGLSL(slots, 0, PREVIEW_VOLUMES)), CAGE = 1 << PREVIEW_VOLUMES, MESH = 1;
-/** What an interpreter holds: a Cage's rule in every slot but those of `ticked` converted meshes, which have their own. */
-const every = (ticked = 0) => ticked | (CAGE - 1 & ~ticked) << PREVIEW_VOLUMES;
+/** What the graphics card's compiler reads of a program; and whether the general program's rule, for any grid in any slot, is in it. */
+const read = material => asCompiled(material.fragmentShader, material.defines), holdsAll = material => read(material).includes(litSlopeGLSL('told', 0, PREVIEW_VOLUMES));
 
-/** The display with a renderer that compiles when the test says so (`ready`), its one box and the shadow of what it shows. */
+/** The display with a renderer that compiles when the test says so (`ready`), its one box and the shadow of what it shows.
+ * `pass`: the time between frames, in which programs are asked for and looked at. */
 function display(options) {
-  const renderer = standInRenderer(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), preview = createRaymarchPreview(scene, renderer, options);
+  const { later, now, pass } = standInTimer(), renderer = standInRenderer(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), preview = createRaymarchPreview(scene, renderer, { later, now, ...options });
   camera.position.set(0, 2, 8); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
   const show = what => { preview.show([what.isMesh ? drawn(what) : what], 1e-3); return scene.children.find(child => child.userData.gpuPreview).material; };
   const shadow = () => {
@@ -59,7 +60,7 @@ function display(options) {
     const [material] = renderer.drawn.filter(one => one.defines?.SHADOW_PASS !== undefined);
     return material;
   };
-  return { renderer, preview, show, shadow };
+  return { renderer, preview, show, shadow, pass };
 }
 
 test('a Cage\'s curves are lit smoothly, always; a converted mesh\'s by its Smooth shading tick', () => {
@@ -143,76 +144,85 @@ test('the shader reads the near texture as that rule does: once at the point and
   assert.match(both, /took = volumeShade0\([\s\S]*took = volumeShade1\(/);
 });
 
-// (These seen failing on the wrong versions: no rule in the interpreter, or none in the larger one; one with the rule made
-// for the first Cage, in place of the one that drew the scene; the rule left out of the Cage's own program, or out of a
-// ticked mesh's stand-in; the shadow's interpreter with the rule in it, made either way; the rule asked for once in the
-// picture and once more for a render's normals.)
-test('the first Cage waits for no other interpreter: the one that drew the scene lights it by the rule, and casts its shadow, until its own program is ready with the rule', async () => {
-  const { renderer, preview, show, shadow } = display({});
+// (These seen failing on the wrong versions: no rule in the general program, or none in the larger one; one with the rule
+// made for the first Cage, in place of the one that drew the scene; the rule left out of the Cage's own program; the
+// shape not telling the general program how it is lit; the shadow's program with the rule in it; the rule asked for in
+// two places, or its share of the light mixed in nowhere; the general program's shadow let go of before the Cage's own is built.)
+test('the first Cage waits for no other program: the general one that drew the scene lights it by the rule, and casts its shadow, until its own are built, with the rule', () => {
+  const { renderer, preview, show, shadow, pass } = display({}), own = material => programName(material).startsWith('own');
   try {
-    const interpreter = show(ball), itsShadow = shadow();
-    assert.equal(interpreter.defines.ESPER_SDF_COMPILED, undefined, 'the interpreter while the ball\'s own program compiles');
-    assert.equal(show(cage), interpreter, 'the same one draws the Cage: nothing to compile before the frame');
-    assert.ok(holds(every(), interpreter), 'and lights it by the rule, whichever slot it has: no tiles until its own program is ready, nor at its group\'s next one');
-    assert.doesNotMatch(itsShadow.fragmentShader, /volumeShade/);
-    assert.equal(interpreter.fragmentShader.match(/shadedGradient\(/g).length, 2, 'the rule\'s definition, and one place that asks for it: a second one is one more copy of it, and of the field, for everyone\'s first wait');
-    assert.equal(shadow().fragmentShader, itsShadow.fragmentShader, 'the same code casts its shadow, so the same program');
-    assert.ok(renderer.compiled.length > 0 && renderer.compiled.every(material => material.defines.ESPER_SDF_COMPILED !== undefined), 'all that is compiled, behind the frames, is groups\' own programs');
-    // Its own program ready, and its shadow's not yet: that same code still casts it.
-    renderer.ready = material => material.defines.SHADOW_PASS === undefined;
-    const own = show(cage);
-    assert.notEqual(own.defines.ESPER_SDF_COMPILED, undefined); assert.ok(holds(CAGE, own), 'its own program lights it by the rule');
-    assert.equal(shadow().fragmentShader, itsShadow.fragmentShader);
-    renderer.ready = () => true;
-    assert.notEqual(shadow().defines.ESPER_SDF_COMPILED, undefined);
-    assert.ok(!show(ball).fragmentShader.includes('shadedGradient(vec3 p'));
+    renderer.ready = material => !own(material);
+    const general = show(ball), itsShadow = shadow(); pass({ ms: 1000 });
+    assert.deepEqual([general, itsShadow].map(programName), ['general', 'general SHADOW_PASS'], 'while the ball\'s own go on compiling');
+    const before = renderer.compiled.length;
+    assert.equal(show(cage), general, 'the same one draws the Cage: nothing to build before the frame'); assert.equal(shadow(), itsShadow);
+    assert.ok(holdsAll(general), 'and lights it by the rule, whichever slot it has: no tiles until its own program is built, nor at its group\'s next one');
+    assert.equal(general.uniforms.sizes.value[1], 2, 'told that it is lit as a Cage');
+    assert.equal(read(general).match(/\blitSlope\(/g).length, 2, 'the rule\'s definition, and one place that asks for it');
+    assert.match(read(general), /took = litSlope\(point, value, lit\);\s*if \(took > 0\.9999\) \{ gradient = lit; told = true; \}/); assert.match(read(general), /gradient = mix\(gradient, lit, took\);/);
+    assert.doesNotMatch(read(itsShadow), /volumeShade/);
+    pass({ ms: 1000 }); assert.ok(renderer.compiled.slice(before).every(own), 'all that is compiled for it are its group\'s own programs');
+    // Its own program built, and its shadow's not yet: the general one goes on casting it.
+    renderer.ready = material => programName(material) !== 'own SHADOW_PASS'; pass({ ms: 1000 });
+    const its = show(cage);
+    assert.equal(programName(its), 'own'); assert.ok(holds(CAGE, its), 'its own program lights it by the rule');
+    assert.equal(shadow(), itsShadow); pass({ ms: 1000 }); assert.equal(shadow(), itsShadow, 'nor while its shadow\'s own is on its way');
+    renderer.ready = () => true; pass({ ms: 1000 });
+    assert.equal(programName(shadow()), 'own SHADOW_PASS');
+    assert.equal(show(ball), general); pass({ ms: 1000 });
+    const balls = show(ball); assert.equal(programName(balls), 'own'); assert.doesNotMatch(balls.fragmentShader, /shadedGradient\(vec3 p/);
   } finally { preview.dispose(); }
 });
 
-// (A bent group's shader is at the edge of what software WebGL compiles: no line more. The light's rule stands aside
-// under a bend, so that a tick there changes nothing, and is not worth a wait: it brought the rule along unused, and
-// with it a shader to compile, seconds of it. Seen failing so, and with a Cage's rule in every bent interpreter that is
-// not the plain one.)
-test('in a group a Field bends, a Cage and a ticked mesh are lit as before, by the shader it always had', () => {
+// (Under a bend the light's rule stands aside, so that a tick there changes nothing, and is not worth a program of its
+// own: it brought the rule along unused, and with it seconds of building. Seen failing so, and with the rule in the
+// bent general program.)
+test('in a group a Field bends, a Cage and a ticked mesh are lit by the crease rule, and a tick makes no new program', () => {
   // (A lattice about it, one of its points moved.)
   const [group, lattice] = [0, 1].map(() => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial())), offsets = Array(81).fill(0), bent = newCageMesh(cageForm('curl'), white, 'white');
   offsets[13 * 3 + 1] = .2; group.userData = { kind: 'null', parentId: null }; lattice.userData = { kind: 'lattice', parentId: group.uuid, lattice: { targets: null, offsets } };
   lattice.scale.set(8, 8, 8); lattice.updateMatrixWorld(); bent.userData.parentId = group.uuid; bent.updateMatrixWorld();
-  const make = () => drawn(bent, [group, bent, lattice]), { renderer, preview, show } = display({});
+  const make = () => drawn(bent, [group, bent, lattice]), { renderer, preview, show: frame, pass } = display({});
+  // (A frame, the time after it, and the next one: with its own program, if that is built.)
+  const show = what => { frame(what); pass({ ms: 1000 }); return frame(what); };
   try {
     assert.equal(smoothSlots(make()), CAGE); assert.equal(make().deformers.count, 1);
-    for (const compiled of [false, true]) {
-      renderer.ready = () => compiled;
-      const material = show(make());
-      assert.notEqual(material.defines.WARPED, undefined); assert.equal(material.defines.ESPER_SDF_COMPILED !== undefined, compiled);
-      assert.equal(material.userData.smooth, undefined); assert.doesNotMatch(material.fragmentShader, /volumeShade/);
+    for (const whose of ['general', 'own']) {
+      renderer.ready = material => whose === 'own' || programName(material).startsWith('general');
+      const its = show(make());
+      assert.equal(programName(its), `${whose} bent`); assert.doesNotMatch(read(its), /volumeShade|litSlope/);
       const mesh = converted(true); mesh.userData.parentId = group.uuid;
       const ticked = show(drawn(mesh, [group, mesh, lattice]));
-      assert.notEqual(ticked.defines.WARPED, undefined); assert.equal(ticked.userData.smooth, undefined); assert.doesNotMatch(ticked.fragmentShader, /volumeShade/);
+      assert.equal(programName(ticked), `${whose} bent`); assert.doesNotMatch(read(ticked), /volumeShade|litSlope/);
       const plain = converted(false); plain.userData.parentId = group.uuid;
-      assert.equal(show(drawn(plain, [group, plain, lattice])).fragmentShader, ticked.fragmentShader, 'the tick compiles nothing there');
-      // (With Crisp edges, or a texture widened for a wide blend, the interpreter is one of its own: neither does that hold it.)
+      assert.equal(show(drawn(plain, [group, plain, lattice])).fragmentShader, ticked.fragmentShader, 'the tick makes no other text');
+      // (Read with Crisp edges its own is another: neither does that hold it.)
       const crisp = show(drawn(mesh, [group, mesh, lattice], { ...textures, crisp: true }));
-      assert.equal(crisp.userData.crisp, 1); assert.notEqual(crisp.defines.WARPED, undefined); assert.doesNotMatch(crisp.fragmentShader, /volumeShade/);
+      assert.equal(programName(crisp), `${whose} bent`); assert.doesNotMatch(read(crisp), /volumeShade|litSlope/);
+      assert.equal(crisp.fragmentShader === ticked.fragmentShader, whose === 'general'); assert.equal(crisp.uniforms.sizes.value[2], 1, 'the general one is told');
     }
   } finally { preview.dispose(); }
 });
 
-test('where a Cage has no program of its own to wait for, the interpreter lights it by the rule; so does the larger one of a group of many shapes; a converted mesh\'s stand-in holds its tick\'s rule as it did', () => {
-  // The general shader (Settings, Troubleshooting), and a program that does not link.
+test('where a Cage has no program of its own to wait for, the general one lights it by the rule; so does the larger one of a group of many shapes; a converted mesh\'s tick is told to it', () => {
+  // The general program alone (Settings, Troubleshooting), and a program that does not link.
   const general = display({ compiled: () => false });
-  try { const material = general.show(cage); assert.equal(material.defines.ESPER_SDF_COMPILED, undefined); assert.ok(holds(every(), material)); } finally { general.preview.dispose(); }
-  const failing = display({}), warn = console.warn;
-  failing.renderer.ready = () => true; failing.renderer.links = () => false; console.warn = () => {};
-  try { for (const frame of [1, 2]) { const material = failing.show(cage); assert.equal(material.defines.ESPER_SDF_COMPILED, undefined); assert.ok(holds(every(), material), `frame ${frame}`); } } finally { console.warn = warn; failing.preview.dispose(); }
+  try { for (let frame = 0; frame < 2; frame++) { const material = general.show(cage); general.renderer.ready = () => true; general.pass(); assert.equal(programName(material), 'general'); assert.ok(holdsAll(material)); } } finally { general.preview.dispose(); }
+  const failing = display({}), warn = console.warn, isOwn = material => programName(material).startsWith('own');
+  failing.renderer.ready = () => true; failing.renderer.links = material => !isOwn(material); console.warn = () => {};
+  try {
+    for (const frame of [1, 2, 3]) { const material = failing.show(cage); assert.equal(programName(material), 'general', `frame ${frame}`); assert.ok(holdsAll(material)); failing.pass(); }
+    assert.equal(failing.renderer.compiled.filter(isOwn).length, 1, 'tried, once');
+  } finally { console.warn = warn; failing.preview.dispose(); }
   const many = display({}), balls = Array.from({ length: 20 }, (_, n) => { const mesh = ball.clone(); mesh.userData = structuredClone(ball.userData); mesh.position.set(n / 4 - 2, 0, 0); mesh.updateMatrixWorld(); return mesh; });
   try {
     const [source] = sdfPreviewShapes([cage, ...balls], new Set([cage, ...balls]), undefined, () => ({ ...textures })), group = previewGroup(source, previewProgram(wasm, source), undefined, true, true);
-    assert.equal(group.large, true); assert.ok(holds(every(), many.show(group)));
+    assert.equal(group.large, true); const material = many.show(group); assert.equal(programName(material), 'general large'); assert.ok(holdsAll(material));
   } finally { many.preview.dispose(); }
   const waiting = display({});
   try {
-    const material = waiting.show(converted(true));
-    assert.equal(material.defines.ESPER_SDF_COMPILED, undefined); assert.ok(holds(every(MESH), material), 'a ticked mesh\'s lighting does not go back and forth as its group changes');
+    const material = waiting.show(converted(false)); assert.equal(material.uniforms.sizes.value[1], 0);
+    assert.equal(waiting.show(converted(true)), material); assert.equal(material.uniforms.sizes.value[1], 1, 'a ticked mesh\'s lighting does not go back and forth as its group changes');
+    assert.ok(holdsAll(material));
   } finally { waiting.preview.dispose(); }
 });

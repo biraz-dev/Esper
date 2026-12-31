@@ -80,10 +80,10 @@ function fieldTransform(deformation: Extract<SDFDeformation, { kind: 'field' }>,
 export function packDeformers(stacks: SDFDeformation[][], roomy = false): PreviewDeformers | null {
   const ids: string[] = [], found: SDFDeformation[] = [];
   for (const stack of stacks) for (const deformation of stack) if (!ids.includes(deformation.id)) { ids.push(deformation.id); found.push(deformation); }
-  // (Fields that flow take the roomier program from the first, where there is one: a fourth pull would else wait for it
-  // to be made, seconds on some graphics cards, with the hand held out.)
+  // (The roomier program from the first, wherever there is one: the general program that draws whatever is new
+  // (sdf-raymarch.ts) is then one for every bent group, and a fourth pull waits for none.)
   const flows = found.some(deformation => deformation.kind === 'field' && deformation.data.flow === true);
-  const many = found.length > PREVIEW_DEFORMERS || roomy && flows, room = many ? PREVIEW_DEFORMERS_MORE : PREVIEW_DEFORMERS, order = stackRoom(many);
+  const many = found.length > PREVIEW_DEFORMERS || roomy, room = many ? PREVIEW_DEFORMERS_MORE : PREVIEW_DEFORMERS, order = stackRoom(many);
   if (!stacks.length || stacks.length > PREVIEW_WARPS || many && !roomy || found.length > room || stacks.some(stack => !stack.length || stack.length > (many ? room : STACK_DEPTH))) return null;
   // A long pull squeezes space too hard for the warp's texture, and is undone step by step instead (sdf-raymarch.ts
   // warpBack), which a lattice in the same stack cannot be: past two reaches such a stack is drawn from its mesh.
@@ -476,7 +476,7 @@ export function createWarpPass(renderer: THREE.WebGLRenderer) {
   };
   // (Those for Fields that flow, and for many, are made only when first drawn with.)
   const programs = new Map<string, ReturnType<typeof made>>();
-  const programFor = ({ flows, many }: PreviewDeformers) => {
+  const programFor = ({ flows, many }: Pick<PreviewDeformers, 'flows' | 'many'>) => {
     const name = `${flows} ${many}`; let program = programs.get(name);
     if (!program) programs.set(name, program = made(flows, many));
     return program;
@@ -487,18 +487,23 @@ export function createWarpPass(renderer: THREE.WebGLRenderer) {
   quad.frustumCulled = false;
   const targets = new Map<string, { target: THREE.WebGL3DRenderTarget; signature: number[] }>();
   const same = (a: number[], b: number[]) => a.length === b.length && a.every((value, i) => value === b[i]);
+  // A warp's texture: how far each point of a box is moved back.
+  const warpTarget = (size: number) => {
+    const target = new THREE.WebGL3DRenderTarget(size, size, size,
+      { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, stencilBuffer: false,
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+    target.texture.wrapS = target.texture.wrapT = target.texture.wrapR = THREE.ClampToEdgeWrapping;
+    return target;
+  };
+  let small: THREE.WebGL3DRenderTarget | null = null;
   return {
+    /** What a soft pull's warp is solved with, to be built ahead of the first (program-queue.ts), and a target of its kind. */
+    ahead(many: boolean) { return { material: programFor({ flows: true, many }).material, target: small ??= warpTarget(1) }; },
     /** Stack `stack` of `deformers` over `box`, solved again only when they
      * or the box changed since `key` last asked (one target per key). */
     warp(key: string, deformers: PreviewDeformers, offsets: THREE.DataTexture, stack: number, box: THREE.Box3): THREE.Data3DTexture {
       let entry = targets.get(key);
-      if (!entry) {
-        const target = new THREE.WebGL3DRenderTarget(WARP_RESOLUTION, WARP_RESOLUTION, WARP_RESOLUTION,
-          { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, stencilBuffer: false,
-            minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
-        target.texture.wrapS = target.texture.wrapT = target.texture.wrapR = THREE.ClampToEdgeWrapping;
-        targets.set(key, entry = { target, signature: [] });
-      }
+      if (!entry) targets.set(key, entry = { target: warpTarget(WARP_RESOLUTION), signature: [] });
       // What the warp depends on: the stack's deformers (with the lattices'
       // offsets) and the box.
       const room = stackRoom(deformers.many), order = Array.from(deformers.stacks.subarray(stack * room, stack * room + room));
@@ -535,6 +540,6 @@ export function createWarpPass(renderer: THREE.WebGLRenderer) {
     retain(keep: Set<string>) {
       for (const [key, entry] of targets) if (!keep.has(key)) { entry.target.dispose(); targets.delete(key); }
     },
-    dispose() { for (const entry of targets.values()) entry.target.dispose(); targets.clear(); for (const { material } of programs.values()) material.dispose(); programs.clear(); geometry.dispose(); },
+    dispose() { for (const entry of targets.values()) entry.target.dispose(); targets.clear(); small?.dispose(); for (const { material } of programs.values()) material.dispose(); programs.clear(); geometry.dispose(); },
   };
 }

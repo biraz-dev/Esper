@@ -2,7 +2,75 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 30 December: a Cage's face by a click anywhere on it, Shift+drag to extrude or inset, and Symmetry
+## 31 December: a new shape or Cage shows at once, and the first soft pull no longer freezes
+
+On your word of 30 December: "There is a delay in display feedback with the cage objects. I know we've been asking for a lot. But it takes a minute for the shape to pop into view when there is a bunch going on in the scene. Anyway to improve this?"
+
+**What you should see**
+
+- **A new shape is there at once, and a new Cage after a moment**, however much is in the scene. The picture no longer stands still while they come.
+- **The scene stays as it was while a Cage is being made.** Until now the form it was to join fell apart for that moment.
+- **The first soft pull goes along with your hand.** Until now the page stood still for seconds at the first one, and again for every shape added to a form that had been pulled.
+- **To try it**: a hard refresh first (Ctrl+Shift+R). Add a few shapes from the Create menu, then a Cage. Then press **B**, press on a ball and drag.
+
+**What was slow.** A form is drawn by a small program on the graphics card, one made for that form, since such a program draws fastest. The graphics driver has to build it first, and while it does, nothing on the page is drawn. So every shape you added, every new mix of shapes and every first pull waited for that. The driver keeps what it has built, which is why the wait came and went: it was at its worst in the first session after an update, and with every form that was new.
+
+**What happens now**
+
+- **Two general programs, which can draw any form, are built before you need them**: one while the scene is still empty, and one for bent forms when you switch Soft on. A new form is drawn with one of those at once. The program made for it is built afterwards, and takes over when it is ready. The picture is the same.
+- **They are built one at a time, in short pieces, while your hand rests.**
+- **The programs are quicker to build**: a form with a pull in it took 8 to 11 seconds, and takes a quarter of a second.
+
+**Measured** here on the Radeon, in a new session with nothing remembered by the graphics driver, each step on top of the one before:
+
+| | shown after, until now | now | longest standstill, until now | now |
+|---|---|---|---|---|
+| a ball in an empty scene | 0.5 s | 0.05 s | 0.5 s | none |
+| a cube, then a torus | 0.5 and 0.7 s | 0.04 s | 0.5 and 0.6 s | none |
+| Suzanne, To SDF | 1.5 s | 0.8 s | 0.8 s | none |
+| a first Cage | 1.4 s | 0.5 s | 1.1 s | 0.12 s |
+| a second Cage of another form | 1.6 s | 0.4 s | 1.3 s | 0.15 s |
+| a cone | 1.5 s | 0.06 s | 1.5 s | 0.2 s |
+| the first soft pull, in a small scene | 25.6 s | 2.8 s | 8.1 s | 0.17 s |
+| a ball added after it | 13.6 s | 0.07 s | 13.6 s | 0.23 s |
+| a Cage added after it | 14.7 s | 0.45 s | 14.4 s | 0.2 s |
+
+(The soft pull's times hold the drag itself.)
+
+**Picks made while building, all yours to change**
+
+1. **For its first second or two a new form is drawn by the general program**, which takes the graphics card up to about four times as long over a picture (3.3 ms against 0.8 for the clay of eight shapes, on the Radeon). Until now it was drawn so too, while its own was built (3.1 ms).
+2. **The soft shade between shapes, and the shadows, may come a moment after the very first shape** of a session. The first bent form, and the first of more than sixteen shapes, can take them from the whole scene for about a second, once a session; with Soft on, the bent ones are ready before.
+3. **Nothing is built while the view turns, something moves or a button is held**, for up to two seconds. After that, what the picture lacks and a new form's own colour are built all the same, a moment's wait each, and then the rest of what a form without a bend is drawn by.
+4. **A Cage still being made is left out until it comes**, and the rest of its form is drawn as it was. A Cage set to Subtract cuts nothing until then.
+
+**Limits**
+
+- **A form that blends four Cages or converted shapes** is still drawn from its mesh, so every change there waits for the mesher. That is the next update.
+- **A form bent by a Field or a Lattice** costs the graphics card a little more a frame through Vulkan, the way your Chromebook's Chrome draws: its clay about a tenth, and the shadows over a form in a Lattice about a quarter. Through OpenGL it takes as long as until now, or a little less. (All measured on the Radeon.)
+- **A Field or a Lattice added from the Create menu**, with Soft off, still builds its program as it comes: 0.2 to 0.35 s.
+- Nothing was measured on the Chromebook, and nothing was tried on Windows.
+- Seen on the way, older and not changed: with the view zoomed inside a shape, the clay there has no right colour.
+
+**What the reviews found, before it shipped** (five readers; each of these is mended, with a test that fails without its mend)
+
+- **A soft cut through one form could stay up to 3 mm too deep**, where the cutter was a converted mesh or a Cage that also reached a form with hard edges.
+- **Auto could have learned the wrong resolution from a form's first moments**: too low a one, for good, since the general program takes longer over a frame; or none at all, so that a form too heavy for full resolution stayed at it for as long as you turned it. Such a frame now counts for less. The same goes for the soft shade while moving.
+- **Memory grew with every new mix of shapes**, by about 230 MB after 300 of them. What is drawn no more is now let go of, a deleted form's own textures too.
+- **A graphics card that gave way over one of the programs built ahead would have been asked for it again, without end.** It is asked once.
+- **A program could be built under your hand** after a box in the Inspector had lost the focus, or between two clicks of a line or a polygon. And Matrix, opened just after a new shape, could still wait for one.
+- **Stats said "while shapes change"** of a still view whose soft shade was on its way. It says what it waits for; and of a render's greyball, which has no soft shade, that there is none.
+- **A render could have cost the page its display for the session**, where a graphics card builds every program of a form but the one that tells the render how thick the clay is. It is drawn by the general one there. (Never seen: tried on a stand-in card.)
+- **A form bent by a Lattice changed a little as its own program took over.** A flat face seen along its top had a sharp far edge at first, which then faded over up to ten pixels, as it always has until now. And the shadows along such a face were up to 7% too light in places (14% in a few pixels), as they too have been until now: the rays that look for the light gave up too early. Both are now right from the first moment.
+- **A change to the text these programs are made from could pass every test unseen** (26 of 34 planted ones did). Any change to it now stops the tests until its pictures have been compared.
+
+And three found by measuring and by GitHub's tests, before it shipped:
+
+- **On a computer without a graphics card, a simple drag took four times as long as until now** (66 s against 16; GitHub's tests draw so). There a general program takes ten times as long over a picture as a form's own takes to be built, so each form's own is built at once there, as it always was. The same drag takes 12 s.
+- **Through OpenGL, which Chrome may use on Linux, every plain form took the card about a third longer** (1.08 ms against 0.83 for the clay of eight shapes). The driver ran the new programs on half as many pixels at a time. It now takes as long as until now, and shadows about a sixth less.
+- **Esper as one file** (`esper-preview.html`) grew past the 9 MB it is held to, by 18 KB. It no longer carries the notes written for whoever works on the graphics programs, and is 42 KB smaller than the last one. Its pictures are the site's own.
+
+## 30 December: a Cage's face by a click anywhere on it, Shift+drag to extrude or inset, and Symmetry (live 02:11 UTC, 31 December)
 
 On your word of 30 December: "select a face by clicking on any part of the face's surface", "If you select a face on a cage and hold Shift+drag it should do an extrude with move and rotate, if you hold Shift+drag with scale, it should do an inset command", and "We need a symettry feature or check box somewhere for doing symettrical modeling commands on the cage."
 
