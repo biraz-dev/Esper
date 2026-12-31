@@ -168,3 +168,32 @@ test('point and surface snapping query frozen displayed coordinates and exclude 
     close(snap.snap(new THREE.Vector3(),{x:(screen.x+1)*300,y:(1-screen.y)*300}).position,corner);display.dispose();
   }finally{globalThis.document=previous;}
 });
+
+// An Undo makes the scene's objects anew, each under the id it had, and the mesher begins again with nothing. Its first evaluation
+// leaves to the GPU all that the GPU drew before, and gives out for the rest what stands in until it is meshed. (Wrong versions
+// seen to fail here: what stands in put in the place of a surface on show, or kept as if it had been made; kept out also where the
+// GPU had drawn the shape, or where an import was all that had shown it; what the GPU drew over taken for what was seen; the
+// surfaces still known by the objects before the Undo, so that a click found those; the frames of a surface known by them, so
+// that it stayed behind when all was moved; a surface left in the scene for an object that is gone.)
+test('over an Undo a surface on show stays until its shape is meshed again, and is the new object\'s; one the GPU drew over does not',()=>{
+  const captured=(geometry,meshes,more={})=>new Map(meshes.map(mesh=>{mesh.updateMatrixWorld(true); return [mesh,{geometry:geometry(mesh),pose:mesh.matrixWorld.clone(),frames:new Map(frames(mesh,meshes).map(frame=>[frame,frame.matrixWorld.clone()])),...more}];}));
+  // (What a surface was made with: the second one with the shape that goes, the first without it.)
+  const frames=(mesh,meshes)=>mesh===shown?meshes.filter(frame=>frame!==gone):meshes;
+  const again=mesh=>{const now=model(); now.uuid=mesh.uuid; now.position.copy(mesh.position); return now;};
+  const shown=model(),drawn=model(),gone=model(),objects=[shown,drawn,gone],scene=new THREE.Scene(); scene.add(...objects); const display=createDisplaySnapshots(scene,objects);
+  const made=new Map(objects.map(mesh=>[mesh,new THREE.BoxGeometry(.3,.3,.3)])),released=new Set(); for (const [mesh,geometry] of made) geometry.addEventListener('dispose',()=>released.add(mesh));
+  display.update([{members:[...objects],ready:false,captured:captured(mesh=>made.get(mesh),objects)}]); display.render(()=>{},[drawn]); for (const geometry of made.values()) retireGeometry(geometry); assert.equal(released.size,0);
+  const [one,two]=[again(shown),again(drawn)]; scene.remove(...objects); scene.add(one,two); objects.splice(0,3,one,two); display.renew();
+  assert.equal(display.snapshotCount,2); assert.deepEqual([...released],[gone]); assert.equal(scene.children.length,4); assert.equal(display.model(display.surface(one)),one); assert.equal(display.surface(one).geometry,made.get(shown));
+  // Nothing told of them yet, and moved whole: the first goes along; the second, made with a shape that is gone, waits.
+  for (const mesh of objects) mesh.position.y=2; display.update([{members:[one],ready:false},{members:[two],ready:false}]); close(world(display.surface(one)),new THREE.Vector3(.15,2.15,.15)); close(world(display.surface(two)),new THREE.Vector3(.15,.15,.15));
+  const stands=new Map(objects.map(mesh=>[mesh,new THREE.BoxGeometry(.5,.5,.5)])); display.update([{members:[...objects],ready:false,captured:captured(mesh=>stands.get(mesh),objects,{unmade:true})}]);
+  assert.equal(display.surface(one).geometry,made.get(shown),'on show, it stays'); assert.equal(display.surface(two).geometry,stands.get(two),'drawn over, it does not'); assert.deepEqual([...released],[gone,drawn]);
+  // (Nor does what only stands in, which makes way for the next that does, nor an import that a new shape was shown with first.)
+  const added=model(); scene.add(added); objects.push(added); display.update([{members:[...objects],ready:false}]); assert.equal(display.surface(added).geometry,added.geometry); display.render(()=>{});
+  const others=new Map(objects.map(mesh=>[mesh,new THREE.BoxGeometry(.6,.6,.6)])); display.update([{members:[...objects],ready:false,captured:captured(mesh=>others.get(mesh),objects,{unmade:true})}]);
+  assert.deepEqual(objects.map(mesh=>display.surface(mesh).geometry===others.get(mesh)),[false,true,true]); assert.equal(display.surface(one).geometry,made.get(shown)); scene.remove(added); objects.pop();
+  // Meshed again, or without a form of its own after all (a Cage whose form is cut away or not to be made), it is what was made.
+  const anew=new Map(objects.map(mesh=>[mesh,new THREE.BufferGeometry()])); display.update([{members:[...objects],ready:false,captured:captured(mesh=>anew.get(mesh),objects)}]);
+  assert.deepEqual(objects.map(mesh=>display.surface(mesh).geometry===anew.get(mesh)),[true,true]); assert.deepEqual([...released],[gone,drawn,shown]); display.dispose();
+});

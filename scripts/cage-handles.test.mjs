@@ -365,7 +365,7 @@ test('Box, Lasso and Paint pick a Cage\'s points as they pick a Lattice\'s; Pain
     getSelected: () => [cage()], visibleSelected: () => [cage()], getCageHandles: () => editor,
     getLatticeHandles: () => null, getCurveEditor: () => null, getPolygonEditor: () => null, isCurve: () => false,
     latticeCount: () => 0, latticePoint: () => new THREE.Vector3(), worldBounds: () => new THREE.Box3(),
-    sdf: { drawn: new Set() }, display: { selectionCandidate: mesh => ({ id: mesh.uuid, position: new THREE.Vector3() }) },
+    shownBare: () => false, display: { selectionCandidate: mesh => ({ id: mesh.uuid, position: new THREE.Vector3() }) },
     selection: { select: meshes => picked.push(meshes) }, tools: { tool: 'select' },
     isSceneBusy: () => false, isInteracting: () => false, placementActive: () => false,
   };
@@ -650,7 +650,7 @@ test('Box, Select all and Undo take a Cage\'s edges and faces as its points: by 
     getSelected: () => [cage()], visibleSelected: () => [cage()], getCageHandles: () => editor,
     getLatticeHandles: () => null, getCurveEditor: () => null, getPolygonEditor: () => null, isCurve: () => false,
     latticeCount: () => 0, latticePoint: () => new THREE.Vector3(), worldBounds: () => new THREE.Box3(),
-    sdf: { drawn: new Set() }, display: { selectionCandidate: mesh => ({ id: mesh.uuid, position: new THREE.Vector3() }) },
+    shownBare: () => false, display: { selectionCandidate: mesh => ({ id: mesh.uuid, position: new THREE.Vector3() }) },
     selection: { select() {} }, tools: { tool: 'select' },
     isSceneBusy: () => false, isInteracting: () => false, placementActive: () => false,
   };

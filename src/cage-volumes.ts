@@ -12,7 +12,7 @@ import { CAGE_DETAIL_UNNAMED, CAGE_DRAG_DETAIL, cageDetailLevel, cageDetailOfFac
 // from the Cage's record (cage-client.ts, cage-build.ts), and kept under the
 // record's content, so that copies of a Cage, and a Cage undone to a record it
 // had, share the grid made for it, and with it their display's textures (one
-// converted-mesh slot of a drawn form's three). A new Cage takes no part in
+// converted-mesh slot of a drawn form's: grid-slots.ts). A new Cage takes no part in
 // the scene until its grid has come, as a hidden shape takes none
 // (object-visibility.ts). A Cage whose record has changed (its Junction
 // blend, say) goes on showing the grid it had, under that grid's own key,

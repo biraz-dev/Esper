@@ -22,7 +22,7 @@ const { setCageGridMaker, clearCageGrids, cagesSettled } = await load('cage-volu
 const { smoothLight } = await load('grid-shape');
 const { sdfPreviewShapes, sdfSeed } = await load('sdf');
 const { SHADE_READS_NEAREST, litSlopeGLSL, shadedGradientGLSL, shadedSlope, volumeShadeGLSL } = await load('volume-shading');
-const { createRaymarchPreview, previewGroup, previewProgram, PREVIEW_VOLUMES, programKey, smoothSlots } = await load('sdf-raymarch');
+const { createRaymarchPreview, previewGroup, previewProgram, PREVIEW_VOLUMES_MORE, programKey, smoothSlots } = await load('sdf-raymarch');
 const wasm = new WebAssembly.Instance(new WebAssembly.Module(generated('sphere.wasm'))).exports;
 const builder = await createCageBuilder({ simd: generated('cage.wasm'), plain: generated('cage-plain.wasm') }, generated('sphere.wasm'), cageLab());
 clearCageGrids(); setCageGridMaker(builder);
@@ -43,9 +43,9 @@ const textures = { near: null, far: null, nearOrigin: new THREE.Vector3(), nearS
   farCounts: new THREE.Vector3(4, 4, 4), band: .2, threshold: .15, cap: 1, stride: 1 };
 /** One shape's group as the display takes it, a new one each time as each frame makes it. */
 const drawn = (mesh, objects = [mesh], held = textures) => { const [source] = sdfPreviewShapes(objects, new Set([mesh]), undefined, () => ({ ...held })); return previewGroup(source, previewProgram(wasm, source)); };
-const holds = (slots, material) => material.fragmentShader.includes(shadedGradientGLSL(slots, 0, PREVIEW_VOLUMES)), CAGE = 1 << PREVIEW_VOLUMES, MESH = 1;
+const holds = (slots, material) => material.fragmentShader.includes(shadedGradientGLSL(slots, 0)), CAGE = 1 << PREVIEW_VOLUMES_MORE, MESH = 1;
 /** What the graphics card's compiler reads of a program; and whether the general program's rule, for any grid in any slot, is in it. */
-const read = material => asCompiled(material.fragmentShader, material.defines), holdsAll = material => read(material).includes(litSlopeGLSL('told', 0, PREVIEW_VOLUMES));
+const read = material => asCompiled(material.fragmentShader, material.defines), holdsAll = material => read(material).includes(asCompiled(litSlopeGLSL('told', 0), material.defines));
 
 /** The display with a renderer that compiles when the test says so (`ready`), its one box and the shadow of what it shows.
  * `pass`: the time between frames, in which programs are asked for and looked at. */
@@ -139,7 +139,7 @@ test('the shader reads the near texture as that rule does: once at the point and
   // Up to there it is the converted meshes' rule, to the letter.
   assert.ok(whole.startsWith(code.slice(0, code.indexOf('slope = ')).trimEnd()));
   // In a group of both, each slot has its own.
-  const both = shadedGradientGLSL(MESH | CAGE << 1, 0, PREVIEW_VOLUMES);
+  const both = shadedGradientGLSL(MESH | CAGE << 1, 0);
   assert.ok(both.includes(whole) && both.includes(volumeShadeGLSL(1, false, true)) && !both.includes('volumeShade2('));
   assert.match(both, /took = volumeShade0\([\s\S]*took = volumeShade1\(/);
 });
@@ -216,7 +216,7 @@ test('where a Cage has no program of its own to wait for, the general one lights
   } finally { console.warn = warn; failing.preview.dispose(); }
   const many = display({}), balls = Array.from({ length: 20 }, (_, n) => { const mesh = ball.clone(); mesh.userData = structuredClone(ball.userData); mesh.position.set(n / 4 - 2, 0, 0); mesh.updateMatrixWorld(); return mesh; });
   try {
-    const [source] = sdfPreviewShapes([cage, ...balls], new Set([cage, ...balls]), undefined, () => ({ ...textures })), group = previewGroup(source, previewProgram(wasm, source), undefined, true, true);
+    const [source] = sdfPreviewShapes([cage, ...balls], new Set([cage, ...balls]), undefined, () => ({ ...textures, far: new THREE.Data3DTexture(new Uint16Array(64), 4, 4, 4) })), group = previewGroup(source, previewProgram(wasm, source), undefined, true, true);
     assert.equal(group.large, true); const material = many.show(group); assert.equal(programName(material), 'general large'); assert.ok(holdsAll(material));
   } finally { many.preview.dispose(); }
   const waiting = display({});

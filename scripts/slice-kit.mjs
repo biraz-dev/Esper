@@ -54,8 +54,8 @@ const sliceJS = ts.transpileModule([
 ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 /** A scene of `objects` and the page around the cut tools, Slice on or off: `cut(start, end)` draws a line (screen pixels; the front view,
- * or the view from `eye` toward the middle). */
-export function page(objects, { slice = true, eye = [0, 0, 10] } = {}) {
+ * or the view from `eye` toward the middle). `meshed`: whether the mesh of a shape that has one is of the shape as it is now. */
+export function page(objects, { slice = true, eye = [0, 0, 10], meshed = true } = {}) {
   const reports = [], buttons = new Map();
   const button = selector => { if (!buttons.has(selector)) buttons.set(selector, { selector, disabled: true, setAttribute() {} }); return buttons.get(selector); };
   let options = null;
@@ -71,7 +71,7 @@ export function page(objects, { slice = true, eye = [0, 0, 10] } = {}) {
     updateObjectCount() {}, modifiers: { update() {} }, history: null, commitEdit() {}, report: message => reports.push(message),
     shadingMaterial: () => new THREE.MeshBasicMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     document: { querySelector: button },
-    createScreenCut: given => { options = given; return tool; },
+    createScreenCut: given => { options = given; return tool; }, sdf: { askedRevision: 1, meshedSince: () => meshed },
     view: { camera, setNavigationEnabled() {} }, sceneBusy: false, hasActiveGesture: () => false, placementActive: () => false, isInteracting: () => false,
     tools: { interacting: false, tool: 'select', setSuspended() {} }, gizmoSuspended: () => false, selectionModes: null, projectSession: null,
     syncPalette() {}, outliner: { sync() {} }, invalidate() {}, workplane: { cancel() {} }, finishDrawing() {}, surfaceDraw: null };

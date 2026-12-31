@@ -48,6 +48,25 @@ export function asCompiled(source, defines) {
   return kept.join('\n');
 }
 
+/** The textures a program reads, as the graphics card counts them: those its main reaches, in the text its compiler reads. */
+export function texturesRead(text) {
+  const bare = text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ''), bodies = new Map(), read = new Set();
+  const samplers = new Set([...bare.matchAll(/^\s*uniform\s+(?:highp\s+)?sampler[23]D\s+(\w+)\s*;/gm)].map(([, name]) => name));
+  if (samplers.size !== [...bare.matchAll(/\buniform\b[^;]*\bsampler/g)].length) throw new Error('A texture is not declared by itself, or twice');
+  const macros = new Map([...bare.matchAll(/^\s*#\s*define\s+(\w+)(?:\([^)]*\))?\s+(.*)$/gm)].map(([, name, value]) => [name, value]));
+  // (Its functions: a name, its parameters, and what stands between its braces. One name may stand for several.)
+  let depth = 0, head = '', from = 0;
+  for (let i = 0; i < bare.length; i++) {
+    if (bare[i] === '{' && depth++ === 0) { head = bare.slice(from, i); from = i; }
+    else if (bare[i] === '}' && --depth === 0) { const name = /(\w+)\s*\([^()]*\)\s*$/.exec(head)?.[1]; if (name) bodies.set(name, `${bodies.get(name) ?? ''}\n${bare.slice(from, i)}`); from = i + 1; }
+  }
+  const reached = new Set(['main']);
+  for (const name of reached) for (const [, word, called] of (bodies.get(name) ?? macros.get(name)).matchAll(/([A-Za-z_]\w*)\s*(\()?/g)) {
+    if (samplers.has(word)) read.add(word); else if (macros.has(word) || called && bodies.has(word)) reached.add(word);
+  }
+  return [...read];
+}
+
 /** The code of `source` alone, without its comments and its layout: for a digest that only a change to what is drawn alters. */
 export const codeOf = source => source.replace(/\/\/[^\n]*/g, '').split('\n').map(line => line.trim().replace(/\s+/g, ' ')).filter(Boolean).join('\n');
 
@@ -98,7 +117,8 @@ export function standInRenderer() {
 
 /** What the tree at `root` (a folder URL holding src, scripts/load-typescript.mjs and node_modules) draws with:
  * its modules, a maker of each kind of group (a new group each call, of shapes named alike each time), and what
- * they are made with (`sdf`: a shape; `drawn`: the group of some objects as the display takes it). */
+ * they are made with (`sdf`: a shape; `drawn`: the group of some objects as the display takes it; `converted`: that of so many converted meshes;
+ * `bending`: what bends a group). */
 export async function displayKinds(root) {
   const { load } = await import(new URL('scripts/load-typescript.mjs', root).href);
   const THREE = await import(new URL('node_modules/three/build/three.module.js', root).href);
@@ -124,34 +144,45 @@ export async function displayKinds(root) {
   };
   // (A converted mesh's distance textures, as far as the display reads of them here: where they lie, not what they hold.)
   const grid = () => new THREE.Data3DTexture(new Uint8Array(8), 2, 2, 2);
-  const textures = { near: grid(), far: grid(), nearOrigin: new THREE.Vector3(-.6, -.6, -.6), nearSpacing: .05, nearCounts: new THREE.Vector3(25, 25, 25),
-    farOrigin: new THREE.Vector3(-1, -1, -1), farSpacing: .2, farCounts: new THREE.Vector3(11, 11, 11), band: .2, threshold: .15, cap: 1, stride: 1 };
+  const held = () => ({ near: grid(), far: grid(), nearOrigin: new THREE.Vector3(-.6, -.6, -.6), nearSpacing: .05, nearCounts: new THREE.Vector3(25, 25, 25),
+    farOrigin: new THREE.Vector3(-1, -1, -1), farSpacing: .2, farCounts: new THREE.Vector3(11, 11, 11), band: .2, threshold: .15, cap: 1, stride: 1 });
+  /** A group and a lattice in it, which bends whatever else is put there. */
+  const bending = () => {
+    const group = plain(), lattice = plain(), offsets = Array(81).fill(0); offsets[13 * 3 + 1] = .2;
+    group.userData = { kind: 'null', parentId: null };
+    lattice.userData = { kind: 'lattice', parentId: group.uuid, lattice: { targets: null, offsets } }; lattice.scale.set(2, 2, 2); lattice.updateMatrixWorld();
+    return [group, lattice];
+  };
+  /** A group of so many converted meshes, each with textures of its own, and of what else is given; in `parent`, where they have one. */
+  const converted = (count, others = [], parent = null) => {
+    const grids = Array.from({ length: count }, (_, i) => {
+      const volume = named(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1).toNonIndexed(), white));
+      volume.userData = { kind: 'sdf-volume', sdf: { operation: 'union', blend: i ? .2 : 0 }, volume: { voxelSize: .05, bandVoxels: 4 }, parentId: parent?.uuid ?? null }; volume.position.x = i * .3; volume.updateMatrixWorld();
+      return volume;
+    }), textures = new Map(grids.map(mesh => [mesh, held()]));
+    return drawn([...grids, ...others], { moving: parent ? grids : undefined, lookup: mesh => textures.get(mesh) ?? null, roomy: true });
+  };
   const kinds = {
     'a ball': () => drawn([sdf('sphere')]),
     'five shapes, cut and kept': () => drawn([sdf('cylinder', { operation: 'subtract', blend: .1, scale: [.3, 2, .3] }), sdf('sphere', { blend: .2 }), sdf('cube', { position: [.8, 0, 0], blend: .4 }),
       sdf('torus', { operation: 'intersect', blend: .05, scale: [3, 3, 3] }), sdf('cone', { position: [-.7, 0, 0], blend: .1 })]),
-    'a converted mesh': () => {
-      const volume = named(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1).toNonIndexed(), white));
-      volume.userData = { kind: 'sdf-volume', sdf: { operation: 'union', blend: 0 }, volume: { voxelSize: .05, bandVoxels: 4 }, parentId: null }; volume.updateMatrixWorld();
-      return drawn([volume], { lookup: () => textures });
-    },
+    'a converted mesh': () => converted(1),
     'twenty shapes (the larger programs)': () => drawn(Array.from({ length: 20 }, (_, i) => sdf(i % 3 ? 'sphere' : 'cone', { position: [i * .3, 0, 0], operation: i > 12 ? 'subtract' : 'union' })), { roomy: true }),
     'a ball bent by a lattice': () => {
-      const group = plain(), lattice = plain(), offsets = Array(81).fill(0); offsets[13 * 3 + 1] = .2;
-      group.userData = { kind: 'null', parentId: null };
-      lattice.userData = { kind: 'lattice', parentId: group.uuid, lattice: { targets: null, offsets } }; lattice.scale.set(2, 2, 2); lattice.updateMatrixWorld();
-      const shape = sdf('sphere', { parent: group });
+      const [group, lattice] = bending(), shape = sdf('sphere', { parent: group });
       return drawn([group, shape, lattice], { moving: [shape] });
     },
+    'five converted meshes (the larger programs)': () => converted(5),
   };
-  return { THREE, raymarch, sdf, drawn, kinds: Object.fromEntries(Object.entries(kinds).map(([name, make]) => [name, () => { made = 0; return make(); }])) };
+  return { THREE, raymarch, sdf, drawn, converted, bending, kinds: Object.fromEntries(Object.entries(kinds).map(([name, make]) => [name, () => { made = 0; return make(); }])) };
 }
 
 /** The sources of the tree at `root`, as they draw the colour: a list of { name, vertex, fragment, defines }, the general
- * program's then the group's own for each kind of group. */
-export async function displaySources(root) {
+ * program's then the group's own for each kind of group it draws (an older tree may decline one: `declined` lists those). */
+export async function displaySources(root, declined = null) {
   const { THREE, raymarch, kinds } = await displayKinds(root), out = [];
   for (const [name, make] of Object.entries(kinds)) {
+    if (declined) try { make(); } catch { declined.push(name); continue; }
     const scene = new THREE.Scene(), renderer = standInRenderer(), timer = standInTimer(), preview = raymarch.createRaymarchPreview(scene, renderer, { later: timer.later, now: timer.now });
     try {
       // The first frame draws with the general program (the group's own is asked for after it); the next, with its own.
@@ -175,16 +206,17 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     symlinkSync(fileURLToPath(new URL('node_modules', here)), join(folder, 'node_modules'));
     mkdirSync(join(folder, 'src/generated'), { recursive: true });
     copyFileSync(new URL('src/generated/sphere.wasm', here), join(folder, 'src/generated/sphere.wasm'));
-    const then = await displaySources(pathToFileURL(folder + '/')), now = await displaySources(here);
+    const declined = [], then = await displaySources(pathToFileURL(folder + '/'), declined), now = await displaySources(here);
     let differ = 0;
-    for (const [i, was] of then.entries()) {
+    for (const was of then) {
       // (Taken out on both sides, for a define the commit has too, as WARPED; and on neither for a program that sets it.)
-      const is = now[i], bare = source => define in source.defines ? source.fragment : withoutDefine(source.fragment, define), plain = bare(is);
+      const is = now.find(({ name }) => name === was.name), bare = source => define in source.defines ? source.fragment : withoutDefine(source.fragment, define), plain = bare(is);
       const same = was.vertex === is.vertex && bare(was) === plain && JSON.stringify(was.defines) === JSON.stringify(is.defines);
       if (!same) differ++;
       const lines = is.fragment.split('\n').length - plain.split('\n').length;
       console.log(`${same ? 'the same' : 'DIFFERENT'}  ${was.name}: ${bare(was).length} bytes at ${commit}, ${plain.length} here${lines ? ` (without ${define}'s ${lines} lines)` : ''}; defined: ${Object.keys(is.defines).join(' ') || 'nothing'}`);
     }
+    for (const name of declined) console.log(`new here   ${name}: ${commit} leaves it to its mesh`);
     console.log(differ ? `${differ} of ${then.length} sources differ from ${commit}.` : `All ${then.length} sources are byte for byte what ${commit} generates.`);
     process.exitCode = differ ? 1 : 0;
   } finally { rmSync(folder, { recursive: true, force: true }); }

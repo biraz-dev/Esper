@@ -82,7 +82,7 @@ export type ToolsDeps =
   /** The clay drawn under a point of the page, and the way it faces there. */
   clayAt: (x: number, y: number) => SoftPress | null;
   /** Whether the last frame drew `owner`, or a shape it holds, as a mesh for all the Fields and Lattices that bend its form. */
-  bendsRefused: (owner: THREE.Mesh) => boolean;
+  bendsRefused: (owner: THREE.Mesh) => string | null;
   /** The shapes chosen taken together in a group (main-arrange.ts). */
   gatherSelection: () => { said: string; only: THREE.Mesh[] | null; undo: () => void } | { refused: string };
   getSelectionModes(): ReturnType<typeof createSelectionModes> | null;
@@ -131,6 +131,8 @@ export type ToolsDeps =
   meshModifiers: ReturnType<typeof createModifiers>;
   volumesShown: Map<string, { volume: PreviewVolume; own: boolean; }>;
   shellShapeBounds: (mesh: THREE.Mesh) => THREE.Box3;
+  /** Whether a model shows with no surface of its own: the card draws it, as it is now or as it was last. */
+  shownBare: (mesh: THREE.Mesh) => boolean;
   cutSDF: () => Promise<void>;
   makePanels: () => Promise<void>;
   makePanelsReady: () => boolean;
@@ -154,7 +156,7 @@ export function createMainTools(deps: ToolsDeps) {
     removeObjects, report, getPolygonEditor, setPolygonEditor, getScreenCut, setScreenCut, addPolygon, invalidate, cuttingSDFs, objects,
     finishDrawing, getSurfaceDraw, setSurfaceDraw, hasActiveGesture, groupUnder, shadingMaterial, getActiveShading, registerObject, objectNumbers,
     clipboardEntries, placeCopies, updateObjectCount, display, newSDF, newCage, getSpawnScale, getAlignmentControls, setAlignmentControls, withCurrentGeometry,
-    addPanelCut, getMatrixPreview, makeBlocks, sdf, worldBounds, getChannels, setChannels, applyComponents, duplicateForDrag, abandonDuplicate,
+    addPanelCut, getMatrixPreview, makeBlocks, sdf, shownBare, worldBounds, getChannels, setChannels, applyComponents, duplicateForDrag, abandonDuplicate,
     getObjectOptions, setObjectOptions, meshModifiers, volumesShown, shellShapeBounds, cutSDF, makePanels, makePanelsReady, getPickingInstance,
     setPickingInstance, setScatterTarget, setInstanceSource, getPivotEditor, setPivotEditor, getSnapping, setSnapping, getEnvironment,
   } = deps;
@@ -382,10 +384,12 @@ export function createMainTools(deps: ToolsDeps) {
   };
   function lineCutBounds(mesh: THREE.Mesh) {
     mesh.updateWorldMatrix(true, false);
-    const geometry = mesh.geometry.getAttribute('position')?.count ? mesh.geometry : sourceGeometry(mesh);
+    const own = () => isCage(mesh) ? cageBounds(mesh) : isGridShape(mesh) ? new THREE.Box3() : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
+    const meshed = !!mesh.geometry.getAttribute('position')?.count, geometry = meshed ? mesh.geometry : sourceGeometry(mesh);
     if (!geometry.boundingBox) geometry.computeBoundingBox();
-    const bounds = geometry.boundingBox && !geometry.boundingBox.isEmpty() ? geometry.boundingBox.clone()
-      : isCage(mesh) ? cageBounds(mesh) : isGridShape(mesh) ? new THREE.Box3() : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
+    const bounds = geometry.boundingBox && !geometry.boundingBox.isEmpty() ? geometry.boundingBox.clone() : own();
+    // (A mesh that was not made of the shape as it is now can be the smaller: the one from before an Undo, until the next.)
+    if (meshed && !sdf.meshedSince(mesh, sdf.askedRevision)) bounds.union(own());
     return bounds.applyMatrix4(mesh.matrixWorld);
   }
   // The cut tools (screen-cut.ts): a line (a box takes one side), a circle (a
@@ -799,7 +803,7 @@ export function createMainTools(deps: ToolsDeps) {
       if (object && isCurve(object)) return getCurveEditor()!.candidates();
       if (object?.userData.kind === 'sdf-polygon') return getPolygonEditor()!.candidates();
       // A shape drawn without a mesh is found by its own extent.
-      return objects.filter(mesh => mesh.visible).map(mesh => sdf.drawn.has(mesh)
+      return objects.filter(mesh => mesh.visible).map(mesh => shownBare(mesh)
         ? { id: mesh.uuid, position: new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld), bounds: worldBounds(mesh) } : display.selectionCandidate(mesh));
     },
     onSelect: (hits, operation) => {

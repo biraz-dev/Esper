@@ -38,8 +38,11 @@ import { SOFT_STRETCHES, softTint, type SoftTintGrid, softTintShown } from './so
 import { drawsInSoftware } from './graphics-card';
 import { SCENE_SAMPLES, canvasTarget, depthTarget, occlusionBuffer, pickTarget, sceneTarget, shadowTarget } from './display-targets';
 import { createProgramQueue, type ProgramJob } from './program-queue';
+import { ATLAS_SIDE, createFarAtlas } from './far-atlas';
+import { ALL_LARGER, byRoomGLSL, LARGE, type Larger, largerDraws, mostGrids, NO_LARGER, PREVIEW_VOLUMES, PREVIEW_VOLUMES_BENT, PREVIEW_VOLUMES_MORE, slotsGLSL } from './grid-slots';
 import { createWarpPass, deformerFunctions, deformerUniforms, deformerUniformValues, offsetsTexture, packDeformers, PREVIEW_WARPS,
   SDF_DISPLAY_SHADER, setDeformerUniforms, WARP_RESOLUTION, warpsSupported, type PreviewDeformers } from './sdf-warp';
+export { LARGE, mostGrids, PREVIEW_VOLUMES, PREVIEW_VOLUMES_BENT, PREVIEW_VOLUMES_MORE };
 
 // A drag preview drawn on the GPU: the group's distance field, ray marched
 // per pixel in a shader, where the CPU would mesh a coarse preview. The
@@ -63,7 +66,6 @@ export const PREVIEW_SHAPES_MORE = 48;
  * (theirs take about 700, and up to 1,000 with many Fields; most cards give 1024 or more). The usual ones take 300 to
  * 350: a card that gives only the 224 that WebGL 2 promises links none of them, and draws the shapes' meshes. */
 export const ROOMY_UNIFORMS = 1024;
-export const LARGE = 'ESPER_LARGE';
 /** Solids' culls (and their mirrored copies) a group's rays are culled by at
  * most: past them, its drawn box alone. Few, as every uniform counts against
  * a fragment shader's limit (256 rows on some phones' GPUs). */
@@ -79,8 +81,6 @@ const PREVIEW_CONTOUR = 128;
 const CONTOUR_WIDTH = 256;
 /** Matcap materials one preview shades with at most; others take the first. */
 const PREVIEW_MATERIALS = 4;
-/** Converted meshes one preview draws at most: a group with more meshes as before. */
-export const PREVIEW_VOLUMES = 3;
 /** Mirrors (nested) above a group the shader folds at most: a group under more meshes as before. */
 export const PREVIEW_MIRRORS = 2;
 /** Readings of the distances a Matrix pixel's ray along its piece's pull takes at most (matrixHeld). */
@@ -98,8 +98,10 @@ const PATIENCE_MS = 2000;
  * three frames, and the general program takes up to five times as long over every frame. (A bent group's wait for the
  * movement's end: they take several times as long to build, and save less.) */
 const FOLLOWS_MS = 500;
-/** A group of so many shapes is near the most the usual programs hold: the larger ones are built ahead. */
-const NEAR_LARGE = PREVIEW_SHAPES - 4;
+/** Whether a group is near the most the usual programs hold, in shapes or in grids, and the larger ones could draw it then:
+ * they are built ahead. */
+const nearLarge = ({ count, volumes }: PreviewGroup, bent: boolean, larger: Larger) =>
+  count >= PREVIEW_SHAPES - 4 && largerDraws(larger, bent, volumes.length) || volumes.length >= PREVIEW_VOLUMES && largerDraws(larger, bent, 1);
 /** How many times as long as a group's own programs a general one takes over a picture, at most or nearly: of an unbent
  * group (1.6 to 5.1 measured, more with more shapes) and of a bent one (1 to 2.3); and over a whole frame whose colour
  * is by its own already (`beside`). What a frame took that one stood in for is counted for that much less, where
@@ -217,8 +219,11 @@ export function previewProgram(wasm: PreviewWasm, source: PreviewSource): Float3
  * program; its bounds and Lipschitz bound; its materials and solids. */
 export type PreviewGroup = {
   count: number;
-  /** More shapes or steps than the usual programs hold: drawn by the larger ones (LARGE). */
+  /** More shapes, steps or converted meshes than the usual programs hold: drawn by the larger ones (LARGE). */
   large: boolean;
+  /** Drawn as it was a moment ago, until its mesh has come (held-groups.ts): no program is built for it, and it shows no
+   * soft selection's gradient. */
+  held?: boolean;
   head: Float32Array; inverses: Float32Array; sizes: Float32Array; radii: Float32Array; extras: Float32Array;
   program: Float32Array; steps: number; contour: Float32Array;
   materials: THREE.MeshMatcapMaterial[]; bounds: THREE.Box3; lipschitz: number; solids: THREE.Mesh[]; volumes: PreviewVolume[];
@@ -403,17 +408,27 @@ export function boxPlane(group: Pick<PreviewGroup, 'head' | 'inverses' | 'sizes'
   return null;
 }
 
+/** The most texels along a side that the graphics card takes a 3D texture of (where a stand-in for it says nothing: enough). */
+function deepest(renderer: THREE.WebGLRenderer): number {
+  const gl = renderer.getContext?.() as WebGL2RenderingContext | undefined;
+  return Number(gl?.getParameter?.(gl.MAX_3D_TEXTURE_SIZE)) || ATLAS_SIDE;
+}
+
 /** Why the display leaves this group to its mesh, in a few plain words (Stats
  * says it), or null where it draws it: previewGroup's own refusals, in its order. */
-export function previewRefusal(source: PreviewSource, program: Float32Array | null, warps = true, roomy = false): string | null {
-  const shapes = source.shapes, most = roomy ? PREVIEW_SHAPES_MORE : PREVIEW_SHAPES, steps = roomy ? PREVIEW_STEPS_MORE : PREVIEW_STEPS;
+export function previewRefusal(source: PreviewSource, program: Float32Array | null, warps = true, roomy = false, larger = roomy ? ALL_LARGER : NO_LARGER): string | null {
+  const shapes = source.shapes, bent = !!source.warps?.length, held = new Set(shapes.flatMap(shape => shape.volume ?? [])).size;
+  const room = largerDraws(larger, bent, held), most = room ? PREVIEW_SHAPES_MORE : PREVIEW_SHAPES, steps = room ? PREVIEW_STEPS_MORE : PREVIEW_STEPS;
+  // (Where one kind of the larger programs was given up, or their texture for grids: what of this group the others do not mind.)
+  const where = room ? '' : largerDraws(larger, false, held) ? ' where a Field or a lattice bends them' : largerDraws(larger, bent, 0) ? ' where converted meshes or Cages are among them' : '';
   if (!shapes.length) return 'it has no shapes';
-  if (shapes.length > most) return `${shapes.length} shapes combine in it, and ${roomy ? 'the' : 'this'} graphics card draws up to ${most} together`;
+  if (shapes.length > most) return `${shapes.length} shapes combine in it, and ${room ? 'the' : 'this'} graphics card draws up to ${most} together${where}`;
   if (!program) return 'its groups nest deeper than the graphics card\'s program holds';
-  if (program.length / 4 > steps) return `its shapes combine in ${program.length / 4} steps, and ${roomy ? 'the' : 'this'} graphics card's program holds ${steps}`;
+  if (program.length / 4 > steps) return `its shapes combine in ${program.length / 4} steps, and ${room ? 'the' : 'this'} graphics card's program holds ${steps}${where}`;
   if (source.warps?.length && !(warps && packDeformers(source.warps, roomy))) return warps ? 'more lattices and Fields bend it than the graphics card bends by' : 'this graphics card cannot bend shapes by lattices and Fields';
   if ((source.mirrors ?? []).length > PREVIEW_MIRRORS) return `more than ${PREVIEW_MIRRORS} mirrors mirror it`;
-  if (new Set(shapes.flatMap(shape => shape.volume ?? [])).size > PREVIEW_VOLUMES) return `more than ${PREVIEW_VOLUMES} converted meshes combine in it`;
+  const grids = mostGrids(bent, larger);
+  if (held > grids) return `more than ${grids} converted meshes or Cages combine in it${bent && grids < mostGrids(false, larger) ? ', and a Field or a lattice bends it' : ''}`;
   if (shapes.some(shape => shape.row[RECORD_KIND] % 6 === 5 && shape.row[RECORD_CONTOUR + 1] > PREVIEW_CONTOUR)) return `a polygon in it has more than ${PREVIEW_CONTOUR} points`;
   const solids = shapes.filter(shape => shape.solid);
   if (!solids.length) return 'it has cutters alone';
@@ -429,19 +444,19 @@ export function previewRefusal(source: PreviewSource, program: Float32Array | nu
  * shapes or steps, a material the preview cannot shade (not a matcap, any
  * wireframe display: edges or flat shading), or deformers it cannot bend by
  * (too many, or `warps` false: this renderer cannot solve them). */
-export function previewGroup(source: PreviewSource, program: Float32Array | null, selection: PreviewSelection = () => 0, warps = true, roomy = false, tight = true): PreviewGroup | null {
-  const shapes = source.shapes;
+export function previewGroup(source: PreviewSource, program: Float32Array | null, selection: PreviewSelection = () => 0, warps = true, roomy = false, tight = true, larger = roomy ? ALL_LARGER : NO_LARGER): PreviewGroup | null {
+  const shapes = source.shapes, bent = !!source.warps?.length;
   if (!program || !shapes.length) return null;
-  // (More than the usual programs hold: the larger ones, where the card has room for them.)
-  const large = shapes.length > PREVIEW_SHAPES || program.length / 4 > PREVIEW_STEPS;
-  if (large && (!roomy || shapes.length > PREVIEW_SHAPES_MORE || program.length / 4 > PREVIEW_STEPS_MORE)) return null;
+  const volumes = [...new Set(shapes.flatMap(shape => shape.volume ?? []))];
+  if (volumes.length > mostGrids(bent, larger)) return null;
+  // (More than the usual programs hold: the larger ones, where they can be had.)
+  const large = shapes.length > PREVIEW_SHAPES || program.length / 4 > PREVIEW_STEPS || volumes.length > PREVIEW_VOLUMES;
+  if (large && (!largerDraws(larger, bent, volumes.length) || shapes.length > PREVIEW_SHAPES_MORE || program.length / 4 > PREVIEW_STEPS_MORE)) return null;
   const room = large ? PREVIEW_SHAPES_MORE : PREVIEW_SHAPES, cullRoom = large ? PREVIEW_CULLS_MORE : PREVIEW_CULLS;
   const deformers = source.warps?.length ? warps ? packDeformers(source.warps, roomy) : null : null;
   if (source.warps?.length && !deformers) return null;
   const mirrors = source.mirrors ?? [];
   if (mirrors.length > PREVIEW_MIRRORS) return null;
-  const volumes = [...new Set(shapes.flatMap(shape => shape.volume ?? []))];
-  if (volumes.length > PREVIEW_VOLUMES) return null;
   if (shapes.some(shape => shape.row[RECORD_KIND] % 6 === 5 && shape.row[RECORD_CONTOUR + 1] > PREVIEW_CONTOUR)) return null;
   const operation = (shape: PreviewShape) => Math.floor(shape.row[RECORD_KIND] / 6);
   const solids = shapes.filter(shape => shape.solid);
@@ -672,14 +687,24 @@ export function previewGroup(source: PreviewSource, program: Float32Array | null
 // `told`: the general program's, which draws any group: whether its slot is
 // read with Crisp edges, and whether it is widened outside, are told as it
 // runs, by the shape that asks (its third size and its fourth: previewGroup).
-const volumeDistances = (crisp = 0, wide = 0, told = false) => Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => /* glsl */ `
+//
+// The larger programs read every slot's far texture from one that holds them
+// all (far-atlas.ts), each from its own place on: the same texels, the same
+// filter. (A point is read there only within its grid's far box, above.)
+const bySlotRoom = (slot: number, larger: string, usual: string) => slot >= PREVIEW_VOLUMES ? larger : `#ifdef ${LARGE}
+${larger}
+#else
+${usual}
+#endif`;
+const volumeDistances = (crisp = 0, wide = 0, told = false) => slotsGLSL(slot => /* glsl */ `
   float volumeDistance${slot}(vec3 p${told ? ', float crisp, float wide' : ''}) {
     vec4 far = volumeFarFrame${slot}, range = volumeRange${slot};
     vec3 counts = volumeFarCounts${slot}.xyz;
     vec3 index = (p - far.xyz) / far.w;
     vec3 outside = max(max(-index, index - (counts - 1.0)), 0.0) * far.w;
     if (outside.x + outside.y + outside.z > 0.0) return length(outside) + range.z;
-    float extended = range.z * textureLod(volumeFar${slot}, (index + 0.5) / counts, 0.0).r;
+${bySlotRoom(slot, `    float extended = range.z * textureLod(volumeFars, (index + volumeFarPlace${slot}) / volumeFarsSize, 0.0).r;`,
+  `    float extended = range.z * textureLod(volumeFar${slot}, (index + 0.5) / counts, 0.0).r;`)}
     if (abs(extended) > range.y + 1.75 * far.w + range.z * 0.001) return extended;
     vec4 near = volumeNearFrame${slot};${told ? `
     vec2 faces = textureLod(volumeNear${slot}, ((p - near.xyz) / near.w + 0.5) / volumeNearCounts${slot}.xyz, 0.0).rg;
@@ -692,7 +717,7 @@ const volumeDistances = (crisp = 0, wide = 0, told = false) => Array.from({ leng
     vec4 near = volumeNearFrame${slot};
     vec3 high = near.xyz + (volumeNearCounts${slot}.xyz - 1.0) * near.w;
     return length(max(max(near.xyz - p, p - high), 0.0));
-  }`).join('\n');
+  }`);
 /** What a slot's lookup (volumeDistances) gives once the far texture has
  * not answered alone, line for line as the shader takes it (the test holds
  * the two together): the near texture's value `stored`, the far one's
@@ -734,8 +759,8 @@ export const VOLUME_HAND_OVER_GLSL = (slot: number, wide: boolean | 'told' = fal
     return (stored < 0.0 ? -1.0 : 1.0) * mix(own, max(min(own, hand), abs(extended)), clamp((own - hand) / max(top - hand, 1e-6), 0.0, 1.0));`}`;
 // The general program's: the shape's slot (its first size, the same for every
 // pixel) picks its lookup. A group's own program calls its slot's directly.
-const volumeDispatch = (lookup: string, asks: string) => Array.from({ length: PREVIEW_VOLUMES }, (_, slot) =>
-  `    ${slot < PREVIEW_VOLUMES - 1 ? `if (slot < ${slot}.5) ` : ''}return ${lookup}${slot}(${asks});`).join('\n');
+const volumeDispatch = (lookup: string, asks: string) => byRoomGLSL(slots => Array.from({ length: slots }, (_, slot) =>
+  `    ${slot < slots - 1 ? `if (slot < ${slot}.5) ` : ''}return ${lookup}${slot}(${asks});`).join('\n'));
 
 const vertexShader = /* glsl */ `
   varying vec3 vWorld;
@@ -864,7 +889,7 @@ ${volumeDispatch('volumeBound', 'p')}
 const KIND_DISTANCE = ['sphereDistance', 'boxDistance', 'coneShapeDistance', 'coneShapeDistance', 'torusDistance', 'polygonShapeDistance', 'volumeShapeDistance'];
 /** The texture slot of shape i when it is a converted mesh (kind 6, its first size), else -1. */
 function volumeSlot(group: Pick<PreviewGroup, 'head' | 'sizes'>, i: number): number {
-  return Math.round(group.head[i * 4]) >= 6 ? Math.min(Math.max(Math.round(group.sizes[i * 4]), 0), PREVIEW_VOLUMES - 1) : -1;
+  return Math.round(group.head[i * 4]) >= 6 ? Math.min(Math.max(Math.round(group.sizes[i * 4]), 0), PREVIEW_VOLUMES_MORE - 1) : -1;
 }
 /** The shader's stack depth (DEPTH): deeper programs are refused (rust/src/sdf.rs PREVIEW_DEPTH). */
 const STACK_DEPTH = 10;
@@ -978,12 +1003,12 @@ export const widenedSlots = (group: { volumes?: readonly Pick<PreviewVolume, 'ba
   (group?.volumes ?? []).reduce((slots, volume, slot) => (group?.volumeReach?.[slot]?.[0] ?? 0) > volume.band ? slots | 1 << slot : slots, 0);
 
 /** The slots (a bit each) of the converted meshes shaded smooth (their second size: previewGroup), whose shader holds the rule for them (volume-shading.ts);
- * PREVIEW_VOLUMES bits further up, those of the Cages, shaded by its nearest readings alone. */
+ * PREVIEW_VOLUMES_MORE bits further up, those of the Cages, shaded by its nearest readings alone. */
 export function smoothSlots(group: Pick<PreviewGroup, 'head' | 'sizes' | 'count'>): number {
   let slots = 0;
   for (let i = 0; i < group.count; i++) {
     const slot = volumeSlot(group, i), how = group.sizes[i * 4 + 1];
-    if (how > .5 && slot >= 0) slots |= 1 << slot + (how > 1.5 ? PREVIEW_VOLUMES : 0);
+    if (how > .5 && slot >= 0) slots |= 1 << slot + (how > 1.5 ? PREVIEW_VOLUMES_MORE : 0);
   }
   return slots;
 }
@@ -1243,14 +1268,19 @@ const fragmentShader = (run: string | null, crisp = 0, smooth = 0, wide = 0) => 
   // past which the far texture answers, and the cap (xyz), and 1 where the
   // group's surface can lie that far out (w: PreviewGroup volumeWide).
   // Uniforms of their own, not arrays a slot indexes (volumeDistances).
-${Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => `  uniform highp sampler3D volumeNear${slot};
-  uniform highp sampler3D volumeFar${slot};
+#ifdef ${LARGE}
+  // (Or, in the larger programs, one texture for every slot's far texels, its size, and the middle of each slot's first texel in it.)
+  uniform highp sampler3D volumeFars;
+  uniform vec3 volumeFarsSize;
+#endif
+${slotsGLSL(slot => `  uniform highp sampler3D volumeNear${slot};
+${bySlotRoom(slot, `  uniform vec3 volumeFarPlace${slot};`, `  uniform highp sampler3D volumeFar${slot};`)}
   uniform vec4 volumeNearFrame${slot};
   uniform vec4 volumeNearCounts${slot};
   uniform vec4 volumeFarFrame${slot};
   uniform vec4 volumeFarCounts${slot};
-  uniform vec4 volumeRange${slot};
-`).join('')}
+  uniform vec4 volumeRange${slot};`)}
+
   // Bent shapes (sdf-warp.ts), in the WARPED variant only (a group with no
   // deformer compiles and runs without them): their deformers, each stack's
   // warp texture over its box (the rest point less the point, a first
@@ -1633,8 +1663,8 @@ ${run ?? INTERPRETER}
     float off = 0.0;
     for (int c = 0; c < 4; c++) off = max(off, abs(wide[c] - at - dot(sharp, corner(c)) * h));
     return mix(broad, sharp, smoothstep(0.1, 0.3, off / (h * max(length(sharp), 1e-6))));
-  }${smooth ? shadedGradientGLSL(smooth, crisp, PREVIEW_VOLUMES) : ''}${run ? '' : `
-#ifdef LIT${litSlopeGLSL('told', 0, PREVIEW_VOLUMES)}
+  }${smooth ? shadedGradientGLSL(smooth, crisp) : ''}${run ? '' : `
+#ifdef LIT${litSlopeGLSL('told', 0)}
 #endif`}
 
   // surface-analysis.ts's colour for a surface whose normal meets the pull
@@ -2964,6 +2994,10 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   held?: () => boolean;
   /** Whether a bend is on its way (a soft pull would leave a Field): the programs for bent groups are then built ahead. */
   bends?: () => boolean;
+  /** How many converted meshes and Cages the scene shows that are no copies of each other. More than the usual programs
+   * hold, and one form may hold them all from one frame to the next (two forms drawn into each other, a shape between
+   * them, a project opened): the larger programs are then built ahead. */
+  grids?: () => number;
   /** The page's timer, and its clock; stand-ins in tests. `later` hands back what calls it off. */
   later?: (run: () => void, ms: number) => () => void; now?: () => number;
 } = {}) {
@@ -3021,6 +3055,17 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   // has the room, for many. The first pull, the first Field and the first Lattice then find the same one built.)
   const roomy = (renderer?.capabilities?.maxFragmentUniforms ?? 0) >= ROOMY_UNIFORMS;
   const generalKind = (warped: boolean, large: boolean): Kind => ({ warped, large, flows: warped, many: warped && roomy });
+  // What can be had of the larger programs. A kind of which one did not link is given up, and so is their one texture for a
+  // group's grids where the card takes none as long, or had no memory for it. What needs that is then drawn from its mesh, as
+  // on a card without the room; all else goes on. (Drawn with a program that does not link, it would cost the page the display
+  // for the session: main.ts, standDown. So each is asked before it is first drawn with: canStand.)
+  let larger = roomy ? { ...ALL_LARGER, atlas: deepest(renderer!) >= ATLAS_SIDE } : NO_LARGER;
+  function giveUpLarger(part: keyof Larger) {
+    if (!larger[part]) return;
+    larger = { ...larger, [part]: false };
+    if (part !== 'atlas') queue?.drop(job => !!job.of?.kind.large && job.of.kind.warped === (part === 'bent'));
+    options.onCompiled?.();
+  }
   let generalText: string | null = null;
   function materialFor(programs: Programs, picture: Picture = 'COLOUR'): THREE.ShaderMaterial {
     const kept = programs.materials.get(picture);
@@ -3070,8 +3115,9 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
       softA: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softB: { value: Array.from({ length: SOFT_STRETCHES }, () => new THREE.Vector4()) }, softLook: { value: new THREE.Vector4() }, softOwn: { value: new Float32Array(shapes) },
       matrixGrid: { value: null }, matrixFrame: { value: new THREE.Vector4(0, 0, 0, 1) }, matrixSize: { value: new THREE.Vector4() },
       matrixPulls: { value: Array.from({ length: 9 }, () => new THREE.Vector4()) }, matrixPulls0: { value: Array.from({ length: 9 }, () => new THREE.Vector4()) }, matrixTurn: { value: new THREE.Vector2(0, 0) }, matrixSolo: { value: -1 }, matrixRay: { value: new THREE.Vector2(1, 0) }, matrixShade: { value: new THREE.Vector3(matrixLook.shade, 1, matrixLook.thermal ? 1 : 0) }, matrixLive: { value: Array.from({ length: MATRIX_LIVE_POINTS }, () => new THREE.Vector4()) }, matrixLiveCount: { value: 0 }, matrixLivePiece: { value: -1 },
-      ...Object.fromEntries(Array.from({ length: PREVIEW_VOLUMES }, (_, slot) => [
-        [`volumeNear${slot}`, { value: null }], [`volumeFar${slot}`, { value: null }],
+      ...large ? { volumeFars: { value: null }, volumeFarsSize: { value: new THREE.Vector3(1, 1, 1) } } : {},
+      ...Object.fromEntries(Array.from({ length: large ? PREVIEW_VOLUMES_MORE : PREVIEW_VOLUMES }, (_, slot) => [
+        [`volumeNear${slot}`, { value: null }], large ? [`volumeFarPlace${slot}`, { value: new THREE.Vector3(.5, .5, .5) }] : [`volumeFar${slot}`, { value: null }],
         [`volumeNearFrame${slot}`, { value: new THREE.Vector4(0, 0, 0, 1) }], [`volumeNearCounts${slot}`, { value: new THREE.Vector4(1, 1, 1, 0) }],
         [`volumeFarFrame${slot}`, { value: new THREE.Vector4(0, 0, 0, 1) }], [`volumeFarCounts${slot}`, { value: new THREE.Vector4(1, 1, 1, 0) }],
         [`volumeRange${slot}`, { value: new THREE.Vector4(1, 0, 1, 0) }]]).flat()),
@@ -3262,6 +3308,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     if (kind) { kind.failures++; if (!said.has(kind.failed)) { said.add(kind.failed); console.warn(`${kind.failed}\n${log}`); } return; }
     const what = picture === 'COLOUR' ? '' : ` for ${PICTURE_NAMES[picture as Pass]}`;
     console.warn(programs.source ? `A group's own program${what} did not link here; the general one draws it.\n${log}` : `The display's general program${what} did not link here.\n${log}`);
+    if (!programs.source && programs.kind.large) giveUpLarger(programs.kind.warped ? 'bent' : 'unbent');
   }
   // The pictures besides the colour that frames have drawn: what a group's own program is followed by. (Until a first
   // frame has drawn any: those of a view with its occlusion and shadows, as a new page has.)
@@ -3285,11 +3332,16 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
   const standsIn = ({ kind }: Programs, where: 'colour' | 'beside') => { slower = Math.max(slower, STANDS_IN_SLOWER[kind.warped ? 'bent' : 'unbent'][where]); };
   // The names of the groups' own programs this frame draws with, or waits for: one whose group is drawn no more waits no more (show).
   const inUse = new Set<string>();
-  /** The material a box draws its group with: its own program once built, the general one until then. */
-  function chosenMaterial(mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>, group: PreviewGroup, warped: boolean): THREE.ShaderMaterial {
+  /** Whether a general program can be drawn with. A larger one that has not been built ahead is built here, and asked: what it
+   * was to draw is left out where it did not link, and is a mesh from the next frame on (giveUpLarger). (The usual ones are not
+   * asked: without them there is no display, which main.ts finds as it first draws with them, standDown.) */
+  const canStand = (general: Programs, picture: Picture) => !general.kind.large || !builds || drawable(general, picture, placeOf(picture), true);
+  /** The material a box draws its group with: its own program once built, the general one until then; or none (canStand). */
+  function chosenMaterial(mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>, group: PreviewGroup, warped: boolean): THREE.ShaderMaterial | null {
     const drawn = boxes.get(mesh)!, general = generalPrograms(drawn, warped, group.large), own = ownPrograms(drawn, group, warped);
     const ready = !!own && drawable(own, 'COLOUR');
-    if (own) {
+    if (!ready && !canStand(general, 'COLOUR')) return null;
+    if (own && (ready || !group.held)) {
       inUse.add(own.name);
       // (Its copy for where frames do not go now, last: Matrix, or a frame without soft shade and shadows, then finds it.)
       if (!ready) want(own, 'COLOUR', COLOUR); else if (!isBuilt(own, 'COLOUR', elsewhere())) want(own, 'COLOUR', ELSEWHERE, elsewhere());
@@ -3300,13 +3352,14 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     return materialFor(drawn.now.own ?? general);
   }
   /** The material a box draws one of its other pictures with: its group's own program's once built, the general one's
-   * until then (built in the frame, where it has not been: `ready` says so before a frame asks for a picture it can do without). */
-  function pictureMaterial(mesh: THREE.Mesh, pass: Pass): THREE.ShaderMaterial {
+   * until then (built in the frame, where it has not been: `ready` says so before a frame asks for a picture it can do without);
+   * or none (canStand). */
+  function pictureMaterial(mesh: THREE.Mesh, pass: Pass): THREE.ShaderMaterial | null {
     const { own, general } = boxes.get(mesh)!.now;
     drawnPictures.add(pass);
     if (own && drawable(own, pass)) return materialFor(own, pass);
     if (own && !failed.has(`${own.name} ${pass}`)) { standsIn(general, 'beside'); want(own, pass, PICTURE); }
-    return materialFor(general, pass);
+    return canStand(general, pass) ? materialFor(general, pass) : null;
   }
   // Two of a colour's variants, each behind a define of its own, on the display's own uniforms: Matrix's look along a
   // pull (matrixHeld in the shader, MATRIX_HELD), while its tick is on (matrixLook.blocked) and Matrix has a piece out;
@@ -3385,8 +3438,10 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     // (One that fell over a program with nothing on show would be asked for it again after every reset, for ever: from
     // then on each is built where it is first needed, and the page draws meshes if it falls with a shape on show.)
     if (queue.fell) return;
+    // (Whether some form may hold more grids than the usual programs do, from one frame to the next, and be drawn all the same.)
+    const grids = options.grids?.() ?? 0, many = (bent: boolean) => grids > PREVIEW_VOLUMES && largerDraws(larger, bent, grids);
     // (Before there is anything to draw: the first shape of a session then waits for nothing.)
-    if (!groups.length) { foreseeAll(false, false, false); return; }
+    if (!groups.length) { foreseeAll(false, false, false); if (many(false)) foreseeAll(false, true, false); return; }
     const kinds = pool.slice(0, groups.length).map(mesh => boxes.get(mesh)!.now.general.kind), soon = tinted || !!options.bends?.();
     for (const { warped, large } of kinds) {
       foresee(warped, large, 'PICK_PASS', NEXT);
@@ -3400,11 +3455,13 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
       if (!foreseen.has('bend')) {
         foreseen.add('bend');
         const { material, target } = warpPass.ahead(roomy);
-        ask({ name: 'bend', turn: AHEAD, of: null }, () => material, 'target', target, [target], () => {});
+        ask({ name: 'bend', turn: NEXT, of: null }, () => material, 'target', target, [target], () => {});
       }
-      for (const large of new Set(groups.map(group => group.large))) foreseeAll(true, large, true);
+      // (The colour first: a pull's first frame draws with it, and goes without the rest.)
+      const bent = groups.flatMap(({ large, volumes }) => !large || largerDraws(larger, true, volumes.length) ? large : []);
+      for (const large of new Set([...bent, ...many(true) ? [true] : []])) { foresee(true, large, 'COLOUR', NEXT); foreseeAll(true, large, true); }
     }
-    if (roomy) for (const [i, { warped }] of kinds.entries()) if (groups[i].count >= NEAR_LARGE) foreseeAll(warped, true, tinted);
+    for (const [i, { warped }] of kinds.entries()) if (many(warped) || nearLarge(groups[i], warped, larger)) foreseeAll(warped, true, tinted);
   }
   function foreseeAll(warped: boolean, large: boolean, tinted: boolean) {
     foresee(warped, large, 'COLOUR'); foresee(warped, large, 'COLOUR', ELSEWHERE, elsewhere());
@@ -3430,6 +3487,24 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     const data = texture.image.data as Float32Array;
     if (fresh || !startsWith(data, points)) { data.set(points); texture.needsUpdate = true; }
     return texture;
+  }
+  // Each drawn box's far textures in one, for the larger programs.
+  const atlases = new WeakMap<THREE.Mesh, ReturnType<typeof createFarAtlas>>();
+  let atlasesSent: THREE.Data3DTexture[] = [];
+  const send = typeof renderer?.copyTextureToTexture === 'function'
+    ? (from: THREE.Data3DTexture, into: THREE.Data3DTexture, place: THREE.Vector3) => renderer.copyTextureToTexture(from, into, null, place) : undefined;
+  function farAtlas(mesh: THREE.Mesh) {
+    let atlas = atlases.get(mesh);
+    if (!atlas) atlases.set(mesh, atlas = createFarAtlas(send, texture => { atlasesSent.push(texture); }));
+    return atlas;
+  }
+  /** Lets go of the grids' textures in those of a box's uniforms that it does not draw with now (its group has left the
+   * larger programs, or come to them), or in all where it draws nothing: a near one is 16 MB at the finest Detail. */
+  function letGridsGo(mesh: THREE.Mesh, uses: Uniforms | null) {
+    if (!uses?.volumeFars?.value) atlases.get(mesh)?.dispose();
+    // (They fill the slots from the first on.)
+    for (const uniforms of boxes.get(mesh)!.uniforms) if (uniforms && uniforms !== uses && uniforms.volumeNear0.value)
+      for (const [name, uniform] of Object.entries(uniforms)) if (/^volume(Near\d+|Far\d+|Fars)$/.test(name)) uniform.value = null;
   }
   // What each drawn box's surface is: its group's shapes and program, its
   // box and textures, but not its materials or selection. A change counts
@@ -3482,8 +3557,10 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
      * (none for orthographic); `analysis`: Analysis's colours instead of the
      * matcaps (surface-analysis.ts), or none; `straight`: whether the frame
      * goes straight to the canvas, whose programs are others than a render
-     * target's (as the last one did, where that is not said). Others are hidden. */
-    show(groups: PreviewGroup[], pixel: number, outline = 1.5, camera?: THREE.Vector3, analysis: AnalysisShading | null = null, straight = toScreen) {
+     * target's (as the last one did, where that is not said). Others are hidden.
+     * Hands back those it draws: all, but for one whose larger program is found
+     * not to link here (canStand). */
+    show(groups: PreviewGroup[], pixel: number, outline = 1.5, camera?: THREE.Vector3, analysis: AnalysisShading | null = null, straight = toScreen): PreviewGroup[] {
       const warps = new Set<string>();
       toScreen = straight; slower = 1; without.clear(); queue?.look();
       inUse.clear();
@@ -3496,12 +3573,14 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
       const tint = analysis || !(outline > 0) ? null : softTint.tint;
       softShown.wanted = !!tint;
       softShown.drawn = softShown.waiting = softShown.without = 0;
-      groups.forEach((group, i) => {
+      const drawn: PreviewGroup[] = [];
+      for (const group of groups) {
+        const i = drawn.length;
         let mesh = pool[i];
         if (!mesh) {
-          const drawn: Pick<Drawn, 'uniforms' | 'general'> = { uniforms: [], general: new Map() }, general = generalPrograms(drawn, false, false);
+          const of: Pick<Drawn, 'uniforms' | 'general'> = { uniforms: [], general: new Map() }, general = generalPrograms(of, false, false);
           mesh = new THREE.Mesh(box, materialFor(general)); mesh.frustumCulled = false; mesh.name = 'GPU drag preview';
-          mesh.userData.gpuPreview = true; pool.push(mesh); scene.add(mesh); boxes.set(mesh, { ...drawn, own: new Map(), now: { general, own: null } });
+          mesh.userData.gpuPreview = true; pool.push(mesh); scene.add(mesh); boxes.set(mesh, { ...of, own: new Map(), now: { general, own: null } });
           mesh.onBeforeRender = beforeDrawn; mesh.onAfterRender = afterDrawn;
         }
         // Bent shapes need the bent variant, and this renderer's warps.
@@ -3514,7 +3593,9 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         // it, lie where their plane holds (boxPlane); beyond, boxes again.
         if (1.5 * edge > group.planeReach) group.shortcuts.forEach((shortcut, index) => { if (shortcut === 2) group.shortcuts[index] = 0; });
         const plain = chosenMaterial(mesh, group, !!deformers);
-        const tinted = !!tint && (tint.shares ? group.shapes.some(shape => tint.shares!.has(shape)) : tint.holds ? tint.holds.some(shape => group.shapes.includes(shape as THREE.Mesh)) : group.shapes.includes(tint.object as THREE.Mesh));
+        if (!plain) continue;
+        drawn.push(group);
+        const tinted = !!tint && !group.held && (tint.shares ? group.shapes.some(shape => tint.shares!.has(shape)) : tint.holds ? tint.holds.some(shape => group.shapes.includes(shape as THREE.Mesh)) : group.shapes.includes(tint.object as THREE.Mesh));
         const chosen = heldShown.wanted ? (deformers ? (heldShown.without++, plain) : variantMaterial(mesh, heldKind))
           : tinted ? variantMaterial(mesh, deformers ? softBentKind : softKind) : plain;
         if (mesh.material !== chosen) mesh.material = chosen;
@@ -3548,8 +3629,12 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         u.mirrorCount.value = group.mirrorCount;
         (u.mirrorInverses.value as THREE.Matrix4[]).forEach((matrix, m) => matrix.fromArray(group.mirrorInverses, m * 16));
         (u.mirrorFrames.value as THREE.Matrix4[]).forEach((matrix, m) => matrix.fromArray(group.mirrorFrames, m * 16));
+        // (The larger programs read every converted mesh's far texture from one.)
+        const fars = group.large && group.volumes.length ? farAtlas(mesh).of(group.volumes) : null;
+        if (group.large) { u.volumeFars.value = fars?.texture ?? null; if (fars) (u.volumeFarsSize.value as THREE.Vector3).fromArray(fars.size); }
         group.volumes.forEach((volume, slot) => {
-          u[`volumeNear${slot}`].value = volume.near; u[`volumeFar${slot}`].value = volume.far;
+          u[`volumeNear${slot}`].value = volume.near;
+          if (fars) (u[`volumeFarPlace${slot}`].value as THREE.Vector3).fromArray(fars.places[slot]).addScalar(.5); else u[`volumeFar${slot}`].value = volume.far;
           (u[`volumeNearFrame${slot}`].value as THREE.Vector4).set(volume.nearOrigin.x, volume.nearOrigin.y, volume.nearOrigin.z, volume.nearSpacing);
           // (w: how far outside its surface its near texture holds exact distances, and in the far one's how far
           // inside, as it is drawn: PreviewGroup volumeReach. Its hand-over a texel short of the farther.)
@@ -3561,7 +3646,8 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
             : volume.reach ? Math.max(0, volume.band - volume.nearSpacing) : volume.threshold,
             volume.cap, group.volumeWide[slot] ?? 0);
         });
-        for (let slot = group.volumes.length; slot < PREVIEW_VOLUMES; slot++) { u[`volumeNear${slot}`].value = null; u[`volumeFar${slot}`].value = null; }
+        for (let slot = group.volumes.length; slot < (group.large ? PREVIEW_VOLUMES_MORE : PREVIEW_VOLUMES); slot++) { u[`volumeNear${slot}`].value = null; if (!group.large) u[`volumeFar${slot}`].value = null; }
+        letGridsGo(mesh, u);
         // Bent shapes: the lattices' offsets, and each stack's warp, solved
         // again when its deformers change.
         u.warpCount.value = deformers?.stackCount ?? 0; u.warpWhole.value = deformers && group.whole ? 1 : 0;
@@ -3618,20 +3704,21 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         if (surfaceChanged(mesh, group, group.bounds)) revision++;
         const seen = look(group);
         if (!same(looks.get(mesh), seen)) { looks.set(mesh, seen); looked++; }
-      });
-      for (let i = groups.length; i < pool.length; i++) pool[i].visible = false;
+      }
+      for (let i = drawn.length; i < pool.length; i++) { pool[i].visible = false; letGridsGo(pool[i], null); }
       // (A program of a group no longer drawn, a shape since added or changed, waits no more.)
       queue?.drop(job => !!job.of?.source && !inUse.has(job.of.name));
-      shown = groups.length; shownShapes = []; shownRows = [];
+      shown = drawn.length; shownShapes = []; shownRows = [];
       softTintShown(!softShown.wanted || !shown ? 'off' : softShown.waiting ? 'waiting' : softShown.drawn ? 'ready' : 'unavailable');
-      for (const group of groups) {
+      for (const group of drawn) {
         shownRows.push(shownShapes.length);
         if (group.shapes.length <= PICK_ROW) shownShapes.push(group.shapes);
         else for (let at = 0; at < group.shapes.length; at += PICK_ROW) shownShapes.push(group.shapes.slice(at, at + PICK_ROW));
       }
       shownCompiled = pool.slice(0, shown).filter(mesh => boxes.get(mesh)!.now.own).length;
       warpPass?.retain(warps);
-      lookAhead(groups, softShown.wanted);
+      lookAhead(drawn, softShown.wanted);
+      return drawn;
     },
     /** Whether every shown group can draw what an occlusion or cast shadows need without a program built in the frame,
      * which would hold it up. Those that are missing are asked for, before any other: a frame goes without that
@@ -3659,8 +3746,15 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     get slower() { return slower; },
     /** Whether bent shapes can be drawn here (their warps solved on this GPU). */
     get warps() { return !!warpPass; },
-    /** Whether this card has the uniforms for the larger programs (a group of more than PREVIEW_SHAPES shapes). */
-    get roomy() { return roomy; },
+    /** Whether this card has the uniforms for the programs that bend a group through many deformers; and whether the larger ones can be
+     * had (for a group of more than PREVIEW_SHAPES shapes, or of more than PREVIEW_VOLUMES grids), which need them too. */
+    get roomy() { return roomy; }, get larger(): Larger { return larger; },
+    /** The textures sent to the card since this was last asked in which larger forms' far textures lie together, for the page
+     * to ask whether the card took them; and what it says where it did not. */
+    takeAtlases() { const sent = atlasesSent; if (sent.length) atlasesSent = []; return sent; },
+    giveUpAtlas() { giveUpLarger('atlas'); },
+    /** The bytes of all of those in use. */
+    get atlasBytes() { return pool.reduce((sum, mesh) => sum + (atlases.get(mesh)?.bytes ?? 0), 0); },
     hide() { queue?.drop(job => !!job.of?.source); without.clear(); slower = 1; for (const mesh of pool) mesh.visible = false; shown = 0; shownCompiled = 0; shownShapes = []; shownRows = []; softTintShown(softTint.tint ? 'unavailable' : 'off'); },
     /** Whether picks can read the shown groups here (float render targets). */
     get picks() { return !!renderer && typeof renderer.readRenderTargetPixels === 'function' && renderer.extensions.has('EXT_color_buffer_float'); },
@@ -3686,9 +3780,10 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
           pool.slice(0, shown).forEach((mesh, index) => {
             // (By the general program always: for a pixel its speed is nothing, and it is built once a session, where a
             // group's own would be built anew for the first click after every shape added.)
-            const display = mesh.material, u = display.uniforms;
+            const display = mesh.material, u = display.uniforms, { general } = boxes.get(mesh)!.now;
+            if (!canStand(general, 'PICK_PASS')) return;
             u.pickPass.value = pass; u.pickIndex.value = shownRows[index];
-            mesh.material = materialFor(boxes.get(mesh)!.now.general, 'PICK_PASS');
+            mesh.material = materialFor(general, 'PICK_PASS');
             try { renderer.render(mesh, view); } finally { u.pickPass.value = 0; mesh.material = display; }
           });
           renderer.readRenderTargetPixels(pickedInto, 0, 0, 1, 1, read);
@@ -3710,10 +3805,11 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
     drawData(renderer: THREE.WebGLRenderer, camera: THREE.Camera, pass: 1 | 3) {
       pool.slice(0, shown).forEach((mesh, index) => {
         // (3 by a program of its own, which a render waits for: the thickness's march is no other picture's.)
-        const display = mesh.material, u = display.uniforms;
+        const display = mesh.material, u = display.uniforms, { own, general } = boxes.get(mesh)!.now, picture = pass === 3 ? 'DATA_PASS' : 'PICK_PASS';
+        const by = pass === 3 && own && (!builds || drawable(own, picture, 'target', true)) ? own : canStand(general, picture) ? general : null;
+        if (!by) return;
         u.pickPass.value = pass; u.pickIndex.value = shownRows[index];
-        const { own, general } = boxes.get(mesh)!.now;
-        mesh.material = pass === 3 ? materialFor(own && (!builds || drawable(own, 'DATA_PASS', 'target', true)) ? own : general, 'DATA_PASS') : materialFor(general, 'PICK_PASS');
+        mesh.material = materialFor(by, picture);
         try { renderer.render(mesh, camera); } finally { u.pickPass.value = 0; mesh.material = display; }
       });
     },
@@ -3755,9 +3851,10 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
      * meshes, for the ambient occlusion (occlusion-pass.ts DepthExtra). */
     drawDepth(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
       for (const mesh of pool.slice(0, shown)) {
-        const display = mesh.material, visible = mesh.visible;
+        const display = mesh.material, material = pictureMaterial(mesh, 'DEPTH_PASS'), visible = mesh.visible;
+        if (!material) continue;
         // The occlusion's own pass hides what is not a model; this draws it alone.
-        mesh.material = pictureMaterial(mesh, 'DEPTH_PASS'); mesh.visible = true;
+        mesh.material = material; mesh.visible = true;
         try { renderer.render(mesh, camera); } finally { mesh.material = display; mesh.visible = visible; }
       }
     },
@@ -3791,7 +3888,8 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         Math.max(0, Math.abs(a.position[axis] - b.position[axis]) - (a.scale[axis] + b.scale[axis]) / 2);
       const neighboured = (mesh: THREE.Mesh) => meshes.some(other => other !== mesh && Math.hypot(gap(mesh, other, 'x'), gap(mesh, other, 'y'), gap(mesh, other, 'z')) < reach);
       for (const mesh of meshes) {
-        const display = mesh.material, u = display.uniforms, visible = mesh.visible, radius = u.aoRadius.value;
+        const display = mesh.material, material = pictureMaterial(mesh, trace ? 'TRACE_PASS' : 'SETUP_PASS'), u = display.uniforms, visible = mesh.visible, radius = u.aoRadius.value;
+        if (!material) continue;
         u.aoDepth.value = o.depth; u.aoHistory.value = o.input;
         (u.aoDepthSize.value as THREE.Vector2).copy(o.depthSize); (u.aoBufferSize.value as THREE.Vector2).copy(o.bufferSize);
         (u.aoUnproject.value as THREE.Vector4).copy(o.unproject); u.aoPerspective.value = o.perspective;
@@ -3799,7 +3897,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         (u.cameraWorld.value as THREE.Matrix4).copy(camera.matrixWorld);
         const grown = trace && neighboured(mesh);
         if (grown) { size.copy(mesh.scale); mesh.scale.addScalar(2 * reach); mesh.updateMatrixWorld(); }
-        mesh.material = pictureMaterial(mesh, trace ? 'TRACE_PASS' : 'SETUP_PASS'); mesh.visible = true;
+        mesh.material = material; mesh.visible = true;
         try { renderer.render(mesh, camera); }
         finally {
           // Unbound once drawn: the depth pass draws into the depth read
@@ -3852,6 +3950,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
       for (const mesh of meshes) {
         // Cast by the shadow's own program, on the display's uniforms.
         const display = mesh.material, material = pictureMaterial(mesh, 'SHADOW_PASS'), u = display.uniforms, visible = mesh.visible;
+        if (!material) continue;
         const frame = u.aoFrame.value, share = u.aoShare.value;
         u.aoDepth.value = o.depth;
         (u.aoDepthSize.value as THREE.Vector2).copy(o.depthSize); (u.aoBufferSize.value as THREE.Vector2).copy(o.depthSize);
@@ -3896,7 +3995,7 @@ export function createRaymarchPreview(scene: THREE.Scene, renderer?: THREE.WebGL
         mesh.removeFromParent();
         const { general, own } = boxes.get(mesh)!;
         for (const programs of [...general.values(), ...own.values()]) letGo(programs);
-        contours.get(mesh)?.dispose(); offsets.get(mesh)?.dispose();
+        contours.get(mesh)?.dispose(); offsets.get(mesh)?.dispose(); atlases.get(mesh)?.dispose();
       }
       renderer?.domElement?.removeEventListener?.('webglcontextlost', reset);
       queue?.dispose(); for (const programs of keeper.general.values()) letGo(programs);

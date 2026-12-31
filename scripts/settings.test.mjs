@@ -83,13 +83,13 @@ test('history supports null and zero snapshots with the same completed-edit sema
 // is not every reason: Stats → Display names each group's.
 test('the Troubleshooting hint gives the display\'s own limits: the larger number of shapes, the smaller only for some cards', async () => {
   const { readFileSync } = await import('node:fs');
-  const { PREVIEW_SHAPES, PREVIEW_SHAPES_MORE, PREVIEW_VOLUMES } = await load('sdf-raymarch');
+  const { PREVIEW_SHAPES, PREVIEW_SHAPES_MORE, PREVIEW_VOLUMES, PREVIEW_VOLUMES_BENT, PREVIEW_VOLUMES_MORE } = await load('sdf-raymarch');
   const { PREVIEW_WARPS, PREVIEW_DEFORMERS, PREVIEW_DEFORMERS_MORE } = await load('sdf-warp');
   const source = readFileSync(new URL('../src/settings.ts', import.meta.url), 'utf8');
   const hint = /id="settings-draw-meshes"[^]*?<small>([^<]*)<\/small>/.exec(source)?.[1] ?? '';
   assert.match(hint, new RegExp(`more than ${PREVIEW_SHAPES_MORE} shapes \\(${PREVIEW_SHAPES} on some graphics cards\\)`));
   assert.doesNotMatch(hint, new RegExp(`more than ${PREVIEW_SHAPES} shapes`), 'not the smaller number for every card');
-  assert.match(hint, new RegExp(`more than ${PREVIEW_VOLUMES} converted meshes`));
+  assert.match(hint, new RegExp(`more than ${PREVIEW_VOLUMES_MORE} converted meshes or Cages in one form \\(${PREVIEW_VOLUMES_BENT} where a Field or a lattice bends any part of it, ${PREVIEW_VOLUMES} on some graphics cards\\)`));
   const words = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
   assert.match(hint, new RegExp(`more than ${words[PREVIEW_WARPS]} sets of deformers or ${words[PREVIEW_DEFORMERS_MORE]} deformers in all \\(${words[PREVIEW_DEFORMERS]} on some graphics cards\\)`));
   assert.match(hint, /Stats → Display says why\. Among them:/, 'some of the reasons, and where each group\'s is said');

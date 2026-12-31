@@ -565,10 +565,10 @@ class TextureWorker {
   fail(index) { this.onmessage({ data: { type: 'error', id: this.builds[index].id, error: 'no memory' } }); }
 }
 // As the renderer does in a frame that draws `volume`: each of its textures
-// not sent to the GPU before is sent, and says so. Which they were: 'near far', 'far' or ''.
+// not sent to the GPU before, or let go of there since, is sent, and says so. Which they were: 'near far', 'far' or ''.
 function sender() {
-  const sent = new WeakSet();
-  return volume => ['near', 'far'].filter(name => !sent.has(volume[name]) && (sent.add(volume[name]), volume[name].onUpdate(volume[name]), true)).join(' ');
+  const sent = new WeakSet(), send = texture => { sent.add(texture); texture.addEventListener('dispose', () => sent.delete(texture)); texture.onUpdate(texture); };
+  return volume => ['near', 'far'].filter(name => !sent.has(volume[name]) && (send(volume[name]), true)).join(' ');
 }
 // (Not deepEqual: a mismatch would print the texels.)
 const these = (textures, ...expected) => textures.length === expected.length && textures.every((texture, i) => texture === expected[i]);
@@ -1102,6 +1102,22 @@ test('a GPU that does not take new textures gets coarser ones, and is asked only
   worker.finish(2); worker.finish(3);
   assert.deepEqual(both().map(volume => volume.stride), [2, 1]);
   pair.dispose();
+});
+
+// One frame can send them beside another that the card had no memory for: the one texture of a form of many Cages, which its
+// error does not name (main.ts askTextures). (Wrong versions seen to fail here: these built coarser, or given up, for it, as
+// until the review of 31 December; let pass, so that they are drawn from a card that has not got them; asked about no more
+// once they are sent again; no frame asked for in which they are.)
+test('textures that the card may have refused for another\'s sake are sent once more as they are, and asked about then', async () => {
+  const { createVolumeTextures } = await textureCache();
+  let worker, ready = 0; const textures = createVolumeTextures(new Uint8Array(8), () => ready++, 256, () => (worker = new TextureWorker())), send = sender(), said = [];
+  const draw = () => { textures.frame(); return textures.get('mesh', 'detail', grid, positions, 0, voxel, 4 * voxel); }, asks = answer => { textures.drawn(sent => { said.push(sent.length); return answer; }); };
+  draw(); worker.finish(0); const volume = draw(), frames = ready, texels = volume.near.image.data; assert.equal(send(volume), 'near far');
+  asks('again'); assert.deepEqual([said, ready - frames, textures.report().refused], [[2], 1, false]);
+  assert.ok(draw() === volume && volume.near.image.data === texels, 'the same ones are drawn from'); assert.equal(worker.builds.length, 1, 'and none is built');
+  assert.equal(send(volume), 'near far', 'sent again'); asks(false); assert.deepEqual([said, ready - frames], [[2, 2], 1]);
+  assert.equal(send(draw()), ''); asks(true); assert.equal(said.length, 2, 'taken, and asked about no more'); assert.equal(textures.state('detail', 0, voxel, 4 * voxel), 'ready');
+  textures.dispose();
 });
 
 test('a source is readied for its textures before its grid is made: the same textures, its tree kept for the next', async () => {

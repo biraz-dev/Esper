@@ -363,6 +363,17 @@ test('a Slice through many shapes, each bent by a Field of its own, works out wh
   assert.ok(reads <= 4 * count, `each Field's binding read a few times, not once for every bead: ${reads} reads for ${count} Fields`);
 });
 
+// (Since 31 December an Undo leaves the meshes from before it until the next have come.)
+test('a cut drawn while the mesh of its shape is still the one from before an Undo takes in all of the shape as it is now', () => {
+  for (const [meshed, whole] of [[false, true], [true, false]]) {
+    const ball = sphere(0, 'SDF Sphere 1', 2.5); ball.geometry = new THREE.SphereGeometry(.2, 12, 8); const objects = [ball], { cut, pixel } = page(objects, { slice: false, meshed });
+    // Straight down through the middle: of the half that goes, its outermost points lie in the cutter's box.
+    cut(pixel(0, .1), pixel(0, -.1)); const cutter = objects.find(({ userData }) => userData.sdf?.operation === 'subtract'); cutter.updateWorldMatrix(true, false);
+    const box = new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1)), side = Math.sign(cutter.getWorldPosition(new THREE.Vector3()).x), inside = [[2.5, 0, 0], [.01, 2.5, 0], [.01, -2.5, 0], [.01, 0, 2.5], [.01, 0, -2.5]].map(([x, y, z]) => box.containsPoint(cutter.worldToLocal(new THREE.Vector3(x * side, y, z))));
+    assert.equal(inside.every(Boolean), whole, `the mesh ${meshed ? 'of now: by it, as ever' : 'from before'}: ${inside}`);
+  }
+});
+
 test('Slice switched with a cut tool out has the tool say at once what becomes of what is red', () => {
   const { tool, toggle, reports } = page([sphere(0, 'SDF Sphere 1')], { slice: false });
   tool.active = true;

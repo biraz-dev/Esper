@@ -11,7 +11,7 @@ import { figure, meshFigure } from './figure-fixture.mjs';
 // as a facet. The shader's rule is written twice, in GLSL and here in
 // TypeScript (shadedSlope), from the same numbers: these tests are of the
 // second, the browser's spec of the first.
-const { shadedGradientGLSL, shadedSlope, shadingTexture, SHADE_READS, volumeShadeGLSL } = await load('volume-shading');
+const { shadedGradientGLSL, shadedSlope, shadingTexture, SHADE_READS, volumeShadeGLSL } = await load('volume-shading'), { PREVIEW_VOLUMES_MORE } = await load('grid-slots');
 
 /** A near texture of `counts` nodes whose node (i, j, k) holds value(i, j, k), over a band of 1: one channel, or two (Crisp edges). */
 function texture(counts, value, second) {
@@ -98,7 +98,7 @@ test('where a blend with another shape begins, the light passes from the rule to
     const code = volumeShadeGLSL(0, false, nearest);
     assert.match(code, /\{\s+slope = vec3\(0\.0\);[\s\S]+float off = abs\(volumeRange0\.x \* at - own\) \/ near\.w;\s+if \(off > 0\.05\) return 0\.0;/);
     assert.match(code, /return 1\.0 - smoothstep\(0\.001, 0\.05, off\);\s+\}$/);
-    const whole = shadedGradientGLSL(nearest ? 8 : 1, 0, 3);
+    const whole = shadedGradientGLSL(nearest ? 1 << PREVIEW_VOLUMES_MORE : 1, 0);
     assert.match(whole, /float took = litSlope\(p, value, lit\);\s+if \(took > 0\.9999\) return lit;\s+return mix\(surfaceGradient\(p, fine, h, value\.x\), lit, took\);\s+\}$/);
     assert.equal(whole.match(/surfaceGradient\(/g).length, 1);
   }

@@ -5,7 +5,7 @@ import { load } from './load-typescript.mjs';
 
 const { latticeGeometry, latticeRestPoint, symmetryGeometry } = await load('modifier-math');
 const { createModifiers, sourceGeometry } = await load('modifiers');
-const { reparent } = await load('hierarchy');
+const { reparent } = await load('hierarchy'), { retireGeometry } = await load('geometry-leases');
 const { exportSTL } = await load('stl');
 const close = (a, b, epsilon = 1e-5) => assert(Math.abs(a - b) < epsilon, `${a} != ${b}`);
 const vectorClose = (a, b, epsilon = 1e-5) => assert(a.distanceTo(b) < epsilon, `${a.toArray()} != ${b.toArray()}`);
@@ -224,6 +224,24 @@ test('history recreating identical UUIDs reevaluates geometry after material or 
   system.update();
   assert.notEqual(restoredMesh.geometry, source);
   close(restoredMesh.geometry.getAttribute('position').getX(0), source.getAttribute('position').getX(0) + .1);
+});
+
+// (As at an Undo: main.ts restoreScene. What else is seen of it is in held-forms.test.mjs. Wrong versions seen to fail here: what
+// the page makes itself carried over as well; the former import kept as the new object's, or the former objects as what it
+// follows; the former object left to let go of the surface that the new one has.)
+test('objects made anew under the ids they had keep the surface the mesher supplied until it supplies the next', () => {
+  const box = size => new THREE.BoxGeometry(size, size, size), said = new Map(), let_go = [];
+  const supply = (mesh, name) => { const output = box(.1); output.addEventListener('dispose', () => let_go.push(name)); said.set(mesh.uuid, { source: mesh.geometry, output, owned: false, applied: new Set(), key: name, frames: [freed, gone], arrays: [] }); return output; };
+  // Three that are meshed, and one that the page itself bends.
+  const [shape, gone, freed, bent] = [box(1), box(1), box(1), box(1)].map(geometry => new THREE.Mesh(geometry)), cage = lattice(); cage.userData.lattice.offsets = translationOffsets(.1, 0, 0);
+  const objects = [shape, gone, freed, bent, cage]; reparent([cage], bent, objects); const system = createModifiers(objects, () => {}, () => undefined, mesh => said.has(mesh.uuid) ? said.get(mesh.uuid) : undefined);
+  const made = supply(shape, 'shape'), others = [supply(gone, 'gone'), supply(freed, 'freed')]; system.update(); assert.deepEqual([shape, gone, freed].map(({ geometry }) => geometry), [made, ...others]); assert.notEqual(sourceGeometry(bent), bent.geometry);
+  // The first has another import now, the second is no more, and the third is no shape any longer. The mesher lets go of all.
+  const anew = (mesh, geometry) => { const now = new THREE.Mesh(geometry); now.uuid = mesh.uuid; now.userData = mesh.userData; return now; }, imports = [box(2), sourceGeometry(freed), sourceGeometry(bent)], [now, free, again] = [shape, freed, bent].map((mesh, i) => anew(mesh, imports[i]));
+  objects.splice(0, 4, now, free, again); for (const geometry of [made, ...others]) retireGeometry(geometry); said.set(now.uuid, null); said.delete(gone.uuid); said.delete(freed.uuid);
+  system.renew(); assert.equal(now.geometry, made); assert.equal(sourceGeometry(now), imports[0], 'its own import, which is what is saved'); assert.deepEqual(system.frames(now), [free], 'and what it follows, as far as that is there'); assert.equal(again.geometry, imports[2], 'the page makes this one at once'); assert.deepEqual(let_go, []);
+  system.update(); assert.equal(now.geometry, made); assert.equal(free.geometry, imports[1]); assert.notEqual(again.geometry, imports[2]); assert.deepEqual(let_go.sort(), ['freed', 'gone']);
+  const next = supply(now, 'next'); system.update(); assert.equal(now.geometry, next); assert.equal(sourceGeometry(now), imports[0]); assert.deepEqual(let_go, ['freed', 'gone', 'shape']); system.dispose();
 });
 
 test('nested symmetry is descendant-only, reacts to transforms and source edits, and exports evaluated geometry', () => {

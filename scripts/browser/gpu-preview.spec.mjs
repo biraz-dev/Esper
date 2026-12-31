@@ -1544,6 +1544,38 @@ comparison('the pure SDF display draws two converted meshes in one group from th
   expect(await drawnAsMeshed(page, testInfo, 'two converted meshes in one group, the general shader'), 'by the general shader').toBe('0');
 });
 
+// More Cages and converted meshes in one form than a program has textures for, a near one and a far one each: past three,
+// their far textures lie in one (src/far-atlas.ts), read by the larger programs. The four starting Cages and a converted
+// ball, blended round a middle, no two alike, so that a slot read for another would draw the wrong shape; by the form's
+// own program, then by the general shader.
+comparison('the pure SDF display draws four Cages and a converted mesh in one form as its finished mesh shows it, compiled and through the general shader', async ({ page }, testInfo) => {
+  test.setTimeout(900_000);
+  await start(page, false);
+  const rows = await page.evaluate(() => document.createElement('canvas').getContext('webgl2').getParameter(WebGL2RenderingContext.MAX_FRAGMENT_UNIFORM_VECTORS));
+  test.skip(rows < 1024, 'no room on this card for the larger programs: drawn as its mesh (the test of twenty shapes says so)');
+  let placed = 0;
+  const place = async () => {
+    const angle = placed * 2.4, away = 9 * Math.sqrt(++placed);
+    await edit(page, 'channel-px', (away * Math.cos(angle)).toFixed(1)); await edit(page, 'channel-py', (away * Math.sin(angle)).toFixed(1));
+    await edit(page, 'sdf-blend', 4);
+  };
+  for (const form of ['curl', 'box', 'handle', 'horns']) {
+    await clickControl(page, `[data-add-cage="${form}"]`); await idle(page); await place();
+    await expect(page.locator('#cage-detail'), 'its form has come').toBeEnabled({ timeout: 60_000 });
+  }
+  await page.locator('#stl-file').setInputFiles({ name: 'Ball.stl', mimeType: 'model/stl', buffer: binarySTL(icosphereTriangles(12, 4)) });
+  await idle(page); await convert(page); await place();
+  await closeWorkspaceSheets(page);
+  await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click');
+  await key(page, 'Control+a'); await key(page, 'f');
+  expect(await drawnAsMeshed(page, testInfo, 'four Cages and a converted mesh in one form'), 'by its own program').toBe('1');
+  await settings(page, async () => {
+    if (!await page.locator('#settings-troubleshooting').evaluate(details => details.open)) await clickControl(page, '#settings-troubleshooting > summary');
+    await page.locator('#settings-general-shader').setChecked(true);
+  });
+  expect(await drawnAsMeshed(page, testInfo, 'four Cages and a converted mesh in one form, the general shader'), 'by the general shader').toBe('0');
+});
+
 // Thin lines the display draws on a form where its finished mesh is smooth: pixels inside the form in both
 // pictures whose brightness stands more than 30 levels off the straight line through the pixels two away
 // (across or down: a line one or two pixels wide), where every such reading in the mesh's picture near it is

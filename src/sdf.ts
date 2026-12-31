@@ -948,9 +948,10 @@ function groupStacks(group: Shape[], objects: THREE.Mesh[]) {
   return { warps, warpOf };
 }
 /** What bends each group of the display's that holds any of `shapes`: its stacks of lattices and Fields, which the
- * graphics card may be unable to bend by (sdf-warp.ts packDeformers). As the scene is now, before any frame shows it. */
-export function sdfDisplayBends(objects: THREE.Mesh[], shapes: ReadonlySet<THREE.Mesh>): SDFDeformation[][][] {
-  return inUpdatePass(() => displayGroups(objects, shapes).groups.map(group => groupStacks(group, objects).warps));
+ * graphics card may be unable to bend by (sdf-warp.ts packDeformers), and the shapes in it, too many of which may be
+ * converted meshes or Cages. As the scene is now, before any frame shows it. */
+export function sdfDisplayBends(objects: THREE.Mesh[], shapes: ReadonlySet<THREE.Mesh>): { warps: SDFDeformation[][]; shapes: THREE.Mesh[] }[] {
+  return inUpdatePass(() => displayGroups(objects, shapes).groups.map(group => ({ warps: groupStacks(group, objects).warps, shapes: group.map(({ mesh }) => mesh) })));
 }
 
 /** The primitive groups holding any of `moving`, as the GPU drag preview
@@ -1349,6 +1350,8 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
   }
   const groups = new Map<string, Group>(), owned = new Set<THREE.BufferGeometry>();
   const pending = new Set<Promise<void>>(), empty = new WeakMap<THREE.Mesh, THREE.BufferGeometry>();
+  // The surfaces given out for models not meshed yet: a copy of an import, or none.
+  const unmade = new WeakSet<THREE.BufferGeometry>();
   let geometries = new Map<THREE.Mesh, THREE.BufferGeometry>();
   const memberships = new Map<THREE.Mesh, THREE.Mesh[]>();
   let displayGroups: { members: THREE.Mesh[]; dependencies: THREE.Mesh[]; ready: boolean }[] = [];
@@ -1385,6 +1388,8 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
   let skipped: ReadonlySet<THREE.Mesh> = new Set();
   const api = {
     geometry: (object: THREE.Mesh) => geometries.get(object),
+    /** Whether the surface given out for a model only stands in until it is meshed: a copy of its import, or none. */
+    standsIn: (object: THREE.Mesh) => { const geometry = geometries.get(object); return !!geometry && unmade.has(geometry); },
     requireSources(sources: THREE.Mesh[]) { requiredSources = sources; },
     /** Models drawn without a mesh: a group the GPU draws apart all of whose
      * shapes are here makes none (see `update`). A hidden model an instance
@@ -1469,7 +1474,7 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
           // A changed group membership must not blank its last successful parts.
           const fallback = new Map(additive.flatMap(mesh => {
             let geometry = geometries.get(mesh);
-            if (!geometry && mesh.geometry.getAttribute('position')?.count) { geometry = standIn(mesh.geometry); owned.add(geometry); }
+            if (!geometry && mesh.geometry.getAttribute('position')?.count) { geometry = standIn(mesh.geometry); owned.add(geometry); unmade.add(geometry); }
             return geometry ? [[mesh, geometry] as const] : [];
           }));
           state = { definition: '', models: [], data: fallback, version: 0 }; groups.set(id, state);
@@ -1586,7 +1591,7 @@ export function createSDF(wasm: SDFWasm, objects: THREE.Mesh[], report: (message
         if (unseen(mesh) && !formless.has(mesh) && previous) {
           output.set(mesh, previous); continue;
         }
-        let seed = empty.get(mesh); if (!seed || !owned.has(seed)) { seed = sdfSeed(); empty.set(mesh, seed); owned.add(seed); }
+        let seed = empty.get(mesh); if (!seed || !owned.has(seed)) { seed = sdfSeed(); empty.set(mesh, seed); owned.add(seed); unmade.add(seed); }
         output.set(mesh, seed);
       }
       // Connected components of old AND new ownership prevent split/join
