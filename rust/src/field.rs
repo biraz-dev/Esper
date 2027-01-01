@@ -106,6 +106,18 @@ pub fn clear_caches() {
     CHUNKS.with(|chunks| *chunks.borrow_mut() = ChunkCache::default());
 }
 
+/// Forget all that is kept for later jobs: every operand result, and the
+/// source normals found for the last form's corners too (18 MiB of a pulled
+/// ball's, which no job of another form reads, and which counted against
+/// that job's allowance all the same). Not `clear_caches`: a view that is
+/// short of memory asks that at every drawing, and finds those normals
+/// kept, as it always did (found anew each time, such a view took 0.23 s
+/// where 0.16).
+pub fn let_go() {
+    clear_caches();
+    TRANSFER.with(|kept| *kept.borrow_mut() = TransferCache::default());
+}
+
 // --------------------------------------------------------------------------
 // Plans
 
@@ -360,11 +372,48 @@ impl Plan {
                 .chain(&self.cutter)
                 .any(Operand::is_volume)
     }
+    /// Whether the mesh is remade finer where it strays from the true
+    /// surface (adaptive.rs, Finer where detailed).
+    fn refined(&self) -> bool {
+        self.exact_near && self.refine >= 2
+    }
     /// Whether the mesher takes that care: not when the mesh is refined
     /// where detailed (adaptive.rs remeshes a cell as the six tetrahedra
     /// meshed it, bit for bit).
     fn meshes_cut(&self) -> bool {
-        self.cuts_volume() && !(self.exact_near && self.refine >= 2)
+        self.cuts_volume() && !self.refined()
+    }
+    /// Whether loose specks are taken out of an export's samples
+    /// (`without_specks`): not where the mesh is remade finer. There the
+    /// finer lattice takes the true field in the cells about a bead, and
+    /// joins to the form what this lattice caught only here and there: a
+    /// needle out of a converted ball stood in the file in one piece 2.4 mm
+    /// further out than with its beads taken out of these samples first.
+    fn leaves_specks_out(&self) -> bool {
+        self.keeps_off_zero() && !self.refined()
+    }
+    /// How far out a sample may lie and still count as near the surface
+    /// when a speck's thread is looked for (`without_specks`), for a lattice
+    /// of that `step`: `SPECK_REACH` steps, and less than any stored
+    /// volume's band, beyond which its distances all read alike (so that a
+    /// lattice much coarser than a volume's own takes nothing out, as
+    /// before, and not everything). And less than a capped field's slack,
+    /// which is the least that its far samples read (`certified_cap`): the
+    /// page gives the square root of three steps, and with a reach of a
+    /// step and three quarters a small ball that stood ten steps off a
+    /// form with the page's own Blend was gone from its file.
+    fn speck_reach(&self, step: f64) -> f32 {
+        let reach = if self.capping {
+            (SPECK_REACH * step).min(0.9 * self.slack)
+        } else {
+            SPECK_REACH * step
+        };
+        self.component
+            .iter()
+            .chain(&self.applicable)
+            .chain(&self.cutter)
+            .filter(|shape| shape.is_volume())
+            .fold(reach, |reach, shape| reach.min(0.9 * shape.band)) as f32
     }
     fn operand(&self, role: Role) -> &Operand {
         match role {
@@ -1967,6 +2016,17 @@ impl Dynamic {
             if turned {
                 field.stencil = None;
             }
+            // (Once the samples are off zero: a speck is told by their signs.)
+            if plan.leaves_specks_out()
+                && without_specks(
+                    &mut field.values,
+                    plan.lattice.dims,
+                    plan.meshes_cut(),
+                    plan.speck_reach(step),
+                )
+            {
+                field.stencil = None;
+            }
         }
         let Lattice {
             index,
@@ -1986,6 +2046,215 @@ impl Dynamic {
             finished: None,
         }
     }
+}
+
+/// The most samples that a loose speck holds (`without_specks`).
+const SPECK_SAMPLES: usize = 64;
+
+/// How near the surface, in steps, the samples outside lie through which a
+/// speck hangs on the form (`without_specks`). A thread of no thickness,
+/// however it lies in the lattice, passes within 0.86 of a step of a chain
+/// of samples that the mesher's fourteen ways join (reckoned for 7,000
+/// lines, laid at random and along the lattice's own directions); a thread
+/// that holds a bead is thicker, and its samples read less: half a step
+/// took every bead of 28 files of forms with thin pulls. No more is
+/// allowed for than that, since what lies loose within about two and a
+/// half times the reach of the form goes with the beads: at one step a
+/// small ball up to two and a half steps off the form, at one and three
+/// quarters, as the reach first was, one four steps off. Further off where
+/// what a sample reads is less than how far it lies: beside a shape with a
+/// wide Blend (six to seven steps at the page's own 6 mm), and along the
+/// long axis of a stretched converted mesh (five steps where it is
+/// stretched three times). (And it must stay under what a capped field's
+/// far samples read, the square root of three steps on the page:
+/// `Plan::speck_reach` holds it to less whatever it is.)
+const SPECK_REACH: f64 = 1.;
+
+/// How the mesher joins a sample to those about it (`TETS` in sdf.rs): along
+/// the lattice's lines, across each face of a cell on one of its diagonals,
+/// and through the cell on the body diagonal that its six tetrahedra share;
+/// each of them both ways.
+const JOINS: [[usize; 3]; 7] = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+    [1, 1, 0],
+    [0, 1, 1],
+    [1, 0, 1],
+    [1, 1, 1],
+];
+
+/// Whether the mesher cuts the cell that begins at the sample `cell` about
+/// its middle and not into its six tetrahedra, so that the two ends of its
+/// body diagonal, both inside, are not joined through it (sdf.rs
+/// `triangulate_with`: a tunnel cell, in a field that is meshed for a cut):
+/// its other six corners are outside, and so is its middle.
+fn tunnel_cell(values: &[f32], cell: usize, nx: usize, plane: usize) -> bool {
+    // (The corners in the mesher's order, and its middle summed as it sums.)
+    let distances = [
+        cell,
+        cell + 1,
+        cell + 1 + nx,
+        cell + nx,
+        cell + plane,
+        cell + 1 + plane,
+        cell + 1 + nx + plane,
+        cell + nx + plane,
+    ]
+    .map(|at| values[at]);
+    let middle = distances.iter().sum::<f32>() / 8.;
+    [1, 2, 3, 4, 5, 7].iter().all(|&i| !(distances[i] < 0.)) && !(middle < 0.)
+}
+
+/// Takes the beads of a broken thread out of an export's samples. A thread
+/// of clay thinner than a step or two is caught by the lattice only here
+/// and there: the thin end of a horn that a soft pull drew out came out of
+/// the file as beads strung along it, each a closed shell of its own that
+/// no printer can hold in place (of 101 files of forms with thin pulls,
+/// 28). A bead is a piece of the inside that the mesher joins to no other
+/// inside sample (`JOINS`; `tunnels`: where it meshes for a cut,
+/// `Plan::meshes_cut`), small (`SPECK_SAMPLES` samples at most) and thin
+/// (no sample whose six neighbours along the lattice's lines are all
+/// inside: so up to three steps across, as the lattice happens to lie),
+/// that hangs on a piece that stays: one can walk from it to such a piece
+/// through samples that are inside small thin pieces or lie outside within
+/// `near` of the surface, where the thread runs that the lattice did not
+/// catch. Its samples count as outside, as far out as they were in. What
+/// goes is a shell of its own in the mesh, whole: what hangs together in
+/// the mesh by however thin a thread stays, and every other triangle of the
+/// mesh is as it was.
+///
+/// What is loose in truth stays, however small and thin: a small ball that
+/// stands apart was made so, and the tip that a Slice takes off a needle is
+/// a piece of its own, beside whatever else the cut took off (a rule that
+/// took every small thin piece for a bead left out a ball a step and a half
+/// across that stood 6 mm off a converted form, and a needle's sliced-off
+/// tip 7 mm long wherever a thicker tip lay in the same piece). It is taken
+/// for a bead only within about two and a half times `near` of a piece that
+/// stays, where the lattice cannot tell. And beads that hang on nothing but
+/// each other stay too: so does everything where nothing would be left.
+/// Says whether anything was taken out. (Not asked where the mesh is remade
+/// finer: `Plan::leaves_specks_out`.)
+fn without_specks(values: &mut [f32], dims: [usize; 3], tunnels: bool, near: f32) -> bool {
+    let [nx, ny, nz] = dims;
+    let plane = nx * ny;
+    if values.len() != plane * nz {
+        return false;
+    }
+    // 0: not met yet (once every piece is walked: outside); 1: of a piece
+    // that stays; 2: of the piece being walked; 3: of a small thin piece;
+    // 4: outside, near the surface, and walked; 5: of a small thin piece
+    // that is judged.
+    let mut met = vec![0u8; values.len()];
+    let mut piece: Vec<usize> = Vec::with_capacity(SPECK_SAMPLES + 8);
+    let (mut small, mut left) = (Vec::new(), false);
+    for start in 0..values.len() {
+        if !(values[start] < 0.) || met[start] != 0 {
+            continue;
+        }
+        piece.clear();
+        piece.push(start);
+        met[start] = 2;
+        let (mut next, mut stays) = (0, false);
+        while next < piece.len() && !stays {
+            let at = piece[next];
+            next += 1;
+            let (x, y, z) = (at % nx, at / nx % ny, at / plane);
+            let mut inside = 0;
+            for (way, by) in JOINS.iter().enumerate() {
+                let stride = by[0] + by[1] * nx + by[2] * plane;
+                let ahead = x + by[0] < nx && y + by[1] < ny && z + by[2] < nz;
+                let behind = x >= by[0] && y >= by[1] && z >= by[2];
+                // (Each with the cell whose body diagonal it would be.)
+                for (there, other, cell) in [
+                    (ahead, at.wrapping_add(stride), at),
+                    (behind, at.wrapping_sub(stride), at.wrapping_sub(stride)),
+                ] {
+                    if !there || !(values[other] < 0.) {
+                        continue;
+                    }
+                    if way < 3 {
+                        inside += 1;
+                    } else if way == 6 && tunnels && tunnel_cell(values, cell, nx, plane) {
+                        continue;
+                    }
+                    match met[other] {
+                        0 => {
+                            met[other] = 2;
+                            piece.push(other);
+                        }
+                        1 => stays = true,
+                        _ => {}
+                    }
+                }
+            }
+            stays |= inside == 6 || piece.len() > SPECK_SAMPLES;
+        }
+        for &at in &piece {
+            met[at] = if stays { 1 } else { 3 };
+        }
+        if stays {
+            left = true;
+        } else {
+            small.push(start);
+        }
+    }
+    if !left {
+        return false;
+    }
+    // Which of the small thin pieces hang on one that stays: each walked
+    // with all that can be reached from it, once (so nothing that was walked
+    // is met again from elsewhere), and never into a piece that stays.
+    let (mut walk, mut specks): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+    for &start in &small {
+        if met[start] != 3 {
+            continue;
+        }
+        walk.clear();
+        walk.push(start);
+        met[start] = 5;
+        let (mut next, mut hangs, found) = (0, false, specks.len());
+        while next < walk.len() {
+            let at = walk[next];
+            next += 1;
+            if values[at] < 0. {
+                specks.push(at);
+            }
+            let (x, y, z) = (at % nx, at / nx % ny, at / plane);
+            for by in &JOINS {
+                let stride = by[0] + by[1] * nx + by[2] * plane;
+                let ahead = x + by[0] < nx && y + by[1] < ny && z + by[2] < nz;
+                let behind = x >= by[0] && y >= by[1] && z >= by[2];
+                for (there, other) in [
+                    (ahead, at.wrapping_add(stride)),
+                    (behind, at.wrapping_sub(stride)),
+                ] {
+                    if !there {
+                        continue;
+                    }
+                    match met[other] {
+                        1 => hangs = true,
+                        3 => {
+                            met[other] = 5;
+                            walk.push(other);
+                        }
+                        0 if values[other] < near => {
+                            met[other] = 4;
+                            walk.push(other);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if !hangs {
+            specks.truncate(found);
+        }
+    }
+    for &at in &specks {
+        values[at] = -values[at];
+    }
+    !specks.is_empty()
 }
 
 // --------------------------------------------------------------------------
@@ -2280,7 +2549,7 @@ fn assemble_chunks(dynamic: &Dynamic, plan: ChunkPlan) -> Result<Vec<f32>, Error
     }
     // A refined export reads each volume's triangles for exact distances
     // and signs: index them first.
-    let refine = dynamic.plan.exact_near && dynamic.plan.refine >= 2;
+    let refine = dynamic.plan.refined();
     if refine {
         VOLUMES.with(|volumes| -> Result<(), Error> {
             let mut volumes = volumes.borrow_mut();
@@ -2686,6 +2955,11 @@ pub extern "C" fn nv_volume_drop(id: u32) {
 #[no_mangle]
 pub extern "C" fn nv_field_clear_caches() {
     clear_caches();
+}
+
+#[no_mangle]
+pub extern "C" fn nv_field_let_go() {
+    let_go();
 }
 
 /// Bytes a registered volume holds (grid, triangles and BVH once built), or 0.
@@ -3403,6 +3677,1022 @@ pub unsafe extern "C" fn nv_field_refined(output: *mut f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SPECKED: [usize; 3] = [80, 20, 16];
+    fn sample([x, y, z]: [usize; 3]) -> usize {
+        (z * SPECKED[1] + y) * SPECKED[0] + x
+    }
+    /// Every sample of a box of `size` samples from `from`.
+    fn boxed(from: [usize; 3], size: [usize; 3]) -> Vec<[usize; 3]> {
+        let mut all = Vec::new();
+        for z in 0..size[2] {
+            for y in 0..size[1] {
+                for x in 0..size[0] {
+                    all.push([from[0] + x, from[1] + y, from[2] + z]);
+                }
+            }
+        }
+        all
+    }
+    /// Whether the piece `inside` (half a step in, in a lattice that is a
+    /// step out everywhere else but at `beside` and in a block far off, which
+    /// stays) is still inside once the specks are taken out: all of it or
+    /// none, or the test stops.
+    fn stays(inside: &[[usize; 3]], beside: &[[usize; 3]]) -> bool {
+        stays_with(inside, beside, &boxed([60, 12, 10], [4, 4, 4]))
+    }
+    fn stays_with(inside: &[[usize; 3]], beside: &[[usize; 3]], far: &[[usize; 3]]) -> bool {
+        stays_in(inside, beside, far, &[], false, 2.)
+    }
+    /// The same, with the samples `near` a tenth of a step out, `tunnels`: as
+    /// in a field that the mesher meshes for a cut, and `reach`: how far out
+    /// a sample may lie and still count as near the surface. (With 2, every
+    /// sample of this lattice does: a small thin piece then hangs on
+    /// whatever stays, wherever that lies.)
+    fn stays_in(
+        inside: &[[usize; 3]],
+        beside: &[[usize; 3]],
+        far: &[[usize; 3]],
+        near: &[[usize; 3]],
+        tunnels: bool,
+        reach: f32,
+    ) -> bool {
+        let mut values = vec![1f32; SPECKED[0] * SPECKED[1] * SPECKED[2]];
+        for &at in inside.iter().chain(beside).chain(far) {
+            values[sample(at)] = -0.5;
+        }
+        for &at in near {
+            values[sample(at)] = 0.1;
+        }
+        let before = values.clone();
+        let taken = without_specks(&mut values, SPECKED, tunnels, reach);
+        let left = inside.iter().filter(|&&at| values[sample(at)] < 0.).count();
+        assert!(
+            left == 0 || left == inside.len(),
+            "{left} of {} left",
+            inside.len()
+        );
+        // (What goes is as far out as it was in; nothing else is touched.)
+        for (i, (&now, &was)) in values.iter().zip(&before).enumerate() {
+            let gone = left == 0 && inside.iter().any(|&at| sample(at) == i);
+            assert_eq!(now, if gone { 0.5 } else { was }, "sample {i}");
+        }
+        assert_eq!(taken, left == 0, "what it says of it");
+        left > 0
+    }
+
+    // Wrong versions, each seen to fail in these tests of the rule: joined
+    // along the lattice's lines alone, or not across a cell's faces, or not
+    // through the cell; joined across a face on its other diagonal too; no
+    // limit to a speck's size; a limit of one sample fewer, or one more; a
+    // small piece goes though a sample of it is wholly inside; five
+    // neighbours inside are enough to stay, or any six of the fourteen; the
+    // rows of the lattice run on into each other; a piece that reaches one
+    // that stays is not told so; what stays is not told at all, so that
+    // nothing ever goes; the signs are left as they were; what goes is set
+    // to nothing; a cell that the mesher cuts about its middle joins its
+    // two ends all the same, or every such cell parts them whether the
+    // field is meshed for a cut or not, or whatever its middle is, or where
+    // its middle is inside; the cell taken from the wrong end of the
+    // diagonal. (Two pass, and change nothing that comes out: five of its
+    // six other corners asked, since a corner of the six that is inside
+    // joins the two ends itself; and no shortcut where nothing stays, since
+    // nothing can hang there.)
+    #[test]
+    fn loose_specks_are_taken_out_of_an_export_and_nothing_else_is() {
+        let chain = |length| boxed([2, 3, 4], [length, 1, 1]);
+        assert!(!stays(&[[5, 5, 5]], &[]), "one sample");
+        assert!(!stays(&chain(2), &[]), "two in a row");
+        assert!(
+            !stays(
+                &[[5, 5, 5], [6, 5, 5], [6, 6, 5], [6, 6, 6], [6, 7, 6]],
+                &[]
+            ),
+            "five round two corners"
+        );
+        assert!(
+            !stays(&chain(SPECK_SAMPLES), &[]),
+            "a row as long as a speck may be"
+        );
+        assert!(
+            stays(&chain(SPECK_SAMPLES + 1), &[]),
+            "a row one sample longer"
+        );
+        assert!(
+            !stays(&boxed([3, 3, 3], [8, 8, 1]), &[]),
+            "a flake of 8 by 8"
+        );
+        assert!(
+            stays(&boxed([3, 3, 3], [9, 9, 1]), &[]),
+            "a wall of 9 by 9, one sample thick"
+        );
+        assert!(
+            !stays(&boxed([3, 3, 3], [5, 5, 2]), &[]),
+            "a flake two samples thick"
+        );
+        // (Small and alone, but with a sample wholly inside: it was made so.)
+        let mut ball = vec![[5, 5, 5]];
+        ball.extend([
+            [4, 5, 5],
+            [6, 5, 5],
+            [5, 4, 5],
+            [5, 6, 5],
+            [5, 5, 4],
+            [5, 5, 6],
+        ]);
+        assert!(stays(&ball, &[]), "a ball of seven samples");
+        assert!(
+            !stays(&ball[1..], &[]),
+            "the six about a sample that is outside"
+        );
+        // Beside a body: part of it where the mesher joins them (along a
+        // line of the lattice, across a face of a cell on the diagonal its
+        // tetrahedra have there, through the cell on the one they share), a
+        // speck where it does not. Whichever comes first in the lattice.
+        let body = boxed([20, 6, 6], [5, 5, 5]);
+        for (what, speck, joined) in [
+            ("before it along a row", [19, 8, 8], true),
+            ("after it along a row", [25, 8, 8], true),
+            ("under it", [22, 5, 8], true),
+            ("over it", [22, 11, 8], true),
+            ("in the plane before", [22, 8, 5], true),
+            ("in the plane after", [22, 8, 11], true),
+            ("at its first corner", [19, 5, 5], true),
+            ("at its last corner", [25, 11, 11], true),
+            ("at another corner", [19, 11, 11], false),
+            ("at a third corner", [25, 5, 5], false),
+            ("at a fourth", [19, 5, 11], false),
+            ("at a fifth", [25, 11, 5], false),
+            ("across an edge, before it both ways", [19, 5, 8], true),
+            ("across an edge, after it both ways", [25, 11, 8], true),
+            ("across an edge, before it and after", [19, 11, 8], false),
+            ("across an edge, after it and before", [25, 5, 8], false),
+            (
+                "across an edge in the row's plane, both before",
+                [22, 5, 5],
+                true,
+            ),
+            (
+                "across an edge in the row's plane, both after",
+                [22, 11, 11],
+                true,
+            ),
+            (
+                "across an edge in the row's plane, one each",
+                [22, 5, 11],
+                false,
+            ),
+            (
+                "across an edge in the row's plane, the other each",
+                [22, 11, 5],
+                false,
+            ),
+            (
+                "across the third kind of edge, both before",
+                [19, 8, 5],
+                true,
+            ),
+            (
+                "across the third kind of edge, both after",
+                [25, 8, 11],
+                true,
+            ),
+            (
+                "across the third kind of edge, one each",
+                [19, 8, 11],
+                false,
+            ),
+            (
+                "across the third kind of edge, the other each",
+                [25, 8, 5],
+                false,
+            ),
+            ("a sample away", [27, 8, 8], false),
+        ] {
+            assert_eq!(stays(&[speck], &body), joined, "one sample {what}");
+        }
+        // (A row of five that ends on the body, walked from its far end.)
+        assert!(
+            stays(&boxed([15, 8, 8], [5, 1, 1]), &body),
+            "a row that ends on it"
+        );
+        assert!(
+            stays(&boxed([25, 8, 8], [5, 1, 1]), &body),
+            "a row that begins on it"
+        );
+        assert!(
+            !stays(&boxed([14, 8, 8], [5, 1, 1]), &body),
+            "a row that ends a sample short"
+        );
+        // In a field that is meshed for a cut, a cell whose body diagonal
+        // alone is inside is cut about its middle: its two ends are apart
+        // where the middle is outside, and joined where it is inside.
+        let six = [
+            [20, 5, 5],
+            [20, 6, 5],
+            [19, 6, 5],
+            [19, 5, 6],
+            [20, 5, 6],
+            [19, 6, 6],
+        ];
+        for (what, speck, near, joined) in [
+            ("at its first corner", [19, 5, 5], &[][..], false),
+            ("at its last corner", [25, 11, 11], &[][..], false),
+            (
+                "at its first corner, the cell's middle inside",
+                [19, 5, 5],
+                &six[..],
+                true,
+            ),
+            ("before it along a row", [19, 8, 8], &[][..], true),
+            (
+                "across an edge, before it both ways",
+                [19, 5, 8],
+                &[][..],
+                true,
+            ),
+        ] {
+            assert_eq!(
+                stays_in(&[speck], &body, &[], near, true, 2.),
+                joined,
+                "one sample {what}, in a field meshed for a cut"
+            );
+        }
+        assert!(
+            stays_in(&[[19, 5, 5]], &body, &[], &six, false, 2.),
+            "and with its middle inside where nothing is cut"
+        );
+        // At the rim of the lattice: what lies past it is outside, and the
+        // end of one row is not beside the start of the next.
+        let (last, rim) = (SPECKED[0] - 1, boxed([0, 6, 6], [5, 5, 5]));
+        assert!(!stays(&[[0, 0, 0]], &[]), "in the first corner");
+        assert!(
+            !stays(&[[last, SPECKED[1] - 1, SPECKED[2] - 1]], &[]),
+            "in the last corner"
+        );
+        for at in [
+            [last, 7, 8],
+            [last, 6, 8],
+            [last, 5, 8],
+            [last, 7, 7],
+            [last, 5, 5],
+        ] {
+            assert!(
+                !stays(&[at], &rim),
+                "at the end of a row before a body's: {at:?}"
+            );
+        }
+        assert!(
+            !stays(&[[last, 8, 7]], &rim),
+            "at the end of the plane before it"
+        );
+        assert!(
+            stays(&boxed([0, 0, 0], [3, 3, 3]), &[]),
+            "a block in the corner"
+        );
+        assert!(
+            !stays(&boxed([0, 0, 0], [2, 2, 2]), &[]),
+            "eight in the corner"
+        );
+        // Where nothing would be left, nothing is taken out: specks alone.
+        assert!(stays_with(&[[5, 5, 5]], &[], &[]), "one sample alone");
+        let more = [[9, 9, 9], [30, 4, 4]];
+        assert!(stays_with(&chain(5), &more, &[]), "specks alone");
+        let row = boxed([2, 12, 12], [SPECK_SAMPLES + 1, 1, 1]);
+        assert!(!stays_with(&chain(5), &[], &row), "beside a long row");
+        assert!(!stays_with(&more, &[], &row), "two specks beside it");
+        assert!(stays_with(&row, &[], &[]), "the long row alone");
+    }
+
+    // A small thin piece is a bead only where a thread ties it to a piece
+    // that stays. The lattice is a step out everywhere but along threads of
+    // samples a tenth of a step out; half a step counts as near. Wrong
+    // versions, each seen to fail in these tests: every small thin piece
+    // taken for a bead, wherever it lies (the rule as it first was); none
+    // taken; a sample counted as near that is as far out as the reach; the
+    // walk not going on through a second bead; a thread followed along the
+    // lattice's lines alone, or not through the cell, or along a diagonal
+    // that the mesher's tetrahedra do not have; the rows of the lattice run
+    // on into each other; a bead that hangs on nothing taken because another
+    // one hangs; the walk ended where it first finds what stays; a piece
+    // that stays walked through; the samples outside that were walked
+    // turned with the beads; a sample of a piece that stays counted as
+    // outside and near.
+    #[test]
+    fn a_speck_is_a_bead_only_where_a_thread_ties_it_to_what_stays() {
+        let body = boxed([20, 6, 6], [5, 5, 5]);
+        let thread = |from: usize, to: usize| boxed([from, 8, 8], [to - from, 1, 1]);
+        // Which of `beads` go, beside the body and `more` that is inside,
+        // with the samples `near` a tenth of a step out.
+        let gone_with =
+            |beads: &[[usize; 3]], near: &[[usize; 3]], more: &[[usize; 3]], reach: f32| {
+                let mut values = vec![1f32; SPECKED[0] * SPECKED[1] * SPECKED[2]];
+                for &at in beads.iter().chain(&body).chain(more) {
+                    values[sample(at)] = -0.5;
+                }
+                for &at in near {
+                    values[sample(at)] = 0.1;
+                }
+                let before = values.clone();
+                let taken = without_specks(&mut values, SPECKED, false, reach);
+                let gone: Vec<bool> = beads.iter().map(|&at| values[sample(at)] > 0.).collect();
+                assert_eq!(taken, gone.contains(&true), "what it says of it");
+                // (Nothing but the beads that went is touched.)
+                for (i, (&now, &was)) in values.iter().zip(&before).enumerate() {
+                    let went = beads
+                        .iter()
+                        .zip(&gone)
+                        .any(|(&at, &g)| g && sample(at) == i);
+                    assert_eq!(now, if went { 0.5 } else { was }, "sample {i}");
+                }
+                gone
+            };
+        let gone = |beads: &[[usize; 3]], near: &[[usize; 3]]| gone_with(beads, near, &[], 0.5);
+        let bead = [[30, 8, 8]];
+        assert_eq!(
+            gone(&bead, &[]),
+            [false],
+            "five samples off, nothing between"
+        );
+        assert_eq!(gone(&bead, &thread(25, 30)), [true], "on a thread");
+        assert_eq!(
+            gone(&bead, &thread(26, 30)),
+            [false],
+            "its thread a sample short of the body"
+        );
+        assert_eq!(
+            gone(&bead, &thread(25, 29)),
+            [false],
+            "its thread a sample short of the bead"
+        );
+        assert_eq!(
+            gone(&bead, &[thread(25, 27), thread(28, 30)].concat()),
+            [false],
+            "its thread broken in the middle"
+        );
+        assert_eq!(gone(&[[26, 8, 8]], &[]), [false], "two samples off");
+        assert_eq!(gone(&[[26, 8, 8]], &thread(25, 26)), [true], "and tied");
+        // How near is near: less than the reach.
+        assert_eq!(
+            gone_with(&bead, &thread(25, 30), &[], 0.1),
+            [false],
+            "its thread as far out as the reach"
+        );
+        assert_eq!(
+            gone_with(&bead, &thread(25, 30), &[], 0.11),
+            [true],
+            "and just within it"
+        );
+        // Beads on one thread go together; tied to each other alone, both
+        // stay; and one that hangs does not take a loose one with it.
+        let two = [[28, 8, 8], [31, 8, 8]];
+        assert_eq!(
+            gone(&two, &[thread(25, 28), thread(29, 31)].concat()),
+            [true, true],
+            "two on one thread"
+        );
+        assert_eq!(
+            gone(&two, &thread(29, 31)),
+            [false, false],
+            "two tied to each other alone"
+        );
+        assert_eq!(
+            gone(&[[30, 8, 8], [40, 14, 12]], &thread(25, 30)),
+            [true, false],
+            "one on a thread, one loose"
+        );
+        assert_eq!(
+            gone(&[[40, 14, 12], [30, 8, 8]], &thread(25, 30)),
+            [false, true],
+            "the loose one met first"
+        );
+        // A thread is followed as the mesher joins samples: along the
+        // diagonal that its tetrahedra share, not along another.
+        assert_eq!(
+            gone(&[[27, 13, 13]], &[[25, 11, 11], [26, 12, 12]]),
+            [true],
+            "aslant, from the body's last corner"
+        );
+        assert_eq!(
+            gone(&[[27, 3, 13]], &[[25, 5, 11], [26, 4, 12]]),
+            [false],
+            "aslant the other way"
+        );
+        // What it hangs on is any piece that stays, not the first one met:
+        // here a row too long for a speck, far from the body.
+        let row = boxed([2, 15, 12], [SPECK_SAMPLES + 1, 1, 1]);
+        assert_eq!(
+            gone_with(&[[5, 18, 12]], &[[5, 16, 12], [5, 17, 12]], &row, 0.5),
+            [true],
+            "tied to a long row"
+        );
+        assert_eq!(
+            gone_with(&[[5, 18, 12]], &[[5, 17, 12]], &row, 0.5),
+            [false],
+            "a sample short of it"
+        );
+        // And the end of one row of the lattice is not beside the start of
+        // the next.
+        assert_eq!(
+            gone(&[[0, 9, 8]], &thread(25, SPECKED[0])),
+            [false],
+            "past the end of the thread's row"
+        );
+    }
+
+    /// The mesher's triangles for a lattice of samples a step apart, each
+    /// by its three corners' places (`cut`: meshed for a cut).
+    fn meshed(values: &[f32], dims: [usize; 3], cut: bool) -> Vec<[[f32; 3]; 3]> {
+        let lattice = crate::sdf::Lattice {
+            origin: [0; 3],
+            offset: [0.; 3],
+            step: 1.,
+        };
+        let own = dims.map(|n| [0, n - 1]);
+        let made = if cut {
+            crate::sdf::mesh_lattice_cut(values, dims, lattice, own)
+        } else {
+            crate::sdf::mesh_lattice(values, dims, lattice, own)
+        };
+        made.unwrap()
+            .as_chunks::<21>()
+            .0
+            .iter()
+            .map(|t| [0, 7, 14].map(|corner| [t[corner], t[corner + 1], t[corner + 2]]))
+            .collect()
+    }
+
+    // What is loose is asked of the mesher itself, not of this file's notion
+    // of what it joins: random lattices of blobs, tapering threads and dust
+    // are meshed, and two inside samples hang together where a line of the
+    // lattice joins them or a triangle of the mesh has corners that belong
+    // to both. What is taken out is every such piece of 64 samples at most
+    // with no sample wholly inside, whole, and nothing else; and, where
+    // nothing is meshed for a cut, every other triangle of the mesh is as it
+    // was. (It also walks each piece whole, where the rule stops as soon as
+    // it knows that a piece stays.)
+    #[test]
+    fn the_specks_taken_out_are_whole_shells_of_the_mesh_and_all_there_are() {
+        let dims = [22usize, 17, 13];
+        let [nx, ny, nz] = dims;
+        let (plane, count) = (nx * ny, nx * ny * nz);
+        let mut state = 12345u64;
+        let mut random = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as f64 / (1u64 << 31) as f64
+        };
+        fn root(up: &mut [usize], mut i: usize) -> usize {
+            while up[i] != i {
+                up[i] = up[up[i]];
+                i = up[i];
+            }
+            i
+        }
+        let (mut judged, mut specks, mut kept, mut alone, mut loose) = (0, 0, 0, 0, 0);
+        let (mut aslant, mut parted, mut compared) = (0, 0, 0);
+        for round in 0..420 {
+            let tunnels = round % 2 == 1;
+            // How far out a sample counts as near the surface: every third
+            // round all of them (the lattice is a step out at the most), else
+            // from 0.3 of a step to 0.9.
+            let reach = if round % 3 == 0 {
+                2.
+            } else {
+                0.3 + (round % 7) as f32 * 0.1
+            };
+            // Blobs, threads and dust: spheres of every size, and noise.
+            let mut values = vec![1f32; count];
+            // (Every tenth round dust alone: nothing there stays.)
+            let blobs = if round % 10 == 9 {
+                0
+            } else {
+                2 + (random() * 6.) as usize
+            };
+            for _ in 0..blobs {
+                let c = [random() * 22., random() * 17., random() * 13.];
+                let r = 0.4 + random() * random() * 5.;
+                let d = [random() - 0.5, random() - 0.5, random() - 0.5];
+                let long = random() * 9.;
+                for (i, value) in values.iter_mut().enumerate() {
+                    let p = [(i % nx) as f64, (i / nx % ny) as f64, (i / plane) as f64];
+                    let along =
+                        ((0..3).map(|a| (p[a] - c[a]) * d[a]).sum::<f64>() / 0.75).clamp(0., long);
+                    let off = (0..3)
+                        .map(|a| (p[a] - c[a] - d[a] * along).powi(2))
+                        .sum::<f64>()
+                        .sqrt();
+                    *value = value.min((off - r * (1. - along / (long + 2.))) as f32);
+                }
+            }
+            let dust = random() * 0.02;
+            for value in values.iter_mut() {
+                if random() < dust {
+                    *value = -0.3;
+                }
+            }
+            for value in values.iter_mut() {
+                *value = crate::sdf::kept_off_zero(*value, 1.);
+            }
+            // What the mesh joins: each corner of a triangle lies on a line
+            // from an inside sample to an outside one, and belongs to the
+            // inside one.
+            let triangles = meshed(&values, dims, tunnels);
+            let at = |p: [usize; 3]| (p[2] * ny + p[1]) * nx + p[0];
+            let holder = |p: [f32; 3]| -> usize {
+                let (low, high) = (
+                    at(p.map(|v| v.floor() as usize)),
+                    at(p.map(|v| v.ceil() as usize)),
+                );
+                assert_ne!(low, high, "a corner on a sample: {p:?}");
+                match (values[low] < 0., values[high] < 0.) {
+                    (true, false) => low,
+                    (false, true) => high,
+                    // (On the way to the middle of a cell cut about it: from
+                    // the nearer end of its diagonal.)
+                    (true, true) => {
+                        assert!(tunnels && high == low + 1 + nx + plane, "{p:?}");
+                        if p[0] - p[0].floor() < 0.5 {
+                            low
+                        } else {
+                            high
+                        }
+                    }
+                    // (Or the middle is inside, with the other six corners.)
+                    (false, false) => {
+                        assert!(tunnels && high == low + 1 + nx + plane, "{p:?}");
+                        assert!(values[low + 1] < 0., "{p:?}");
+                        low + 1
+                    }
+                }
+            };
+            let mut up: Vec<usize> = (0..count).collect();
+            let mut lines = up.clone();
+            for i in 0..count {
+                if !(values[i] < 0.) {
+                    continue;
+                }
+                let (x, y, z) = (i % nx, i / nx % ny, i / plane);
+                for (there, other) in [
+                    (x + 1 < nx, i + 1),
+                    (y + 1 < ny, i + nx),
+                    (z + 1 < nz, i + plane),
+                ] {
+                    if there && values[other] < 0. {
+                        let (a, b) = (root(&mut up, i), root(&mut up, other));
+                        up[a] = b;
+                        let (a, b) = (root(&mut lines, i), root(&mut lines, other));
+                        lines[a] = b;
+                    }
+                }
+            }
+            for triangle in &triangles {
+                let held = triangle.map(holder);
+                for k in 1..3 {
+                    let (a, b) = (root(&mut up, held[0]), root(&mut up, held[k]));
+                    up[a] = b;
+                }
+            }
+            // Each piece whole: how large, and whether a sample of it is
+            // wholly inside.
+            let mut size = vec![0usize; count];
+            let mut core = vec![false; count];
+            let (mut pieces, mut by_lines) = (0, 0);
+            for i in 0..count {
+                if !(values[i] < 0.) {
+                    continue;
+                }
+                let (x, y, z) = (i % nx, i / nx % ny, i / plane);
+                let wholly = x > 0
+                    && x + 1 < nx
+                    && y > 0
+                    && y + 1 < ny
+                    && z > 0
+                    && z + 1 < nz
+                    && [i - 1, i + 1, i - nx, i + nx, i - plane, i + plane]
+                        .iter()
+                        .all(|&other| values[other] < 0.);
+                let piece = root(&mut up, i);
+                pieces += (piece == i) as usize;
+                by_lines += (root(&mut lines, i) == i) as usize;
+                size[piece] += 1;
+                core[piece] |= wholly;
+            }
+            // (Pieces that hang together across a cell and not along its
+            // lines; and, meshed for a cut, cells cut about their middle
+            // that keep their two ends apart.)
+            aslant += by_lines - pieces;
+            if tunnels {
+                for z in 0..nz - 1 {
+                    for y in 0..ny - 1 {
+                        for x in 0..nx - 1 {
+                            let cell = at([x, y, z]);
+                            let far = cell + 1 + nx + plane;
+                            if values[cell] < 0.
+                                && values[far] < 0.
+                                && tunnel_cell(&values, cell, nx, plane)
+                                && root(&mut up, cell) != root(&mut up, far)
+                            {
+                                parted += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            // Which of the small thin pieces hang on one that stays, found
+            // another way than the rule walks: the samples of such pieces
+            // and those outside within `reach` of the surface fall into sets
+            // of neighbours (in the fourteen ways, each written out), and a
+            // set hangs where one of its samples has a neighbour in a piece
+            // that stays.
+            let small: Vec<bool> = (0..count)
+                .map(|i| {
+                    values[i] < 0. && {
+                        let piece = root(&mut up, i);
+                        size[piece] <= SPECK_SAMPLES && !core[piece]
+                    }
+                })
+                .collect();
+            let open: Vec<bool> = (0..count)
+                .map(|i| small[i] || !(values[i] < 0.) && values[i] < reach)
+                .collect();
+            let mut sets: Vec<usize> = (0..count).collect();
+            let mut beside = vec![false; count];
+            const WAYS: [[i64; 3]; 14] = [
+                [1, 0, 0],
+                [-1, 0, 0],
+                [0, 1, 0],
+                [0, -1, 0],
+                [0, 0, 1],
+                [0, 0, -1],
+                [1, 1, 0],
+                [-1, -1, 0],
+                [0, 1, 1],
+                [0, -1, -1],
+                [1, 0, 1],
+                [-1, 0, -1],
+                [1, 1, 1],
+                [-1, -1, -1],
+            ];
+            for i in 0..count {
+                if !open[i] {
+                    continue;
+                }
+                let p = [(i % nx) as i64, (i / nx % ny) as i64, (i / plane) as i64];
+                for way in WAYS {
+                    let q = [p[0] + way[0], p[1] + way[1], p[2] + way[2]];
+                    if (0..3).any(|a| q[a] < 0 || q[a] >= dims[a] as i64) {
+                        continue;
+                    }
+                    let other = at(q.map(|v| v as usize));
+                    if open[other] {
+                        let (a, b) = (root(&mut sets, i), root(&mut sets, other));
+                        sets[a] = b;
+                    } else if values[other] < 0. {
+                        beside[i] = true;
+                    }
+                }
+            }
+            let mut hangs = vec![false; count];
+            for i in 0..count {
+                if beside[i] {
+                    hangs[root(&mut sets, i)] = true;
+                }
+            }
+            let mut expected = values.clone();
+            let (mut here, mut left, mut thin) = (0, false, 0);
+            for i in 0..count {
+                if !(values[i] < 0.) {
+                    continue;
+                }
+                let speck = small[i] && hangs[root(&mut sets, i)];
+                if speck {
+                    expected[i] = -expected[i];
+                }
+                if root(&mut up, i) == i {
+                    judged += 1;
+                    thin += small[i] as usize;
+                    if speck {
+                        specks += 1;
+                        here += 1;
+                    } else if small[i] {
+                        loose += 1;
+                    } else {
+                        kept += 1;
+                        left = true;
+                    }
+                }
+            }
+            // (Nothing hangs where nothing stays: so nothing is taken out
+            // where nothing would be left.)
+            if !left && thin > 0 {
+                assert_eq!(here, 0, "round {round}: a speck where nothing stays");
+                alone += 1;
+            }
+            let mut cleaned = values.clone();
+            let taken = without_specks(&mut cleaned, dims, tunnels, reach);
+            let first = cleaned
+                .iter()
+                .zip(&expected)
+                .position(|(a, b)| a.to_bits() != b.to_bits());
+            assert_eq!(first, None, "round {round}: the samples differ first there");
+            assert_eq!(
+                taken,
+                here > 0,
+                "round {round}: what it says of {here} specks"
+            );
+            // The mesh without them: the triangles of what went are gone,
+            // and every other one is there as it was, to the bit.
+            if !tunnels && here > 0 {
+                let bits = |t: &[[f32; 3]; 3]| t.map(|p| p.map(f32::to_bits));
+                let gone = |t: &[[f32; 3]; 3]| cleaned[holder(t[0])] > 0.;
+                let mut before: Vec<_> = triangles.iter().filter(|t| !gone(t)).map(bits).collect();
+                let mut after: Vec<_> = meshed(&cleaned, dims, false).iter().map(bits).collect();
+                assert!(
+                    before.len() < triangles.len(),
+                    "round {round}: nothing went"
+                );
+                before.sort_unstable();
+                after.sort_unstable();
+                assert!(
+                    before == after,
+                    "round {round}: the rest of the mesh changed"
+                );
+                compared += 1;
+            }
+        }
+        // (A check that judges nothing passes: both kinds were there, many
+        // times over, and rounds of specks alone; pieces that only the
+        // mesher's slanting joins hold together, cells cut about their
+        // middle, and meshes compared.)
+        assert!(
+            specks > 300 && loose > 300 && kept > 300 && alone > 15 && aslant > 300 && parted > 10 && compared > 100,
+            "{judged} pieces judged: {specks} specks, {loose} small thin pieces that hang on nothing, {kept} kept, {alone} rounds of specks alone, {aslant} joined aslant, {parted} cells that part their ends, {compared} meshes compared"
+        );
+    }
+
+    // Where the mesh is remade finer, its specks are left to the finer
+    // lattice; and a preview's samples are as they are. (Through the page:
+    // scripts/pulled-export.test.mjs, a needle out of a converted ball.)
+    // Wrong versions seen to fail here: taken out of every export; left in
+    // wherever a finer mesh was asked for, whether one is made or not; or
+    // wherever exact distances are taken; the plan not asked at all.
+    #[test]
+    fn specks_are_left_in_where_the_mesh_is_remade_finer() {
+        let (id, mut data) = uncut_plan(&uv_sphere(25., 48, 24), 2., 0);
+        // (The flags: an export, exact distances near the surface, and from
+        // the third bit on how many times finer.)
+        for (flags, leaves, what) in [
+            (3, true, "an export"),
+            (3 | 1 << 2, true, "an export asked for a mesh once as fine"),
+            (3 | 2 << 2, false, "an export remade twice as fine"),
+            (3 | 4 << 2, false, "an export remade four times as fine"),
+            (
+                1 | 2 << 2,
+                true,
+                "an export with no exact distances to remake it by",
+            ),
+            (2, false, "a settled preview"),
+            (
+                2 | 2 << 2,
+                false,
+                "a settled preview asked for a finer mesh",
+            ),
+            (0, false, "a preview"),
+        ] {
+            data[17] = flags as f64;
+            let plan = decode(&data, &[]).unwrap();
+            assert_eq!(plan.leaves_specks_out(), leaves, "{what}");
+            // And so it is done: a block, and one sample alone, as that
+            // plan's samples.
+            let dims = plan.lattice.dims;
+            let at = |x: usize, y: usize, z: usize| (z * dims[1] + y) * dims[0] + x;
+            let mut values = vec![1f32; plan.lattice.count()];
+            for z in 2..6 {
+                for y in 2..6 {
+                    for x in 2..6 {
+                        values[at(x, y, z)] = -1.;
+                    }
+                }
+            }
+            values[at(9, 9, 9)] = -0.5;
+            let field = Field {
+                owners: vec![0; values.len()],
+                values,
+                stencil: None,
+                capped: 0,
+                recomputed: 0,
+                fallbacks: 0,
+                skipped: 0,
+            };
+            let made = Dynamic::new(plan, field);
+            assert_eq!(
+                made.field.values[at(9, 9, 9)] > 0.,
+                leaves,
+                "{what}: its speck"
+            );
+            assert!(made.field.values[at(3, 3, 3)] < 0., "{what}: its block");
+        }
+        drop_volume(id);
+    }
+
+    #[test]
+    fn clearing_the_fields_work_keeps_the_corners_normals_and_letting_go_forgets_them() {
+        // A view that is short of memory clears what the fields worked out
+        // at every drawing (`clear_caches`), and must find the normals of its
+        // corners kept, as it always did; a job whose mesh stays lets go of
+        // them with the rest (`let_go`). (Wrong versions seen to fail here:
+        // the clearing takes the normals too, as it did for a day; and
+        // letting go that keeps them.)
+        let held = || TRANSFER.with(|kept| kept.borrow().pool.len());
+        TRANSFER.with(|kept| {
+            let mut kept = kept.borrow_mut();
+            kept.context = 7;
+            kept.positions.insert([1, 2, 3], [0, 1]);
+            kept.pool.push([0., 0., 1., 1.]);
+        });
+        clear_caches();
+        assert_eq!(held(), 1, "cleared for a view");
+        assert_eq!(TRANSFER.with(|kept| kept.borrow().context), 7);
+        let_go();
+        assert_eq!(held(), 0, "let go of");
+        assert!(TRANSFER.with(|kept| kept.borrow().positions.is_empty()));
+    }
+
+    #[test]
+    fn a_specks_thread_is_looked_for_within_every_stored_volumes_band() {
+        // A stored volume's distances all read alike beyond its band. On a
+        // lattice much coarser than the volume's own, `SPECK_REACH` steps
+        // lie beyond it: every sample outside would count as near the
+        // surface, and every small thin piece as hanging on what stays, as
+        // with the rule that took a small ball out that stood apart.
+        // (Wrong versions seen to fail here: no limit by the band; by the
+        // band itself, which its far samples read; by the first volume's
+        // alone; by the added shapes' alone, and not the operators' or the
+        // cutter's; by every shape's, a plain one's too, whose band says
+        // nothing; and the reach told as a count of steps.)
+        let (id, data) = uncut_plan(&uv_sphere(25., 48, 24), 2., 0);
+        let band = decode(&data, &[]).unwrap().component[0].band;
+        assert!(band > 2. && band < 20., "the volume's band: {band}");
+        // (Its row once more with a band half as long, and a plain ball's.)
+        let row = data[21..59].to_vec();
+        let mut short = row.clone();
+        short[23] = band / 2.;
+        let plain = sphere(5., 0., 0., 0.);
+        let mut judged = 0;
+        for (what, counts, rows, least) in [
+            ("one volume", [1., 0., 0.], vec![&row], band),
+            (
+                "a second, its band shorter",
+                [2., 0., 0.],
+                vec![&row, &short],
+                band / 2.,
+            ),
+            (
+                "the shorter band first",
+                [2., 0., 0.],
+                vec![&short, &row],
+                band / 2.,
+            ),
+            (
+                "an operator's band shorter",
+                [1., 1., 0.],
+                vec![&row, &short],
+                band / 2.,
+            ),
+            (
+                "the cutter's band shorter",
+                [1., 0., 1.],
+                vec![&row, &short],
+                band / 2.,
+            ),
+            (
+                "a plain ball beside it",
+                [2., 0., 0.],
+                vec![&row, &plain],
+                band,
+            ),
+            (
+                "a plain ball before it",
+                [2., 0., 0.],
+                vec![&plain, &row],
+                band,
+            ),
+        ] {
+            let mut made = data[..21].to_vec();
+            made[18..21].copy_from_slice(&counts);
+            for row in rows {
+                made.extend(row);
+            }
+            let plan = decode(&made, &[]).unwrap();
+            for step in [band / 16., band / 4., band / 2., band, 2. * band] {
+                let (reach, looked) = (
+                    plan.speck_reach(step) as f64,
+                    (SPECK_REACH * step).min(0.9 * least),
+                );
+                assert!(
+                    (reach - looked).abs() < 1e-5 * band,
+                    "{what}, a step of {step}: {reach} where {looked} was looked for"
+                );
+                judged += 1;
+            }
+        }
+        assert_eq!(judged, 35);
+        // And under a capped field's slack, which its far samples read: the
+        // page's own leaves the reach as it is, a shorter one shortens it,
+        // and a field that is not capped has none. (Wrong versions seen to
+        // fail here: no heed of the slack; heed of it where the field is
+        // not capped; the slack itself, which those samples read; and half
+        // of it, which is less than the reach with the page's own.)
+        let step = band / 16.;
+        for (capping, slack, looked) in [
+            (1., 3f64.sqrt(), SPECK_REACH),
+            (1., 0.5, 0.45),
+            (1., 0., 0.),
+            (0., 0.5, SPECK_REACH),
+            (0., 0., SPECK_REACH),
+        ] {
+            let mut made = data.clone();
+            made[13] = capping;
+            made[14] = slack * step;
+            let plan = decode(&made, &[]).unwrap();
+            assert_eq!(plan.capping, capping != 0.);
+            let reach = plan.speck_reach(step) as f64;
+            assert!(
+                (reach - looked * step).abs() < 1e-5 * band,
+                "capped {capping}, a slack of {slack} steps: {} steps where {looked} was looked for",
+                reach / step
+            );
+        }
+        // And so it is done. On a lattice whose step is as long as the
+        // volume's band, a block and one sample alone, five samples from
+        // it, in a field that reads the band everywhere outside, as it does
+        // beyond it: nothing ties the two, and the sample stays. Where the
+        // field reads a quarter of a step between them, it goes.
+        //
+        // And the reach itself, on a lattice sixteen times finer, which the
+        // band does not limit. A thread, however it lies, passes within 0.86
+        // of a step of a chain of samples: what reads 0.95 of a step
+        // between them ties the two. What reads 1.05 does not, or a crumb
+        // that lies loose three steps off the form would go with the beads.
+        // (Wrong versions seen to fail here: a reach of three quarters of a
+        // step, and of a step and three quarters.)
+        //
+        // And a capped field with a slack of half a step, which reads so
+        // wherever it is far: nothing ties the two there either.
+        for (step, between, slack, stays) in [
+            (band, band, None, true),
+            (band, band / 4., None, false),
+            (band / 16., 0.95 * band / 16., None, false),
+            (band / 16., 1.05 * band / 16., None, true),
+            (band / 16., 0.5 * band / 16., Some(0.5 * band / 16.), true),
+            (
+                band / 16.,
+                0.95 * band / 16.,
+                Some(3f64.sqrt() * band / 16.),
+                false,
+            ),
+        ] {
+            let between = between as f32;
+            let mut made = data.clone();
+            made[9..12].fill(step);
+            if let Some(slack) = slack {
+                made[13] = 1.;
+                made[14] = slack;
+            }
+            let plan = decode(&made, &[]).unwrap();
+            assert!(plan.leaves_specks_out());
+            let dims = plan.lattice.dims;
+            let at = |x: usize, y: usize, z: usize| (z * dims[1] + y) * dims[0] + x;
+            let mut values = vec![between; plan.lattice.count()];
+            for z in 2..6 {
+                for y in 2..6 {
+                    for x in 2..6 {
+                        values[at(x, y, z)] = -1.;
+                    }
+                }
+            }
+            values[at(11, 3, 3)] = -0.5;
+            let field = Field {
+                owners: vec![0; values.len()],
+                values,
+                stencil: None,
+                capped: 0,
+                recomputed: 0,
+                fallbacks: 0,
+                skipped: 0,
+            };
+            let made = Dynamic::new(plan, field);
+            assert_eq!(
+                made.field.values[at(11, 3, 3)] < 0.,
+                stays,
+                "a step of {step}: the field reads {between} between them"
+            );
+            assert!(made.field.values[at(3, 3, 3)] < 0.);
+        }
+        drop_volume(id);
+    }
 
     /// A sphere's plan row (see fieldPlan in src/volume.ts).
     fn sphere(radius: f64, x: f64, operation: f64, scope: f64) -> Vec<f64> {

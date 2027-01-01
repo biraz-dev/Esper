@@ -237,4 +237,11 @@ test('what is made of a cutter: no more triangles than half of the whole one wou
   for (const [resolution, samples] of [[1, 40], [2, 56]]) { const count = triangles(wide(), resolution), half = 24 * samples ** 2; assert(count > half * .8 && count <= half, `Detail ${resolution}: ${count} of at most ${half}`); }
   const pulled = () => { const { objects, ball, tools } = horn(); tools.cut(tools.pixel(-3, 1.7), tools.pixel(3, 1.7)); objects.push(again(ball, [0, 1.7, 0], [0, .8, 0], 1)); return objects; };
   const [rest, dragged] = [triangles(pulled(), 1), triangles(pulled(), 1, 2)]; assert(dragged < rest * .35, `${dragged} triangles in steps twice as wide, ${rest} at rest`);
+  // A file's job parts the sides of a solid where a small pull takes hold of them (bent-triangles.ts). Not those of a
+  // cutter's face, which is made in sides of half a step there already: for a file it is what it is for the view at rest.
+  // A pull 3.75 mm wide in the middle of the face, which takes hold of none of the clay's own surface. (Wrong version seen
+  // to fail here: a cutter's sides parted as a solid's are, 3,006 triangles where 506.)
+  const sharp = () => { const { objects, ball, tools } = horn(); tools.cut(tools.pixel(-3, 1.7), tools.pixel(3, 1.7)); objects.push(again(ball, [0, 1.7, 0], [0, .5, 0], .15)); return objects; };
+  const [file, view] = [triangles(sharp(), 1), triangles(sharp(), 1, 1)];
+  assert(view > 300 && file === view, `${file} triangles of the cutter for a file, ${view} for the view at rest`);
 });
