@@ -12,7 +12,7 @@ import type { CapturedSurface, DisplayGroup } from './display-snapshots';
 
 // (A Cage's copy carries its record and its Detail: its grid is found by them, cage-volumes.ts. Without its Detail the
 // copy asked for a Balanced grid of its own whenever the Cage was at another level.)
-const fields = ['kind', 'parentId', 'instanceSourceId', 'sliceId', 'sliceFirst', 'sdf', 'volume', 'field', 'fieldTargets', 'lattice', 'curve', 'radial', 'scatter', 'hidden', 'isolatedOut', 'shading',
+const fields = ['kind', 'parentId', 'instanceSourceId', 'sliceId', 'sliceFirst', 'sdf', 'volume', 'field', 'fieldTargets', 'unbentBy', 'lattice', 'curve', 'radial', 'scatter', 'hidden', 'isolatedOut', 'shading',
   'cage', 'cageDetail'];
 type Row = { model: THREE.Mesh; geometry: THREE.BufferGeometry; matrix: number[]; data: Record<string, unknown>; visible: boolean; name: string };
 type Input = { revision: number; key: string; rows: Row[]; quality: SDFMeshing; interacting: boolean; required: THREE.Mesh[]; skipped: THREE.Mesh[]; release: () => void;

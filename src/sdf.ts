@@ -25,7 +25,7 @@ import { inUpdatePass, passMemo } from './update-pass';
 import { buildLayers, canSpread, finishLayers, joinFinished, latticeCells, layerWork, LIMIT_MESSAGE, setAssemblies, splitLayers, SPREAD_CELLS, type LayerHelpers,
   type LayersRequest } from './sdf-layers';
 import type { PreviewSource, PreviewVolume } from './sdf-raymarch';
-import { deformationReach } from './sdf-warp';
+import { deformationReach, PREVIEW_WARPS } from './sdf-warp';
 export type { SDFShape } from './sdf-primitives';
 
 // Same order as localeCompare without arguments, without per-call setup.
@@ -739,7 +739,7 @@ function groupGeometry(build: GroupBuild, finished: Finished): Map<THREE.Mesh, T
       ? `Simplification skipped: ${Math.round(sampledTriangles).toLocaleString()} triangles exceeds its ${MAX_DECIMATION_TRIANGLES.toLocaleString()}-triangle limit. Reduce detail first.`
       : 'Simplification stopped early to preserve the surface and its connections.');
     if (reasons.length) geometry.userData.sdfLimitReason = reasons.join(' ');
-    geometry.userData.sdfSmoothNormals = true;
+    geometry.userData.sdfSmoothNormals = true; geometry.userData.sdfStep = step;
     return [[entry.mesh, geometry] as const];
   }));
 }
@@ -935,17 +935,23 @@ function displayGroups(objects: THREE.Mesh[], moving: ReadonlySet<THREE.Mesh>, w
   const displayed = models.filter(mesh => (isObjectVisible(mesh, objects) || operators.includes(mesh)) && !without?.has(mesh));
   return { displayed, groups: sdfGroups(displayed, objects, objects, true, true).filter(group => group.some(entry => moving.has(entry.mesh))) };
 }
-/** Each distinct stack of deformers that bends a group's shapes, in the order they bend, and which of them bends each. */
+/** Each distinct stack of deformers that bends a group's shapes, in the order they bend, and which of them bends each.
+ * Told apart by which Fields and Lattices they are, or, where that makes more than the display has room for, by what
+ * those do: the pieces of a form that was pulled and then sliced each have a pull of their own (main-tools.ts), which
+ * is the same one for all of them until one is moved. */
 function groupStacks(group: Shape[], objects: THREE.Mesh[]) {
-  const stacks: string[] = [], warps: SDFDeformation[][] = [], warpOf = new Map<THREE.Mesh, number>();
-  for (const entry of group) {
-    const stack = deformationDescriptor(entry.mesh, objects);
-    if (!stack?.length) continue;
-    const key = stack.map(deformation => deformation.id).join(' ');
-    if (!stacks.includes(key)) { stacks.push(key); warps.push(stack); }
-    warpOf.set(entry.mesh, stacks.indexOf(key));
-  }
-  return { warps, warpOf };
+  const bent = group.flatMap(({ mesh }) => { const stack = deformationDescriptor(mesh, objects); return stack?.length ? [{ mesh, stack }] : []; });
+  const told = (name: (deformation: SDFDeformation) => string) => {
+    const stacks: string[] = [], warps: SDFDeformation[][] = [], warpOf = new Map<THREE.Mesh, number>();
+    for (const { mesh, stack } of bent) {
+      const key = stack.map(name).join(' ');
+      if (!stacks.includes(key)) { stacks.push(key); warps.push(stack); }
+      warpOf.set(mesh, stacks.indexOf(key));
+    }
+    return { warps, warpOf };
+  };
+  const apart = told(({ id }) => id);
+  return apart.warps.length > PREVIEW_WARPS ? told(({ id, ...change }) => JSON.stringify(change)) : apart;
 }
 /** What bends each group of the display's that holds any of `shapes`: its stacks of lattices and Fields, which the
  * graphics card may be unable to bend by (sdf-warp.ts packDeformers), and the shapes in it, too many of which may be

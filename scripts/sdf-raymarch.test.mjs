@@ -1173,11 +1173,16 @@ test('a Field and a lattice: a stack for each set of deformers, in order; more t
   const drawnGroup = drawn(source);
   assert.equal(drawnGroup.deformers.count, 2, 'the lattice once, for both stacks');
   assert.deepEqual(Array.from(drawnGroup.deformers.data.slice(4, 8)), [1, 2, 1, 1], 'the Field: its radius, its strength and its one step');
-  // A third stack (another Field on a third shape) is more than the shader takes.
-  const c = sdf('sphere', { position: [-.7, 0, 0], parent: group }), second = deformer('field', c);
+  // A third stack (another Field on a third shape, that does something else) is more than the shader takes.
+  const c = sdf('sphere', { position: [-.7, 0, 0], parent: group }), second = deformer('field', c, { position: [0, .1, 0] });
   const [crowded] = sources([...objects, c, second], [a]);
   assert.equal(crowded.warps.length, 3);
   assert.equal(drawn(crowded), null);
+  // (One that does the very same as another's, as the other side of a Slice has it, takes no stack of its own there:
+  // since 31 December, scripts/sdf-warp.test.mjs.)
+  second.position.y = 0; second.updateMatrixWorld();
+  const [alike] = sources([...objects, c, second], [a]);
+  assert.equal(alike.warps.length, 2); assert.ok(drawn(alike));
 });
 
 // (28 December: with the lines of a Field that flows in every bent group's program, software WebGL lost the page its

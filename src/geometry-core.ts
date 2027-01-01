@@ -32,7 +32,7 @@ export type GeometryCore = {
   nv_field_deform(positions: number, normals: number, count: number, frame: number, params: number): number;
   nv_lattice_deform(positions: number, normals: number, count: number, frame: number, offsets: number, x: number, y: number, z: number): number;
   nv_lattice_refit(fromX: number, fromY: number, fromZ: number, offsets: number, toX: number, toY: number, toZ: number, output: number): void;
-  nv_symmetry(positions: number, normals: number, count: number, index: number, indexCount: number, frame: number): number;
+  nv_symmetry(positions: number, normals: number, count: number, index: number, indexCount: number, frame: number, near: number): number;
   nv_deformed(positions: number, normals: number): void;
   nv_finish(vertices: number, count: number, params: number, length: number, counts: number): number;
   nv_finished_size(owner: number, sizes: number): number;
@@ -40,7 +40,7 @@ export type GeometryCore = {
   nv_finished_release(): void;
   nv_array(positions: number, normals: number, count: number, index: number, indexCount: number, transforms: number, copies: number): number;
   nv_array_indices(output: number): void;
-  nv_stl_clean(input: number, length: number, ranges: number, rangeCount: number, memoryLimitMB: number): number;
+  nv_stl_clean(input: number, length: number, ranges: number, rangeCount: number, reach: number, memoryLimitMB: number): number;
   nv_stl_cleaned(output: number): void;
   nv_repair(positions: number, count: number, index: number, indexCount: number, limits: number): number;
   nv_seams(points: number, pointFloats: number, faces: number, faceCount: number, boundary: number, boundaryCount: number, tolerance: number, maxChecks: number): number;
@@ -219,10 +219,10 @@ export function refitLattice(from: readonly [number, number, number], offsets: n
     return Array.from(new Float64Array(wasm.memory.buffer, output, count));
   }));
 }
-/** Bilateral symmetry about the local YZ plane of `frame`. */
-export function mirrorSymmetry(positions: Float32Array, normals: Float32Array, index: Uint32Array | null, frame: ArrayLike<number>) {
+/** Bilateral symmetry about the local YZ plane of `frame`; a body's own surface is cut `near` inside it, and stays closed. */
+export function mirrorSymmetry(positions: Float32Array, normals: Float32Array, index: Uint32Array | null, frame: ArrayLike<number>, near = 0) {
   return deform([positions, normals, index, Float64Array.from(frame)],
-    (wasm, [p, n, i, f]) => wasm.nv_symmetry(p, n, positions.length / 3, i, index?.length ?? 0, f));
+    (wasm, [p, n, i, f]) => wasm.nv_symmetry(p, n, positions.length / 3, i, index?.length ?? 0, f, near));
 }
 
 export type FinishOwner = { inverse: ArrayLike<number>; normal: ArrayLike<number>; mirrored: boolean };
@@ -310,15 +310,17 @@ function lastError(wasm: GeometryCore) {
   return new TextDecoder().decode(bytes.subarray(start, end));
 }
 /** Binary STL precision cleanup (rust/src/stl.rs); null when nothing changes. */
-export function cleanSTL(input: Uint8Array, ranges: { start: number; count: number }[] | undefined, memoryLimitMB: number): Uint8Array | null {
+export function cleanSTL(input: Uint8Array, ranges: { start: number; count: number; reach?: number }[] | undefined, memoryLimitMB: number): Uint8Array | null {
   const wasm = loaded();
-  const pairs = ranges ? Uint32Array.from(ranges.flatMap(range => [range.start, range.count])) : null;
+  const pairs = ranges ? Uint32Array.from(ranges.flatMap(range => [range.start, range.count])) : null, reach = Float64Array.from(ranges ?? [], range => range.reach ?? 0);
   // Without ranges, a null pointer on purpose: every face.
-  const sizes = [Math.max(4, input.byteLength), ...(pairs ? [Math.max(4, pairs.byteLength)] : [])];
-  return withBuffers(wasm, sizes, ([source, rangePointer = 0]) => {
+  const sizes = [Math.max(4, input.byteLength), ...(pairs ? [Math.max(4, pairs.byteLength), reach.byteLength + 16] : [])];
+  return withBuffers(wasm, sizes, ([source, rangePointer = 0, reachBase = 0]) => {
+    const reachPointer = reachBase && Math.ceil(reachBase / 8) * 8;
     new Uint8Array(wasm.memory.buffer, source, input.byteLength).set(input);
     if (pairs) new Uint32Array(wasm.memory.buffer, rangePointer, pairs.length).set(pairs);
-    const length = wasm.nv_stl_clean(source, input.byteLength, rangePointer, pairs ? pairs.length / 2 : 0, memoryLimitMB);
+    if (pairs) new Float64Array(wasm.memory.buffer, reachPointer, reach.length).set(reach);
+    const length = wasm.nv_stl_clean(source, input.byteLength, rangePointer, pairs ? pairs.length / 2 : 0, reachPointer, memoryLimitMB);
     if (length < 0) throw new Error(lastError(wasm));
     if (length === 0) return null;
     return withBuffers(wasm, [length], ([output]) => {

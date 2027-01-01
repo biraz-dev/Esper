@@ -2,16 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { page, sphere, group } from './slice-kit.mjs';
-import { exportedSTL, firstDifference } from './slice-export-kit.mjs';
+import { exportedSTL, firstDifference, stlTriangles, openEdges, volumeOf } from './slice-export-kit.mjs';
 import { load } from './load-typescript.mjs';
 
 // What the export line says where both pieces of a Slice are written whole, as drawn (the third review, 18 December).
 //
 // - An instance that shows both pieces: the form is written as drawn, its pieces one solid, as the design note has it,
 //   but the line said nothing, the one such fallback with no words.
-// - Under a Symmetry at the cut, each piece written apart is open, and so is the form as drawn (the Symmetry's own
-//   fault, on the live site too). The line said the pieces "would not close as separate solids" and were "written as one
-//   solid, as drawn", as though that were closed. It no longer says so.
+// - Under a Symmetry at the cut, each piece written apart was open, and so was the form as drawn (the Symmetry's own
+//   fault). The line said the pieces "would not close as separate solids" and were "written as one solid, as drawn", as
+//   though that were closed. It no longer says so. Since 31 December a Symmetry leaves no form open
+//   (symmetry-export.test.mjs), so that one is written closed and nothing is said of it; the words are for what can still
+//   be open for another reason (slice-open-solids.test.mjs, scene 656, reaches them).
 //
 // Wrong cures tried: the instance counted but given no words, and words given where nothing was counted (an export
 // with no instance then speaks of one).
@@ -60,7 +62,7 @@ test('an instance that shows both pieces of a Slice: written whole, as drawn, an
   assert.ok(!slicedExportNote(alone.told).includes('instance'), slicedExportNote(alone.told));
 });
 
-test('both pieces under a Symmetry at the cut: written as drawn, and the line does not say that is closed', async () => {
+test('both pieces under a Symmetry at the cut: the whole ball, closed, and the line says nothing of an open solid', async () => {
   const { objects, tops } = slicedBall();
   const symmetry = new THREE.Mesh(createLocatorGeometry(), new THREE.MeshBasicMaterial());
   symmetry.userData = { kind: 'symmetry', shading: 'white', parentId: null }; symmetry.name = 'Symmetry 1';
@@ -68,8 +70,12 @@ test('both pieces under a Symmetry at the cut: written as drawn, and the line do
   objects.unshift(symmetry);
   printSized(objects);
   const asked = await exportedSTL(objects);
-  assert.equal(asked.told.unclosed, 1, 'written whole as a solid apart was not closed');
-  assert.equal(slicedExportNote(asked.told), UNCLOSED);
+  // (The Symmetry keeps the piece on its own side of the cut and mirrors it: the whole ball again. The other holds nothing.)
+  const triangles = stlTriangles(asked.stl), ball = 4 / 3 * Math.PI * (1.25 * SIZE) ** 3;
+  assert.equal(openEdges(triangles), 0, 'the file is closed');
+  assert.ok(Math.abs(volumeOf(triangles) / ball - 1) < .002, `it holds the ball: ${volumeOf(triangles)} of ${ball} cubic mm`);
+  assert.ok(!asked.told.unclosed, 'nothing was written whole for being open');
+  assert.equal(slicedExportNote(asked.told), '');
 });
 
 test('the words of the two lines, and none where nothing was counted', () => {

@@ -549,34 +549,65 @@ pub fn lattice_refit(from: [usize; 3], offsets: &[f64], to: [usize; 3]) -> Vec<f
 
 /// Clip triangles to local +X in `frame`, then reflect them across the local
 /// YZ plane: one bilateral surface, no caps or welding.
+///
+/// `near` is 0 for a surface that may be open, an import's: it is cut at the
+/// plane, and a corner or a face that lies in the plane stays there, once.
+///
+/// Above 0 the surface is a body's own, closed, and comes out closed, for it
+/// may be printed. It is cut `near` inside the plane (in the frame's units, a
+/// small part of the step it was sampled at), and the cut's edge is drawn out
+/// onto the plane:
+/// - What lies in the plane but for a hair is the wall between the body and its
+///   mirror image, and goes; so the two are one, whichever side of the plane
+///   the mesher put its corners.
+/// - A body that only touches the plane, along an edge or at a point, is joined
+///   to its image by a thin neck, where two bodies would share an edge.
+/// - What becomes of a corner or an edge hangs on its place alone, so all the
+///   triangles that share it agree, those of another shape of the form too.
+///
+/// No triangle is left out for being thin: the thinnest close the gaps between
+/// their neighbours, and an export takes them out with care (stl.rs).
 pub fn symmetry(
     positions: &[f32],
     normals: &[f32],
     index: Option<&[u32]>,
     frame: &Mat4,
+    near: f64,
 ) -> (Vec<f32>, Vec<f32>) {
     let inverse = invert4(frame);
     let into = normal_matrix(frame);
     let out = normal_matrix(&inverse);
     let mut points: Vec<f32> = Vec::new();
     let mut shading: Vec<f32> = Vec::new();
+    let closed = near > 0.;
+    // How far from the plane a corner still counts as on it.
+    let on = if closed { near } else { 1e-7 };
     let vertex = |i: usize| -> (V3, V3) {
-        let mut point = apply4(frame, read(positions, i));
-        if point[0].abs() < 1e-7 {
-            point[0] = 0.;
-        }
-        (point, normalize(apply3(&into, read(normals, i))))
+        (
+            apply4(frame, read(positions, i)),
+            normalize(apply3(&into, read(normals, i))),
+        )
     };
     let mut emit = |vertices: &[(V3, V3); 3], mirror: bool| {
         let order = if mirror { [0, 2, 1] } else { [0, 1, 2] };
-        for k in order {
+        let moved = order.map(|k| {
             let (mut p, mut n) = vertices[k];
             if mirror {
                 p[0] *= -1.;
                 n[0] *= -1.;
             }
-            points.extend(apply4(&inverse, p).map(|v| v as f32));
-            shading.extend(normalize(apply3(&out, n)).map(|v| v as f32));
+            (
+                apply4(&inverse, p).map(|v| v as f32),
+                normalize(apply3(&out, n)).map(|v| v as f32),
+            )
+        });
+        // (With two corners in one place its other two sides are one, and nothing opens as it goes.)
+        if moved[0].0 == moved[1].0 || moved[1].0 == moved[2].0 || moved[2].0 == moved[0].0 {
+            return;
+        }
+        for (p, n) in moved {
+            points.extend(p);
+            shading.extend(n);
         }
     };
     let count = index.map_or(positions.len() / 3, |i| i.len());
@@ -584,46 +615,42 @@ pub fn symmetry(
     while t + 2 < count {
         let triangle = [0, 1, 2].map(|k| vertex(index.map_or(t + k, |i| i[t + k] as usize)));
         t += 3;
-        if triangle.iter().all(|(p, _)| p[0] == 0.) {
+        if triangle.iter().flat_map(|(p, _)| p).any(|v| !v.is_finite()) {
+            continue;
+        }
+        // (A sheet in the plane is its own mirror image.)
+        if !closed && triangle.iter().all(|(p, _)| p[0].abs() <= on) {
             emit(&triangle, false);
             continue;
         }
         let mut clipped: Vec<(V3, V3)> = Vec::new();
         for e in 0..3 {
             let (a, b) = (triangle[e], triangle[(e + 1) % 3]);
-            if a.0[0] >= 0. {
+            if a.0[0] > on {
                 clipped.push(a);
             }
-            if (a.0[0] < 0. && b.0[0] > 0.) || (a.0[0] > 0. && b.0[0] < 0.) {
-                let s = a.0[0] / (a.0[0] - b.0[0]);
-                let mut point = lerp(a.0, b.0, s);
-                point[0] = 0.;
-                clipped.push((point, normalize(lerp(a.1, b.1, s))));
+            if (a.0[0] > on) == (b.0[0] > on) {
+                continue;
             }
+            // Where this edge is cut, worked out from its end that stays, whichever of its two triangles asks.
+            let (a, b) = if a.0[0] > on { (a, b) } else { (b, a) };
+            let share = if closed {
+                (a.0[0] - near) / (a.0[0] - b.0[0])
+            } else if b.0[0] >= -on {
+                1.
+            } else {
+                a.0[0] / (a.0[0] - b.0[0])
+            };
+            let (mut point, normal) = if share >= 1. {
+                b
+            } else {
+                (lerp(a.0, b.0, share), normalize(lerp(a.1, b.1, share)))
+            };
+            point[0] = 0.;
+            clipped.push((point, normal));
         }
         for i in 1..clipped.len().saturating_sub(1) {
             let vertices = [clipped[0], clipped[i], clipped[i + 1]];
-            let (u, w) = (
-                [
-                    vertices[1].0[0] - vertices[0].0[0],
-                    vertices[1].0[1] - vertices[0].0[1],
-                    vertices[1].0[2] - vertices[0].0[2],
-                ],
-                [
-                    vertices[2].0[0] - vertices[0].0[0],
-                    vertices[2].0[1] - vertices[0].0[1],
-                    vertices[2].0[2] - vertices[0].0[2],
-                ],
-            );
-            let c = [
-                u[1] * w[2] - u[2] * w[1],
-                u[2] * w[0] - u[0] * w[2],
-                u[0] * w[1] - u[1] * w[0],
-            ];
-            let area = c[0] * c[0] + c[1] * c[1] + c[2] * c[2];
-            if area <= 1e-20 || !area.is_finite() {
-                continue;
-            }
             emit(&vertices, false);
             emit(&vertices, true);
         }
@@ -750,7 +777,7 @@ pub unsafe extern "C" fn nv_lattice_refit(
     std::slice::from_raw_parts_mut(output, refit.len()).copy_from_slice(&refit);
 }
 
-/// Bilateral symmetry over `count` vertices and an optional index list.
+/// Bilateral symmetry over `count` vertices and an optional index list (`symmetry`).
 ///
 /// # Safety
 /// Buffers must hold `count * 3` floats, `index` `index_count` u32 (or be null) and `frame` 16 doubles.
@@ -762,6 +789,7 @@ pub unsafe extern "C" fn nv_symmetry(
     index: *const u32,
     index_count: usize,
     frame: *const f64,
+    near: f64,
 ) -> isize {
     let index = if index.is_null() {
         None
@@ -773,6 +801,7 @@ pub unsafe extern "C" fn nv_symmetry(
         std::slice::from_raw_parts(normals, count * 3),
         index,
         &matrix(frame),
+        near,
     );
     keep(output, shading)
 }
@@ -1095,9 +1124,160 @@ mod tests {
             scale: [1.; 3],
         };
         assert!(field(&positions, Some(&normals), &identity, &still).is_none());
-        let (points, _) = symmetry(&positions, &normals, None, &identity);
+        let (points, _) = symmetry(&positions, &normals, None, &identity, 0.);
         assert_eq!(points.len(), 18);
         assert_eq!(points[9], -0.1);
+    }
+
+    /// The triangles of a body of `rings` rows of `around` corners and two tips, each where `place` puts that of a ball
+    /// of radius 1 about the middle, tips along y: closed, its triangles sharing their corners to the last bit.
+    fn body(rings: usize, around: usize, place: &mut dyn FnMut(V3) -> V3) -> Vec<f32> {
+        let mut at = |ring: usize, turn: usize| {
+            let (down, about) = (
+                std::f64::consts::PI * ring as f64 / (rings + 1) as f64,
+                std::f64::consts::TAU * turn as f64 / around as f64,
+            );
+            let wide = down.sin();
+            place([wide * about.cos(), down.cos(), wide * about.sin()]).map(|v| v as f32)
+        };
+        let (top, foot) = (at(0, 0), at(rings + 1, 0));
+        let rows: Vec<Vec<[f32; 3]>> = (1..=rings)
+            .map(|ring| (0..around).map(|turn| at(ring, turn)).collect())
+            .collect();
+        let mut out = Vec::new();
+        for turn in 0..around {
+            let next = (turn + 1) % around;
+            out.extend([top, rows[0][next], rows[0][turn]]);
+            out.extend([foot, rows[rings - 1][turn], rows[rings - 1][next]]);
+            for pair in rows.windows(2) {
+                out.extend([pair[0][turn], pair[0][next], pair[1][turn]]);
+                out.extend([pair[1][turn], pair[0][next], pair[1][next]]);
+            }
+        }
+        out.concat()
+    }
+
+    /// How many edges of these triangles are not met by another running the other way, corner for corner to the last bit.
+    fn unmet(points: &[f32]) -> usize {
+        let mut edges = std::collections::HashMap::new();
+        for triangle in points.chunks(9) {
+            // (Minus nothing is nothing.)
+            let corner = |k: usize| [0, 1, 2].map(|a| (triangle[k * 3 + a] + 0.).to_bits());
+            for k in 0..3 {
+                let (a, b) = (corner(k), corner((k + 1) % 3));
+                *edges
+                    .entry(if a < b { (a, b) } else { (b, a) })
+                    .or_insert(0) += if a < b { 1 } else { -1 };
+            }
+        }
+        edges.values().filter(|&&n| n != 0).count()
+    }
+
+    // (Wrong versions seen to fail here: the thinnest triangles left out, as until 31 December; the cut's point worked out
+    // from whichever end its triangle comes to first; a face in the plane kept; the cut in the plane itself.)
+    #[test]
+    fn a_closed_body_is_closed_still_when_it_is_mirrored_wherever_its_corners_lie() {
+        let identity: Mat4 = [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ];
+        // Turned, 25 times as large, and far from the middle.
+        let turned: Mat4 = [
+            0.032, 0.024, 0., 0., -0.0144, 0.0192, 0.032, 0., 0.0192, -0.0256, 0.024, 0., 3.7,
+            -2.1, 5.3, 1.,
+        ];
+        let near = 0.002;
+        let mut state = 7u32;
+        let mut chance = |most: usize| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) as usize % most
+        };
+        let (mut cut, mut tried) = (0, 0);
+        for frame in [&identity, &turned] {
+            let world = invert4(frame);
+            for middle in [-1.2, -0.4, 0., 0.3, 0.999, 1., 1.002, 1.2] {
+                for _ in 0..12 {
+                    // Of the corners near the plane some lie on it, on the cut, a hair to one side of either, or behind it.
+                    let positions = body(7, 12, &mut |[x, y, z]| {
+                        let x = x + middle;
+                        let beside = [
+                            0.,
+                            near,
+                            -near,
+                            1e-9,
+                            -1e-9,
+                            near + 1e-9,
+                            near - 1e-9,
+                            1e-12,
+                            near * 1.5,
+                            -0.3,
+                        ];
+                        let x = if x.abs() < 0.3 && chance(3) > 0 {
+                            beside[chance(beside.len())]
+                        } else {
+                            x
+                        };
+                        apply4(&world, [x, y, z])
+                    });
+                    assert_eq!(unmet(&positions), 0, "as it is made");
+                    let normals = vec![1.; positions.len()];
+                    let (points, _) = symmetry(&positions, &normals, None, frame, near);
+                    assert_eq!(unmet(&points), 0, "its middle {middle} from the plane");
+                    let on_plane = |corner: &[f32]| {
+                        apply4(frame, [0, 1, 2].map(|a| f64::from(corner[a])))[0].abs() < 1e-6
+                    };
+                    // No wall is left between it and its image: no face has all its corners in the plane but for a hair.
+                    assert!(!points
+                        .chunks(9)
+                        .any(|triangle| triangle.chunks(3).all(on_plane) && area(triangle) > 1e-9));
+                    cut += usize::from(points.chunks(3).any(on_plane));
+                    tried += 1;
+                }
+            }
+        }
+        assert!(cut > tried / 2, "{cut} of {tried} reach the plane");
+    }
+
+    fn area(triangle: &[f32]) -> f64 {
+        let at = |k: usize| [0, 1, 2].map(|a| f64::from(triangle[k * 3 + a]));
+        let (a, b, c) = (at(0), at(1), at(2));
+        let (u, w) = (
+            [0, 1, 2].map(|k| b[k] - a[k]),
+            [0, 1, 2].map(|k| c[k] - a[k]),
+        );
+        let cross = [
+            u[1] * w[2] - u[2] * w[1],
+            u[2] * w[0] - u[0] * w[2],
+            u[0] * w[1] - u[1] * w[0],
+        ];
+        cross.iter().map(|v| v * v).sum::<f64>().sqrt() / 2.
+    }
+
+    #[test]
+    fn a_body_that_only_touches_the_plane_is_joined_to_its_image_by_a_neck() {
+        let identity: Mat4 = [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ];
+        // (Four around, two of them on the x axis: one corner touches the plane.)
+        let positions = body(3, 4, &mut |[x, y, z]| [x + 1., y, z]);
+        let normals = vec![1.; positions.len()];
+        let on_plane = |points: &[f32]| {
+            let mut found: Vec<[u32; 3]> = (points.chunks(3).filter(|p| p[0] == 0.))
+                .map(|p| [0, 1, 2].map(|a| (p[a] + 0.).to_bits()))
+                .collect();
+            found.sort_unstable();
+            found.dedup();
+            found.len()
+        };
+        let (joined, _) = symmetry(&positions, &normals, None, &identity, 0.01);
+        assert_eq!(
+            (unmet(&joined), on_plane(&joined)),
+            (0, 6),
+            "a neck, its edge of six corners"
+        );
+        // An import is mirrored as it is: the two share the corner.
+        let (touching, _) = symmetry(&positions, &normals, None, &identity, 0.);
+        assert_eq!((unmet(&touching), on_plane(&touching)), (0, 1));
+        assert_eq!(touching.len(), 2 * positions.len());
     }
 }
 

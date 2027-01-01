@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { load } from './load-typescript.mjs';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { page, wasm, isSDF, sdfSeed, withDescendants, sdfJobObjects } from './slice-kit.mjs';
+import { page, wasm, isSDF, sdfSeed, withDescendants, sdfJobObjects, keepingBends } from './slice-kit.mjs';
 
 // Random scenes for the proof that sliced pieces stay apart (docs/slice-pieces-apart.md, "How it will be proved"):
 // forms of one to four shapes, sliced through the cut tools' own code (slice-kit.mjs), and what was done to the
@@ -196,6 +196,9 @@ export function makeScene(seed, options = {}) {
     const { first, piece } = firstSlice, branch = root => withDescendants([root], objects);
     // (What was moved, kept as `moved`: the judge holds the other side's copy of the cutter to the cutter moved so.)
     const moved = (root, offset) => { scene.moved = { root, offset }; for (const mesh of branch(root)) { mesh.position.add(offset); mesh.updateMatrixWorld(); } };
+    // (Into a new group as the page's own Group and Shell put them there: a Field that bends what goes in goes in with it.
+    // Until 31 December the pieces alone went in here, and so sprang back unbent, which no command of the page does.)
+    const into = (set, ...roots) => { const going = keepingBends(roots, objects, true).moving; objects.unshift(set); for (const object of going) under(object, set); };
     const direction = () => new THREE.Vector3(between(-1, 1), between(-1, 1), between(-1, 1)).normalize();
     const nearCut = reach => piece.position.clone().lerp(first.position, .5).add(new THREE.Vector3(between(-reach, reach), between(-reach, reach), between(-reach, reach)));
     switch (scene.after) {
@@ -217,16 +220,16 @@ export function makeScene(seed, options = {}) {
       case 'sliced again: across both': { const again = slice([first, piece]); if (again) scene.slices.push(again); else scene.after = 'in place'; break; }
       case 'Shell round both': {
         const shell = holder('Shell round both', { blend: 0, operation: 'shell', wall: between(.06, .15) }); under(shell, first.userData.parentId ? objects.find(object => object.uuid === first.userData.parentId) : null);
-        objects.unshift(shell); under(first, shell); under(piece, shell); break;
+        into(shell, first, piece); break;
       }
       case 'soft cutter across': {
         const soft = shape('Soft cutter', { operation: 'subtract', blend: pick([.1, .2]) }, null, pick(['sphere', 'cube'])); soft.scale.multiplyScalar(.5);
         soft.position.copy(nearCut(.6)); soft.updateMatrixWorld(); objects.push(soft); break;
       }
-      case 'grouped alone': { const alone = holder('Group of one'); under(alone, piece.userData.parentId ? objects.find(object => object.uuid === piece.userData.parentId) : null); objects.unshift(alone); under(piece, alone); break; }
+      case 'grouped alone': { const alone = holder('Group of one'); under(alone, piece.userData.parentId ? objects.find(object => object.uuid === piece.userData.parentId) : null); into(alone, piece); break; }
       case 'in a Shell alone': {
         const shell = holder('Shell of one', { blend: 0, operation: 'shell', wall: between(.06, .15) }); under(shell, piece.userData.parentId ? objects.find(object => object.uuid === piece.userData.parentId) : null);
-        objects.unshift(shell); under(piece, shell); break;
+        into(shell, piece); break;
       }
       case 'copied': { scene.copies = scene.tools.copy([first, piece]); const offset = direction().multiplyScalar(chance(.5) ? between(0, .3) : 10); for (const copy of scene.copies) { copy.position.add(offset); copy.updateMatrixWorld(); } break; }
       default: break;

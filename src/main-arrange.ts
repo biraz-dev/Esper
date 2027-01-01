@@ -180,8 +180,9 @@ export function createArrange(deps: ArrangeDeps) {
   function gatherSelection(): { said: string; only: THREE.Mesh[] | null; undo: () => void } | { refused: string } {
     const chosen = [...getSelected()], roots = topmost(chosen, objects), parent = parentOf(roots[0], objects), beside = roots.every(mesh => parentOf(mesh, objects) === parent);
     const { moving, stays, left } = keepingBends(roots, objects, beside);
-    // (A Field, a Symmetry or a Radial with no shape under it is no shape left out.)
-    const shapeless = (mesh: THREE.Mesh) => withDescendants([mesh], objects).every(held => isModifier(held));
+    // (A Field, a Symmetry or a Radial with no shape under it is no shape left out. Nor is what cuts the shapes: it goes
+    // along with all of them, as a cutter beneath a shape goes with that one.)
+    const shapeless = (mesh: THREE.Mesh) => isSDFOperator(mesh) || isCuttingNull(mesh) || withDescendants([mesh], objects).every(held => isModifier(held));
     const pulled = (rows: readonly ModelMesh[]): { only: THREE.Mesh[] | null; words: string[] } => rows.some(mesh => !roots.includes(mesh) && !shapeless(mesh)) ? { only: roots, words: [`Only ${names(roots)} ${roots.length > 1 ? 'are' : 'is'} pulled`] } : { only: null, words: [] };
     // (A group, or a shape, chosen with what it holds is that one alone; and so is a group that would come into a new one
     // whole. A cutter has no clay to pull, and a Cage alone has its points for it.)

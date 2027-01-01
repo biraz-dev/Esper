@@ -2,7 +2,118 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 31 December: up to eight Cages in one form, drawn live
+## 31 December: what you draw on a form you have pulled about lands where you draw it
+
+One fault in the cut tools (Line, Circle and Poly cut, and each as a Slice) and in On surface, found while the update before this one was being tried, and two more beside it that its cure brought to light. All were on the live page.
+
+**What you should see**
+
+- **A cut across something you pulled out takes it off, where you drew it.** Until now a line across a horn that a soft pull had drawn out of a ball did nothing: the footer said "Cutter added", and the horn stood as before. A pull bends everything beneath its shape, and the cut tools put their cutter there, so the cutter went with the clay. Elsewhere on a pulled form the cut came out bent, or beside the line.
+- **Both pieces of a Slice across a pulled form are exported as two solids**, as those of a plain form are. Until now they were written as one.
+- **Pull the face that a cut left, and the file shows it as the screen does.** A cut tool's face is as long as the whole scene, and it was bent in steps that went by its length, 8 mm each. So a pulled face came out of the file saw-toothed: over 1 mm off at its worst spot in a random form, and 3 mm or more in some. Now it is bent as finely as the clay that it cuts: 0.14 mm off at its worst spot, and 0.5 at most.
+- **A pulled form with many cuts follows your hand sooner**, where it is drawn from its mesh: with twelve cuts a step of a drag takes 0.11 s where it took 0.46, and its export 0.6 s where it took 2.2.
+- **A Slice drawn in the air beside a pulled horn says that there is nothing to part.** It said "two pieces" and left one in the Scene list with no clay in it.
+- **A shape drawn with On surface stands where you press**, also on a group you have pulled about. There it goes into the group, and until now the group's pull carried it off: a ball pressed onto a pulled horn stood 10 mm away, squeezed to a sixth of its size.
+- **To try it**: a hard refresh first (Ctrl+Shift+R). Soft on (B), pull a horn out of a ball, then Line cut across the horn. Pull the stump, and the cut goes with the clay.
+
+**Picks, all yours to change**
+
+1. **A cut, or a shape drawn on the surface, is not bent by what bends the form already** (a soft pull, a Field, a Lattice). What you pull afterwards takes the cut along with the clay, and so does a pull on a form you cut before you ever pulled it, both as before.
+2. **Changing an earlier pull afterwards** (its Strength, its reach) moves the clay and not the cut. A pull that stood at no Strength when the cut was drawn bends the cut too once you raise it.
+3. **The first pull after a cut is a Field of its own**, since the one before it does not carry the cut. The nudges after it join it, as always.
+4. **Nothing in the Scene list or the Inspector tells of it**, and there is no tick for it. A cutter that you put beneath a bent shape by hand bends with it, as before.
+5. **After a Slice in a group that was pulled as one, the other side has a pull of its own**, so changing the group's pull afterwards moves the first piece and not the other.
+6. **What you had chosen stays chosen after a cut.**
+7. **A pull of some of a group's shapes leaves the group's cuts where they are**; a pull of the whole group takes them along.
+8. **Where it cannot be sure that a Slice's line misses the clay, it goes ahead and says "two pieces"**, as before. That is so within a blend's reach of the clay, where a Lattice bends several shapes that meet, and beside a converted mesh or a Cage. On a pulled shape it is also so just outside the rounded edge of a box or a prism with a large Bevel (at a Bevel of 10 mm: within 4 mm of an edge, 7 of a box's corner, and nearly 10 of a prism's sharpest point), and level with a flat face, a little above it (up to 1.6 mm above a drum 50 mm high and across).
+
+**Limits**
+
+- **Pull, cut and pull again is drawn live; cut and pulled once more it is not.** The display holds two different sets of bends in one form, and a third sends the form to its mesh, which takes a moment after each change. So does a form that was pulled, sliced in place and then pulled again on one piece, while the two still touch.
+- **A sliced form that was pulled takes longer to export**: 9 s where it took 5, in the middle of 28 tried (at worst 25), since each piece is meshed and checked by itself. A form whose one cut face was pulled takes about 6% longer than it did.
+- **Some pulled forms with cuts come out finer at Detail 3, and take longer**: they came out a step coarser than you asked, without a word, and now as you asked. Two of them have two and a half times the triangles, in 13 and 16 s where it took 5 and 7.
+- **A sliced form pulled again as one is written as one solid**, and so is one with a piece pulled at its cut.
+- **A shape bent by a Lattice** takes longer to export once it is cut (at worst 13 s where it took 2), and its two pieces are written as one solid, as before.
+- **A small hole or a narrow slot cut across pulled clay makes the whole file finer, and a slot too narrow stops the export**, as one cut beside a pull has always done. On a 50 mm ball with a horn, at Detail 2, a hole 10 mm across through the horn gives 618,000 triangles in 2 s, where the form alone has 96,000; a slot 4 mm wide changes little (97,000); and one 1 mm wide stops the export, which names the cut and says that it needs about 1.4 mm. Until now such a cut took nothing off, so neither was seen. A Slice can cost as much: a Poly Slice of one pulled box took 10 s at Detail 1 where it took 0.9.
+- **On the flat that a cut left in a group, On surface puts its shape into that group**, whose cut then takes it away at once, as before.
+- **A slab that you have pulled up can be too much for the mesher at Detail 3**, as before (at 4 it can be so without a pull): the export stops and asks for a lower Detail.
+- A line across the mirrored half of a Symmetry still cuts nothing.
+
+**Checked** through the page's own export, on forms made at random:
+
+- 120 bent forms, each cut or sliced by a tool drawn at random: 119 pass the print check at Detail 2 (117 of the same 120 with the cutter bent along with its form), and the pieces of each Slice add up to the form, within a thousandth or so. The one that fails, a cube in a Lattice cut by a Line, has a single sliver there, and is print ready at Detail 1 and 3.
+- 97 cut forms pulled again, 51 with a cut face carried by the pull: 94 pass, the same ones as before; the faces are 1.19 mm off at their worst spot on average without the change and 0.14 with it.
+- 12 pulled and cut forms at the finest Detail: all are made, and 10 pass. Before, two were refused and 9 passed. One that passed has three triangles now that cross each other, unless it is the first export of a session ("Found, not changed", below).
+- 9,259 Slices drawn at random on bent forms, most of them near the outline or across the tip of a horn, and nearly half of them on forms in a Lattice. Each of the 7,055 that part the clay goes ahead. Of the 2,204 that part none, 994 say so, and the others, which mostly pass close by, still say "two pieces" (pick 8). The answer takes a tenth of a second as a rule, 0.6 s with sixty shapes pulled as one, and 1.6 s at the worst found: a line just above a flat tile that twelve pulls bend.
+- 600 bent forms sliced at random, their two sides compared with the form: nothing lost, nothing doubled.
+- **Forms with no such cut come out as before, to the byte**: of the 410 digests that hold 40 random scenes (`scripts/slice-apart-pins.test.mjs`), 407 are today's. The other 3 are all of one scene, a bent form sliced by a Circle. Its cutter is a little longer, since a cutter's length goes by the shape as it is bent (66.9 where it said 66.3; the piece has the same triangles, their corners at most 0.00002 from where they were). And the Slice's new question makes things of its own while the test builds the scene, so what is made after it is dealt other ids, and shapes fold in the order of their ids. With the question given numbers of its own, only the 2 that the cutter's length moves differ from today's. (The last whole check before this shipped stopped on these 3: the question had come to ask with other things in the readings' mends, and the digests had not been taken anew. Shown the same way, and the test's comment says how.)
+- 189 mistakes planted in the page's side of this change and of the one below, one at a time, and 24 in the file's writer. The tests catch 182 and 23 of them, some only since they were sharpened for it. Of the eight that pass, seven change nothing that comes out. The eighth makes a Slice a little less cautious where it cannot tell: in 9,924 Slices drawn at random it answered none for the worse, so that margin has no test of its own.
+
+**Read before this** by a second pair of eyes, by a third once the cut's face was mended, and by a fourth after that; what they found is mended too (most of it was in this change, not on the page). A fifth then read those last mends and found nothing that should hold the update; its four findings are 15 to 18. A sixth read the one mend made after that, to the file's writer, and found it sound; what it found in these notes is 19. (After that, only three recorded digests of one test were taken anew, as told under Checked; no reader was asked for that.)
+
+1. The saw-toothed face of a cut that a pull carries (above).
+2. **An export could give clay from one sliced piece to the other**, where one had been pulled up and over the cut: 36.7 cm³ where 38.6 was drawn.
+3. **A piece sliced off one of several shapes pulled together vanished when it was moved away.** It has pulls of its own now (pick 5).
+4. **A Field that had not been shaped yet counted as one that bends**, so a cut drawn then stayed behind when the Field was first used.
+5. **After a cut across a group, one shape of it was chosen**, so the next pull left the cut behind (pick 6).
+6. The Slice drawn in the air (above).
+7. **After Ungroup, a cut that a pull does not bend still held that pull back**: "A and B are no longer bent by Soft move 1".
+8. A test that did not judge what it said, and seven planted mistakes that no test caught.
+9. Two untrue sentences in this entry.
+10. **The mended face cost too much**: at the finest Detail two forms that the page of 31 December exports were refused, and a drag with many cuts went slower than before. A cut's face is made in large flat triangles now, and in small ones only where a pull takes hold of it, in less memory than before.
+11. **About one random group of pulled shapes in 175 was refused by the export** ("Mesh contains a degenerate triangle"), on the page of 31 December too: a pull can press a thin triangle flat. The export takes them now.
+12. **A Slice across the very tip of a cone or a pulled horn was told that there is nothing to part**, and later also one through a wall, a plate or a wire only 2 or 3 mm thick. A Slice asks the shape's own surface now, not a coarse mesh of it.
+13. **A Polygon cut with several points in one slanting line stopped the export** once a pull carried the cut, and so did a cut that only just touched the clay.
+14. **A wide, flat cutter held by a Lattice** took 2 s and over a gigabyte of memory at the finest Detail. It takes 0.1 s and hardly any.
+15. **A small hole or a narrow slot across pulled clay makes the file finer, or stops the export.** It is the page's own rule for a cut beside a pull, met now that a cut across the pull takes hold. Not changed; said under Limits.
+16. **A Slice in the air just outside a large Bevel says "two pieces".** Not changed; said in pick 8.
+17. **The file's writer chose between its two ways of welding by the wrong count.** Mended (6 in the entry below).
+18. **This entry said that a Slice's answer takes 0.17 s at most**, which was true only of the 359 it was first timed on. The worst found is said now.
+19. **Two sentences said more than is so**: a test was named as holding the writer's second look, which only the writer's own test holds; and the figure for a box's corner was given for every prism (pick 8). Put right.
+
+**Found, not changed**
+
+- After a cut across two shapes that stand loose, not in a group, those two stay chosen, and the cut stands beside them in the group made for the three. So moving them at once moves them out from under the cut; choose the group to move all.
+- **A thin horn comes out of the file shorter than the screen shows it.** Pulled 25 mm out of a 50 mm ball with a reach of 5 mm, it is about 1.5 mm thick near its tip, and the file lacks 1.6 mm of it at Detail 2, and 6 mm at Detail 1. With a reach of 10 mm it lacks 0.3 mm at most at Detail 2. The next update is for this.
+- **The same pulled form can come out a step coarser, or be refused, when you export it a second time**: what the mesher still holds of the first counts against its memory. Of 18 exported twice in a row at Detail 3 and 4, one was made the first time and refused the second, on the page of 31 December as well. The next update is for this too.
+- **At the finest Detail a pulled form can come out coarser than at Detail 3** (170,036 triangles against 195,304): where its memory runs out it goes down in large steps. That too is for the next update.
+
+## 31 December: a form under a Symmetry or a Radial is exported closed, and Bake SDF takes it
+
+Two more faults of the live page, found while the update above was being tried.
+
+**What you should see**
+
+- **A shape under a Symmetry comes out of Export STL without gaps.** Until now a ball that is print ready by itself had 38 to 40 open edges there, hairlines a thousandth of a millimetre wide. The copies that a Radial sets out had them too.
+- **Bake SDF takes a form under a Symmetry**, solid or with a wall. It refused every one: "the form's surface is not closed, so it has no inside to fill".
+- **Matrix and Make Panels work with nine or more different converted or pulled shapes that stand apart.** They stopped: "The volume is no longer loaded".
+- **To try it**: a hard refresh first (Ctrl+Shift+R). A ball, then Symmetry, then move the ball off the mirror plane, and Export STL or Bake SDF.
+
+**What was in the way.** The other half is made by cutting a form's surface at the mirror plane and mirroring what is left. Each shape of a blended form had that done by itself, and where two of them meet the two did not agree to the last digit; and the thinnest triangles were left out, each a hairline gap. Now all that is decided about a corner goes by its place alone, the thin triangles stay, and the cut is made a hair inside the plane (a 32nd of a step of the grid) and drawn out onto it.
+
+**Checked** through the page's own export: of 180 random forms under a Symmetry 154 pass the print check where 32 did, none that passed fails, and no file has a gap where 141 had. Of 30 random pairs under a Radial 26 pass where 14 did. Bake SDF took five forms, each solid and hollow, and refused all ten before.
+
+**Read before this** by a second pair of eyes, and again with each later reading of the update above; what they found is mended:
+
+1. **A gap was left now and then where the blend between two shapes runs along the mirror plane**: in 5 of some 2,500 planes tried. The file's writer closes it now, where a file holds copies; a file without them is written as it was, to the last byte. (Those planes were tried on coarse meshes, to try many. On two of the five such a mesh still has a fold, two edges that four triangles share; through the page's own export both are closed. That form has triangles that cross, with its Symmetry or without.)
+2. **A linked copy of a group that a Symmetry or a Radial fills had 40 to 136 open edges**, on the page of 31 December too. It is closed.
+3. A linked copy of a much smaller linked copy was cut at the mirror plane by the wrong step.
+4. A planted mistake that no test caught: the hair's breadth taken along the wrong side of a Symmetry that is stretched one way.
+5. **What closes those gaps could bring two sheets of a form together** where they lie very close: it did so at 14 edges in one file of 244 with copies. It looks again where that happens now, and 242 of the 244 are sound; the other two are as they come out on the page of 31 December.
+6. **Where it looks again, the writer chose between its two welds by the wrong count**: by how many edges each had crowded before anything was joined, never by what was left open. In 12 of 1,500 made-up files it took the weld that leaves three open edges round a face with no area. It takes whichever leaves fewer edges unsound in the file as written now: of the 1,500, 1,473 are sound (1,472 before, and 1,330 before 5); 13 have fewer unsound edges and none has more. Nothing that the page exports was found to change by it: the 244 files of copies and a Radial's file of a million triangles come out the same to the last byte, in the same time. A file where it does look again takes the writer longer: 2.5 s for two million triangles, where one look takes 1.1 and the two looks of 5 took 2.0 (measured outside the browser).
+
+**Limits**
+
+- **26 of those 180 still fail the check, by a few triangles that cross each other**, as they did before. 21 of them fail without the Symmetry too. In the other five a crisp edge runs into the mirror plane at a slant, or a flat side lies within a hair of it.
+- The two halves that Split into Two makes are mirrored as imported meshes are, as before.
+
+**Esper as one file** (`esper-preview.html`) had grown past the 9 MB it was held to. Its two engines are packed now, as a zip is, and unpacked as it opens, which takes under 0.2 s here: 5.4 MB where it was 9.
+
+**Found, not changed**: the same scene built twice can come out as two files a few triangles apart. A form's shapes are taken in the order of their ids, and a new shape is dealt its id at random: of 244 files of copies built a second time, 6 differed by up to 150 triangles of some 200,000, each as sound either way, and none once the ids were held fast. A project keeps its ids, and so its file.
+
+**Found, not changed** too: a Radial or a path has a limit on the memory of its copies, for each shape by itself (at Detail 3 at most 11 balls or 6 cubes). Past it the footer says "Radial skipped", and the screen and the file show the shape once. In a blended form one shape can be past the limit and the other not: then only the other is copied, and the file has open edges.
+
+## 31 December: up to eight Cages in one form, drawn live (live 23:06 UTC, 31 December)
 
 On your word of 30 December: "There is a delay in display feedback with the cage objects. … it takes a minute for the shape to pop into view when there is a bunch going on in the scene. Anyway to improve this?" This is its second half.
 
@@ -1068,7 +1179,7 @@ Your word of 19 December: a Cage gets a Detail setting in its next round, as To 
     - one dragged pose with a 0.88 mm wall leaves six specks.
   - **Found, not changed** (both on the live site too):
     - where a Lattice bends a form's finished surface, the form's distances sampled on their own leave the bend out: a pot's top sampled at 36 mm, and at 40 mm with a cutter near, while Export STL keeps it at 40 mm. Matrix's check of such a form may be touched by it (read, not run);
-    - in the proof's scenes, Bake SDF of any selection in a Symmetry group refuses with "the form's surface is not closed, so it has no inside to fill (a mirror or an array can leave it open)", while the Hollower opens on the same selections. Not looked into.
+    - in the proof's scenes, Bake SDF of any selection in a Symmetry group refuses with "the form's surface is not closed, so it has no inside to fill (a mirror or an array can leave it open)", while the Hollower opens on the same selections. (Mended on 31 December: the entry above on a form under a Symmetry.)
 - **Picks made for you**, on your standing word ("Just go with your recommendations for now.", 18 December; "Go with your picks.", 21 December). Each is yours to change, and so are all the words. Where the build differs from the pick, this says what was built.
   - *Detail:*
     1. The hint's first wall is 2.3 grid steps of the step the Cage exports at, rounded up to a tenth of a millimetre (2 steps opened at every level on the Rounded box), and never thinner than the deepest value the grid keeps inside.

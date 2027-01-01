@@ -9,7 +9,11 @@ import { isModifier } from './modifier-objects';
 import { cageMayWait, cageWaiting } from './cage-volumes';
 import { cagesTakingPart, eyeClosed, isObjectHidden } from './object-visibility';
 import { panelRefusal } from './panel-refusal';
-import { deformers, scopedModifiers } from './sdf-deformation';
+import { deformationDescriptor, scopedModifiers } from './sdf-deformation';
+import { sdfDistanceScale } from './sdf-distance';
+import { primitiveEvaluator } from './sdf-primitives';
+import { movesSurface } from './sdf-warp';
+import { isGridShape } from './grid-shape';
 import { piecesApart, SOLIDS_BACK, SOLIDS_NEAR, type ShapeCorners } from './solids-apart';
 import { cornersIn, joinCorners, numbersOf, packed, type Joined, type JoinPart } from './join-corners';
 
@@ -136,7 +140,7 @@ export function slicedExportNote(told: SlicedExport | undefined, part: 'warnings
   // alone, and what was written; the search cut short last.
   const warnings = `${
     lost.length ? ` · ${named} ${lost.length > 1 ? 'fail' : 'fails'} Mesh Master's print check in this file, though ${lost.length > 1 ? 'each passes' : 'it passes'} before being set apart at the cut` : ''}${
-    // (Not "as one solid": the form as drawn can be open too, as under a Symmetry at the cut.)
+    // (Not "as one solid": the form as drawn can be open too.)
     told.unclosed ? ` · Sliced pieces that would not close as separate solids are written as drawn, which may be open too` : ''}${
     told.whole ? ` · Sliced pieces whose cut could not be followed are written as one solid, as drawn` : ''}${
     near.length ? ` · ${nearNamed} still ${near.length > 1 ? 'lie' : 'lies'} within ${SOLIDS_NEAR} mm of the piece written before ${near.length > 1 ? 'them' : 'it'}, so a slicer may join them there` : ''}`;
@@ -378,6 +382,17 @@ function samePlace(a: THREE.Mesh, b: THREE.Mesh): boolean {
   return p.every((value, i) => Math.abs(value - q[i]) <= size * (i >= 12 ? 1e-2 : 1e-6));
 }
 
+/** Whether what bends a Slice's cutter moves any of its surface: then clay of its piece may lie over the cut. A pull at
+ * a piece's far end does not, and the cut lies there as it was drawn. */
+function cutMoved(cutter: THREE.Mesh, objects: THREE.Mesh[]): boolean {
+  const bends = deformationDescriptor(cutter, objects);
+  if (!bends) return false;
+  if (isGridShape(cutter)) return true;
+  cutter.updateWorldMatrix(true, false);
+  const inverse = cutter.matrixWorld.clone().invert(), scale = sdfDistanceScale(inverse), distance = primitiveEvaluator(cutter.userData.kind, normalizeSDF(cutter.userData.sdf));
+  return movesSurface(bends, point => { const { x, y, z } = point.applyMatrix4(inverse); return Math.abs(distance(x, y, z)) * scale; });
+}
+
 /**
  * The sides of the cut each part keeps (`parts`: the form's parts, each a piece with what joins it alone; `form`: all
  * the form's solids), or null where they cannot be told and the form is written as one solid, as drawn. A piece keeps
@@ -385,7 +400,7 @@ function samePlace(a: THREE.Mesh, b: THREE.Mesh): boolean {
  * place, cutting the other way (Slice gives the piece that was there a cutter that takes away, and the other side the
  * same shape set to keep: a Line's box, a Circle's cylinder, a Poly's prism); a piece of a piece keeps the sides of
  * both. Null where a piece has no such cutter (one moved, turned, deleted or hidden), where one part holds two pieces
- * of one Slice, where a cutter that stands for a pair is bent (its cut would not follow the pieces' own), where the
+ * of one Slice, where a pull reaches a piece's own cut (cutMoved: the piece may lie on the other's side), where the
  * sides would overlap or leave something out, or where the form's solids are not all copied or bent whole alike after
  * meshing (a Symmetry, a Radial array, a lattice: triangles move from one solid's shape to another's).
  */
@@ -417,9 +432,12 @@ function sidesOf(parts: { mesh: THREE.Mesh; groups?: string[] }[][], form: { mes
     }
     sides.push(own);
   }
+  // (Each piece's own cutter is asked, not only the one that stands for the pair: a pull on one piece after the Slice
+  // carries that piece's cutter along, and the other's stays.)
+  if (sides.some(own => own.some(side => cutMoved(side.cutter, objects)))) return null;
   const standing = sides.map(own => own.map(side => ({ cutter: find(side.cutter), inside: side.inside })));
   const cuts = [...new Set(standing.flat().map(side => side.cutter))];
-  if (cuts.length > 10 || cuts.some(cutter => deformers(cutter, objects).length)) return null;
+  if (cuts.length > 10) return null;
   // Every way a point can lie to the cuts is kept by exactly one part.
   for (let way = 0; way < 2 ** cuts.length; way++) {
     const keeping = standing.filter(own => own.every(side => (way >> cuts.indexOf(side.cutter) & 1) === (side.inside ? 1 : 0))).length;

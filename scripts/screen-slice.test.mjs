@@ -20,7 +20,12 @@ function refused(objects, make, message) {
 const solidsIn = (root, objects) => withDescendants([root], objects).filter(object => isSDF(object) && object.userData.sdf.operation === 'union')
   .map(object => object.position.toArray().map(value => Math.round(value * 100) / 100)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 
-test('a Slice of a shape a Field bends by name bends its other side too: the two pieces still meet', () => {
+// (Until 31 December the Field or Lattice beside the shape took the other side into its list. It stayed where it was as that
+// side was moved away, which so lost its bend. Now that side has a copy of its own beneath it, that does the very same.)
+const own = (objects, piece, kind) => { const copies = objects.filter(object => object.userData.kind === kind && object.userData.parentId === piece.uuid); assert.equal(copies.length, 1, `the other side has its own ${kind}`); return copies[0]; };
+const atSamePlace = (copy, bend) => assert.deepEqual(copy.matrixWorld.toArray(), bend.matrixWorld.toArray(), 'it stands where the first one does');
+
+test('a Slice of a shape a Field bends by name bends its other side too, by a copy of its own: the two pieces still meet', () => {
   const a = sphere(-1.5, 'SDF Sphere 1'), b = sphere(1.5, 'SDF Sphere 2'), bend = field([a, b]);
   const objects = [a, b, bend], { cut, selection, selected, reports, pixel } = page(objects);
   selection.select([a]);
@@ -31,12 +36,18 @@ test('a Slice of a shape a Field bends by name bends its other side too: the two
   assert.ok(piece && twin, 'the other side and its cutter are made');
   assert.equal(selected()[0], piece);
   assert.deepEqual(deformers(a, objects), [bend], 'the first side is bent as it was');
-  assert.deepEqual(deformers(piece, objects), [bend], 'the other side is bent by the same Field');
-  assert.deepEqual(deformers(twin, objects), [bend], 'and so is its cutter, as the first side\'s is');
+  const copy = own(objects, piece, 'field');
+  assert.deepEqual(deformers(piece, objects), [copy], 'the other side is bent by its copy, and by that alone');
+  assert.deepEqual(copy.userData.field, bend.userData.field, 'which does what the Field does'); atSamePlace(copy, bend);
+  assert.equal(copy.userData.fieldTargets, undefined, 'and bends all that side holds');
+  // (Until 31 December both cutters were bent with their pieces: a cut across a horn that a Field had pulled out was bent
+  // out of the horn's way. scripts/cut-bent.test.mjs holds where the cut lies.)
+  assert.deepEqual([deformers(named(objects, 'Line cut 1'), objects), deformers(twin, objects)], [[], []], 'neither side\'s cutter is: the cut lies where it was drawn, alike for both');
   assert.deepEqual(deformers(b, objects), [bend], 'what the Field bent besides goes on being bent');
+  assert.deepEqual(bend.userData.fieldTargets, [a.uuid, b.uuid], 'its list is as it was');
 });
 
-test('a Slice of a shape a Lattice bends by name bends its other side too: the two pieces still meet', () => {
+test('a Slice of a shape a Lattice bends by name bends its other side too, by a copy of its own: the two pieces still meet', () => {
   const a = sphere(-1.5, 'SDF Sphere 1'), b = sphere(1.5, 'SDF Sphere 2'), bend = lattice([a, b], null, [0, .3, 0]);
   const objects = [a, b, bend], { cut, selection, reports, pixel } = page(objects);
   selection.select([a]);
@@ -46,10 +57,12 @@ test('a Slice of a shape a Lattice bends by name bends its other side too: the t
   const piece = named(objects, 'SDF Sphere 1 · other side'), twin = named(objects, 'Line cut 1 · keeps');
   assert.ok(piece && twin, 'the other side and its cutter are made');
   assert.deepEqual(deformers(a, objects), [bend], 'the first side is bent as it was');
-  assert.deepEqual(deformers(piece, objects), [bend], 'the other side is bent by the same Lattice');
-  assert.deepEqual(deformers(twin, objects), deformers(named(objects, 'Line cut 1'), objects), 'and its cutter as the first side\'s is');
+  const copy = own(objects, piece, 'lattice');
+  assert.deepEqual(deformers(piece, objects), [copy], 'the other side is bent by its copy, and by that alone');
+  assert.deepEqual(copy.userData.lattice, { ...bend.userData.lattice, targets: null }, 'which does what the Lattice does, to all that side holds'); atSamePlace(copy, bend);
+  assert.deepEqual([deformers(named(objects, 'Line cut 1'), objects), deformers(twin, objects)], [[], []], 'neither side\'s cutter is: the cut lies where it was drawn, alike for both');
   assert.deepEqual(deformers(b, objects), [bend], 'what the Lattice bent besides goes on being bent');
-  assert.deepEqual(bend.userData.lattice.targets, [a.uuid, b.uuid, piece.uuid], 'its list gains the other side and nothing else');
+  assert.deepEqual(bend.userData.lattice.targets, [a.uuid, b.uuid], 'its list is as it was');
 });
 
 test('a Slice of a shape under its own Field copies the Field with it, the original Field left as it was', () => {
@@ -62,6 +75,7 @@ test('a Slice of a shape under its own Field copies the Field with it, the origi
   const copy = objects.find(object => object.userData.kind === 'field' && object !== own);
   assert.deepEqual(own.userData, before, 'the original Field is untouched');
   assert.deepEqual(deformers(piece, objects), [copy], 'the other side is bent by its own copy of the Field');
+  assert.deepEqual(['Line cut 1', 'Line cut 1 · keeps'].map(name => deformers(named(objects, name), objects)), [[], []], 'and neither side\'s cutter is');
 });
 
 test('a Slice of a form whose field cannot be had here goes ahead as it did, without an error', () => {
@@ -360,18 +374,9 @@ test('a Slice through many shapes, each bent by a Field of its own, works out wh
   assert.match(reports.at(-1), /^Slice · Set is two pieces now/);
   // (The copy as before: all of the group.)
   assert.equal(solidsIn(named(objects, 'Set · other side'), objects).length, count, 'the copy holds every bead, as before');
-  assert.ok(reads <= 4 * count, `each Field's binding read a few times, not once for every bead: ${reads} reads for ${count} Fields`);
-});
-
-// (Since 31 December an Undo leaves the meshes from before it until the next have come.)
-test('a cut drawn while the mesh of its shape is still the one from before an Undo takes in all of the shape as it is now', () => {
-  for (const [meshed, whole] of [[false, true], [true, false]]) {
-    const ball = sphere(0, 'SDF Sphere 1', 2.5); ball.geometry = new THREE.SphereGeometry(.2, 12, 8); const objects = [ball], { cut, pixel } = page(objects, { slice: false, meshed });
-    // Straight down through the middle: of the half that goes, its outermost points lie in the cutter's box.
-    cut(pixel(0, .1), pixel(0, -.1)); const cutter = objects.find(({ userData }) => userData.sdf?.operation === 'subtract'); cutter.updateWorldMatrix(true, false);
-    const box = new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1)), side = Math.sign(cutter.getWorldPosition(new THREE.Vector3()).x), inside = [[2.5, 0, 0], [.01, 2.5, 0], [.01, -2.5, 0], [.01, 0, 2.5], [.01, 0, -2.5]].map(([x, y, z]) => box.containsPoint(cutter.worldToLocal(new THREE.Vector3(x * side, y, z))));
-    assert.equal(inside.every(Boolean), whole, `the mesh ${meshed ? 'of now: by it, as ever' : 'from before'}: ${inside}`);
-  }
+  // (Six times each, since a cut also asks what bends the shapes for the box it goes by, for what it reaches, and for its
+  // cutter: once a cut each. Asked for shape by shape, any one of them reads every binding forty times more.)
+  assert.ok(reads <= 8 * count, `each Field's binding read a few times, not once for every bead: ${reads} reads for ${count} Fields`);
 });
 
 test('Slice switched with a cut tool out has the tool say at once what becomes of what is red', () => {

@@ -36,6 +36,9 @@ export type ProjectObjectSnapshot = {
   symmetrySize: number | undefined; curve: CurveData | null; radial: RadialData | null; pivot: PivotData | null;
   field: FieldData | null; fieldTargets: string[] | null; sdf: SDFParameters | SDFShellSettings | SDFPanelSettings | null; volume: VolumeSettings | null;
   instanceSourceId?: string;
+  /** On what was drawn on a bent form, a cutter or a shape: the Fields and Lattices that had bent the form by then, which
+   * leave it where it was drawn (main-tools.ts, sdf-deformation.ts bentBy). */
+  unbentBy?: string[];
   /** A Slice's mark: the same on each of its pieces, which never blend with each other (main-tools.ts, sdf-scope.ts). */
   sliceId?: string;
   /** On the piece of a Slice that was there before it: its pieces stand in the fold where it stands (sdf-scope.ts). */

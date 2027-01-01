@@ -56,8 +56,8 @@ for (const [seed, what] of [[357, 'a cube in a group, sliced by a Line'], [337, 
 // mesher left up to 8e-6 mm apart, more than the writer welds within for a solid that small), the writer says so (stl.ts
 // SolidsWritten `open`), and the export is made again with that form as one solid, as drawn: the very file of the form
 // unparted, and the export line says so. (Judged of every solid the writer writes, each by itself, as a printing slicer
-// reads it.) The form as drawn may itself be open (under a Symmetry at the cut, say: scripts/slice-whole-words.test.mjs),
-// so the line does not say it is closed.
+// reads it.) The form as drawn may itself be open (under a Symmetry each was, until 31 December), so the line does not say
+// it is closed.
 const { isClosed } = await load('solids-apart');
 const { slicedExportNote } = await load('export-selection');
 test('a solid that would not close: its form is written as one solid, as drawn, and the line says so', async () => {

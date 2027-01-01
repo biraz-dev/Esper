@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import ts from 'typescript';
 import { load } from './load-typescript.mjs';
+import { drawTool } from './draw-kit.mjs';
 
 // Add > Cage (docs/cage-in-esper.md, stage 1): the Create sheet offers the cage lab's four starting forms, in the
 // order the lab lists them and by its names, and each is added as a new shape is (main-create.ts addCage, run here
@@ -115,28 +116,6 @@ test('drawn on a surface with its base on it, a Cage stands on its own lowest po
   }
   clearCageGrids(); setCageGridMaker(undefined);
 });
-
-// Draw on surface's own placing (main-tools.ts), run with stand-ins for what main.ts hands it.
-const drawJS = () => between('main-tools.ts', '  let drawShape: ', '  drawButton.disabled = false;');
-function drawTool(rest) {
-  const said = [], registered = [], material = new THREE.MeshMatcapMaterial();
-  let controller;
-  const tiles = { '[data-add-sdf]': [], '[data-add-cage]': CAGE_FORMS.map(form => ({ dataset: { addCage: form.name }, setAttribute(name, value) { this[name] = value; } })) };
-  const scope = { THREE, CAGE_FORMS, cageBottom, primitiveBounds, NEW_PRIMITIVE_SIZES, scaledPrimitiveSizes, surfacePosition,
-    document: { querySelector: () => ({}), querySelectorAll: selector => tiles[selector] ?? [] },
-    createSurfaceRestChoice: () => ({ rest, setShown() {} }), report: text => said.push(text),
-    setSurfaceDraw: value => { controller = value; }, createSurfaceDraw: options => options, getSurfaceDraw: () => ({ active: true }),
-    renderer: { domElement: null }, view: { camera: null, setNavigationEnabled() {} }, selection: { surfaceAt() {}, select() {} },
-    isInteracting: () => false, placementActive: () => false, tools: { setSuspended() {} }, gizmoSuspended: () => false,
-    syncPalette() {}, syncPaletteSoon() {}, invalidate() {}, getSelected: () => [], display: { model: () => undefined },
-    beginEdit() {}, commitEdit() {}, modifiers: { update() {} }, getSpawnScale: () => 1, objects: [], removeObjects() {},
-    newSDF: shape => Object.assign(new THREE.Mesh(new THREE.BufferGeometry(), material),
-      { userData: { kind: `sdf-${shape}`, shading: 'white', parentId: null, sdf: normalizeSDF({ ...NEW_SDF, ...NEW_PRIMITIVE_SIZES[shape] }) } }),
-    newCage: form => newCageMesh(cageForm(form), material, 'white'),
-    registerObject: (mesh, frame, name) => { mesh.name = name ?? `${mesh.userData.kind} ${registered.length + 1}`; registered.push(mesh); } };
-  const { chooseDrawShape } = new Function(...Object.keys(scope), `${drawJS()}\nreturn { chooseDrawShape };`)(...Object.values(scope));
-  return { chooseDrawShape, place: (...args) => controller.place(...args), said, registered, tiles };
-}
 
 test('drawn on a surface, a Cage picked in Create is put down and sized by the drag, keeps its scale, and with Base stands on its own lowest point', async () => {
   clearCageGrids(); setCageGridMaker(builder);

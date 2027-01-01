@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { wasm, isSDF, withDescendants, sdfJobObjects, volumeFieldAt, instantiateVolumeKernel, createVolumeKernel, page } from './slice-kit.mjs';
+import { wasm, isSDF, withDescendants, deformers, sdfJobObjects, volumeFieldAt, instantiateVolumeKernel, createVolumeKernel, page } from './slice-kit.mjs';
 import { makeScene, whole, samples, own, sdfFieldAt, sdfFormParts, JUST_INSIDE, meaning, walled, rng, seeded } from './slice-search-kit.mjs';
 
 // The broad random search (docs/slice-pieces-apart.md, "How it will be proved", 2 and 3): random forms sliced through
@@ -26,8 +26,12 @@ import { makeScene, whole, samples, own, sdfFieldAt, sdfFormParts, JUST_INSIDE, 
 // other side sliced again, the first piece's eye shut). They stand in the fold at the first of them by id, as any
 // group does, which need not be where the piece stood before its own Slice ("without its first", below).
 //
-// "The form" is the first piece with its slice cutters moved far off, the other pieces out of the scene. Samples are
-// taken at random through the scene and, in pairs of neighbouring numbers, on either side of every Slice's cut.
+// "The form" is the first piece with its slice cutters moved far off, the other pieces out of the scene. A piece alone, and
+// the form, have with them what bends them from beside them (a Field stands beside what it bends by name, and the other side
+// of a form that one bends has a copy of it, beneath it): the judge stops where one of them is bent as it is not in the scene.
+// (Until 31 December such a form was set alone without its Field, unbent, and so were its pieces, which said nothing of a
+// piece that lost its bend; and the scenes that grouped a piece away from its Field, as no command does, were not judged.)
+// Samples are taken at random through the scene and, in pairs of neighbouring numbers, on either side of every Slice's cut.
 //
 // Counted and reported apart, never passed over in silence:
 //   - a sample exactly on a cut (its cutter's own value there is exactly nothing). Alone, it is in neither piece: a
@@ -44,9 +48,6 @@ import { makeScene, whole, samples, own, sdfFieldAt, sdfFormParts, JUST_INSIDE, 
 //     sample, inside the form as well as outside, where every shape is plain (the mesher's field). With a converted
 //     or bent shape (the helper workers' arithmetic, which nothing here follows bit for bit) they are counted only.
 //     What the pick does to the form is counted apart.
-//   - scenes where a piece was grouped alone, away from the Field beside it that bends it by name: a Field bends its
-//     parent and the shapes beside it, so the piece springs back unbent. The grouping's doing, with this rule or
-//     without it (the same scene with the piece left where it was is judged, and holds); nothing else is judged.
 //   - alone only: scenes where the pieces cannot be set beside the form one at a time. A later Slice that took a
 //     Shell group, or a shape with a wall of its own, whole, the pieces of an earlier Slice inside it: alone in it
 //     each is hollowed as a solid of its own, with a wall across its cut where the form is hollow (the note's pick 5).
@@ -144,12 +145,6 @@ export function judge(scene, { count = 300, pairs = 30, engine = fieldOf } = {})
   // across both pieces of a first that had cut several shapes took them out of its pieces, undoing it. Now a cut takes
   // the groups that hold them in whole. Nothing else is judged in such a scene.)
   if (taken) { faults.push('a later Slice took shapes out of an earlier Slice\'s pieces'); return { tally, faults, kinds, pick: null }; }
-  // A piece grouped alone, away from the Field beside it that bends it by name (see the top of the file).
-  const unbent = ['grouped alone', 'in a Shell alone'].includes(scene.after) && objects.some(field => field.userData.kind === 'field' && (field.userData.fieldTargets ?? []).some(id => {
-    const target = objects.find(object => object.uuid === id), holder = target && objects.find(object => object.uuid === target.userData.parentId);
-    return !!holder && ['Group of one', 'Shell of one'].includes(holder.name) && field.userData.parentId !== target.userData.parentId;
-  }));
-  if (unbent) { add('scenes where a piece was grouped away from the Field that bends it'); return { tally, faults, kinds, pick: null }; }
   // Whether a sample stands exactly on a Slice's cut: its cutter's own value there is exactly nothing.
   const cuts = scene.slices.map(slice => own(slice.cutter, points));
   const onCut = i => cuts.some(one => one[i] === 0);
@@ -187,7 +182,14 @@ export function judge(scene, { count = 300, pairs = 30, engine = fieldOf } = {})
 
   // alone: each piece by itself (its top's branch without the other pieces) against the sliced form by itself.
   if (inPlace && !notAlone) {
-    const lone = ({ leaf, top }) => { const others = new Set(leaves.filter(other => other.leaf !== leaf).flatMap(other => branch(other.leaf))); return branch(top).filter(object => !others.has(object)); };
+    const bends = (object, among) => deformers(object, among).map(bend => bend.uuid).join(' ');
+    const lone = ({ leaf, top }) => {
+      const others = new Set(leaves.filter(other => other.leaf !== leaf).flatMap(other => branch(other.leaf))), its = new Set(branch(top).filter(object => !others.has(object)));
+      for (const object of [...its]) for (const bend of deformers(object, objects)) its.add(bend);
+      const alone = objects.filter(object => its.has(object));
+      for (const object of alone) if (isSDF(object)) { assert.equal(bends(object, alone), bends(object, objects), `${object.name} alone is bent as in the scene`); if (deformers(object, alone).length) add('alone: shapes bent'); }
+      return alone;
+    };
     const first = leaves.find(({ leaf }) => leaf === scene.slices[0].first) ?? leaves[0];
     const form = whole(scene, kept => fieldOf(scene, lone(first).filter(object => kept.includes(object)), points));
     const each = leaves.map(entry => fieldOf(scene, lone(entry), points));
@@ -279,12 +281,12 @@ export function judge(scene, { count = 300, pairs = 30, engine = fieldOf } = {})
   return { tally, faults, kinds, pick };
 }
 
-/** `judge` over the scenes numbered `from` to `to`; every count summed, every fault kept with its scene. */
-export function search(from, to, options) {
+/** `judge` over the scenes numbered `from` to `to`, as `made` has them made; every count summed, every fault kept with its scene. */
+export function search(from, to, options, made = process.env.SLICE_SEARCH_BEFORE ? { before: process.env.SLICE_SEARCH_BEFORE } : {}) {
   const tally = {}, faults = [];
   for (let seed = from; seed <= to; seed++) {
     // (SLICE_SEARCH_BEFORE: what is done to a shape of the form's group before the Slice, slice-search-kit.mjs makeScene.)
-    const scene = makeScene(seed, process.env.SLICE_SEARCH_BEFORE ? { before: process.env.SLICE_SEARCH_BEFORE } : {});
+    const scene = makeScene(seed, made);
     if (!scene.slices.length) { tally['scenes Slice refused'] = (tally['scenes Slice refused'] ?? 0) + 1; continue; }
     const result = judge(scene, options);
     for (const [key, value] of Object.entries(result.tally)) tally[key] = key.startsWith('widest') ? Math.max(tally[key] ?? 0, value) : (tally[key] ?? 0) + value;
@@ -449,4 +451,12 @@ test(`a Slice loses no material and adds none: scenes ${from} to ${to} of the ra
   if (process.env.SLICE_SEARCH) return;
   // (The usual run is broad enough to mean something.)
   assert(tally.scenes >= 330 && tally['alone: scenes'] >= 200 && tally['together: scenes'] >= 120 && tally['plainly: scenes'] >= 60, JSON.stringify(tally));
+});
+
+// (Of the usual scenes one in twelve is bent. On 31 December 600 that all are were judged so, 61 to 660, and none broke a rule.)
+test('nor of a form that a Field bends: scenes 61 to 100, each with one', { skip: !!process.env.SLICE_SEARCH }, t => {
+  const { tally, faults } = search(61, 100, undefined, { bent: true });
+  t.diagnostic(JSON.stringify(tally, null, 1));
+  assert.deepEqual(faults.slice(0, 12), [], `${faults.length} samples broke a rule`);
+  assert(tally.scenes >= 38 && tally['alone: scenes'] >= 20 && tally['alone: shapes bent'] >= 25 && tally['together: scenes'] >= 10, JSON.stringify(tally));
 });

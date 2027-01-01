@@ -1,5 +1,7 @@
 import { clickControl, revealControl, closeWorkspaceSheets } from './workspace-actions.mjs';
 import { test as base, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { stlTriangles } from '../volume-experiment-fixtures.mjs';
 
 // Soft selection on a shape that is no Cage (src/soft-spot.ts; its sums and its gestures are held by
 // scripts/soft-spot.test.mjs): B, a press on the clay, a drag of the spot. The gradient is drawn on the plain form and
@@ -92,5 +94,57 @@ test('a press on the clay dragged on pulls it in one go; a drag beside the form 
   await expect(rows).toHaveCount(2); await expect(rows.nth(1)).toContainText('Soft move 1');
   const there = await centre(); expect(Math.hypot(there.x - from.x + 50, there.y - from.y + 30), 'the clay goes with the hand').toBeLessThan(2);
   await key(page, 'Control+z'); await expect(rows).toHaveCount(1);
+  expect(await page.evaluate(() => window.esperContextLost), 'the graphics context kept').toBe(0);
+});
+
+// (A Field bends all that stands beneath its shape, and the cut tools put their cutters there. So a line drawn across a
+// horn that a spot had pulled out took nothing off, while the footer said "Cutter added". The rule since: a cut is not
+// bent by what bends its shape already. scripts/cut-bent.test.mjs holds it; here are the page's own tools, picture and
+// file. Seen to fail on the page without the rule: the horn stands as it was, in all three.)
+test('a Line cut across what a spot pulled out takes it off where it is drawn, and the next pull is a Field of its own', async ({ page }) => {
+  test.setTimeout(420_000);
+  await ballPage(page);
+  // (Without the soft shade, which a still view of a bent form refines for a minute in software.)
+  if (await page.locator('#ao').getAttribute('aria-pressed') === 'true') { await clickControl(page, '#ao'); await idle(page); }
+  const rows = page.locator('#object-list button[data-object-id]'), spot = page.locator('.soft-spot button');
+  await page.getByRole('button', { name: 'Front view', exact: true }).dispatchEvent('click'); await key(page, 'f');
+  const box = await canvas(page).boundingBox(), middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const drag = async (from, to) => { await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 2 }); await page.mouse.move(to.x, to.y); await page.mouse.up(); await idle(page); };
+  // How light the view is at a place `up` from the ball's middle, the handles left out (a pixel as it is drawn here is
+  // four wide; a little beside the middle, where the grid's own line stands).
+  const light = async up => {
+    const shot = await page.screenshot({ clip: { x: Math.floor((middle.x + 12) / 4) * 4, y: Math.floor((middle.y - up) / 4) * 4, width: 4, height: 4 }, style: '.soft-spot, .cage-handles, .cage-soft-ring { visibility: hidden !important; }' });
+    return page.evaluate(async source => {
+      const image = new Image(); image.src = source; await image.decode();
+      const surface = new OffscreenCanvas(image.width, image.height), context = surface.getContext('2d'); context.drawImage(image, 0, 0);
+      return Math.max(...context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+    }, `data:image/png;base64,${shot.toString('base64')}`);
+  };
+  // A horn straight up out of the ball, twice as far as the reach is wide.
+  await key(page, 'b'); await expect(page.locator('#spot-soft-on')).toBeChecked();
+  await drag({ x: middle.x, y: middle.y - 60 }, { x: middle.x, y: middle.y - 260 });
+  await expect(rows).toHaveCount(2); await expect(rows.nth(1)).toContainText('Soft move 1');
+  await expect.poll(() => light(236), { timeout: 60_000, message: 'the horn stands there' }).toBeGreaterThan(90);
+  // The cut, half-way up it.
+  await key(page, 'Escape'); await expect(spot).toBeHidden();
+  await clickControl(page, '#screen-cut'); await drag({ x: middle.x - 150, y: middle.y - 190 }, { x: middle.x + 150, y: middle.y - 190 });
+  await expect(rows).toHaveCount(3); await expect(page.locator('#status')).toContainText('Cutter added');
+  await expect.poll(() => light(236), { timeout: 60_000, message: 'nothing above the line' }).toBeLessThan(60);
+  expect(await light(176), 'the clay below it').toBeGreaterThan(90);
+  expect(await previews(page), 'drawn on the GPU').toBe('1');
+  // The file: a flat top above the ball's own 25 mm, square across the horn.
+  const saved = page.waitForEvent('download', { timeout: 120_000 }); await clickControl(page, '#export-stl');
+  const triangles = stlTriangles(await readFile(await (await saved).path())); await idle(page);
+  let top = -Infinity, flat = 0; for (let i = 1; i < triangles.length; i += 3) top = Math.max(top, triangles[i]);
+  for (let i = 0; i < triangles.length; i += 9) {
+    const [ax, ay, az, bx, by, bz, cx, cy, cz] = triangles.slice(i, i + 9);
+    if (Math.min(ay, by, cy) > top - .02) flat += Math.abs((bz - az) * (cx - ax) - (bx - ax) * (cz - az)) / 2;
+  }
+  expect(top, 'cut below the horn\'s tip (39 mm), above the ball').toBeGreaterThan(25.5); expect(top).toBeLessThan(29);
+  expect(flat, 'square millimetres of flat top').toBeGreaterThan(60);
+  // The next pull goes over the cut form: a Field of its own, since the first one does not carry the cut. Undo takes it back.
+  await drag({ x: middle.x - 60, y: middle.y + 30 }, { x: middle.x - 130, y: middle.y + 70 });
+  await expect(rows).toHaveCount(4); await expect(page.locator('#object-list')).toContainText('Soft move 2');
+  await key(page, 'Control+z'); await expect(rows).toHaveCount(3);
   expect(await page.evaluate(() => window.esperContextLost), 'the graphics context kept').toBe(0);
 });
