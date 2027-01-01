@@ -138,6 +138,52 @@ export function primitiveBounds(kind: string, value: PlacedParameters = {}): THR
   return new THREE.Box3(extent.clone().negate(), extent);
 }
 
+/** A plain shape's surface in triangles, nine numbers each in its own units, to ask where its clay lies: none has a side longer
+ * than `longest`, and every corner lies on it, however thin its walls are. (A mesh made on a grid of cells, as the mesher's are,
+ * misses a wall or a plate thinner than they are, and the end of a cone's point.) They are not joined up, and a box's or a
+ * prism's Bevel is left out: the sharp shape is told, which holds up to 0.41 of the Bevel more at an edge, 0.73 at a box's
+ * corner and nearly all of it at a prism's sharpest point, so a Slice that passes as near as that is not told to miss
+ * (sdf-slice.ts). */
+export function plainSurface(kind: string, value: SDFPrimitiveParameters, longest: number): number[] {
+  type Spot = [number, number, number];
+  const p = primitiveParameters(kind, value), shape = primitiveShape(kind), turn = p.sweep * Math.PI / 180, triangles: number[] = [], { cos, sin } = Math;
+  const add = (...corners: Spot[]) => {
+    // (Halved across its longest side until that is short enough; where lines meet in one place, as at a ball's top, it is none.)
+    for (const waiting = [corners]; waiting.length;) {
+      const spots = waiting.pop()!, sides = spots.map((spot, i) => Math.hypot(...spot.map((place, axis) => spots[(i + 1) % 3][axis] - place))), i = sides.indexOf(Math.max(...sides));
+      if (!(Math.min(...sides) > longest * 1e-9)) continue;
+      if (!(sides[i] > longest)) { triangles.push(...spots.flat()); continue; }
+      const [a, b, c] = [0, 1, 2].map(k => spots[(i + k) % 3]), middle = a.map((place, axis) => (place + b[axis]) / 2) as Spot; waiting.push([a, middle, c], [middle, b, c]);
+    }
+  };
+  /** What lies between each line of places and the next. */
+  const sheet = (lines: Spot[][]) => lines.slice(1).forEach((line, i) => line.slice(1).forEach((c, k) => { add(lines[i][k], lines[i][k + 1], c); add(lines[i][k], c, line[k]); }));
+  /** Angles about the middle one, `whole` from the first to the last: so many that a round side is off by a thousandth of its radius at most. */
+  const round = (whole: number, count = 64) => Array.from({ length: count + 1 }, (_, i) => (i / count - .5) * whole);
+  const ball = (radius: number, x = 0, z = 0, facing = 0, whole = 2 * Math.PI) => sheet(round(Math.PI, 32).map(up => round(whole).map((about): Spot => [x + radius * cos(up) * cos(facing + about), radius * sin(up), z + radius * cos(up) * sin(facing + about)])));
+  if (shape === 'sphere') ball(p.radius);
+  else if (shape === 'torus') {
+    sheet(round(turn).map(along => round(2 * Math.PI, 32).map((about): Spot => { const out = p.majorRadius + p.tubeRadius * cos(about); return [out * cos(along), p.tubeRadius * sin(about), out * sin(along)]; })));
+    // (A Sweep's two ends are half balls.)
+    if (p.sweep < 360) for (const end of [-1, 1]) { const at = end * turn / 2; ball(p.tubeRadius, p.majorRadius * cos(at), p.majorRadius * sin(at), at + end * Math.PI / 2, Math.PI); }
+  } else if (shape === 'cube' || shape === 'polygon') {
+    const outline = shape === 'polygon' ? sampledContour(p.contour) : [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([x, z]) => [x * p.width / 2, z * p.depth / 2]);
+    const ends = [-.5, .5].map(end => outline.map(([x, z]): Spot => [x, end * p.height, z]));
+    sheet(ends.map(end => [...end, end[0]]));
+    for (const end of ends) for (const corners of THREE.ShapeUtils.triangulateShape(outline.map(([x, z]) => new THREE.Vector2(x, z)), [])) add(...corners.map(i => end[i]));
+  } else if (shape) {
+    // Its outline, from the axis below to the axis above, turned about it. (A Bevel makes the end of a cone's point a ball, and
+    // the cone a little wider with it.)
+    const { bevel } = p, half = p.height / 2 - bevel, low = Math.max(0, p.bottomRadius - bevel), high = Math.max(0, p.topRadius - bevel), lean = Math.atan2(low - high, 2 * half);
+    const corner = (radius: number, y: number, from: number, to: number) => Array.from({ length: bevel ? 9 : 1 }, (_, i) => { const at = from + (to - from) * i / 8; return [radius + bevel * cos(at), y + bevel * sin(at)]; });
+    const outline = [[0, -p.height / 2], ...corner(low, -half, -Math.PI / 2, lean), ...corner(high, half, lean, Math.PI / 2), [0, p.height / 2]];
+    const sides = round(turn).map(about => outline.map(([out, y]): Spot => [out * cos(about), y, out * sin(about)])); sheet(sides);
+    // (A Sweep's two flat sides, which meet in the axis.)
+    if (p.sweep < 360) for (const side of [sides[0], sides.at(-1)!]) for (let i = 2; i < side.length; i++) add(side[0], side[i - 1], side[i]);
+  }
+  return triangles;
+}
+
 function coneDistance(x: number, y: number, z: number, bottom: number, top: number, half: number): number {
   const r = Math.hypot(x, z), a = r - Math.min(r, y < 0 ? bottom : top), b = Math.abs(y) - half;
   const kx = top - bottom, ky = 2 * half;

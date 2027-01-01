@@ -55,12 +55,13 @@ export function latticeGeometry(source: THREE.BufferGeometry, frame: THREE.Matri
 // Clip actual triangles to local +X, then reflect them across the local YZ
 // plane. This produces one bilateral surface, rather than overlapping copies
 // of the entire mesh. No caps, welding, or source-geometry edits are performed.
-export function symmetryGeometry(source: THREE.BufferGeometry, frame: THREE.Matrix4) {
+// `near` above 0: a form's own surface, which is closed and comes out closed, cut this far inside the plane.
+export function symmetryGeometry(source: THREE.BufferGeometry, frame: THREE.Matrix4, near = 0) {
   if (Math.abs(frame.determinant()) < 1e-12) return source;
   // Clipping and reflection run in Rust (rust/src/deform.rs).
   const positions = source.getAttribute('position'), normals = source.getAttribute('normal');
   const index = source.index ? Uint32Array.from(source.index.array) : null;
-  const mirrored = mirrorSymmetry(attributeXYZ(positions), attributeXYZ(normals), index, frame.elements);
+  const mirrored = mirrorSymmetry(attributeXYZ(positions), attributeXYZ(normals), index, frame.elements, near);
   const points = mirrored?.positions ?? new Float32Array(), shading = mirrored?.normals ?? new Float32Array();
   const result = new THREE.BufferGeometry();
   result.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));

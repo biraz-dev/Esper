@@ -158,11 +158,15 @@ for (const [label, made, baked] of [
     field.position.y = -1.3; field.updateMatrixWorld();
     return [field, beneath(ballAt('Nub', .1, -1.3, .4), field), beneath(ballAt('Notch', .1, -1.65, .15, hard), field)];
   }, 'Ball and Nub'],
-  // A Symmetry beneath the ball holds a hole (a shape mirrored there leaves the export open: left as it is).
+  // A Symmetry beneath the ball holds a hole, or a knob.
   ['a Symmetry holding a hole', ball => {
     const mirror = beneath(holder('Sym', { kind: 'symmetry', symmetrySize: 1 }), ball);
     return [mirror, beneath(ballAt('Hole', 1.3, -.2, .3, hard), mirror)];
   }, 'Ball'],
+  ['a Symmetry holding a knob', ball => {
+    const mirror = beneath(holder('Sym', { kind: 'symmetry', symmetrySize: 1 }), ball);
+    return [mirror, beneath(ballAt('Knob', 1.9, -.2, .4), mirror)];
+  }, 'Ball and Knob'],
 ]) test(`Bake SDF of a shape with ${label} beneath it names what it baked, and hides it all`, async () => {
   const ball = ballAt('Ball', 0, 0, 1.25), objects = [ball, ...made(ball)];
   for (const object of objects) object.updateMatrixWorld();

@@ -24,7 +24,9 @@ const { isLocator, createLocatorGeometry } = await load('locator');
 const { relinkCopies, leaveIsolationBehind } = await load('object-copies');
 const { cutBoxReaches, cutSolidReaches, screenCutBox, screenCutCylinder, screenCutPolygon } = await load('screen-cut');
 const { configureAffineBounds } = await load('affine-bounds');
-export const { deformers, bendTargets, keepingBends, names } = await load('sdf-deformation');
+export const { deformers, bendTargets, isShaped, keepingBends, names, deformationDescriptor, staysAsDrawn } = await load('sdf-deformation');
+export const { bentBox } = await load('sdf-warp');
+const { inUpdatePass } = await load('update-pass');
 const { defaultVolumeSettings } = await load('volume-types');
 export const { volumeFieldAt } = await load('volume');
 export const { instantiateVolumeKernel } = await load('volume-wasi');
@@ -54,24 +56,24 @@ const sliceJS = ts.transpileModule([
 ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 /** A scene of `objects` and the page around the cut tools, Slice on or off: `cut(start, end)` draws a line (screen pixels; the front view,
- * or the view from `eye` toward the middle). `meshed`: whether the mesh of a shape that has one is of the shape as it is now. */
-export function page(objects, { slice = true, eye = [0, 0, 10], meshed = true } = {}) {
+ * or the view from `eye` toward the middle; without perspective unless it is asked for). */
+export function page(objects, { slice = true, eye = [0, 0, 10], perspective = false } = {}) {
   const reports = [], buttons = new Map();
   const button = selector => { if (!buttons.has(selector)) buttons.set(selector, { selector, disabled: true, setAttribute() {} }); return buttons.get(selector); };
   let options = null;
   // (The cut tool as main.ts holds it: `active` while out; `relabelled`, how often it was asked to say again what becomes of what is red.)
   const tool = { active: false, momentary: false, drawing: false, shape: 'line', relabelled: 0, begin() {}, cancel() {}, relabel() { tool.relabelled++; } };
-  const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, .1, 100);
+  const camera = perspective ? new THREE.PerspectiveCamera(40, 4 / 3, .1, 100) : new THREE.OrthographicCamera(-4, 4, 3, -3, .1, 100);
   camera.position.set(...eye); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
   const viewport = { width: 800, height: 600 };
   const dependencies = { THREE, wasm, ...sliceModule, objects, wholeFields: createWholeFields(objects), isSDF, isGridShape, isCage, cageAwaited, cageBounds, cageGuessBounds, cageFormless, cageUnmade, formsComingSaid, formsComingWhen, sdfSeed, normalizeSDF, sdfAssemblies, isObjectHidden, applyObjectVisibility, withDescendants, parentOf, reparent,
-    sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutBoxReaches, cutSolidReaches, configureAffineBounds, bendTargets, keepingBends, names, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
+    sourceGeometry, primitiveBounds, isModifier, isLocator, relinkCopies, leaveIsolationBehind, cutBoxReaches, cutSolidReaches, configureAffineBounds, bendTargets, deformationDescriptor, deformers, isShaped, staysAsDrawn, bentBox, inUpdatePass, keepingBends, names, keysFor: id => id === 'undo' ? ['Ctrl+Z'] : [],
     objectNumbers: objectNumbers(),
     setupLocator() {}, setupModifier() {}, setupSDFGuide() {}, scene: { add() {} }, frameDisplayed() {}, framedAll() {}, renderer: { domElement: {} },
     updateObjectCount() {}, modifiers: { update() {} }, history: null, commitEdit() {}, report: message => reports.push(message),
     shadingMaterial: () => new THREE.MeshBasicMaterial(), activeShading: 'white', geometries: { null: createLocatorGeometry() }, spawnScale: 1, NULL_SIZE: 25,
     document: { querySelector: button },
-    createScreenCut: given => { options = given; return tool; }, sdf: { askedRevision: 1, meshedSince: () => meshed },
+    createScreenCut: given => { options = given; return tool; },
     view: { camera, setNavigationEnabled() {} }, sceneBusy: false, hasActiveGesture: () => false, placementActive: () => false, isInteracting: () => false,
     tools: { interacting: false, tool: 'select', setSuspended() {} }, gizmoSuspended: () => false, selectionModes: null, projectSession: null,
     syncPalette() {}, outliner: { sync() {} }, invalidate() {}, workplane: { cancel() {} }, finishDrawing() {}, surfaceDraw: null };

@@ -83,6 +83,14 @@ test('connected shapes combine as they mesh; apart, the nearer decides', () => {
   assert.deepEqual(Array.from(buffer.vertices), Array.from(values));
 });
 
+test('any number of converted meshes apart from each other are asked together, more than the kernel keeps by itself', () => {
+  // (Eight, or 64 MiB. With more, Matrix and Make Panels stopped: "The volume is no longer loaded", until 31 December.)
+  const boxes = Array.from({ length: 12 }, (_, i) => { const width = 2 + i * .1, positions = boxTriangles(width, 2, 2);
+    return { width, entry: { ...volume({}, new THREE.Matrix4().makeTranslation(i * 5, 0, 0)), id: `box ${i}`, volume: { source: { key: `field-box-${i}`, positions, grid: nano.convert(positions, settings, true) }, fields: [], settings } } }; });
+  const values = volumeFieldAt(rust, nano, job(boxes.map(box => box.entry)), points(boxes.map((_, i) => [i * 5, 0, 1.1])), 10);
+  for (const [i] of boxes.entries()) assert(Math.abs(values[i] - .1) < 1e-5, `box ${i}: ${values[i]}`);
+});
+
 test('a field job on shapes alone joins only those that meet, as they mesh', () => {
   // Two balls joined without a blend, and far away a ball that blends widely, whose id sorts first.
   const balls = [sphere('a-far', [20, 0, 0], .5, { blend: .3 }), sphere('b-left', [-.3, 0, 0], .5), sphere('c-right', [.3, 0, 0], .5)];

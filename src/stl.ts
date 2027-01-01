@@ -81,12 +81,18 @@ export function importSTL(bytes: ArrayBuffer): THREE.BufferGeometry {
  * generated SDF surface (cleaned after). Copies: the scene may change while
  * a worker writes them. `solid`: the piece of a Slice it belongs to, where
  * pieces are written as solids of their own (numbered from 1; writeSTL). */
-export type STLSurface = { positions: Float32Array; index: Uint32Array | Uint16Array | null; matrix: number[]; generated: boolean; solid?: number };
+export type STLSurface = { positions: Float32Array; index: Uint32Array | Uint16Array | null; matrix: number[]; generated: boolean; solid?: number; reach?: number };
 
 /** A binary STL of `objects` in their world placement (stlSurfaces, then
  * writeSTL), on this thread. */
 export function exportSTL(objects: THREE.Mesh[], memoryLimitMB = 128): DataView<ArrayBuffer> {
   return writeSTL(stlSurfaces(objects, memoryLimitMB), memoryLimitMB);
+}
+
+// How large, in the world, the numbers are that a surface's corners are held in: the farthest along any of its own axes.
+function reachOf(positions: Float32Array, matrix: THREE.Matrix4) {
+  let farthest = 0; for (const value of positions) if (Math.abs(value) > farthest) farthest = Math.abs(value);
+  return farthest * matrix.getMaxScaleOnAxis();
 }
 
 /** What Export STL writes of `objects`, checked: refused before copying
@@ -108,7 +114,8 @@ export function stlSurfaces(objects: THREE.Mesh[], memoryLimitMB = 128, solidOf?
     for (let i = 0; i < position.count; i++) { positions[i * 3] = position.getX(i); positions[i * 3 + 1] = position.getY(i); positions[i * 3 + 2] = position.getZ(i); }
     const index = object.geometry.index, solid = solidOf?.(object);
     return { positions, index: index ? (index.array instanceof Uint16Array ? Uint16Array.from(index.array) : Uint32Array.from(index.array)) : null,
-      matrix: object.matrixWorld.toArray(), generated: !!object.geometry.userData.sdfSmoothNormals, ...(solid ? { solid } : {}) };
+      matrix: object.matrixWorld.toArray(), generated: !!object.geometry.userData.sdfSmoothNormals, ...(solid ? { solid } : {}),
+      ...(object.geometry.userData.sdfCopied ? { reach: reachOf(positions, object.matrixWorld) } : {}) };
   });
 }
 
@@ -198,7 +205,7 @@ function writeTogether(surfaces: STLSurface[], memoryLimitMB: number): DataView<
     temporary.push(geometry);
     const matrix = new THREE.Matrix4().fromArray(surface.matrix);
     const count = (geometry.index?.count ?? geometry.getAttribute('position').count) / 3;
-    if (surface.generated) generated.push({ start: faceCount, count });
+    if (surface.generated) generated.push({ start: faceCount, count, ...(surface.reach ? { reach: surface.reach } : {}) });
     faceCount += count;
     // Export only model triangles, excluding outline shells, masks, and handles.
     // Lightweight proxies also leave the live scene and its selection untouched.

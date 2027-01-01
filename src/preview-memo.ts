@@ -18,7 +18,7 @@ import { wireDisplay } from './wire-display';
 // later) is the caller's to leave out: it then asks for no memo.
 
 /** The settings a model's place in the SDF scene depends on (userData). */
-export const SCENE_FIELDS = ['kind', 'parentId', 'instanceSourceId', 'sliceId', 'sliceFirst', 'sdf', 'volume', 'field', 'fieldTargets', 'lattice', 'curve', 'radial', 'scatter', 'hidden', 'isolatedOut', 'shading',
+export const SCENE_FIELDS = ['kind', 'parentId', 'instanceSourceId', 'sliceId', 'sliceFirst', 'sdf', 'volume', 'field', 'fieldTargets', 'unbentBy', 'lattice', 'curve', 'radial', 'scatter', 'hidden', 'isolatedOut', 'shading',
   // (A Cage's record and its Detail: its form. While a Cage is in the scene the display keeps no groups, main.ts; kept
   // here all the same.)
   'cage', 'cageDetail',

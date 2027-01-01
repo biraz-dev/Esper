@@ -1,15 +1,20 @@
 import * as THREE from 'three';
 import { createModifiers, sourceGeometry } from './modifiers';
+import { fieldGeometry } from './field';
+import { latticeGeometry } from './modifier-math';
+import { deformationDescriptor } from './sdf-deformation';
+import type { SDFDeformation } from './sdf-job';
 import { isSDF, MAX_SDF_SHAPES, meshSDF, meshSDFAsync, normalizeSDF, sdfFieldAt, sdfGroups, sdfSeed, type SDFMeshing, type SDFWasm } from './sdf';
 import { cutSolidReaches, type ScreenCut } from './screen-cut';
 import type { SDFRunner } from './sdf-job';
 import { stitchTriangleSeams } from './mesh-seams';
 import { cageFormless, cagesLeftOut, cagesTakingPart, eyeClosed, formsComingSaid, formsComingWhen, isObjectHidden } from './object-visibility';
 import type { CageLeftOut } from './cage-volumes';
-import { isCage } from './grid-shape';
+import { isCage, isGridShape } from './grid-shape';
 import { sdfAssemblies, sdfAssemblyReaches, sdfScopeGroups, sdfScopeReaches } from './sdf-scope';
 import { parentOf } from './hierarchy';
 import { inUpdatePass } from './update-pass';
+import { plainSurface, primitiveBounds } from './sdf-primitives';
 import { volumeSourcePositions } from './volume-source';
 import { DEFAULT_VOLUME_MEMORY_MB, normalizeVolumeSettings, volumeMemoryLimit } from './volume-types';
 
@@ -178,9 +183,11 @@ function hiddenWhere(mesh: THREE.Mesh, objects: THREE.Mesh[]): string {
  * near, as far as a blend can swell one, holds none; else the field
  * (sdfFieldAt) of the shapes near it, with all they blend with, is asked
  * there, and a side it proves empty holds none, as when a line passes them
- * by across no more than a corner of their box. True where it cannot tell
- * (a converted mesh or a bent shape near that side or blending with one
- * there, a side within a sliver of them, a form the mesher cannot take).
+ * by across no more than a corner of their box. Where a bent shape is among
+ * them there is no such field on the page, and each of them that comes near
+ * is asked by its own surface instead (surfaceReaches). True where it cannot
+ * tell (a converted mesh or a Cage near that side, a side within a sliver of
+ * them, a form the mesher cannot take).
  * A converted mesh comes near a side by the box of what is drawn of it
  * (roundedBounds). All in one update pass (update-pass.ts): nothing is
  * edited meanwhile, so what each Field and Lattice bends, and each shape's
@@ -236,6 +243,8 @@ function partsOf(wasm: SDFWasm, models: THREE.Mesh[], hierarchy: THREE.Mesh[], c
   const blend = Math.max(0, ...models.map(mesh => normalizeSDF(mesh.userData.sdf).blend));
   const reach = new Map(groups.flat().map(entry => [entry, entry.localBounds.clone().union(roundedBounds(entry.mesh)).expandByScalar(blend / entry.scale)
     .applyMatrix4(entry.frame).expandByScalar(entry.reach ?? 0)]));
+  // (Each bent shape's surface, asked for both sides.)
+  const surfaces = new Map<THREE.Mesh, BentSurface>();
   const holds = (sign: 1 | -1) => {
     // A shape wholly on that side holds it.
     if (groups.some(group => group.some(entry => within(entry.bounds, sign)))) return true;
@@ -243,7 +252,16 @@ function partsOf(wasm: SDFWasm, models: THREE.Mesh[], hierarchy: THREE.Mesh[], c
     const near = groups.filter(group => group.some(entry => meets(reach.get(entry)!, sign)));
     if (!near.length) return false;
     const form = sdfFieldAt(wasm, near.flat().map(entry => entry.mesh), hierarchy);
-    if (!form) return true;
+    if (!form) {
+      const beside = near.flatMap(group => group.filter(entry => meets(reach.get(entry)!, sign)).map(entry => ({ entry, group, bends: deformationDescriptor(entry.mesh, hierarchy) ?? [] })));
+      // (A converted mesh's or a Cage's surface is not the page's to bend. And a Lattice bends a whole form's surface, what
+      // its blends have added with it.)
+      if (!beside.length || beside.some(({ entry, group, bends }) => isGridShape(entry.mesh) || group.length > 1 && bends.some(bend => bend.kind === 'lattice'))) return true;
+      return beside.some(({ entry: { mesh }, group, bends }) => {
+        const surface = surfaces.get(mesh) ?? bentSurface(mesh, bends, side!); surfaces.set(mesh, surface);
+        return surfaceReaches(surface, sign, group.length > 1 ? blend : 0);
+      });
+    }
     const bounds = new THREE.Box3();
     for (const entry of near.flat()) if (meets(reach.get(entry)!, sign)) bounds.union(reach.get(entry)!);
     return fieldReaches(points => {
@@ -254,6 +272,78 @@ function partsOf(wasm: SDFWasm, models: THREE.Mesh[], hierarchy: THREE.Mesh[], c
   };
   // (A form its field cannot be had of: as before, and the mesher says why.)
   try { return holds(1) && holds(-1); } catch { return true; }
+}
+
+/** What is asked of a surface in one go: places of it, at rest in its shape's own units, and three of them to each triangle
+ * (`corners`); then where the shape's bends take each of those places, and after them each triangle's middle (`now`, in the
+ * world), how far the cut's side is from each (`side`), and which triangles are large beside what bends them (`large`). */
+type Asked = { places: number[]; corners: number[]; now: Float32Array; side: Float32Array; large: Uint8Array };
+type BentSurface = { whole: Asked; ask: (places: number[], corners: number[]) => Asked };
+
+/** The surface of a plain shape, to ask where its clay lies (surfaceReaches), bent as the mesher bends it (volume.ts
+ * deformPrimitive). */
+function bentSurface(mesh: THREE.Mesh, bends: readonly SDFDeformation[], side: (points: Float32Array) => Float32Array): BentSurface {
+  const { kind } = mesh.userData, sdf = normalizeSDF(mesh.userData.sdf), places = plainSurface(kind, sdf, primitiveBounds(kind, sdf).getSize(new THREE.Vector3()).length() / 16);
+  const frames = bends.map(bend => new THREE.Matrix4().fromArray(bend.matrix).invert().multiply(mesh.matrixWorld)), place = new THREE.Vector3();
+  const ask = (places: number[], corners: number[]): Asked => {
+    const points = new Float32Array(places.length + corners.length), large = new Uint8Array(corners.length / 3); points.set(places);
+    for (let i = 0; i < corners.length; i++) for (let axis = 0; axis < 3; axis++) points[places.length + i - i % 3 + axis] += places[corners[i] * 3 + axis] / 3;
+    let geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(points, 3)).setAttribute('normal', new THREE.BufferAttribute(new Float32Array(points.length), 3));
+    bends.forEach((bend, i) => {
+      largeBeside(geometry.getAttribute('position').array as Float32Array, corners, frames[i], bend, large);
+      const next = bend.kind === 'field' ? fieldGeometry(geometry, frames[i], bend.data) : latticeGeometry(geometry, frames[i], bend.offsets, bend.divisions);
+      if (next !== geometry) { geometry.dispose(); geometry = next; }
+    });
+    const moved = geometry.getAttribute('position'), now = new Float32Array(points.length);
+    for (let i = 0; i < moved.count; i++) place.fromBufferAttribute(moved, i).applyMatrix4(mesh.matrixWorld).toArray(now, i * 3);
+    geometry.dispose(); return { places, corners, now, side: side(now), large };
+  };
+  return { whole: ask(places, Array.from({ length: places.length / 3 }, (_, i) => i)), ask };
+}
+
+/** Marks (in `large`) the triangles that a bend takes hold of, and that are not small beside it: an eighth of a Field's reach, on
+ * all its way, or of a Lattice's cage. What the bend makes of the clay between such a one's corners is not to be told from them
+ * and its middle: a small pull in the midst of it leaves all four where they were. */
+function largeBeside(points: Float32Array, corners: number[], frame: THREE.Matrix4, bend: SDFDeformation, large: Uint8Array) {
+  const spots = [0, 1, 2].map(() => new THREE.Vector3()), box = new THREE.Box3(); let isLarge: () => boolean;
+  if (bend.kind === 'field') {
+    const { radius, strength, translation, flow } = bend.data, way = new THREE.Box3().setFromPoints([new THREE.Vector3(), new THREE.Vector3().fromArray(translation).multiplyScalar(flow ? strength : 0)]).expandByScalar(radius);
+    isLarge = () => Math.max(...spots.map((spot, k) => spot.distanceTo(spots[(k + 1) % 3]))) > radius / 8 && box.intersectsBox(way);
+  } else {
+    // (What lies beside its cage goes as the nearest place of the cage does: along that axis, as one.)
+    isLarge = () => Math.max(...box.max.clampScalar(-.5, .5).sub(box.min.clampScalar(-.5, .5)).toArray()) > 1 / 8;
+  }
+  for (let i = 0; i < large.length; i++) {
+    if (large[i]) continue;
+    spots.forEach((spot, k) => spot.fromArray(points, corners[i * 3 + k] * 3).applyMatrix4(frame)); box.setFromPoints(spots);
+    if (isLarge()) large[i] = 1;
+  }
+}
+
+/** Whether a bent shape's surface comes within `room` of where `sign` times the cut's side is negative: asked triangle by
+ * triangle, each parted in four, at rest, while it cannot be told (most of a long horn comes out of a few of them). (Its
+ * surface is enough: a cutter is as long as the scene, so none lies wholly within the clay.) True where one parted so often
+ * still cannot be told, or too many cannot. */
+function surfaceReaches({ whole, ask }: BentSurface, sign: 1 | -1, room: number, splits = 8, most = 60000): boolean {
+  const [a, b, c, middle, mean] = Array.from({ length: 5 }, () => new THREE.Vector3());
+  // (Flat triangles stand for a round surface: a hundredth of the shape's size is more than they can lie off it.)
+  const within = room + new THREE.Box3().setFromArray(whole.now as unknown as number[]).getSize(mean).length() / 100;
+  for (let asked = whole, split = 0; ; split++) {
+    const { places, corners, now, side, large } = asked, next: number[] = [], parts: number[] = [];
+    if (corners.length > most * 3 || side.some(far => !(sign * far > within))) return true;
+    for (let i = 0; i < corners.length; i += 3) {
+      [a, b, c].forEach((corner, k) => corner.fromArray(now, corners[i + k] * 3)); middle.fromArray(now, places.length + i);
+      // No place of it is farther from its middle than its corners are, and than three times what the bends have raised that by.
+      const raised = mean.copy(a).add(b).add(c).divideScalar(3).distanceTo(middle), off = Math.max(a.distanceTo(middle), b.distanceTo(middle), c.distanceTo(middle));
+      if (!large[i / 3] && sign * side[(places.length + i) / 3] > within + (off + 3 * raised) * Math.SQRT2) continue;
+      if (split === splits) return true;
+      // Its corners and the middles of its sides.
+      for (const part of [0, 3, 5, 3, 1, 4, 5, 4, 2, 3, 4, 5]) parts.push(next.length / 3 + part);
+      for (const [p, q] of [[0, 0], [1, 1], [2, 2], [0, 1], [1, 2], [2, 0]]) for (let axis = 0; axis < 3; axis++) next.push((places[corners[i + p] * 3 + axis] + places[corners[i + q] * 3 + axis]) / 2);
+    }
+    if (!parts.length) return false;
+    asked = ask(next, parts);
+  }
 }
 
 // The boxes of converted meshes' rounded triangles, each worked out once (volume-source.ts keeps the triangles, which never change).

@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import type { VolumeResult } from './volume-types';
 import { weldCorners } from './geometry-core';
 
-// `elapsedMs`: how long the worker spent on the job (see sdf.ts, EXACT_DRAG_MS).
-export type SDFBuffer = { id: string; vertices: Float32Array; index: Uint16Array | Uint32Array | null; limited: boolean; limitReason?: string; appliedModifiers?: string[]; volume?: VolumeResult; elapsedMs?: number;
+// `elapsedMs`: how long the worker spent on the job (see sdf.ts, EXACT_DRAG_MS). `step`: how far apart the form was
+// sampled, in the world: the same for every shape of one form (a Symmetry cuts them all by it, modifiers.ts).
+export type SDFBuffer = { id: string; vertices: Float32Array; index: Uint16Array | Uint32Array | null; limited: boolean; step?: number; limitReason?: string; appliedModifiers?: string[]; volume?: VolumeResult; elapsedMs?: number;
   /** A Matrix job's result (matrix-job.ts). */
   matrix?: import('./matrix-job').MatrixResult };
 
@@ -51,6 +52,7 @@ export function sdfBuffer(id: string, geometry: THREE.BufferGeometry): SDFBuffer
   }
   const index = geometry.index?.array as Uint16Array | Uint32Array | undefined;
   return { id, vertices, index: index ?? null, limited: !!geometry.userData.sdfLimited,
+    ...(geometry.userData.sdfStep ? { step: geometry.userData.sdfStep as number } : {}),
     ...(geometry.userData.appliedModifiers ? { appliedModifiers: [...geometry.userData.appliedModifiers] } : {}),
     ...(geometry.userData.sdfLimitReason ? { limitReason: geometry.userData.sdfLimitReason as string } : {}) };
 }
@@ -87,6 +89,7 @@ export function sdfGeometry(buffer: SDFBuffer, bounds = true): THREE.BufferGeome
     .setAttribute('normal', new THREE.InterleavedBufferAttribute(interleaved, 3, 3));
   if (buffer.index) geometry.setIndex(new THREE.BufferAttribute(buffer.index, 1));
   geometry.userData = { sdfLimited: buffer.limited, sdfSmoothNormals: true };
+  if (buffer.step! > 0 && Number.isFinite(buffer.step)) geometry.userData.sdfStep = buffer.step;
   if (buffer.limitReason) geometry.userData.sdfLimitReason = buffer.limitReason;
   if (buffer.appliedModifiers) geometry.userData.appliedModifiers = [...buffer.appliedModifiers];
   if (Number.isFinite(buffer.elapsedMs) && buffer.elapsedMs! >= 0) geometry.userData.elapsedMs = buffer.elapsedMs;

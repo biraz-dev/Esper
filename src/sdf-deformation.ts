@@ -2,25 +2,25 @@ import type { Mesh } from 'three';
 import { normalizeField } from './field';
 import { parentOf, withDescendants } from './hierarchy';
 import { isInstance, isInstanceSource } from './instances';
-import { isCurve, isModifier, latticeData, latticeDivisions } from './modifier-objects';
+import { bendTargets, bentBy, isCurve, isModifier, latticeData, latticeDivisions } from './modifier-objects';
 import { scatterPieces } from './scatter';
 import type { SDFDeformation } from './sdf-job';
 import { isCuttingNull, isPanelNull, isShellNull, sdfSlicedSets } from './sdf-scope';
 import { inUpdatePass, passMemo, passMemo2 } from './update-pass';
 
-/** What a lattice or a Field is set to bend, each with all beneath it: its parent, or those it names among its
- * parent and its siblings. */
-export function bendTargets(modifier: Mesh, objects: Mesh[]): Mesh[] {
-  const bindings: string[] | null = modifier.userData.kind === 'lattice'
-    ? latticeData(modifier).targets : modifier.userData.fieldTargets ?? null;
-  const parent = parentOf(modifier, objects);
-  return bindings === null ? parent ? [parent] : [] : objects.filter(object => bindings.includes(object.uuid)
-    && (parent === object || parentOf(object, objects) === parent));
-}
+export { bendTargets, bentBy };
 
 // (A soft Field moves its Cage's points and bends nothing, so the grouping rule does not count it: cage-fields.ts.)
 const bender = (object: Mesh) => object.userData.kind === 'field' && !object.userData.field?.soft || object.userData.kind === 'lattice';
 const cuts = (object: Mesh) => ['subtract', 'intersect'].includes(object.userData.sdf?.operation);
+/** Whether `object` was drawn on the form after `bend` had bent it, and so is not bent by it (staysAsDrawn). */
+const drawnSince = (object: Mesh, bend: Mesh) => !!(object.userData.unbentBy as string[] | undefined)?.includes(bend.uuid);
+/** Whether a Field or a Lattice moves anything yet: one just made does not, until it is shaped. */
+export function isShaped(bend: Mesh): boolean {
+  if (bend.userData.kind === 'lattice') return latticeData(bend).offsets.some(value => value !== 0);
+  const { strength, translation, rotation, scale } = normalizeField(bend.userData.field);
+  return !!strength && (translation.some(value => value !== 0) || rotation.some(value => value !== 0) || scale.some(value => value !== 1));
+}
 
 /** Why `object` would change more than itself in a group of its own, where it was not asked to go, in words for the
  * footer, or null: a cutter (a shape or a group set to Subtract or Intersect) cuts all that stands in its group; a
@@ -250,7 +250,7 @@ export function reaimAtRemoved(removed: readonly Mesh[], objects: Mesh[]): void 
     const parent = parentOf(bend, objects), aims = named === null ? parent ? [parent] : [] : bendTargets(bend, objects), place = standing(bend);
     const held = (aim: Mesh) => {
       const beneath = new Set(withDescendants([aim], objects));
-      return objects.filter(object => beneath.has(object) && object !== bend && !gone.has(object) && !bender(object) && standing(object) === place);
+      return objects.filter(object => beneath.has(object) && object !== bend && !gone.has(object) && !bender(object) && !drawnSince(object, bend) && standing(object) === place);
     };
     const aimAt = (targets: string[]) => {
       if (bend.userData.kind === 'lattice') bend.userData.lattice = { ...bend.userData.lattice, targets };
@@ -283,7 +283,7 @@ export function scopedModifiers(mesh: Mesh, objects: Mesh[]): Mesh[] {
   }));
   const stack: Mesh[] = [];
   for (const modifier of candidates.deformers) {
-    const bent = passMemo2('modifier-targets', objects, modifier, () => new Set(withDescendants(bendTargets(modifier, objects), objects)));
+    const bent = passMemo2('modifier-targets', objects, modifier, () => bentBy(modifier, objects));
     if (bent.has(mesh)) stack.push(modifier);
   }
   stack.push(...candidates.curves.filter(modifier => parentOf(modifier, objects) === mesh));
@@ -301,6 +301,13 @@ export function scopedModifiers(mesh: Mesh, objects: Mesh[]): Mesh[] {
 /** The lattices and Fields bending an SDF, in order, whatever their current settings. */
 export function deformers(mesh: Mesh, objects: Mesh[]): Mesh[] {
   return scopedModifiers(mesh, objects).filter(modifier => modifier.userData.kind === 'lattice' || modifier.userData.kind === 'field');
+}
+
+/** `mesh`, just drawn on a form as that shows and put into the scene, stays where it was drawn: what bends it there by
+ * now does not (bentBy). (One that is not shaped yet has not made the form what it is, and bends both once it is.) */
+export function staysAsDrawn(mesh: Mesh, objects: Mesh[]): void {
+  const bending = deformers(mesh, objects).filter(isShaped);
+  if (bending.length) mesh.userData.unbentBy = bending.map(bend => bend.uuid);
 }
 
 /** How far, in world units, a lattice moves any point: no farther than its
@@ -321,17 +328,10 @@ export function deformationDescriptor(mesh: Mesh, objects: Mesh[]): SDFDeformati
 }
 function describeDeformation(mesh: Mesh, objects: Mesh[]): SDFDeformation[] | undefined {
   const result: SDFDeformation[] = [];
-  for (const modifier of scopedModifiers(mesh, objects)) {
+  for (const modifier of deformers(mesh, objects)) if (isShaped(modifier)) {
     const common = { id: modifier.uuid, matrix: modifier.matrixWorld.toArray() };
-    if (modifier.userData.kind === 'field') {
-      const data = normalizeField(modifier.userData.field);
-      if (!data.strength || data.translation.every(value => value === 0) && data.rotation.every(value => value === 0)
-        && data.scale.every(value => value === 1)) continue;
-      result.push({ ...common, kind: 'field', data });
-    } else if (modifier.userData.kind === 'lattice') {
-      const offsets = [...latticeData(modifier).offsets];
-      if (offsets.some(value => value !== 0)) result.push({ ...common, kind: 'lattice', offsets, divisions: [...latticeDivisions(modifier)] });
-    }
+    result.push(modifier.userData.kind === 'field' ? { ...common, kind: 'field', data: normalizeField(modifier.userData.field) }
+      : { ...common, kind: 'lattice', offsets: [...latticeData(modifier).offsets], divisions: [...latticeDivisions(modifier)] });
   }
   return result.length ? result : undefined;
 }

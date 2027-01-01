@@ -22,6 +22,16 @@ import { makeScene, meshHash, workerMeshHash, shaderHash, projectText, textHash 
 // (And a fourth time on 14 December, on that same build with the cut tools' grouping mended (cut-grouping.test.mjs):
 // a Field beside the shapes a cut reaches, bending one of them, now goes into the new group with it. 3 of the hashes
 // moved, all of scene 32, the one whose Field bends a shape the Slice groups; no other.)
+// (Since 31 December a cut is not bent by what bent the form when it was drawn (sdf-deformation.ts bentBy; what that does is held in
+// cut-bent.test.mjs). The note of it is taken off here, as from a cutter put in by hand, which is bent with the form as ever: so these
+// go on saying that nothing else has moved. But the length of a cutter goes by the box of the shape as it is bent, not as it stands:
+// 2 of the hashes moved for that, both of scene 32, whose saved project says 66.9 where it said 66.3, and whose piece alone has the
+// same triangles, their corners at most 0.00002 from where they were. And 3 of that scene's moved once more the same day: before it
+// cuts a bent form the Slice now asks that form's own surface whether both sides hold any of it (sdf-slice.ts surfaceReaches), and
+// what it asks with takes ids from the scene's numbers, so the ids dealt after it are others. With those dealt apart, all 410 were
+// the very same. The same 3 moved again on 1 January, when that question came to ask with other things, and the same proof held. To
+// make it: in a copy, give Math.random other numbers while partsOf asks the bent surfaces, and take the pins there: they are those of
+// before the question asked at all, to the last one.)
 const fixture = new URL('./slice-apart-pins.json', import.meta.url);
 const volume = await load('volume'), { instantiateVolumeKernel } = await load('volume-wasi'), { createVolumeKernel } = await load('volume-kernel');
 const nano = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));
@@ -31,6 +41,8 @@ const seen = {};
 
 // (No mark: neither the mark itself nor its note of which piece was there, as a scene sliced before either existed.)
 const unmarked = objects => { for (const object of objects) { delete object.userData.sliceId; delete object.userData.sliceFirst; } return objects; };
+// (Off the cutters alone: on the other side of a form bent from beside it the same note says that it has a copy of that bend.)
+const bentAsEver = made => { for (const object of made.objects) if (['subtract', 'intersect'].includes(object.userData.sdf?.operation)) delete object.userData.unbentBy; return made; };
 function hashes(scene, objects, project) {
   const guarded = make => { try { return make(); } catch (error) { return `refused: ${String(error.message).slice(0, 60)}`; } };
   return { ...(scene.plain ? { mesh: guarded(() => meshHash(objects)), shader: guarded(() => shaderHash(objects, seen)) } : {}),
@@ -39,7 +51,7 @@ function hashes(scene, objects, project) {
 function compute() {
   const pins = {};
   for (let seed = 1; seed <= SCENES; seed++) {
-    const form = makeScene(seed, { slices: 0 }), sliced = makeScene(seed, { after: 'in place' }), alone = makeScene(seed, { after: 'hidden' });
+    const form = makeScene(seed, { slices: 0 }), sliced = bentAsEver(makeScene(seed, { after: 'in place' })), alone = bentAsEver(makeScene(seed, { after: 'hidden' }));
     pins[seed] = { made: sliced.made.slice(0, -1).join('; '), form: hashes(form, form.objects, true), sliced: hashes(sliced, unmarked(sliced.objects), true), alone: hashes(alone, alone.objects, false) };
   }
   return pins;

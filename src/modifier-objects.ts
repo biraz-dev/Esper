@@ -3,6 +3,7 @@ import { DEFAULT_LATTICE_DIVISIONS, latticeAxisSize, latticeRestPoint, type Latt
 import { refitLattice } from './geometry-core';
 import { sampleCurve, type CurveData } from './curve-geometry';
 import { DEFAULT_RADIAL } from './radial';
+import { parentOf, withDescendants } from './hierarchy';
 
 /** A lattice's control point displacements (three a point, z fastest, then
  * y, then x), what it bends (null: its siblings) and its points along x, y
@@ -53,6 +54,27 @@ export function resizeLattice(object: THREE.Object3D, to: readonly number[]) {
 }
 export function latticePoint(object: THREE.Object3D, index: number) {
   return latticeRestPoint(index, latticeDivisions(object)).add(new THREE.Vector3().fromArray(latticeData(object).offsets, index * 3));
+}
+
+/** What a lattice or a Field is set to bend, each with all beneath it: its parent, or those it names among its
+ * parent and its siblings. */
+export function bendTargets(modifier: THREE.Mesh, objects: THREE.Mesh[]): THREE.Mesh[] {
+  const bindings: string[] | null = modifier.userData.kind === 'lattice'
+    ? latticeData(modifier).targets : modifier.userData.fieldTargets ?? null;
+  const parent = parentOf(modifier, objects);
+  return bindings === null ? parent ? [parent] : [] : objects.filter(object => bindings.includes(object.uuid)
+    && (parent === object || parentOf(object, objects) === parent));
+}
+
+/** All that a lattice or a Field bends: what it is set to bend, each with all beneath it, but for what was drawn on that
+ * form since. A cut drawn on the screen lies where it is drawn, and a shape drawn on the surface stands there
+ * (main-tools.ts, both), on the form as it is bent by then. So what bends the form already does not bend them, nor what
+ * stands beneath them (`unbentBy`: the ids of those that do not). A Field or lattice that comes later bends all of it. */
+export function bentBy(modifier: THREE.Mesh, objects: THREE.Mesh[]): Set<THREE.Mesh> {
+  const bent = new Set(withDescendants(bendTargets(modifier, objects), objects));
+  const cut = objects.filter(object => bent.has(object) && (object.userData.unbentBy as string[] | undefined)?.includes(modifier.uuid));
+  if (cut.length) for (const object of withDescendants(cut, objects)) bent.delete(object);
+  return bent;
 }
 
 const colors = [0x829aaa, 0xf0783e, 0xffc675].map(color => new THREE.LineBasicMaterial({

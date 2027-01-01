@@ -57,6 +57,21 @@ test('explicit field siblings follow current hierarchy membership and preserve i
   assert(a.geometry.getAttribute('normal').array.every(Number.isFinite));
 });
 
+test('a mesh beneath a cut that a Field does not bend is left as it is, with the cut; the Field bends what else it holds', () => {
+  // (sdf-deformation.ts bentBy, the one rule for meshes and for SDF shapes: a cut drawn across a bent form lies where it was drawn.)
+  const form = holder(), cut = holder(), plain = model(), under = model(), influence = field(), later = field();
+  const objects = [form, cut, plain, under, influence], sources = [plain.geometry, under.geometry];
+  reparent([cut, plain, influence], form, objects); reparent([under], cut, objects);
+  const system = createModifiers(objects); system.update();
+  assert.notEqual(plain.geometry, sources[0]); assert.notEqual(under.geometry, sources[1], 'with nothing said, both are bent');
+  const shape = vertices(under);
+  cut.userData.unbentBy = [influence.uuid]; system.update();
+  assert.notEqual(plain.geometry, sources[0]); assert.equal(under.geometry, sources[1]);
+  // (One that comes later bends both.)
+  objects.push(later); reparent([later], form, objects); influence.userData.field = normalizeField(); system.update();
+  assert.deepEqual(vertices(under), shape);
+});
+
 test('field copies evaluate immutable source once and parameter gestures undo and redo independently', () => {
   const a = model(), influence = field(), objects = [a, influence];
   reparent([influence], a, objects); const system = createModifiers(objects); system.update();

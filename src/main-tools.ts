@@ -44,7 +44,9 @@ import { createPivotEditor } from './pivot-editor';
 import { upgradeNumberInputs } from './number-input';
 import { normalizeScatter } from './scatter';
 import { normalizeField, patchField, type FieldData } from './field';
-import { bendTargets, deformationDescriptor, keepingBends, names, scopedModifiers } from './sdf-deformation';
+import { bendTargets, deformationDescriptor, deformers, isShaped, keepingBends, names, scopedModifiers, staysAsDrawn } from './sdf-deformation';
+import { bentBox } from './sdf-warp';
+import { inUpdatePass } from './update-pass';
 import { defaultShellWall } from './export-selection';
 import { isSDF, type SDFWasm, sdfSeed, type SDFShape, SDF_OPERATIONS, normalizeSDF, previewMirrors } from './sdf';
 import { normalizeVolumeSettings, volumeAllowanceMB } from './volume-types';
@@ -323,7 +325,9 @@ export function createMainTools(deps: ToolsDeps) {
     fields: {
       make: softField, set: setSoftField, drop: field => removeObjects([field as ModelMesh]), kept: updateObjectCount,
       tooMany: bendsRefused,
-      last: (field, owner) => objects.includes(field as ModelMesh) && objects.filter(object => object.userData.kind === 'field' && parentOf(object, objects) === owner).at(-1) === field,
+      // (Nor one that a cut was made after: the next nudge pulls the form as cut, by a Field of its own.)
+      last: (field, owner) => objects.includes(field as ModelMesh) && objects.filter(object => object.userData.kind === 'field' && parentOf(object, objects) === owner).at(-1) === field
+        && !objects.some(object => object.userData.unbentBy?.includes(field.uuid)),
     } }));
   setCurveEditor(createCurveEditor({
     canvas: renderer.domElement, getCamera: () => view.camera,
@@ -382,16 +386,20 @@ export function createMainTools(deps: ToolsDeps) {
     const picked = models.filter(mesh => chosen.has(mesh));
     return picked.length ? picked : models;
   };
-  function lineCutBounds(mesh: THREE.Mesh) {
+  // Where a shape lies, as it is drawn now: by its own numbers and what bends it. Never by the mesh it has: the usual
+  // display makes it none, and one that a command had made stays the shape's while the shape is changed (a ball put on
+  // the floor at 12 mm and made 100 was cut by a box for one of 48); and a pull carries the clay out of the shape's own
+  // box, so that a line across a horn missed the solids.
+  function lineCutBounds(mesh: THREE.Mesh, bends: ReturnType<typeof lineCutBends>) {
     mesh.updateWorldMatrix(true, false);
-    const own = () => isCage(mesh) ? cageBounds(mesh) : isGridShape(mesh) ? new THREE.Box3() : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
-    const meshed = !!mesh.geometry.getAttribute('position')?.count, geometry = meshed ? mesh.geometry : sourceGeometry(mesh);
-    if (!geometry.boundingBox) geometry.computeBoundingBox();
-    const bounds = geometry.boundingBox && !geometry.boundingBox.isEmpty() ? geometry.boundingBox.clone() : own();
-    // (A mesh that was not made of the shape as it is now can be the smaller: the one from before an Undo, until the next.)
-    if (meshed && !sdf.meshedSince(mesh, sdf.askedRevision)) bounds.union(own());
-    return bounds.applyMatrix4(mesh.matrixWorld);
+    const source = isGridShape(mesh) && !isCage(mesh) ? sourceGeometry(mesh) : null;
+    if (source && !source.boundingBox) source.computeBoundingBox();
+    const own = isCage(mesh) ? cageBounds(mesh) : source ? source.boundingBox!.clone() : primitiveBounds(mesh.userData.kind, mesh.userData.sdf);
+    return own.isEmpty() ? own : bentBox(own.applyMatrix4(mesh.matrixWorld), bends.get(mesh) ?? []);
   }
+  // (What bends each shape, all worked out in one pass: update-pass.ts. Asked for shape by shape, what each Field bends
+  // was worked out again for every one.)
+  const lineCutBends = () => inUpdatePass(() => new Map<THREE.Mesh, ReturnType<typeof deformationDescriptor>>(objects.filter(isSDF).map(mesh => [mesh, deformationDescriptor(mesh, objects)])));
   // The cut tools (screen-cut.ts): a line (a box takes one side), a circle (a
   // cylinder through it) or a polygon (a prism through it), drawn on the
   // screen. They start at once: what they need of the solids is their boxes,
@@ -405,7 +413,7 @@ export function createMainTools(deps: ToolsDeps) {
     workplane.cancel(); finishDrawing(); getSurfaceDraw()?.cancel(); getScreenCut()?.begin(shape, held);
   }
   setScreenCut(createScreenCut({ canvas: renderer.domElement, buttons: cutButtons, getCamera: () => view.camera,
-    getBounds: () => lineCutTargets().reduce((bounds, mesh) => bounds.union(lineCutBounds(mesh)), new THREE.Box3()),
+    getBounds: () => { const bends = lineCutBends(); return lineCutTargets().reduce((bounds, mesh) => bounds.union(lineCutBounds(mesh, bends)), new THREE.Box3()); },
     // (Nothing to cut but Cages with no form, cageFormless: said so, rather than that there is no solid. Those still
     // being made first: they come in a moment, or later where the cage helper could not make them just now.)
     whyEmpty: () => {
@@ -426,7 +434,7 @@ export function createMainTools(deps: ToolsDeps) {
       // (Whether the cut reaches a box: a Line all that lies beyond it, a circle's or outline's cutter what it passes through.)
       const reaches = (bounds: THREE.Box3) => !bounds.isEmpty() && (cut.shape === 'line'
         ? bounds.intersectsPlane(cut.plane) || cut.plane.distanceToPoint(bounds.getCenter(new THREE.Vector3())) > 0 : cutSolidReaches(cut, bounds));
-      const reached = (mesh: THREE.Mesh) => reaches(lineCutBounds(mesh));
+      const bends = lineCutBends(), boxOf = (mesh: THREE.Mesh) => lineCutBounds(mesh, bends), reached = (mesh: THREE.Mesh) => reaches(boxOf(mesh));
       // (Still held: out again for the next cut, whatever became of this one.)
       const again = () => { if (cutHold.held) startCut(cut.shape, true); };
       // A Cage whose form is still being made (object-visibility.ts cageFormless) takes no part yet, and what the cut
@@ -442,7 +450,7 @@ export function createMainTools(deps: ToolsDeps) {
       // selected in a group taken whole, or one hidden there, that its newest form brought into the cut's reach was not
       // seen, and once its grid came it was cut (the final review of 22 December).
       const guessed = (mesh: THREE.Mesh) => { mesh.updateWorldMatrix(true, false); return cageGuessBounds(mesh).applyMatrix4(mesh.matrixWorld); };
-      const awaited = (mesh: THREE.Mesh) => isCage(mesh) && !cageUnmade(mesh) && cageAwaited(mesh) ? guessed(mesh).union(lineCutBounds(mesh)) : null;
+      const awaited = (mesh: THREE.Mesh) => isCage(mesh) && !cageUnmade(mesh) && cageAwaited(mesh) ? guessed(mesh).union(boxOf(mesh)) : null;
       const sayComing = (coming: readonly THREE.Mesh[]) => {
         if (coming.length) report(`${word} · Not ${sliceMode ? 'sliced' : 'cut'}: ${formsComingSaid(coming)} · ${sliceMode ? 'Slice' : 'Cut'} again ${formsComingWhen(coming)}`);
         return coming.length > 0;
@@ -508,7 +516,7 @@ export function createMainTools(deps: ToolsDeps) {
       // Reached by the cutter itself (a line's box, not all that lies beyond the line: a shape far along the line is
       // never cut).
       const meetsBox = (bounds: THREE.Box3) => !bounds.isEmpty() && (cut.shape === 'line' ? cutBoxReaches(cut, bounds) : cutSolidReaches(cut, bounds));
-      const meets = (mesh: THREE.Mesh) => meetsBox(lineCutBounds(mesh));
+      const meets = (mesh: THREE.Mesh) => meetsBox(boxOf(mesh));
       if (roots.length > 1 && !reuse) {
         const own = new Set(withDescendants(roots, objects)), models = lineCutModels();
         for (const mesh of withDescendants(members, objects)) if (!own.has(mesh) && models.includes(mesh) && !affected.includes(mesh) && reached(mesh))
@@ -592,7 +600,8 @@ export function createMainTools(deps: ToolsDeps) {
           report(`${word} · ${cut.shape === 'line' ? 'The line' : 'It'} does not cross the solids: nothing to part`); again(); return;
         }
       }
-      const keepSelected = getSelected().filter(mesh => affected.includes(mesh));
+      // (What was chosen stays chosen, a group by the shapes it holds: the next pull, or the next cut, takes it whole again.)
+      const keepSelected = getSelected().filter(mesh => withDescendants([mesh], objects).some(held => affected.includes(held)));
       beginEdit();
       const parent = roots.length === 1 ? roots[0] : reuse ? shared! : groupUnder(members);
       const mesh = new THREE.Mesh(sdfSeed(), shadingMaterial());
@@ -605,6 +614,9 @@ export function createMainTools(deps: ToolsDeps) {
         ...(cut.shape === 'line' ? { pivot: { position: [-1, 0, 0], rotation: [0, 0, 0, 1] } } : {}) };
       mesh.position.copy(cut.position); mesh.quaternion.copy(cut.orientation); mesh.scale.setScalar(cut.shape === 'line' ? cut.size : cut.scale);
       registerObject(mesh, false, `${name} ${objectNumbers[kind] + 1}`, false);
+      // (Bent with the form, as it was once, its cutter went out of the way of a horn that a soft pull had drawn out, and
+      // a cut across the horn took nothing off.)
+      staysAsDrawn(mesh, objects);
       // A slice separates: what was cut is copied whole, cutter and all, and
       // the copy's cutter keeps what the first removes. Both sides stay, each
       // a piece of its own, live SDFs as before; what is drawn reaches right
@@ -623,9 +635,24 @@ export function createMainTools(deps: ToolsDeps) {
       // beyond their reach, was in both pieces (the owner's choice, 14
       // December: docs/slice-pieces-apart.md, choice A).
       if (sliceMode) {
-        const entries = clipboardEntries([parent]), copies = placeCopies(entries);
-        for (const entry of entries) entry.material.dispose();
+        // What bends the form from outside it, a pull on the group it stands in say, stays where it is as the other side
+        // is moved away: that side would lose its bend and, its cutter gone along with it, the clay it was to keep (a
+        // horn sliced off one of three balls pulled together was gone from the screen). So it has copies of those of its
+        // own beneath it, as it has of what stands beneath the form; the first ones do not bend it. (All are copied in the
+        // order they stand in the scene's list then, which is the order they bend in: from different places they come
+        // together here.)
+        const branch = new Set(withDescendants([parent], objects)), over = (deformers(parent, objects) as ModelMesh[]).filter(bend => !branch.has(bend) && isShaped(bend));
+        const listed = clipboardEntries([parent, ...over]), original = (entry: ModelMesh) => objects.find(object => object.uuid === entry.userData.sourceId)!;
+        if (over.length) listed.sort((a, b) => a.userData.sourcePlace - b.userData.sourcePlace);
+        for (const entry of listed) if (over.includes(original(entry))) {
+          entry.userData.parentId = parent.uuid;
+          if (entry.userData.lattice) entry.userData.lattice.targets = null; else delete entry.userData.fieldTargets;
+        }
+        // (What stands beneath one of those is no part of the form.)
+        const copies = placeCopies(listed.filter(entry => branch.has(original(entry)) || over.includes(original(entry))));
+        for (const entry of listed) entry.material.dispose();
         const piece = copies.find(copy => copy.userData.sourceId === parent.uuid)!, twin = copies.find(copy => copy.userData.sourceId === mesh.uuid)!;
+        if (over.length) piece.userData.unbentBy = [...(piece.userData.unbentBy as string[] | undefined) ?? [], ...over.map(bend => bend.uuid)];
         twin.userData.sdf = { ...twin.userData.sdf, operation: 'intersect', hardEdge: true };
         piece.userData.parentId = parent.userData.parentId ?? null;
         // The two pieces belong together: marked so, they never blend with each other (sdf-scope.ts), while each
@@ -645,10 +672,10 @@ export function createMainTools(deps: ToolsDeps) {
         // inside the other side say what their originals say.
         delete piece.userData.sliceFirst;
         if (!objects.some(object => object.userData.sliceId === parent.userData.sliceId && object.userData.sliceFirst === true)) parent.userData.sliceFirst = true;
-        // A Field or lattice beside it that bends what was cut by name bends
-        // its other side too, so that the two still meet (its copy bends the copy).
-        const branch = new Set(withDescendants([parent], objects));
-        for (const object of objects) if (!branch.has(object) && !copies.includes(object)) {
+        // A Field or lattice beside it that is set to bend what was cut by
+        // name, and is not shaped yet, will bend its other side too, so that
+        // the two still meet (its copy bends the copy).
+        for (const object of objects) if (!branch.has(object) && !copies.includes(object) && !over.includes(object)) {
           const lattice = object.userData.lattice as LatticeData | undefined;
           if (lattice?.targets?.includes(parent.uuid)) object.userData.lattice = { ...lattice, targets: [...lattice.targets, piece.uuid] };
           if (object.userData.fieldTargets?.includes(parent.uuid)) object.userData.fieldTargets = [...object.userData.fieldTargets, piece.uuid];
@@ -662,7 +689,7 @@ export function createMainTools(deps: ToolsDeps) {
         report(`Slice · ${bendsLost}${parent.name} is two pieces now: ${piece.name} is selected, W moves it away · Each keeps its own cutter (Scene list) · Undo joins them again`);
         again(); return;
       }
-      selection.select(keepSelected.length ? keepSelected : target); updateObjectCount();
+      selection.select(keepSelected.length ? keepSelected : roots.length > 1 ? parent : target); updateObjectCount();
       modifiers.update(); commitEdit();
       report(`${name} · ${bendsLost}Cutter added ${roots.length === 1 ? `beneath ${parent.name}` : reuse ? `to ${parent.name}, with the cut solids` : `to ${parent.name}, a new group holding the cut solids`} · It cuts only there · Select it in the Scene list to move it; its eye turns the cut off`);
       again();
@@ -743,7 +770,9 @@ export function createMainTools(deps: ToolsDeps) {
       };
       mesh.quaternion.copy(frame.orientation); sized(size);
       // (A Cage named after its form, as Add > Cage names it.)
-      registerObject(mesh, false, cage ? CAGE_FORMS.find(entry => entry.name === cage)!.label : undefined); modifiers.update();
+      registerObject(mesh, false, cage ? CAGE_FORMS.find(entry => entry.name === cage)!.label : undefined);
+      // (Drawn on a shape in a group that was pulled about, it goes into that group, whose bends would carry it off.)
+      staysAsDrawn(mesh, objects); modifiers.update();
       return {
         resize: sized,
         commit: value => {

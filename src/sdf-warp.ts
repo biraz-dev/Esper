@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FIELD_STEPS, fieldShare, fieldSteps } from './field';
+import { sdfDistanceScale } from './sdf-distance';
 import type { SDFDeformation } from './sdf-job';
 
 // Deformed shapes on the GPU (the 💀 display and the GPU drag preview). A
@@ -64,6 +65,77 @@ export function deformationReach(deformation: SDFDeformation): number {
   const away = Math.hypot(a[0] - 1, a[1], a[2], a[4], a[5] - 1, a[6], a[8], a[9], a[10] - 1);
   const frame = Math.hypot(e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]);
   return Math.max(0, strength) * count * (Math.hypot(a[12], a[13], a[14]) + away * .274 * Math.max(0, radius)) * frame;
+}
+
+/** Where a Field's ball lies at each of its steps (field.ts fieldGeometry): its frame there, the box about it, and the
+ * share of the change that the step carries out. */
+function fieldBalls({ data, matrix }: Extract<SDFDeformation, { kind: 'field' }>): { at: THREE.Matrix4; ball: THREE.Box3; share: number }[] {
+  const { count, step, last } = fieldSteps(data), frame = new THREE.Matrix4().fromArray(matrix);
+  // (A frame with no volume bends nothing, as in fieldGeometry.)
+  if (!frame.elements.every(Number.isFinite) || Math.abs(frame.determinant()) < 1e-12) return [];
+  return Array.from({ length: count }, (_, i) => {
+    const [x, y, z] = data.translation.map(value => value * step * i * data.strength);
+    const at = frame.clone().multiply(new THREE.Matrix4().makeTranslation(x, y, z)), e = at.elements, middle = new THREE.Vector3(e[12], e[13], e[14]);
+    const half = new THREE.Vector3(Math.hypot(e[0], e[4], e[8]), Math.hypot(e[1], e[5], e[9]), Math.hypot(e[2], e[6], e[10])).multiplyScalar(data.radius);
+    return { at, ball: new THREE.Box3(middle.clone().sub(half), middle.clone().add(half)), share: i === count - 1 ? last : step };
+  });
+}
+
+/** The box that holds what `box` holds (both in the world) once `deformations` have bent it, one after another. A Field
+ * carries what lies in its ball along a straight line towards where its whole change would put it, in each of its steps
+ * (field.ts fieldGeometry), so the box about both places holds it; a lattice moves nothing farther than its farthest
+ * moved point. Never too small, and for a pull close: what is drawn out is no wider than what the ball took hold of. */
+export function bentBox(box: THREE.Box3, deformations: readonly SDFDeformation[]): THREE.Box3 {
+  const bent = box.clone(), corner = new THREE.Vector3(), moved = new THREE.Vector3();
+  if (bent.isEmpty()) return bent;
+  for (const deformation of deformations) {
+    if (deformation.kind === 'lattice') { bent.expandByScalar(deformationReach(deformation)); continue; }
+    const { data } = deformation;
+    for (const { at, ball, share } of fieldBalls(deformation)) {
+      const held = ball.intersect(bent);
+      if (held.isEmpty()) continue;
+      const change = at.clone().multiply(fieldTransform(deformation, share)).multiply(at.clone().invert());
+      for (let c = 0; c < 8; c++) {
+        corner.set(c & 1 ? held.max.x : held.min.x, c & 2 ? held.max.y : held.min.y, c & 4 ? held.max.z : held.min.z);
+        bent.expandByPoint(moved.copy(corner).applyMatrix4(change).lerp(corner, 1 - data.strength));
+      }
+    }
+  }
+  return bent;
+}
+
+/** The box that holds all that a deformation moves: a Field's ball on its way; for a lattice, which moves what is outside
+ * it too, everything. */
+const heldBy = (deformation: SDFDeformation) => deformation.kind === 'lattice' ? new THREE.Box3(new THREE.Vector3().setScalar(-1e9), new THREE.Vector3().setScalar(1e9))
+  : fieldBalls(deformation).reduce((all, { ball }) => all.union(ball), new THREE.Box3());
+/** Whether a deformation brings anything into `box`, or moves anything there. */
+const reaches = (deformation: SDFDeformation, box: THREE.Box3) => deformation.kind === 'lattice' || bentBox(heldBy(deformation), [deformation]).intersectsBox(box);
+
+/** The other way about: the box that held, before `deformations`, all that they leave in `box`. A Field moves nothing but
+ * what its ball meets on its way, so what lies in the box now lay there before, or, where what the ball meets can come
+ * there, on that way; a lattice moves nothing farther than its farthest moved point. Never too small. */
+export function restBox(box: THREE.Box3, deformations: readonly SDFDeformation[]): THREE.Box3 {
+  const rest = box.clone();
+  if (rest.isEmpty()) return rest;
+  for (const deformation of [...deformations].reverse()) {
+    if (deformation.kind === 'lattice') rest.expandByScalar(deformationReach(deformation));
+    else if (reaches(deformation, rest)) rest.union(heldBy(deformation));
+  }
+  return rest;
+}
+
+/** Those of `deformations` that have any part in what they leave in `box`, and where each takes hold: the box that held,
+ * before them all, whatever it moves. */
+export function bendsInto(box: THREE.Box3, deformations: readonly SDFDeformation[]): { deformation: SDFDeformation; held: THREE.Box3 }[] {
+  const some = deformations.filter((deformation, i) => reaches(deformation, restBox(box, deformations.slice(i + 1))));
+  return some.map((deformation, i) => ({ deformation, held: restBox(heldBy(deformation), some.slice(0, i)) }));
+}
+
+/** Whether any of `deformations` can move any of a solid's surface: `far` tells how far a point of the world lies from
+ * that, or less. A Field whose ball meets none of it on its way leaves the solid just as it is. */
+export function movesSurface(deformations: readonly SDFDeformation[], far: (point: THREE.Vector3) => number): boolean {
+  return deformations.some(deformation => deformation.kind === 'lattice'
+    || fieldBalls(deformation).some(({ at }) => far(new THREE.Vector3().setFromMatrixPosition(at)) < deformation.data.radius / sdfDistanceScale(at)));
 }
 
 /** A Field's transform in its own frame (rust/src/deform.rs compose):

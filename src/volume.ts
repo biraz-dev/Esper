@@ -5,10 +5,13 @@ import { absorbedPrimitive, primitiveBounds, primitiveEvaluator, primitiveDistan
 import { descriptorField, executeSDFJob } from './sdf-job-executor';
 import type { SDFWasm } from './sdf';
 import { sdfDistanceScale } from './sdf-distance';
+import { bendsInto, restBox } from './sdf-warp';
 import { sdfAssemblyReaches, sdfPiecesApart, sdfScopeEncode, sdfScopeReaches } from './sdf-scope';
 import { decimateSDF, MAX_DECIMATION_TRIANGLES } from './sdf-decimate';
 import { sdfGeometry } from './sdf-buffers';
 import { subdivideTriangles } from './geometry-core';
+import { drawnIn, partSurface } from './cutter-part';
+import { withoutFlatTriangles } from './flat-triangles';
 import type { SDFBuffer } from './sdf-buffers';
 import { FIELD_RESULT, type SDFDescriptor, type SDFJob } from './sdf-job';
 import type { ChunkJob, ConvertRequest, FieldPart, FieldRequest, FinishedField, VolumeCPU, VolumeField } from './volume-kernel';
@@ -268,17 +271,45 @@ function primitiveSource(rust: VolumeMesherWasm, descriptor: Descriptor, meshing
   return source;
 }
 
+/** Steps across a plain shape's thinnest side, by the scene's Detail. */
+const primitiveSamples = (meshing: SDFJob['settings']) => [40, 56, 80, 112][meshing.resolution - 1];
+/** How finely a bent plain shape's distances are kept, in its own units: by its size, as finely as it is meshed. */
+function voxelOf(size: THREE.Vector3, meshing: SDFJob['settings']) {
+  const samples = primitiveSamples(meshing);
+  return Math.max(.00001, Math.min(size.x, size.y, size.z) / samples, Math.max(size.x, size.y, size.z) / (samples * 4));
+}
+const primitiveVoxel = (kind: string, parameters: PlacedParameters, meshing: SDFJob['settings']) => voxelOf(primitiveBounds(kind, parameters).getSize(new THREE.Vector3()), meshing);
+
+/** What a cutter's solids can feel of it: where they lie, in the world, and how finely the finest of them is kept. */
+type Felt = { box: THREE.Box3; step: number };
+/** How many triangles the plain mesher gives a cube, and so the whole cutter of a Line cut, by the scene's Detail. */
+const wholeTriangles = (meshing: SDFJob['settings']) => 48 * primitiveSamples(meshing) ** 2;
+
 // `coarsening` > 1 for a drag preview: the deformed surface is revoxelized
 // that many times more coarsely (its settings keep the full step, which the
-// sampling lattice coarsens separately). Undefined where no deformer moved
-// any of it (a Field whose sphere misses it): it is then the shape itself.
+// sampling lattice coarsens separately). `felt`, for a cutter: what lies
+// beyond it is not made. Undefined where no deformer moved any of it (a Field
+// whose sphere misses it): it is then the shape itself.
 function* deformPrimitive(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descriptor,
-  meshing: SDFJob['settings'], matrix: THREE.Matrix4, retained: Retained, budget: number, coarsening = 1, spread = false) {
-  const source = primitiveSource(rust, descriptor, meshing, coarsening > 1);
-  const unbent = sdfGeometry(source);
+  meshing: SDFJob['settings'], matrix: THREE.Matrix4, retained: Retained, budget: number, coarsening = 1, spread = false, felt?: Felt) {
+  const inverse = matrix.clone().invert(), own = sdfDistanceScale(inverse);
+  const into = felt && bendsInto(felt.box, descriptor.deformation!), bends = into?.map(({ deformation }) => deformation) ?? descriptor.deformation!;
+  if (!bends.length) return undefined;
+  // Of a cutter longer than its solids are, what they can feel: as finely as its size asks then, and no more finely than the
+  // finest of them, which sets the step of the whole form. In edges half as long (the plain mesher's are about so), and in
+  // half the triangles of the whole cutter at most, which leaves the other half of its memory to the distances.
+  const most = wholeTriangles(meshing), whole = primitiveVoxel(descriptor.kind, descriptor.parameters, meshing);
+  const box = into && drawnIn(descriptor.kind, descriptor.parameters, restBox(felt!.box, bends).applyMatrix4(inverse));
+  const fine = box && Math.max(voxelOf(box.getSize(new THREE.Vector3()), meshing), Math.min(whole, felt!.step / own));
+  const part = box && partSurface(descriptor.kind, descriptor.parameters, box, into!.map(({ held }) => held.applyMatrix4(inverse)), fine! * coarsening / 2, most / 2);
+  let voxelSize = part ? fine! : whole;
+  const source = part ? undefined : primitiveSource(rust, descriptor, meshing, coarsening > 1);
+  // (A Lattice takes no surface without normals; none is read here.)
+  const unbent = part ? new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(part.points, 3)).setAttribute('normal', new THREE.BufferAttribute(new Float32Array(part.points.length), 3))
+    .setIndex(new THREE.BufferAttribute(part.index, 1)) : sdfGeometry(source!);
   let geometry = unbent;
   try {
-    for (const deformation of descriptor.deformation!) {
+    for (const deformation of bends) {
       const frame = new THREE.Matrix4().fromArray(deformation.matrix);
       if (!frame.elements.every(Number.isFinite) || Math.abs(frame.determinant()) < 1e-15)
         throw new Error('An SDF deformer has a singular or nonfinite transform.');
@@ -288,18 +319,23 @@ function* deformPrimitive(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: D
       if (next !== geometry) { geometry.dispose(); geometry = next; }
     }
     if (geometry === unbent) return undefined;
-    const triangles = geometryTriangles(geometry), localBounds = meshBounds(triangles);
+    const triangles = withoutFlatTriangles(geometryTriangles(geometry)), localBounds = meshBounds(triangles);
     retained.add(triangles.buffer);
-    const size = primitiveBounds(descriptor.kind, descriptor.parameters).getSize(new THREE.Vector3());
-    const samples = [40, 56, 80, 112][meshing.resolution - 1];
-    const voxelSize = Math.max(.00001, Math.min(size.x, size.y, size.z) / samples,
-      Math.max(size.x, size.y, size.z) / (samples * 4));
+    if (part) {
+      // And long as a pull may have drawn it: in no more memory than the whole cutter takes, whose triangles are nearly all
+      // of it (512 bytes each, and where they lie: volume-kernel.ts conversionBytes).
+      const size = localBounds.getSize(new THREE.Vector3()).toArray();
+      const over = () => { const bytes = nano.conversionBytes?.(triangles, normalizeVolumeSettings({ voxelSize, bandVoxels: 4 }), size); return bytes === null || bytes !== undefined && bytes > most * 550; };
+      for (let tries = 0; tries < 30 && over(); tries++) voxelSize *= 1.1;
+    }
     const settings = normalizeVolumeSettings({ voxelSize, previewVoxelSize: voxelSize, exportVoxelSize: voxelSize,
       bandVoxels: 4, memoryLimitMB: budget / 1024 ** 2 });
     const attributes = Object.values(geometry.attributes).map(attribute =>
       attribute instanceof THREE.InterleavedBufferAttribute ? attribute.data.array : attribute.array);
     const grid = yield* convert(rust, nano, triangles, localBounds, { ...settings, voxelSize: settings.voxelSize * coarsening }, retained, budget,
-      [source.vertices, ...(source.index ? [source.index] : []), ...attributes], false, spread);
+      [...(source ? [source.vertices] : []), ...(source?.index ? [source.index] : []), ...attributes], false, spread);
+    // (Told as large as it is, or a cut near a form's edge would be named as a thin shape, that comes out softened.)
+    if (part) localBounds.union(primitiveBounds(descriptor.kind, descriptor.parameters));
     return { triangles, localBounds, grid, settings };
   } finally { geometry.dispose(); }
 }
@@ -314,7 +350,7 @@ export function volumeUntakenWords(names: readonly string[]): string {
 // `coarsening` > 1 for a drag preview: a Field-deformed volume then meshes its
 // source surface and revoxelizes the deformed one that many times coarser.
 function* prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descriptor, quality: 'preview' | 'export', retained: Retained,
-  sources: Map<string, Uint8Array>, budget: number, meshing: SDFJob['settings'], coarsening = 1, dragging = false, spread = false): Steps<Prepared> {
+  sources: Map<string, Uint8Array>, budget: number, meshing: SDFJob['settings'], coarsening = 1, dragging = false, spread = false, felt?: Felt): Steps<Prepared> {
   const matrix = new THREE.Matrix4().fromArray(descriptor.matrix);
   if (!matrix.elements.every(Number.isFinite) || Math.abs(matrix.determinant()) < 1e-15) throw new Error('A volume/SDF object has a singular or nonfinite transform.');
   const inverse = matrix.clone().invert(), scale = sdfDistanceScale(inverse);
@@ -378,7 +414,7 @@ function* prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descripto
           // surface is the source's own, and so are its grid and triangles,
           // as with no Field: nothing to convert again.
           if (geometry !== split) {
-            triangles = geometryTriangles(geometry);
+            triangles = withoutFlatTriangles(geometryTriangles(geometry));
             retained.add(triangles.buffer);
             if (!triangles.length) throw new Error('The source volume has no resolvable surface. Increase source detail.');
             localBounds = meshBounds(triangles);
@@ -395,7 +431,7 @@ function* prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descripto
     result = { source: { key: volume.source.key, grid: source }, metrics, appliedModifiers: volume.fields.map(field => field.id) };
   } else {
     // A shape its deformers move nothing of (their spheres miss it) is the shape itself.
-    const bent = descriptor.deformation?.length ? yield* deformPrimitive(rust, nano, descriptor, meshing, matrix, retained, budget, coarsening, spread) : undefined;
+    const bent = descriptor.deformation?.length ? yield* deformPrimitive(rust, nano, descriptor, meshing, matrix, retained, budget, coarsening, spread, felt) : undefined;
     if (!bent) {
       const absorbed = absorbedPrimitive(descriptor.kind, descriptor.parameters, matrix), primitive: PlacedParameters = absorbed?.parameters ?? descriptor.parameters;
       localBounds = primitiveBounds(descriptor.kind, primitive);
@@ -600,7 +636,7 @@ function expanded(shape: Prepared, blend: number) {
 }
 // A grouped cutter reaches only its own group, an assembly's shapes the
 // group their assembly is scoped to (see sdf-scope.ts).
-const grouped = (operator: Prepared, members: Prepared[]) => members.some(shape => operator.descriptor.assemblies?.length
+const grouped = (operator: Pick<Prepared, 'descriptor'>, members: Prepared[]) => members.some(shape => operator.descriptor.assemblies?.length
   ? sdfAssemblyReaches(operator.descriptor.assemblies[0].scope, shape.descriptor.groups) : sdfScopeReaches(operator.descriptor.groups, shape.descriptor.groups));
 // A shape in an assembly cuts as its outermost assembly does, as far as
 // its own blend or any of its assemblies' reaches.
@@ -610,6 +646,31 @@ const cutBlend = (shape: Prepared) => Math.max(shape.descriptor.parameters.blend
 // make that group (sdf-scope.ts): its solids blend among themselves and join
 // the rest as one. The group is there only while such a shape is.
 const makesGroup = (shape: Prepared) => shape.descriptor.assemblies?.length ? shape.descriptor.assemblies[0].scope !== null : !!shape.descriptor.groups?.length;
+/** Solids: additive shapes in no assembly (an assembly's shapes only cut, see sdf-scope.ts). */
+const isSolid = ({ parameters, assemblies }: Descriptor) => parameters.operation === 'union' && !assemblies?.length;
+/** A job's shapes made ready (`ready`: prepare), in the job's order. Its solids come first where a cutter is bent, so that
+ * of that cutter only what they can feel is made (cutter-part.ts): the box of every form that holds a solid it may cut. Of the
+ * whole form, since the two cutters of a Slice are to be drawn in alike, or its two sides would not lie against each
+ * other; and with room beyond it for all that is measured from the cutter's sides: every blend there, the depth of a
+ * Shell's wall, and some steps. */
+function* prepareAll(objects: readonly Descriptor[], meshing: SDFJob['settings'], ready: (object: Descriptor, felt?: Felt) => Steps<Prepared>): Steps<Prepared[]> {
+  const bent = (object: Descriptor) => !isSolid(object) && !!object.deformation?.length, made = new Map<Descriptor, Prepared>(), some = objects.some(bent);
+  for (const object of objects) if (!some || isSolid(object)) made.set(object, yield* ready(object));
+  if (some) {
+    const forms = components([...made.values()]);
+    const deep = Math.max(0, ...objects.flatMap(({ parameters, assemblies, shells }) => [parameters.blend, ...(assemblies ?? []).map(({ blend }) => blend), ...(shells ?? []).map(({ wall }) => wall)]));
+    const feltBy = (descriptor: Descriptor): Felt | undefined => {
+      const box = new THREE.Box3(); let step = Infinity;
+      for (const form of forms) if (grouped({ descriptor }, form)) for (const shape of form) {
+        box.union(shape.bounds); step = Math.min(step, (shape.settings?.voxelSize ?? primitiveVoxel(shape.descriptor.kind, shape.primitive ?? shape.descriptor.parameters, meshing)) * shape.scale);
+      }
+      const size = box.getSize(new THREE.Vector3());
+      return box.isEmpty() ? undefined : { box: box.expandByScalar(2 * deep + Math.max(size.x, size.y, size.z) / 16), step };
+    };
+    for (const object of objects) if (!isSolid(object)) made.set(object, yield* ready(object, bent(object) ? feltBy(object) : undefined));
+  }
+  return objects.map(object => made.get(object)!);
+}
 /** The operators that apply to `component`, whose solids span `bounds` and
  * blend by `blend`, in their fixed order. A remote subtraction has no
  * effect; intersections remain global (a remote one correctly clears this
@@ -657,9 +718,9 @@ const scopesOf = (component: Prepared[], applicable: Prepared[]) => sdfScopeEnco
   ...component.map(shape => ({ groups: shape.descriptor.groups, operator: false, shells: shape.descriptor.shells })),
   ...applicable.map(shape => ({ groups: shape.descriptor.groups, operator: shape.descriptor.parameters.operation !== 'union',
     assemblies: shape.descriptor.assemblies, shells: shape.descriptor.shells }))]);
-/** Copy a plan's volumes into the kernel once: their ids, and the ids to keep. */
-function kernelVolumes(nano: VolumeCPU, shapes: Prepared[]) {
-  const keep = new Set<number>(), ids = new Map<Prepared, number>();
+/** Copy a plan's volumes into the kernel once: their ids, and the ids to keep (added to `keep`, where plans are asked together). */
+function kernelVolumes(nano: VolumeCPU, shapes: Prepared[], keep = new Set<number>()) {
+  const ids = new Map<Prepared, number>();
   for (const shape of shapes) if (shape.grid) {
     // A volume still measured from its source mesh leaves out internal triangles, as its grid did
     // (none are buried in a hollow form's nested shells).
@@ -730,17 +791,17 @@ export function volumeFieldEvaluator(rust: VolumeMesherWasm, nano: VolumeCPU, jo
     retained.add(object.volume.source.positions.buffer);
     if (object.volume.source.grid) retained.add(object.volume.source.grid.buffer);
   }
-  const shapes = job.objects.map(object => settled(prepare(rust, nano, object, 'export', retained, sources, budget, job.settings)));
-  const additive = shapes.filter(shape => shape.descriptor.parameters.operation === 'union' && !shape.descriptor.assemblies?.length);
+  const shapes = settled(prepareAll(job.objects, job.settings, (object, felt) => prepare(rust, nano, object, 'export', retained, sources, budget, job.settings, 1, false, false, felt)));
+  const additive = shapes.filter(shape => isSolid(shape.descriptor));
   const operators = shapes.filter(shape => !additive.includes(shape));
-  // Any lattice will do: the points take its place.
-  const lattice = samplingGrid(new THREE.Box3(new THREE.Vector3(), new THREE.Vector3(1, 1, 1)), 1);
+  // Any lattice will do: the points take its place. Every part is asked once all are ready, so all their volumes are kept.
+  const lattice = samplingGrid(new THREE.Box3(new THREE.Vector3(), new THREE.Vector3(1, 1, 1)), 1), keep = new Set<number>();
   const parts = components(additive).map(component => {
     const blend = Math.max(...component.map(shape => shape.descriptor.parameters.blend));
     const bounds = component.reduce((box, shape) => box.union(expanded(shape, component.length > 1 ? blend : 0)), new THREE.Box3());
     const applicable = applicableTo(component, operators, bounds, blend), current = [...component, ...applicable];
     if (current.some(shape => shape.grid)) {
-      const { ids } = kernelVolumes(nano, current), scoped = scopesOf(component, applicable);
+      const { ids } = kernelVolumes(nano, current, keep), scoped = scopesOf(component, applicable);
       const tree = scoped.masks.some(Boolean) || scoped.assemblies.length > 0;
       const encoded = fieldPlan(lattice, { component, applicable }, exactReach(component, applicable, tree), false, 0, 0, ids, true, true, scoped.masks, scoped.assemblies);
       return (points: Float32Array, reach: number) => nano.fieldPoints(encoded.data, encoded.keys, points, reach);
@@ -809,7 +870,7 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
   const coarsening = job.interactive && quality === 'preview'
     ? Math.max(1, Math.min(4, Number.isFinite(job.interactive) ? job.interactive : DRAG_COARSENING)) : 1;
   // With helpers, conversions are spread over them too.
-  const spread = planned && nano.canConvertParts, shapes: Prepared[] = [];
+  const spread = planned && nano.canConvertParts;
   // To SDF (SDFJob.convertOnly): the sources converted, nothing meshed. The
   // page commits on the grids; the update that follows meshes them.
   if (job.convertOnly) {
@@ -826,9 +887,8 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
     }
     return converted;
   }
-  for (const object of job.objects) shapes.push(yield* prepare(rust, nano, object, quality, retained, sources, budget, job.settings, coarsening, !!job.interactive, spread));
-  // Solids: additive shapes in no assembly (an assembly's shapes only cut, see sdf-scope.ts).
-  const additive = shapes.filter(shape => shape.descriptor.parameters.operation === 'union' && !shape.descriptor.assemblies?.length);
+  const shapes = yield* prepareAll(job.objects, job.settings, (object, felt) => prepare(rust, nano, object, quality, retained, sources, budget, job.settings, coarsening, !!job.interactive, spread, felt));
+  const additive = shapes.filter(shape => isSolid(shape.descriptor));
   if (!additive.length) return job.objects.map(object => ({ ...empty(object.id),
     ...(object.deformation?.length ? { appliedModifiers: object.deformation.map(deformation => deformation.id) } : {}) }));
   const cutter = job.cut ? yield* prepare(rust, nano, job.cut.cutter, quality, retained, sources, budget, job.settings, 1, false, spread) : undefined;
@@ -1044,7 +1104,7 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
     for (const [i, shape] of component.entries()) {
       const { vertices, index } = finished.outputs[i];
       const buffer: SDFBuffer = { id: shape.descriptor.id, vertices,
-        index: index ? vertices.length / 6 <= 65535 ? new Uint16Array(index) : index : null, limited, ...(limitReason ? { limitReason } : {}) };
+        index: index ? vertices.length / 6 <= 65535 ? new Uint16Array(index) : index : null, limited, step: grid.step.x, ...(limitReason ? { limitReason } : {}) };
       outputs.set(buffer.id, buffer);
       if (cacheKey) rememberRigid(cacheKey, buffer, finished.refined);
       outputBytes += buffer.vertices.byteLength + (buffer.index?.byteLength ?? 0);

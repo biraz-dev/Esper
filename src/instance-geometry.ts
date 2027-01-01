@@ -4,9 +4,10 @@ import * as THREE from 'three';
  * One geometry for an instance of a whole hierarchy: each member's current
  * surface, placed relative to the hierarchy's root, so the instance shows the
  * group as it stands wherever the instance is put. Positions and normals only;
- * indices are kept, offset per member.
+ * indices are kept, offset per member. `grown`: how much larger a member, a
+ * linked copy itself, stands than what it copies (modifiers.ts).
  */
-export function mergeMembers(members: THREE.Mesh[], root: THREE.Object3D): THREE.BufferGeometry {
+export function mergeMembers(members: THREE.Mesh[], root: THREE.Object3D, grown: (member: THREE.Mesh) => number): THREE.BufferGeometry {
   root.updateWorldMatrix(true, false);
   const toRoot = root.matrixWorld.clone().invert();
   let vertices = 0, corners = 0;
@@ -49,6 +50,9 @@ export function mergeMembers(members: THREE.Mesh[], root: THREE.Object3D): THREE
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geometry.setIndex(new THREE.BufferAttribute(index, 1));
   geometry.computeBoundingBox(); geometry.computeBoundingSphere();
-  if (members.some(member => member.geometry.userData.sdfSmoothNormals)) geometry.userData.sdfSmoothNormals = true;
+  // (Each corner is rounded once more here, in the root's own numbers: modifiers.ts, `sdfCopied`.)
+  if (members.some(member => member.geometry.userData.sdfSmoothNormals)) Object.assign(geometry.userData, { sdfSmoothNormals: true, sdfCopied: true });
+  const step = Math.max(0, ...members.map(member => ((member.geometry.userData.sdfStep as number | undefined) ?? 0) * grown(member)));
+  if (step) geometry.userData.sdfStep = step;
   return geometry;
 }

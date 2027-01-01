@@ -49,6 +49,8 @@ export function captureSceneObjects(objects: ModelMesh[]) {
     pivot: copy(mesh.userData.pivot as PivotData | undefined), field: copy(mesh.userData.field as FieldData | undefined),
     fieldTargets: copy(mesh.userData.fieldTargets as string[] | undefined), sdf: isSDF(mesh) ? normalizeSDF(mesh.userData.sdf) : mesh.userData.kind === 'null' ? normalizeAssemblySDF(mesh.userData.sdf) ?? normalizeShellSDF(mesh.userData.sdf) ?? normalizePanelSDF(mesh.userData.sdf) : null,
     ...(typeof mesh.userData.instanceSourceId === 'string' ? { instanceSourceId: mesh.userData.instanceSourceId as string } : {}),
+    // (What had bent the form when this was drawn on it, and does not bend this: sdf-deformation.ts bentBy.)
+    ...(Array.isArray(mesh.userData.unbentBy) && mesh.userData.unbentBy.length ? { unbentBy: [...mesh.userData.unbentBy as string[]] } : {}),
     // (A Slice's mark on its pieces, main-tools.ts: kept through Undo and in the project, or the pieces blend again.)
     ...(typeof mesh.userData.sliceId === 'string' ? { sliceId: mesh.userData.sliceId as string } : {}),
     ...(mesh.userData.sliceFirst === true ? { sliceFirst: true as const } : {}),
@@ -90,6 +92,7 @@ export function restoreSceneObject(row: SceneObjectSnapshot, material: THREE.Mes
     if (row[key] !== null && row[key] !== undefined) mesh.userData[key] = structuredClone(row[key]);
   }
   if (typeof row.instanceSourceId === 'string') mesh.userData.instanceSourceId = row.instanceSourceId;
+  if (Array.isArray(row.unbentBy) && row.unbentBy.length) mesh.userData.unbentBy = [...row.unbentBy];
   if (typeof row.sliceId === 'string') mesh.userData.sliceId = row.sliceId;
   if (row.sliceFirst === true) mesh.userData.sliceFirst = true;
   if (row.bakeOriginals === true) mesh.userData.bakeOriginals = true;

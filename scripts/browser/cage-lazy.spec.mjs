@@ -304,9 +304,10 @@ test('Esper as one file carries Cages, with the SIMD build of the engine alone, 
   test.setTimeout(180_000);
   const assets = [];
   page.on('request', request => { if (/^https?:/.test(request.url()) && new URL(request.url()).pathname.includes('/assets/')) assets.push(request.url()); });
-  // (About 8.4 MB, the owner's answer of 20 December; with the plain build too it was 10.7. Read from the file the
-  // server sends: the browser does not keep a body that large for a test to read.)
-  expect((await stat(new URL('../../dist/esper-preview.html', import.meta.url))).size).toBeLessThan(9_000_000);
+  // (About 8.4 MB, the owner's answer of 20 December; with the plain build too it was 10.7. About 5.4 since 31 December,
+  // its two engines packed. Read from the file the server sends: the browser does not keep a body that large for a test
+  // to read.)
+  expect((await stat(new URL('../../dist/esper-preview.html', import.meta.url))).size).toBeLessThan(6_000_000);
   await page.goto('./esper-preview.html');
   await expect(page.locator('#scale')).toBeEnabled(); await idle(page);
   if (await page.locator('#hide-settings').isVisible()) await clickControl(page, '#hide-settings');

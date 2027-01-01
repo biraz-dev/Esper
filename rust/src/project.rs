@@ -1441,6 +1441,14 @@ impl<'j> Reader<'_, 'j> {
         } else {
             Some(self.id(picked, "instance source")?)
         };
+        // The Fields and Lattices that what was drawn on a bent form is not
+        // bent by (absent on every other object).
+        let unbent = row.get("unbentBy", doc);
+        let unbent_by = if unbent.nullish() {
+            Vec::new()
+        } else {
+            self.ids(unbent, "unbent by")?
+        };
         // A Slice's mark on its pieces (absent on every other object): pieces
         // that share one never blend with each other (scope.rs).
         let marked = row.get("sliceId", doc);
@@ -1520,6 +1528,10 @@ impl<'j> Reader<'_, 'j> {
         if let Some(source) = &instance_source {
             out.key(&mut first, "instanceSourceId");
             let _ = write!(out.0, "\"{source}\"");
+        }
+        if !unbent_by.is_empty() {
+            out.key(&mut first, "unbentBy");
+            write_ids(out, &unbent_by);
         }
         if let Some(mark) = &slice {
             out.key(&mut first, "sliceId");

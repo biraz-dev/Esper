@@ -21,6 +21,9 @@ export function relinkCopies<T extends Mesh>(copies: T[], keepParentsIn?: readon
     const data = copy.userData.lattice as { targets?: string[] | null } | undefined;
     if (data?.targets) data.targets = data.targets.map(id => copyOf(id)?.uuid ?? id);
     if (copy.userData.fieldTargets) copy.userData.fieldTargets = copy.userData.fieldTargets.map((id: string) => copyOf(id)?.uuid ?? id);
+    // (What was drawn on a bent form goes on unbent by the copies of what had bent the form by then, sdf-deformation.ts
+    // bentBy. One duplicated beside itself, in the form it was drawn on, is still there with the first ones too.)
+    if (copy.userData.unbentBy) copy.userData.unbentBy = copy.userData.unbentBy.flatMap((id: string) => copyOf(id) ? copyOf(original) ? [copyOf(id)!.uuid] : [copyOf(id)!.uuid, id] : [id]);
     // (A Field that moves shapes whole goes on with the copies of those it moved, which stand where it has put them.)
     const field = copy.userData.field as { whole?: { id: string; share: number }[] } | undefined;
     if (field?.whole) field.whole = field.whole.flatMap(member => { const made = copyOf(member.id); return made ? [{ ...member, id: made.uuid }] : []; });

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { pinGeometry, retireGeometry } from './geometry-leases';
-import { parentOf, withDescendants } from './hierarchy';
-import { isCurve, isModifier, latticeData, latticeDivisions } from './modifier-objects';
+import { parentOf } from './hierarchy';
+import { bentBy, isCurve, isModifier, latticeData, latticeDivisions } from './modifier-objects';
 import { latticeGeometry, symmetryGeometry } from './modifier-math';
 import { curveGeometry, curveArrayCost, sampleCurve } from './curve-geometry';
 import { radialGeometry, radialArrayCost } from './radial';
@@ -33,6 +33,18 @@ const materialsOf = (mesh: THREE.Mesh) => Array.isArray(mesh.material) ? mesh.ma
 const appearanceKey = (mesh: THREE.Mesh) => [mesh.userData.shading, ...materialsOf(mesh).map(material =>
   [material.uuid, material.version, wireDisplay(material)])];
 
+// How far inside its plane a Symmetry cuts a form's own surface (symmetryGeometry), in the Symmetry's own units: this
+// share of the step the form was sampled at, so the same for every shape of one form. 0 for any other surface. (It matters
+// little: of 60 random forms that stand flush against a mirror or lean on it, 48 pass the print check at this share, and
+// 42 to 49 at others from an eighth to a 128th.)
+const MIRROR_SHARE = 1 / 32;
+function mirrorNear(surface: THREE.BufferGeometry, symmetry: THREE.Mesh, grown: number) {
+  const step = surface.userData.sdfStep as number | undefined;
+  if (!step) return 0;
+  const [x, , , , y, , , , z] = symmetry.matrixWorld.clone().invert().elements;
+  return step * grown * MIRROR_SHARE * Math.hypot(x, y, z);
+}
+
 /** `letGo`: how an Instance's material is let go when it takes its source's new look (the page's way keeps a shader
  * program it is the last to hold: program-keeper.ts). Let go at once if not given. */
 export function createModifiers(objects: THREE.Mesh[], report: (message: string) => void = () => {},
@@ -46,7 +58,7 @@ export function createModifiers(objects: THREE.Mesh[], report: (message: string)
   // The last update's signature and its two parts (see `update`).
   const signed = { signature: '', matrices: '[]', rest: '', values: new Float64Array(0) };
   const parameters = (object: THREE.Mesh) => [object.userData.lattice, object.userData.field,
-    object.userData.fieldTargets, object.userData.curve, object.userData.radial, object.userData.instanceSourceId, object.userData.scatter];
+    object.userData.fieldTargets, object.userData.unbentBy, object.userData.curve, object.userData.radial, object.userData.instanceSourceId, object.userData.scatter];
   // Each Scatter object's layout, kept while nothing it depends on changes.
   const layouts = new WeakMap<THREE.Mesh, { key: string; placements: Placement[] }>();
   // This piece's copies: its share of the Scatter object's layout, each
@@ -140,14 +152,15 @@ export function createModifiers(objects: THREE.Mesh[], report: (message: string)
       // A Scatter object's line is set as its pieces are laid out; with none left, its old count goes.
       for (const object of objects) if (object.userData.kind === 'scatter' && !scatterPieces(object, objects).length) clearScatterStatus(object.uuid);
       // (A soft Field moves its Cage's points and bends nothing: cage-fields.ts.)
-      const scopes = objects.filter(object => object.userData.kind === 'lattice' || object.userData.kind === 'field' && !object.userData.field?.soft).map(object => {
-        const bindings: string[] | null = object.userData.kind === 'lattice' ? latticeData(object).targets : object.userData.fieldTargets ?? null;
-        const parent = parentOf(object, objects);
-        const targets = bindings === null ? parent ? [parent] : [] : objects.filter(mesh => bindings.includes(mesh.uuid) &&
-          (parent === mesh || parentOf(mesh, objects) === parent));
-        return { object, targets: new Set(withDescendants(targets, objects)) };
-      });
+      const scopes = objects.filter(object => object.userData.kind === 'lattice' || object.userData.kind === 'field' && !object.userData.field?.soft)
+        .map(object => ({ object, targets: bentBy(object, objects) }));
       const links = resolveInstanceSources(objects), done = new Set<THREE.Mesh>();
+      // How much larger a linked copy stands than what its surface was made for, the first of a chain of copies: so much
+      // longer are the steps of that surface (`sdfStep`) on it. 1 for what is no copy.
+      const grownBy = (object: THREE.Mesh) => {
+        let first = object; while (isInstance(first) && links.get(first)) first = links.get(first)!;
+        return first === object ? 1 : object.matrixWorld.getMaxScaleOnAxis() / (first.matrixWorld.getMaxScaleOnAxis() || 1);
+      };
       function evaluate(object: THREE.Mesh) {
         if (done.has(object)) return;
         done.add(object); // Resolver has already rejected cycles.
@@ -241,9 +254,9 @@ export function createModifiers(objects: THREE.Mesh[], report: (message: string)
           const costs = arrayCosts.get(modifier) ?? []; costs.push(cost); arrayCosts.set(modifier, costs);
         };
         if (old?.key === key && object.geometry === old.output) { old.arrays.forEach(recordCost); return; }
-        if (hierarchy) base = mergeMembers(members, linked!);
+        if (hierarchy) base = mergeMembers(members, linked!, grownBy);
         let output = base, outputOwned = hierarchy;
-        const arrays: Evaluation['arrays'] = [];
+        const grown = grownBy(object), arrays: Evaluation['arrays'] = [];
         const applied = new Set(inherited);
         for (const modifier of unique) {
           if (Math.abs(modifier.matrixWorld.determinant()) < 1e-12) continue;
@@ -266,10 +279,10 @@ export function createModifiers(objects: THREE.Mesh[], report: (message: string)
             : modifier.userData.kind === 'field' ? fieldGeometry(output, frame, modifier.userData.field)
             : modifier.userData.kind === 'radial' ? radialGeometry(output, object.matrixWorld, modifier.matrixWorld, modifier.userData.radial)
             : isCurve(modifier) ? curveGeometry(output, object.matrixWorld, modifier.matrixWorld, modifier.userData.curve)
-            : modifier.userData.kind === 'lattice' ? latticeGeometry(output, frame, latticeData(modifier).offsets, latticeDivisions(modifier)) : symmetryGeometry(output, frame);
+            : modifier.userData.kind === 'lattice' ? latticeGeometry(output, frame, latticeData(modifier).offsets, latticeDivisions(modifier)) : symmetryGeometry(output, frame, mirrorNear(output, modifier, grown));
           if (next !== output) {
             // Derived SDF surfaces still need Float32 seam cleanup on export.
-            if (output.userData.sdfSmoothNormals) next.userData.sdfSmoothNormals = true;
+            if (output.userData.sdfSmoothNormals) Object.assign(next.userData, { sdfSmoothNormals: true, sdfStep: output.userData.sdfStep, sdfCopied: true });
             if (outputOwned) retireGeometry(output);
             output = next; outputOwned = output !== base;
           }

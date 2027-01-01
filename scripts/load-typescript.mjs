@@ -15,7 +15,9 @@ export async function moduleURL(name) {
   for (const match of [...code.matchAll(/from ['"]\.\/([^'"]+)['"]/g)]) {
     code = code.replace(match[0], `from '${await moduleURL(match[1])}'`);
   }
-  const url = `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+  // (Its address is its whole text, and those of all it imports. Without a name of its own an error thrown in it lists that
+  // at every step of where it was: 125 MB, and more than 3 GB of memory before a failing test had said so, 31 December.)
+  const url = `data:text/javascript;base64,${Buffer.from(`${code}\n//# sourceURL=${name}.ts`).toString('base64')}`;
   modules.set(name, url);
   return url;
 }
