@@ -12,8 +12,9 @@ import { sdfGeometry } from './sdf-buffers';
 import { subdivideTriangles } from './geometry-core';
 import { drawnIn, partSurface } from './cutter-part';
 import { withoutFlatTriangles } from './flat-triangles';
+import { bentTriangles } from './bent-triangles';
 import type { SDFBuffer } from './sdf-buffers';
-import { FIELD_RESULT, type SDFDescriptor, type SDFJob } from './sdf-job';
+import { FIELD_RESULT, type SDFDeformation, type SDFDescriptor, type SDFJob } from './sdf-job';
 import type { ChunkJob, ConvertRequest, FieldPart, FieldRequest, FinishedField, VolumeCPU, VolumeField } from './volume-kernel';
 import { LATTICE_OFFSET, latticeSpan, MESHER_RUNGS, normalizeVolumeSettings, tooManyTriangles, volumeMemoryLimit, DEFAULT_VOLUME_MEMORY_MB, MAX_NATIVE_VOLUME_MB, MAX_VOLUME_MEMORY_MB,
   VOLUME_TRIANGLE_LIMIT } from './volume-types';
@@ -49,6 +50,8 @@ type Prepared = {
   descriptor: Descriptor; matrix: THREE.Matrix4; inverse: THREE.Matrix4; scale: number; own: THREE.Matrix4; primitive?: PlacedParameters;
   localBounds: THREE.Box3; bounds: THREE.Box3; grid?: Uint8Array; settings?: VolumeSettings;
   result?: VolumeResult; triangles?: Float32Array; band?: number; threshold?: number; evaluate?: (x: number, y: number, z: number) => number;
+  /** The step that its Detail asks, in its own units, where its settings hold a finer one (deformPrimitive). */
+  asked?: number;
 };
 const now = () => performance.now();
 const empty = (id: string): SDFBuffer => ({ id, vertices: new Float32Array(), index: null, limited: false });
@@ -98,23 +101,50 @@ function workingBytes(rust: VolumeMesherWasm, nano: VolumeCPU, retained: Retaine
   return bytes;
 }
 
+/** Lets go of all that is kept for later jobs alone, in both modules and here. What a job was refused for want of memory,
+ * or how coarsely it was sampled for it, hung on what had been made before it: the same form could come out finer as the
+ * first export of a session than as the second (31 December). So every place that finds memory short lets go before it
+ * refuses, and before what stays (a file, the meshes that a command makes) is sampled more coarsely, and then holds what
+ * the job itself holds, as it would in a session that had made nothing yet; and a job whose triangles leave Esper begins
+ * so (volumeJob). (A view's lattice lets go of the fields' work alone, as ever: memoryGuard.) */
+function letGo(nano: VolumeCPU, held?: Retained) {
+  nano.letGo?.(); surfaceCache.clear();
+  // (But not of the bent surface and its distances that the job at hand itself holds, `held`: that frees nothing while it
+  // has them, and each view of a form that is short of memory would convert its bent mesh anew, though nothing changed.)
+  if (!(held && evaluatedCache && held.has(evaluatedCache.grid.buffer) && held.has(evaluatedCache.triangles.buffer))) evaluatedCache = undefined;
+}
+
+/** What a conversion may take (`limit`) and what it needs, once all that is kept for later jobs is let go of where that is
+ * short (convert). `said`: what the kernel itself reckons; null where it would refuse the mesh or its lattice whatever
+ * the room (more than its 16 million samples), undefined where it cannot be asked. */
+function conversionRoom(rust: VolumeMesherWasm, nano: VolumeCPU, positions: Float32Array, bounds: THREE.Box3, settings: VolumeSettings,
+  retained: Retained, budget: number, extra: ArrayBufferView[]) {
+  let working = workingBytes(rust, nano, retained, [positions, ...extra]);
+  // Native conversion bounds its input/BVH/tree working data. Leave equal room
+  // for heap growth and the returned JS grid instead of allocating every source
+  // first and discovering an aggregate overflow only at the sampling stage.
+  const allowed = (allowance: number, room: number) => Math.min(allowance, Math.floor(room / 2), MAX_NATIVE_VOLUME_MB * 1024 * 1024);
+  let limit = allowed(settings.memoryLimitMB * 1024 * 1024, budget - working);
+  // What the kernel reckons it needs, where it can say (at least its tree's
+  // working data): said here with its numbers, before the kernel is asked,
+  // whose own refusals are fixed sentences.
+  const said = nano.conversionBytes?.(positions, settings, bounds.getSize(new THREE.Vector3()).toArray());
+  const needed = said ?? positions.byteLength + positions.length / 9 * 512 + 2 * 1024 * 1024;
+  // (Short too where the kernel's own two gigabytes would not hold the conversion beside what it keeps: it counts that
+  // against them whatever it is allowed, rust/src/volume.rs prepare_conversion.)
+  if (limit < needed || nano.memoryBytes + positions.byteLength + needed > MAX_NATIVE_VOLUME_MB * 1024 * 1024) {
+    letGo(nano, retained); working = workingBytes(rust, nano, retained, [positions, ...extra]); limit = allowed(settings.memoryLimitMB * 1024 * 1024, budget - working);
+  }
+  return { allowed, working, limit, needed, said };
+}
+
 // Source meshes may carry internal shells; mesher output never does, so only
 // sources leave out internal triangles (see VolumeCPU.convert). `spread`:
 // helper workers convert parts of it too (a 'convert' request; the same grid).
 // `bounds`: the box of `positions`, which every caller has.
 function* convert(rust: VolumeMesherWasm, nano: VolumeCPU, positions: Float32Array, bounds: THREE.Box3, settings: VolumeSettings,
   retained: Retained, budget: number, extra: ArrayBufferView[] = [], source = false, spread = false): Steps<Uint8Array> {
-  const working = workingBytes(rust, nano, retained, [positions, ...extra]), remaining = budget - working;
-  // Native conversion bounds its input/BVH/tree working data. Leave equal room
-  // for heap growth and the returned JS grid instead of allocating every source
-  // first and discovering an aggregate overflow only at the sampling stage.
-  const allowed = (allowance: number, room: number) => Math.min(allowance, Math.floor(room / 2), MAX_NATIVE_VOLUME_MB * 1024 * 1024);
-  const limit = allowed(settings.memoryLimitMB * 1024 * 1024, remaining);
-  // What the kernel reckons it needs, where it can say (at least its tree's
-  // working data): said here with its numbers, before the kernel is asked,
-  // whose own refusals are fixed sentences.
-  const needed = nano.conversionBytes?.(positions, settings, bounds.getSize(new THREE.Vector3()).toArray())
-    ?? positions.byteLength + positions.length / 9 * 512 + 2 * 1024 * 1024;
+  const { allowed, working, limit, needed } = conversionRoom(rust, nano, positions, bounds, settings, retained, budget, extra);
   if (limit < needed) {
     // A larger allowance is worth advising only where the largest would do:
     // the kernel converts within MAX_NATIVE_VOLUME_MB whatever it is given.
@@ -168,13 +198,18 @@ function samplingGrid(bounds: THREE.Box3, voxelSize: number): Grid {
 // grids, where fixed costs weigh more), plus up to about 30 in JS where a
 // source is sampled there; this keeps a margin over all of them.
 const SAMPLE_BYTES = 192;
-function memoryGuard(rust: VolumeMesherWasm, nano: VolumeCPU, grid: Grid, retained: Retained, budget: number, outputBytes = 0) {
+function memoryGuard(rust: VolumeMesherWasm, nano: VolumeCPU, grid: Grid, retained: Retained, budget: number, outputBytes: number, stays: boolean) {
   // Includes both real Wasm heaps, JS inputs/copies and a conservative
   // surface/output allowance. This is a working-set estimate; browser process
   // overhead is reported separately by the browser benchmark.
   let estimate = workingBytes(rust, nano, retained) + outputBytes + grid.count * SAMPLE_BYTES;
-  // Results kept between poses can always be dropped to make room.
-  if (estimate > budget) { nano.clearFieldCaches?.(); estimate = workingBytes(rust, nano, retained) + outputBytes + grid.count * SAMPLE_BYTES; }
+  // Results kept between poses can always be dropped to make room: all that is kept for later jobs where the mesh
+  // `stays` (a file, what a command makes), so that it hangs on its form alone; for a view the fields' work alone, as
+  // ever. (A view that let go of all added its volumes to the kernel anew, and sent them to every helper, at each
+  // drawing of a form that is short of memory: 0.29 s where 0.16 for a converted ball 164 steps across with 128 MB.
+  // And the fields' work is not the normals found for the form's corners, which a view keeps as well: the kernel's
+  // clearFieldCaches, not its letGo. `stays` has no default: a call that forgot it gave a view the file's rule.)
+  if (estimate > budget) { if (stays) letGo(nano, retained); else nano.clearFieldCaches?.(); estimate = workingBytes(rust, nano, retained) + outputBytes + grid.count * SAMPLE_BYTES; }
   // Quality chooses spacing; available RAM determines how much sampling fits.
   // The absolute ceiling matches Rust's sampled-field mesher.
   if (!Number.isSafeInteger(grid.count) || cellsOf(grid) > MAX_SAMPLED_CELLS || estimate > budget) {
@@ -183,12 +218,18 @@ function memoryGuard(rust: VolumeMesherWasm, nano: VolumeCPU, grid: Grid, retain
   return estimate;
 }
 
+/** The RAM allowance of a plain shape that is bent, which is converted for it: To SDF's at its Detail, as a Cage's is. (With
+ * 1,024 MB throughout, a pulled form came out coarser at the finest Detail than at the one before it.) */
+const bentMemory = (resolution: number) => [1, 1, 2, 4][resolution - 1] * DEFAULT_VOLUME_MEMORY_MB;
+
 /** The most cells Rust's sampled-field mesher takes. */
 const MAX_SAMPLED_CELLS = 8_000_000;
+/** How near the finest step that fits an export of bent plain shapes is sought (volumeJob): within half a hundredth. */
+const FINEST_WITHIN = 1.005;
 const cellsOf = (grid: Grid) => (grid.dims[0] - 1) * (grid.dims[1] - 1) * (grid.dims[2] - 1);
 
-function fitsBudget(rust: VolumeMesherWasm, nano: VolumeCPU, grid: Grid, retained: Retained, budget: number, outputBytes = 0) {
-  try { memoryGuard(rust, nano, grid, retained, budget, outputBytes); return true; } catch { return false; }
+function fitsBudget(rust: VolumeMesherWasm, nano: VolumeCPU, grid: Grid, retained: Retained, budget: number, outputBytes: number, stays: boolean) {
+  try { memoryGuard(rust, nano, grid, retained, budget, outputBytes, stays); return true; } catch { return false; }
 }
 
 // A lattice only a few samples thick is nearly all surface, and a triangle
@@ -204,6 +245,9 @@ function fitsBudget(rust: VolumeMesherWasm, nano: VolumeCPU, grid: Grid, retaine
 const SURFACE_SAMPLE_BYTES = 60, SURFACE_TRIANGLE_BYTES = 330, SURFACE_CELL_TRIANGLES = 8;
 function surfaceFits(rust: VolumeMesherWasm, nano: VolumeCPU, grid: Grid, retained: Retained, budget: number, outputBytes = 0) {
   const [nx, ny, nz] = grid.dims, triangles = SURFACE_CELL_TRIANGLES * 2 * (nx * ny + ny * nz + nz * nx);
+  // (Of what stays, nothing kept for later jobs is left to let go of here: a rung beyond the ladder is tried only once the
+  // rungs before it were over the allowance, and memoryGuard let go of it all at the first of them. A view counts what
+  // is kept, as ever.)
   return workingBytes(rust, nano, retained) + outputBytes + grid.count * SURFACE_SAMPLE_BYTES + triangles * SURFACE_TRIANGLE_BYTES
     <= Math.min(budget, MAX_NATIVE_VOLUME_MB * 1024 * 1024 / 2);
 }
@@ -280,17 +324,58 @@ function voxelOf(size: THREE.Vector3, meshing: SDFJob['settings']) {
 }
 const primitiveVoxel = (kind: string, parameters: PlacedParameters, meshing: SDFJob['settings']) => voxelOf(primitiveBounds(kind, parameters).getSize(new THREE.Vector3()), meshing);
 
-/** What a cutter's solids can feel of it: where they lie, in the world, and how finely the finest of them is kept. */
-type Felt = { box: THREE.Box3; step: number };
+/** What a cutter's solids can feel of it (prepareAll): where they lie, in the world, with room about them; how finely the
+ * finest of them is kept (`step`); and the finest that their Details ask (`asked`: coarser than `step` where a thin pull
+ * made one of them finer than its Detail). */
+type Felt = { box: THREE.Box3; step: number; asked: number };
 /** How many triangles the plain mesher gives a cube, and so the whole cutter of a Line cut, by the scene's Detail. */
 const wholeTriangles = (meshing: SDFJob['settings']) => 48 * primitiveSamples(meshing) ** 2;
+
+/** Steps across the reach of a pull that draws the clay out `REACH_DRAWN` times its reach or farther, where the Detail
+ * gives fewer: an export then goes as finely as that asks, and no finer than the finest Detail does. With four (Detail 1
+ * on a ball 50 mm across), a horn 10 mm wide and 25 long came out of the file 1.3 mm shorter than it was drawn, its
+ * sides parted as they are now; one 5 mm wide and 10 long, 6.3 mm shorter, and 3 to 4 mm at Detail 2. With eight, both
+ * 0.1 mm. That is two steps across the horn a tenth of the reach below its tip, where it is a quarter of the reach
+ * broad. A shorter pull leaves the clay thicker there (0.37 of the reach drawn out twice the reach, 0.48 once, 0.65
+ * half: as its length to the power of `REACH_POWER`, nearly) and asks as many fewer steps, so that each loses about as
+ * much of its height, two or three hundredths of its reach; and a nudge makes no file finer. */
+const REACH_STEPS = 8, REACH_DRAWN = 5, REACH_POWER = .42;
+/** How much of a step a bent surface may leave the triangles it is converted from. */
+const BENT_OFF = 16;
+/** The step that the pulls among the bends ask at most, in the world; a Lattice asks none, nor does a turn or a scale.
+ * A pull that takes hold of the horn an earlier one drew out draws it out further, and thinner: several short pulls in a
+ * row leave a horn as thin as one long pull does (drawn in five, each judged by itself, it came out 6 mm short). So each
+ * counts what the horn it stands on was drawn out by already, in its own reaches, and the more of it the nearer that
+ * horn's tip it takes hold; what was pulled elsewhere on the form counts for nothing (ten nudges spread over a ball,
+ * counted together, made its file twice as large). */
+export const reachStep = (bends: readonly SDFDeformation[]) => {
+  const pulls: { reach: number; from: THREE.Vector3; to: THREE.Vector3; drawn: number }[] = [];
+  let least = Infinity;
+  for (const bend of bends) {
+    if (bend.kind !== 'field') continue;
+    const matrix = new THREE.Matrix4().fromArray(bend.matrix), reach = bend.data.radius * sdfDistanceScale(matrix.clone().invert());
+    const from = new THREE.Vector3().setFromMatrixPosition(matrix), to = new THREE.Vector3(...bend.data.translation).multiplyScalar(bend.data.strength).applyMatrix4(matrix);
+    const own = from.distanceTo(to) / reach;
+    if (!(own > 0 && Number.isFinite(own))) continue;
+    // What it stands on, and how far up: the nearest place on an earlier pull's path, from where that took hold to where it drew its middle.
+    let before = 0;
+    for (const earlier of pulls) {
+      const along = earlier.to.clone().sub(earlier.from), share = THREE.MathUtils.clamp(from.clone().sub(earlier.from).dot(along) / along.lengthSq(), 0, 1);
+      if (from.distanceTo(along.multiplyScalar(share).add(earlier.from)) <= earlier.reach / 2) before = Math.max(before, share * earlier.drawn * reach / earlier.reach);
+    }
+    const drawn = own + before;
+    pulls.push({ reach, from, to, drawn });
+    least = Math.min(least, reach / Math.min(REACH_STEPS, REACH_STEPS * (drawn / REACH_DRAWN) ** REACH_POWER));
+  }
+  return least;
+};
 
 // `coarsening` > 1 for a drag preview: the deformed surface is revoxelized
 // that many times more coarsely (its settings keep the full step, which the
 // sampling lattice coarsens separately). `felt`, for a cutter: what lies
 // beyond it is not made. Undefined where no deformer moved any of it (a Field
 // whose sphere misses it): it is then the shape itself.
-function* deformPrimitive(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descriptor,
+function* deformPrimitive(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descriptor, quality: 'preview' | 'export',
   meshing: SDFJob['settings'], matrix: THREE.Matrix4, retained: Retained, budget: number, coarsening = 1, spread = false, felt?: Felt) {
   const inverse = matrix.clone().invert(), own = sdfDistanceScale(inverse);
   const into = felt && bendsInto(felt.box, descriptor.deformation!), bends = into?.map(({ deformation }) => deformation) ?? descriptor.deformation!;
@@ -302,25 +387,43 @@ function* deformPrimitive(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: D
   const box = into && drawnIn(descriptor.kind, descriptor.parameters, restBox(felt!.box, bends).applyMatrix4(inverse));
   const fine = box && Math.max(voxelOf(box.getSize(new THREE.Vector3()), meshing), Math.min(whole, felt!.step / own));
   const part = box && partSurface(descriptor.kind, descriptor.parameters, box, into!.map(({ held }) => held.applyMatrix4(inverse)), fine! * coarsening / 2, most / 2);
-  let voxelSize = part ? fine! : whole;
   const source = part ? undefined : primitiveSource(rust, descriptor, meshing, coarsening > 1);
   // (A Lattice takes no surface without normals; none is read here.)
   const unbent = part ? new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(part.points, 3)).setAttribute('normal', new THREE.BufferAttribute(new Float32Array(part.points.length), 3))
     .setIndex(new THREE.BufferAttribute(part.index, 1)) : sdfGeometry(source!);
-  let geometry = unbent;
+  const frames = bends.map(deformation => {
+    const frame = new THREE.Matrix4().fromArray(deformation.matrix);
+    if (!frame.elements.every(Number.isFinite) || Math.abs(frame.determinant()) < 1e-15)
+      throw new Error('An SDF deformer has a singular or nonfinite transform.');
+    return frame.invert().multiply(matrix);
+  });
+  /** As the bends leave it, one after the other; itself where none of them moves any of it (`takes`: those that do). */
+  const bentAs = (rest: THREE.BufferGeometry, takes?: SDFDeformation[]) => bends.reduce((now, deformation, i) => {
+    const next = deformation.kind === 'field' ? fieldGeometry(now, frames[i], deformation.data) : latticeGeometry(now, frames[i], deformation.offsets, deformation.divisions);
+    if (next !== now) { takes?.push(deformation); if (now !== rest) now.dispose(); }
+    return next;
+  }, rest);
+  const takes: SDFDeformation[] = [], geometry = bentAs(unbent, takes);
   try {
-    for (const deformation of bends) {
-      const frame = new THREE.Matrix4().fromArray(deformation.matrix);
-      if (!frame.elements.every(Number.isFinite) || Math.abs(frame.determinant()) < 1e-15)
-        throw new Error('An SDF deformer has a singular or nonfinite transform.');
-      frame.invert().multiply(matrix);
-      const next = deformation.kind === 'field' ? fieldGeometry(geometry, frame, deformation.data)
-        : latticeGeometry(geometry, frame, deformation.offsets, deformation.divisions);
-      if (next !== geometry) { geometry.dispose(); geometry = next; }
-    }
     if (geometry === unbent) return undefined;
-    const triangles = withoutFlatTriangles(geometryTriangles(geometry)), localBounds = meshBounds(triangles);
+    const finest = primitiveVoxel(descriptor.kind, descriptor.parameters, { ...meshing, resolution: 4 });
+    let voxelSize = part ? fine! : quality === 'export' ? Math.max(finest, Math.min(whole, reachStep(takes) / own)) : whole;
+    const places = (points: Float32Array) => {
+      const rest = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(points, 3)).setAttribute('normal', new THREE.BufferAttribute(new Float32Array(points.length), 3)), now = bentAs(rest);
+      const at = now.getAttribute('position').array as Float32Array; now.dispose(); rest.dispose(); return at;
+    };
+    const bent = geometryTriangles(geometry), room = Math.min(budget, MAX_NATIVE_VOLUME_MB * 1024 ** 2) / 2;
+    // (Not a cutter's face: that is made in sides of half a step wherever a pull takes hold of it, and what it may hold is
+    // counted in triangles. Parted as well, it came to six times as many for a pull 4 mm wide in its middle, with a face
+    // a millimetre nearer in one trial and two further off in another: it is left as it always was.)
+    let triangles = withoutFlatTriangles(quality === 'export' && !part ? bentTriangles(geometryTriangles(unbent), bent, places, voxelSize / BENT_OFF, Math.max(bent.length / 9, room / 2 / 512)) : bent), localBounds = meshBounds(triangles);
     retained.add(triangles.buffer);
+    const attributes = Object.values(geometry.attributes).map(attribute =>
+      attribute instanceof THREE.InterleavedBufferAttribute ? attribute.data.array : attribute.array);
+    const held = [...(source ? [source.vertices] : []), ...(source?.index ? [source.index] : []), ...attributes];
+    /** Its settings with that step, and as they are converted: more coarsely in a drag. */
+    const settingsAt = (voxel: number) => { const kept = normalizeVolumeSettings({ voxelSize: voxel, previewVoxelSize: voxel, exportVoxelSize: voxel,
+      bandVoxels: 4, memoryLimitMB: budget / 1024 ** 2 }); return { kept, made: { ...kept, voxelSize: kept.voxelSize * coarsening } }; };
     if (part) {
       // And long as a pull may have drawn it: in no more memory than the whole cutter takes, whose triangles are nearly all
       // of it (512 bytes each, and where they lie: volume-kernel.ts conversionBytes).
@@ -328,15 +431,26 @@ function* deformPrimitive(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: D
       const over = () => { const bytes = nano.conversionBytes?.(triangles, normalizeVolumeSettings({ voxelSize, bandVoxels: 4 }), size); return bytes === null || bytes !== undefined && bytes > most * 550; };
       for (let tries = 0; tries < 30 && over(); tries++) voxelSize *= 1.1;
     }
-    const settings = normalizeVolumeSettings({ voxelSize, previewVoxelSize: voxelSize, exportVoxelSize: voxelSize,
-      bandVoxels: 4, memoryLimitMB: budget / 1024 ** 2 });
-    const attributes = Object.values(geometry.attributes).map(attribute =>
-      attribute instanceof THREE.InterleavedBufferAttribute ? attribute.data.array : attribute.array);
-    const grid = yield* convert(rust, nano, triangles, localBounds, { ...settings, voxelSize: settings.voxelSize * coarsening }, retained, budget,
-      [...(source ? [source.vertices] : []), ...(source?.index ? [source.index] : []), ...attributes], false, spread);
+    // A pull's finer step only as far as the conversion takes it, a tenth coarser at a time, and at its Detail's own step
+    // as ever: a hair 1 mm wide pulled out of a plate 60 mm long asked for the finest Detail's step, which is more than
+    // the converter's 16 million samples, and the plate was refused at the Details that had always exported it.
+    else {
+      const taken = (voxel: number) => { const { limit, needed, said } = conversionRoom(rust, nano, triangles, localBounds, settingsAt(voxel).made, retained, budget, held); return said !== null && limit >= needed; };
+      while (voxelSize < whole && !taken(voxelSize)) voxelSize = Math.min(whole, voxelSize * 1.1);
+      // And where even its Detail's own step is short with its sides parted (they are more triangles, and so more memory:
+      // 114 MB where 108 for a plate with a hair), it is converted as it was before they were: short, but not refused.
+      if (quality === 'export' && !(voxelSize < whole) && !taken(voxelSize)) {
+        retained.delete(triangles.buffer); triangles = withoutFlatTriangles(bent); localBounds = meshBounds(triangles); retained.add(triangles.buffer);
+      }
+    }
+    const { kept: settings, made } = settingsAt(voxelSize);
+    const grid = yield* convert(rust, nano, triangles, localBounds, made, retained, budget, held, false, spread);
     // (Told as large as it is, or a cut near a form's edge would be named as a thin shape, that comes out softened.)
     if (part) localBounds.union(primitiveBounds(descriptor.kind, descriptor.parameters));
-    return { triangles, localBounds, grid, settings };
+    // (A cutter's part asks what the Details of its solids ask, as it did before a thin pull could make a solid finer than
+    // its Detail, or its own step where that is coarser. Counted as the finer step that it follows, a form with a cut that
+    // a needle carries was told as sampled more coarsely than asked while it was finer than its Detail.)
+    return { triangles, localBounds, grid, settings, asked: part ? Math.max(voxelSize, Math.min(whole, felt!.asked / own)) : whole };
   } finally { geometry.dispose(); }
 }
 
@@ -354,7 +468,7 @@ function* prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descripto
   const matrix = new THREE.Matrix4().fromArray(descriptor.matrix);
   if (!matrix.elements.every(Number.isFinite) || Math.abs(matrix.determinant()) < 1e-15) throw new Error('A volume/SDF object has a singular or nonfinite transform.');
   const inverse = matrix.clone().invert(), scale = sdfDistanceScale(inverse);
-  let localBounds: THREE.Box3, grid: Uint8Array | undefined, settings: VolumeSettings | undefined, result: VolumeResult | undefined, triangles: Float32Array | undefined;
+  let localBounds: THREE.Box3, grid: Uint8Array | undefined, settings: VolumeSettings | undefined, result: VolumeResult | undefined, triangles: Float32Array | undefined, asked: number | undefined;
   if (descriptor.volume) {
     const volume = descriptor.volume;
     if (volume.unsupported?.length) throw new Error(volumeUntakenWords(volume.unsupported));
@@ -393,8 +507,9 @@ function* prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descripto
           // dragging: one generation from the source. Resampling the converted
           // grid into a new surface first would soften the form at every step.
           const edge = surfaceVoxel * (coarsening > 1 ? 3 : 2);
-          const room = Math.max(0, budget - workingBytes(rust, nano, retained, [volume.source.positions]));
-          const split = subdivideTriangles(volume.source.positions, edge, Math.floor(room / 512));
+          const room = () => Math.floor(Math.max(0, budget - workingBytes(rust, nano, retained, [volume.source.positions])) / 512);
+          let split = subdivideTriangles(volume.source.positions, edge, room());
+          if (!split) { letGo(nano, retained); split = subdivideTriangles(volume.source.positions, edge, room()); }
           if (!split) throw budgetError(budget);
           sourceSurface = split;
           surfaceCache.delete(surfaceKey);
@@ -431,7 +546,7 @@ function* prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descripto
     result = { source: { key: volume.source.key, grid: source }, metrics, appliedModifiers: volume.fields.map(field => field.id) };
   } else {
     // A shape its deformers move nothing of (their spheres miss it) is the shape itself.
-    const bent = descriptor.deformation?.length ? yield* deformPrimitive(rust, nano, descriptor, meshing, matrix, retained, budget, coarsening, spread, felt) : undefined;
+    const bent = descriptor.deformation?.length ? yield* deformPrimitive(rust, nano, descriptor, quality, meshing, matrix, retained, budget, coarsening, spread, felt) : undefined;
     if (!bent) {
       const absorbed = absorbedPrimitive(descriptor.kind, descriptor.parameters, matrix), primitive: PlacedParameters = absorbed?.parameters ?? descriptor.parameters;
       localBounds = primitiveBounds(descriptor.kind, primitive);
@@ -439,11 +554,11 @@ function* prepare(rust: VolumeMesherWasm, nano: VolumeCPU, descriptor: Descripto
       return { descriptor, matrix: frame, inverse: absorbed ? frame.clone().invert() : inverse, scale: absorbed ? 1 : scale, own: inverse, primitive, localBounds, bounds: localBounds.clone().applyMatrix4(frame),
         evaluate: primitiveEvaluator(descriptor.kind, primitive) };
     }
-    ({ localBounds, grid, settings, triangles } = bent);
+    ({ localBounds, grid, settings, triangles, asked } = bent);
   }
   const meta = grid ? nano.meta(grid) : undefined;
   const band = meta ? Math.max(0, meta[7] - meta[6]) * scale : undefined, threshold = meta ? Math.max(0, meta[7] - meta[6]) : undefined;
-  return { descriptor, matrix, inverse, scale, own: inverse, localBounds, bounds: localBounds.clone().applyMatrix4(matrix), grid, settings, result, triangles, band, threshold, evaluate: grid ? undefined : primitiveEvaluator(descriptor.kind, descriptor.parameters) };
+  return { descriptor, matrix, inverse, scale, own: inverse, localBounds, bounds: localBounds.clone().applyMatrix4(matrix), grid, settings, asked, result, triangles, band, threshold, evaluate: grid ? undefined : primitiveEvaluator(descriptor.kind, descriptor.parameters) };
 }
 
 // Shared CPU formulas mirror the versioned Rust primitive records.
@@ -660,12 +775,13 @@ function* prepareAll(objects: readonly Descriptor[], meshing: SDFJob['settings']
     const forms = components([...made.values()]);
     const deep = Math.max(0, ...objects.flatMap(({ parameters, assemblies, shells }) => [parameters.blend, ...(assemblies ?? []).map(({ blend }) => blend), ...(shells ?? []).map(({ wall }) => wall)]));
     const feltBy = (descriptor: Descriptor): Felt | undefined => {
-      const box = new THREE.Box3(); let step = Infinity;
+      const box = new THREE.Box3(); let step = Infinity, asked = Infinity;
       for (const form of forms) if (grouped({ descriptor }, form)) for (const shape of form) {
-        box.union(shape.bounds); step = Math.min(step, (shape.settings?.voxelSize ?? primitiveVoxel(shape.descriptor.kind, shape.primitive ?? shape.descriptor.parameters, meshing)) * shape.scale);
+        const own = shape.settings?.voxelSize ?? primitiveVoxel(shape.descriptor.kind, shape.primitive ?? shape.descriptor.parameters, meshing);
+        box.union(shape.bounds); step = Math.min(step, own * shape.scale); asked = Math.min(asked, (shape.asked ?? own) * shape.scale);
       }
       const size = box.getSize(new THREE.Vector3());
-      return box.isEmpty() ? undefined : { box: box.expandByScalar(2 * deep + Math.max(size.x, size.y, size.z) / 16), step };
+      return box.isEmpty() ? undefined : { box: box.expandByScalar(2 * deep + Math.max(size.x, size.y, size.z) / 16), step, asked };
     };
     for (const object of objects) if (!isSolid(object)) made.set(object, yield* ready(object, bent(object) ? feltBy(object) : undefined));
   }
@@ -786,7 +902,7 @@ export function volumeFieldEvaluator(rust: VolumeMesherWasm, nano: VolumeCPU, jo
   if (!nano.canFieldPoints) throw new Error('This build cannot evaluate converted meshes at points.');
   const retained: Retained = new Set(), sources = new Map<string, Uint8Array>();
   const budget = volumeMemoryLimit(job.objects.flatMap<Partial<VolumeSettings>>(object => object.volume ? [object.volume.settings]
-    : object.deformation?.length ? [{ memoryLimitMB: DEFAULT_VOLUME_MEMORY_MB }] : []));
+    : object.deformation?.length ? [{ memoryLimitMB: bentMemory(job.settings.resolution) }] : []));
   for (const object of job.objects) if (object.volume) {
     retained.add(object.volume.source.positions.buffer);
     if (object.volume.source.grid) retained.add(object.volume.source.grid.buffer);
@@ -860,11 +976,14 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
   const retained: Retained = new Set(), sources = new Map<string, Uint8Array>();
   const descriptors = [...job.objects, ...(job.cut ? [job.cut.cutter] : [])];
   const budget = volumeMemoryLimit(descriptors.flatMap<Partial<VolumeSettings>>(object => object.volume ? [object.volume.settings]
-    : object.deformation?.length ? [{ memoryLimitMB: DEFAULT_VOLUME_MEMORY_MB }] : []));
+    : object.deformation?.length ? [{ memoryLimitMB: bentMemory(job.settings.resolution) }] : []));
   for (const object of descriptors) if (object.volume) {
     retained.add(object.volume.source.positions.buffer);
     if (object.volume.source.grid) retained.add(object.volume.source.grid.buffer);
   }
+  // What leaves Esper begins with nothing kept, so that a file hangs on its form alone and not on what the session made
+  // before it. (Each part of a sliced form is a job of its own, and adds its volumes anew.)
+  if (job.outgoing || workingBytes(rust, nano, retained) > budget) letGo(nano);
   if (workingBytes(rust, nano, retained) > budget) throw budgetError(budget);
   // A drag preview samples more coarsely (the job's factor, 1 to 4); release refines the result.
   const coarsening = job.interactive && quality === 'preview'
@@ -975,8 +1094,13 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
     // as its own revoxelization; with no real volume its voxel sets the step.
     const deformedPrimitive = (shape: Prepared) => !!shape.grid && !shape.descriptor.volume;
     const sourceVolumes = currentVolumes.filter(shape => !deformedPrimitive(shape));
-    const volumeStep = Math.min(...(sourceVolumes.length ? sourceVolumes : currentVolumes).map(shape =>
-      (quality === 'export' ? shape.settings!.exportVoxelSize : previewStep(shape.settings!, job)) * shape.scale));
+    const finest = (step: (shape: Prepared) => number) => Math.min(...(sourceVolumes.length ? sourceVolumes : currentVolumes).map(shape => step(shape) * shape.scale));
+    const volumeStep = finest(shape => quality === 'export' ? shape.settings!.exportVoxelSize : previewStep(shape.settings!, job));
+    // The step that the rungs below are counted from: the Detail's own, as ever, and not the finer one that a small pull
+    // asks (`asked`). Counted from that, the coarsest rung lay too low for a large form with a small pulled shape on it: a
+    // block 200 mm long with a knob 5 mm across, pulled, was refused at the two Details that had always written it (at
+    // 1.5 mm, twelve times the knob's eighth of a millimetre at Detail 1; sixteen times the pull's sixteenth is 1 mm).
+    const ownStep = quality === 'export' ? finest(shape => shape.asked ?? shape.settings!.exportVoxelSize) : volumeStep;
     // Small analytic operands must not disappear between coarse volume samples.
     // Refuse an impossible dense grid instead of silently omitting their shape.
     const analytic = [...current, ...(currentCutter ? [currentCutter] : [])]
@@ -984,8 +1108,8 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
     const analyticStep = Math.min(...analytic.map(shape => featureStep(shape, quality)));
     // A rigidly moved lone volume reuses its mesh instead and stays at full preview.
     // `relaxed`: analytic shapes sampled that much more coarsely.
-    const stepAt = (factor: number, relaxed = 1) => Math.min(volumeStep * factor, analyticStep * relaxed) * (rigid ? 1 : coarsening);
-    let grid = samplingGrid(bounds, stepAt(1));
+    const stepAt = (factor: number, relaxed = 1) => Math.min(ownStep * factor, analyticStep * relaxed) * (rigid ? 1 : coarsening);
+    let grid = samplingGrid(bounds, Math.min(volumeStep, analyticStep) * (rigid ? 1 : coarsening));
     // Volumes are sampled at their chosen detail where that fits the RAM
     // allowance. A scene too large for it (a small converted mesh beside
     // large primitives) is sampled more coarsely rather than refused, and the
@@ -1004,10 +1128,12 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
     const ladder = [...MESHER_RUNGS.map(factor => [factor, 1]), ...relaxations];
     const further = [6, 8, 12, 16].map(factor => [factor, quality === 'export' ? 2 : 1]);
     let beyond = false;
-    const fits = () => fitsBudget(rust, nano, grid, retained, budget, outputBytes) && (!beyond || surfaceFits(rust, nano, grid, retained, budget, outputBytes));
-    for (const [rung, [factor, relaxed]] of [...ladder, ...further].entries()) {
+    const stays = quality === 'export';
+    const fits = () => fitsBudget(rust, nano, grid, retained, budget, outputBytes, stays) && (!beyond || surfaceFits(rust, nano, grid, retained, budget, outputBytes));
+    // (First of all the Detail's own step, where a pull's finer one was tried and did not fit.)
+    for (const [factor, relaxed] of [[1, 1], ...ladder, ...further]) {
       if (fits()) break;
-      if (stepAt(factor, relaxed) > grid.step.x) { grid = samplingGrid(bounds, stepAt(factor, relaxed)); beyond = rung >= ladder.length; }
+      if (stepAt(factor, relaxed) > grid.step.x) { grid = samplingGrid(bounds, stepAt(factor, relaxed)); beyond = factor > 4; }
     }
     // Where none of that fits, a shape is thin for the form beside it (a cube
     // as a pad 6 mm thin on a 200 mm figure asked for the whole figure at
@@ -1022,6 +1148,24 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
       if (fits()) break;
       if (stepAt(factor, sparing) > grid.step.x) { grid = samplingGrid(bounds, stepAt(factor, sparing)); beyond = factor > 4; spared = true; }
     }
+    // A form whose only volumes are plain shapes that are bent has no RAM allowance to raise, and nothing tells that it
+    // was sampled more coarsely. So where its own Detail does not fit, what leaves as its mesh goes as finely as does:
+    // at the finest step between its own and the rung that fitted, and not at that rung. By the rungs alone a finer
+    // Detail could come out coarser than the one before it: a head of six shapes at 0.38 mm at Detail 2, 0.40 at 3 and
+    // 0.42 at 4, where 0.31 fits the mesher's cells whatever the Detail. Never more finely than its own Detail asks,
+    // though a thin plain shape beside it asks for more: at a low Detail the file stays as light as it was. (A form
+    // with a converted mesh or a Cage in it keeps the rungs, which the Inspector reckons with: volume-quality.ts.)
+    // (Where its own step fitted, or a finer one that a thin shape asked for, there is nothing between to look for, and
+    // the lattice stays as it is. So it does where no rung fitted, for then nothing finer does. And a form with no bent
+    // shape in it has no Detail of its own here: its `volumeStep` is endless.)
+    if (quality === 'export' && !sourceVolumes.length) {
+      let low = volumeStep * (rigid ? 1 : coarsening), high = grid.step.x;
+      for (let turn = 0; turn < 12 && high > low * FINEST_WITHIN; turn++) {
+        const fitted = grid, middle = Math.sqrt(low * high);
+        grid = samplingGrid(bounds, middle);
+        if (fits()) high = middle; else { low = middle; grid = fitted; }
+      }
+    }
     if (spared) {
       const beside = (sourceVolumes[0] ?? currentVolumes[0]).descriptor.id, thinnest = analytic.reduce((a, b) => thinness(b) < thinness(a) ? b : a);
       if (!fits()) {
@@ -1029,11 +1173,11 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
         // shape, with the least it would need (the finest lattice that fits, found by halving).
         const fitsAt = (step: number, surface: boolean) => {
           const lattice = samplingGrid(bounds, step);
-          return fitsBudget(rust, nano, lattice, retained, budget, outputBytes) && (!surface || surfaceFits(rust, nano, lattice, retained, budget, outputBytes));
+          return fitsBudget(rust, nano, lattice, retained, budget, outputBytes, stays) && (!surface || surfaceFits(rust, nano, lattice, retained, budget, outputBytes));
         };
-        const alone = RUNGS.find(factor => fitsAt(volumeStep * factor * coarsening, factor > 4));
+        const alone = RUNGS.find(factor => fitsAt(ownStep * factor * coarsening, factor > 4));
         if (alone) {
-          let low = grid.step.x, high = volumeStep * alone * coarsening;
+          let low = grid.step.x, high = ownStep * alone * coarsening;
           for (let i = 0; i < 12 && high > low * 1.005; i++) { const middle = Math.sqrt(low * high); if (fitsAt(middle, alone > 4)) high = middle; else low = middle; }
           throw thinShapeError({ id: thinnest.descriptor.id, beside, thin: thinness(thinnest), from: high * THIN_STEPS / coarsening,
             ...(thinnest.descriptor.parameters.operation === 'union' ? {} : { cuts: true }) });
@@ -1047,10 +1191,11 @@ function* volumeJob(rust: VolumeMesherWasm, nano: VolumeCPU, job: VolumeJob, pla
       }
     }
     // (Spared, the form's own detail is what it is measured against.)
-    const asked = spared ? volumeStep * coarsening : stepAt(1);
+    // (And so is the Detail's own step where a small pull was given a finer one.)
+    const asked = spared ? ownStep * coarsening : stepAt(1);
     if (grid.step.x > asked * (1 + 1e-9)) coarsenedFor ??= cellsOf(samplingGrid(bounds, asked)) > MAX_SAMPLED_CELLS ? 'cells' : 'memory';
     coarsened = Math.max(coarsened, grid.step.x / asked);
-    estimatedPeak = Math.max(estimatedPeak, memoryGuard(rust, nano, grid, retained, budget, outputBytes));
+    estimatedPeak = Math.max(estimatedPeak, memoryGuard(rust, nano, grid, retained, budget, outputBytes, stays));
     if (!fits()) throw budgetError(budget);
     const samplingStart = now();
     const plan: FieldPlan = { component, applicable, cutter: job.cut && currentCutter ? currentCutter : undefined, inside: job.cut?.inside };

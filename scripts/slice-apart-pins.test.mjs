@@ -32,6 +32,13 @@ import { makeScene, meshHash, workerMeshHash, shaderHash, projectText, textHash 
 // the very same. The same 3 moved again on 1 January, when that question came to ask with other things, and the same proof held. To
 // make it: in a copy, give Math.random other numbers while partsOf asks the bent surfaces, and take the pins there: they are those of
 // before the question asked at all, to the last one.)
+// (Also on 1 January, two rules for the file of a bent or a converted form moved 4 of the 410, each a helper workers' mesh. Scene 32,
+// whose Field bends a plain shape and whose form does not fit at its Detail's own step, is sampled at the finest step that fits and no
+// longer a whole rung coarser (volume.ts, the search after the spared loop): 265,736 triangles where 202,676, its form, sliced, and one
+// piece alone. And loose specks are left out of such a file (rust/src/field.rs `without_specks`): a bead of 24 triangles from scene 32's
+// piece alone, every other triangle as it was; and one of 28 from scene 34's, a converted shape's, where the 38 triangles of the form
+// in the cells about the bead are made as 42 by the crisp pass, the mesh closed before and after. With the search switched off and the
+// specks left in, all 410 were the very same.)
 const fixture = new URL('./slice-apart-pins.json', import.meta.url);
 const volume = await load('volume'), { instantiateVolumeKernel } = await load('volume-wasi'), { createVolumeKernel } = await load('volume-kernel');
 const nano = createVolumeKernel(await instantiateVolumeKernel(readFileSync(new URL('../src/generated/sphere.wasm', import.meta.url))));

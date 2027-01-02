@@ -2,7 +2,133 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
-## 31 December: what you draw on a form you have pulled about lands where you draw it
+## 1 January: a pulled form's file is as long as it was drawn, in one piece, the same each time, and as fine as its Detail allows
+
+Four faults of the file that a pulled form is written to, all of them on the live page. Three were named at the end of the notes before these; the fourth, the loose beads, was found while those were being cured. They are faults of the file alone (Export STL, and what Split into Two, Make Panels, Mesh Master, the Hollower and Matrix's fine pass make of the form): the screen drew every one of these forms rightly.
+
+**What you should see**
+
+- **A horn comes out of the file as long as you drew it.** A pull draws the clay out thinner than the file's own step, and what was thinner was lost. A horn 10 mm wide at its foot, pulled 25 mm out of a ball 50 mm across, came out 3.9 to 7.4 mm short at Low and 0.3 to 2.2 at Medium; now 0.13 mm or less at every Detail, upright or aslant. (Pulled 50 mm, it lost half its length at Low: 25 to 28 mm; now half a millimetre at the most.)
+- **Nothing lies loose beside it.** Where a horn grows thinner than the file can hold, its end came out as a string of beads, each a closed speck of its own beside the form. Of 101 files of random forms with thin pulls, 28 held from 1 to 19 of them. None of the 101 does now.
+- **A needle ends where it is too thin for the file, in one piece.** Pulled 25 mm out of the same ball and only 5 mm wide at its foot, it is half a millimetre thick at its tip. At Low its file ended 16 to 22 mm short, and at Very high 6 to 8 with up to three beads beyond; now it ends 0.4 mm short upright and 4 to 7 mm aslant, at every Detail ("Limits", below).
+- **The same form is the same file each time you export it.** The second export of a session could come out a step coarser than the first, or be refused: what the mesher still held of the first counted against the memory of the second. Eight random forms exported one after another, then in the opposite order: at Medium, High and Very high each comes out the same file both times (today one of them, a plate with a cut, is refused at High when it comes last).
+- **A finer Detail gives no coarser file.** A ball with two pulls, turned a little, came out with 195,300 triangles at High and 170,000 at Very high; now 382,756 at Very high. Where a pulled form is too much for its Detail, it is sampled as finely as fits, not one of four fixed steps coarser.
+- **To try it**: a hard refresh first (Ctrl+Shift+R). A ball, Soft on (B), a small Reach in the Inspector (5 mm), and pull a thin horn far out, aslant. Export STL at Low, then Import the file back and lay it over the form.
+
+**Picks, all yours to change**
+
+1. **A thin pull makes its file finer than the Detail asks**, as fine as that pull needs and no finer than Very high is. So such a form's file is larger and takes longer, most of all at Low. The needle above is written as finely as Very high at every Detail: 355,000 triangles at Low, where the page before wrote 45,000 (and ended 16 to 22 mm short). The horn 10 mm wide is written as finely as High at Low and Medium: 183,000 where 45,000. Over the 40 random forms with thin pulls the files are half as large again at Low and Medium (13.5 million triangles where 8.7, and 13.6 where 9.1), and their exports take about twice as long (all 40 at Low in 82 s where 39; the 37 that are written at Medium in 107 s where 62; in Node, without the print check). A short pull or a nudge asks nothing, and neither does a horn 20 mm wide on that ball.
+2. **A pull asks only as much as the converter takes.** A hair pulled out of a plate would ask more than its 16 million samples; it then gets the finest step that is taken, down to the Detail's own. And where even the sides of the form, parted finely for the pull, are too much for the memory it has, it is converted from the sides as they were, as on the page before.
+3. **A pulled plain shape has To SDF's memory for its Detail** (1, 1, 2 and 4 GB at Low to Very high; it had 1 GB throughout), as a Cage has. A converted mesh that is joined to it in one form is meshed with that much too.
+4. **A pulled form that is too much for its Detail is sampled at the finest step that fits**, where it went to the next of four fixed steps (1.5, 2, 3 and 4 times coarser). The finest step is found to within half a hundredth, so two Details that both run out of memory can differ by that much either way. This is so for forms of plain shapes; one with a converted mesh or a Cage in it keeps the fixed steps (question 1).
+5. **What Split into Two, Make Panels and Matrix's fine pass make is sampled as the file is**, so they take longer by as much on such a form. So does what Make Panels asks before it cuts, and what Matrix's checks ask: for a horn 10 mm wide the same as before; for a needle 2.5 mm wide 1.4 s where it took 0.4; for twelve thin pulls on one ball 7 to 10 s where it took under one (Low; at High 10 to 15 s where it took 2 to 3). And Matrix's fine pass has the file's rule for memory (pick 6): on a form that is short of memory it lets go of what is kept at each pass, 35 to 55 ms of a pass of seconds, and comes out the same each time.
+6. **A file's job begins with nothing kept from the jobs before it**, so a second export takes as long as a first. What you see while you work is as before: a view keeps what it kept. But for two cases where a view was refused and is drawn now: one that finds more kept than its whole memory, and one with no room left to convert a newly bent surface, let go of all that is kept first.
+7. **Beads are left out of a file** that holds a pulled, a converted or a Cage shape. A bead is a small thin piece that hangs on the form: small (64 samples at most), thin (no sample of it lies wholly inside, so under about three steps across), and tied to the form by a thread that the file is too coarse to hold. **What lies loose by itself stays, however small**: a small ball that you set beside the form, and the tip that a Slice takes off a needle.
+8. **Not where Finer where detailed is ticked.** That pass joins some of the beads to the form, so such a file is written as today, to the triangle (question 4).
+9. **The face of a cut that a pull carries is made as before.** It follows the finer step of the clay it cuts, and its own sides are not parted as the clay's are: it is made finely where a pull takes hold of it already.
+
+**Limits**
+
+- **The print check: four files that pass it today fail it with this update, five that fail today pass, and one that was refused is written and passes.** Of the 460 random exports of the searches below, today's page writes 418 and 10 of them fail the print check; the update writes 419 and 9 fail. Every one fails by a few slivers or crossing triangles where the surface passes within a hair of the file's sampling points, mostly on a flat face: the faults that the two held print cures are for (a plain ball alone fails about 1 time in 18 today). Which files they strike changes whenever a file's step does, and this update changes the step of most pulled forms.
+  - **Newly failing**: a plate with a hair 1 mm wide drawn 9 mm out of it, at Low and at High (it fails at Medium today; the hair now sets the same fine step at all three, and it fails at all three, by 2 to 3 slivers and 11 to 17 crossing triangles, every one on the plate's flat faces, 17 to 23 mm from the hair). A ball with two small balls on it (2.1 and 4.8 mm) and its top cut off, at High: 1 sliver, where the larger of the small balls meets the ball, 30 mm from the pull. A cube with two balls (8.7 and 10.4 mm) and its top cut off, at Very high: 1 sliver, on a flat face of the cube, 32 mm from the pull.
+  - **Newly passing**: a cube with a small ball and three long pulls, at Low; a plate with a small ball and two thin pulls, at Medium; a pulled plate at Medium, with a circle cut through it and without (two files); a ball with two balls (7.2 and 10 mm) and its top cut off, at Very high. And a plate with a Slice across it, refused at High today, is written and passes.
+  - **Failing before and after**: a slab with a pull 3.9 mm wide at Low and Medium, a cylinder with two balls at Medium, a ball with two balls at High.
+  - **With the page's own Blend of 6 mm on the shapes** the same plate with a hair fails at Low and High where it passes today, and nothing newly passes: of the forms with thin pulls 3 fail today and 5 with the update. Of the other three kinds with that Blend (120 exports, at Low and High) none fails either way: today's page writes 117 and the update 118.
+  - **Your bar for the cure of cuts (14 December) was that nothing which prints today may fail. By that bar this update does not pass.** It went out on my pick, since it is no print cure, the files are otherwise righter and the share that fails is as it was (question 5).
+- **A needle's end that is thinner than about two steps of Very high is not in the file** (two steps are 0.9 mm on a ball 50 mm across). The needle above ends 0.4 mm short where it stands along the file's own lines, and 4 to 7 mm short aslant; the same at every Detail, since so thin a pull is sampled as finely as Very high whatever the Detail.
+- **On a shape scaled unevenly, a thin pull is helped about half as well.** The same needle on that ball stretched to twice its height ends 0.95 mm short out of its end and 8.6 to 8.9 mm out of its side or aslant (today 16 to 18 mm). The finer step is reckoned by the shape's least scale.
+- **A pull smaller than a step of the finest Detail can be missed altogether**, as before (a reach of 0.2 mm on a ball 50 mm across, at 2 of 6 places).
+- **A pulled plate, slab or post can still be too much for the converter at High or Very high**, as before: the export stops and asks for a lower Detail. Of the 40 random forms with thin pulls, 3 stop at Medium, 20 at High and 6 of 10 at Very high, the same ones today and now (question 3).
+- **The export line does not say that a file was made finer for a pull, or that beads were left out; and that a form was sampled more coarsely than its Detail it says only where a converted mesh or a Cage is in the export**, as before (question 2).
+- **A loose crumb that lies very near the form goes with the beads.** A piece under about three steps across that lies within about two and a half steps of the form is taken for a bead: on a ball 50 mm across at Low, a crumb under 3.7 mm that lies within 3 mm of the ball; at Very high, or beside a thin pull, one under 1.3 mm within 1.1 mm. (A small ball beside a converted form: two and a half steps off it went at one place of four, from three steps on it stayed.) Set a little further off, or made a little larger, it is written. **Further off in two cases**: beside a shape with a wide Blend, which draws the two surfaces towards each other (a crumb two steps across was left out between 3.5 and 3.8 mm from a ball with the page's own Blend of 6 mm, six to seven steps of that file; nearer, the Blend joins it to the ball, and from 4.5 mm on it is written); and along the long axis of a converted mesh that is stretched (stretched three times: left out at four and five steps, written from six).
+- **Beads that hang on nothing but each other stay**: a string of them beyond a true gap in the clay is loose clay, and is written.
+- **The thin tip of a plain shape still comes out in loose pieces**: a cone 10 mm across and 50 high, turned aslant and not pulled, has one or two at its tip at Medium, as before (question 4).
+- **A narrow crease can leave a tiny hollow inside the clay.** Two of the 419 files hold one or two: closed hollows under a quarter of a millimetre across, just under the surface where a small ball meets a cylinder with almost no Blend (a cylinder with two balls and its top cut off, at High and at Very high). Both files pass the print check, which counts no loose pieces. Today's files of those two forms hold none, being half as fine (474,874 triangles where 904,018), and neither does the update's file of the first at Very high: it hangs on where the file's sampling points fall in the crease. I have seen none in a file of today's page; the mesher is the same, and today's files are coarser. No rule takes them (question 4).
+- **Whether a mesh that needs nearly all of the converter's two gigabytes is converted** can still hang on what the helper workers hold.
+
+**Questions for you** (none of it is built; each with what I would do)
+
+1. **Should a form with a converted mesh or a Cage in it also be sampled at the finest step that fits?** It still goes down the four fixed steps, so a finer Detail can still give it a coarser file. I would: yes, after a search of its own on Cages, and with the Inspector's notes on Detail rewritten for it.
+2. **Should the export line say when a form of plain shapes was sampled more coarsely than its Detail?** I would: yes, and then also how many beads were left out. **And when it was made finer for a thin pull?** I would not.
+3. **Should a pulled plate or slab that is too much for the converter be written as finely as it takes, and say so, instead of being refused?** I would: yes. It is what stops half of the random pulled plates and slabs at High.
+4. **Should loose specks be left out of every file?** Three kinds are not reached: a form with Finer where detailed ticked, a plain shape's thin tip, and the tiny hollows at a crease. One rule on the finished mesh would take all three. I would: yes, as a small update of its own; it wants your word because it would take a loose part made on purpose too, if it is that small.
+5. **Shall I take up the two print cures next** (held since 14 December)? They are for the flat-face faults named first among the limits. **And would you rather this update had waited for them?** Say so and I take it back out.
+
+**Checked** through the page's own export, on forms made at random, today's page beside the update:
+
+- **Forms with thin pulls** (130 exports; the same 29 are refused either way):
+
+  | | Low | Medium | High | Very high |
+  |---|---|---|---|---|
+  | files written | 40 | 37 | 20 | 4 |
+  | with loose beads, today | 14 | 8 | 5 | 1 |
+  | with loose beads, update | 0 | 0 | 0 | 0 |
+  | fail the print check, today | 2 | 3 | 0 | 0 |
+  | fail the print check, update | 2 | 2 | 1 | 0 |
+  | triangles, today (thousands) | 8,727 | 9,124 | 4,963 | 973 |
+  | triangles, update | 13,527 | 13,630 | 8,476 | 1,745 |
+
+- **Pulled plates and balls, the same with a cut, and heads with small parts** (330 exports):
+
+  | | Low | Medium | High | Very high |
+  |---|---|---|---|---|
+  | files written, today | 100 | 100 | 93 | 24 |
+  | files written, update | 100 | 100 | 94 | 24 |
+  | fail the print check, today | 0 | 3 | 1 | 1 |
+  | fail the print check, update | 0 | 1 | 2 | 1 |
+  | triangles, today (thousands) | 17,543 | 22,068 | 29,252 | 7,723 |
+  | triangles, update | 19,144 | 25,896 | 39,298 | 14,499 |
+
+  (Today's figures at High and Very high are too low: in a search today's page makes a form coarser after the ones before it, which is the second fault itself.)
+- **The same with the page's own Blend of 6 mm** (250 exports): as said among the limits. Of the 60 forms of the three kinds, today's page leaves loose beads in 7 files at Low and 6 at High (up to 40 in one), the update in none; they take 379 s where 352 at Low and 1,392 s where 661 at High (Node), being up to twice as fine.
+- **A piece that a cut took off is still in the file.** Eleven of the update's files hold a second piece; each is what a cut parted from the form (18 to 1,600 mm³), and today's file holds it too, the same size. Today's files of those forms hold up to 40 beads besides, the update's none.
+- **The same file each time**: eight forms exported one after another, then in the opposite order, at Medium, High and Very high.
+- **The horn table** (a horn pulled out of a ball, a cube and a plate, straight and aslant, at every Detail; 144 files): every file is one piece and passes the print check, and the lengths are those given above.
+- **Cages** (the Cage search, today's page beside the update): 34 scenes (20 with wide drags, 14 of the first search; at Low and High), 184 files. Every verdict is the same, and the one file that fails today (a sliced Cage at Extra fine, 7 crossing triangles) fails alike. 130 files are the same to the triangle. In 50 the one change is that loose flakes are gone: one to eight a file, of 24 to 696 triangles each; a piece that a cut parted stays. Four files, of two scenes with a Cage blended with a shape, are a rung finer: today's page made them coarser for what the session held before them ("1.5× coarser for memory"; 2× where 1.5 fits), and writes them as the update does when the scene is exported by itself in a fresh session.
+- **The last mends change no file**: on the text as it is merged, the 130 exports of the forms with thin pulls are the same files as before them, to the last byte, and the eight forms come out the same in both orders.
+- **Wrong versions planted on the final text, one at a time**: of 124 of the page's, 122 fail a test and two are no faults (each ends within the same half hundredth of the step); of 53 of the engine's, 51 fail and two change nothing that comes out; of the third reader's eleven, six fail a test, two the type check, and three pass (above). The final tests fail on each of four older engines, today's among them.
+- **The tests**: the whole check (3,355 Node tests and 746 of the engine's). And in a browser, your own steps: a ball, Soft on, a thin horn pulled far out aslant, Export STL at each Detail and at Low three times. Every file is one piece; Low is the same file each of the three times, as long as the Very high one, and two and a half times as fine as today's page writes it (113,800 triangles against 45,840).
+
+**Read before this** by three readers, one after another, each once the findings of the one before were mended.
+
+The first found the update not ready:
+
+1. **A large block with a small pulled knob was refused** where the page before exports it (a block 200 mm across, a knob of 5 mm): the fixed steps were counted from the pull's finer step. They count from the Detail's own again, and the block comes out as before, or finer.
+2. **A small part made loose on purpose was taken for a bead**: a ball a millimetre and a half across that stood 6 mm beside a converted form was gone from its file. The rule is written anew for it (pick 7): a bead is what hangs on the form.
+3. **A needle's sliced-off tip was gone from the file wherever a thicker tip lay in the same piece.** The same new rule: it is a piece of its own, and stays.
+4. **A form that is short of memory, with a converted mesh that a Field bends, made that bent surface anew at every view.** It keeps it again.
+5. **Within a narrow window of memory, a plate with a hair was refused** that the page before exports (12 MiB of 792). It is converted there from its sides as they were (pick 2).
+6. **What Make Panels and Matrix ask before they cut takes longer for thin pulls.** Not changed; measured, and said (pick 5).
+7. **The larger memory reaches a converted mesh in the same form.** Not changed; said (pick 3).
+8. **Five wrong versions of the change passed every test.** Four are caught now. The fifth, the face of a cut left as it was made, was the better code and is now the code (pick 9): parted as the clay is, a face came to six times as many triangles, a millimetre nearer in one trial and two further off in another.
+
+The second, on the mended text, found nothing serious, and five lesser things:
+
+1. **The rule for beads leaned on a figure that nothing held.** The rule walks from a small piece to the form through samples that read nearer the surface than its reach. A form with a wide Blend has its far samples capped, and they all read 1.73 steps. The reach had been 1.75 steps until the morning of the reading: at that, a small ball that stood ten steps off a form with the page's own Blend of 6 mm was gone from its file, as was a sliced-off tip. At one step, where it stood when the reader began, both stay. The reach is now held under that cap whatever either figure becomes, and the tests hold the loose ball at a Blend of 6 mm.
+2. **No test and no search had a shape with the page's own Blend.** Every new shape on the page has a Blend of 6 mm. The tests' scenes are made small and enlarged 25 times, which leaves a Blend as it was: a quarter of a millimetre at the most. That is how the first finding went unseen. The tests now hold the needles and the loose ball at 6 mm too, and the searches were run again at 6 mm (above).
+3. **A view of a form that is short of memory sent its converted meshes to the mesher anew at every drawing** (0.29 s where 0.16): the rule for a file, that nothing kept counts, had reached the views too. A view lets go of what it always did again (pick 6).
+4. **A form with a cut that a thin pull carries was told on the export line as "sampled 1.2× coarser"** while its file was finer than its Detail asks (0.58 mm where High asks 0.63). The cut's face counted the pull's finer step as what was asked of it. It asks what the Details ask again. Through this such a form's step can differ by half a hundredth from what it would be otherwise.
+5. **Two wrong versions of the change passed every test**; both are caught now.
+
+It also measured the three limits above on the crumb beside a Blend, the crumb beside a stretched mesh, and the shape scaled unevenly.
+
+The third, on those mends, found one thing that mattered, four lesser ones and five wrong versions that passed:
+
+1. **A view of a form that is short of memory was still slower than on today's page** (0.23 s where 0.16; the mend above had brought back less than half of what was lost). The engine's clearing of the fields' work had come to take the normals found for the form's corners with it, which only a job whose mesh stays needs gone. They are two calls now, and a view's clearing is today's again: the same converted ball, drawn five times, takes 156 to 161 ms a drawing where today's page takes 155 to 160, and with more memory 291 to 310 where 296 to 316 (in Node, twice over).
+2. **A view is finer the first time a form is drawn than ever after**, where the form is at the edge of its memory: a converted ball with 398 MB was drawn with 355,096 triangles, then with 199,848 at every later drawing, since from the second drawing the kernel's own copy of the form counts against it. So it is on today's page. Not changed ("Found, not changed").
+3. **What tells the memory check whether a mesh stays had a default**, and a call that forgot it gave a view the file's rule. It has none now: forgetting it does not pass the type check.
+4. **Matrix's fine pass is a view by nature and has the file's rule.** Not changed: it is the same each time so, and Matrix's checks judge by it. Said (pick 5).
+5. **A lesson in the rule book and a note in the engine still told the rule before the mend.** Both rewritten.
+6. **Five wrong versions of the mends passed every test.** Two are caught by tests now (a view that forgets the surface it split; a cutter thinner than its solids, whose own Detail asks more than the file has, told as nothing). Two, which forgot to say whether a mesh stays, no longer pass the type check; written so that they do, with the wrong answer, they still pass every test: they are the last two steps before a view is refused. The fifth differs only where a cutter's face is made more coarsely for its memory, and there the text does what today's page does; no test holds it.
+
+**Found, not changed**
+
+- **Mesh Master's print check counts no loose pieces.** Every one of today's 28 files with beads passes it, or fails it for something else.
+- **A large thin tile with a small pulled knob is refused**, today and with the update alike: it is question 3's kind.
+- **A view is finer the first time a form is drawn than after**, where the form is at the edge of its memory (the third reader's second finding): today and with the update alike. A file is not: its job begins with nothing kept.
+- **Matrix's fine pass on a form that is short of memory adds its volumes anew at each pass** (35 to 55 ms of a pass of seconds): it has the file's rule, so that it comes out the same each time.
+
+## 31 December: what you draw on a form you have pulled about lands where you draw it (live 09:39 UTC, 1 January)
 
 One fault in the cut tools (Line, Circle and Poly cut, and each as a Slice) and in On surface, found while the update before this one was being tried, and two more beside it that its cure brought to light. All were on the live page.
 
@@ -78,7 +204,7 @@ One fault in the cut tools (Line, Circle and Poly cut, and each as a Slice) and 
 - **The same pulled form can come out a step coarser, or be refused, when you export it a second time**: what the mesher still holds of the first counts against its memory. Of 18 exported twice in a row at Detail 3 and 4, one was made the first time and refused the second, on the page of 31 December as well. The next update is for this too.
 - **At the finest Detail a pulled form can come out coarser than at Detail 3** (170,036 triangles against 195,304): where its memory runs out it goes down in large steps. That too is for the next update.
 
-## 31 December: a form under a Symmetry or a Radial is exported closed, and Bake SDF takes it
+## 31 December: a form under a Symmetry or a Radial is exported closed, and Bake SDF takes it (live 09:39 UTC, 1 January)
 
 Two more faults of the live page, found while the update above was being tried.
 

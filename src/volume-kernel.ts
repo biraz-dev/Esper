@@ -55,6 +55,7 @@ export interface VolumeKernel {
   nv_field_release?(): void;
   nv_field_refined?(output: number): void;
   nv_field_clear_caches?(): void;
+  nv_field_let_go?(): void;
   esper_heap_bytes?(): number;
   /** How many allocations the module has been refused (rust/src/lib.rs). */
   esper_alloc_refused?(): number;
@@ -433,6 +434,15 @@ export function createVolumeKernel(wasm: VolumeKernel) {
     // The volumes a field may reference, for helper instances (addVolumeAs).
     volumeSources() { return [...volumes.values()].map(entry => ({ id: entry.id, grid: entry.bytes, triangles: entry.triangles, external: entry.external })); },
     clearFieldCaches() { wasm.nv_field_clear_caches?.(); },
+    /** Lets go of all that is kept for later jobs alone: what its fields have worked out, and the volumes they read, which
+     * the next job that reads them adds again. */
+    letGo() {
+      // (With the normals found for the last form's corners, which the clearing above keeps for a view: rust/src/field.rs
+      // let_go. An engine from before that call clears what it can.)
+      if (wasm.nv_field_let_go) wasm.nv_field_let_go(); else wasm.nv_field_clear_caches?.();
+      for (const { id } of volumes.values()) wasm.nv_volume_drop?.(id);
+      volumes.clear();
+    },
     get peakBytes() { return Number(wasm.nv_peak_bytes()); },
     /** What convert() of `positions` at `settings` is reckoned to hold at
      * most, the module's copy of the mesh included (rust/src/volume.rs
