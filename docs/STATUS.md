@@ -4,6 +4,8 @@ A one-page summary for reading later. Details live in the linked reports.
 
 ## 2 January: a quick pass for stability and speed: nothing to mend in the page
 
+**For your review later today**: [`docs/review-2027-01-02.md`](review-2027-01-02.md) says what to try for each of the seven updates since 30 December, and lists every decision that waits on you, each with my pick, so that one pass can answer them.
+
 You asked for a quick bug hunt and a speed pass, with little usage left. What was run, on the page as it is live:
 
 - **Random use** (the monkey test: clicks on every control, nonsense typed into every box, drags, keys, reloads): three runs of 300 steps, which reached Cages, linked copies, Symmetry, soft pulls, cuts and the Hollower among the rest. No error in the page and none in its console. One run ended with the page "busy": the Hollower was open, and it holds the page for as long as it is open, on purpose. The test now closes it before it asks (`scripts/monkey/monkey.spec.mjs`).
