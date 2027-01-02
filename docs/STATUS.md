@@ -2,6 +2,15 @@
 
 A one-page summary for reading later. Details live in the linked reports.
 
+## 2 January: a quick pass for stability and speed: nothing to mend in the page
+
+You asked for a quick bug hunt and a speed pass, with little usage left. What was run, on the page as it is live:
+
+- **Random use** (the monkey test: clicks on every control, nonsense typed into every box, drags, keys, reloads): three runs of 300 steps, which reached Cages, linked copies, Symmetry, soft pulls, cuts and the Hollower among the rest. No error in the page and none in its console. One run ended with the page "busy": the Hollower was open, and it holds the page for as long as it is open, on purpose. The test now closes it before it asks (`scripts/monkey/monkey.spec.mjs`).
+- **A long session** (the browser soak, twelve rounds of editing): memory and what the graphics card holds stay level (the page's heap 12 to 15 MB, 18 to 19 programs, the same buffers and textures from the first round to the last).
+- **Where the page's own thread spends its time** (a profile in the test browser, which draws without a graphics card, so only the script's share means anything): at rest nothing of the page runs; turning the view costs about 1 ms of script a frame; a soft pull costs about 7 ms a move here, most of it the browser laying out the boxes that follow the pull and the calls to the graphics card. No function of the page stands out, and the boxes are already written only where a value changed (`src/dom-sync.ts`).
+- **Nothing was changed in the page.** What would tell more is your Stats (Performance) while you pull on a form with Soft on, beside the same while you turn the view: if the script's time a frame is several times higher while pulling, the boxes that follow the pull are the place to look first.
+
 ## 1 January: a pulled form's file is as long as it was drawn, in one piece, the same each time, and as fine as its Detail allows (live 00:55 UTC, 2 January)
 
 Four faults of the file that a pulled form is written to, all of them on the live page. Three were named at the end of the notes before these; the fourth, the loose beads, was found while those were being cured. They are faults of the file alone (Export STL, and what Split into Two, Make Panels, Mesh Master, the Hollower and Matrix's fine pass make of the form): the screen drew every one of these forms rightly.
