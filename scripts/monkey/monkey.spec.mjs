@@ -83,6 +83,12 @@ test(`monkey seed ${SEED}`, async ({ page }) => {
   console.log('LOG', log.map((l, i) => `${i}:${l}`).join(' | '));
   console.log('CONSOLE ERRORS', consoleErrors.length, consoleErrors.slice(0, 15).join('\n'));
   expect(errors, errors.join('\n\n')).toEqual([]);
-  // Whatever the monkey left running finishes: nothing stays locked busy.
+  // Whatever the monkey left running finishes: nothing stays locked busy. (The Hollower holds the page for as long as
+  // it is open, on purpose: a run that ended with it open failed here on 2 January, with nothing at work. So it is closed first, but only
+  // once its own work has ended by itself: closing stops that work, and a job that never ends would pass unseen.)
+  if (await page.locator('#hw-close').isVisible().catch(() => false)) {
+    await expect(page.locator('#hw-report')).not.toHaveAttribute('data-state', 'busy', { timeout: 180_000 });
+    await page.evaluate(() => document.querySelector('#hw-close')?.click());
+  }
   await expect(page.locator('#viewport')).toHaveAttribute('data-sdf-busy', 'false', { timeout: 180_000 });
 });
